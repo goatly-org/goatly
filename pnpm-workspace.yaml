@@ -1,3 +1,4 @@
 packages:
   - packages/*
+  - packages/little-gatsby/test/fixtures/*
   - examples/*

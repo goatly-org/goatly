@@ -1,0 +1,10 @@
+{
+  "name": "kitchen-sink-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "gatsby": "workspace:little-gatsby@*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
