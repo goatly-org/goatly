@@ -1,0 +1,175 @@
+import type { DataStore } from "./datastore/types"
+
+export interface NodeInternal {
+  type: string
+  contentDigest: string
+  owner?: string
+  mediaType?: string
+  content?: string
+  description?: string
+  contentFilePath?: string
+  fieldOwners?: Record<string, string>
+  ignoreType?: boolean
+  counter?: number
+  [key: string]: unknown
+}
+
+export interface Node {
+  id: string
+  parent: string | null
+  children: string[]
+  internal: NodeInternal
+  fields?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+export interface PluginRefObject {
+  resolve: string
+  options?: Record<string, unknown>
+  parentDir?: string
+  __key?: string
+}
+export type PluginRef = string | PluginRefObject
+
+export interface FlattenedPlugin {
+  id: string
+  name: string
+  version: string
+  /** Absolute directory of the plugin */
+  resolve: string
+  pluginOptions: { plugins: any[]; [key: string]: unknown }
+  nodeAPIs: string[]
+  browserAPIs: string[]
+  ssrAPIs: string[]
+  /** absolute paths of the plugin's API files */
+  pluginFilepath: string
+  gatsbyNodePath?: string
+  gatsbyBrowserPath?: string
+  gatsbySSRPath?: string
+  gatsbyWorkerPath?: string
+  subPluginPaths?: string[]
+  /** loaded gatsby-node module (not serialized) */
+  module?: Record<string, any>
+  isSubPlugin?: boolean
+  isTheme?: boolean
+}
+
+export interface Page {
+  path: string
+  matchPath?: string
+  component: string
+  componentPath: string
+  componentChunkName: string
+  internalComponentName: string
+  context: Record<string, unknown>
+  updatedAt: number
+  slices: Record<string, string>
+  pluginCreator___NODE: string
+  pluginCreatorId: string
+  ownerNodeId?: string
+  defer?: boolean
+  mode: "SSG" | "DSG" | "SSR"
+  isCreatedByStatefulCreatePages: boolean
+}
+
+export interface Slice {
+  name: string
+  componentPath: string
+  componentChunkName: string
+  context: Record<string, unknown>
+  updatedAt: number
+}
+
+export interface ComponentState {
+  componentPath: string
+  componentChunkName: string
+  query: string
+  pages: Set<string>
+  isInBootstrap: boolean
+  isSlice?: boolean
+  Head?: boolean
+}
+
+export interface StaticQueryState {
+  id: string
+  name: string
+  componentPath: string
+  query: string
+  hash: string
+}
+
+export interface Redirect {
+  fromPath: string
+  toPath: string
+  isPermanent?: boolean
+  redirectInBrowser?: boolean
+  force?: boolean
+  statusCode?: number
+  ignoreCase?: boolean
+  [key: string]: unknown
+}
+
+export interface Job {
+  id: string
+  name: string
+  inputPaths: Array<{ path: string; contentDigest: string }>
+  outputDir: string
+  args: Record<string, unknown>
+  plugin: { name: string; version: string; resolve: string }
+  contentDigest: string
+}
+
+export interface ProgramState {
+  directory: string
+  command: "build" | "develop" | "serve"
+  sitePackageJson: Record<string, any>
+  prefixPaths: boolean
+  host: string
+  port: number
+  https?: boolean
+  open?: boolean
+  verbose?: boolean
+  extensions: string[]
+  browserslist: string[]
+  report?: unknown
+  /** our own extras */
+  publicDir: string
+  cacheDir: string
+}
+
+export interface LittleGatsbyExtras {
+  /** Custom datastore implementation (defaults to an in-memory datastore with disk persistence) */
+  datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
+  /** Additional Vite configuration merged into the generated config */
+  vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
+  /** Number of worker threads for HTML rendering. Defaults to available parallelism - 1 */
+  renderWorkers?: number
+  /** Inline page data in the HTML instead of fetching page-data.json on first load */
+  inlinePageData?: boolean
+  /** Inline the CSS of a page into <style> tags (Gatsby default) instead of <link> tags */
+  inlineCss?: boolean
+  /** Server-render pages in `develop` (default: true) */
+  devSSR?: boolean
+  /** Enable Gatsby module aliasing for Node plugins (`require("gatsby/graphql")` etc). Default true */
+  gatsbyModuleAlias?: boolean
+}
+
+export interface NormalizedConfig extends LittleGatsbyExtras {
+  siteMetadata: Record<string, unknown>
+  plugins: PluginRef[]
+  pathPrefix: string
+  assetPrefix: string
+  trailingSlash: "always" | "never" | "ignore"
+  polyfill: boolean
+  jsxRuntime: "automatic" | "classic"
+  jsxImportSource?: string
+  graphqlTypegen: false | { typesOutputPath: string; generateOnBuild: boolean; documentSearchPaths: string[] }
+  flags: Record<string, boolean>
+  mapping: Record<string, string>
+  proxy?: unknown
+  developMiddleware?: (app: any) => void
+  headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
+  partytownProxiedURLs?: string[]
+  adapter?: unknown
+  [key: string]: unknown
+}

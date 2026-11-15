@@ -1,0 +1,74 @@
+import Module, { createRequire } from "node:module"
+import * as nodeModule from "node:module"
+import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { isBun } from "../utils/runtime"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+// dist/node/compat -> package root
+const packageRoot = path.resolve(here, "../../..")
+
+function distFile(rel: string) {
+  return path.join(packageRoot, "dist", rel)
+}
+
+const MAP: Record<string, string> = {
+  gatsby: "compat/gatsby-node-entry.js",
+  "gatsby/graphql": "graphql.js",
+  "gatsby/reporter": "reporter.js",
+  "gatsby/utils": "utils.js",
+  "gatsby/package.json": "compat/gatsby-package.json",
+  "gatsby/apis.json": "compat-apis.json",
+  "gatsby/dist/redux": "node/compat/redux-shim.js",
+  "gatsby/dist/redux/index": "node/compat/redux-shim.js",
+  "gatsby/dist/redux/index.js": "node/compat/redux-shim.js",
+  "gatsby/dist/schema/types/type-builders": "node/schema/type-builders.js",
+  "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
+}
+
+export function mapGatsbySpecifier(specifier: string): string | undefined {
+  if (specifier !== "gatsby" && !specifier.startsWith("gatsby/")) return undefined
+  const target = MAP[specifier]
+  return target ? distFile(target) : undefined
+}
+
+let registered = false
+
+/**
+ * Redirects `require("gatsby/...")` / `import "gatsby/..."` coming from Gatsby plugins
+ * to little-gatsby equivalents, so unmodified npm plugins work even when the real
+ * `gatsby` package is not installed (and without an npm alias).
+ *
+ * - Node.js: `module.registerHooks` (sync resolve hook, covers import and require)
+ * - Bun: patches `Module._resolveFilename` (covers require, which all npm Gatsby
+ *   plugins use). For ESM `import "gatsby/..."` under Bun, alias the package:
+ *   `"gatsby": "npm:little-gatsby"`.
+ */
+export function registerGatsbyModuleHooks() {
+  if (registered) return
+  registered = true
+  const registerHooks = (nodeModule as any).registerHooks as typeof import("node:module").registerHooks | undefined
+  if (!isBun && typeof registerHooks === "function") {
+    registerHooks({
+      resolve(specifier, context, nextResolve) {
+        const mapped = mapGatsbySpecifier(specifier)
+        if (mapped) {
+          return { url: pathToFileURL(mapped).href, shortCircuit: true, format: mapped.endsWith(".json") ? "json" : "module" }
+        }
+        return nextResolve(specifier, context)
+      },
+    })
+    return
+  }
+  const M = Module as any
+  const original = M._resolveFilename
+  if (typeof original !== "function") return
+  M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
+    const mapped = mapGatsbySpecifier(request)
+    if (mapped) return mapped
+    return original.call(this, request, ...rest)
+  }
+}
+
+export const packageRequire = createRequire(import.meta.url)
+export { packageRoot }

@@ -1,0 +1,208 @@
+import fs from "node:fs"
+import path from "node:path"
+import { Kind, parse, print, validate, specifiedRules, NoUnusedFragmentsRule, type DefinitionNode, type DocumentNode, type FragmentDefinitionNode } from "../gql"
+import { store } from "../redux"
+import { reporter } from "../reporter"
+import { getSchema } from "../schema"
+import { apiRunnerNode } from "../api-runner"
+import { slash } from "../utils/paths"
+import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
+
+export interface StaticQueryInfo {
+  id: string
+  hash: string
+  name: string
+  componentPath: string
+  /** compiled text (with fragments) */
+  query: string
+  /** original text from the source file */
+  rawText: string
+}
+
+export interface CompiledQueries {
+  pageQueries: Map<string, { query: string; file: string }>
+  staticQueries: Map<string, StaticQueryInfo>
+  /** static query hashes used directly in each file */
+  staticQueriesByFile: Map<string, string[]>
+  errors: number
+}
+
+const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
+
+interface ParsedTag extends ExtractedTag {
+  file: string
+  document?: DocumentNode
+}
+
+function collectSpreads(node: any, out: Set<string>) {
+  if (!node || typeof node !== "object") return
+  if (Array.isArray(node)) {
+    for (const n of node) collectSpreads(n, out)
+    return
+  }
+  if (node.kind === Kind.FRAGMENT_SPREAD) out.add(node.name.value)
+  for (const key of ["selectionSet", "selections", "definitions"]) if (node[key]) collectSpreads(node[key], out)
+}
+
+async function readSource(file: string): Promise<string | undefined> {
+  try {
+    let code = await fs.promises.readFile(file, "utf8")
+    if (store.getState().flattenedPlugins.some((p) => p.nodeAPIs.includes("preprocessSource"))) {
+      const results = await apiRunnerNode("preprocessSource", { filename: file, contents: code })
+      const processed = results.find((r) => typeof r === "string") as string | undefined
+      if (processed) code = processed
+    }
+    return code
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Extracts and compiles all queries of the site:
+ * page queries of page components, static queries and fragments.
+ */
+export async function extractAndCompileQueries(): Promise<CompiledQueries> {
+  const state = store.getState()
+  const siteDir = state.program.directory
+  const pluginDirs = state.flattenedPlugins
+    .map((p) => p.resolve)
+    .filter((d) => path.isAbsolute(d) && d !== siteDir && fs.existsSync(d))
+  const componentPaths = [...state.components.keys()].map((c) => c.split("?")[0]!)
+  await apiRunnerNode("onPreExtractQueries", {})
+  const files = await findQueryFiles(siteDir, pluginDirs, componentPaths)
+  return compileFiles(files, componentPaths)
+}
+
+export async function compileFiles(files: string[], componentPaths: string[]): Promise<CompiledQueries> {
+  const result: CompiledQueries = { pageQueries: new Map(), staticQueries: new Map(), staticQueriesByFile: new Map(), errors: 0 }
+  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
+  const parsed: ParsedTag[] = []
+  const components = new Set(componentPaths.map(slash))
+
+  const sources = await Promise.all(files.map(async (file) => ({ file, code: await readSource(file) })))
+  for (const { file, code } of sources) {
+    if (code === undefined) continue
+    const extraction = extractFromSource(file, code)
+    if (extraction.error) {
+      if (components.has(slash(file))) {
+        reporter.panicOnBuild({ context: { sourceMessage: `Could not extract queries from "${file}"` }, error: extraction.error })
+        result.errors++
+      } else reporter.verbose(`Skipping query extraction for ${file}: ${extraction.error.message}`)
+      continue
+    }
+    for (const tag of extraction.tags) {
+      const entry: ParsedTag = { ...tag, file }
+      try {
+        entry.document = parse(tag.text)
+      } catch (e) {
+        reporter.panicOnBuild({ id: "85911", context: { sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}` } })
+        result.errors++
+        continue
+      }
+      for (const def of entry.document.definitions) {
+        if (def.kind === Kind.FRAGMENT_DEFINITION) {
+          const existing = fragments.get(def.name.value)
+          if (existing && print(existing.def) !== print(def)) {
+            reporter.panicOnBuild({
+              id: "85908",
+              context: { sourceMessage: `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}` },
+            })
+            result.errors++
+          }
+          fragments.set(def.name.value, { def, file })
+        }
+      }
+      parsed.push(entry)
+    }
+  }
+
+  const schema = getSchema()
+  const compile = (tag: ParsedTag): string | undefined => {
+    const doc = tag.document!
+    const ops = doc.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION)
+    const needed = new Set<string>()
+    const ownFragments = new Set(doc.definitions.filter((d) => d.kind === Kind.FRAGMENT_DEFINITION).map((d: any) => d.name.value))
+    collectSpreads(ops, needed)
+    for (const n of ownFragments) collectSpreads(doc.definitions.find((d: any) => d.name?.value === n), needed)
+    // transitive closure
+    const queue = [...needed]
+    while (queue.length) {
+      const name = queue.pop()!
+      const frag = fragments.get(name)
+      if (!frag) continue
+      const nested = new Set<string>()
+      collectSpreads(frag.def, nested)
+      for (const n of nested) if (!needed.has(n)) {
+        needed.add(n)
+        queue.push(n)
+      }
+    }
+    const extraDefs: DefinitionNode[] = []
+    for (const name of needed) {
+      if (ownFragments.has(name)) continue
+      const frag = fragments.get(name)
+      if (frag) extraDefs.push(frag.def)
+    }
+    const fullDoc: DocumentNode = { kind: Kind.DOCUMENT, definitions: [...doc.definitions, ...extraDefs] }
+    const errors = validate(schema, fullDoc, rules)
+    if (errors.length) {
+      reporter.panicOnBuild({
+        id: "85923",
+        context: {
+          sourceMessage: `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`,
+        },
+      })
+      result.errors++
+      return undefined
+    }
+    return extraDefs.length ? `${tag.text}\n${extraDefs.map((d) => print(d)).join("\n")}` : tag.text
+  }
+
+  for (const tag of parsed) {
+    if (tag.kind === "fragment") continue
+    if (tag.kind === "page") {
+      const file = slash(tag.file)
+      if (!components.has(file)) {
+        if (tag.exportName) reporter.verbose(`Exported query in "${file}" is ignored because the file is not a page component.`)
+        continue
+      }
+      if (result.pageQueries.has(file)) {
+        reporter.warn(`Multiple page queries found in "${file}". Only the first one is used.`)
+        continue
+      }
+      const query = compile(tag)
+      if (query) result.pageQueries.set(file, { query, file })
+    } else {
+      const query = compile(tag)
+      if (!query) continue
+      const name = tag.operationNames[0] ?? `sq${tag.hash}`
+      result.staticQueries.set(tag.hash, {
+        id: `sq--${slash(path.relative(store.getState().program.directory, tag.file)).replace(/[^a-zA-Z0-9-_]/g, "-")}`,
+        hash: tag.hash,
+        name,
+        componentPath: slash(tag.file),
+        query,
+        rawText: tag.text,
+      })
+      const list = result.staticQueriesByFile.get(slash(tag.file)) ?? []
+      list.push(tag.hash)
+      result.staticQueriesByFile.set(slash(tag.file), list)
+    }
+  }
+
+  // update the store like Gatsby's query-watcher does
+  const state = store.getState()
+  for (const [componentPath] of state.components) {
+    const base = componentPath.split("?")[0]!
+    store.dispatch({ type: "QUERY_EXTRACTED", payload: { componentPath, query: result.pageQueries.get(base)?.query ?? "" } })
+  }
+  for (const id of [...state.staticQueryComponents.keys()]) store.dispatch({ type: "REMOVE_STATIC_QUERY", payload: id })
+  for (const sq of result.staticQueries.values()) {
+    store.dispatch({
+      type: "REPLACE_STATIC_QUERY",
+      payload: { id: sq.hash, name: sq.name, componentPath: sq.componentPath, query: sq.query, hash: sq.hash },
+    })
+  }
+  return result
+}

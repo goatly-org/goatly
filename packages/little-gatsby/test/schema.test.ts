@@ -1,0 +1,131 @@
+import { describe, expect, it, beforeEach } from "vitest"
+import { graphql } from "../src/node/gql"
+import { freshState, actionsFor } from "./helpers"
+import { buildSchema, createGraphQLContext } from "../src/node/schema"
+import { createContentDigest } from "../src/node/utils/content-digest"
+import { store } from "../src/node/redux"
+
+async function q(query: string, variables?: Record<string, unknown>) {
+  const schema = await buildSchema()
+  const result = await graphql({ schema, source: query, variableValues: variables, contextValue: createGraphQLContext("/") })
+  if (result.errors) throw new Error(result.errors.map((e) => e.message).join("\n"))
+  return result.data as any
+}
+
+function node(type: string, id: string, data: Record<string, unknown>, parent: string | null = null) {
+  return { id, parent, children: [], internal: { type, contentDigest: createContentDigest(data) }, ...data }
+}
+
+describe("schema", () => {
+  beforeEach(() => freshState())
+
+  it("infers types, filters, sorts and paginates", async () => {
+    const { createNode } = actionsFor()
+    for (let i = 0; i < 10; i++) {
+      await createNode(
+        node("Post", `post-${i}`, {
+          title: `Post ${i}`,
+          views: i * 10,
+          rating: i + 0.5,
+          published: i % 2 === 0,
+          date: `2024-01-${String(i + 1).padStart(2, "0")}`,
+          tags: i % 3 === 0 ? ["a", "b"] : ["c"],
+          frontmatter: { slug: `/post-${i}/`, "weird-key": "x" },
+        }),
+      )
+    }
+    const data = await q(`{
+      allPost(filter: { published: { eq: true } }, sort: { views: DESC }, limit: 2, skip: 1) {
+        totalCount
+        nodes { id title views rating date(formatString: "MMMM DD, YYYY") frontmatter { slug weird_key } }
+        pageInfo { currentPage hasNextPage hasPreviousPage pageCount itemCount perPage }
+        distinct(field: { tags: SELECT })
+      }
+      post(frontmatter: { slug: { eq: "/post-3/" } }) { title }
+      tagged: allPost(filter: { tags: { in: ["a"] } }) { totalCount group(field: { tags: SELECT }) { fieldValue totalCount } }
+      regex: allPost(filter: { title: { regex: "/Post [12]$/" } }) { nodes { title } }
+      max: allPost { max(field: { views: SELECT }) sum(field: { views: SELECT }) }
+    }`)
+    expect(data.allPost.totalCount).toBe(5)
+    expect(data.allPost.nodes.map((n: any) => n.views)).toEqual([60, 40])
+    expect(data.allPost.nodes[0].date).toBe("January 07, 2024")
+    expect(data.allPost.nodes[0].frontmatter).toEqual({ slug: "/post-6/", weird_key: "x" })
+    expect(data.allPost.pageInfo).toEqual({ currentPage: 2, hasNextPage: true, hasPreviousPage: true, pageCount: 3, itemCount: 2, perPage: 2 })
+    expect(data.post.title).toBe("Post 3")
+    expect(data.tagged.totalCount).toBe(4)
+    expect(data.tagged.group).toEqual([
+      { fieldValue: "a", totalCount: 4 },
+      { fieldValue: "b", totalCount: 4 },
+    ])
+    expect(data.regex.nodes.map((n: any) => n.title)).toEqual(["Post 1", "Post 2"])
+    expect(data.max.max).toBe(90)
+    expect(data.max.sum).toBe(450)
+  })
+
+  it("supports createTypes with @link, @dateformat, @proxy, @dontInfer and children fields", async () => {
+    const { createNode, createParentChildLink } = actionsFor("source")
+    await createNode(node("Author", "a1", { name: "Jane", email: "jane@x.dev" }))
+    await createNode(node("Author", "a2", { name: "John", email: "john@x.dev" }))
+    const fileData = node("FileThing", "f1", { path: "/a.md" })
+    await createNode(fileData)
+    const { createNode: createNode2 } = actionsFor("transformer")
+    const child = node("Doc", "d1", { title: "Hello", authorEmail: "jane@x.dev", coAuthors___NODE: ["a2"], created: "2023-05-06T10:00:00Z", "my-field": 3 }, "f1")
+    await createNode2(child)
+    createParentChildLink({ parent: store.getState().flattenedPlugins.length ? (fileData as any) : (fileData as any), child })
+    const { createTypes } = actionsFor("transformer", "createSchemaCustomization")
+    createTypes(`
+      type Doc implements Node {
+        author: Author @link(by: "email", from: "authorEmail")
+        created: Date @dateformat(formatString: "YYYY")
+        myField: Int @proxy(from: "my-field")
+      }
+      type Author implements Node @dontInfer { name: String! }
+    `)
+    const data = await q(`{
+      doc { title author { name } created coAuthors { name } myField parent { id } }
+      fileThing { childDoc { title } childrenDoc { title } }
+      allAuthor(sort: { name: DESC }) { nodes { name } }
+      byAuthor: allDoc(filter: { author: { name: { eq: "Jane" } } }) { totalCount }
+    }`)
+    expect(data.doc).toEqual({ title: "Hello", author: { name: "Jane" }, created: "2023", coAuthors: [{ name: "John" }], myField: 3, parent: { id: "f1" } })
+    expect(data.fileThing.childDoc.title).toBe("Hello")
+    expect(data.fileThing.childrenDoc).toHaveLength(1)
+    expect(data.allAuthor.nodes.map((n: any) => n.name)).toEqual(["John", "Jane"])
+    expect(data.byAuthor.totalCount).toBe(1)
+  })
+
+  it("supports setFieldsOnGraphQLNodeType, createResolvers and createFieldExtension", async () => {
+    freshState([
+      {
+        name: "my-plugin",
+        module: {
+          setFieldsOnGraphQLNodeType: ({ type }: any) =>
+            type.name === "Item" ? { shout: { type: "String", resolve: (s: any) => String(s.name).toUpperCase() } } : {},
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Item: { double: { type: "Int", resolve: (s: any) => s.n * 2 } },
+              Query: { itemCount: { type: "Int", resolve: (_s: any, _a: any, ctx: any) => ctx.nodeModel.findAll({ type: "Item" }).then((r: any) => r.totalCount()) } },
+            }),
+        },
+      },
+    ])
+    const { createNode } = actionsFor("my-plugin")
+    await createNode(node("Item", "i1", { name: "foo", n: 2 }))
+    await createNode(node("Item", "i2", { name: "bar", n: 5 }))
+    const { createFieldExtension, createTypes } = actionsFor("my-plugin", "createSchemaCustomization")
+    createFieldExtension({
+      name: "plus",
+      args: { by: "Int" },
+      extend(options: any, prev: any) {
+        return { resolve: (s: any, a: any, c: any, i: any) => (prev.resolve ? prev.resolve(s, a, c, i) : s[i.fieldName]) + options.by }
+      },
+    })
+    createTypes(`type Item implements Node { n: Int @plus(by: 100) }`)
+    const data = await q(`{ allItem(sort: { shout: ASC }) { nodes { shout double n } } itemCount }`)
+    expect(data.allItem.nodes).toEqual([
+      { shout: "BAR", double: 10, n: 105 },
+      { shout: "FOO", double: 4, n: 102 },
+    ])
+    expect(data.itemCount).toBe(2)
+  })
+})

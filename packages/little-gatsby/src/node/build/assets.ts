@@ -1,0 +1,88 @@
+import fs from "node:fs"
+import path from "node:path"
+import { slash } from "../utils/paths"
+
+export interface ManifestChunk {
+  file: string
+  src?: string
+  name?: string
+  isEntry?: boolean
+  isDynamicEntry?: boolean
+  imports?: string[]
+  dynamicImports?: string[]
+  css?: string[]
+  assets?: string[]
+}
+export type Manifest = Record<string, ManifestChunk>
+
+export interface PageAssets {
+  scripts: string[]
+  modulePreloads: string[]
+  stylesheets: string[]
+}
+
+export function readManifest(publicDir: string): Manifest {
+  const file = path.join(publicDir, ".vite", "manifest.json")
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as Manifest
+  return manifest
+}
+
+/** Resolves script/modulepreload/stylesheet URLs for page component chunks from the Vite manifest. */
+export class AssetResolver {
+  private cache = new Map<string, PageAssets>()
+  private entryKey: string
+  constructor(
+    private manifest: Manifest,
+    private root: string,
+    private base: string,
+  ) {
+    this.entryKey = Object.keys(manifest).find((k) => manifest[k]!.isEntry) ?? ""
+    if (!this.entryKey) throw new Error("Client entry not found in the Vite manifest")
+  }
+
+  private url(file: string) {
+    return `${this.base}${file}`
+  }
+
+  private collect(key: string, js: Set<string>, css: Set<string>, seen: Set<string>) {
+    if (seen.has(key)) return
+    seen.add(key)
+    const chunk = this.manifest[key]
+    if (!chunk) return
+    js.add(chunk.file)
+    for (const c of chunk.css ?? []) css.add(c)
+    for (const k of chunk.imports ?? []) this.collect(k, js, css, seen)
+  }
+
+  private keyFor(componentPath: string): string | undefined {
+    const rel = slash(path.relative(this.root, componentPath))
+    if (this.manifest[rel]) return rel
+    const base = rel.split("?")[0]!
+    if (this.manifest[base]) return base
+    return Object.keys(this.manifest).find((k) => this.manifest[k]!.src === rel || this.manifest[k]!.src === base)
+  }
+
+  forComponents(componentPaths: string[]): PageAssets {
+    const cacheKey = componentPaths.join("|")
+    const cached = this.cache.get(cacheKey)
+    if (cached) return cached
+    const entryJs = new Set<string>()
+    const css = new Set<string>()
+    const seen = new Set<string>()
+    this.collect(this.entryKey, entryJs, css, seen)
+    const pageJs = new Set<string>()
+    for (const c of componentPaths) {
+      const key = this.keyFor(c)
+      if (key) this.collect(key, pageJs, css, seen)
+    }
+    const entryFile = this.manifest[this.entryKey]!.file
+    const preloads = [...entryJs, ...pageJs].filter((f) => f !== entryFile)
+    const assets: PageAssets = {
+      scripts: [this.url(entryFile)],
+      modulePreloads: preloads.map((f) => this.url(f)),
+      stylesheets: [...css].map((f) => this.url(f)),
+    }
+    this.cache.set(cacheKey, assets)
+    return assets
+  }
+}

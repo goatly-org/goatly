@@ -1,0 +1,257 @@
+import fs from "node:fs"
+import path from "node:path"
+import { loadEnv } from "vite"
+import { apiRunnerNode, waitForCascade } from "./api-runner"
+import { getCache, persistCaches, setCacheRoot } from "./cache"
+import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
+import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
+import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
+import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
+import { loadPlugins } from "./plugins/load-plugins"
+import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
+import { graphqlForApis } from "./query/graphql-runner"
+import { emitter, store } from "./redux"
+import { reporter } from "./reporter"
+import { buildSchema } from "./schema"
+import { deleteNode } from "./actions"
+import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { createContentDigest } from "./utils/content-digest"
+import { resolveApiFile } from "./loader/import-module"
+import { runtimeName } from "./utils/runtime"
+import type { Node } from "./types"
+
+export interface BootstrapOptions {
+  directory: string
+  command: "build" | "develop"
+  prefixPaths?: boolean
+  host?: string
+  port?: number
+  verbose?: boolean
+  /** Do not run createPages & query extraction (used by tests) */
+  skipPages?: boolean
+}
+
+export interface BootstrapResult {
+  queries: CompiledQueries
+  cacheRestored: boolean
+}
+
+const LITTLE_GATSBY_VERSION = "0.1.0"
+const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
+
+function loadEnvFiles(directory: string, command: string) {
+  const mode = process.env.GATSBY_ACTIVE_ENV || process.env.NODE_ENV || (command === "build" ? "production" : "development")
+  const env = loadEnv(mode, directory, "")
+  for (const [key, value] of Object.entries(env)) if (process.env[key] === undefined) process.env[key] = value
+}
+
+function computeCacheKey(directory: string): string {
+  const { flattenedPlugins, config } = store.getState()
+  const files: string[] = []
+  for (const base of ["gatsby-config", "gatsby-node"]) {
+    const f = resolveApiFile(directory, base)
+    if (f) files.push(fs.readFileSync(f, "utf8"))
+  }
+  for (const p of flattenedPlugins) {
+    if (p.gatsbyNodePath && !p.gatsbyNodePath.includes("node_modules")) files.push(fs.readFileSync(p.gatsbyNodePath, "utf8"))
+  }
+  return createContentDigest({
+    version: LITTLE_GATSBY_VERSION,
+    runtime: runtimeName.split(".")[0],
+    plugins: flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`),
+    trailingSlash: config.trailingSlash,
+    files,
+  })
+}
+
+function safeJson(v: unknown) {
+  try {
+    return JSON.stringify(v, (_k, val) => (typeof val === "function" ? String(val) : val instanceof RegExp ? String(val) : val))
+  } catch {
+    return ""
+  }
+}
+
+function findRootAncestor(node: Node): Node {
+  let current = node
+  const seen = new Set<string>()
+  while (current.parent && !seen.has(current.id)) {
+    seen.add(current.id)
+    const parent = getNode(current.parent)
+    if (!parent) break
+    current = parent
+  }
+  return current
+}
+
+/** Deletes nodes whose root ancestor was not created/touched during sourcing (Gatsby semantics). */
+function deleteStaleNodes() {
+  const { nodesTouched, statefulSourcePlugins } = store.getState()
+  const stale: Node[] = []
+  for (const node of getDataStore().iterateNodes()) {
+    if (statefulSourcePlugins.has(node.internal.owner ?? "")) continue
+    if (node.internal.type === "SitePage") {
+      stale.push(node)
+      continue
+    }
+    const root = findRootAncestor(node)
+    if (!nodesTouched.has(root.id) && !statefulSourcePlugins.has(root.internal.owner ?? "")) stale.push(node)
+  }
+  for (const node of stale) if (getNode(node.id)) deleteNode(node, { name: node.internal.owner ?? "internal" })
+  if (stale.length) reporter.verbose(`Deleted ${stale.length} stale nodes`)
+}
+
+async function initDataStore(config: ReturnType<typeof normalizeConfig>, cacheDir: string): Promise<DataStore> {
+  let ds: DataStore
+  if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir })
+  else if (config.datastore) ds = config.datastore
+  else ds = new MemoryDataStore({ cacheDir })
+  setDataStore(ds)
+  return ds
+}
+
+/**
+ * Runs Gatsby's bootstrap sequence:
+ * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
+ * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
+ * createPages → createPagesStatefully → query extraction → onPostBootstrap.
+ */
+export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+  const directory = path.resolve(options.directory)
+  process.chdir(directory)
+  if (options.verbose) reporter.setVerbose(true)
+  reporter.isBuild = options.command === "build"
+  loadEnvFiles(directory, options.command)
+  registerGatsbyModuleHooks()
+
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  fs.mkdirSync(cacheDir, { recursive: true })
+  setCacheRoot(cacheDir)
+
+  let activity = reporter.activityTimer("load gatsby config")
+  activity.start()
+  const { config: rawConfig } = await loadConfigFile(directory)
+  const config = normalizeConfig(typeof rawConfig === "function" ? await rawConfig({}) : rawConfig)
+  const sitePackageJson = readSitePackageJson(directory)
+  store.dispatch({
+    type: "SET_PROGRAM",
+    payload: {
+      directory,
+      command: options.command,
+      sitePackageJson,
+      prefixPaths: !!options.prefixPaths || process.env.PREFIX_PATHS === "true",
+      host: options.host ?? "localhost",
+      port: options.port ?? 8000,
+      verbose: !!options.verbose,
+      extensions: DEFAULT_EXTENSIONS,
+      browserslist: [],
+      publicDir,
+      cacheDir,
+    },
+  })
+  activity.end()
+
+  activity = reporter.activityTimer("load plugins")
+  activity.start()
+  const siteMetadata = config.siteMetadata
+  const flattenedPlugins = await loadPlugins({
+    rootDir: directory,
+    plugins: config.plugins,
+    siteMetadata,
+    internalPluginsBefore: [createDataBridgePlugin(), createProd404Plugin()],
+    createPageCreator: (opts) => createPageCreatorPlugin(opts),
+  })
+  store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config, siteMetadata } })
+  store.dispatch({ type: "SET_SITE_FLATTENED_PLUGINS", payload: flattenedPlugins })
+  activity.end()
+
+  // resolvable extensions (e.g. .mdx from gatsby-plugin-mdx)
+  const extraExtensions = (await apiRunnerNode("resolvableExtensions", { traceId: "initial-resolvableExtensions" })).flat() as string[]
+  store.dispatch({
+    type: "SET_PROGRAM",
+    payload: { extensions: [...new Set([...DEFAULT_EXTENSIONS, ...extraExtensions.filter((e) => typeof e === "string")])] },
+  })
+
+  await apiRunnerNode("onPluginInit", {})
+  await apiRunnerNode("onPreInit", {})
+
+  // cache invalidation when plugins / config / gatsby-node changed
+  activity = reporter.activityTimer("initialize cache")
+  activity.start()
+  const metaFile = path.join(cacheDir, "little-gatsby-cache.json")
+  const cacheKey = computeCacheKey(directory)
+  let previousKey: string | undefined
+  try {
+    previousKey = JSON.parse(fs.readFileSync(metaFile, "utf8")).cacheKey
+  } catch {}
+  if (previousKey && previousKey !== cacheKey) {
+    reporter.info("We've detected changes to plugins, config or gatsby-node – deleting the cache")
+    for (const sub of ["data", "caches"]) fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
+    setCacheRoot(cacheDir)
+  }
+  const ds = await initDataStore(config, cacheDir)
+  const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  if (cacheRestored) {
+    let max = 0
+    for (const n of ds.iterateNodes()) if ((n.internal.counter ?? 0) > max) max = n.internal.counter ?? 0
+    store.getState().status.LAST_NODE_COUNTER = max
+    reporter.verbose(`Restored ${ds.countNodes()} nodes from cache`)
+  }
+  fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
+  activity.end()
+
+  await apiRunnerNode("onPreBootstrap", {})
+
+  activity = reporter.activityTimer("source and transform nodes")
+  activity.start()
+  store.getState().nodesTouched.clear()
+  await apiRunnerNode("sourceNodes", { traceId: "initial-sourceNodes", waitForCascadingActions: true, webhookBody: {} })
+  await waitForCascade("initial-sourceNodes")
+  deleteStaleNodes()
+  activity.setStatus(`${ds.countNodes()} nodes`)
+  activity.end()
+
+  activity = reporter.activityTimer("building schema")
+  activity.start()
+  await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
+  await buildSchema()
+  activity.end()
+
+  let queries: CompiledQueries = { pageQueries: new Map(), staticQueries: new Map(), staticQueriesByFile: new Map(), errors: 0 }
+  if (!options.skipPages) {
+    activity = reporter.activityTimer("createPages")
+    activity.start()
+    await apiRunnerNode("createPages", { graphql: graphqlForApis, traceId: "initial-createPages", waitForCascadingActions: true })
+    await waitForCascade("initial-createPages")
+    activity.end()
+    activity = reporter.activityTimer("createPagesStatefully")
+    activity.start()
+    await apiRunnerNode("createPagesStatefully", {
+      graphql: graphqlForApis,
+      traceId: "initial-createPagesStatefully",
+      waitForCascadingActions: true,
+    })
+    await waitForCascade("initial-createPagesStatefully")
+    await waitForCascade()
+    activity.setStatus(`${store.getState().pages.size} pages`)
+    activity.end()
+
+    activity = reporter.activityTimer("extract queries from components")
+    activity.start()
+    queries = await extractAndCompileQueries()
+    activity.end()
+  }
+
+  await apiRunnerNode("onPostBootstrap", {})
+  store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
+  reporter.info(`bootstrap finished - ${runtimeName}`)
+  return { queries, cacheRestored }
+}
+
+export async function persistState() {
+  persistCaches()
+  await getDataStore().persist?.()
+}
+
+export { emitter, getCache }

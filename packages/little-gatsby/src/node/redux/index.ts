@@ -1,0 +1,363 @@
+import { EventEmitter } from "node:events"
+import { getDataStore } from "../datastore"
+import type {
+  ComponentState,
+  FlattenedPlugin,
+  Job,
+  Node,
+  NormalizedConfig,
+  Page,
+  ProgramState,
+  Redirect,
+  Slice,
+  StaticQueryState,
+} from "../types"
+
+export interface SchemaCustomizationState {
+  types: Array<{ typeOrTypeDef: unknown; plugin?: { name: string } }>
+  fieldExtensions: Record<string, any>
+  thirdPartySchemas: unknown[]
+  printConfig: null | Record<string, unknown>
+  context: Record<string, unknown>
+  composer: unknown
+}
+
+export interface State {
+  program: ProgramState
+  config: NormalizedConfig
+  flattenedPlugins: FlattenedPlugin[]
+  pages: Map<string, Page>
+  slices: Map<string, Slice>
+  slicesByTemplate: Map<string, Set<string>>
+  components: Map<string, ComponentState>
+  staticQueryComponents: Map<string, StaticQueryState>
+  redirects: Redirect[]
+  status: { plugins: Record<string, Record<string, unknown>>; PLUGINS_HASH: string; LAST_NODE_COUNTER: number }
+  schema: unknown
+  schemaCustomization: SchemaCustomizationState
+  inferenceMetadata: { step: string; typeMap: Record<string, unknown> }
+  webpack: Record<string, unknown>
+  babelrc: { stages: Record<string, { plugins: any[]; presets: any[]; options: Record<string, unknown> }> }
+  jobs: { active: any[]; done: any[] }
+  jobsV2: { incomplete: Map<string, { job: Job }>; complete: Map<string, { result: unknown }> }
+  requestHeaders: Map<string, Record<string, string>>
+  statefulSourcePlugins: Set<string>
+  /** node ids touched during the current sourcing run (stale node GC) */
+  nodesTouched: Set<string>
+  themes: Record<string, unknown>
+  nodeManifests: unknown[]
+  remoteFileAllowedUrls: Set<string>
+  /** Kept for plugins poking at legacy state */
+  nodes?: Map<string, Node>
+  [key: string]: unknown
+}
+
+export interface Action {
+  type: string
+  payload?: any
+  plugin?: { name: string; [key: string]: unknown } | null
+  [key: string]: unknown
+}
+
+function initialState(): State {
+  return {
+    program: {
+      directory: process.cwd(),
+      command: "build",
+      sitePackageJson: {},
+      prefixPaths: false,
+      host: "localhost",
+      port: 8000,
+      extensions: [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"],
+      browserslist: [],
+      publicDir: "",
+      cacheDir: "",
+    },
+    config: {
+      siteMetadata: {},
+      plugins: [],
+      pathPrefix: "",
+      assetPrefix: "",
+      trailingSlash: "always",
+      polyfill: false,
+      jsxRuntime: "automatic",
+      graphqlTypegen: false,
+      flags: {},
+      mapping: {},
+      headers: [],
+    },
+    flattenedPlugins: [],
+    pages: new Map(),
+    slices: new Map(),
+    slicesByTemplate: new Map(),
+    components: new Map(),
+    staticQueryComponents: new Map(),
+    redirects: [],
+    status: { plugins: {}, PLUGINS_HASH: "", LAST_NODE_COUNTER: 0 },
+    schema: null,
+    schemaCustomization: {
+      types: [],
+      fieldExtensions: {},
+      thirdPartySchemas: [],
+      printConfig: null,
+      context: {},
+      composer: null,
+    },
+    inferenceMetadata: { step: "initialBuild", typeMap: {} },
+    webpack: {},
+    babelrc: { stages: {} },
+    jobs: { active: [], done: [] },
+    jobsV2: { incomplete: new Map(), complete: new Map() },
+    requestHeaders: new Map(),
+    statefulSourcePlugins: new Set(),
+    nodesTouched: new Set(),
+    themes: {},
+    nodeManifests: [],
+    remoteFileAllowedUrls: new Set(),
+  }
+}
+
+let state: State = initialState()
+
+/**
+ * Internal event emitter – every dispatched action is also emitted under its type,
+ * exactly like Gatsby's `emitter` so plugins listening for e.g. `CREATE_PAGE`,
+ * `DELETE_PAGE` or `BOOTSTRAP_FINISHED` keep working.
+ */
+class GatsbyEmitter extends EventEmitter {}
+export const emitter = new GatsbyEmitter()
+emitter.setMaxListeners(1000)
+
+function reduce(s: State, action: Action) {
+  const ds = getDataStore()
+  switch (action.type) {
+    case "SET_PROGRAM":
+      s.program = { ...s.program, ...action.payload }
+      break
+    case "SET_SITE_CONFIG":
+      s.config = action.payload
+      break
+    case "SET_SITE_FLATTENED_PLUGINS":
+      s.flattenedPlugins = action.payload
+      break
+    case "CREATE_NODE": {
+      const node = action.payload as Node
+      ds.setNode(node, action.oldNode as Node | undefined)
+      s.nodesTouched.add(node.id)
+      if (node.internal.counter && node.internal.counter > s.status.LAST_NODE_COUNTER) {
+        s.status.LAST_NODE_COUNTER = node.internal.counter
+      }
+      break
+    }
+    case "ADD_FIELD_TO_NODE":
+    case "ADD_CHILD_NODE_TO_PARENT_NODE": {
+      const node = action.payload as Node
+      ds.setNode(node)
+      break
+    }
+    case "DELETE_NODE": {
+      if (action.payload) {
+        ds.deleteNode(action.payload as Node)
+        s.nodesTouched.delete((action.payload as Node).id)
+      }
+      break
+    }
+    case "TOUCH_NODE":
+      s.nodesTouched.add(action.payload as string)
+      break
+    case "CREATE_PAGE": {
+      const page = action.payload as Page
+      s.pages.set(page.path, page)
+      let component = s.components.get(page.componentPath)
+      if (!component) {
+        component = {
+          componentPath: page.componentPath,
+          componentChunkName: page.componentChunkName,
+          query: "",
+          pages: new Set(),
+          isInBootstrap: true,
+        }
+        s.components.set(page.componentPath, component)
+      }
+      component.pages.add(page.path)
+      break
+    }
+    case "DELETE_PAGE": {
+      const page = s.pages.get(action.payload.path)
+      if (page) {
+        s.pages.delete(page.path)
+        const component = s.components.get(page.componentPath)
+        if (component) {
+          component.pages.delete(page.path)
+          if (component.pages.size === 0 && !component.isSlice) s.components.delete(page.componentPath)
+        }
+      }
+      break
+    }
+    case "CREATE_SLICE": {
+      const slice = action.payload as Slice
+      s.slices.set(slice.name, slice)
+      if (!s.components.has(slice.componentPath)) {
+        s.components.set(slice.componentPath, {
+          componentPath: slice.componentPath,
+          componentChunkName: slice.componentChunkName,
+          query: "",
+          pages: new Set(),
+          isInBootstrap: true,
+          isSlice: true,
+        })
+      }
+      break
+    }
+    case "CREATE_REDIRECT": {
+      s.redirects.push(action.payload)
+      break
+    }
+    case "SET_PLUGIN_STATUS": {
+      const name = action.plugin?.name ?? "unknown"
+      s.status.plugins[name] = { ...s.status.plugins[name], ...action.payload }
+      break
+    }
+    case "CREATE_TYPES": {
+      const types = Array.isArray(action.payload) ? action.payload : [action.payload]
+      for (const typeOrTypeDef of types) s.schemaCustomization.types.push({ typeOrTypeDef, plugin: action.plugin ?? undefined })
+      break
+    }
+    case "CREATE_FIELD_EXTENSION": {
+      const { name, extension } = action.payload
+      s.schemaCustomization.fieldExtensions[name] = extension
+      break
+    }
+    case "ADD_THIRD_PARTY_SCHEMA":
+      s.schemaCustomization.thirdPartySchemas.push(action.payload)
+      break
+    case "PRINT_SCHEMA_REQUESTED":
+      s.schemaCustomization.printConfig = action.payload
+      break
+    case "CREATE_RESOLVER_CONTEXT":
+      s.schemaCustomization.context = { ...s.schemaCustomization.context, ...action.payload }
+      break
+    case "CLEAR_SCHEMA_CUSTOMIZATION":
+      s.schemaCustomization = { ...initialState().schemaCustomization, composer: s.schemaCustomization.composer }
+      break
+    case "SET_SCHEMA":
+      s.schema = action.payload
+      break
+    case "SET_SCHEMA_COMPOSER":
+      s.schemaCustomization.composer = action.payload
+      break
+    case "QUERY_EXTRACTED": {
+      const component = s.components.get(action.payload.componentPath)
+      if (component) component.query = action.payload.query
+      break
+    }
+    case "REPLACE_STATIC_QUERY":
+      s.staticQueryComponents.set(action.payload.id, action.payload)
+      break
+    case "REMOVE_STATIC_QUERY":
+      s.staticQueryComponents.delete(action.payload)
+      break
+    case "SET_WEBPACK_CONFIG":
+      s.webpack = deepMerge(s.webpack, action.payload)
+      break
+    case "REPLACE_WEBPACK_CONFIG":
+      s.webpack = action.payload
+      break
+    case "SET_BABEL_OPTIONS":
+    case "SET_BABEL_PLUGIN":
+    case "SET_BABEL_PRESET": {
+      const stage = (action.payload?.stage as string) ?? "develop"
+      const entry = (s.babelrc.stages[stage] ??= { plugins: [], presets: [], options: {} })
+      if (action.type === "SET_BABEL_OPTIONS") Object.assign(entry.options, action.payload.options)
+      if (action.type === "SET_BABEL_PLUGIN") entry.plugins.push(action.payload)
+      if (action.type === "SET_BABEL_PRESET") entry.presets.push(action.payload)
+      break
+    }
+    case "CREATE_JOB":
+    case "SET_JOB":
+      s.jobs.active = s.jobs.active.filter((j) => j.id !== action.payload.id).concat(action.payload)
+      break
+    case "END_JOB":
+      s.jobs.active = s.jobs.active.filter((j) => j.id !== action.payload.id)
+      s.jobs.done.push(action.payload)
+      break
+    case "CREATE_JOB_V2":
+      s.jobsV2.incomplete.set(action.payload.job.contentDigest, { job: action.payload.job })
+      break
+    case "END_JOB_V2":
+      s.jobsV2.incomplete.delete(action.payload.jobContentDigest)
+      s.jobsV2.complete.set(action.payload.jobContentDigest, { result: action.payload.result })
+      break
+    case "SET_REQUEST_HEADERS":
+      s.requestHeaders.set(action.payload.domain, action.payload.headers)
+      break
+    case "ENABLE_STATEFUL_SOURCE_PLUGIN":
+      if (action.plugin?.name) s.statefulSourcePlugins.add(action.plugin.name)
+      break
+    case "ADD_REMOTE_FILE_ALLOWED_URL":
+      for (const url of [].concat(action.payload)) s.remoteFileAllowedUrls.add(url)
+      break
+    case "CREATE_NODE_MANIFEST":
+      s.nodeManifests.push(action.payload)
+      break
+    case "SET_SITE_THEMES":
+      s.themes = action.payload
+      break
+  }
+}
+
+export function deepMerge(target: any, source: any): any {
+  if (Array.isArray(target) && Array.isArray(source)) return [...target, ...source]
+  if (isPlainObject(target) && isPlainObject(source)) {
+    const out: any = { ...target }
+    for (const key of Object.keys(source)) out[key] = key in target ? deepMerge(target[key], source[key]) : source[key]
+    return out
+  }
+  return source
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+}
+
+type Listener = () => void
+const listeners = new Set<Listener>()
+
+function dispatchOne(action: Action) {
+  if (!action || typeof action !== "object") return
+  reduce(state, action)
+  emitter.emit(action.type, action)
+  if (listeners.size) for (const l of listeners) l()
+}
+
+/**
+ * A tiny redux compatible store. Supports dispatching arrays of actions and thunks,
+ * like Gatsby's store (which uses redux-thunk + multi middleware).
+ */
+export const store = {
+  getState(): State {
+    return state
+  },
+  dispatch(action: Action | Action[] | ((dispatch: any, getState: () => State) => any)): any {
+    if (typeof action === "function") return action(store.dispatch, store.getState)
+    if (Array.isArray(action)) {
+      for (const a of action) store.dispatch(a)
+      return action
+    }
+    dispatchOne(action)
+    return action
+  },
+  subscribe(listener: Listener) {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+  replaceReducer() {
+    throw new Error("replaceReducer is not supported by little-gatsby")
+  },
+}
+
+export function resetStore() {
+  state = initialState()
+  emitter.removeAllListeners()
+  listeners.clear()
+}

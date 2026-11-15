@@ -1,0 +1,184 @@
+import path from "node:path"
+import { mergeConfig, type InlineConfig, type PluginOption } from "vite"
+import react from "@vitejs/plugin-react"
+import { store } from "../redux"
+import { reporter } from "../reporter"
+import { apiRunnerNode } from "../api-runner"
+import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
+import { clientEntry, routerIndex, runtimeIndex, ssrEntry } from "./paths"
+import { slash } from "../utils/paths"
+
+export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
+
+/** Values exposed to the bundle like Gatsby's DefinePlugin globals. */
+export function getDefines(stage: ViteStage): Record<string, string> {
+  const { config, program } = store.getState()
+  const prefixPaths = program.prefixPaths
+  const basePath = (prefixPaths && config.pathPrefix) || ""
+  const assetPrefix = (prefixPaths && config.assetPrefix) || ""
+  const pathPrefix = assetPrefix ? `${assetPrefix}${basePath}` : basePath
+  const defines: Record<string, string> = {
+    __PATH_PREFIX__: JSON.stringify(pathPrefix),
+    __BASE_PATH__: JSON.stringify(basePath),
+    __ASSET_PREFIX__: JSON.stringify(assetPrefix),
+    __TRAILING_SLASH__: JSON.stringify(config.trailingSlash),
+    "process.env.BUILD_STAGE": JSON.stringify(stage),
+    "process.env.GATSBY_SLICES": JSON.stringify(true),
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.startsWith("GATSBY_") && value !== undefined) defines[`process.env.${key}`] = JSON.stringify(value)
+  }
+  return defines
+}
+
+/**
+ * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
+ * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
+ * DefinePlugin definitions) are translated. Everything else is ignored.
+ */
+async function runWebpackCompat(stage: ViteStage): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+  const plugins = store.getState().flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
+  if (plugins.length === 0) return { alias: {}, define: {} }
+  store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
+  const marker = (kind: string) => (...args: unknown[]) => ({ __lgWebpackPlugin: kind, args })
+  const rule = (kind: string) => (options: unknown = {}) => ({ __lgRule: kind, options })
+  const pluginsHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => marker(kind) })
+  const rulesHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => rule(kind) })
+  const loadersHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => (options: unknown) => ({ loader: kind, options }) })
+  const config = { mode: stage.startsWith("build") ? "production" : "development", resolve: { alias: {}, extensions: [] }, module: { rules: [] }, plugins: [] }
+  await apiRunnerNode("onCreateWebpackConfig", {
+    stage,
+    getConfig: () => config,
+    rules: rulesHelper,
+    loaders: loadersHelper,
+    plugins: pluginsHelper,
+  })
+  const webpack = store.getState().webpack as any
+  const alias: Record<string, string> = {}
+  const define: Record<string, string> = {}
+  const rawAlias = webpack?.resolve?.alias
+  if (rawAlias && typeof rawAlias === "object" && !Array.isArray(rawAlias)) {
+    for (const [k, v] of Object.entries(rawAlias)) if (typeof v === "string") alias[k.replace(/\$$/, "")] = v
+  }
+  for (const p of webpack?.plugins ?? []) {
+    if (p?.__lgWebpackPlugin === "define" && p.args?.[0]) Object.assign(define, p.args[0])
+    else if (p?.definitions) Object.assign(define, p.definitions)
+  }
+  const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
+  if (ignored.length) reporter.verbose(`onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`)
+  return { alias, define }
+}
+
+async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
+  const results = await apiRunnerNode("onCreateViteConfig", { stage, getConfig: () => base })
+  let merged = base
+  for (const r of results) if (r && typeof r === "object") merged = mergeConfig(merged, r as InlineConfig)
+  return merged
+}
+
+export interface CreateViteConfigOptions {
+  stage: ViteStage
+  ctx: LittleGatsbyPluginContext
+}
+
+export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions): Promise<InlineConfig> {
+  const { config, program } = store.getState()
+  const directory = program.directory
+  const isBuild = stage.startsWith("build")
+  const isSSR = stage === "build-html" || stage === "develop-html"
+  const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
+  const webpackCompat = await runWebpackCompat(stage)
+  await apiRunnerNode("onCreateBabelConfig", { stage })
+
+  const alias = [
+    { find: /^gatsby$/, replacement: runtimeIndex },
+    { find: /^gatsby-link$/, replacement: runtimeIndex },
+    { find: /^gatsby-script$/, replacement: runtimeIndex },
+    { find: /^little-gatsby$/, replacement: runtimeIndex },
+    { find: /^@reach\/router$/, replacement: routerIndex },
+    { find: /^@gatsbyjs\/reach-router$/, replacement: routerIndex },
+    { find: /^little-gatsby\/router$/, replacement: routerIndex },
+    ...Object.entries(webpackCompat.alias).map(([find, replacement]) => ({ find, replacement })),
+  ]
+
+  const reactPlugin = react({
+    jsxRuntime: config.jsxRuntime,
+    jsxImportSource: config.jsxImportSource,
+    include: /\.(mdx|[jt]sx?|mjs)$/,
+  }) as PluginOption
+
+  let viteConfig: InlineConfig = {
+    configFile: false,
+    root: directory,
+    base: `${prefix}/`,
+    mode: isBuild ? "production" : "development",
+    publicDir: path.join(directory, "static"),
+    cacheDir: path.join(program.cacheDir, "vite"),
+    logLevel: process.env.LITTLE_GATSBY_VITE_LOG ? "info" : "warn",
+    clearScreen: false,
+    appType: "custom",
+    envPrefix: ["GATSBY_", "VITE_"],
+    define: { ...getDefines(stage), ...webpackCompat.define },
+    resolve: {
+      alias,
+      dedupe: ["react", "react-dom"],
+    },
+    oxc: {
+      include: /\.(m?[jt]s|[jt]sx)$/,
+      exclude: /\/node_modules\/(?!gatsby-theme-)/,
+      jsx: {
+        runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
+        importSource: config.jsxImportSource,
+      },
+    } as any,
+    plugins: [littleGatsbyVitePlugin(ctx), reactPlugin],
+    optimizeDeps: {
+      exclude: ["little-gatsby", "gatsby"],
+      entries: [],
+    },
+    server: {
+      middlewareMode: true,
+      hmr: true,
+      watch: { ignored: ["**/.cache/**", "**/public/**", "**/*.lg-*.mjs"] },
+    },
+    ssr: {
+      noExternal: isBuild ? true : undefined,
+      external: isBuild ? ["react", "react-dom", "react-dom/server", "react-dom/static", "react/jsx-runtime", "react/jsx-dev-runtime"] : undefined,
+    },
+    build: isSSR
+      ? {
+          ssr: ssrEntry,
+          outDir: path.join(program.cacheDir, "page-ssr"),
+          emptyOutDir: true,
+          copyPublicDir: false,
+          minify: false,
+          sourcemap: false,
+          reportCompressedSize: false,
+          rolldownOptions: {
+            output: { format: "esm", entryFileNames: "render-page.mjs", chunkFileNames: "chunks/[name]-[hash].mjs" },
+          },
+        }
+      : {
+          outDir: program.publicDir,
+          emptyOutDir: false,
+          manifest: true,
+          assetsDir: "assets",
+          sourcemap: false,
+          reportCompressedSize: false,
+          modulePreload: { polyfill: false },
+          rolldownOptions: {
+            input: { app: clientEntry },
+          },
+        },
+  }
+  if (config.vite) {
+    const user = typeof config.vite === "function" ? await config.vite({ command: isBuild ? "build" : "serve", stage }) : config.vite
+    if (user) viteConfig = mergeConfig(viteConfig, user)
+  }
+  viteConfig = await runViteConfigApi(stage, viteConfig)
+  return viteConfig
+}
+
+export function pageComponentEntries(): string[] {
+  return [...store.getState().components.keys()].map((c) => slash(c.split("?")[0]!))
+}

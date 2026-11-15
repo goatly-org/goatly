@@ -1,0 +1,83 @@
+{
+  "name": "little-gatsby",
+  "version": "0.1.0",
+  "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 19 – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "little-gatsby": "./bin/little-gatsby.js",
+    "gatsby": "./bin/little-gatsby.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "types"
+  ],
+  "types": "./types/index.d.ts",
+  "main": "./dist/runtime/index.js",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/runtime/index.js"
+    },
+    "./graphql": {
+      "types": "./types/graphql.d.ts",
+      "default": "./dist/graphql.js"
+    },
+    "./node": {
+      "types": "./types/node.d.ts",
+      "default": "./dist/node/index.js"
+    },
+    "./reporter": {
+      "types": "./types/reporter.d.ts",
+      "default": "./dist/reporter.js"
+    },
+    "./utils": {
+      "default": "./dist/utils.js"
+    },
+    "./router": {
+      "types": "./types/router.d.ts",
+      "default": "./dist/runtime/router/index.js"
+    },
+    "./runtime/*": "./dist/runtime/*.js",
+    "./compat/*": "./dist/compat/*",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@sindresorhus/slugify": "^2.2.1",
+    "@vitejs/plugin-react": "^6.3.0",
+    "dayjs": "^1.11.23",
+    "graphql": "^16.15.0",
+    "graphql-compose": "^9.3.0",
+    "joi": "^18.0.0",
+    "magic-string": "^0.30.21",
+    "node-object-hash": "^2.3.10",
+    "oxc-parser": "^0.158.0",
+    "picocolors": "^1.1.1",
+    "picomatch": "^4.0.3",
+    "rolldown": "^1.3.2",
+    "sirv": "^3.0.2",
+    "tinyglobby": "^0.2.17",
+    "vite": "^8.3.8"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/picomatch": "^4.0.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "^0.23.7"
+  }
+}

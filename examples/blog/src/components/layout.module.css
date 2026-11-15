@@ -1,0 +1,29 @@
+.wrapper {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+.header {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 0.75rem;
+}
+.brand {
+  font-weight: 700;
+  text-decoration: none;
+}
+.active {
+  text-decoration: underline;
+  font-weight: 600;
+}
+.search {
+  font-size: 0.85rem;
+}
+.footer {
+  margin-top: 3rem;
+  color: #777;
+  font-size: 0.85rem;
+}

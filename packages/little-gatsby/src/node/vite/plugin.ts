@@ -1,0 +1,163 @@
+import fs from "node:fs"
+import path from "node:path"
+import type { Plugin, ViteDevServer } from "vite"
+import { store } from "../redux"
+import { resolveApiFile } from "../loader/import-module"
+import { isCommonJsSource } from "../plugins/static-exports"
+import { rankRoutes, pick } from "../../runtime/router/utils"
+import { slash } from "../utils/paths"
+import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
+import { runtimeDir } from "./paths"
+
+export const VIRTUAL = {
+  asyncRequires: "virtual:little-gatsby/async-requires",
+  browserPlugins: "virtual:little-gatsby/browser-plugins",
+  ssrPlugins: "virtual:little-gatsby/ssr-plugins",
+  html: "virtual:little-gatsby/html",
+  matchPaths: "virtual:little-gatsby/match-paths",
+  redirects: "virtual:little-gatsby/redirects",
+  runtimeConfig: "virtual:little-gatsby/runtime-config",
+  staticQueryPrefix: "virtual:little-gatsby/static-query/",
+} as const
+
+export interface LittleGatsbyPluginContext {
+  command: "build" | "develop"
+  buildHash: string
+  devSSR: boolean
+  /** returns the result of a static query by hash */
+  getStaticQueryResult(hash: string): unknown
+}
+
+function serializeOptions(options: unknown): string {
+  return JSON.stringify(options ?? {}, (key, value) => {
+    if (typeof value === "function") return undefined
+    if (value instanceof RegExp) return value.toString()
+    if (value && typeof value === "object" && "module" in value && "resolve" in value && "pluginOptions" in value) {
+      const { module: _m, gatsbyNodeModule: _g, ...rest } = value as any
+      return rest
+    }
+    return value
+  })
+}
+
+export function getPageComponents(): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const component of store.getState().components.values()) map.set(component.componentChunkName, component.componentPath)
+  return map
+}
+
+/** Ranked match paths, plus static pages that would otherwise be shadowed by a matchPath. */
+export function computeMatchPaths(): Array<{ path: string; matchPath: string }> {
+  const pages = [...store.getState().pages.values()]
+  const withMatch = pages.filter((p) => p.matchPath)
+  if (withMatch.length === 0) return []
+  const routes = withMatch.map((p) => ({ path: p.matchPath!, page: p.path }))
+  const shadowed = pages
+    .filter((p) => !p.matchPath && pick(routes, p.path))
+    .map((p) => ({ path: p.path.replace(/\/$/, "") || "/", page: p.path }))
+  return rankRoutes([...shadowed, ...routes]).map((r) => ({ path: r.page, matchPath: r.path }))
+}
+
+function pluginEntries(kind: "browser" | "ssr") {
+  return store
+    .getState()
+    .flattenedPlugins.map((p) => ({ plugin: p, file: kind === "browser" ? p.gatsbyBrowserPath : p.gatsbySSRPath }))
+    .filter((e) => !!e.file)
+}
+
+export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
+  let server: ViteDevServer | undefined
+  const program = () => store.getState().program
+  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
+  const isUserFile = (id: string) => !id.includes("/node_modules/") || /\/node_modules\/gatsby-theme-/.test(id)
+  const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
+
+  return {
+    name: "little-gatsby",
+    enforce: "pre",
+    configureServer(s) {
+      server = s
+    },
+    resolveId(id) {
+      if (id.startsWith("virtual:little-gatsby/")) return `\0${id}`
+      return null
+    },
+    load(id) {
+      if (!id.startsWith("\0virtual:little-gatsby/")) return null
+      const name = id.slice(1)
+      const state = store.getState()
+      if (name === VIRTUAL.asyncRequires) {
+        const entries = [...getPageComponents()].map(
+          ([chunk, file]) => `  ${JSON.stringify(chunk)}: () => import(${JSON.stringify(file)}),`,
+        )
+        return `export const components = {\n${entries.join("\n")}\n}\n`
+      }
+      if (name === VIRTUAL.browserPlugins || name === VIRTUAL.ssrPlugins) {
+        const entries = pluginEntries(name === VIRTUAL.browserPlugins ? "browser" : "ssr")
+        const imports = entries.map((e, i) => `import * as p${i} from ${JSON.stringify(slash(e.file!))};`)
+        const list = entries.map(
+          (e, i) => `  { name: ${JSON.stringify(e.plugin.name)}, plugin: p${i}, options: ${serializeOptions(e.plugin.pluginOptions)} },`,
+        )
+        return `${imports.join("\n")}\nexport default [\n${list.join("\n")}\n]\n`
+      }
+      if (name === VIRTUAL.html) {
+        const custom = resolveApiFile(path.join(program().directory, "src"), "html")
+        const file = custom ?? path.join(runtimeDir, "default-html.js")
+        return `export { default } from ${JSON.stringify(slash(file))}\n`
+      }
+      if (name === VIRTUAL.matchPaths) return `export default ${JSON.stringify(computeMatchPaths())}\n`
+      if (name === VIRTUAL.redirects) {
+        return `export default ${JSON.stringify(state.redirects.filter((r) => r.redirectInBrowser))}\n`
+      }
+      if (name === VIRTUAL.runtimeConfig) {
+        return `export default ${JSON.stringify({ buildHash: ctx.buildHash, dev: ctx.command === "develop", devSSR: ctx.devSSR })}\n`
+      }
+      if (name.startsWith(VIRTUAL.staticQueryPrefix)) {
+        const hash = name.slice(VIRTUAL.staticQueryPrefix.length)
+        const data = ctx.getStaticQueryResult(hash)
+        return `export default { hash: ${JSON.stringify(hash)}, data: ${JSON.stringify(data ?? null)} }\n`
+      }
+      return null
+    },
+    transform: {
+      filter: { id: /\.(m|c)?[jt]sx?(\?.*)?$/ },
+      handler(code, id) {
+        if (id.startsWith("\0")) return null
+        const file = id.split("?")[0]!
+        let result: { code: string; map?: any } | null = null
+        // CommonJS gatsby-browser/gatsby-ssr files outside node_modules
+        if (apiFilePattern.test(file) && !file.includes("/node_modules/") && isCommonJsSource(code)) {
+          code = transformCommonJsApiFile(code)
+          result = { code }
+        }
+        if (code.includes("graphql")) {
+          const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        if (isUserFile(file) && !/\/src\/html\.[jt]sx?$/.test(file) && (code.includes("<html") || code.includes("<body"))) {
+          const r = transformHtmlBodyJsx(code, id, headTagsModule)
+          if (r) result = r
+        }
+        return result
+      },
+    },
+  }
+}
+
+/** Re-sends a static query module to the browser after its data changed (develop). */
+export async function invalidateVirtualModule(server: ViteDevServer, name: string) {
+  for (const env of Object.values(server.environments)) {
+    const mod = env.moduleGraph.getModuleById(`\0${name}`)
+    if (mod) {
+      env.moduleGraph.invalidateModule(mod)
+      if (env.name === "client") await env.reloadModule(mod)
+    }
+  }
+}
+
+export function fileExists(p: string) {
+  return fs.existsSync(p)
+}

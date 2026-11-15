@@ -1,0 +1,93 @@
+import path from "node:path"
+import MagicString from "magic-string"
+import { parseSync } from "oxc-parser"
+import { extractFromSource } from "../query/extract"
+
+/** Transforms `graphql` tags: static queries become imports of their result module, page queries are removed. */
+export function transformGraphQLTags(code: string, id: string, opts: { virtualPrefix: string }) {
+  const file = id.split("?")[0]!
+  const extraction = extractFromSource(file, code)
+  if (extraction.error || extraction.tags.length === 0) return null
+  const s = new MagicString(code)
+  const imports = new Set<string>()
+  for (const tag of extraction.tags) {
+    if (tag.kind === "static") {
+      const local = `__lg_sq_${tag.hash}`
+      imports.add(`import ${local} from ${JSON.stringify(`${opts.virtualPrefix}${tag.hash}`)};`)
+      s.overwrite(tag.start, tag.end, local)
+    } else {
+      s.overwrite(tag.start, tag.end, JSON.stringify(tag.hash))
+    }
+  }
+  s.prepend(`${[...imports].join("\n")}\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+function langFor(file: string) {
+  const ext = path.extname(file)
+  if (ext === ".ts" || ext === ".mts" || ext === ".cts") return "ts"
+  if (ext === ".tsx") return "tsx"
+  return "jsx"
+}
+
+/**
+ * Rewrites `<html ...>` / `<body ...>` JSX (used inside `Head` exports) to components that set
+ * document attributes. React 19 would otherwise treat them as document singletons.
+ */
+export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: string) {
+  if (!/<(html|body)[\s/>]/.test(code)) return null
+  const file = id.split("?")[0]!
+  let program: any
+  try {
+    program = parseSync(file, code, { lang: langFor(file) } as any).program
+  } catch {
+    return null
+  }
+  const s = new MagicString(code)
+  let changed = false
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return
+    if (Array.isArray(node)) {
+      node.forEach(visit)
+      return
+    }
+    if ((node.type === "JSXOpeningElement" || node.type === "JSXClosingElement") && node.name?.type === "JSXIdentifier") {
+      const name = node.name.name
+      if (name === "html" || name === "body") {
+        s.overwrite(node.name.start, node.name.end, name === "html" ? "__LgHtmlAttributes" : "__LgBodyAttributes")
+        changed = true
+      }
+    }
+    for (const key in node) {
+      if (key === "start" || key === "end" || key === "type") continue
+      const v = node[key]
+      if (v && typeof v === "object") visit(v)
+    }
+  }
+  visit(program)
+  if (!changed) return null
+  s.prepend(`import { HtmlAttributes as __LgHtmlAttributes, BodyAttributes as __LgBodyAttributes } from ${JSON.stringify(headTagsModule)};\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+/**
+ * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
+ * `require("./global.css")`) into ESM so Vite can serve it unbundled in development.
+ */
+export function transformCommonJsApiFile(code: string) {
+  const imports: string[] = []
+  let i = 0
+  const body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) => {
+    const local = `__lg_req_${i++}`
+    imports.push(`import * as ${local}__ns from ${JSON.stringify(spec)};`)
+    imports.push(`const ${local} = __lg_interop(${local}__ns);`)
+    return local
+  })
+  return `${imports.join("\n")}
+function __lg_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }
+const module = { exports: {} };
+const exports = module.exports;
+${body}
+export default module.exports;
+`
+}

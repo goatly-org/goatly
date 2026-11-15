@@ -1,0 +1,460 @@
+import fs from "node:fs"
+import path from "node:path"
+import {
+  GraphQLInterfaceType,
+  GraphQLObjectType,
+  isIntrospectionType,
+  isNamedType,
+  isSpecifiedScalarType,
+  parse,
+  type GraphQLSchema,
+} from "../gql"
+import {
+  EnumTypeComposer,
+  GraphQLJSON,
+  InputTypeComposer,
+  InterfaceTypeComposer,
+  ObjectTypeComposer,
+  ScalarTypeComposer,
+  SchemaComposer,
+  UnionTypeComposer,
+} from "graphql-compose"
+import { apiRunnerNode } from "../api-runner"
+import { getDataStore, getNodesByType } from "../datastore"
+import { store } from "../redux"
+import { reporter } from "../reporter"
+import { GraphQLDate } from "./date"
+import {
+  builtInFieldExtensions,
+  defaultFieldResolver,
+  processFieldExtensions,
+  registerFieldExtensionDirectives,
+  type FieldExtension,
+} from "./extensions"
+import { collectTypeMetadata, inferTypeFields, type TypeMetadata } from "./infer"
+import { fieldNames } from "./naming"
+import { LocalNodeModel } from "./node-model"
+import { createChildField, createChildrenField, findManyPaginatedResolver, findOneResolver } from "./resolvers"
+import { isGatsbyType } from "./type-builders"
+import { getConnection, getFilterInput, getSortInput, removeEmptyInputs } from "./types"
+
+type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
+
+let currentSchema: GraphQLSchema | null = null
+let currentComposer: SchemaComposer<any> | null = null
+
+export function getSchema(): GraphQLSchema {
+  if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
+  return currentSchema
+}
+export function getSchemaComposer() {
+  return currentComposer
+}
+
+function addBuiltInTypes(sc: SchemaComposer<any>) {
+  sc.add(GraphQLDate)
+  sc.add(GraphQLJSON)
+  sc.createObjectTC({
+    name: "Internal",
+    fields: {
+      content: "String",
+      contentDigest: "String!",
+      description: "String",
+      fieldOwners: { type: "[String]", resolve: (s: any) => (s.fieldOwners ? Object.keys(s.fieldOwners) : null) },
+      ignoreType: "Boolean",
+      mediaType: "String",
+      owner: "String!",
+      type: "String!",
+      contentFilePath: "String",
+    },
+  })
+  sc.set("Internal", sc.getOTC("Internal"))
+  const nodeInterface = sc.createInterfaceTC({
+    name: "Node",
+    description: "Node Interface",
+    fields: {
+      id: "ID!",
+      parent: { type: "Node", resolve: parentResolver },
+      children: { type: "[Node!]!", resolve: childrenResolver },
+      internal: "Internal!",
+    },
+  })
+  nodeInterface.setResolveType((node: any) => node?.internal?.type)
+  sc.set("Node", nodeInterface)
+}
+
+function parentResolver(source: any, _args: unknown, context: any) {
+  return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
+}
+function childrenResolver(source: any, _args: unknown, context: any) {
+  return context.nodeModel.getNodesByIds({ ids: source.children ?? [] })
+}
+
+function applyTypeDirectives(tc: any) {
+  if (!(tc instanceof ObjectTypeComposer) && !(tc instanceof InterfaceTypeComposer)) return
+  for (const d of tc.getDirectives()) {
+    if (d.name === "dontInfer") tc.setExtension("infer", false)
+    else if (d.name === "infer") tc.setExtension("infer", true)
+    else if (d.name === "mimeTypes") tc.setExtension("mimeTypes", d.args ?? {})
+    else if (d.name === "childOf") tc.setExtension("childOf", d.args ?? {})
+    else if (d.name === "nodeInterface") tc.setExtension("nodeInterface", true)
+  }
+  tc.setDirectives(tc.getDirectives().filter((d: any) => !["dontInfer", "infer", "mimeTypes", "childOf", "nodeInterface"].includes(d.name)))
+}
+
+function mergeInto(sc: SchemaComposer<any>, incoming: any, pluginName: string | undefined) {
+  const name = incoming.getTypeName()
+  applyTypeDirectives(incoming)
+  if (!sc.has(name)) {
+    if (pluginName) incoming.setExtension("plugin", pluginName)
+    sc.add(incoming)
+    sc.set(name, incoming)
+    return
+  }
+  const existing: any = sc.get(name)
+  const owner = existing.getExtension?.("plugin")
+  const canMerge =
+    !pluginName || pluginName === "default-site-plugin" || !owner || owner === pluginName || existing.getExtension?.("createdFrom") === "inference"
+  if (!canMerge) {
+    reporter.warn(
+      `Plugin \`${pluginName}\` tried to define the GraphQL type \`${name}\`, which has already been defined by the plugin \`${owner}\`. Overriding types is only allowed for the plugin that owns the type or the site's gatsby-node.`,
+    )
+    return
+  }
+  if ((existing instanceof ObjectTypeComposer || existing instanceof InterfaceTypeComposer) && (incoming instanceof ObjectTypeComposer || incoming instanceof InterfaceTypeComposer)) {
+    for (const fieldName of incoming.getFieldNames()) {
+      const config = incoming.getField(fieldName)
+      if (existing.hasField(fieldName)) existing.extendField(fieldName, config as any)
+      else existing.setField(fieldName, config as any)
+    }
+    if (incoming instanceof ObjectTypeComposer && existing instanceof ObjectTypeComposer) {
+      existing.addInterfaces(incoming.getInterfaces())
+    }
+    for (const [k, v] of Object.entries(incoming.getExtensions())) existing.setExtension(k, v)
+    if (incoming.getDescription()) existing.setDescription(incoming.getDescription())
+  } else if (existing instanceof UnionTypeComposer && incoming instanceof UnionTypeComposer) {
+    existing.addTypes(incoming.getTypes())
+  } else if (existing instanceof EnumTypeComposer && incoming instanceof EnumTypeComposer) {
+    existing.addFields(incoming.getFields())
+  } else if (existing instanceof InputTypeComposer && incoming instanceof InputTypeComposer) {
+    existing.addFields(incoming.getFields())
+  } else {
+    sc.set(name, incoming)
+  }
+}
+
+function addUserTypes(sc: SchemaComposer<any>) {
+  const { types } = store.getState().schemaCustomization
+  for (const { typeOrTypeDef, plugin } of types) {
+    const pluginName = plugin?.name
+    const add = (def: unknown) => {
+      try {
+        if (typeof def === "string") {
+          const doc = parse(def)
+          for (const node of doc.definitions) {
+            const kind = node.kind as string
+            if (kind.endsWith("Extension")) {
+              const tc = sc.typeMapper.makeSchemaDef(node as any)
+              if (tc) applyTypeDirectives(tc)
+              continue
+            }
+            const tc = sc.typeMapper.makeSchemaDef(node as any)
+            if (tc) mergeInto(sc, tc, pluginName)
+          }
+        } else if (isGatsbyType(def)) {
+          let tc: any
+          const config = { ...def.config }
+          switch (def.kind) {
+            case "OBJECT":
+              tc = ObjectTypeComposer.createTemp(config, sc)
+              break
+            case "INTERFACE":
+              tc = InterfaceTypeComposer.createTemp(config, sc)
+              break
+            case "UNION":
+              tc = UnionTypeComposer.createTemp(config, sc)
+              break
+            case "INPUT_OBJECT":
+              tc = InputTypeComposer.createTemp(config, sc)
+              break
+            case "ENUM":
+              tc = EnumTypeComposer.createTemp(config, sc)
+              break
+            case "SCALAR":
+              tc = ScalarTypeComposer.createTemp(config, sc)
+              break
+          }
+          if (tc) mergeInto(sc, tc, pluginName)
+        } else if (def && isNamedType(def as any)) {
+          mergeInto(sc, sc.createTempTC(def as any), pluginName)
+        } else if (Array.isArray(def)) {
+          def.forEach(add)
+        }
+      } catch (e) {
+        reporter.panicOnBuild({
+          id: "85901",
+          context: { sourceMessage: `Error in createTypes${pluginName ? ` (plugin "${pluginName}")` : ""}: ${(e as Error).message}` },
+          error: e,
+        })
+      }
+    }
+    add(typeOrTypeDef)
+  }
+}
+
+function isNodeType(tc: unknown): tc is ObjectTypeComposer<any, any> {
+  return tc instanceof ObjectTypeComposer && tc.hasInterface("Node")
+}
+
+function isNodeInterface(tc: unknown): tc is InterfaceTypeComposer<any, any> {
+  if (!(tc instanceof InterfaceTypeComposer) || tc.getTypeName() === "Node") return false
+  return !!tc.getExtension("nodeInterface") || tc.hasInterface?.("Node")
+}
+
+function addNodeInterfaceFields(tc: ObjectTypeComposer<any, any>) {
+  tc.addInterfaces(["Node"])
+  tc.setField("id", { type: "ID!" } as any)
+  tc.setField("parent", { type: "Node", resolve: parentResolver } as any)
+  tc.setField("children", { type: "[Node!]!", resolve: childrenResolver } as any)
+  tc.setField("internal", { type: "Internal!" } as any)
+}
+
+function addThirdPartySchemas(sc: SchemaComposer<any>) {
+  for (const schema of store.getState().schemaCustomization.thirdPartySchemas as GraphQLSchema[]) {
+    const queryType = schema.getQueryType()
+    if (!queryType) continue
+    const queryTC = sc.createTempTC(queryType) as ObjectTypeComposer<any, any>
+    for (const fieldName of queryTC.getFieldNames()) {
+      if (queryTC.getFieldTC(fieldName).getTypeName() === queryType.name) queryTC.extendField(fieldName, { type: "Query", resolve: () => ({}) } as any)
+    }
+    sc.Query.addFields(queryTC.getFields())
+    for (const [name, type] of Object.entries(schema.getTypeMap())) {
+      if (type === queryType || isSpecifiedScalarType(type as any) || isIntrospectionType(type as any) || name === "Date" || name === "JSON") continue
+      const tc: any = sc.createTC(type as any)
+      if (tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer) {
+        for (const fieldName of tc.getFieldNames()) {
+          if (tc.getFieldTC(fieldName).getTypeName() === queryType.name) tc.extendField(fieldName, { type: "Query", resolve: () => ({}) } as any)
+        }
+      }
+      tc.setExtension("createdFrom", "thirdPartySchema")
+      sc.addSchemaMustHaveType(tc)
+    }
+  }
+}
+
+function addChildrenFields(sc: SchemaComposer<any>, metadata: Map<string, TypeMetadata>) {
+  const parentToChildren = new Map<string, Set<string>>()
+  const add = (parent: string, child: string) => {
+    let set = parentToChildren.get(parent)
+    if (!set) parentToChildren.set(parent, (set = new Set()))
+    set.add(child)
+  }
+  for (const meta of metadata.values()) for (const p of meta.parentTypes) add(p, meta.typeName)
+  // @childOf(types: [...], mimeTypes: [...]) declarations
+  const mimeTypeChildren = new Map<string, Set<string>>()
+  sc.forEach((tc) => {
+    if (!(tc instanceof ObjectTypeComposer)) return
+    const childOf = tc.getExtension("childOf") as { types?: string[]; mimeTypes?: string[] } | undefined
+    if (!childOf) return
+    for (const parent of childOf.types ?? []) add(parent, tc.getTypeName())
+    for (const mime of childOf.mimeTypes ?? []) {
+      let set = mimeTypeChildren.get(mime)
+      if (!set) mimeTypeChildren.set(mime, (set = new Set()))
+      set.add(tc.getTypeName())
+    }
+  })
+  if (mimeTypeChildren.size) {
+    sc.forEach((tc) => {
+      if (!(tc instanceof ObjectTypeComposer)) return
+      const declared = (tc.getExtension("mimeTypes") as { types?: string[] } | undefined)?.types ?? []
+      const observed = metadata.get(tc.getTypeName())?.mediaTypes ?? new Set<string>()
+      for (const mime of [...declared, ...observed]) {
+        for (const child of mimeTypeChildren.get(mime) ?? []) add(tc.getTypeName(), child)
+      }
+    })
+  }
+  for (const [parent, children] of parentToChildren) {
+    if (!sc.has(parent)) continue
+    const tc: any = sc.getAnyTC(parent)
+    if (!(tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer)) continue
+    for (const child of children) {
+      if (!sc.has(child)) continue
+      const childField = fieldNames.convenienceChild(child)
+      const childrenField = fieldNames.convenienceChildren(child)
+      if (!tc.hasField(childField)) tc.addFields({ [childField]: createChildField(child) as any })
+      if (!tc.hasField(childrenField)) tc.addFields({ [childrenField]: createChildrenField(child) as any })
+    }
+  }
+}
+
+function addTypeToRootQuery(sc: SchemaComposer<any>, tc: AnyTC) {
+  const typeName = tc.getTypeName()
+  const filterInput = getFilterInput(sc, tc)
+  const sortInput = getSortInput(sc, tc)
+  const connection = getConnection(sc, tc)
+  const args: Record<string, any> = {}
+  for (const name of filterInput.getFieldNames()) args[name] = filterInput.getField(name)
+  sc.Query.addFields({
+    [fieldNames.query(typeName)]: { type: tc, args, resolve: findOneResolver(typeName) },
+    [fieldNames.queryAll(typeName)]: {
+      type: connection.getTypeNonNull(),
+      args: { filter: filterInput, sort: sortInput.getTypePlural(), skip: "Int", limit: "Int" },
+      resolve: findManyPaginatedResolver(typeName),
+    },
+  })
+}
+
+async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
+  const intermediateSchema = sc.buildSchema()
+  const createResolvers = (resolvers: Record<string, Record<string, any>>, { ignoreNonexistentTypes = false } = {}) => {
+    for (const [typeName, fields] of Object.entries(resolvers ?? {})) {
+      if (!sc.has(typeName)) {
+        if (!ignoreNonexistentTypes) {
+          reporter.warn(`\`createResolvers\` passed resolvers for type \`${typeName}\` that doesn't exist in the schema. Use \`createTypes\` to add the type before adding resolvers.`)
+        }
+        continue
+      }
+      const tc: any = sc.getAnyTC(typeName)
+      if (!(tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer)) continue
+      for (const [fieldName, fieldConfig] of Object.entries(fields)) {
+        if (tc.hasField(fieldName)) {
+          const original = tc.getFieldConfig(fieldName)
+          const originalTypeName = String(original.type)
+          const newTypeName = fieldConfig.type ? (Array.isArray(fieldConfig.type) ? `[${fieldConfig.type[0]}]` : String(fieldConfig.type)) : undefined
+          if (!newTypeName || newTypeName.replace(/!/g, "") === originalTypeName.replace(/!/g, "") || tc.getExtension("createdFrom") === "thirdPartySchema") {
+            const newConfig: Record<string, any> = {}
+            if (fieldConfig.type) newConfig.type = fieldConfig.type
+            if (fieldConfig.args) newConfig.args = fieldConfig.args
+            if (fieldConfig.resolve) {
+              const originalResolver = original.resolve ?? defaultFieldResolver
+              newConfig.resolve = (source: any, args: any, context: any, info: any) =>
+                fieldConfig.resolve(source, args, context, { ...info, originalResolver })
+            }
+            tc.extendField(fieldName, newConfig)
+          } else {
+            reporter.warn(
+              `\`createResolvers\` passed resolvers for field \`${typeName}.${fieldName}\` with type \`${newTypeName}\`. Such a field with type \`${originalTypeName}\` already exists on the type. Use \`createTypes\` to override type fields.`,
+            )
+          }
+        } else {
+          tc.addFields({ [fieldName]: fieldConfig })
+        }
+      }
+    }
+  }
+  await apiRunnerNode("createResolvers", { intermediateSchema, createResolvers, traceId: "initial-createResolvers" })
+}
+
+function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
+  const config = store.getState().schemaCustomization.printConfig as any
+  if (!config) return
+  const target = path.resolve(directory, config.path ?? "schema.gql")
+  if (fs.existsSync(target)) {
+    reporter.warn(`Printing type definitions aborted. The file "${config.path}" already exists.`)
+    return
+  }
+  const include: string[] | undefined = config.include?.types
+  const exclude: string[] = config.exclude?.types ?? []
+  const sdl: string[] = []
+  sc.forEach((tc) => {
+    if (!(tc instanceof ObjectTypeComposer) || tc.getTypeName() === "Query") return
+    const name = tc.getTypeName()
+    if (include && !include.includes(name)) return
+    if (exclude.includes(name)) return
+    if (!tc.hasInterface("Node")) return
+    sdl.push(tc.toSDL({ omitDescriptions: true }).replace(/^type (\w+) implements Node/, "type $1 implements Node @dontInfer"))
+  })
+  fs.writeFileSync(target, `${[...new Set(sdl)].join("\n\n")}\n`)
+  reporter.info(`Printed type definitions to ${config.path}`)
+}
+
+/**
+ * Builds the Gatsby compatible GraphQL schema from createTypes definitions,
+ * inferred node data, plugin field extensions and resolvers.
+ */
+export async function buildSchema(): Promise<GraphQLSchema> {
+  const state = store.getState()
+  const sc = new SchemaComposer<any>()
+  addBuiltInTypes(sc)
+  const extensions: Record<string, FieldExtension> = { ...builtInFieldExtensions, ...state.schemaCustomization.fieldExtensions }
+  registerFieldExtensionDirectives(sc, extensions)
+  addUserTypes(sc)
+
+  // node types: everything in the datastore + declared node types
+  const ds = getDataStore()
+  const metadata = new Map<string, TypeMetadata>()
+  const typeNames = new Set<string>(ds.getTypes())
+  sc.forEach((tc) => {
+    if (isNodeType(tc)) typeNames.add(tc.getTypeName())
+  })
+  for (const typeName of typeNames) {
+    const tc = sc.getOrCreateOTC(typeName)
+    if (!tc.hasInterface("Node")) tc.addInterfaces(["Node"])
+    const meta = collectTypeMetadata(typeName)
+    metadata.set(typeName, meta)
+    if (tc.getExtension("infer") !== false && meta.nodeCount > 0) {
+      inferTypeFields(sc, tc, meta, state.config.mapping ?? {})
+    }
+    addNodeInterfaceFields(tc)
+  }
+
+  addThirdPartySchemas(sc)
+
+  // setFieldsOnGraphQLNodeType (only for types with nodes or declared node types)
+  for (const typeName of typeNames) {
+    const tc = sc.getOTC(typeName)
+    const results = await apiRunnerNode("setFieldsOnGraphQLNodeType", {
+      type: { name: typeName, nodes: getNodesByType(typeName) },
+      traceId: "initial-setFieldsOnGraphQLNodeType",
+    })
+    for (const fields of results) {
+      if (fields && typeof fields === "object") tc.addNestedFields(fields as any)
+    }
+  }
+
+  addChildrenFields(sc, metadata)
+
+  // field extensions + default resolveType for abstract types
+  const all = [...new Set(sc.values())]
+  for (const tc of all) {
+    if (tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer) {
+      if (tc.getTypeName() === "Query") continue
+      processFieldExtensions(tc, extensions)
+    }
+    if ((tc instanceof InterfaceTypeComposer || tc instanceof UnionTypeComposer) && !tc.getResolveType()) {
+      tc.setResolveType((value: any) => value?.internal?.type)
+    }
+  }
+
+  // root query fields
+  for (const tc of all) {
+    if (isNodeType(tc)) addTypeToRootQuery(sc, tc)
+    else if (isNodeInterface(tc)) addTypeToRootQuery(sc, tc)
+  }
+  removeEmptyInputs(sc)
+
+  await addCustomResolveFunctions(sc)
+  printTypeDefinitions(sc, state.program.directory)
+
+  // keep explicitly defined types even when unreferenced
+  for (const tc of sc.values()) {
+    if ((tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer) && tc.getFieldNames().length === 0) continue
+    if (tc instanceof ObjectTypeComposer && tc.getTypeName() !== "Query" && tc.hasInterface("Node")) sc.addSchemaMustHaveType(tc)
+  }
+
+  const schema = sc.buildSchema()
+  currentSchema = schema
+  currentComposer = sc
+  store.dispatch({ type: "SET_SCHEMA", payload: schema })
+  store.dispatch({ type: "SET_SCHEMA_COMPOSER", payload: sc })
+  return schema
+}
+
+/** Creates the GraphQL context passed to resolvers. */
+export function createGraphQLContext(path?: string) {
+  const customContext = store.getState().schemaCustomization.context
+  const nodeModel = new LocalNodeModel({ schema: getSchema, customContext }).withContext({ path })
+  return { ...customContext, nodeModel, path }
+}
+
+export { GraphQLObjectType, GraphQLInterfaceType }

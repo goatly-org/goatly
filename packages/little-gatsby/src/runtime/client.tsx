@@ -1,0 +1,317 @@
+import { createElement, type ReactElement } from "react"
+import { createRoot, hydrateRoot } from "react-dom/client"
+import browserPlugins from "virtual:little-gatsby/browser-plugins"
+import redirects from "virtual:little-gatsby/redirects"
+import runtimeConfig from "virtual:little-gatsby/runtime-config"
+import { createApiRunner } from "./api-runner"
+import { Root, type RootState } from "./app"
+import { findPath, loader, type PageData, type PageResources } from "./loader"
+import { globalHistory, setNavigateImplementation, type HistoryLocation, type NavigateOptions } from "./router"
+import { parsePath } from "./link"
+import { sessionStorageScroll } from "./scroll"
+
+declare global {
+  interface Window {
+    pagePath?: string
+    ___pageData?: PageData
+    ___buildHash?: string
+    ___emitter?: { on: (e: string, cb: (d: any) => void) => void; off: (e: string, cb: (d: any) => void) => void; emit: (e: string, d?: any) => void }
+    ___push?: (to: string) => void
+    ___replace?: (to: string) => void
+    ___swUpdated?: boolean
+  }
+}
+
+const runner = createApiRunner(browserPlugins, () => ({
+  getResourceURLsForPathname: (p: string) => loader.getResourceURLsForPathname(p),
+  loadPage: (p: string) => loader.loadPage(p),
+  loadPageSync: (p: string) => loader.loadPageSync(p),
+}))
+
+function createEmitter() {
+  const listeners = new Map<string, Set<(d: any) => void>>()
+  return {
+    on(e: string, cb: (d: any) => void) {
+      if (!listeners.has(e)) listeners.set(e, new Set())
+      listeners.get(e)!.add(cb)
+    },
+    off(e: string, cb: (d: any) => void) {
+      listeners.get(e)?.delete(cb)
+    },
+    emit(e: string, d?: any) {
+      listeners.get(e)?.forEach((cb) => cb(d))
+    },
+  }
+}
+
+const redirectMap = new Map<string, (typeof redirects)[number]>()
+const redirectIgnoreCaseMap = new Map<string, (typeof redirects)[number]>()
+for (const r of redirects) {
+  if (!r.redirectInBrowser) continue
+  if (r.ignoreCase) redirectIgnoreCaseMap.set(r.fromPath.toLowerCase(), r)
+  else redirectMap.set(r.fromPath, r)
+}
+
+function findRedirect(pathname: string) {
+  const alt = pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`
+  return redirectMap.get(pathname) ?? redirectMap.get(alt) ?? redirectIgnoreCaseMap.get(pathname.toLowerCase()) ?? redirectIgnoreCaseMap.get(alt.toLowerCase())
+}
+
+let currentState: RootState | undefined
+let setRootState: ((s: RootState) => void) | undefined
+let prevLocation: HistoryLocation | null = null
+let pendingAction = "PUSH"
+let initialRenderDone = false
+
+function saveScroll(location: HistoryLocation | undefined) {
+  if (location) sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
+}
+
+function scrollToHash(hash: string): boolean {
+  if (!hash) return false
+  const id = decodeURIComponent(hash.slice(1))
+  const el = document.getElementById(id) ?? document.getElementsByName(id)[0]
+  if (el) {
+    el.scrollIntoView()
+    return true
+  }
+  return false
+}
+
+function updateScroll(location: HistoryLocation) {
+  if (!initialRenderDone) return
+  const results = runner.apiRunner("shouldUpdateScroll", {
+    prevRouterProps: prevLocation ? { location: prevLocation } : undefined,
+    routerProps: { location },
+    pathname: location.pathname,
+    getSavedScrollPosition: (loc: HistoryLocation, key?: string) => sessionStorageScroll.read(loc.pathname, key ?? loc.key),
+  })
+  const decision = results.length ? results[results.length - 1] : true
+  if (decision === false) return
+  if (Array.isArray(decision)) {
+    window.scrollTo(decision[0], decision[1])
+    return
+  }
+  if (typeof decision === "string") {
+    document.getElementById(decision)?.scrollIntoView()
+    return
+  }
+  if (pendingAction === "POP") {
+    const saved = sessionStorageScroll.read(location.pathname, location.key)
+    if (Array.isArray(saved)) {
+      window.scrollTo(saved[0], saved[1])
+      return
+    }
+  }
+  if (!scrollToHash(location.hash)) window.scrollTo(0, 0)
+}
+
+async function resolveResources(location: HistoryLocation): Promise<PageResources | null> {
+  const path = location.pathname + location.search
+  return loader.loadPageSync(path) ?? (await loader.loadPage(path))
+}
+
+async function onLocationChange(location: HistoryLocation, action: string) {
+  pendingAction = action
+  const resources = await resolveResources(location)
+  if (!resources) {
+    window.location.reload()
+    return
+  }
+  prevLocation = currentState?.location ?? null
+  currentState = { location, pageResources: resources }
+  setRootState?.(currentState)
+}
+
+async function navigateImpl(to: string | number, options: NavigateOptions = {}) {
+  if (typeof to === "number") {
+    globalHistory.navigate(to)
+    return
+  }
+  let { pathname, search, hash } = parsePath(to)
+  const redirect = findRedirect(pathname)
+  if (redirect) {
+    to = redirect.toPath
+    ;({ pathname, search, hash } = parsePath(to))
+    if (/^[a-z]+:/i.test(to)) {
+      window.location.assign(to)
+      return
+    }
+  }
+  if (window.___swUpdated) {
+    window.location.href = pathname + search + hash
+    return
+  }
+  const current = currentState?.location
+  saveScroll(current)
+  // hash change on the same page
+  if (current && current.pathname === pathname && current.search === search && hash && !options.replace) {
+    await globalHistory.navigate(to, options)
+    return
+  }
+  const target = { ...(current ?? globalHistory.location), pathname, search, hash }
+  runner.apiRunner("onPreRouteUpdate", { location: target, prevLocation: current ?? null })
+  const delayTimer = setTimeout(() => {
+    window.___emitter?.emit("onDelayedLoadPageResources", { pathname })
+    runner.apiRunner("onRouteUpdateDelayed", { location: target })
+  }, 1000)
+  let resources: PageResources | null = null
+  try {
+    resources = await loader.loadPage(pathname + search)
+  } catch {
+    resources = null
+  }
+  clearTimeout(delayTimer)
+  if (!resources) {
+    // fall back to a full page load (e.g. after a deploy removed old chunks)
+    window.location.href = to
+    return
+  }
+  await globalHistory.navigate(to, options)
+}
+
+function registerServiceWorker() {
+  if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return
+  if (!runner.apiRunner("registerServiceWorker", {}).some(Boolean)) return
+  if (window.location.protocol !== "https:" && window.location.hostname !== "localhost") return
+  navigator.serviceWorker.register(`${__BASE_PATH__}/sw.js`).then((reg) => {
+    reg.addEventListener("updatefound", () => {
+      runner.apiRunner("onServiceWorkerUpdateFound", { serviceWorker: reg })
+      const installing = reg.installing
+      installing?.addEventListener("statechange", () => {
+        switch (installing.state) {
+          case "installed":
+            if (navigator.serviceWorker.controller) {
+              window.___swUpdated = true
+              runner.apiRunner("onServiceWorkerUpdateReady", { serviceWorker: reg })
+            } else runner.apiRunner("onServiceWorkerInstalled", { serviceWorker: reg })
+            break
+          case "redundant":
+            runner.apiRunner("onServiceWorkerRedundant", { serviceWorker: reg })
+            break
+          case "activated":
+            runner.apiRunner("onServiceWorkerActive", { serviceWorker: reg })
+            break
+        }
+      })
+    })
+  })
+}
+
+function normalizeNotFound(pathname: string) {
+  return pathname.replace(/\/$/, "")
+}
+
+function defaultRenderer(element: ReactElement, container: Element) {
+  if (container.hasChildNodes()) {
+    hydrateRoot(container, element, {
+      onRecoverableError(error: any) {
+        if (process.env.NODE_ENV !== "production") console.error("[little-gatsby] hydration error", error)
+      },
+    })
+  } else createRoot(container).render(element)
+}
+
+/** Starts the Gatsby compatible client runtime. */
+export async function startClient() {
+  ;(globalThis as any).___lgBrowserApiRunner = runner
+  window.___emitter = createEmitter()
+  window.___loader = loader
+  window.___navigate = (to, options) => void navigateImpl(to, options)
+  window.___push = (to) => void navigateImpl(to, { replace: false })
+  window.___replace = (to) => void navigateImpl(to, { replace: true })
+  setNavigateImplementation((to, options) => navigateImpl(to, options))
+  loader.setBuildHash(window.___buildHash ?? runtimeConfig.buildHash)
+  if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"
+
+  runner.apiRunner("onClientEntry")
+
+  const redirect = findRedirect(window.location.pathname)
+  if (redirect) {
+    window.location.replace(redirect.toPath)
+    return
+  }
+
+  const browserLoc = globalHistory.location
+  const pagePath = window.pagePath
+  let resources: PageResources | null = null
+  // a 404.html served for a client-only route (matchPath) – resolve by browser location instead
+  const servedNotFound = pagePath === "/404.html" && findPath(browserLoc.pathname) !== "/404.html" && findPath(browserLoc.pathname) !== normalizeNotFound(browserLoc.pathname)
+  if (servedNotFound) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
+  else if (window.___pageData) resources = await loader.resourcesFromPageData(window.___pageData, pagePath === "/404.html")
+  else if (pagePath) resources = await loader.loadPage(pagePath)
+  if (!resources) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
+  if (!resources) {
+    console.error(`[little-gatsby] page resources for ${browserLoc.pathname} not found`)
+    return
+  }
+  // normalize trailing slashes in the URL (e.g. /about -> /about/) like Gatsby does
+  const isSpecial = !!resources.page.matchPath || /^\/(404|500)(\/?|\.html)$/.test(resources.page.path)
+  if (pagePath && !isSpecial && __BASE_PATH__ + pagePath !== browserLoc.pathname) {
+    window.history.replaceState(window.history.state, "", __BASE_PATH__ + pagePath + browserLoc.search + browserLoc.hash)
+  }
+  const location = globalHistory.location
+  loader.setPageResources(location.pathname + location.search, resources)
+  currentState = { location, pageResources: resources }
+
+  globalHistory.listen(({ location: loc, action }) => {
+    void onLocationChange(loc, action)
+  })
+  let scrollTicking = false
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (scrollTicking) return
+      scrollTicking = true
+      requestAnimationFrame(() => {
+        scrollTicking = false
+        saveScroll(currentState?.location)
+      })
+    },
+    { passive: true },
+  )
+
+  const element = createElement(Root, {
+    initial: currentState,
+    runner,
+    subscribe(set) {
+      setRootState = set
+      return () => {
+        setRootState = undefined
+      }
+    },
+    onBeforePaint: (loc) => updateScroll(loc),
+    onCommit(loc) {
+      globalHistory._onTransitionComplete()
+      if (!initialRenderDone) {
+        initialRenderDone = true
+        runner.apiRunner("onInitialClientRender")
+        const saved = sessionStorageScroll.read(loc.pathname, loc.key)
+        if (Array.isArray(saved) && !loc.hash) window.scrollTo(saved[0], saved[1])
+        return
+      }
+      runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
+      const wrapper = document.getElementById("gatsby-focus-wrapper")
+      wrapper?.focus({ preventScroll: true })
+    },
+  })
+
+  const container = document.getElementById("___gatsby")!
+  const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
+  const renderer = (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ?? defaultRenderer
+  renderer(element, container)
+  registerServiceWorker()
+
+  const hot = (import.meta as any).hot
+  if (hot) {
+    hot.on("little-gatsby:data-update", async () => {
+      loader.invalidate()
+      const loc = currentState!.location
+      const fresh = await loader.loadPage(loc.pathname + loc.search)
+      if (fresh) {
+        currentState = { location: loc, pageResources: fresh }
+        setRootState?.(currentState)
+      }
+    })
+  }
+}
