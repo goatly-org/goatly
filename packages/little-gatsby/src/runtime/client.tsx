@@ -266,7 +266,14 @@ export async function startClient() {
     renderedPath && renderedPath !== location.pathname && document.getElementById("___gatsby")?.hasChildNodes()
       ? { location: { ...location, pathname: renderedPath, search: "", hash: "" }, pageResources: resources }
       : currentState
-  let pendingRealLocation = hydrateState !== currentState
+  let hydratingWithRenderedPath = hydrateState !== currentState
+  let pendingSwitch = false
+  const trySwitch = () => {
+    if (pendingSwitch && setRootState) {
+      pendingSwitch = false
+      setRootState(currentState!)
+    }
+  }
 
   globalHistory.listen(({ location: loc, action }) => {
     void onLocationChange(loc, action)
@@ -290,6 +297,7 @@ export async function startClient() {
     runner,
     subscribe(set) {
       setRootState = set
+      trySwitch()
       return () => {
         setRootState = undefined
       }
@@ -297,9 +305,11 @@ export async function startClient() {
     onBeforePaint: (loc) => updateScroll(loc),
     onCommit(loc) {
       globalHistory._onTransitionComplete()
-      if (pendingRealLocation) {
-        pendingRealLocation = false
-        setRootState?.(currentState!)
+      if (hydratingWithRenderedPath) {
+        // hydrated with the server-rendered location – now render the real location
+        hydratingWithRenderedPath = false
+        pendingSwitch = true
+        trySwitch()
         return
       }
       const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`

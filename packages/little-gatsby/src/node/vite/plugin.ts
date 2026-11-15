@@ -72,9 +72,13 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const isUserFile = (id: string) => !id.includes("/node_modules/") || /\/node_modules\/gatsby-theme-/.test(id)
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
+  let isServe = false
   return {
     name: "little-gatsby",
     enforce: "pre",
+    configResolved(config) {
+      isServe = config.command === "serve"
+    },
     configureServer(s) {
       server = s
     },
@@ -127,8 +131,9 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         let result: { code: string; map?: any } | null = null
         // CommonJS modules served unbundled (gatsby-browser/gatsby-ssr files of the site and of npm plugins,
         // and their CommonJS dependencies imported by path) are converted to ESM.
+        // (production builds: Rolldown handles CommonJS natively)
         const inNodeModules = file.includes("/node_modules/")
-        if ((inNodeModules || apiFilePattern.test(file)) && !file.includes("/.vite/") && isCommonJsSource(code)) {
+        if (isServe && (inNodeModules || apiFilePattern.test(file)) && !file.includes("/.vite/") && !file.includes("/.cache/vite/") && isCommonJsSource(code)) {
           code = transformCommonJsApiFile(code)
           result = { code }
         }
