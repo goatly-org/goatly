@@ -26,6 +26,13 @@ const MAP: Record<string, string> = {
   "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
 }
 
+/** Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file) */
+export function mapInternalSpecifier(specifier: string, parent: string | undefined): string | undefined {
+  if (!parent || !parent.includes("/gatsby-core-utils/")) return undefined
+  if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs") return distFile("compat/md5-file.js")
+  return undefined
+}
+
 export function mapGatsbySpecifier(specifier: string): string | undefined {
   if (specifier !== "gatsby" && !specifier.startsWith("gatsby/")) return undefined
   const target = MAP[specifier]
@@ -51,7 +58,7 @@ export function registerGatsbyModuleHooks() {
   if (!isBun && typeof registerHooks === "function") {
     registerHooks({
       resolve(specifier, context, nextResolve) {
-        const mapped = mapGatsbySpecifier(specifier)
+        const mapped = mapGatsbySpecifier(specifier) ?? mapInternalSpecifier(specifier, context.parentURL)
         if (mapped) {
           return { url: pathToFileURL(mapped).href, shortCircuit: true, format: mapped.endsWith(".json") ? "json" : "module" }
         }
@@ -64,7 +71,8 @@ export function registerGatsbyModuleHooks() {
   const original = M._resolveFilename
   if (typeof original !== "function") return
   M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
-    const mapped = mapGatsbySpecifier(request)
+    const parent = rest[0] as { filename?: string } | undefined
+    const mapped = mapGatsbySpecifier(request) ?? mapInternalSpecifier(request, parent?.filename)
     if (mapped) return mapped
     return original.call(this, request, ...rest)
   }

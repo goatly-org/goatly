@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { Plugin, ViteDevServer } from "vite"
+import { transformWithOxc, type Plugin, type ViteDevServer } from "vite"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { isCommonJsSource } from "../plugins/static-exports"
@@ -22,6 +22,8 @@ export const VIRTUAL = {
 
 export interface LittleGatsbyPluginContext {
   command: "build" | "develop"
+  jsxRuntime?: "automatic" | "classic"
+  jsxImportSource?: string
   buildHash: string
   devSSR: boolean
   /** returns the result of a static query by hash */
@@ -125,7 +127,7 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
     },
     transform: {
       filter: { id: /\.(m|c)?[jt]sx?(\?.*)?$/ },
-      handler(code, id) {
+      async handler(code, id) {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!
         let result: { code: string; map?: any } | null = null
@@ -146,7 +148,25 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         }
         if (isUserFile(file) && !/\/src\/html\.[jt]sx?$/.test(file) && (code.includes("<html") || code.includes("<body"))) {
           const r = transformHtmlBodyJsx(code, id, headTagsModule)
-          if (r) result = r
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
+        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && /<\/?[A-Za-z]|<>/.test(code)) {
+          const isClient = (this as any).environment?.config?.consumer !== "server"
+          const out = await transformWithOxc(code, file, {
+            lang: "jsx",
+            sourcemap: true,
+            jsx: {
+              runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
+              importSource: ctx.jsxImportSource,
+              development: isServe,
+              refresh: isServe && isClient ? {} : undefined,
+            },
+          } as any)
+          result = { code: out.code, map: out.map }
         }
         return result
       },

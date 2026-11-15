@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { loadEnv } from "vite"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
-import { getCache, persistCaches, setCacheRoot } from "./cache"
+import { getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
 import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -110,25 +110,13 @@ async function initDataStore(config: ReturnType<typeof normalizeConfig>, cacheDi
   return ds
 }
 
-/**
- * Runs Gatsby's bootstrap sequence:
- * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
- * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
- * createPages → createPagesStatefully → query extraction → onPostBootstrap.
- */
-export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
-  const directory = path.resolve(options.directory)
-  process.chdir(directory)
-  if (options.verbose) reporter.setVerbose(true)
-  reporter.isBuild = options.command === "build"
-  loadEnvFiles(directory, options.command)
-  registerGatsbyModuleHooks()
 
-  const cacheDir = path.join(directory, ".cache")
-  const publicDir = path.join(directory, "public")
-  fs.mkdirSync(cacheDir, { recursive: true })
-  setCacheRoot(cacheDir)
-
+async function loadSiteAndPlugins(
+  directory: string,
+  options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
+  dirs: { cacheDir: string; publicDir: string },
+) {
+  const { cacheDir, publicDir } = dirs
   let activity = reporter.activityTimer("load gatsby config")
   activity.start()
   const { config: rawConfig } = await loadConfigFile(directory)
@@ -173,6 +161,30 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     payload: { extensions: [...new Set([...DEFAULT_EXTENSIONS, ...extraExtensions.filter((e) => typeof e === "string")])] },
   })
 
+  return { config }
+}
+
+/**
+ * Runs Gatsby's bootstrap sequence:
+ * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
+ * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
+ * createPages → createPagesStatefully → query extraction → onPostBootstrap.
+ */
+export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+  const directory = path.resolve(options.directory)
+  if (process.cwd() !== directory) process.chdir(directory)
+  if (options.verbose) reporter.setVerbose(true)
+  reporter.isBuild = options.command === "build"
+  loadEnvFiles(directory, options.command)
+  registerGatsbyModuleHooks()
+
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  fs.mkdirSync(cacheDir, { recursive: true })
+  setCacheRoot(cacheDir)
+
+  let activity: ReturnType<typeof reporter.activityTimer>
+  const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
   await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreInit", {})
 
@@ -247,6 +259,33 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
   return { queries, cacheRestored }
+}
+
+/**
+ * Bootstrap for query workers (parallel query running): loads config & plugins, runs
+ * `onPluginInit`, restores nodes from the datastore snapshot written by the main process
+ * and rebuilds the schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers).
+ */
+export async function bootstrapWorker(options: { directory: string; prefixPaths?: boolean; workerId: number }) {
+  const directory = path.resolve(options.directory)
+  reporter.isBuild = true
+  registerGatsbyModuleHooks()
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  setCacheSuffix(`worker-${options.workerId}`)
+  setCacheRoot(cacheDir)
+  const quiet = reporter.silent
+  reporter.silent = true
+  try {
+    const { config } = await loadSiteAndPlugins(directory, { command: "build", prefixPaths: options.prefixPaths }, { cacheDir, publicDir })
+    await apiRunnerNode("onPluginInit", {})
+    const ds = await initDataStore(config, cacheDir)
+    if (!ds.load || !(await ds.load())) throw new Error("query worker: could not load the node snapshot")
+    await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
+    await buildSchema()
+  } finally {
+    reporter.silent = quiet
+  }
 }
 
 export async function persistState() {

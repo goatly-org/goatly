@@ -128,14 +128,15 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
       dedupe: ["react", "react-dom"],
     },
     oxc: {
-      include: /\.(m?[jt]s|[jt]sx)$/,
+      // .js/.mjs files with JSX are compiled by the little-gatsby plugin
+      include: /\.(m?ts|[jt]sx)$/,
       exclude: [/\/node_modules\/(?!gatsby-theme-)/, runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,
       },
     } as any,
-    plugins: [littleGatsbyVitePlugin(ctx), reactPlugin],
+    plugins: [littleGatsbyVitePlugin({ ...ctx, jsxRuntime: config.jsxRuntime, jsxImportSource: config.jsxImportSource }), reactPlugin],
     optimizeDeps: {
       exclude: ["little-gatsby", "gatsby"],
       entries: [],

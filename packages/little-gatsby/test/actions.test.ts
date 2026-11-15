@@ -1,0 +1,93 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { beforeEach, describe, expect, it } from "vitest"
+import { actionsFor, freshState } from "./helpers"
+import { getNode, getNodesByType } from "../src/node/datastore"
+import { store, emitter } from "../src/node/redux"
+import { apiRunnerNode, waitForCascade } from "../src/node/api-runner"
+import { createContentDigest } from "../src/node/utils/content-digest"
+
+const node = (id: string, type: string, data: Record<string, unknown> = {}) => ({
+  id,
+  parent: null,
+  children: [],
+  internal: { type, contentDigest: createContentDigest(data) },
+  ...data,
+})
+
+describe("actions", () => {
+  beforeEach(() => freshState())
+
+  it("createNode sets owner, runs onCreateNode and touches unchanged nodes", async () => {
+    const created: string[] = []
+    freshState([{ name: "transformer", module: { onCreateNode: ({ node }: any) => void created.push(node.id) } }])
+    const { createNode } = actionsFor("source")
+    await createNode(node("a", "Thing", { x: 1 }))
+    expect(getNode("a")!.internal.owner).toBe("source")
+    expect(created).toEqual(["a"])
+    await createNode(node("a", "Thing", { x: 1 }))
+    expect(created).toEqual(["a"]) // unchanged -> TOUCH_NODE, no onCreateNode
+    await createNode(node("a", "Thing", { x: 2 }))
+    expect(created).toEqual(["a", "a"])
+  })
+
+  it("respects shouldOnCreateNode", async () => {
+    const seen: string[] = []
+    freshState([{ name: "t", module: { shouldOnCreateNode: ({ node }: any) => node.internal.type === "Yes", onCreateNode: ({ node }: any) => void seen.push(node.id) } }])
+    const { createNode } = actionsFor("source")
+    await createNode(node("1", "Yes"))
+    await createNode(node("2", "No"))
+    expect(seen).toEqual(["1"])
+  })
+
+  it("prevents plugins from setting fields or owner and from owning other plugins' types", async () => {
+    const { createNode } = actionsFor("a")
+    expect(() => createNode({ ...node("x", "T"), fields: { a: 1 } })).toThrow(/reserved field "fields"/)
+    await createNode(node("t1", "Owned"))
+    const other = actionsFor("b")
+    expect(() => other.createNode(node("t2", "Owned"))).toThrow(/owned by another plugin/)
+  })
+
+  it("createNodeField, createParentChildLink and deleteNode (with descendants)", async () => {
+    const { createNode, createNodeField, createParentChildLink, deleteNode } = actionsFor("p")
+    await createNode(node("parent", "P"))
+    await createNode({ ...node("child", "C"), parent: "parent" })
+    createParentChildLink({ parent: getNode("parent")!, child: getNode("child")! })
+    createNodeField({ node: getNode("child")!, name: "slug", value: "/x/" })
+    expect(getNode("child")!.fields).toEqual({ slug: "/x/" })
+    expect(getNode("parent")!.children).toEqual(["child"])
+    const other = actionsFor("other", "onCreateNode")
+    expect(() => other.createNodeField({ node: getNode("child")!, name: "slug", value: "/y/" })).toThrow(/doesn't own/)
+    deleteNode(getNode("parent"))
+    expect(getNode("parent")).toBeUndefined()
+    expect(getNode("child")).toBeUndefined()
+  })
+
+  it("createPage creates SitePage nodes, applies trailing slashes and triggers onCreatePage", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
+    const component = path.join(dir, "page.tsx")
+    fs.writeFileSync(component, "export default () => null")
+    const pages: string[] = []
+    freshState([{ name: "watcher", module: { onCreatePage: ({ page }: any) => void pages.push(page.path) } }])
+    const events: string[] = []
+    emitter.on("CREATE_PAGE", (a: any) => events.push(a.payload.path))
+    const { createPage } = actionsFor("creator", "createPages")
+    createPage({ path: "hello", component, context: { foo: 1 } })
+    await waitForCascade()
+    const page = store.getState().pages.get("/hello/")!
+    expect(page.componentChunkName).toMatch(/^component---/)
+    expect(getNodesByType("SitePage").map((n) => n.path)).toEqual(["/hello/"])
+    expect(pages).toEqual(["/hello/"])
+    expect(events).toEqual(["/hello/"])
+    expect(() => createPage({ path: "/x/", component, context: { path: "/other/" } })).toThrow()
+  })
+
+  it("supports callback style APIs and returns results", async () => {
+    freshState([
+      { name: "a", module: { resolvableExtensions: (_args: any, _o: any, cb: any) => cb(null, [".mdx"]) } },
+      { name: "b", module: { resolvableExtensions: async () => [".md"] } },
+    ])
+    expect(await apiRunnerNode("resolvableExtensions")).toEqual([[".mdx"], [".md"]])
+  })
+})

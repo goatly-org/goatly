@@ -49,6 +49,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "datastore",
     "vite",
     "renderWorkers",
+    "parallelQueryRunning",
     "inlinePageData",
     "inlineCss",
     "devSSR",

@@ -156,20 +156,12 @@ export async function apiRunnerNode(api: string, args: Record<string, any> = {},
     if (args.waitForCascadingActions) await waitForCascade(args.traceId)
     return []
   }
-  let stopQueued = false
-  let offDelete: (() => void) | undefined
-  if (api === "onCreatePage") {
-    const path = args.page.path
-    const handler = (action: any) => {
-      if (action.payload?.path === path) stopQueued = true
-    }
-    emitter.on("DELETE_PAGE", handler)
-    offDelete = () => emitter.off("DELETE_PAGE", handler)
-  }
+  const page = api === "onCreatePage" ? args.page : undefined
   const results: unknown[] = []
   try {
     for (const plugin of plugins) {
-      if (stopQueued) break
+      // stop when a previous plugin deleted the page (Gatsby semantics)
+      if (page && !store.getState().pages.has(page.path)) break
       const name = api === "unstable_onPluginInit" ? "onPluginInit" : api
       const implName = plugin.nodeAPIs.includes(name) ? name : api
       try {
@@ -183,7 +175,7 @@ export async function apiRunnerNode(api: string, args: Record<string, any> = {},
       }
     }
   } finally {
-    offDelete?.()
+    // nothing to clean up
   }
   if (args.waitForCascadingActions) await waitForCascade(args.traceId)
   return results

@@ -3,6 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
 import { isBun } from "../utils/runtime"
+import { threadId } from "node:worker_threads"
 
 const TS_EXT = /\.(ts|mts|cts|tsx|jsx)$/
 const ID_RE = /^[\w@][\w./@-]*$/
@@ -54,7 +55,7 @@ export async function importModule<T = any>(file: string, options: ImportModuleO
   const code = await bundleFile(file, options)
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
   // Write next to the original so that bare specifiers resolve exactly like in the source.
-  const tmpFile = `${file}.lg-${hash}.mjs`
+  const tmpFile = `${file}.lg-${hash}-${process.pid}-${threadId}.mjs`
   await fs.promises.writeFile(tmpFile, code)
   try {
     return (await import(pathToFileURL(tmpFile).href)) as T

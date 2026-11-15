@@ -142,8 +142,10 @@ export interface LittleGatsbyExtras {
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /** Additional Vite configuration merged into the generated config */
   vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
-  /** Number of worker threads for HTML rendering. Defaults to available parallelism - 1 */
+  /** Number of worker threads for query running / HTML rendering. Defaults to available parallelism - 1 */
   renderWorkers?: number
+  /** Run page queries in worker threads for large sites (default: true for 500+ pages) */
+  parallelQueryRunning?: boolean
   /** Inline page data in the HTML instead of fetching page-data.json on first load */
   inlinePageData?: boolean
   /** Inline the CSS of a page into <style> tags (Gatsby default) instead of <link> tags */

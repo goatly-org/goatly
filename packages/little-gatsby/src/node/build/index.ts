@@ -13,28 +13,33 @@ import { computeMatchPaths } from "../vite/plugin"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, readManifest } from "./assets"
 import { createInProcessPool, createWorkerPool, defaultWorkerCount, type RenderPool } from "./worker-pool"
-import type { RenderTask } from "./render-worker"
+import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
-import type { Page } from "../types"
+import { getDataStore } from "../datastore"
+import { mergeWorkerCaches, persistCaches } from "../cache"
+import { createQueryWorkers, type QueryWorkers } from "./query-workers"
 import { runtimeName } from "../utils/runtime"
+import type { Page } from "../types"
 
 export interface BuildOptions {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
-  /** keep the process alive (tests) */
-  noExit?: boolean
 }
 
 export interface BuildResult {
   pages: number
   rendered: number
   skipped: number
+  parallelQueries: boolean
   timings: Record<string, number>
 }
 
+type RenderError = { pagePath: string; message: string; stack?: string }
+
 const GENERATOR = "little-gatsby 0.1.0"
 const IN_PROCESS_THRESHOLD = 150
+const PARALLEL_QUERY_THRESHOLD = 500
 const BATCH_SIZE = 32
 
 function hashString(s: string) {
@@ -44,13 +49,13 @@ function hashString(s: string) {
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length)
   let next = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) {
       const i = next++
       results[i] = await fn(items[i]!, i)
     }
   })
-  await Promise.all(workers)
+  await Promise.all(runners)
   return results
 }
 
@@ -67,9 +72,17 @@ function readHtmlState(file: string): HtmlState | null {
   }
 }
 
+async function writeJson(file: string, value: unknown) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true })
+  await fs.promises.writeFile(file, JSON.stringify(value))
+}
+
 /**
  * `gatsby build`: bootstrap → static queries → (Vite client + SSR builds ‖ page queries) →
  * HTML + page-data rendering in worker threads → onPostBuild.
+ *
+ * Large sites use parallel query running: worker threads rebuild the data layer from a node
+ * snapshot, run the page queries while the main thread bundles and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
@@ -85,13 +98,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   await apiRunnerNode("onPreBuild", { graphql: graphqlForApis })
 
-  // ---- static queries -----------------------------------------------------------------
-  let activity = reporter.activityTimer("run static queries")
+  // ---- static queries ---------------------------------------------------------------------
+  let queryErrors = 0
+  const activity = reporter.activityTimer("run static queries")
   activity.start()
   const tStatic = performance.now()
   const staticResults = new Map<string, unknown>()
   const staticQueries = [...state.staticQueryComponents.values()]
-  let queryErrors = 0
   await mapLimit(staticQueries, 16, async (sq) => {
     const result = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
     if (result.errors?.length) {
@@ -99,25 +112,18 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       reporter.error({ id: "95313", context: { sourceMessage: `Error in static query in ${sq.componentPath}:\n${result.errors.map((e) => e.message).join("\n")}` } })
     }
     staticResults.set(sq.hash, result.data)
-    const file = path.join(publicDir, "page-data", "sq", "d", `${sq.hash}.json`)
-    await fs.promises.mkdir(path.dirname(file), { recursive: true })
-    await fs.promises.writeFile(file, JSON.stringify({ data: result.data }))
+    await writeJson(path.join(publicDir, "page-data", "sq", "d", `${sq.hash}.json`), { data: result.data })
   })
   activity.setStatus(`${staticQueries.length} queries`)
   activity.end()
   timings.staticQueries = performance.now() - tStatic
 
-  // ---- bundling (runs concurrently with page queries) ----------------------------------
-  const buildHash = hashString(`${Date.now()}`)
-  const pluginCtx = {
-    command: "build" as const,
-    buildHash,
-    devSSR: false,
-    getStaticQueryResult: (hash: string) => staticResults.get(hash),
-  }
+  // ---- bundling (concurrently with page queries) ------------------------------------------
+  // the bundles must be deterministic (incremental HTML builds) – the build hash is derived from the manifest later
+  const pluginCtx = { command: "build" as const, buildHash: "", devSSR: false, getStaticQueryResult: (hash: string) => staticResults.get(hash) }
   fs.rmSync(path.join(publicDir, "assets"), { recursive: true, force: true })
   const tBundle = performance.now()
-  const bundleActivity = reporter.activityTimer("building JavaScript and HTML renderer (Vite + Rolldown)")
+  const bundleActivity = reporter.activityTimer("build JavaScript and HTML renderer (Vite + Rolldown)")
   bundleActivity.start()
   const bundlePromise = (async () => {
     const [clientConfig, ssrConfig] = await Promise.all([
@@ -130,11 +136,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })()
   bundlePromise.catch(() => {})
 
-  // ---- page & slice queries --------------------------------------------------------------
-  const pages = [...state.pages.values()]
-  const tQueries = performance.now()
-  const progress = reporter.createProgress("run page queries", pages.length)
-  progress.start()
+  // ---- slice queries ------------------------------------------------------------------------
   const sliceNames = [...state.slices.keys()]
   const sliceData: Record<string, unknown> = {}
   for (const [name, slice] of state.slices) {
@@ -149,90 +151,78 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       data = res.data
     }
     sliceData[name] = { componentChunkName: slice.componentChunkName, result: { data, sliceContext: slice.context } }
-    const file = path.join(publicDir, "slice-data", `${name}.json`)
-    await fs.promises.mkdir(path.dirname(file), { recursive: true })
-    await fs.promises.writeFile(file, JSON.stringify(sliceData[name]))
+    await writeJson(path.join(publicDir, "slice-data", `${name}.json`), sliceData[name])
   }
   const defaultSlicesMap = Object.fromEntries(sliceNames.map((n) => [n, n]))
+  const sliceComponents = sliceNames.length ? [...state.slices.values()].map((s) => s.componentPath) : []
 
+  // ---- page queries ---------------------------------------------------------------------------
+  const pages = [...state.pages.values()]
+  const tQueries = performance.now()
+  const progress = reporter.createProgress("run page queries", pages.length)
+  progress.start()
+  const workerCount = defaultWorkerCount(config.renderWorkers)
+  const ds = getDataStore()
+  const parallel =
+    pages.length >= PARALLEL_QUERY_THRESHOLD &&
+    workerCount > 1 &&
+    config.parallelQueryRunning !== false &&
+    process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&
+    typeof ds.persist === "function" &&
+    typeof ds.load === "function"
+  let queryWorkers: QueryWorkers | undefined
   const results = new Array<string>(pages.length)
-  await mapLimit(pages, 64, async (page, i) => {
-    const component = state.components.get(page.componentPath)
-    const result: { data?: unknown; pageContext: Record<string, unknown> } = { pageContext: page.context }
-    if (component?.query) {
-      const variables = { ...page, ...page.context }
-      const res = await runGraphQL(component.query, variables, page.path)
-      if (res.errors?.length) {
-        queryErrors++
-        reporter.error({
-          id: "85925",
-          context: { sourceMessage: `Error running page query for "${page.path}" (${page.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}` },
-        })
-      }
-      result.data = res.data
+  try {
+    if (parallel) {
+      await ds.persist!()
+      persistCaches()
+      const componentQueries: Record<string, string> = {}
+      for (const [componentPath, c] of state.components) if (c.query) componentQueries[componentPath] = c.query
+      queryWorkers = createQueryWorkers(workerCount, { directory: program.directory, prefixPaths: program.prefixPaths, componentQueries })
+      const errors = await queryWorkers.runQueries(pages, (n) => progress.tick(n))
+      for (const e of errors.slice(0, 20)) reporter.error({ id: "85925", context: { sourceMessage: `Error running page query for "${e.pagePath}":\n${e.message}` } })
+      queryErrors += errors.length
+      progress.setStatus(`${workerCount} workers`)
+    } else {
+      await mapLimit(pages, 64, async (page, i) => {
+        const component = state.components.get(page.componentPath)
+        let data: unknown
+        if (component?.query) {
+          const res = await runGraphQL(component.query, { ...page, ...page.context }, page.path)
+          if (res.errors?.length) {
+            queryErrors++
+            reporter.error({
+              id: "85925",
+              context: { sourceMessage: `Error running page query for "${page.path}" (${page.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}` },
+            })
+          }
+          data = res.data
+        }
+        results[i] = JSON.stringify({ data, pageContext: page.context })
+        progress.tick()
+      })
     }
-    results[i] = JSON.stringify({ data: result.data, pageContext: result.pageContext })
-    progress.tick()
-  })
-  progress.end()
-  timings.pageQueries = performance.now() - tQueries
-  if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
+    progress.end()
+    timings.pageQueries = performance.now() - tQueries
+    if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
+    await bundlePromise
+  } catch (e) {
+    await queryWorkers?.close()
+    throw e
+  }
 
-  await bundlePromise
-
-  // ---- render HTML ---------------------------------------------------------------------------
+  // ---- HTML + page-data ------------------------------------------------------------------------
   const manifest = readManifest(publicDir)
   fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
-  const base = `${program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""}/`
-  const assets = new AssetResolver(manifest, program.directory, base)
+  const buildHash = hashString(JSON.stringify(manifest))
+  const pagePrefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
+  const base = `${pagePrefix}/`
   const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
   const ssrHash = hashString(fs.readFileSync(ssrBundle, "utf8") + JSON.stringify(manifest) + JSON.stringify(sliceData) + GENERATOR)
   const htmlStateFile = path.join(program.cacheDir, "html-state.json")
   const previous = readHtmlState(htmlStateFile)
   const nextState: HtmlState = { ssrHash, pages: {} }
-  const pagePrefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
-  const sliceComponents = [...state.slices.values()].map((s) => s.componentPath)
-
-  const tasks: RenderTask[] = []
-  let skipped = 0
-  pages.forEach((page: Page, i) => {
-    const slicesMap = { ...defaultSlicesMap, ...page.slices }
-    const resultJson = results[i]!
-    const htmlFile = generateHtmlPath(publicDir, page.path)
-    const pageDataFile = generatePageDataPath(publicDir, page.path)
-    const digest = hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultJson}|${JSON.stringify(slicesMap)}`)
-    nextState.pages[page.path] = digest
-    if (previous?.ssrHash === ssrHash && previous.pages[page.path] === digest && fs.existsSync(htmlFile) && fs.existsSync(pageDataFile)) {
-      skipped++
-      return
-    }
-    const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
-    tasks.push({
-      pagePath: page.path,
-      componentChunkName: page.componentChunkName,
-      matchPath: page.matchPath,
-      resultJson,
-      slicesMap,
-      assets: assets.forComponents([page.componentPath, ...(sliceNames.length ? sliceComponents : [])]),
-      pageDataUrl: `${pagePrefix}/page-data/${fixed}/page-data.json`,
-      htmlFile,
-      pageDataFile,
-    })
-  })
-  // remove output of deleted pages
-  if (previous) {
-    for (const oldPath of Object.keys(previous.pages)) {
-      if (nextState.pages[oldPath]) continue
-      fs.rmSync(generateHtmlPath(publicDir, oldPath), { force: true })
-      fs.rmSync(path.dirname(generatePageDataPath(publicDir, oldPath)), { recursive: true, force: true })
-    }
-  }
-
-  const tRender = performance.now()
-  const renderProgress = reporter.createProgress("building static HTML for pages", pages.length)
-  renderProgress.start()
-  if (skipped) renderProgress.tick(skipped)
-  const rendererOptions = {
+  const rendererOptions: RendererOptions = {
     ssrBundle,
     buildHash,
     inlinePageData: !!config.inlinePageData,
@@ -241,46 +231,109 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     slices: sliceData,
     generator: GENERATOR,
   }
-  let pool: RenderPool | undefined
-  let renderErrors: Array<{ pagePath: string; message: string; stack?: string }> = []
-  if (tasks.length) {
-    const workers = defaultWorkerCount(config.renderWorkers)
-    pool = tasks.length < IN_PROCESS_THRESHOLD || workers === 1 ? await createInProcessPool(rendererOptions) : createWorkerPool(rendererOptions, workers)
-    const batches: RenderTask[][] = []
-    for (let i = 0; i < tasks.length; i += BATCH_SIZE) batches.push(tasks.slice(i, i + BATCH_SIZE))
+
+  const tRender = performance.now()
+  const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
+  renderProgress.start()
+  let skipped = 0
+  let rendered = 0
+  let renderErrors: RenderError[] = []
+  let status = ""
+
+  if (queryWorkers) {
     try {
-      await Promise.all(
-        batches.map(async (batch) => {
-          const res = await pool!.render(batch)
-          renderProgress.tick(res.rendered)
-          renderErrors = renderErrors.concat(res.errors)
-        }),
+      const res = await queryWorkers.render(
+        { renderer: rendererOptions, manifest, root: program.directory, base, pagePrefix, publicDir, defaultSlicesMap, sliceComponents, ssrHash, previous },
+        (n) => renderProgress.tick(n),
+        // merge the plugin caches written by the workers while they render (main thread is idle)
+        () => mergeWorkerCaches(program.cacheDir),
       )
+      Object.assign(nextState.pages, res.digests)
+      skipped = res.skipped
+      rendered = res.rendered
+      renderErrors = res.errors
+      renderProgress.tick(skipped)
+      status = `${queryWorkers.size} workers`
     } finally {
-      await pool.close()
+      await queryWorkers.close()
     }
-    renderProgress.setStatus(`${pool.size} ${pool.size === 1 ? "thread" : "workers"}${skipped ? `, ${skipped} unchanged` : ""}`)
-  } else renderProgress.setStatus(`${skipped} unchanged`)
+  } else {
+    const assets = new AssetResolver(manifest, program.directory, base)
+    const tasks: RenderTask[] = []
+    pages.forEach((page: Page, i) => {
+      const slicesMap = { ...defaultSlicesMap, ...page.slices }
+      const resultJson = results[i]!
+      const htmlFile = generateHtmlPath(publicDir, page.path)
+      const pageDataFile = generatePageDataPath(publicDir, page.path)
+      const digest = hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultJson}|${JSON.stringify(slicesMap)}`)
+      nextState.pages[page.path] = digest
+      if (previous?.ssrHash === ssrHash && previous.pages[page.path] === digest && fs.existsSync(htmlFile) && fs.existsSync(pageDataFile)) {
+        skipped++
+        return
+      }
+      const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
+      tasks.push({
+        pagePath: page.path,
+        componentChunkName: page.componentChunkName,
+        matchPath: page.matchPath,
+        resultJson,
+        slicesMap,
+        assets: assets.forComponents([page.componentPath, ...sliceComponents]),
+        pageDataUrl: `${pagePrefix}/page-data/${fixed}/page-data.json`,
+        htmlFile,
+        pageDataFile,
+      })
+    })
+    renderProgress.tick(skipped)
+    if (tasks.length) {
+      const pool: RenderPool =
+        tasks.length < IN_PROCESS_THRESHOLD || workerCount === 1 ? await createInProcessPool(rendererOptions) : createWorkerPool(rendererOptions, workerCount)
+      const batches: RenderTask[][] = []
+      for (let i = 0; i < tasks.length; i += BATCH_SIZE) batches.push(tasks.slice(i, i + BATCH_SIZE))
+      try {
+        await Promise.all(
+          batches.map(async (batch) => {
+            const res = await pool.render(batch)
+            rendered += res.rendered
+            renderProgress.tick(res.rendered)
+            renderErrors = renderErrors.concat(res.errors)
+          }),
+        )
+      } finally {
+        await pool.close()
+      }
+      status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
+    }
+  }
+  renderProgress.setStatus(`${status}${skipped ? `${status ? ", " : ""}${skipped} unchanged` : ""}`)
   renderProgress.end()
   timings.render = performance.now() - tRender
   if (renderErrors.length) {
     for (const e of renderErrors.slice(0, 10)) reporter.error(`Building static HTML failed for path "${e.pagePath}"\n\n${e.stack ?? e.message}`)
     reporter.panic(`Building static HTML failed for ${renderErrors.length} page(s)`)
   }
+
+  // remove output of deleted pages
+  if (previous) {
+    for (const oldPath of Object.keys(previous.pages)) {
+      if (nextState.pages[oldPath]) continue
+      fs.rmSync(generateHtmlPath(publicDir, oldPath), { force: true })
+      fs.rmSync(path.dirname(generatePageDataPath(publicDir, oldPath)), { recursive: true, force: true })
+    }
+  }
   fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
   fs.writeFileSync(path.join(program.cacheDir, "match-paths.json"), JSON.stringify(computeMatchPaths()))
   fs.writeFileSync(path.join(program.cacheDir, "redirects.json"), JSON.stringify(store.getState().redirects))
-  await fs.promises.mkdir(path.join(publicDir, "page-data"), { recursive: true })
-  await fs.promises.writeFile(path.join(publicDir, "page-data", "app-data.json"), JSON.stringify({ webpackCompilationHash: buildHash }))
+  await writeJson(path.join(publicDir, "page-data", "app-data.json"), { webpackCompilationHash: buildHash })
 
-  activity = reporter.activityTimer("onPostBuild")
-  activity.start()
+  const post = reporter.activityTimer("onPostBuild")
+  post.start()
   await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
   await waitUntilAllJobsComplete()
-  activity.end()
+  post.end()
 
   await persistState()
   timings.total = performance.now() - t0
   reporter.success(`Done building ${pages.length} pages in ${(timings.total / 1000).toFixed(2)}s (${runtimeName})`)
-  return { pages: pages.length, rendered: tasks.length, skipped, timings }
+  return { pages: pages.length, rendered, skipped, parallelQueries: parallel, timings }
 }
