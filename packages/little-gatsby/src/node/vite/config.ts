@@ -5,7 +5,7 @@ import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
-import { clientEntry, routerIndex, runtimeIndex, ssrEntry } from "./paths"
+import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
@@ -101,10 +101,14 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
     ...Object.entries(webpackCompat.alias).map(([find, replacement]) => ({ find, replacement })),
   ]
 
+  // little-gatsby's own (pre-compiled) runtime must never get Fast Refresh instrumentation,
+  // even when linked into a workspace (its real path is then outside node_modules)
+  const runtimeRe = new RegExp(`^${slash(runtimeDir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`)
   const reactPlugin = react({
     jsxRuntime: config.jsxRuntime,
     jsxImportSource: config.jsxImportSource,
     include: /\.(mdx|[jt]sx?|mjs)$/,
+    exclude: [/\/node_modules\//, runtimeRe],
   }) as PluginOption
 
   let viteConfig: InlineConfig = {
@@ -125,7 +129,7 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
     },
     oxc: {
       include: /\.(m?[jt]s|[jt]sx)$/,
-      exclude: /\/node_modules\/(?!gatsby-theme-)/,
+      exclude: [/\/node_modules\/(?!gatsby-theme-)/, runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,

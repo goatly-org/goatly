@@ -151,8 +151,8 @@ export async function develop(options: DevelopOptions) {
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrEnv: any = vite.environments.ssr
 
+  const clientWarmed = new Set<string>()
   async function collectCss(componentPath: string): Promise<string> {
-    const env = vite.environments.ssr
     const seen = new Set<string>()
     const cssIds: string[] = []
     const visit = (mod: any) => {
@@ -161,13 +161,25 @@ export async function develop(options: DevelopOptions) {
       if (mod.id && isCSSRequest(mod.id) && !/[?&](inline|raw|url)\b/.test(mod.id)) cssIds.push(mod.id)
       for (const dep of mod.importedModules ?? []) visit(dep)
     }
-    for (const file of [componentPath.split("?")[0]!, ssrEntry, ...browserFiles]) {
-      for (const mod of env.moduleGraph.getModulesByFile(slash(file)) ?? []) visit(mod)
+    const toUrl = (file: string) => (slash(file).startsWith(`${slash(directory)}/`) ? `/${slash(path.relative(directory, file))}` : `/@fs${slash(file)}`)
+    // page component + gatsby-ssr files: SSR module graph
+    for (const file of [componentPath.split("?")[0]!, ssrEntry]) {
+      for (const mod of vite.environments.ssr.moduleGraph.getModulesByFile(slash(file)) ?? []) visit(mod)
+    }
+    // gatsby-browser files (global styles): client module graph
+    for (const file of browserFiles) {
+      if (!clientWarmed.has(file)) {
+        clientWarmed.add(file)
+        try {
+          await vite.environments.client.transformRequest(toUrl(file))
+        } catch {}
+      }
+      for (const mod of vite.environments.client.moduleGraph.getModulesByFile(slash(file)) ?? []) visit(mod)
     }
     const styles = await Promise.all(
-      cssIds.map(async (id) => {
+      [...new Set(cssIds)].map(async (id) => {
         try {
-          const url = id.startsWith(directory) ? `/${slash(path.relative(directory, id))}` : `/@fs${id}`
+          const url = toUrl(id.split("?")[0]!)
           const res = await vite.transformRequest(`${url}${url.includes("?") ? "&" : "?"}direct`)
           return `<style type="text/css" data-vite-dev-id="${id}">${res?.code ?? ""}</style>`
         } catch {
@@ -189,6 +201,7 @@ export async function develop(options: DevelopOptions) {
         const mod = await ssrEnv.runner.import(ssrEntry)
         const rendered = await mod.renderPage({
           pagePath: page.path,
+          url: url.split("?")[0],
           pageData,
           slices,
           scripts: [clientScript],
@@ -208,6 +221,7 @@ export async function develop(options: DevelopOptions) {
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
+    // client-side rendering only (SSR disabled or failed)
     return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${JSON.stringify(pagePath)};window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};</script><script type="module" src="${clientScript}"></script></body></html>`
   }
 
@@ -315,9 +329,8 @@ export async function develop(options: DevelopOptions) {
       emitter.off("CREATE_PAGE", onCreate)
     }
     for (const p of createdBefore) if (!touched.has(p)) deletePage({ path: p })
-    const componentsChanged = [...getPageComponents().keys()].join() !== [...before.values()].map((p) => p.componentChunkName).filter((v, i, a) => a.indexOf(v) === i).join()
+    const componentsChanged = [...getPageComponents().keys()].sort().join() !== [...new Set([...before.values()].map((p) => p.componentChunkName))].sort().join()
     if (componentsChanged) await invalidateVirtualModule(vite, VIRTUAL.asyncRequires)
-    await invalidateVirtualModule(vite, VIRTUAL.matchPaths)
   }
 
   async function onDataChange() {
@@ -363,6 +376,7 @@ export async function develop(options: DevelopOptions) {
     .map((p) => slash(p.resolve))
   let fileTimer: NodeJS.Timeout | undefined
   const pendingFiles = new Set<string>()
+  let pageFilesChanged = false
   const restartFiles = ["gatsby-config", "gatsby-node"].map((b) => slash(path.join(directory, b)))
   vite.watcher.on("all", (event, file) => {
     const f = slash(file)
@@ -372,12 +386,14 @@ export async function develop(options: DevelopOptions) {
       return
     }
     if (!/\.(m|c)?[jt]sx?$/.test(f)) return
+    if ((event === "add" || event === "unlink") && pageDirs.some((d) => f.startsWith(`${d}/`))) pageFilesChanged = true
     pendingFiles.add(f)
     clearTimeout(fileTimer)
     fileTimer = setTimeout(async () => {
       const files = [...pendingFiles]
       pendingFiles.clear()
-      const pagesChanged = (event === "add" || event === "unlink") && files.some((x) => pageDirs.some((d) => x.startsWith(`${d}/`)))
+      const pagesChanged = pageFilesChanged
+      pageFilesChanged = false
       try {
         if (pagesChanged) {
           const state = store.getState()
@@ -387,8 +403,9 @@ export async function develop(options: DevelopOptions) {
           await apiRunnerNode("createPagesStatefully", { graphql: graphqlForApis, traceId: "dev-createPagesStatefully", waitForCascadingActions: true })
           await refreshPages()
           await invalidateVirtualModule(vite, VIRTUAL.asyncRequires)
+          notifyClients()
         }
-        if (files.some((x) => x.includes("graphql") || true)) {
+        if (files.length) {
           const before = JSON.stringify([...store.getState().components.values()].map((c) => c.query))
           await refreshQueries()
           const after = JSON.stringify([...store.getState().components.values()].map((c) => c.query))

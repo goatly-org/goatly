@@ -13,6 +13,7 @@ import { sessionStorageScroll } from "./scroll"
 declare global {
   interface Window {
     pagePath?: string
+    ___renderedPath?: string
     ___pageData?: PageData
     ___buildHash?: string
     ___emitter?: { on: (e: string, cb: (d: any) => void) => void; off: (e: string, cb: (d: any) => void) => void; emit: (e: string, d?: any) => void }
@@ -62,6 +63,8 @@ let setRootState: ((s: RootState) => void) | undefined
 let prevLocation: HistoryLocation | null = null
 let pendingAction = "PUSH"
 let initialRenderDone = false
+let lastCommittedLocation = ""
+let lastScrolledLocation = ""
 
 function saveScroll(location: HistoryLocation | undefined) {
   if (location) sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
@@ -80,6 +83,9 @@ function scrollToHash(hash: string): boolean {
 
 function updateScroll(location: HistoryLocation) {
   if (!initialRenderDone) return
+  const id = `${location.key}|${location.pathname}|${location.hash}`
+  if (id === lastScrolledLocation) return
+  lastScrolledLocation = id
   const results = runner.apiRunner("shouldUpdateScroll", {
     prevRouterProps: prevLocation ? { location: prevLocation } : undefined,
     routerProps: { location },
@@ -253,6 +259,14 @@ export async function startClient() {
   const location = globalHistory.location
   loader.setPageResources(location.pathname + location.search, resources)
   currentState = { location, pageResources: resources }
+  // The HTML of e.g. 404.html was rendered for another location: hydrate with that location first
+  // (matching markup, no hydration errors), then switch to the real location.
+  const renderedPath = window.___renderedPath
+  const hydrateState =
+    renderedPath && renderedPath !== location.pathname && document.getElementById("___gatsby")?.hasChildNodes()
+      ? { location: { ...location, pathname: renderedPath, search: "", hash: "" }, pageResources: resources }
+      : currentState
+  let pendingRealLocation = hydrateState !== currentState
 
   globalHistory.listen(({ location: loc, action }) => {
     void onLocationChange(loc, action)
@@ -272,7 +286,7 @@ export async function startClient() {
   )
 
   const element = createElement(Root, {
-    initial: currentState,
+    initial: hydrateState,
     runner,
     subscribe(set) {
       setRootState = set
@@ -283,8 +297,17 @@ export async function startClient() {
     onBeforePaint: (loc) => updateScroll(loc),
     onCommit(loc) {
       globalHistory._onTransitionComplete()
+      if (pendingRealLocation) {
+        pendingRealLocation = false
+        setRootState?.(currentState!)
+        return
+      }
+      const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`
+      if (id === lastCommittedLocation) return // data refresh, not a navigation
+      lastCommittedLocation = id
       if (!initialRenderDone) {
         initialRenderDone = true
+        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         runner.apiRunner("onInitialClientRender")
         const saved = sessionStorageScroll.read(loc.pathname, loc.key)
         if (Array.isArray(saved) && !loc.hash) window.scrollTo(saved[0], saved[1])

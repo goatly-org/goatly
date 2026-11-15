@@ -12,6 +12,8 @@ import type { HtmlAttributeCollector } from "./head-tags"
 
 export interface RenderPageInput {
   pagePath: string
+  /** URL used as location while rendering (defaults to the page path) */
+  url?: string
   pageData: PageData
   /** slice name -> slice data (from slice-data/<name>.json) */
   slices?: Record<string, SliceData>
@@ -152,7 +154,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   const replaceBodyHTMLString = (s: string) => (bodyHtml = s)
 
   const basePath = typeof __BASE_PATH__ !== "undefined" ? __BASE_PATH__ : ""
-  const url = `${basePath}${pagePath}`
+  const url = input.url ?? `${basePath}${pagePath}`
   const location = {
     pathname: url,
     search: "",
@@ -228,7 +230,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     headComponents.push(createElement("link", { rel: "preload", href: input.pageDataUrl, as: "fetch", crossOrigin: "anonymous", key: "page-data" }))
   }
 
-  const windowData = `/*<![CDATA[*/window.pagePath=${JSON.stringify(pagePath)};window.___buildHash=${JSON.stringify(input.buildHash ?? "")};${
+  const windowData = `/*<![CDATA[*/window.pagePath=${JSON.stringify(pagePath)};window.___renderedPath=${JSON.stringify(url)};window.___buildHash=${JSON.stringify(input.buildHash ?? "")};${
     input.inlinePageData ? `window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};` : ""
   }/*]]>*/`
   postBodyComponents.push(createElement("script", { key: "script-loader", id: "gatsby-script-loader", dangerouslySetInnerHTML: { __html: windowData } }))

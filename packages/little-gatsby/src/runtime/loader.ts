@@ -34,6 +34,20 @@ export interface PageResources {
 }
 
 const isDev = process.env.NODE_ENV !== "production"
+let componentLoaders: Record<string, () => Promise<any>> = components
+
+// Stop HMR propagation here: new page components / match paths must never re-instantiate the runtime.
+const hot = (import.meta as any).hot
+if (hot) {
+  hot.accept(["virtual:little-gatsby/async-requires", "virtual:little-gatsby/match-paths"], ([asyncRequires, mp]: any[]) => {
+    if (asyncRequires?.components) componentLoaders = asyncRequires.components
+    if (mp?.default) {
+      rankedMatchPaths.length = 0
+      rankedMatchPaths.push(...mp.default)
+      pathCache.clear()
+    }
+  })
+}
 
 export function stripPrefix(str: string, prefix = ""): string {
   if (!prefix) return str
@@ -124,7 +138,7 @@ class PageLoader {
   private loadComponent(chunkName: string) {
     let p = this.componentPromises.get(chunkName)
     if (!p) {
-      const loader = components[chunkName]
+      const loader = componentLoaders[chunkName]
       if (!loader) return Promise.reject(new Error(`Unknown page component "${chunkName}"`))
       p = loader()
       p.catch(() => this.componentPromises.delete(chunkName))

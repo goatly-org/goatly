@@ -125,8 +125,10 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!
         let result: { code: string; map?: any } | null = null
-        // CommonJS gatsby-browser/gatsby-ssr files outside node_modules
-        if (apiFilePattern.test(file) && !file.includes("/node_modules/") && isCommonJsSource(code)) {
+        // CommonJS modules served unbundled (gatsby-browser/gatsby-ssr files of the site and of npm plugins,
+        // and their CommonJS dependencies imported by path) are converted to ESM.
+        const inNodeModules = file.includes("/node_modules/")
+        if ((inNodeModules || apiFilePattern.test(file)) && !file.includes("/.vite/") && isCommonJsSource(code)) {
           code = transformCommonJsApiFile(code)
           result = { code }
         }
