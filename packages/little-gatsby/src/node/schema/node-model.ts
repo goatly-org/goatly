@@ -104,15 +104,24 @@ export class LocalNodeModel {
   ): Promise<{ entries: Node[]; totalCount: () => Promise<number> }> {
     const type = this.resolveType(args.type)
     if (!type) return { entries: [], totalCount: async () => 0 }
-    const all = await runQuery({ type, query: args.query }, { schema: this.schema, context: this.createResolverContext() })
+    const all = await runQuery(
+      { type, query: args.query },
+      { schema: this.schema, context: this.createResolverContext() },
+    )
     const skip = args.query?.skip ?? 0
     const limit = args.query?.limit
-    const entries = skip || limit !== undefined ? all.slice(skip, limit !== undefined ? skip + limit : undefined) : all
+    const entries =
+      skip || limit !== undefined
+        ? all.slice(skip, limit !== undefined ? skip + limit : undefined)
+        : all
     for (const n of entries) trackInlineObjects(n)
     return { entries, totalCount: async () => all.length }
   }
 
-  async findOne(args: { type: unknown; query?: { filter?: any; sort?: any } }, _options?: unknown): Promise<Node | null> {
+  async findOne(
+    args: { type: unknown; query?: { filter?: any; sort?: any } },
+    _options?: unknown,
+  ): Promise<Node | null> {
     const type = this.resolveType(args.type)
     if (!type) return null
     const result = await runQuery(
@@ -161,7 +170,10 @@ export class LocalNodeModel {
   async getFieldValue(node: Node, fieldPath: string): Promise<unknown> {
     const type = this.schema.getType(node.internal.type)
     if (!type) return undefined
-    return resolveFieldPath(node, type, fieldPath.split("."), { schema: this.schema, context: this.createResolverContext() })
+    return resolveFieldPath(node, type, fieldPath.split("."), {
+      schema: this.schema,
+      context: this.createResolverContext(),
+    })
   }
 
   async prepareNodes() {}

@@ -47,11 +47,20 @@ export function fixedPagePath(pagePath: string): string {
 }
 
 export function generatePageDataPath(publicDir: string, pagePath: string): string {
-  return path.join(publicDir, "page-data", fixedPagePath(pagePath).replace(/^\/|\/$/g, ""), "page-data.json")
+  return path.join(
+    publicDir,
+    "page-data",
+    fixedPagePath(pagePath).replace(/^\/|\/$/g, ""),
+    "page-data.json",
+  )
 }
 
 /** Gatsby compatible component chunk name, e.g. `component---src-pages-index-tsx`. */
-export function generateComponentChunkName(componentPath: string, directory: string, kind = "component"): string {
+export function generateComponentChunkName(
+  componentPath: string,
+  directory: string,
+  kind = "component",
+): string {
   const [componentFile, query] = componentPath.split("?__contentFilePath=")
   let name = slash(path.relative(directory, componentFile!))
   if (query) name += `-${slash(path.relative(directory, query))}`

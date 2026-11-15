@@ -62,7 +62,10 @@ class SqliteBackend {
   private delStmt: Statement
   private resetStmt: Statement
   /** buffered writes – flushed in short transactions so concurrent workers rarely wait for the lock */
-  private pending = new Map<string, { name: string; key: string; value: unknown; deleted: boolean }>()
+  private pending = new Map<
+    string,
+    { name: string; key: string; value: unknown; deleted: boolean }
+  >()
   private timer: NodeJS.Timeout | undefined
 
   constructor(db: SqliteDb) {
@@ -70,7 +73,9 @@ class SqliteBackend {
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = OFF")
-    db.exec("CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key)) WITHOUT ROWID")
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key)) WITHOUT ROWID",
+    )
     this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
     this.delStmt = db.prepare("DELETE FROM cache WHERE name = ? AND key = ?")
@@ -247,7 +252,8 @@ export class GatsbyCache {
       fs.writeFileSync(this.snapshotFile(), v8.serialize(this.snapshot))
       this.dirty = false
     } catch (e) {
-      if (process.env.LITTLE_GATSBY_VERBOSE) console.warn(`Could not persist cache "${this.name}":`, e)
+      if (process.env.LITTLE_GATSBY_VERBOSE)
+        console.warn(`Could not persist cache "${this.name}":`, e)
     }
   }
 

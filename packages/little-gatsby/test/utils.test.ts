@@ -3,11 +3,20 @@ import { describe, expect, it } from "vitest"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { murmurhash } from "../src/node/utils/murmurhash"
-import { applyTrailingSlashOption, generateComponentChunkName, generateHtmlPath } from "../src/node/utils/paths"
+import {
+  applyTrailingSlashOption,
+  generateComponentChunkName,
+  generateHtmlPath,
+} from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 
 // real Gatsby packages installed for the example sites
-const require = createRequire(new URL("../../../examples/blog/node_modules/gatsby-source-filesystem/package.json", import.meta.url))
+const require = createRequire(
+  new URL(
+    "../../../examples/blog/node_modules/gatsby-source-filesystem/package.json",
+    import.meta.url,
+  ),
+)
 const coreUtils = require("gatsby-core-utils")
 
 describe("Gatsby compatible utilities", () => {
@@ -24,7 +33,9 @@ describe("Gatsby compatible utilities", () => {
 
   it("uuidv5 matches RFC 4122 test vectors", () => {
     // uuid package test vector: v5("hello.example.com", DNS namespace)
-    expect(uuidv5("hello.example.com", "6ba7b810-9dad-11d1-80b4-00c04fd430c8")).toBe("fdda765f-fc57-5604-a269-52a7df8164ec")
+    expect(uuidv5("hello.example.com", "6ba7b810-9dad-11d1-80b4-00c04fd430c8")).toBe(
+      "fdda765f-fc57-5604-a269-52a7df8164ec",
+    )
   })
 
   it("createNodeId is deterministic and namespaced", () => {
@@ -44,7 +55,9 @@ describe("Gatsby compatible utilities", () => {
   it("generates paths and chunk names", () => {
     expect(generateHtmlPath("/public", "/blog/post/")).toBe("/public/blog/post/index.html")
     expect(generateHtmlPath("/public", "/404.html")).toBe("/public/404.html")
-    expect(generateComponentChunkName("/site/src/pages/index.tsx", "/site")).toBe("component---src-pages-index-tsx")
+    expect(generateComponentChunkName("/site/src/pages/index.tsx", "/site")).toBe(
+      "component---src-pages-index-tsx",
+    )
   })
 
   it("camelCase follows lodash for root query field names", () => {

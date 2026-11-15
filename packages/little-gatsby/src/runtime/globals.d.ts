@@ -7,11 +7,19 @@ declare module "virtual:little-gatsby/async-requires" {
   export const components: Record<string, () => Promise<any>>
 }
 declare module "virtual:little-gatsby/browser-plugins" {
-  const plugins: Array<{ name: string; plugin: Record<string, any>; options: Record<string, unknown> }>
+  const plugins: Array<{
+    name: string
+    plugin: Record<string, any>
+    options: Record<string, unknown>
+  }>
   export default plugins
 }
 declare module "virtual:little-gatsby/ssr-plugins" {
-  const plugins: Array<{ name: string; plugin: Record<string, any>; options: Record<string, unknown> }>
+  const plugins: Array<{
+    name: string
+    plugin: Record<string, any>
+    options: Record<string, unknown>
+  }>
   export default plugins
 }
 declare module "virtual:little-gatsby/html" {
@@ -23,7 +31,13 @@ declare module "virtual:little-gatsby/match-paths" {
   export default matchPaths
 }
 declare module "virtual:little-gatsby/redirects" {
-  const redirects: Array<{ fromPath: string; toPath: string; ignoreCase?: boolean; redirectInBrowser?: boolean; [k: string]: unknown }>
+  const redirects: Array<{
+    fromPath: string
+    toPath: string
+    ignoreCase?: boolean
+    redirectInBrowser?: boolean
+    [k: string]: unknown
+  }>
   export default redirects
 }
 declare module "virtual:little-gatsby/runtime-config" {

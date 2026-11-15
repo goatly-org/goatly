@@ -7,13 +7,29 @@ import { store } from "../src/node/redux"
 
 async function q(query: string, variables?: Record<string, unknown>) {
   const schema = await buildSchema()
-  const result = await graphql({ schema, source: query, variableValues: variables, contextValue: createGraphQLContext("/") })
+  const result = await graphql({
+    schema,
+    source: query,
+    variableValues: variables,
+    contextValue: createGraphQLContext("/"),
+  })
   if (result.errors) throw new Error(result.errors.map((e) => e.message).join("\n"))
   return result.data as any
 }
 
-function node(type: string, id: string, data: Record<string, unknown>, parent: string | null = null) {
-  return { id, parent, children: [], internal: { type, contentDigest: createContentDigest(data) }, ...data }
+function node(
+  type: string,
+  id: string,
+  data: Record<string, unknown>,
+  parent: string | null = null,
+) {
+  return {
+    id,
+    parent,
+    children: [],
+    internal: { type, contentDigest: createContentDigest(data) },
+    ...data,
+  }
 }
 
 describe("schema", () => {
@@ -50,7 +66,14 @@ describe("schema", () => {
     expect(data.allPost.nodes.map((n: any) => n.views)).toEqual([60, 40])
     expect(data.allPost.nodes[0].date).toBe("January 07, 2024")
     expect(data.allPost.nodes[0].frontmatter).toEqual({ slug: "/post-6/", weird_key: "x" })
-    expect(data.allPost.pageInfo).toEqual({ currentPage: 2, hasNextPage: true, hasPreviousPage: true, pageCount: 3, itemCount: 2, perPage: 2 })
+    expect(data.allPost.pageInfo).toEqual({
+      currentPage: 2,
+      hasNextPage: true,
+      hasPreviousPage: true,
+      pageCount: 3,
+      itemCount: 2,
+      perPage: 2,
+    })
     expect(data.post.title).toBe("Post 3")
     expect(data.tagged.totalCount).toBe(4)
     expect(data.tagged.group).toEqual([
@@ -69,9 +92,23 @@ describe("schema", () => {
     const fileData = node("FileThing", "f1", { path: "/a.md" })
     await createNode(fileData)
     const { createNode: createNode2 } = actionsFor("transformer")
-    const child = node("Doc", "d1", { title: "Hello", authorEmail: "jane@x.dev", coAuthors___NODE: ["a2"], created: "2023-05-06T10:00:00Z", "my-field": 3 }, "f1")
+    const child = node(
+      "Doc",
+      "d1",
+      {
+        title: "Hello",
+        authorEmail: "jane@x.dev",
+        coAuthors___NODE: ["a2"],
+        created: "2023-05-06T10:00:00Z",
+        "my-field": 3,
+      },
+      "f1",
+    )
     await createNode2(child)
-    createParentChildLink({ parent: store.getState().flattenedPlugins.length ? (fileData as any) : (fileData as any), child })
+    createParentChildLink({
+      parent: store.getState().flattenedPlugins.length ? (fileData as any) : (fileData as any),
+      child,
+    })
     const { createTypes } = actionsFor("transformer", "createSchemaCustomization")
     createTypes(`
       type Doc implements Node {
@@ -87,7 +124,14 @@ describe("schema", () => {
       allAuthor(sort: { name: DESC }) { nodes { name } }
       byAuthor: allDoc(filter: { author: { name: { eq: "Jane" } } }) { totalCount }
     }`)
-    expect(data.doc).toEqual({ title: "Hello", author: { name: "Jane" }, created: "2023", coAuthors: [{ name: "John" }], myField: 3, parent: { id: "f1" } })
+    expect(data.doc).toEqual({
+      title: "Hello",
+      author: { name: "Jane" },
+      created: "2023",
+      coAuthors: [{ name: "John" }],
+      myField: 3,
+      parent: { id: "f1" },
+    })
     expect(data.fileThing.childDoc.title).toBe("Hello")
     expect(data.fileThing.childrenDoc).toHaveLength(1)
     expect(data.allAuthor.nodes.map((n: any) => n.name)).toEqual(["John", "Jane"])
@@ -100,11 +144,19 @@ describe("schema", () => {
         name: "my-plugin",
         module: {
           setFieldsOnGraphQLNodeType: ({ type }: any) =>
-            type.name === "Item" ? { shout: { type: "String", resolve: (s: any) => String(s.name).toUpperCase() } } : {},
+            type.name === "Item"
+              ? { shout: { type: "String", resolve: (s: any) => String(s.name).toUpperCase() } }
+              : {},
           createResolvers: ({ createResolvers }: any) =>
             createResolvers({
               Item: { double: { type: "Int", resolve: (s: any) => s.n * 2 } },
-              Query: { itemCount: { type: "Int", resolve: (_s: any, _a: any, ctx: any) => ctx.nodeModel.findAll({ type: "Item" }).then((r: any) => r.totalCount()) } },
+              Query: {
+                itemCount: {
+                  type: "Int",
+                  resolve: (_s: any, _a: any, ctx: any) =>
+                    ctx.nodeModel.findAll({ type: "Item" }).then((r: any) => r.totalCount()),
+                },
+              },
             }),
         },
       },
@@ -112,12 +164,18 @@ describe("schema", () => {
     const { createNode } = actionsFor("my-plugin")
     await createNode(node("Item", "i1", { name: "foo", n: 2 }))
     await createNode(node("Item", "i2", { name: "bar", n: 5 }))
-    const { createFieldExtension, createTypes } = actionsFor("my-plugin", "createSchemaCustomization")
+    const { createFieldExtension, createTypes } = actionsFor(
+      "my-plugin",
+      "createSchemaCustomization",
+    )
     createFieldExtension({
       name: "plus",
       args: { by: "Int" },
       extend(options: any, prev: any) {
-        return { resolve: (s: any, a: any, c: any, i: any) => (prev.resolve ? prev.resolve(s, a, c, i) : s[i.fieldName]) + options.by }
+        return {
+          resolve: (s: any, a: any, c: any, i: any) =>
+            (prev.resolve ? prev.resolve(s, a, c, i) : s[i.fieldName]) + options.by,
+        }
       },
     })
     createTypes(`type Item implements Node { n: Int @plus(by: 100) }`)

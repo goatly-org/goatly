@@ -3,7 +3,11 @@ import { Seo } from "../components/seo"
 
 type Post = { fields: { slug: string }; frontmatter: { title: string } }
 type Data = {
-  markdownRemark: { html: string; timeToRead: number; frontmatter: { title: string; date: string; tags: string[] | null; description: string | null } }
+  markdownRemark: {
+    html: string
+    timeToRead: number
+    frontmatter: { title: string; date: string; tags: string[] | null; description: string | null }
+  }
   previous: Post | null
   next: Post | null
 }
@@ -19,7 +23,9 @@ export default function BlogPost({ data }: PageProps<Data>) {
       <div dangerouslySetInnerHTML={{ __html: post.html }} />
       {post.frontmatter.tags && <p data-testid="tags">Tags: {post.frontmatter.tags.join(", ")}</p>}
       <nav>
-        {data.previous && <Link to={data.previous.fields.slug}>← {data.previous.frontmatter.title}</Link>}{" "}
+        {data.previous && (
+          <Link to={data.previous.fields.slug}>← {data.previous.frontmatter.title}</Link>
+        )}{" "}
         {data.next && <Link to={data.next.fields.slug}>{data.next.frontmatter.title} →</Link>}
       </nav>
     </article>
@@ -27,7 +33,12 @@ export default function BlogPost({ data }: PageProps<Data>) {
 }
 
 export function Head({ data }: HeadProps<Data>) {
-  return <Seo title={data.markdownRemark.frontmatter.title} description={data.markdownRemark.frontmatter.description ?? undefined} />
+  return (
+    <Seo
+      title={data.markdownRemark.frontmatter.title}
+      description={data.markdownRemark.frontmatter.description ?? undefined}
+    />
+  )
 }
 
 export const pageQuery = graphql`

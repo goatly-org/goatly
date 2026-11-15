@@ -2,7 +2,12 @@ import os from "node:os"
 import { Worker } from "node:worker_threads"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
-import { createRenderer, type RenderBatchResult, type RendererOptions, type RenderTask } from "./render-worker"
+import {
+  createRenderer,
+  type RenderBatchResult,
+  type RendererOptions,
+  type RenderTask,
+} from "./render-worker"
 
 export interface RenderPool {
   render(tasks: RenderTask[]): Promise<RenderBatchResult>
@@ -33,8 +38,15 @@ export function createWorkerPool(options: RendererOptions, count: number): Rende
     busy: boolean
   }
   const slots: Slot[] = []
-  const queue: Array<{ tasks: RenderTask[]; resolve: (r: RenderBatchResult) => void; reject: (e: Error) => void }> = []
-  const pending = new Map<number, { resolve: (r: RenderBatchResult) => void; reject: (e: Error) => void; slot: Slot }>()
+  const queue: Array<{
+    tasks: RenderTask[]
+    resolve: (r: RenderBatchResult) => void
+    reject: (e: Error) => void
+  }> = []
+  const pending = new Map<
+    number,
+    { resolve: (r: RenderBatchResult) => void; reject: (e: Error) => void; slot: Slot }
+  >()
   let nextId = 0
 
   const dispatch = () => {

@@ -20,7 +20,17 @@ export interface NavigateOptions<TState = any> {
 }
 
 export interface HistorySource {
-  location: { pathname: string; search: string; hash: string; href?: string; origin?: string; protocol?: string; host?: string; hostname?: string; port?: string }
+  location: {
+    pathname: string
+    search: string
+    hash: string
+    href?: string
+    origin?: string
+    protocol?: string
+    host?: string
+    hostname?: string
+    port?: string
+  }
   history: {
     state: any
     entries?: any[]
@@ -34,7 +44,16 @@ export interface HistorySource {
 }
 
 function getLocation(source: HistorySource): HistoryLocation {
-  const { search, hash, href = "", origin = "", protocol = "", host = "", hostname = "", port = "" } = source.location
+  const {
+    search,
+    hash,
+    href = "",
+    origin = "",
+    protocol = "",
+    host = "",
+    hostname = "",
+    port = "",
+  } = source.location
   let { pathname } = source.location
   if (!pathname && href && canUseDOM) pathname = new URL(href).pathname
   return {
@@ -52,7 +71,8 @@ function getLocation(source: HistorySource): HistoryLocation {
   }
 }
 
-export const canUseDOM = typeof window !== "undefined" && !!window.document && !!window.document.createElement
+export const canUseDOM =
+  typeof window !== "undefined" && !!window.document && !!window.document.createElement
 
 export function createHistory(source: HistorySource, _options?: unknown) {
   let listeners: Array<(arg: { location: HistoryLocation; action: string }) => void> = []
@@ -149,5 +169,7 @@ export function createMemorySource(initialPath = "/"): HistorySource {
   }
 }
 
-const globalSource: HistorySource = canUseDOM ? (window as unknown as HistorySource) : createMemorySource()
+const globalSource: HistorySource = canUseDOM
+  ? (window as unknown as HistorySource)
+  : createMemorySource()
 export const globalHistory = createHistory(globalSource)

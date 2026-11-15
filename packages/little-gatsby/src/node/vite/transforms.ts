@@ -51,10 +51,17 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
       node.forEach(visit)
       return
     }
-    if ((node.type === "JSXOpeningElement" || node.type === "JSXClosingElement") && node.name?.type === "JSXIdentifier") {
+    if (
+      (node.type === "JSXOpeningElement" || node.type === "JSXClosingElement") &&
+      node.name?.type === "JSXIdentifier"
+    ) {
       const name = node.name.name
       if (name === "html" || name === "body") {
-        s.overwrite(node.name.start, node.name.end, name === "html" ? "__LgHtmlAttributes" : "__LgBodyAttributes")
+        s.overwrite(
+          node.name.start,
+          node.name.end,
+          name === "html" ? "__LgHtmlAttributes" : "__LgBodyAttributes",
+        )
         changed = true
       }
     }
@@ -66,7 +73,9 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   }
   visit(program)
   if (!changed) return null
-  s.prepend(`import { HtmlAttributes as __LgHtmlAttributes, BodyAttributes as __LgBodyAttributes } from ${JSON.stringify(headTagsModule)};\n`)
+  s.prepend(
+    `import { HtmlAttributes as __LgHtmlAttributes, BodyAttributes as __LgBodyAttributes } from ${JSON.stringify(headTagsModule)};\n`,
+  )
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 

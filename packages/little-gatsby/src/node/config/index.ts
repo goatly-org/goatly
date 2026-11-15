@@ -4,13 +4,22 @@ import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/
 import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
 
-export async function loadConfigFile(dir: string, base = "gatsby-config"): Promise<{ file?: string; config: any }> {
+export async function loadConfigFile(
+  dir: string,
+  base = "gatsby-config",
+): Promise<{ file?: string; config: any }> {
   const file = resolveApiFile(dir, base)
   if (!file) return { config: {} }
   try {
     const mod = await importModule(file)
     let config: any = mod?.default ?? mod
-    if (config && typeof config === "object" && "default" in config && Object.keys(config).length === 1) config = config.default
+    if (
+      config &&
+      typeof config === "object" &&
+      "default" in config &&
+      Object.keys(config).length === 1
+    )
+      config = config.default
     if (typeof config !== "function") config = normalizeModuleExports(mod)
     return { file, config }
   } catch (e) {
@@ -71,12 +80,15 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     graphqlTypegen = {
       typesOutputPath: opts.typesOutputPath ?? "src/gatsby-types.d.ts",
       generateOnBuild: opts.generateOnBuild ?? false,
-      documentSearchPaths: opts.documentSearchPaths ?? ["./gatsby-node.ts", "./plugins/**/gatsby-node.ts"],
+      documentSearchPaths: opts.documentSearchPaths ?? [
+        "./gatsby-node.ts",
+        "./plugins/**/gatsby-node.ts",
+      ],
     }
   }
   return {
     ...raw,
-    siteMetadata: { ...(raw.siteMetadata ?? {}) },
+    siteMetadata: { ...raw.siteMetadata },
     plugins: raw.plugins ?? [],
     pathPrefix: normalizePathPrefix(raw.pathPrefix),
     assetPrefix: typeof raw.assetPrefix === "string" ? raw.assetPrefix.replace(/\/+$/, "") : "",

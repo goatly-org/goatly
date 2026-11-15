@@ -45,9 +45,14 @@ export function createJobV2(
 ): Promise<unknown> {
   const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
   if (!flattened?.gatsbyWorkerPath) {
-    return Promise.reject(new Error(`Plugin "${plugin?.name}" called createJobV2 but has no gatsby-worker file`))
+    return Promise.reject(
+      new Error(`Plugin "${plugin?.name}" called createJobV2 but has no gatsby-worker file`),
+    )
   }
-  const inputPaths = job.inputPaths.map((p) => ({ path: path.resolve(p), contentDigest: fileDigest(p) }))
+  const inputPaths = job.inputPaths.map((p) => ({
+    path: path.resolve(p),
+    contentDigest: fileDigest(p),
+  }))
   const enhanced: Job = {
     id: "",
     name: job.name,
@@ -81,12 +86,20 @@ export function createJobV2(
       }
       const mod = await modPromise
       const fn = mod[job.name]
-      if (typeof fn !== "function") throw new Error(`gatsby-worker of "${flattened.name}" does not export "${job.name}"`)
+      if (typeof fn !== "function")
+        throw new Error(`gatsby-worker of "${flattened.name}" does not export "${job.name}"`)
       const result = await fn({ inputPaths, outputDir: job.outputDir, args: job.args })
-      store.dispatch({ type: "END_JOB_V2", plugin, payload: { jobContentDigest: enhanced.contentDigest, result } })
+      store.dispatch({
+        type: "END_JOB_V2",
+        plugin,
+        payload: { jobContentDigest: enhanced.contentDigest, result },
+      })
       return result
     } catch (e) {
-      reporter.error({ context: { sourceMessage: `Job "${job.name}" of plugin "${flattened.name}" failed` }, error: e })
+      reporter.error({
+        context: { sourceMessage: `Job "${job.name}" of plugin "${flattened.name}" failed` },
+        error: e,
+      })
       throw e
     } finally {
       release()
@@ -100,5 +113,5 @@ export function createJobV2(
 }
 
 export async function waitUntilAllJobsComplete() {
-  while (pending.size) await Promise.allSettled([...pending])
+  while (pending.size) await Promise.allSettled(pending)
 }

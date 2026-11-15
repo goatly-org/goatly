@@ -23,5 +23,9 @@ export function Slice({ alias, allowEmpty, children, ...props }: SlicePlaceholde
     if (allowEmpty) return null
     throw new Error(`Slice "${sliceName}" for "${alias}" slot not found`)
   }
-  return createElement(slice.component, { ...props, sliceContext: slice.sliceContext, data: slice.data }, children)
+  return createElement(
+    slice.component,
+    { ...props, sliceContext: slice.sliceContext, data: slice.data },
+    children,
+  )
 }

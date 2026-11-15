@@ -14,7 +14,8 @@ export function getDataStore(): DataStore {
   return current
 }
 
-export const getNode = (id: string): Node | undefined => (id == null ? undefined : current.getNode(id))
+export const getNode = (id: string): Node | undefined =>
+  id == null ? undefined : current.getNode(id)
 export const getNodes = (): Node[] => current.getNodes()
 export const getNodesByType = (type: string): Node[] => current.getNodesByType(type)
 export const getTypes = (): string[] => current.getTypes()

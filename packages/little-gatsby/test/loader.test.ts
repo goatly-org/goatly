@@ -12,8 +12,14 @@ function tmp() {
 describe("module loader (TypeScript / ESM / CommonJS)", () => {
   it("loads TypeScript with enums, extensionless imports and __dirname", async () => {
     const dir = tmp()
-    fs.writeFileSync(path.join(dir, "util.ts"), `export enum Kind { A = "a" }\nexport const kind = (): string => Kind.A`)
-    fs.writeFileSync(path.join(dir, "gatsby-node.ts"), `import { kind } from "./util"\nexport const onPreInit = () => kind()\nexport const dir = __dirname\nexport const url = import.meta.url`)
+    fs.writeFileSync(
+      path.join(dir, "util.ts"),
+      `export enum Kind { A = "a" }\nexport const kind = (): string => Kind.A`,
+    )
+    fs.writeFileSync(
+      path.join(dir, "gatsby-node.ts"),
+      `import { kind } from "./util"\nexport const onPreInit = () => kind()\nexport const dir = __dirname\nexport const url = import.meta.url`,
+    )
     const mod = normalizeModuleExports(await importModule(path.join(dir, "gatsby-node.ts")))
     expect(mod.onPreInit()).toBe("a")
     expect(mod.dir).toBe(dir)
@@ -23,14 +29,20 @@ describe("module loader (TypeScript / ESM / CommonJS)", () => {
 
   it("loads CommonJS gatsby-node files", async () => {
     const dir = tmp()
-    fs.writeFileSync(path.join(dir, "gatsby-node.js"), `const path = require("path")\nexports.createPages = () => path.basename(__filename)`)
+    fs.writeFileSync(
+      path.join(dir, "gatsby-node.js"),
+      `const path = require("path")\nexports.createPages = () => path.basename(__filename)`,
+    )
     const mod = normalizeModuleExports(await importModule(path.join(dir, "gatsby-node.js")))
     expect(mod.createPages()).toBe("gatsby-node.js")
   })
 
   it("loads and normalizes ESM gatsby-config files", async () => {
     const dir = tmp()
-    fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), `export default { siteMetadata: { title: "x" }, pathPrefix: "blog/", plugins: ["a"] }`)
+    fs.writeFileSync(
+      path.join(dir, "gatsby-config.mjs"),
+      `export default { siteMetadata: { title: "x" }, pathPrefix: "blog/", plugins: ["a"] }`,
+    )
     const { config } = await loadConfigFile(dir)
     const normalized = normalizeConfig(config)
     expect(normalized.siteMetadata.title).toBe("x")

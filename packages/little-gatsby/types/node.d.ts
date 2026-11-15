@@ -23,8 +23,16 @@ export interface DevelopOptions {
   open?: boolean
   prefixPaths?: boolean
 }
-export declare function develop(options: DevelopOptions): Promise<{ port: number; close(): Promise<void> }>
-export declare function serve(options: { directory: string; host: string; port: number; prefixPaths?: boolean; open?: boolean }): Promise<unknown>
+export declare function develop(
+  options: DevelopOptions,
+): Promise<{ port: number; close(): Promise<void> }>
+export declare function serve(options: {
+  directory: string
+  host: string
+  port: number
+  prefixPaths?: boolean
+  open?: boolean
+}): Promise<unknown>
 
 export declare class MemoryDataStore implements DataStore {
   constructor(options?: { cacheDir?: string })

@@ -24,7 +24,9 @@ export const createSchemaCustomization: GatsbyNode["createSchemaCustomization"] 
 }
 
 export const createPages: GatsbyNode["createPages"] = async ({ graphql, actions, reporter }) => {
-  const result = await graphql<{ allMarkdownRemark: { nodes: Array<{ id: string; fields: { slug: string } }> } }>(`
+  const result = await graphql<{
+    allMarkdownRemark: { nodes: Array<{ id: string; fields: { slug: string } }> }
+  }>(`
     {
       allMarkdownRemark(sort: { frontmatter: { date: ASC } }) {
         nodes {

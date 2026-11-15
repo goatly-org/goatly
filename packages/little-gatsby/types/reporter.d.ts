@@ -24,7 +24,12 @@ export interface Reporter {
   format: Record<string, (text: string) => string>
   setVerbose(isVerbose?: boolean): void
   setNoColor(noColor?: boolean): void
-  setErrorMap(map: Record<string, { text: (context: any) => string; level?: string; type?: string; category?: string }>): void
+  setErrorMap(
+    map: Record<
+      string,
+      { text: (context: any) => string; level?: string; type?: string; category?: string }
+    >,
+  ): void
   panic(errorMeta: unknown, error?: unknown): never
   panicOnBuild(errorMeta: unknown, error?: unknown): void
   error(errorMeta: unknown, error?: unknown): void
@@ -36,7 +41,12 @@ export interface Reporter {
   log(text?: string): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
-  createProgress(text: string, total?: number, start?: number, activityArgs?: ActivityArgs): ProgressActivityTracker
+  createProgress(
+    text: string,
+    total?: number,
+    start?: number,
+    activityArgs?: ActivityArgs,
+  ): ProgressActivityTracker
 }
 
 export declare const reporter: Reporter

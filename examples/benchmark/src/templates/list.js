@@ -6,7 +6,9 @@ export default function List({ data, pageContext }) {
   const { currentPage, numPages } = pageContext
   return (
     <Layout>
-      <h1>Posts – page {currentPage} of {numPages}</h1>
+      <h1>
+        Posts – page {currentPage} of {numPages}
+      </h1>
       <ul>
         {data.allMarkdownRemark.nodes.map((node) => (
           <li key={node.fields.slug}>
@@ -16,7 +18,9 @@ export default function List({ data, pageContext }) {
         ))}
       </ul>
       <nav>
-        {currentPage > 1 && <Link to={currentPage === 2 ? "/" : `/page/${currentPage - 1}/`}>← Newer</Link>}{" "}
+        {currentPage > 1 && (
+          <Link to={currentPage === 2 ? "/" : `/page/${currentPage - 1}/`}>← Newer</Link>
+        )}{" "}
         {currentPage < numPages && <Link to={`/page/${currentPage + 1}/`}>Older →</Link>}
       </nav>
     </Layout>

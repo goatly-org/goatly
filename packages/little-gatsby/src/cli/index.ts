@@ -82,7 +82,8 @@ export async function run(argv: string[]) {
         break
       }
       case "clean": {
-        for (const dir of [".cache", "public"]) fs.rmSync(path.join(directory, dir), { recursive: true, force: true })
+        for (const dir of [".cache", "public"])
+          fs.rmSync(path.join(directory, dir), { recursive: true, force: true })
         reporter.success("Deleted .cache and public directories")
         break
       }

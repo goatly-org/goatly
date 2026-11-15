@@ -16,7 +16,14 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import { createHistory, createMemorySource, globalHistory, type HistoryLocation, type NavigateOptions } from "./history"
+import type * as React from "react"
+import {
+  createHistory,
+  createMemorySource,
+  globalHistory,
+  type HistoryLocation,
+  type NavigateOptions,
+} from "./history"
 import { match, pick, resolve, insertParams } from "./utils"
 
 export { createHistory, createMemorySource, globalHistory, match, pick, resolve, insertParams }
@@ -45,22 +52,37 @@ export const LocationContext = createContext<LocationContextValue>({
 })
 LocationContext.displayName = "Location"
 
-export const BaseContext = createContext<{ baseuri: string; basepath: string; navigate?: NavigateFn }>({
+export const BaseContext = createContext<{
+  baseuri: string
+  basepath: string
+  navigate?: NavigateFn
+}>({
   baseuri: "/",
   basepath: "/",
 })
 BaseContext.displayName = "Base"
 
-export function LocationProvider({ history = globalHistory, children }: { history?: ReturnType<typeof createHistory>; children?: ReactNode | ((ctx: LocationContextValue) => ReactNode) }) {
+export function LocationProvider({
+  history = globalHistory,
+  children,
+}: {
+  history?: ReturnType<typeof createHistory>
+  children?: ReactNode | ((ctx: LocationContextValue) => ReactNode)
+}) {
   const [location, setLocation] = useState(history.location)
   useEffect(() => history.listen(() => setLocation(history.location)), [history])
   useEffect(() => {
     history._onTransitionComplete()
   })
-  const value: LocationContextValue = { location, navigate: history === globalHistory ? navigate : (to, opts) => history.navigate(to, opts) }
+  const value: LocationContextValue = {
+    location,
+    navigate: history === globalHistory ? navigate : (to, opts) => history.navigate(to, opts),
+  }
   return (
     <LocationContext.Provider value={value}>
-      {typeof children === "function" ? (children as (ctx: LocationContextValue) => ReactNode)(value) : children}
+      {typeof children === "function"
+        ? (children as (ctx: LocationContextValue) => ReactNode)(value)
+        : children}
     </LocationContext.Provider>
   )
 }
@@ -75,7 +97,19 @@ export function ServerLocation({ url, children }: { url: string; children?: Reac
   const searchExists = searchIndex > -1
   const pathname = searchExists ? url.substring(0, searchIndex) : url
   const search = searchExists ? url.substring(searchIndex) : ""
-  const location = { pathname, search, hash: "", href: url, origin: "", protocol: "", host: "", hostname: "", port: "", state: null, key: "initial" }
+  const location = {
+    pathname,
+    search,
+    hash: "",
+    href: url,
+    origin: "",
+    protocol: "",
+    host: "",
+    hostname: "",
+    port: "",
+    state: null,
+    key: "initial",
+  }
   return (
     <LocationContext.Provider
       value={{
@@ -98,12 +132,22 @@ function createRoute(basepath: string) {
     const props = element.props ?? {}
     if (element.type === Redirect || (element.type as any)?.__isRedirect) {
       const from = props.from as string
-      return { value: element, default: false, path: from === "/" ? basepath : `${stripSlashes(basepath)}/${stripSlashes(from ?? "")}`.replace(/^\/?/, "/") }
+      return {
+        value: element,
+        default: false,
+        path:
+          from === "/"
+            ? basepath
+            : `${stripSlashes(basepath)}/${stripSlashes(from ?? "")}`.replace(/^\/?/, "/"),
+      }
     }
     if (props.default) return { value: element, default: true, path: basepath }
     const elementPath = props.path as string | undefined
     if (elementPath === undefined) return null
-    const path = elementPath === "/" ? basepath : `${stripSlashes(basepath)}/${stripSlashes(elementPath)}`.replace(/\/$/, "")
+    const path =
+      elementPath === "/"
+        ? basepath
+        : `${stripSlashes(basepath)}/${stripSlashes(elementPath)}`.replace(/\/$/, "")
     return { value: element, default: false, path: path.startsWith("/") ? path : `/${path}` }
   }
 }
@@ -120,10 +164,19 @@ export interface RouterProps {
 export function Router(props: RouterProps) {
   const base = useContext(BaseContext)
   const locationCtx = useContext(LocationContext)
-  const { children, basepath = base.basepath, location = locationCtx.location, component = "div", primary: _primary, ...domProps } = props
+  const {
+    children,
+    basepath = base.basepath,
+    location = locationCtx.location,
+    component = "div",
+    primary: _primary,
+    ...domProps
+  } = props
   const routes = Children.toArray(children)
     .filter(isValidElement)
-    .flatMap((el: any) => (el.type === Fragment ? Children.toArray(el.props.children).filter(isValidElement) : [el]))
+    .flatMap((el: any) =>
+      el.type === Fragment ? Children.toArray(el.props.children).filter(isValidElement) : [el],
+    )
     .map(createRoute(basepath))
     .filter(Boolean) as Array<{ value: ReactElement<any>; default: boolean; path: string }>
   const matched = pick(routes, location.pathname)
@@ -142,11 +195,20 @@ export function Router(props: RouterProps) {
       ...params,
       uri,
       location,
-      navigate: (to: string | number, options?: NavigateOptions) => locationCtx.navigate(typeof to === "string" ? resolve(to, uri) : to, options),
+      navigate: (to: string | number, options?: NavigateOptions) =>
+        locationCtx.navigate(typeof to === "string" ? resolve(to, uri) : to, options),
     } as any,
-    nested ? <Router location={location} basepath={routeBase}>{nested}</Router> : undefined,
+    nested ? (
+      <Router location={location} basepath={routeBase}>
+        {nested}
+      </Router>
+    ) : undefined,
   )
-  const inner = <BaseContext.Provider value={{ baseuri: uri, basepath: routeBase }}>{clone}</BaseContext.Provider>
+  const inner = (
+    <BaseContext.Provider value={{ baseuri: uri, basepath: routeBase }}>
+      {clone}
+    </BaseContext.Provider>
+  )
   if (component === Fragment || component === null) return inner
   return createElement(component, domProps, inner)
 }
@@ -162,7 +224,7 @@ export function useNavigate(): NavigateFn {
 }
 
 export function useParams(): Record<string, string> | null {
-  const { baseuri, basepath } = useContext(BaseContext)
+  const { basepath } = useContext(BaseContext)
   const location = useLocation()
   const result = match(basepath, location.pathname)
   return result ? result.params : null
@@ -176,12 +238,26 @@ export function useMatch(path: string) {
   return result ? { ...result.params, uri: result.uri, path } : null
 }
 
-export function Match({ path, children }: { path: string; children: (props: { navigate: NavigateFn; location: HistoryLocation; match: any }) => ReactNode }) {
+export function Match({
+  path,
+  children,
+}: {
+  path: string
+  children: (props: { navigate: NavigateFn; location: HistoryLocation; match: any }) => ReactNode
+}) {
   const { baseuri } = useContext(BaseContext)
   const { location, navigate: nav } = useContext(LocationContext)
   const resolvedPath = resolve(path, baseuri)
   const result = match(resolvedPath, location.pathname)
-  return <>{children({ navigate: nav, location, match: result ? { ...result.params, uri: result.uri, path } : null })}</>
+  return (
+    <>
+      {children({
+        navigate: nav,
+        location,
+        match: result ? { ...result.params, uri: result.uri, path } : null,
+      })}
+    </>
+  )
 }
 
 class RedirectRequest {
@@ -199,7 +275,18 @@ export function redirectTo(to: string): never {
   throw new RedirectRequest(to)
 }
 
-export function Redirect({ to, noThrow, state, replace = true }: { to: string; from?: string; noThrow?: boolean; state?: unknown; replace?: boolean }) {
+export function Redirect({
+  to,
+  noThrow,
+  state,
+  replace = true,
+}: {
+  to: string
+  from?: string
+  noThrow?: boolean
+  state?: unknown
+  replace?: boolean
+}) {
   const { baseuri } = useContext(BaseContext)
   const { navigate: nav } = useContext(LocationContext)
   useEffect(() => {
@@ -210,18 +297,26 @@ export function Redirect({ to, noThrow, state, replace = true }: { to: string; f
 }
 ;(Redirect as any).__isRedirect = true
 
-export interface ReachLinkProps {
+export type ReachLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & {
   to: string
   state?: unknown
   replace?: boolean
-  getProps?: (props: { isCurrent: boolean; isPartiallyCurrent: boolean; href: string; location: HistoryLocation }) => Record<string, unknown> | undefined
+  getProps?: (props: {
+    isCurrent: boolean
+    isPartiallyCurrent: boolean
+    href: string
+    location: HistoryLocation
+  }) => Record<string, unknown> | undefined | null
   innerRef?: any
   children?: ReactNode
-  [key: string]: unknown
 }
 
 function shouldNavigate(event: any) {
-  return !event.defaultPrevented && event.button === 0 && !(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey)
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey)
+  )
 }
 
 export const Link = forwardRef<HTMLAnchorElement, ReachLinkProps>(function Link(props, ref) {

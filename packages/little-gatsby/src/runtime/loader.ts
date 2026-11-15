@@ -26,7 +26,12 @@ export interface PageResources {
   component: any
   head?: any
   json: { data?: any; pageContext?: Record<string, any> }
-  page: { componentChunkName: string; path: string; matchPath?: string; webpackCompilationHash: string }
+  page: {
+    componentChunkName: string
+    path: string
+    matchPath?: string
+    webpackCompilationHash: string
+  }
   slicesMap: Record<string, string>
   slices: Map<string, LoadedSlice>
   staticQueryHashes: string[]
@@ -39,14 +44,17 @@ let componentLoaders: Record<string, () => Promise<any>> = components
 // Stop HMR propagation here: new page components / match paths must never re-instantiate the runtime.
 const hot = (import.meta as any).hot
 if (hot) {
-  hot.accept(["virtual:little-gatsby/async-requires", "virtual:little-gatsby/match-paths"], ([asyncRequires, mp]: any[]) => {
-    if (asyncRequires?.components) componentLoaders = asyncRequires.components
-    if (mp?.default) {
-      rankedMatchPaths.length = 0
-      rankedMatchPaths.push(...mp.default)
-      pathCache.clear()
-    }
-  })
+  hot.accept(
+    ["virtual:little-gatsby/async-requires", "virtual:little-gatsby/match-paths"],
+    ([asyncRequires, mp]: any[]) => {
+      if (asyncRequires?.components) componentLoaders = asyncRequires.components
+      if (mp?.default) {
+        rankedMatchPaths.length = 0
+        rankedMatchPaths.push(...mp.default)
+        pathCache.clear()
+      }
+    },
+  )
 }
 
 export function stripPrefix(str: string, prefix = ""): string {
@@ -93,7 +101,10 @@ export function findPath(rawPathname: string): string {
 
 export function findMatchPath(rawPathname: string): string | null {
   const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
-  const result = pick(rankedMatchPaths.map((m) => ({ path: m.matchPath })), pathname)
+  const result = pick(
+    rankedMatchPaths.map((m) => ({ path: m.matchPath })),
+    pathname,
+  )
   return result ? result.route.path : null
 }
 
@@ -152,7 +163,11 @@ class PageLoader {
     const data = await fetchJson<SliceData>(`${__PATH_PREFIX__}/slice-data/${fixed}.json`)
     if (!data) return null
     const mod = await this.loadComponent(data.componentChunkName)
-    return { component: mod.default, data: data.result.data, sliceContext: data.result.sliceContext ?? {} }
+    return {
+      component: mod.default,
+      data: data.result.data,
+      sliceContext: data.result.sliceContext ?? {},
+    }
   }
 
   /** Builds page resources from page data that is already known (initial render / dev) */
@@ -183,7 +198,9 @@ class PageLoader {
     }
   }
 
-  async loadPageDataJson(rawPath: string): Promise<{ pageData: PageData | null; notFound: boolean }> {
+  async loadPageDataJson(
+    rawPath: string,
+  ): Promise<{ pageData: PageData | null; notFound: boolean }> {
     const pagePath = findPath(rawPath)
     let pageData = await fetchJson<PageData>(createPageDataUrl(pagePath))
     if (pageData) return { pageData, notFound: false }
@@ -195,16 +212,15 @@ class PageLoader {
     const pagePath = findPath(rawPath)
     const existing = this.resources.get(pagePath)
     if (existing) return existing.promise
-    const status: Status = {
-      promise: (async () => {
-        const { pageData, notFound } = await this.loadPageDataJson(rawPath)
-        if (!pageData) return null
-        const resources = await this.resourcesFromPageData(pageData, notFound)
-        status.value = resources
-        this.pageDb.set(pagePath, resources)
-        return resources
-      })(),
-    }
+    const status = { promise: Promise.resolve(null) } as Status
+    status.promise = (async () => {
+      const { pageData, notFound } = await this.loadPageDataJson(rawPath)
+      if (!pageData) return null
+      const resources = await this.resourcesFromPageData(pageData, notFound)
+      status.value = resources
+      this.pageDb.set(pagePath, resources)
+      return resources
+    })()
     status.promise.catch(() => this.resources.delete(pagePath))
     this.resources.set(pagePath, status)
     return status.promise
@@ -259,7 +275,9 @@ class PageLoader {
     if (plugins?.apiRunner("disableCorePrefetching").some(Boolean)) return { abort() {} }
     plugins?.apiRunner("onPrefetchPathname", prefetchArgs)
     if (this.prefetch(rawPath)) {
-      this.loadPage(rawPath).then(() => plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs)).catch(() => {})
+      this.loadPage(rawPath)
+        .then(() => plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs))
+        .catch(() => {})
     }
     return { abort() {} }
   }

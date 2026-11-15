@@ -20,7 +20,9 @@ export const Joi: any = (JoiBase as any).extend((joi: any) => ({
       ),
     )
     .custom((value: any[]) =>
-      value.map((v) => (typeof v === "string" ? { resolve: v, options: {} } : { options: {}, ...v })),
+      value.map((v) =>
+        typeof v === "string" ? { resolve: v, options: {} } : { options: {}, ...v },
+      ),
     ),
   messages: {},
   rules: {

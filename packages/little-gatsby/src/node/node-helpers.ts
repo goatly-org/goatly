@@ -10,7 +10,13 @@ function loadMainModule(pluginName: string, resolve: string, version: string) {
   let p = mainModules.get(pluginName)
   if (!p) {
     p = (async () => {
-      const file = resolvePluginModulePath({ name: pluginName, resolve, version, id: "", packageJson: {} })
+      const file = resolvePluginModulePath({
+        name: pluginName,
+        resolve,
+        version,
+        id: "",
+        packageJson: {},
+      })
       if (!file) return {}
       try {
         return normalizeModuleExports(await importModule(file))
@@ -31,8 +37,10 @@ export async function loadNodeContent(node: Node): Promise<string> {
   if (typeof node.internal.content === "string") return node.internal.content
   const owner = store.getState().flattenedPlugins.find((p) => p.name === node.internal.owner)
   let fn = owner?.module?.loadNodeContent
-  if (!fn && owner) fn = (await loadMainModule(owner.name, owner.resolve, owner.version)).loadNodeContent
-  if (typeof fn !== "function") throw new Error(`Could not find function loadNodeContent for plugin ${node.internal.owner}`)
+  if (!fn && owner)
+    fn = (await loadMainModule(owner.name, owner.resolve, owner.version)).loadNodeContent
+  if (typeof fn !== "function")
+    throw new Error(`Could not find function loadNodeContent for plugin ${node.internal.owner}`)
   return fn(node)
 }
 

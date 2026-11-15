@@ -6,7 +6,10 @@ export enum ScriptStrategy {
   offMainThread = "off-main-thread",
 }
 
-export interface ScriptProps extends Omit<ScriptHTMLAttributes<HTMLScriptElement>, "onLoad" | "onError"> {
+export interface ScriptProps extends Omit<
+  ScriptHTMLAttributes<HTMLScriptElement>,
+  "onLoad" | "onError"
+> {
   id?: string
   strategy?: ScriptStrategy | `${ScriptStrategy}`
   children?: string
@@ -16,11 +19,27 @@ export interface ScriptProps extends Omit<ScriptHTMLAttributes<HTMLScriptElement
 }
 
 export const scriptCache = new Set<string>()
-export const scriptCallbackCache = new Map<string, { load?: { callbacks: Array<(e: Event) => void>; event?: Event }; error?: { callbacks: Array<(e: Event) => void>; event?: Event } }>()
+export const scriptCallbackCache = new Map<
+  string,
+  {
+    load?: { callbacks: Array<(e: Event) => void>; event?: Event }
+    error?: { callbacks: Array<(e: Event) => void>; event?: Event }
+  }
+>()
 export const collectedScriptsByPage = new Map<string, unknown[]>()
 
 function injectScript(props: ScriptProps) {
-  const { id, src, strategy: _s, onLoad, onError, children, dangerouslySetInnerHTML, forward: _f, ...attributes } = props
+  const {
+    id,
+    src,
+    strategy: _s,
+    onLoad,
+    onError,
+    children,
+    dangerouslySetInnerHTML,
+    forward: _f,
+    ...attributes
+  } = props
   const inline = children ?? (dangerouslySetInnerHTML as any)?.__html
   const key = id || src || inline
   if (!key) return undefined
@@ -36,9 +55,21 @@ function injectScript(props: ScriptProps) {
   if (id) script.id = id
   for (const [name, value] of Object.entries(attributes)) {
     if (value === undefined || value === null || value === false) continue
-    script.setAttribute(name === "className" ? "class" : name === "crossOrigin" ? "crossorigin" : name, value === true ? "" : String(value))
+    script.setAttribute(
+      name === "className" ? "class" : name === "crossOrigin" ? "crossorigin" : name,
+      value === true ? "" : String(value),
+    )
   }
-  const entry = { load: { callbacks: onLoad ? [onLoad] : [] as Array<(e: Event) => void>, event: undefined as Event | undefined }, error: { callbacks: onError ? [onError] : [] as Array<(e: Event) => void>, event: undefined as Event | undefined } }
+  const entry = {
+    load: {
+      callbacks: onLoad ? [onLoad] : ([] as Array<(e: Event) => void>),
+      event: undefined as Event | undefined,
+    },
+    error: {
+      callbacks: onError ? [onError] : ([] as Array<(e: Event) => void>),
+      event: undefined as Event | undefined,
+    },
+  }
   scriptCallbackCache.set(key, entry)
   if (src) {
     script.src = src

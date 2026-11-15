@@ -35,6 +35,8 @@ export default function AboutPage() {
 export const Head: HeadFC = ({ location }) => (
   <Seo title="About" description={`About page at ${location.pathname}`}>
     <meta name="robots" content="index,follow" />
-    <script type="application/ld+json">{JSON.stringify({ "@type": "Person", name: "Ada Lovelace" })}</script>
+    <script type="application/ld+json">
+      {JSON.stringify({ "@type": "Person", name: "Ada Lovelace" })}
+    </script>
   </Seo>
 )

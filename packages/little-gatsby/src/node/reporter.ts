@@ -137,12 +137,15 @@ class Reporter {
           meta.context?.message ??
           meta.text ??
           meta.message ??
-          (meta.id ? `Error ${meta.id}: ${JSON.stringify(meta.context ?? {})}` : JSON.stringify(meta))
+          (meta.id
+            ? `Error ${meta.id}: ${JSON.stringify(meta.context ?? {})}`
+            : JSON.stringify(meta))
       }
       if (meta.context?.pluginName && meta.context?.api) {
         message = `"${meta.context.pluginName}" threw an error while running the ${meta.context.api} lifecycle:\n\n${message}`
       }
-      if (meta.filePath) message += `\n\n  File: ${meta.filePath}${meta.location?.start ? `:${meta.location.start.line}:${meta.location.start.column ?? 0}` : ""}`
+      if (meta.filePath)
+        message += `\n\n  File: ${meta.filePath}${meta.location?.start ? `:${meta.location.start.line}:${meta.location.start.column ?? 0}` : ""}`
       if (meta.context?.codeFrame) message += `\n\n${meta.context.codeFrame}`
       err = err ?? meta.error
     }
@@ -172,7 +175,11 @@ class Reporter {
     this.error(errorMeta, error)
   }
 
-  activityTimer(text: string, _activityArgs: ActivityArgs = {}, _pluginName?: string): ActivityTracker {
+  activityTimer(
+    text: string,
+    _activityArgs: ActivityArgs = {},
+    _pluginName?: string,
+  ): ActivityTracker {
     let start = 0
     let status = ""
     let ended = false
@@ -204,7 +211,12 @@ class Reporter {
     return { ...t, end: () => {}, done: () => {} }
   }
 
-  createProgress(text: string, total = 0, startCount = 0, _activityArgs: ActivityArgs = {}): ProgressActivityTracker {
+  createProgress(
+    text: string,
+    total = 0,
+    startCount = 0,
+    _activityArgs: ActivityArgs = {},
+  ): ProgressActivityTracker {
     let current = startCount
     let start = 0
     let status = ""
@@ -247,5 +259,5 @@ class Reporter {
 }
 
 export type { Reporter }
-export const reporter = new Reporter()
+export const reporter: Reporter = new Reporter()
 export default reporter

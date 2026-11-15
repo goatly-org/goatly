@@ -43,7 +43,10 @@ export interface ImportModuleOptions {
  * `ts-node`/babel setup and works for CJS and ESM alike. Bare imports stay external
  * so they are resolved by Node exactly as in the source location.
  */
-export async function importModule<T = any>(file: string, options: ImportModuleOptions = {}): Promise<T> {
+export async function importModule<T = any>(
+  file: string,
+  options: ImportModuleOptions = {},
+): Promise<T> {
   // Bun natively understands TypeScript, JSX, ESM/CJS interop and __dirname in ESM.
   if (isBun && !options.bundle) {
     return (await import(file)) as T
@@ -91,7 +94,11 @@ export async function bundleFile(file: string, options: ImportModuleOptions = {}
     external(id, importer) {
       if (id.startsWith("node:")) return true
       if (id.startsWith(".") || path.isAbsolute(id)) return false
-      if (options.alias && Object.keys(options.alias).some((a) => id === a || id.startsWith(`${a}/`))) return false
+      if (
+        options.alias &&
+        Object.keys(options.alias).some((a) => id === a || id.startsWith(`${a}/`))
+      )
+        return false
       // bare specifier => external, unless the importer lives in node_modules and is being bundled anyway
       return ID_RE.test(id) || !importer
     },
@@ -113,7 +120,11 @@ export async function bundleFile(file: string, options: ImportModuleOptions = {}
     ],
   })
   try {
-    const { output } = await bundle.generate({ format: "esm", sourcemap: "inline", codeSplitting: false })
+    const { output } = await bundle.generate({
+      format: "esm",
+      sourcemap: "inline",
+      codeSplitting: false,
+    })
     return output[0].code
   } finally {
     await bundle.close()
@@ -126,7 +137,8 @@ export function normalizeModuleExports(mod: any): Record<string, any> {
   // `module.exports = { ... }` loaded via import() => { default: {...}, ...named }
   if (mod.default && typeof mod.default === "object" && !Array.isArray(mod.default)) {
     const keys = Object.keys(mod).filter((k) => k !== "default" && k !== "module.exports")
-    if (keys.length === 0 || mod.__esModule || mod.default.__esModule) return { ...mod.default, ...pick(mod, keys) }
+    if (keys.length === 0 || mod.__esModule || mod.default.__esModule)
+      return { ...mod.default, ...pick(mod, keys) }
     return { ...mod.default, ...pick(mod, keys) }
   }
   return mod

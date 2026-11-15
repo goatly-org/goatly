@@ -5,7 +5,12 @@ import { reporter } from "../reporter"
 import type { FlattenedPlugin, PluginRef } from "../types"
 import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
 import { Joi } from "./joi"
-import { createPluginId, resolvePlugin, resolvePluginModulePath, type ResolvedPluginInfo } from "./resolve-plugin"
+import {
+  createPluginId,
+  resolvePlugin,
+  resolvePluginModulePath,
+  type ResolvedPluginInfo,
+} from "./resolve-plugin"
 import { getStaticExports } from "./static-exports"
 import { loadConfigFile } from "../config"
 
@@ -30,13 +35,19 @@ interface ExpandedPluginRef {
 /** Gatsby plugins whose functionality is built into little-gatsby. */
 const BUILT_IN_REPLACEMENTS = new Set(["gatsby-plugin-page-creator"])
 
-function normalizeRef(ref: PluginRef): { resolve: string; options: Record<string, any>; parentDir?: string } {
+function normalizeRef(ref: PluginRef): {
+  resolve: string
+  options: Record<string, any>
+  parentDir?: string
+} {
   if (typeof ref === "string") return { resolve: ref, options: {} }
   if (!ref || typeof ref !== "object" || typeof ref.resolve !== "string") {
     throw new Error(`Invalid plugin configuration: ${JSON.stringify(ref)}`)
   }
   if ((ref as any).option && !ref.options) {
-    throw new Error(`Plugin "${ref.resolve}" has an "option" key in the configuration. Did you mean "options"?`)
+    throw new Error(
+      `Plugin "${ref.resolve}" has an "option" key in the configuration. Did you mean "options"?`,
+    )
   }
   return { resolve: ref.resolve, options: { ...ref.options }, parentDir: ref.parentDir }
 }
@@ -73,11 +84,14 @@ export async function expandThemes(
       let { config } = await loadConfigFile(info.resolve)
       if (typeof config === "function") config = await config(ref.options)
       if (config?.siteMetadata) {
-        for (const [k, v] of Object.entries(config.siteMetadata)) if (!(k in siteMetadata)) siteMetadata[k] = v
+        for (const [k, v] of Object.entries(config.siteMetadata))
+          if (!(k in siteMetadata)) siteMetadata[k] = v
       }
       if (Array.isArray(config?.plugins)) {
         const children = config.plugins.map((p: PluginRef) =>
-          typeof p === "string" ? { resolve: p, parentDir: info.resolve } : { parentDir: info.resolve, ...p },
+          typeof p === "string"
+            ? { resolve: p, parentDir: info.resolve }
+            : { parentDir: info.resolve, ...p },
         )
         out.push(...(await expandThemes(children, rootDir, siteMetadata, seen)))
       }
@@ -115,14 +129,17 @@ function makeSubPluginJoi(subPluginPaths: Set<string>) {
       .items(
         joi.alternatives(
           joi.string(),
-          joi.object({ resolve: joi.string(), options: joi.object({}).unknown(true) }).unknown(true),
+          joi
+            .object({ resolve: joi.string(), options: joi.object({}).unknown(true) })
+            .unknown(true),
         ),
       )
       .custom((arrayValue: any[], helpers: any) => {
         const entry = helpers.schema._flags.entry
         const normalizedPath = helpers.state.path
           .map((key: string | number, index: number) =>
-            typeof key === "number" && Array.isArray(helpers.state.ancestors[helpers.state.path.length - index - 1])
+            typeof key === "number" &&
+            Array.isArray(helpers.state.ancestors[helpers.state.path.length - index - 1])
               ? "[]"
               : key,
           )
@@ -136,7 +153,8 @@ function makeSubPluginJoi(subPluginPaths: Set<string>) {
       }, "subplugin normalization")
       .default([]),
     args(schema: any, args: any) {
-      if (args?.entry && schema?.$_setFlag) return schema.$_setFlag("entry", args.entry, { clone: true })
+      if (args?.entry && schema?.$_setFlag)
+        return schema.$_setFlag("entry", args.entry, { clone: true })
       return schema
     },
   }))
@@ -155,7 +173,9 @@ async function validateOptions(
   const J = makeSubPluginJoi(subPluginPaths)
   let schema = gatsbyNode.pluginOptionsSchema({ Joi: J })
   if (!J.isSchema(schema) || schema.type !== "object") {
-    reporter.warn(`Plugin "${name}" has an invalid options schema so we cannot verify your configuration for it.`)
+    reporter.warn(
+      `Plugin "${name}" has an invalid options schema so we cannot verify your configuration for it.`,
+    )
     return { options, subPluginPaths: [] }
   }
   if (!schema.describe().keys?.plugins) schema = schema.append({ plugins: J.array() })
@@ -168,7 +188,8 @@ async function validateOptions(
         `Warning: there are unknown plugin options for "${name}": ${warning.details.map((d: any) => d.path.join(".")).join(", ")}`,
       )
     }
-    if (!subPluginPaths.has("plugins") && Array.isArray(value.plugins) && value.plugins.length) subPluginPaths.add("plugins")
+    if (!subPluginPaths.has("plugins") && Array.isArray(value.plugins) && value.plugins.length)
+      subPluginPaths.add("plugins")
     return { options: value, subPluginPaths: [...subPluginPaths] }
   } catch (error: any) {
     if (error?.isJoi || error?.name === "ValidationError") {
@@ -228,7 +249,13 @@ async function processSubPlugins(
 }
 
 async function loadPlugin(
-  ref: { resolve: string; options: Record<string, any>; parentDir: string; isTheme: boolean; info?: ResolvedPluginInfo },
+  ref: {
+    resolve: string
+    options: Record<string, any>
+    parentDir: string
+    isTheme: boolean
+    info?: ResolvedPluginInfo
+  },
   rootDir: string,
   flattened: FlattenedPlugin[],
   extra: { isSubPlugin?: boolean; entry?: string } = {},
@@ -236,17 +263,26 @@ async function loadPlugin(
   const info = ref.info ?? resolvePlugin(ref.resolve, ref.parentDir ?? rootDir)
   const gatsbyNodePath = resolveApiFile(info.resolve, "gatsby-node")
   const gatsbyNode = await loadGatsbyNode(gatsbyNodePath)
-  const { options, subPluginPaths } = await validateOptions(info.name, gatsbyNode, { plugins: [], ...ref.options })
+  const { options, subPluginPaths } = await validateOptions(info.name, gatsbyNode, {
+    plugins: [],
+    ...ref.options,
+  })
   if (subPluginPaths.length) await processSubPlugins(options, subPluginPaths, rootDir, flattened)
 
   const gatsbyBrowserPath = resolveApiFile(info.resolve, "gatsby-browser")
   const gatsbySSRPath = resolveApiFile(info.resolve, "gatsby-ssr")
   const gatsbyWorkerPath = resolveApiFile(info.resolve, "gatsby-worker")
   const exportedNodeApis = Object.keys(gatsbyNode)
-  const nodeAPIs = exportedNodeApis.filter((k) => NODE_APIS.includes(k) && typeof gatsbyNode[k] === "function")
-  const unknown = exportedNodeApis.filter((k) => !NODE_APIS.includes(k) && k !== "default" && k !== "__esModule")
+  const nodeAPIs = exportedNodeApis.filter(
+    (k) => NODE_APIS.includes(k) && typeof gatsbyNode[k] === "function",
+  )
+  const unknown = exportedNodeApis.filter(
+    (k) => !NODE_APIS.includes(k) && k !== "default" && k !== "__esModule",
+  )
   if (unknown.length && !extra.isSubPlugin) {
-    reporter.warn(`Plugin "${info.name}" exports unknown Node APIs from gatsby-node: ${unknown.join(", ")}`)
+    reporter.warn(
+      `Plugin "${info.name}" exports unknown Node APIs from gatsby-node: ${unknown.join(", ")}`,
+    )
   }
   const plugin: FlattenedPlugin = {
     id: createPluginId(info.name, ref),
@@ -255,8 +291,12 @@ async function loadPlugin(
     resolve: info.resolve,
     pluginOptions: options as FlattenedPlugin["pluginOptions"],
     nodeAPIs,
-    browserAPIs: gatsbyBrowserPath ? getStaticExports(gatsbyBrowserPath).filter((k) => BROWSER_APIS.includes(k)) : [],
-    ssrAPIs: gatsbySSRPath ? getStaticExports(gatsbySSRPath).filter((k) => SSR_APIS.includes(k)) : [],
+    browserAPIs: gatsbyBrowserPath
+      ? getStaticExports(gatsbyBrowserPath).filter((k) => BROWSER_APIS.includes(k))
+      : [],
+    ssrAPIs: gatsbySSRPath
+      ? getStaticExports(gatsbySSRPath).filter((k) => SSR_APIS.includes(k))
+      : [],
     pluginFilepath: info.resolve,
     gatsbyNodePath,
     gatsbyBrowserPath,
@@ -275,7 +315,10 @@ async function loadPlugin(
         const mod = await importModule(modulePath)
         ;(plugin as any).module = mod?.default ?? mod
       } catch (e) {
-        reporter.panic({ context: { sourceMessage: `Error loading sub-plugin "${info.name}"` }, error: e })
+        reporter.panic({
+          context: { sourceMessage: `Error loading sub-plugin "${info.name}"` },
+          error: e,
+        })
       }
     }
     // the gatsby-node of a sub-plugin is still available for its node APIs
@@ -311,7 +354,9 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
       resolve: def.resolve,
       pluginOptions: options as FlattenedPlugin["pluginOptions"],
       nodeAPIs: Object.keys(def.module).filter((k) => NODE_APIS.includes(k)),
-      browserAPIs: def.browserPath ? getStaticExports(def.browserPath).filter((k) => BROWSER_APIS.includes(k)) : [],
+      browserAPIs: def.browserPath
+        ? getStaticExports(def.browserPath).filter((k) => BROWSER_APIS.includes(k))
+        : [],
       ssrAPIs: def.ssrPath ? getStaticExports(def.ssrPath).filter((k) => SSR_APIS.includes(k)) : [],
       pluginFilepath: def.resolve,
       gatsbyBrowserPath: def.browserPath,
@@ -326,7 +371,8 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   const themeDirs: string[] = []
   for (const ref of expanded) {
     if (BUILT_IN_REPLACEMENTS.has(ref.info.name) && ref.info.version === "built-in") {
-      if (ref.info.name === "gatsby-plugin-page-creator") await pushInternal(opts.createPageCreator(ref.options))
+      if (ref.info.name === "gatsby-plugin-page-creator")
+        await pushInternal(opts.createPageCreator(ref.options))
       continue
     }
     const plugin = await loadPlugin(ref, rootDir, flattened)
@@ -337,9 +383,12 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   // pages directories of themes and the site itself
   for (const dir of themeDirs) {
     const pagesDir = path.join(dir, "src/pages")
-    if (fs.existsSync(pagesDir)) await pushInternal(opts.createPageCreator({ path: pagesDir, pathCheck: false }))
+    if (fs.existsSync(pagesDir))
+      await pushInternal(opts.createPageCreator({ path: pagesDir, pathCheck: false }))
   }
-  await pushInternal(opts.createPageCreator({ path: path.join(rootDir, "src/pages"), pathCheck: false }))
+  await pushInternal(
+    opts.createPageCreator({ path: path.join(rootDir, "src/pages"), pathCheck: false }),
+  )
 
   // the site itself ("default-site-plugin")
   const siteNodePath = resolveApiFile(rootDir, "gatsby-node")
@@ -347,15 +396,20 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   const siteBrowser = resolveApiFile(rootDir, "gatsby-browser")
   const siteSSR = resolveApiFile(rootDir, "gatsby-ssr")
   const unknown = Object.keys(siteNode).filter((k) => !NODE_APIS.includes(k) && k !== "default")
-  if (unknown.length) reporter.warn(`Your site's gatsby-node exports unknown APIs: ${unknown.join(", ")}`)
+  if (unknown.length)
+    reporter.warn(`Your site's gatsby-node exports unknown APIs: ${unknown.join(", ")}`)
   flattened.push({
     id: createPluginId("default-site-plugin"),
     name: "default-site-plugin",
     version: "1.0.0",
     resolve: rootDir,
     pluginOptions: { plugins: [] },
-    nodeAPIs: Object.keys(siteNode).filter((k) => NODE_APIS.includes(k) && typeof siteNode[k] === "function"),
-    browserAPIs: siteBrowser ? getStaticExports(siteBrowser).filter((k) => BROWSER_APIS.includes(k)) : [],
+    nodeAPIs: Object.keys(siteNode).filter(
+      (k) => NODE_APIS.includes(k) && typeof siteNode[k] === "function",
+    ),
+    browserAPIs: siteBrowser
+      ? getStaticExports(siteBrowser).filter((k) => BROWSER_APIS.includes(k))
+      : [],
     ssrAPIs: siteSSR ? getStaticExports(siteSSR).filter((k) => SSR_APIS.includes(k)) : [],
     pluginFilepath: rootDir,
     gatsbyNodePath: siteNodePath,

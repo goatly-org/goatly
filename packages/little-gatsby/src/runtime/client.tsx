@@ -6,7 +6,12 @@ import runtimeConfig from "virtual:little-gatsby/runtime-config"
 import { createApiRunner } from "./api-runner"
 import { Root, type RootState } from "./app"
 import { findPath, loader, type PageData, type PageResources } from "./loader"
-import { globalHistory, setNavigateImplementation, type HistoryLocation, type NavigateOptions } from "./router"
+import {
+  globalHistory,
+  setNavigateImplementation,
+  type HistoryLocation,
+  type NavigateOptions,
+} from "./router"
 import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
 
@@ -16,7 +21,11 @@ declare global {
     ___renderedPath?: string
     ___pageData?: PageData
     ___buildHash?: string
-    ___emitter?: { on: (e: string, cb: (d: any) => void) => void; off: (e: string, cb: (d: any) => void) => void; emit: (e: string, d?: any) => void }
+    ___emitter?: {
+      on: (e: string, cb: (d: any) => void) => void
+      off: (e: string, cb: (d: any) => void) => void
+      emit: (e: string, d?: any) => void
+    }
     ___push?: (to: string) => void
     ___replace?: (to: string) => void
     ___swUpdated?: boolean
@@ -55,7 +64,12 @@ for (const r of redirects) {
 
 function findRedirect(pathname: string) {
   const alt = pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`
-  return redirectMap.get(pathname) ?? redirectMap.get(alt) ?? redirectIgnoreCaseMap.get(pathname.toLowerCase()) ?? redirectIgnoreCaseMap.get(alt.toLowerCase())
+  return (
+    redirectMap.get(pathname) ??
+    redirectMap.get(alt) ??
+    redirectIgnoreCaseMap.get(pathname.toLowerCase()) ??
+    redirectIgnoreCaseMap.get(alt.toLowerCase())
+  )
 }
 
 let currentState: RootState | undefined
@@ -67,7 +81,8 @@ let lastCommittedLocation = ""
 let lastScrolledLocation = ""
 
 function saveScroll(location: HistoryLocation | undefined) {
-  if (location) sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
+  if (location)
+    sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
 }
 
 function scrollToHash(hash: string): boolean {
@@ -90,7 +105,8 @@ function updateScroll(location: HistoryLocation) {
     prevRouterProps: prevLocation ? { location: prevLocation } : undefined,
     routerProps: { location },
     pathname: location.pathname,
-    getSavedScrollPosition: (loc: HistoryLocation, key?: string) => sessionStorageScroll.read(loc.pathname, key ?? loc.key),
+    getSavedScrollPosition: (loc: HistoryLocation, key?: string) =>
+      sessionStorageScroll.read(loc.pathname, key ?? loc.key),
   })
   const decision = results.length ? results[results.length - 1] : true
   if (decision === false) return
@@ -151,7 +167,13 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
   const current = currentState?.location
   saveScroll(current)
   // hash change on the same page
-  if (current && current.pathname === pathname && current.search === search && hash && !options.replace) {
+  if (
+    current &&
+    current.pathname === pathname &&
+    current.search === search &&
+    hash &&
+    !options.replace
+  ) {
     await globalHistory.navigate(to, options)
     return
   }
@@ -212,7 +234,8 @@ function defaultRenderer(element: ReactElement, container: Element) {
   if (container.hasChildNodes()) {
     hydrateRoot(container, element, {
       onRecoverableError(error: any) {
-        if (process.env.NODE_ENV !== "production") console.error("[little-gatsby] hydration error", error)
+        if (process.env.NODE_ENV !== "production")
+          console.error("[little-gatsby] hydration error", error)
       },
     })
   } else createRoot(container).render(element)
@@ -242,9 +265,13 @@ export async function startClient() {
   const pagePath = window.pagePath
   let resources: PageResources | null = null
   // a 404.html served for a client-only route (matchPath) – resolve by browser location instead
-  const servedNotFound = pagePath === "/404.html" && findPath(browserLoc.pathname) !== "/404.html" && findPath(browserLoc.pathname) !== normalizeNotFound(browserLoc.pathname)
+  const servedNotFound =
+    pagePath === "/404.html" &&
+    findPath(browserLoc.pathname) !== "/404.html" &&
+    findPath(browserLoc.pathname) !== normalizeNotFound(browserLoc.pathname)
   if (servedNotFound) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
-  else if (window.___pageData) resources = await loader.resourcesFromPageData(window.___pageData, pagePath === "/404.html")
+  else if (window.___pageData)
+    resources = await loader.resourcesFromPageData(window.___pageData, pagePath === "/404.html")
   else if (pagePath) resources = await loader.loadPage(pagePath)
   if (!resources) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
   if (!resources) {
@@ -252,9 +279,14 @@ export async function startClient() {
     return
   }
   // normalize trailing slashes in the URL (e.g. /about -> /about/) like Gatsby does
-  const isSpecial = !!resources.page.matchPath || /^\/(404|500)(\/?|\.html)$/.test(resources.page.path)
+  const isSpecial =
+    !!resources.page.matchPath || /^\/(404|500)(\/?|\.html)$/.test(resources.page.path)
   if (pagePath && !isSpecial && __BASE_PATH__ + pagePath !== browserLoc.pathname) {
-    window.history.replaceState(window.history.state, "", __BASE_PATH__ + pagePath + browserLoc.search + browserLoc.hash)
+    window.history.replaceState(
+      window.history.state,
+      "",
+      __BASE_PATH__ + pagePath + browserLoc.search + browserLoc.hash,
+    )
   }
   const location = globalHistory.location
   loader.setPageResources(location.pathname + location.search, resources)
@@ -263,8 +295,13 @@ export async function startClient() {
   // (matching markup, no hydration errors), then switch to the real location.
   const renderedPath = window.___renderedPath
   const hydrateState =
-    renderedPath && renderedPath !== location.pathname && document.getElementById("___gatsby")?.hasChildNodes()
-      ? { location: { ...location, pathname: renderedPath, search: "", hash: "" }, pageResources: resources }
+    renderedPath &&
+    renderedPath !== location.pathname &&
+    document.getElementById("___gatsby")?.hasChildNodes()
+      ? {
+          location: { ...location, pathname: renderedPath, search: "", hash: "" },
+          pageResources: resources,
+        }
       : currentState
   let hydratingWithRenderedPath = hydrateState !== currentState
   let pendingSwitch = false
@@ -331,7 +368,9 @@ export async function startClient() {
 
   const container = document.getElementById("___gatsby")!
   const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
-  const renderer = (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ?? defaultRenderer
+  const renderer =
+    (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??
+    defaultRenderer
   renderer(element, container)
   registerServiceWorker()
 

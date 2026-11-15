@@ -10,8 +10,15 @@ export interface PaginationArgs {
 /** Same pagination semantics as Gatsby's `paginate()` */
 export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
   const totalCount = all.length
-  const items = skip || limit !== undefined && limit !== null ? all.slice(skip, limit != null ? skip + limit : undefined) : all
-  const pageCount = limit ? Math.ceil(skip / limit) + Math.ceil((totalCount - skip) / limit) : skip ? 2 : 1
+  const items =
+    skip || (limit !== undefined && limit !== null)
+      ? all.slice(skip, limit != null ? skip + limit : undefined)
+      : all
+  const pageCount = limit
+    ? Math.ceil(skip / limit) + Math.ceil((totalCount - skip) / limit)
+    : skip
+      ? 2
+      : 1
   const currentPage = limit ? Math.ceil(skip / limit) + 1 : skip ? 2 : 1
   const hasPreviousPage = currentPage > 1
   const hasNextPage = limit ? skip + limit < totalCount : false
@@ -32,10 +39,18 @@ export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
 }
 
 export function findOneResolver(typeName: string) {
-  return async function resolveFindOne(_source: unknown, args: Record<string, any>, context: any, info: GraphQLResolveInfo) {
+  return async function resolveFindOne(
+    _source: unknown,
+    args: Record<string, any>,
+    context: any,
+    info: GraphQLResolveInfo,
+  ) {
     const type = info.schema.getType(typeName)!
     const filter = Object.keys(args).length ? args : undefined
-    const result = await runQuery({ type, query: { filter }, firstOnly: true }, { schema: info.schema, context })
+    const result = await runQuery(
+      { type, query: { filter }, firstOnly: true },
+      { schema: info.schema, context },
+    )
     const node = result[0] ?? null
     if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
     return node
@@ -50,9 +65,13 @@ export function findManyPaginatedResolver(typeName: string) {
     info: GraphQLResolveInfo,
   ) {
     const type = info.schema.getType(typeName)!
-    const all = await runQuery({ type, query: { filter: args.filter, sort: args.sort } }, { schema: info.schema, context })
+    const all = await runQuery(
+      { type, query: { filter: args.filter, sort: args.sort } },
+      { schema: info.schema, context },
+    )
     const result = paginate(all, { skip: args.skip ?? 0, limit: args.limit })
-    if (context.nodeModel?.trackInlineObjectsInRootNode) for (const n of result.nodes) context.nodeModel.trackInlineObjectsInRootNode(n)
+    if (context.nodeModel?.trackInlineObjectsInRootNode)
+      for (const n of result.nodes) context.nodeModel.trackInlineObjectsInRootNode(n)
     return result
   }
 }

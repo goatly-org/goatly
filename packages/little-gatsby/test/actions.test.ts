@@ -21,7 +21,12 @@ describe("actions", () => {
 
   it("createNode sets owner, runs onCreateNode and touches unchanged nodes", async () => {
     const created: string[] = []
-    freshState([{ name: "transformer", module: { onCreateNode: ({ node }: any) => void created.push(node.id) } }])
+    freshState([
+      {
+        name: "transformer",
+        module: { onCreateNode: ({ node }: any) => void created.push(node.id) },
+      },
+    ])
     const { createNode } = actionsFor("source")
     await createNode(node("a", "Thing", { x: 1 }))
     expect(getNode("a")!.internal.owner).toBe("source")
@@ -34,7 +39,15 @@ describe("actions", () => {
 
   it("respects shouldOnCreateNode", async () => {
     const seen: string[] = []
-    freshState([{ name: "t", module: { shouldOnCreateNode: ({ node }: any) => node.internal.type === "Yes", onCreateNode: ({ node }: any) => void seen.push(node.id) } }])
+    freshState([
+      {
+        name: "t",
+        module: {
+          shouldOnCreateNode: ({ node }: any) => node.internal.type === "Yes",
+          onCreateNode: ({ node }: any) => void seen.push(node.id),
+        },
+      },
+    ])
     const { createNode } = actionsFor("source")
     await createNode(node("1", "Yes"))
     await createNode(node("2", "No"))
@@ -43,7 +56,9 @@ describe("actions", () => {
 
   it("prevents plugins from setting fields or owner and from owning other plugins' types", async () => {
     const { createNode } = actionsFor("a")
-    expect(() => createNode({ ...node("x", "T"), fields: { a: 1 } })).toThrow(/reserved field "fields"/)
+    expect(() => createNode({ ...node("x", "T"), fields: { a: 1 } })).toThrow(
+      /reserved field "fields"/,
+    )
     await createNode(node("t1", "Owned"))
     const other = actionsFor("b")
     expect(() => other.createNode(node("t2", "Owned"))).toThrow(/owned by another plugin/)
@@ -58,7 +73,9 @@ describe("actions", () => {
     expect(getNode("child")!.fields).toEqual({ slug: "/x/" })
     expect(getNode("parent")!.children).toEqual(["child"])
     const other = actionsFor("other", "onCreateNode")
-    expect(() => other.createNodeField({ node: getNode("child")!, name: "slug", value: "/y/" })).toThrow(/doesn't own/)
+    expect(() =>
+      other.createNodeField({ node: getNode("child")!, name: "slug", value: "/y/" }),
+    ).toThrow(/doesn't own/)
     deleteNode(getNode("parent"))
     expect(getNode("parent")).toBeUndefined()
     expect(getNode("child")).toBeUndefined()
@@ -69,7 +86,9 @@ describe("actions", () => {
     const component = path.join(dir, "page.tsx")
     fs.writeFileSync(component, "export default () => null")
     const pages: string[] = []
-    freshState([{ name: "watcher", module: { onCreatePage: ({ page }: any) => void pages.push(page.path) } }])
+    freshState([
+      { name: "watcher", module: { onCreatePage: ({ page }: any) => void pages.push(page.path) } },
+    ])
     const events: string[] = []
     emitter.on("CREATE_PAGE", (a: any) => events.push(a.payload.path))
     const { createPage } = actionsFor("creator", "createPages")
@@ -85,7 +104,10 @@ describe("actions", () => {
 
   it("supports callback style APIs and returns results", async () => {
     freshState([
-      { name: "a", module: { resolvableExtensions: (_args: any, _o: any, cb: any) => cb(null, [".mdx"]) } },
+      {
+        name: "a",
+        module: { resolvableExtensions: (_args: any, _o: any, cb: any) => cb(null, [".mdx"]) },
+      },
       { name: "b", module: { resolvableExtensions: async () => [".md"] } },
     ])
     expect(await apiRunnerNode("resolvableExtensions")).toEqual([[".mdx"], [".md"]])

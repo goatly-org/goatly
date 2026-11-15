@@ -46,7 +46,10 @@ export function match(path: string, uri: string): MatchResult | null {
   return r
 }
 
-export function pick<T extends { path: string; default?: boolean }>(routes: T[], uri: string): (MatchResult & { route: T }) | null {
+export function pick<T extends { path: string; default?: boolean }>(
+  routes: T[],
+  uri: string,
+): (MatchResult & { route: T }) | null {
   let matched: (MatchResult & { route: T }) | null = null
   let defaultRoute: T | undefined
   const [uriPathname] = uri.split("?")

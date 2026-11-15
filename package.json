@@ -2,10 +2,6 @@
   "name": "little-gatsby-monorepo",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.28.0",
-  "engines": {
-    "node": ">=22.18.0"
-  },
   "scripts": {
     "build": "pnpm --filter little-gatsby build",
     "dev": "pnpm --filter little-gatsby dev",
@@ -23,6 +19,10 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@10.28.0",
   "pnpm": {
     "peerDependencyRules": {
       "allowAny": [

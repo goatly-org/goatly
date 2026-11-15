@@ -80,9 +80,13 @@ export interface DateFormatArgs {
 }
 
 /** moment compatible date formatting used by the `@dateformat` extension. */
-export function formatDate(date: unknown, { formatString, fromNow, difference, locale = "en" }: DateFormatArgs): unknown {
+export function formatDate(
+  date: unknown,
+  { formatString, fromNow, difference, locale = "en" }: DateFormatArgs,
+): unknown {
   if (date == null) return date
-  if (Array.isArray(date)) return date.map((d) => formatDate(d, { formatString, fromNow, difference, locale }))
+  if (Array.isArray(date))
+    return date.map((d) => formatDate(d, { formatString, fromNow, difference, locale }))
   const normalized = date instanceof Date ? date.toISOString() : date
   if (!formatString && !fromNow && !difference) return normalized
   let d = toDayjs(normalized)

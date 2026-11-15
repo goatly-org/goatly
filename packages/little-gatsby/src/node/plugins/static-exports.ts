@@ -52,7 +52,12 @@ function collectCjs(expr: any, names: Set<string>) {
         obj.property?.name === "exports")
     if (isExports && prop?.name) names.add(prop.name)
     // module.exports = { a, b }
-    if (obj.type === "Identifier" && obj.name === "module" && prop?.name === "exports" && expr.right.type === "ObjectExpression") {
+    if (
+      obj.type === "Identifier" &&
+      obj.name === "module" &&
+      prop?.name === "exports" &&
+      expr.right.type === "ObjectExpression"
+    ) {
       for (const p of expr.right.properties) {
         if (p.key?.name) names.add(p.key.name)
         else if (p.key?.value) names.add(p.key.value)

@@ -9,7 +9,11 @@ function storageKey(pathname: string, key: string | null | undefined, identifier
 }
 
 export const sessionStorageScroll = {
-  read(pathname: string, key?: string | null, identifier?: string): number | [number, number] | undefined {
+  read(
+    pathname: string,
+    key?: string | null,
+    identifier?: string,
+  ): number | [number, number] | undefined {
     try {
       const value = window.sessionStorage.getItem(storageKey(pathname, key, identifier))
       return value ? JSON.parse(value) : undefined
@@ -17,7 +21,12 @@ export const sessionStorageScroll = {
       return undefined
     }
   },
-  save(pathname: string, key: string | null | undefined, value: number | [number, number], identifier?: string) {
+  save(
+    pathname: string,
+    key: string | null | undefined,
+    value: number | [number, number],
+    identifier?: string,
+  ) {
     try {
       window.sessionStorage.setItem(storageKey(pathname, key, identifier), JSON.stringify(value))
     } catch {}
@@ -36,7 +45,13 @@ export function useScrollRestoration(identifier: string) {
   return {
     ref,
     onScroll() {
-      if (ref.current) sessionStorageScroll.save(location.pathname, location.key, ref.current.scrollTop, identifier)
+      if (ref.current)
+        sessionStorageScroll.save(
+          location.pathname,
+          location.key,
+          ref.current.scrollTop,
+          identifier,
+        )
     },
   }
 }

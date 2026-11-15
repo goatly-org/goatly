@@ -1,5 +1,19 @@
-import { createContext, createElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { BaseContext, LocationContext, navigate as routerNavigate, type HistoryLocation, type NavigateFn } from "./router"
+import {
+  createContext,
+  createElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import {
+  BaseContext,
+  LocationContext,
+  navigate as routerNavigate,
+  type HistoryLocation,
+  type NavigateFn,
+} from "./router"
 import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { SlicesMapContext, SlicesResultsContext } from "./slice"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
@@ -52,8 +66,13 @@ function RouteAnnouncer({ location }: { location: HistoryLocation }) {
 function pageProps(location: HistoryLocation, pageResources: PageResources, nav: NavigateFn) {
   const { page, json } = pageResources
   const isErrorPage = page.path === "/404.html" || page.path === "/500.html"
-  const path = isErrorPage ? stripPrefix(location.pathname, __BASE_PATH__) : page.matchPath || page.path
-  const params = { ...grabMatchParams(location.pathname, page.matchPath), ...(json?.pageContext?.__params ?? {}) }
+  const path = isErrorPage
+    ? stripPrefix(location.pathname, __BASE_PATH__)
+    : page.matchPath || page.path
+  const params = {
+    ...grabMatchParams(location.pathname, page.matchPath),
+    ...json?.pageContext?.__params,
+  }
   return {
     path: encodeURI(path),
     uri: location.pathname,
@@ -69,7 +88,17 @@ function pageProps(location: HistoryLocation, pageResources: PageResources, nav:
   }
 }
 
-function PageRenderer({ location, pageResources, runner, nav }: { location: HistoryLocation; pageResources: PageResources; runner: ApiRunner; nav: NavigateFn }) {
+function PageRenderer({
+  location,
+  pageResources,
+  runner,
+  nav,
+}: {
+  location: HistoryLocation
+  pageResources: PageResources
+  runner: ApiRunner
+  nav: NavigateFn
+}) {
   const props = pageProps(location, pageResources, nav)
   const element = createElement(pageResources.component, props as any)
   return wrapElement(runner, "wrapPageElement", element, { props })
@@ -80,11 +109,20 @@ function PageRenderer({ location, pageResources, runner, nav }: { location: Hist
  * `<title>`, `<meta>` and `<link>` are hoisted into `<head>` by React itself (during SSR the
  * hoisted preamble is moved into the document head, during hydration React adopts it).
  */
-function HeadRenderer({ location, pageResources }: { location: HistoryLocation; pageResources: PageResources }) {
+function HeadRenderer({
+  location,
+  pageResources,
+}: {
+  location: HistoryLocation
+  pageResources: PageResources
+}) {
   const Head = pageResources.head
   if (typeof Head !== "function") return null
   const { json, page } = pageResources
-  const params = { ...grabMatchParams(location.pathname, page.matchPath), ...(json?.pageContext?.__params ?? {}) }
+  const params = {
+    ...grabMatchParams(location.pathname, page.matchPath),
+    ...json?.pageContext?.__params,
+  }
   return createElement(Head, {
     location: { pathname: location.pathname },
     params,
@@ -126,25 +164,34 @@ export function AppRoot(props: AppRootProps) {
     <LocationContext.Provider value={{ location, navigate: nav }}>
       <BaseContext.Provider value={{ baseuri: basePath, basepath: basePath }}>
         <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
-          <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
+          <PageRenderer
+            location={location}
+            pageResources={pageResources}
+            runner={runner}
+            nav={nav}
+          />
         </div>
         <RouteAnnouncer location={location} />
         <HeadRenderer location={location} pageResources={pageResources} />
       </BaseContext.Provider>
     </LocationContext.Provider>
   )
-  const wrapped: ReactNode = wrapElement(runner, "wrapRootElement", inner, { pathname: location.pathname })
+  const wrapped: ReactNode = wrapElement(runner, "wrapRootElement", inner, {
+    pathname: location.pathname,
+  })
   return (
     <ApiRunnerContext.Provider value={runner}>
-    <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
-      <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
-        <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
-          <SlicesMapContext.Provider value={pageResources.slicesMap}>
-            <SlicesResultsContext.Provider value={pageResources.slices}>{wrapped}</SlicesResultsContext.Provider>
-          </SlicesMapContext.Provider>
-        </HtmlAttributeCollectorContext.Provider>
-      </StaticQueryUsageContext.Provider>
-    </StaticQueryContext.Provider>
+      <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
+        <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
+          <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
+            <SlicesMapContext.Provider value={pageResources.slicesMap}>
+              <SlicesResultsContext.Provider value={pageResources.slices}>
+                {wrapped}
+              </SlicesResultsContext.Provider>
+            </SlicesMapContext.Provider>
+          </HtmlAttributeCollectorContext.Provider>
+        </StaticQueryUsageContext.Provider>
+      </StaticQueryContext.Provider>
     </ApiRunnerContext.Provider>
   )
 }

@@ -28,7 +28,13 @@ export const createPages = async ({ graphql, actions }) => {
   const postTemplate = path.resolve("src/templates/post.js")
   const listTemplate = path.resolve("src/templates/list.js")
   const tagTemplate = path.resolve("src/templates/tag.js")
-  posts.forEach((post) => actions.createPage({ path: post.fields.slug, component: postTemplate, context: { id: post.id } }))
+  posts.forEach((post) =>
+    actions.createPage({
+      path: post.fields.slug,
+      component: postTemplate,
+      context: { id: post.id },
+    }),
+  )
   const perPage = 20
   const numPages = Math.ceil(posts.length / perPage)
   for (let i = 0; i < numPages; i++) {

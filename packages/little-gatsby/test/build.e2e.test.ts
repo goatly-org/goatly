@@ -11,7 +11,11 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
   beforeAll(() => {
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
-    execFileSync(process.execPath, [bin, "build"], { cwd: site, stdio: "pipe", env: { ...process.env, LITTLE_GATSBY_SILENT: "1" } })
+    execFileSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      stdio: "pipe",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "1" },
+    })
   })
 
   it("renders pages from gatsby-source-filesystem + gatsby-transformer-remark data", () => {
@@ -36,11 +40,18 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(pageData.result.data.markdownRemark.frontmatter.title).toBe("Hello World")
     expect(pageData.result.pageContext.id).toBeTruthy()
     expect(pageData.staticQueryHashes.length).toBeGreaterThan(0)
-    for (const hash of pageData.staticQueryHashes) expect(fs.existsSync(path.join(site, "public/page-data/sq/d", `${hash}.json`))).toBe(true)
+    for (const hash of pageData.staticQueryHashes)
+      expect(fs.existsSync(path.join(site, "public/page-data/sq/d", `${hash}.json`))).toBe(true)
   })
 
   it("creates pages for src/pages, client-only routes and 404 variants", () => {
-    for (const p of ["index.html", "about/index.html", "app/[...]/index.html", "404.html", "404/index.html"]) {
+    for (const p of [
+      "index.html",
+      "about/index.html",
+      "app/[...]/index.html",
+      "404.html",
+      "404/index.html",
+    ]) {
       expect(fs.existsSync(path.join(site, "public", p))).toBe(true)
     }
     expect(JSON.parse(read("page-data/app/[...]/page-data.json")).matchPath).toBe("/app/*")

@@ -10,15 +10,24 @@ export function normalizePluginModule(mod: Record<string, any>): Record<string, 
   const out: Record<string, any> = { ...mod }
   const def = mod.default
   if (def && typeof def === "object") {
-    for (const key of Object.keys(def)) if (!(key in out) || out[key] === undefined) out[key] = def[key]
+    for (const key of Object.keys(def))
+      if (!(key in out) || out[key] === undefined) out[key] = def[key]
   }
   return out
 }
 
-export function createApiRunner(plugins: RuntimePlugin[], extraArgs: () => Record<string, unknown> = () => ({})) {
+export function createApiRunner(
+  plugins: RuntimePlugin[],
+  extraArgs: () => Record<string, unknown> = () => ({}),
+) {
   const normalized = plugins.map((p) => ({ ...p, plugin: normalizePluginModule(p.plugin) }))
   /** Gatsby's `apiRunner(api, args, defaultReturn, argTransform)` */
-  function apiRunner(api: string, args: Record<string, any> = {}, defaultReturn?: unknown, argTransform?: (x: { args: any; result: any; plugin: RuntimePlugin }) => any): any[] {
+  function apiRunner(
+    api: string,
+    args: Record<string, any> = {},
+    defaultReturn?: unknown,
+    argTransform?: (x: { args: any; result: any; plugin: RuntimePlugin }) => any,
+  ): any[] {
     let currentArgs = args
     const results: unknown[] = []
     for (const plugin of normalized) {
@@ -34,7 +43,11 @@ export function createApiRunner(plugins: RuntimePlugin[], extraArgs: () => Recor
     if (defaultReturn !== undefined) return [defaultReturn]
     return []
   }
-  async function apiRunnerAsync(api: string, args: Record<string, any> = {}, defaultReturn?: unknown) {
+  async function apiRunnerAsync(
+    api: string,
+    args: Record<string, any> = {},
+    defaultReturn?: unknown,
+  ) {
     const results: unknown[] = []
     for (const plugin of normalized) {
       const fn = plugin.plugin[api]
@@ -56,5 +69,7 @@ export function wrapElement(
   element: any,
   extra: Record<string, unknown>,
 ) {
-  return runner.apiRunner(api, { element, ...extra }, element, ({ result }) => ({ element: result, ...extra })).pop()
+  return runner
+    .apiRunner(api, { element, ...extra }, element, ({ result }) => ({ element: result, ...extra }))
+    .pop()
 }

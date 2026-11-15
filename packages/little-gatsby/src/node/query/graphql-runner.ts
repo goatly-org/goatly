@@ -1,7 +1,20 @@
-import { execute, parse, specifiedRules, validate, NoUnusedFragmentsRule, KnownFragmentNamesRule, type DocumentNode, type GraphQLError, type GraphQLSchema } from "../gql"
+import {
+  execute,
+  parse,
+  specifiedRules,
+  validate,
+  NoUnusedFragmentsRule,
+  KnownFragmentNamesRule,
+  type DocumentNode,
+  type GraphQLError,
+  type GraphQLSchema,
+} from "../gql"
 import { createGraphQLContext, getSchema } from "../schema"
 
-const documentCache = new Map<string, { schema: GraphQLSchema; document: DocumentNode; errors: readonly GraphQLError[] }>()
+const documentCache = new Map<
+  string,
+  { schema: GraphQLSchema; document: DocumentNode; errors: readonly GraphQLError[] }
+>()
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
 
 export function clearDocumentCache() {
@@ -15,7 +28,11 @@ function prepare(query: string, schema: GraphQLSchema) {
   try {
     document = parse(query)
   } catch (e) {
-    const entry = { schema, document: { kind: "Document", definitions: [] } as any, errors: [e as GraphQLError] }
+    const entry = {
+      schema,
+      document: { kind: "Document", definitions: [] } as any,
+      errors: [e as GraphQLError],
+    }
     documentCache.set(query, entry)
     return entry
   }
@@ -34,14 +51,28 @@ export interface QueryResult {
  * Runs a GraphQL query against the current schema. Documents are parsed and
  * validated once and cached (page templates execute the same query many times).
  */
-export async function runGraphQL(query: string | DocumentNode, variables: Record<string, unknown> = {}, path?: string): Promise<QueryResult> {
+export async function runGraphQL(
+  query: string | DocumentNode,
+  variables: Record<string, unknown> = {},
+  path?: string,
+): Promise<QueryResult> {
   const schema = getSchema()
   if (typeof query !== "string") {
-    return execute({ schema, document: query, variableValues: variables, contextValue: createGraphQLContext(path) }) as Promise<QueryResult>
+    return execute({
+      schema,
+      document: query,
+      variableValues: variables,
+      contextValue: createGraphQLContext(path),
+    }) as Promise<QueryResult>
   }
   const { document, errors } = prepare(query, schema)
   if (errors.length) return { errors }
-  return execute({ schema, document, variableValues: variables, contextValue: createGraphQLContext(path) }) as Promise<QueryResult>
+  return execute({
+    schema,
+    document,
+    variableValues: variables,
+    contextValue: createGraphQLContext(path),
+  }) as Promise<QueryResult>
 }
 
 /** The `graphql` helper passed to createPages / onPostBuild etc. */

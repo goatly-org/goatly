@@ -9,16 +9,30 @@ const QUERY_BATCH = 50
 
 export interface QueryWorkers {
   size: number
-  runQueries(pages: Page[], onProgress: (n: number) => void): Promise<Array<{ pagePath: string; message: string }>>
-  render(job: WorkerRenderJob, onProgress: (n: number) => void, onCachesPersisted?: () => void): Promise<WorkerRenderResult>
+  runQueries(
+    pages: Page[],
+    onProgress: (n: number) => void,
+  ): Promise<Array<{ pagePath: string; message: string }>>
+  render(
+    job: WorkerRenderJob,
+    onProgress: (n: number) => void,
+    onCachesPersisted?: () => void,
+  ): Promise<WorkerRenderResult>
   close(): Promise<void>
 }
 
 /** Spawns query/render workers (parallel query running). */
-export function createQueryWorkers(count: number, data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId">): QueryWorkers {
+export function createQueryWorkers(
+  count: number,
+  data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId">,
+): QueryWorkers {
   const workers = Array.from({ length: count }, (_, i) => {
     const worker = new Worker(workerFile, {
-      workerData: { ...data, workerId: i, __littleGatsbyQueryWorker: true } satisfies QueryWorkerData,
+      workerData: {
+        ...data,
+        workerId: i,
+        __littleGatsbyQueryWorker: true,
+      } satisfies QueryWorkerData,
       env: { ...process.env, NODE_ENV: "production" },
     })
     let onMessage: ((msg: any) => void) | undefined
@@ -26,7 +40,8 @@ export function createQueryWorkers(count: number, data: Omit<QueryWorkerData, "_
     const ready = new Promise<void>((resolve, reject) => {
       const handler = (msg: any) => {
         if (msg.type === "ready") resolve()
-        else if (msg.type === "error") reject(new Error(`query worker failed to start:\n${msg.error}`))
+        else if (msg.type === "error")
+          reject(new Error(`query worker failed to start:\n${msg.error}`))
         else onMessage?.(msg)
       }
       worker.on("message", handler)
@@ -92,8 +107,7 @@ export function createQueryWorkers(count: number, data: Omit<QueryWorkerData, "_
                 if (msg.type === "progress") onProgress(msg.rendered)
                 else if (msg.type === "caches-persisted") {
                   if (++persisted === workers.length) setImmediate(() => onCachesPersisted?.())
-                }
-                else if (msg.type === "rendered") {
+                } else if (msg.type === "rendered") {
                   const r = msg.result as WorkerRenderResult
                   total.rendered += r.rendered
                   total.skipped += r.skipped

@@ -2,7 +2,13 @@ import { useId, type ReactNode } from "react"
 import { Link, graphql, useStaticQuery } from "gatsby"
 import * as styles from "./layout.module.css"
 
-export default function Layout({ children, location }: { children: ReactNode; location: { pathname: string } }) {
+export default function Layout({
+  children,
+  location,
+}: {
+  children: ReactNode
+  location: { pathname: string }
+}) {
   const data = useStaticQuery<{ site: { siteMetadata: { title: string } } }>(graphql`
     query LayoutSiteTitle {
       site {

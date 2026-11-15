@@ -69,18 +69,25 @@ function describeValue(desc: Descriptor, value: unknown, nodeId: string) {
   }
 }
 
-function describeObject(fields: Record<string, Descriptor>, obj: Record<string, unknown>, nodeId: string, isNode = false) {
+function describeObject(
+  fields: Record<string, Descriptor>,
+  obj: Record<string, unknown>,
+  nodeId: string,
+  isNode = false,
+) {
   for (const key in obj) {
     if (isNode && RESERVED.has(key)) continue
     if (key.startsWith("__gatsby")) continue
     const value = obj[key]
     if (key.endsWith("___NODE")) {
-      if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) continue
+      if (value === null || value === undefined || (Array.isArray(value) && value.length === 0))
+        continue
       const name = key.slice(0, -"___NODE".length)
       const d = (fields[name] ??= {})
       d.relatedNode ??= { count: 0, ids: new Set(), isList: Array.isArray(value), key }
       d.relatedNode.count++
-      for (const id of ([] as unknown[]).concat(value)) if (typeof id === "string") d.relatedNode.ids.add(id)
+      for (const id of ([] as unknown[]).concat(value))
+        if (typeof id === "string") d.relatedNode.ids.add(id)
       continue
     }
     describeValue((fields[key] ??= {}), value, nodeId)
@@ -97,7 +104,13 @@ export interface TypeMetadata {
 }
 
 export function collectTypeMetadata(typeName: string): TypeMetadata {
-  const meta: TypeMetadata = { typeName, fields: {}, nodeCount: 0, parentTypes: new Set(), mediaTypes: new Set() }
+  const meta: TypeMetadata = {
+    typeName,
+    fields: {},
+    nodeCount: 0,
+    parentTypes: new Set(),
+    mediaTypes: new Set(),
+  }
   for (const node of getDataStore().iterateNodesByType(typeName)) {
     meta.nodeCount++
     describeObject(meta.fields, node as Record<string, unknown>, node.id, true)
@@ -168,15 +181,21 @@ function resolveKind(desc: Descriptor, selector: string, ctx: InferContext): str
 
 function looksLikeRelativeFile(value: string): boolean {
   if (!value || value.length > 1000) return false
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("/") || value.startsWith("#")) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("/") || value.startsWith("#"))
+    return false
   if (!/\.[a-z0-9]+$/i.test(value)) return false
-  return value.startsWith("./") || value.startsWith("../") || /^[\w-]+(\/[\w.-]+)*\.[a-z0-9]+$/i.test(value)
+  return (
+    value.startsWith("./") ||
+    value.startsWith("../") ||
+    /^[\w-]+(\/[\w.-]+)*\.[a-z0-9]+$/i.test(value)
+  )
 }
 
 function isFileReference(example: Descriptor["example"]): boolean {
   if (!example || !looksLikeRelativeFile(example.value)) return false
   let node = getNode(example.nodeId)
-  while (node && node.internal.type !== "File") node = node.parent ? getNode(node.parent) : undefined
+  while (node && node.internal.type !== "File")
+    node = node.parent ? getNode(node.parent) : undefined
   if (!node || typeof node.dir !== "string") return false
   const absolutePath = slash(path.join(node.dir as string, example.value))
   for (const file of getDataStore().iterateNodesByType("File")) {
@@ -224,7 +243,13 @@ function relatedNodeConfig(desc: NonNullable<Descriptor["relatedNode"]>, ctx: In
   }
 }
 
-function fieldConfigFor(desc: Descriptor, selector: string, typeNameForObjects: string, ctx: InferContext, existingTC?: any): any {
+function fieldConfigFor(
+  desc: Descriptor,
+  selector: string,
+  typeNameForObjects: string,
+  ctx: InferContext,
+  existingTC?: any,
+): any {
   const mapped = ctx.mapping[selector]
   if (mapped) {
     const [linkedType, ...by] = mapped.split(".")
@@ -241,7 +266,9 @@ function fieldConfigFor(desc: Descriptor, selector: string, typeNameForObjects: 
     const tc =
       existingTC instanceof ObjectTypeComposer
         ? existingTC
-        : ctx.sc.getOrCreateOTC(typeNameForObjects, (t) => t.setExtension("createdFrom", "inference"))
+        : ctx.sc.getOrCreateOTC(typeNameForObjects, (t) =>
+            t.setExtension("createdFrom", "inference"),
+          )
     addInferredFieldsToTC(tc, desc.object!.fields, selector, ctx)
     if (tc.getFieldNames().length === 0) return undefined
     return { type: tc }
@@ -258,7 +285,12 @@ function fieldConfigFor(desc: Descriptor, selector: string, typeNameForObjects: 
   return { type: scalarFor(kind) }
 }
 
-export function addInferredFieldsToTC(tc: ObjectTypeComposer<any, any>, fields: Record<string, Descriptor>, selectorPrefix: string, ctx: InferContext) {
+export function addInferredFieldsToTC(
+  tc: ObjectTypeComposer<any, any>,
+  fields: Record<string, Descriptor>,
+  selectorPrefix: string,
+  ctx: InferContext,
+) {
   for (const [key, desc] of Object.entries(fields)) {
     const fieldName = createFieldName(key)
     const selector = `${selectorPrefix}.${key}`
@@ -267,7 +299,11 @@ export function addInferredFieldsToTC(tc: ObjectTypeComposer<any, any>, fields: 
       const ftc = tc.getFieldTC(fieldName)
       if (ftc instanceof ObjectTypeComposer && desc.object && ftc.getExtension("infer") !== false) {
         addInferredFieldsToTC(ftc, desc.object.fields, selector, ctx)
-      } else if (ftc instanceof ObjectTypeComposer && desc.array?.item.object && ftc.getExtension("infer") !== false) {
+      } else if (
+        ftc instanceof ObjectTypeComposer &&
+        desc.array?.item.object &&
+        ftc.getExtension("infer") !== false
+      ) {
         addInferredFieldsToTC(ftc, desc.array.item.object.fields, selector, ctx)
       }
       continue

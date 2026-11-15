@@ -1,4 +1,13 @@
-import { forwardRef, useContext, useEffect, useRef, type AnchorHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from "react"
+import {
+  forwardRef,
+  useContext,
+  useEffect,
+  useRef,
+  type AnchorHTMLAttributes,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from "react"
 import { Link as ReachLink, LocationContext, resolve } from "./router"
 
 const SCHEME = /^[a-zA-Z][a-zA-Z\d+\-.]*?:/
@@ -20,12 +29,18 @@ export function parsePath(path?: string) {
   return { pathname, search: search === "?" ? "" : search, hash: hash === "#" ? "" : hash }
 }
 
-const isLocalLink = (path: unknown): boolean | undefined => (typeof path === "string" ? !SCHEME.test(path) : undefined)
+const isLocalLink = (path: unknown): boolean | undefined =>
+  typeof path === "string" ? !SCHEME.test(path) : undefined
 const getGlobalBasePrefix = () => (typeof __BASE_PATH__ !== "undefined" ? __BASE_PATH__ : undefined)
-const getGlobalPathPrefix = () => (typeof __PATH_PREFIX__ !== "undefined" ? __PATH_PREFIX__ : undefined)
-const getGlobalTrailingSlash = () => (typeof __TRAILING_SLASH__ !== "undefined" ? __TRAILING_SLASH__ : undefined)
+const getGlobalPathPrefix = () =>
+  typeof __PATH_PREFIX__ !== "undefined" ? __PATH_PREFIX__ : undefined
+const getGlobalTrailingSlash = () =>
+  typeof __TRAILING_SLASH__ !== "undefined" ? __TRAILING_SLASH__ : undefined
 
-export function withPrefix(path: string, prefix: string | undefined = getGlobalBasePrefix()): string {
+export function withPrefix(
+  path: string,
+  prefix: string | undefined = getGlobalBasePrefix(),
+): string {
   if (!isLocalLink(path)) return path
   if (path.startsWith("./") || path.startsWith("../")) return path
   const base = prefix ?? getGlobalPathPrefix() ?? "/"
@@ -57,10 +72,14 @@ export function rewriteLinkPath(path: string | number, relativeTo: string): stri
   const option = getGlobalTrailingSlash()
   if (isAbsolutePath(path)) {
     const prefixed = withPrefix(path)
-    return option === "always" || option === "never" ? applyTrailingSlashOptionOnPathnameOnly(prefixed, option) : prefixed
+    return option === "always" || option === "never"
+      ? applyTrailingSlashOptionOnPathnameOnly(prefixed, option)
+      : prefixed
   }
   const absolute = resolve(path, relativeTo)
-  return option === "always" || option === "never" ? applyTrailingSlashOptionOnPathnameOnly(absolute, option) : absolute
+  return option === "always" || option === "never"
+    ? applyTrailingSlashOptionOnPathnameOnly(absolute, option)
+    : absolute
 }
 
 declare global {
@@ -70,14 +89,22 @@ declare global {
   }
 }
 
-export interface GatsbyLinkProps<TState = any> extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+export interface GatsbyLinkProps<TState = any> extends Omit<
+  AnchorHTMLAttributes<HTMLAnchorElement>,
+  "href"
+> {
   to: string
   activeClassName?: string
   activeStyle?: CSSProperties
   partiallyActive?: boolean
   replace?: boolean
   state?: TState
-  getProps?: (props: { isCurrent: boolean; isPartiallyCurrent: boolean; href: string; location: any }) => Record<string, unknown> | undefined | null
+  getProps?: (props: {
+    isCurrent: boolean
+    isPartiallyCurrent: boolean
+    href: string
+    location: any
+  }) => Record<string, unknown> | undefined | null
   innerRef?: Ref<HTMLAnchorElement>
   children?: ReactNode
 }
@@ -104,7 +131,13 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
   // prefetch when the link becomes visible
   useEffect(() => {
     const el = elRef.current
-    if (!el || typeof window === "undefined" || !("IntersectionObserver" in window) || !isLocalLink(prefixedTo)) return
+    if (
+      !el ||
+      typeof window === "undefined" ||
+      !("IntersectionObserver" in window) ||
+      !isLocalLink(prefixedTo)
+    )
+      return
     let abort: { abort(): void } | undefined
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -125,11 +158,19 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
   }, [prefixedTo])
 
   if (process.env.NODE_ENV !== "production" && !isLocalLink(to)) {
-    console.warn(`External link ${to} was detected in a Link component. Use the Link component only for internal links. See: https://gatsby.dev/internal-links`)
+    console.warn(
+      `External link ${to} was detected in a Link component. Use the Link component only for internal links. See: https://gatsby.dev/internal-links`,
+    )
   }
   if (!isLocalLink(prefixedTo)) return <a href={prefixedTo} {...(rest as any)} />
 
-  const defaultGetProps = ({ isPartiallyCurrent, isCurrent }: { isPartiallyCurrent: boolean; isCurrent: boolean }) =>
+  const defaultGetProps = ({
+    isPartiallyCurrent,
+    isCurrent,
+  }: {
+    isPartiallyCurrent: boolean
+    isCurrent: boolean
+  }) =>
     (partiallyActive ? isPartiallyCurrent : isCurrent)
       ? {
           className: [rest.className, activeClassName].filter(Boolean).join(" "),
@@ -159,7 +200,15 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
       }}
       onClick={(e: any) => {
         onClick?.(e)
-        if (e.button === 0 && !rest.target && !e.defaultPrevented && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
+        if (
+          e.button === 0 &&
+          !rest.target &&
+          !e.defaultPrevented &&
+          !e.metaKey &&
+          !e.altKey &&
+          !e.ctrlKey &&
+          !e.shiftKey
+        ) {
           e.preventDefault()
           let shouldReplace = replace
           const isCurrent = encodeURI(prefixedTo) === location.pathname

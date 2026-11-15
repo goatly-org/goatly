@@ -18,7 +18,14 @@ interface ActionOptions {
 
 const typeOwners = new Map<string, string>()
 const componentExistsCache = new Map<string, boolean>()
-const reservedContextFields = ["path", "matchPath", "component", "componentChunkName", "pluginCreator___NODE", "pluginCreatorId"]
+const reservedContextFields = [
+  "path",
+  "matchPath",
+  "component",
+  "componentChunkName",
+  "pluginCreator___NODE",
+  "pluginCreatorId",
+]
 
 export function resetActionCaches() {
   typeOwners.clear()
@@ -27,7 +34,9 @@ export function resetActionCaches() {
 
 function pluginDisplayName(plugin?: ActionPlugin | null) {
   if (!plugin) return "An unknown plugin"
-  return plugin.name === "default-site-plugin" ? `Your site's "gatsby-node"` : `The plugin "${plugin.name}"`
+  return plugin.name === "default-site-plugin"
+    ? `Your site's "gatsby-node"`
+    : `The plugin "${plugin.name}"`
 }
 
 function nextNodeCounter() {
@@ -80,14 +89,28 @@ function validateNode(node: any): string | undefined {
   if (!Array.isArray(node.children) || node.children.some((c: unknown) => typeof c !== "string")) {
     return `"children" must be an array of node ids`
   }
-  if (node.parent !== null && typeof node.parent !== "string") return `"parent" must be a string or null`
+  if (node.parent !== null && typeof node.parent !== "string")
+    return `"parent" must be a string or null`
   const i = node.internal
   if (!i || typeof i !== "object") return `"internal" is required`
   if (typeof i.type !== "string" || !i.type) return `"internal.type" must be a non-empty string`
-  if (typeof i.contentDigest !== "string" || !i.contentDigest) return `"internal.contentDigest" must be a string`
-  const allowed = new Set(["type", "contentDigest", "mediaType", "content", "description", "ignoreType", "counter", "contentFilePath", "owner", "fieldOwners"])
+  if (typeof i.contentDigest !== "string" || !i.contentDigest)
+    return `"internal.contentDigest" must be a string`
+  const allowed = new Set([
+    "type",
+    "contentDigest",
+    "mediaType",
+    "content",
+    "description",
+    "ignoreType",
+    "counter",
+    "contentFilePath",
+    "owner",
+    "fieldOwners",
+  ])
   for (const key of Object.keys(i)) if (!allowed.has(key)) return `"internal.${key}" is not allowed`
-  if (i.content !== undefined && typeof i.content !== "string") return `"internal.content" must be a string`
+  if (i.content !== undefined && typeof i.content !== "string")
+    return `"internal.content" must be a string`
   return undefined
 }
 
@@ -97,7 +120,11 @@ const reportedValidationErrors = new Set<string>()
 // Node actions
 // ---------------------------------------------------------------------------
 
-function createNodeActions(nodeInput: any, plugin?: ActionPlugin | null, actionOptions: ActionOptions = {}): Action[] | undefined {
+function createNodeActions(
+  nodeInput: any,
+  plugin?: ActionPlugin | null,
+  actionOptions: ActionOptions = {},
+): Action[] | undefined {
   if (!nodeInput || typeof nodeInput !== "object") {
     reporter.error(`The node passed to the "createNode" action creator must be an object`)
     return undefined
@@ -107,14 +134,21 @@ function createNodeActions(nodeInput: any, plugin?: ActionPlugin | null, actionO
   if (!Array.isArray(node.children)) node.children = []
   if (!node.parent) node.parent = null
   if (node.internal.owner) {
-    reporter.panic(`The node internal.owner field is set automatically by Gatsby and not by plugins`)
+    reporter.panic(
+      `The node internal.owner field is set automatically by Gatsby and not by plugins`,
+    )
   }
   if (plugin) node.internal.owner = plugin.name
   const error = validateNode(node)
   if (error) {
     if (!reportedValidationErrors.has(error)) {
       reportedValidationErrors.add(error)
-      reporter.error({ id: "11467", context: { sourceMessage: `${pluginDisplayName(plugin)} created an invalid node: ${error}\n${JSON.stringify(node, null, 2).slice(0, 2000)}` } })
+      reporter.error({
+        id: "11467",
+        context: {
+          sourceMessage: `${pluginDisplayName(plugin)} created an invalid node: ${error}\n${JSON.stringify(node, null, 2).slice(0, 2000)}`,
+        },
+      })
     }
     return undefined
   }
@@ -135,13 +169,23 @@ function createNodeActions(nodeInput: any, plugin?: ActionPlugin | null, actionO
   } else if (plugin && !owner) typeOwners.set(type, plugin.name)
 
   const oldNode = getNode(node.id)
-  if (oldNode && oldNode.internal.contentDigest === node.internal.contentDigest && oldNode.internal.type === node.internal.type) {
+  if (
+    oldNode &&
+    oldNode.internal.contentDigest === node.internal.contentDigest &&
+    oldNode.internal.type === node.internal.type
+  ) {
     return [{ ...actionOptions, type: "TOUCH_NODE", plugin, payload: node.id, typeName: type }]
   }
   const actions: Action[] = []
   if (oldNode) {
     for (const child of findDescendants(oldNode.children)) {
-      actions.push({ ...actionOptions, type: "DELETE_NODE", plugin, payload: child, isRecursiveChildrenDelete: true })
+      actions.push({
+        ...actionOptions,
+        type: "DELETE_NODE",
+        plugin,
+        payload: child,
+        isRecursiveChildrenDelete: true,
+      })
     }
   }
   node.internal.counter = nextNodeCounter()
@@ -149,7 +193,11 @@ function createNodeActions(nodeInput: any, plugin?: ActionPlugin | null, actionO
   return actions
 }
 
-export function createNode(node: any, plugin?: ActionPlugin | null, actionOptions: ActionOptions = {}): Promise<unknown> {
+export function createNode(
+  node: any,
+  plugin?: ActionPlugin | null,
+  actionOptions: ActionOptions = {},
+): Promise<unknown> {
   const actions = createNodeActions(node, plugin, actionOptions)
   if (!actions) return Promise.resolve(undefined)
   store.dispatch(actions)
@@ -160,12 +208,20 @@ export function createNode(node: any, plugin?: ActionPlugin | null, actionOption
 
 export function deleteNode(nodeOrId: any, plugin?: ActionPlugin | null) {
   // Gatsby < 3 signature: deleteNode({ node })
-  if (nodeOrId && typeof nodeOrId === "object" && !nodeOrId.id && nodeOrId.node) nodeOrId = nodeOrId.node
+  if (nodeOrId && typeof nodeOrId === "object" && !nodeOrId.id && nodeOrId.node)
+    nodeOrId = nodeOrId.node
   const id = typeof nodeOrId === "string" ? nodeOrId : nodeOrId?.id
   const internalNode = getNode(id)
   if (!internalNode) return
-  if (plugin && internalNode.internal.owner && internalNode.internal.owner !== plugin.name && plugin.name !== "internal-data-bridge") {
-    reporter.warn(`${pluginDisplayName(plugin)} deleted node "${id}" which is owned by "${internalNode.internal.owner}"`)
+  if (
+    plugin &&
+    internalNode.internal.owner &&
+    internalNode.internal.owner !== plugin.name &&
+    plugin.name !== "internal-data-bridge"
+  ) {
+    reporter.warn(
+      `${pluginDisplayName(plugin)} deleted node "${id}" which is owned by "${internalNode.internal.owner}"`,
+    )
   }
   const actions: Action[] = findDescendants(internalNode.children).map((child) => ({
     type: "DELETE_NODE",
@@ -184,7 +240,11 @@ export function touchNode(nodeOrId: any, plugin?: ActionPlugin | null) {
   store.dispatch({ type: "TOUCH_NODE", plugin, payload: id, typeName: nodeOrId?.internal?.type })
 }
 
-export function createNodeField({ node, name, value }: { node: Node; name?: string; value: unknown }, plugin?: ActionPlugin | null, actionOptions: ActionOptions = {}) {
+export function createNodeField(
+  { node, name, value }: { node: Node; name?: string; value: unknown },
+  plugin?: ActionPlugin | null,
+  actionOptions: ActionOptions = {},
+) {
   if (!node) throw new Error(`createNodeField requires a "node"`)
   if (!name) throw new Error(`createNodeField requires a "name"`)
   node.internal.fieldOwners ??= {}
@@ -205,14 +265,24 @@ export function createNodeField({ node, name, value }: { node: Node; name?: stri
     stored.fields = { ...stored.fields, [name]: value }
     stored.internal.fieldOwners = { ...stored.internal.fieldOwners, [schemaFieldName]: pluginName }
   }
-  store.dispatch({ ...actionOptions, type: "ADD_FIELD_TO_NODE", plugin, payload: stored ?? node, addedField: name })
+  store.dispatch({
+    ...actionOptions,
+    type: "ADD_FIELD_TO_NODE",
+    plugin,
+    payload: stored ?? node,
+    addedField: name,
+  })
 }
 
-export function createParentChildLink({ parent, child }: { parent: Node; child: { id: string } }, plugin?: ActionPlugin | null) {
+export function createParentChildLink(
+  { parent, child }: { parent: Node; child: { id: string } },
+  plugin?: ActionPlugin | null,
+) {
   if (!parent || !child) throw new Error(`createParentChildLink requires "parent" and "child"`)
   if (!parent.children.includes(child.id)) parent.children.push(child.id)
   const stored = getNode(parent.id)
-  if (stored && stored !== parent && !stored.children.includes(child.id)) stored.children.push(child.id)
+  if (stored && stored !== parent && !stored.children.includes(child.id))
+    stored.children.push(child.id)
   store.dispatch({ type: "ADD_CHILD_NODE_TO_PARENT_NODE", plugin, payload: stored ?? parent })
 }
 
@@ -229,13 +299,22 @@ function componentExists(file: string): boolean {
   return exists
 }
 
-export function createPage(page: any, plugin?: ActionPlugin | null, actionOptions: ActionOptions = {}) {
+export function createPage(
+  page: any,
+  plugin?: ActionPlugin | null,
+  actionOptions: ActionOptions = {},
+) {
   const name = pluginDisplayName(plugin)
   if (!page?.path) {
-    reporter.panic({ id: "11323", context: { sourceMessage: `${name} must set the page path when creating a page` } })
+    reporter.panic({
+      id: "11323",
+      context: { sourceMessage: `${name} must set the page path when creating a page` },
+    })
   }
   if (page.context && typeof page.context === "object") {
-    const invalid = reservedContextFields.filter((f) => f in page.context && page.context[f] !== page[f])
+    const invalid = reservedContextFields.filter(
+      (f) => f in page.context && page.context[f] !== page[f],
+    )
     if (invalid.length) {
       reporter.panic({
         id: "11324",
@@ -246,15 +325,30 @@ export function createPage(page: any, plugin?: ActionPlugin | null, actionOption
     }
   }
   if (!page.component) {
-    reporter.panic({ id: "11322", context: { sourceMessage: `${name} must set the absolute path to the page component when creating a page` } })
+    reporter.panic({
+      id: "11322",
+      context: {
+        sourceMessage: `${name} must set the absolute path to the page component when creating a page`,
+      },
+    })
   }
   const { config, program } = store.getState()
   const [componentFile, contentFilePath] = String(page.component).split("?__contentFilePath=")
   if (!path.isAbsolute(componentFile!)) {
-    reporter.panic({ id: "11326", context: { sourceMessage: `${name} must set the absolute path to the page component when creating a page.\n\nThe page component path you set was "${page.component}".` } })
+    reporter.panic({
+      id: "11326",
+      context: {
+        sourceMessage: `${name} must set the absolute path to the page component when creating a page.\n\nThe page component path you set was "${page.component}".`,
+      },
+    })
   }
   if (!componentExists(componentFile!)) {
-    reporter.panicOnBuild({ id: "11325", context: { sourceMessage: `${name} created a page with a component that doesn't exist.\n\nThe path to the missing component is "${componentFile}"` } })
+    reporter.panicOnBuild({
+      id: "11325",
+      context: {
+        sourceMessage: `${name} created a page with a component that doesn't exist.\n\nThe path to the missing component is "${componentFile}"`,
+      },
+    })
     return
   }
   let component = slash(componentFile!)
@@ -287,7 +381,9 @@ export function createPage(page: any, plugin?: ActionPlugin | null, actionOption
   const oldPage = store.getState().pages.get(pagePath)
   const alternate = pagePath.endsWith("/") ? pagePath.slice(0, -1) : `${pagePath}/`
   if (pagePath !== "/" && store.getState().pages.has(alternate)) {
-    reporter.warn(`Non-deterministic routing danger: Attempting to create page: "${pagePath}", but page "${alternate}" already exists`)
+    reporter.warn(
+      `Non-deterministic routing danger: Attempting to create page: "${pagePath}", but page "${alternate}" already exists`,
+    )
   }
 
   // SitePage node
@@ -301,24 +397,39 @@ export function createPage(page: any, plugin?: ActionPlugin | null, actionOption
     internal: { type: "SitePage", contentDigest: "" },
   }
   delete sitePageNode.context
-  sitePageNode.internal.contentDigest = createContentDigest({ ...sitePageNode, internal: undefined })
+  sitePageNode.internal.contentDigest = createContentDigest({
+    ...sitePageNode,
+    internal: undefined,
+  })
   const oldNode = getNode(sitePageNode.id)
   const actions: Action[] = [
     {
       ...actionOptions,
       type: "CREATE_PAGE",
-      contextModified: !!oldPage && JSON.stringify(oldPage.context) !== JSON.stringify(internalPage.context),
+      contextModified:
+        !!oldPage && JSON.stringify(oldPage.context) !== JSON.stringify(internalPage.context),
       componentModified: !!oldPage && oldPage.component !== internalPage.component,
       plugin,
       payload: internalPage,
     },
   ]
   if (oldNode && oldNode.internal.contentDigest === sitePageNode.internal.contentDigest) {
-    actions.push({ ...actionOptions, type: "TOUCH_NODE", plugin: { name: "internal-data-bridge" }, payload: sitePageNode.id })
+    actions.push({
+      ...actionOptions,
+      type: "TOUCH_NODE",
+      plugin: { name: "internal-data-bridge" },
+      payload: sitePageNode.id,
+    })
   } else {
     sitePageNode.internal.owner = "internal-data-bridge"
     sitePageNode.internal.counter = nextNodeCounter()
-    actions.push({ ...actionOptions, type: "CREATE_NODE", plugin: { name: "internal-data-bridge" }, oldNode, payload: sitePageNode })
+    actions.push({
+      ...actionOptions,
+      type: "CREATE_NODE",
+      plugin: { name: "internal-data-bridge" },
+      oldNode,
+      payload: sitePageNode,
+    })
   }
   store.dispatch(actions)
 
@@ -335,13 +446,20 @@ export function deletePage(page: { path: string; component?: string }) {
   if (!page?.path) return
   store.dispatch({ type: "DELETE_PAGE", payload: page })
   const node = getNode(`SitePage ${page.path}`)
-  if (node) store.dispatch({ type: "DELETE_NODE", plugin: { name: "internal-data-bridge" }, payload: node })
+  if (node)
+    store.dispatch({ type: "DELETE_NODE", plugin: { name: "internal-data-bridge" }, payload: node })
 }
 
-export function createSlice(input: { id: string; component: string; context?: Record<string, unknown> }, plugin?: ActionPlugin | null) {
-  if (!input?.id) reporter.panic(`${pluginDisplayName(plugin)} must set the "id" when creating a slice`)
+export function createSlice(
+  input: { id: string; component: string; context?: Record<string, unknown> },
+  plugin?: ActionPlugin | null,
+) {
+  if (!input?.id)
+    reporter.panic(`${pluginDisplayName(plugin)} must set the "id" when creating a slice`)
   if (!input.component || !path.isAbsolute(input.component)) {
-    reporter.panic(`${pluginDisplayName(plugin)} must set the absolute path to the slice component when creating a slice`)
+    reporter.panic(
+      `${pluginDisplayName(plugin)} must set the absolute path to the slice component when creating a slice`,
+    )
   }
   const { program } = store.getState()
   const component = slash(input.component)
@@ -363,11 +481,18 @@ export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlu
   if (!fromPath || !toPath) reporter.panic(`createRedirect requires "fromPath" and "toPath"`)
   const { program, config } = store.getState()
   const prefix = program.prefixPaths ? config.pathPrefix : ""
-  const applyPrefix = (p: string) => (prefix && p.startsWith("/") && !p.startsWith(prefix) ? `${prefix}${p}` : p)
+  const applyPrefix = (p: string) =>
+    prefix && p.startsWith("/") && !p.startsWith(prefix) ? `${prefix}${p}` : p
   store.dispatch({
     type: "CREATE_REDIRECT",
     plugin,
-    payload: { fromPath: applyPrefix(fromPath), toPath: applyPrefix(toPath), isPermanent, redirectInBrowser, ...rest },
+    payload: {
+      fromPath: applyPrefix(fromPath),
+      toPath: applyPrefix(toPath),
+      isPermanent,
+      redirectInBrowser,
+      ...rest,
+    },
   })
 }
 
@@ -375,17 +500,17 @@ export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlu
 // Misc actions
 // ---------------------------------------------------------------------------
 
-const simple =
-  (type: string) =>
-  (payload: unknown, plugin?: ActionPlugin | null) =>
-    store.dispatch({ type, plugin, payload })
+const simple = (type: string) => (payload: unknown, plugin?: ActionPlugin | null) =>
+  store.dispatch({ type, plugin, payload })
 
 const babelStageWarned = new Set<string>()
 const babelAction = (type: string) => (payload: any, plugin?: ActionPlugin | null) => {
   const key = `${plugin?.name}:${type}`
   if (!babelStageWarned.has(key)) {
     babelStageWarned.add(key)
-    reporter.verbose(`${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`)
+    reporter.verbose(
+      `${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`,
+    )
   }
   store.dispatch({ type, plugin, payload })
 }
@@ -409,8 +534,10 @@ export const publicActions = {
   setBabelOptions: babelAction("SET_BABEL_OPTIONS"),
   setBabelPlugin: babelAction("SET_BABEL_PLUGIN"),
   setBabelPreset: babelAction("SET_BABEL_PRESET"),
-  setRequestHeaders: (payload: { domain: string; headers: Record<string, string> }, plugin?: ActionPlugin | null) =>
-    store.dispatch({ type: "SET_REQUEST_HEADERS", plugin, payload }),
+  setRequestHeaders: (
+    payload: { domain: string; headers: Record<string, string> },
+    plugin?: ActionPlugin | null,
+  ) => store.dispatch({ type: "SET_REQUEST_HEADERS", plugin, payload }),
   addGatsbyImageSourceUrl: (_sourceUrl: string) => {},
   createServerVisitedPage: (_chunkName: string) => {},
   createPageDependency: (_args: unknown) => {},
@@ -420,7 +547,8 @@ export const publicActions = {
 }
 
 export const restrictedActions = {
-  createTypes: (types: unknown, plugin?: ActionPlugin | null) => store.dispatch({ type: "CREATE_TYPES", plugin, payload: types }),
+  createTypes: (types: unknown, plugin?: ActionPlugin | null) =>
+    store.dispatch({ type: "CREATE_TYPES", plugin, payload: types }),
   createFieldExtension: (extension: any, plugin?: ActionPlugin | null) => {
     const name = extension?.name
     if (!name) {
@@ -449,14 +577,25 @@ export const restrictedActions = {
     store.dispatch({ type: "ADD_REMOTE_FILE_ALLOWED_URL", plugin, payload: url }),
 }
 
-const restrictions: Record<keyof typeof restrictedActions, { allowed: string[]; deprecated?: string[] }> = {
-  createTypes: { allowed: ["createSchemaCustomization"], deprecated: ["onPreInit", "onPreBootstrap", "sourceNodes"] },
+const restrictions: Record<
+  keyof typeof restrictedActions,
+  { allowed: string[]; deprecated?: string[] }
+> = {
+  createTypes: {
+    allowed: ["createSchemaCustomization"],
+    deprecated: ["onPreInit", "onPreBootstrap", "sourceNodes"],
+  },
   createFieldExtension: { allowed: ["createSchemaCustomization"], deprecated: ["sourceNodes"] },
-  addThirdPartySchema: { allowed: ["createSchemaCustomization"], deprecated: ["onPreInit", "onPreBootstrap", "sourceNodes"] },
+  addThirdPartySchema: {
+    allowed: ["createSchemaCustomization"],
+    deprecated: ["onPreInit", "onPreBootstrap", "sourceNodes"],
+  },
   printTypeDefinitions: { allowed: ["createSchemaCustomization"] },
   createResolverContext: { allowed: ["createSchemaCustomization"] },
   createSlice: { allowed: ["createPages"] },
-  addRemoteFileAllowedUrl: { allowed: ["onPreInit", "onPreBootstrap", "onPluginInit", "createSchemaCustomization"] },
+  addRemoteFileAllowedUrl: {
+    allowed: ["onPreInit", "onPreBootstrap", "onPluginInit", "createSchemaCustomization"],
+  },
 }
 
 function restrictedFor(api: string) {
@@ -466,12 +605,16 @@ function restrictedFor(api: string) {
     if (r.allowed.includes(api)) out[name] = action
     else if (r.deprecated?.includes(api)) {
       out[name] = (...args: any[]) => {
-        reporter.warn(`Calling "${name}" in the "${api}" API is deprecated. Please use: ${r.allowed.join(", ")}.`)
+        reporter.warn(
+          `Calling "${name}" in the "${api}" API is deprecated. Please use: ${r.allowed.join(", ")}.`,
+        )
         return (action as any)(...args)
       }
     } else {
       out[name] = () =>
-        reporter.panic(`"${name}" is only available in the following APIs: ${r.allowed.join(", ")}. It was called in "${api}".`)
+        reporter.panic(
+          `"${name}" is only available in the following APIs: ${r.allowed.join(", ")}. It was called in "${api}".`,
+        )
     }
   }
   return out
@@ -483,12 +626,20 @@ const boundCache = new Map<string, Record<string, any>>()
  * Returns the action creators bound to the calling plugin, with Gatsby's
  * "double binding" semantics (callers may override the plugin argument).
  */
-export function getActionsForApi(api: string, plugin: FlattenedPlugin | ActionPlugin, actionOptions: ActionOptions = {}) {
+export function getActionsForApi(
+  api: string,
+  plugin: FlattenedPlugin | ActionPlugin,
+  actionOptions: ActionOptions = {},
+) {
   const key = `${plugin.name}|${api}|${actionOptions.traceId ?? ""}`
   const cached = boundCache.get(key)
   if (cached) return cached
   const all: Record<string, (...args: any[]) => any> = { ...publicActions, ...restrictedFor(api) }
-  const pluginRef: ActionPlugin = { name: plugin.name, id: (plugin as any).id, version: (plugin as any).version }
+  const pluginRef: ActionPlugin = {
+    name: plugin.name,
+    id: (plugin as any).id,
+    version: (plugin as any).version,
+  }
   const bound: Record<string, any> = {}
   for (const [name, action] of Object.entries(all)) {
     bound[name] = (...args: any[]) => {

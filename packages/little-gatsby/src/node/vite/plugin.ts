@@ -34,7 +34,13 @@ function serializeOptions(options: unknown): string {
   return JSON.stringify(options ?? {}, (key, value) => {
     if (typeof value === "function") return undefined
     if (value instanceof RegExp) return value.toString()
-    if (value && typeof value === "object" && "module" in value && "resolve" in value && "pluginOptions" in value) {
+    if (
+      value &&
+      typeof value === "object" &&
+      "module" in value &&
+      "resolve" in value &&
+      "pluginOptions" in value
+    ) {
       const { module: _m, gatsbyNodeModule: _g, ...rest } = value as any
       return rest
     }
@@ -44,7 +50,8 @@ function serializeOptions(options: unknown): string {
 
 export function getPageComponents(): Map<string, string> {
   const map = new Map<string, string>()
-  for (const component of store.getState().components.values()) map.set(component.componentChunkName, component.componentPath)
+  for (const component of store.getState().components.values())
+    map.set(component.componentChunkName, component.componentPath)
   return map
 }
 
@@ -63,15 +70,18 @@ export function computeMatchPaths(): Array<{ path: string; matchPath: string }> 
 function pluginEntries(kind: "browser" | "ssr") {
   return store
     .getState()
-    .flattenedPlugins.map((p) => ({ plugin: p, file: kind === "browser" ? p.gatsbyBrowserPath : p.gatsbySSRPath }))
+    .flattenedPlugins.map((p) => ({
+      plugin: p,
+      file: kind === "browser" ? p.gatsbyBrowserPath : p.gatsbySSRPath,
+    }))
     .filter((e) => !!e.file)
 }
 
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
-  let server: ViteDevServer | undefined
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
-  const isUserFile = (id: string) => !id.includes("/node_modules/") || /\/node_modules\/gatsby-theme-/.test(id)
+  const isUserFile = (id: string) =>
+    !id.includes("/node_modules/") || /\/node_modules\/gatsby-theme-/.test(id)
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
   let isServe = false
@@ -80,9 +90,6 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
     enforce: "pre",
     configResolved(config) {
       isServe = config.command === "serve"
-    },
-    configureServer(s) {
-      server = s
     },
     resolveId(id) {
       if (id.startsWith("virtual:little-gatsby/")) return `\0${id}`
@@ -100,9 +107,12 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
       }
       if (name === VIRTUAL.browserPlugins || name === VIRTUAL.ssrPlugins) {
         const entries = pluginEntries(name === VIRTUAL.browserPlugins ? "browser" : "ssr")
-        const imports = entries.map((e, i) => `import * as p${i} from ${JSON.stringify(slash(e.file!))};`)
+        const imports = entries.map(
+          (e, i) => `import * as p${i} from ${JSON.stringify(slash(e.file!))};`,
+        )
         const list = entries.map(
-          (e, i) => `  { name: ${JSON.stringify(e.plugin.name)}, plugin: p${i}, options: ${serializeOptions(e.plugin.pluginOptions)} },`,
+          (e, i) =>
+            `  { name: ${JSON.stringify(e.plugin.name)}, plugin: p${i}, options: ${serializeOptions(e.plugin.pluginOptions)} },`,
         )
         return `${imports.join("\n")}\nexport default [\n${list.join("\n")}\n]\n`
       }
@@ -111,7 +121,8 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         const file = custom ?? path.join(runtimeDir, "default-html.js")
         return `export { default } from ${JSON.stringify(slash(file))}\n`
       }
-      if (name === VIRTUAL.matchPaths) return `export default ${JSON.stringify(computeMatchPaths())}\n`
+      if (name === VIRTUAL.matchPaths)
+        return `export default ${JSON.stringify(computeMatchPaths())}\n`
       if (name === VIRTUAL.redirects) {
         return `export default ${JSON.stringify(state.redirects.filter((r) => r.redirectInBrowser))}\n`
       }
@@ -135,7 +146,13 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         // and their CommonJS dependencies imported by path) are converted to ESM.
         // (production builds: Rolldown handles CommonJS natively)
         const inNodeModules = file.includes("/node_modules/")
-        if (isServe && (inNodeModules || apiFilePattern.test(file)) && !file.includes("/.vite/") && !file.includes("/.cache/vite/") && isCommonJsSource(code)) {
+        if (
+          isServe &&
+          (inNodeModules || apiFilePattern.test(file)) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/") &&
+          isCommonJsSource(code)
+        ) {
           code = transformCommonJsApiFile(code)
           result = { code }
         }
@@ -146,7 +163,11 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
             result = r
           }
         }
-        if (isUserFile(file) && !/\/src\/html\.[jt]sx?$/.test(file) && (code.includes("<html") || code.includes("<body"))) {
+        if (
+          isUserFile(file) &&
+          !/\/src\/html\.[jt]sx?$/.test(file) &&
+          (code.includes("<html") || code.includes("<body"))
+        ) {
           const r = transformHtmlBodyJsx(code, id, headTagsModule)
           if (r) {
             code = r.code

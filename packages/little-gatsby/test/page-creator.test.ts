@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { createPath, derivePath, getMatchPath, ignorePath, validatePath } from "../src/node/internal-plugins/page-creator"
+import {
+  createPath,
+  derivePath,
+  getMatchPath,
+  ignorePath,
+  validatePath,
+} from "../src/node/internal-plugins/page-creator"
 
 describe("page creator (src/pages)", () => {
   it("creates paths from file names", () => {
@@ -24,9 +30,20 @@ describe("page creator (src/pages)", () => {
     expect(getMatchPath("/about/")).toBeUndefined()
   })
   it("derives collection route paths (File System Route API)", () => {
-    const node = { id: "1", fields: { slug: "/Hello World/" }, frontmatter: { title: "Hello World!" }, parent: { name: "my-file" } }
-    expect(derivePath("{MarkdownRemark.frontmatter__title}.tsx", node).derivedPath).toBe("hello-world")
-    expect(derivePath("blog/{MarkdownRemark.fields__slug}.tsx", node).derivedPath).toBe("blog/hello-world/")
-    expect(derivePath("{MarkdownRemark.parent__(File)__name}.tsx", node).derivedPath).toBe("my-file")
+    const node = {
+      id: "1",
+      fields: { slug: "/Hello World/" },
+      frontmatter: { title: "Hello World!" },
+      parent: { name: "my-file" },
+    }
+    expect(derivePath("{MarkdownRemark.frontmatter__title}.tsx", node).derivedPath).toBe(
+      "hello-world",
+    )
+    expect(derivePath("blog/{MarkdownRemark.fields__slug}.tsx", node).derivedPath).toBe(
+      "blog/hello-world/",
+    )
+    expect(derivePath("{MarkdownRemark.parent__(File)__name}.tsx", node).derivedPath).toBe(
+      "my-file",
+    )
   })
 })

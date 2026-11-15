@@ -1,6 +1,16 @@
 import fs from "node:fs"
 import path from "node:path"
-import { Kind, parse, print, validate, specifiedRules, NoUnusedFragmentsRule, type DefinitionNode, type DocumentNode, type FragmentDefinitionNode } from "../gql"
+import {
+  Kind,
+  parse,
+  print,
+  validate,
+  specifiedRules,
+  NoUnusedFragmentsRule,
+  type DefinitionNode,
+  type DocumentNode,
+  type FragmentDefinitionNode,
+} from "../gql"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { getSchema } from "../schema"
@@ -41,7 +51,8 @@ function collectSpreads(node: any, out: Set<string>) {
     return
   }
   if (node.kind === Kind.FRAGMENT_SPREAD) out.add(node.name.value)
-  for (const key of ["selectionSet", "selections", "definitions"]) if (node[key]) collectSpreads(node[key], out)
+  for (const key of ["selectionSet", "selections", "definitions"])
+    if (node[key]) collectSpreads(node[key], out)
 }
 
 async function readSource(file: string): Promise<string | undefined> {
@@ -74,19 +85,32 @@ export async function extractAndCompileQueries(): Promise<CompiledQueries> {
   return compileFiles(files, componentPaths)
 }
 
-export async function compileFiles(files: string[], componentPaths: string[]): Promise<CompiledQueries> {
-  const result: CompiledQueries = { pageQueries: new Map(), staticQueries: new Map(), staticQueriesByFile: new Map(), errors: 0 }
+export async function compileFiles(
+  files: string[],
+  componentPaths: string[],
+): Promise<CompiledQueries> {
+  const result: CompiledQueries = {
+    pageQueries: new Map(),
+    staticQueries: new Map(),
+    staticQueriesByFile: new Map(),
+    errors: 0,
+  }
   const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
 
-  const sources = await Promise.all(files.map(async (file) => ({ file, code: await readSource(file) })))
+  const sources = await Promise.all(
+    files.map(async (file) => ({ file, code: await readSource(file) })),
+  )
   for (const { file, code } of sources) {
     if (code === undefined) continue
     const extraction = extractFromSource(file, code)
     if (extraction.error) {
       if (components.has(slash(file))) {
-        reporter.panicOnBuild({ context: { sourceMessage: `Could not extract queries from "${file}"` }, error: extraction.error })
+        reporter.panicOnBuild({
+          context: { sourceMessage: `Could not extract queries from "${file}"` },
+          error: extraction.error,
+        })
         result.errors++
       } else reporter.verbose(`Skipping query extraction for ${file}: ${extraction.error.message}`)
       continue
@@ -96,7 +120,10 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
       try {
         entry.document = parse(tag.text)
       } catch (e) {
-        reporter.panicOnBuild({ id: "85911", context: { sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}` } })
+        reporter.panicOnBuild({
+          id: "85911",
+          context: { sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}` },
+        })
         result.errors++
         continue
       }
@@ -106,7 +133,9 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
           if (existing && print(existing.def) !== print(def)) {
             reporter.panicOnBuild({
               id: "85908",
-              context: { sourceMessage: `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}` },
+              context: {
+                sourceMessage: `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}`,
+              },
             })
             result.errors++
           }
@@ -122,9 +151,17 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
     const doc = tag.document!
     const ops = doc.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION)
     const needed = new Set<string>()
-    const ownFragments = new Set(doc.definitions.filter((d) => d.kind === Kind.FRAGMENT_DEFINITION).map((d: any) => d.name.value))
+    const ownFragments = new Set(
+      doc.definitions
+        .filter((d) => d.kind === Kind.FRAGMENT_DEFINITION)
+        .map((d: any) => d.name.value),
+    )
     collectSpreads(ops, needed)
-    for (const n of ownFragments) collectSpreads(doc.definitions.find((d: any) => d.name?.value === n), needed)
+    for (const n of ownFragments)
+      collectSpreads(
+        doc.definitions.find((d: any) => d.name?.value === n),
+        needed,
+      )
     // transitive closure
     const queue = [...needed]
     while (queue.length) {
@@ -133,10 +170,11 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
       if (!frag) continue
       const nested = new Set<string>()
       collectSpreads(frag.def, nested)
-      for (const n of nested) if (!needed.has(n)) {
-        needed.add(n)
-        queue.push(n)
-      }
+      for (const n of nested)
+        if (!needed.has(n)) {
+          needed.add(n)
+          queue.push(n)
+        }
     }
     const extraDefs: DefinitionNode[] = []
     for (const name of needed) {
@@ -144,7 +182,10 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
       const frag = fragments.get(name)
       if (frag) extraDefs.push(frag.def)
     }
-    const fullDoc: DocumentNode = { kind: Kind.DOCUMENT, definitions: [...doc.definitions, ...extraDefs] }
+    const fullDoc: DocumentNode = {
+      kind: Kind.DOCUMENT,
+      definitions: [...doc.definitions, ...extraDefs],
+    }
     const errors = validate(schema, fullDoc, rules)
     if (errors.length) {
       reporter.panicOnBuild({
@@ -164,7 +205,10 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
     if (tag.kind === "page") {
       const file = slash(tag.file)
       if (!components.has(file)) {
-        if (tag.exportName) reporter.verbose(`Exported query in "${file}" is ignored because the file is not a page component.`)
+        if (tag.exportName)
+          reporter.verbose(
+            `Exported query in "${file}" is ignored because the file is not a page component.`,
+          )
         continue
       }
       if (result.pageQueries.has(file)) {
@@ -195,13 +239,23 @@ export async function compileFiles(files: string[], componentPaths: string[]): P
   const state = store.getState()
   for (const [componentPath] of state.components) {
     const base = componentPath.split("?")[0]!
-    store.dispatch({ type: "QUERY_EXTRACTED", payload: { componentPath, query: result.pageQueries.get(base)?.query ?? "" } })
+    store.dispatch({
+      type: "QUERY_EXTRACTED",
+      payload: { componentPath, query: result.pageQueries.get(base)?.query ?? "" },
+    })
   }
-  for (const id of [...state.staticQueryComponents.keys()]) store.dispatch({ type: "REMOVE_STATIC_QUERY", payload: id })
+  for (const id of state.staticQueryComponents.keys())
+    store.dispatch({ type: "REMOVE_STATIC_QUERY", payload: id })
   for (const sq of result.staticQueries.values()) {
     store.dispatch({
       type: "REPLACE_STATIC_QUERY",
-      payload: { id: sq.hash, name: sq.name, componentPath: sq.componentPath, query: sq.query, hash: sq.hash },
+      payload: {
+        id: sq.hash,
+        name: sq.name,
+        componentPath: sq.componentPath,
+        query: sq.query,
+        hash: sq.hash,
+      },
     })
   }
   return result

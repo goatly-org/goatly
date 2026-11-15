@@ -69,19 +69,24 @@ async function renderToStringAsync(element: ReactNode): Promise<string> {
   if (typeof anyStatic.prerenderToNodeStream === "function") {
     const { prelude } = await anyStatic.prerenderToNodeStream(element)
     const chunks: Buffer[] = []
-    for await (const chunk of prelude) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
+    for await (const chunk of prelude)
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)
     return Buffer.concat(chunks).toString("utf8")
   }
   const { prelude } = await anyStatic.prerender(element)
   return new Response(prelude).text()
 }
 
-const flatten = (components: unknown): ReactNode[] => ([] as unknown[]).concat(components).flat(Infinity).filter(Boolean) as ReactNode[]
+const flatten = (components: unknown): ReactNode[] =>
+  ([] as unknown[]).concat(components).flat(Infinity).filter(Boolean) as ReactNode[]
 
 function deepMerge(a: any, b: any): any {
   const out = { ...a }
   for (const [k, v] of Object.entries(b ?? {})) {
-    out[k] = v && typeof v === "object" && !Array.isArray(v) && typeof out[k] === "object" ? deepMerge(out[k], v) : v
+    out[k] =
+      v && typeof v === "object" && !Array.isArray(v) && typeof out[k] === "object"
+        ? deepMerge(out[k], v)
+        : v
   }
   return out
 }
@@ -97,16 +102,25 @@ export function reorderHeadComponents(headComponents: ReactNode[]): ReactNode[] 
 }
 
 function withKeys(list: ReactNode[], prefix: string): ReactNode[] {
-  return list.map((el, i) => (isValidElement(el) && el.key == null ? cloneElement(el, { key: `${prefix}-${i}` }) : el))
+  return list.map((el, i) =>
+    isValidElement(el) && el.key == null ? cloneElement(el, { key: `${prefix}-${i}` }) : el,
+  )
 }
 
-async function loadSlices(pageData: PageData, slices: Record<string, SliceData> = {}): Promise<Map<string, LoadedSlice>> {
+async function loadSlices(
+  pageData: PageData,
+  slices: Record<string, SliceData> = {},
+): Promise<Map<string, LoadedSlice>> {
   const result = new Map<string, LoadedSlice>()
   for (const name of new Set(Object.values(pageData.slicesMap ?? {}))) {
     const data = slices[name]
     if (!data) continue
     const mod = await components[data.componentChunkName]!()
-    result.set(name, { component: mod.default, data: data.result.data, sliceContext: data.result.sliceContext ?? {} })
+    result.set(name, {
+      component: mod.default,
+      data: data.result.data,
+      sliceContext: data.result.sliceContext ?? {},
+    })
   }
   return result
 }
@@ -119,9 +133,13 @@ async function loadSlices(pageData: PageData, slices: Record<string, SliceData> 
 export async function renderPage(input: RenderPageInput): Promise<RenderPageOutput> {
   const { pagePath, pageData } = input
   const loadComponent = components[pageData.componentChunkName]
-  if (!loadComponent) throw new Error(`Page component "${pageData.componentChunkName}" not found for page "${pagePath}"`)
+  if (!loadComponent)
+    throw new Error(
+      `Page component "${pageData.componentChunkName}" not found for page "${pagePath}"`,
+    )
   const pageModule = await loadComponent()
-  if (!pageModule.default) throw new Error(`The page component for "${pagePath}" has no default export`)
+  if (!pageModule.default)
+    throw new Error(`The page component for "${pagePath}" has no default export`)
   const pageResources: PageResources = {
     component: pageModule.default,
     head: pageModule.Head,
@@ -137,7 +155,13 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     staticQueryHashes: pageData.staticQueryHashes ?? [],
   }
 
-  let headComponents: ReactNode[] = [createElement("meta", { name: "generator", content: input.generator ?? "little-gatsby", key: "generator" })]
+  let headComponents: ReactNode[] = [
+    createElement("meta", {
+      name: "generator",
+      content: input.generator ?? "little-gatsby",
+      key: "generator",
+    }),
+  ]
   let htmlAttributes: Record<string, any> = {}
   let bodyAttributes: Record<string, any> = {}
   let preBodyComponents: ReactNode[] = []
@@ -146,10 +170,14 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   let bodyHtml = ""
 
   const setHeadComponents = (c: unknown) => (headComponents = headComponents.concat(flatten(c)))
-  const setHtmlAttributes = (a: Record<string, any>) => (htmlAttributes = deepMerge(htmlAttributes, a))
-  const setBodyAttributes = (a: Record<string, any>) => (bodyAttributes = deepMerge(bodyAttributes, a))
-  const setPreBodyComponents = (c: unknown) => (preBodyComponents = preBodyComponents.concat(flatten(c)))
-  const setPostBodyComponents = (c: unknown) => (postBodyComponents = postBodyComponents.concat(flatten(c)))
+  const setHtmlAttributes = (a: Record<string, any>) =>
+    (htmlAttributes = deepMerge(htmlAttributes, a))
+  const setBodyAttributes = (a: Record<string, any>) =>
+    (bodyAttributes = deepMerge(bodyAttributes, a))
+  const setPreBodyComponents = (c: unknown) =>
+    (preBodyComponents = preBodyComponents.concat(flatten(c)))
+  const setPostBodyComponents = (c: unknown) =>
+    (postBodyComponents = postBodyComponents.concat(flatten(c)))
   const setBodyProps = (p: Record<string, any>) => (bodyProps = deepMerge(bodyProps, p))
   const replaceBodyHTMLString = (s: string) => (bodyHtml = s)
 
@@ -217,24 +245,56 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones
   setHtmlAttributes(htmlAttributeCollector.html)
   setBodyAttributes(htmlAttributeCollector.body)
-  headComponents.push(createElement("meta", { name: PREAMBLE_PLACEHOLDER, key: PREAMBLE_PLACEHOLDER }))
+  headComponents.push(
+    createElement("meta", { name: PREAMBLE_PLACEHOLDER, key: PREAMBLE_PLACEHOLDER }),
+  )
 
   const styleElements: ReactNode[] = []
-  for (const href of input.stylesheets ?? []) styleElements.push(createElement("link", { rel: "stylesheet", href, key: `css-${href}` }))
+  for (const href of input.stylesheets ?? [])
+    styleElements.push(createElement("link", { rel: "stylesheet", href, key: `css-${href}` }))
   for (const { href, content } of input.inlineStyles ?? []) {
-    styleElements.push(createElement("style", { "data-href": href, "data-identity": "gatsby-global-css", key: `style-${href}`, dangerouslySetInnerHTML: { __html: content } }))
+    styleElements.push(
+      createElement("style", {
+        "data-href": href,
+        "data-identity": "gatsby-global-css",
+        key: `style-${href}`,
+        dangerouslySetInnerHTML: { __html: content },
+      }),
+    )
   }
   headComponents = [...styleElements, ...headComponents]
-  for (const href of input.modulePreloads ?? []) headComponents.push(createElement("link", { rel: "modulepreload", href, crossOrigin: "", key: `mp-${href}` }))
+  for (const href of input.modulePreloads ?? [])
+    headComponents.push(
+      createElement("link", { rel: "modulepreload", href, crossOrigin: "", key: `mp-${href}` }),
+    )
   if (input.pageDataUrl && !input.inlinePageData) {
-    headComponents.push(createElement("link", { rel: "preload", href: input.pageDataUrl, as: "fetch", crossOrigin: "anonymous", key: "page-data" }))
+    headComponents.push(
+      createElement("link", {
+        rel: "preload",
+        href: input.pageDataUrl,
+        as: "fetch",
+        crossOrigin: "anonymous",
+        key: "page-data",
+      }),
+    )
   }
 
   const windowData = `/*<![CDATA[*/window.pagePath=${JSON.stringify(pagePath)};window.___renderedPath=${JSON.stringify(url)};window.___buildHash=${JSON.stringify(input.buildHash ?? "")};${
-    input.inlinePageData ? `window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};` : ""
+    input.inlinePageData
+      ? `window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};`
+      : ""
   }/*]]>*/`
-  postBodyComponents.push(createElement("script", { key: "script-loader", id: "gatsby-script-loader", dangerouslySetInnerHTML: { __html: windowData } }))
-  for (const src of input.scripts) postBodyComponents.push(createElement("script", { key: `script-${src}`, type: "module", src, crossOrigin: "" }))
+  postBodyComponents.push(
+    createElement("script", {
+      key: "script-loader",
+      id: "gatsby-script-loader",
+      dangerouslySetInnerHTML: { __html: windowData },
+    }),
+  )
+  for (const src of input.scripts)
+    postBodyComponents.push(
+      createElement("script", { key: `script-${src}`, type: "module", src, crossOrigin: "" }),
+    )
 
   headComponents = reorderHeadComponents(headComponents)
   runner.apiRunner("onPreRenderHTML", {

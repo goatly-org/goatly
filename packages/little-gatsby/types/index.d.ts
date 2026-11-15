@@ -54,7 +54,10 @@ export type AvailableFeatures =
   | "stateful-source-nodes"
   | "adapters"
 
-export interface GatsbyLinkProps<TState = any> extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "ref"> {
+export interface GatsbyLinkProps<TState = any> extends Omit<
+  React.AnchorHTMLAttributes<HTMLAnchorElement>,
+  "href" | "ref"
+> {
   /** A class to apply when this Link is active */
   activeClassName?: string
   /** Inline styles for when this Link is active */
@@ -69,11 +72,18 @@ export interface GatsbyLinkProps<TState = any> extends Omit<React.AnchorHTMLAttr
   state?: TState
   /** The URL you want to link to */
   to: string
-  getProps?: (props: { isCurrent: boolean; isPartiallyCurrent: boolean; href: string; location: WindowLocation }) => object | undefined | null
+  getProps?: (props: {
+    isCurrent: boolean
+    isPartiallyCurrent: boolean
+    href: string
+    location: WindowLocation
+  }) => object | undefined | null
   children?: React.ReactNode
 }
 /** Gatsby's `<Link>`: client-side navigation with prefetching */
-export const Link: <TState = any>(props: GatsbyLinkProps<TState> & React.RefAttributes<HTMLAnchorElement>) => React.ReactElement | null
+export const Link: <TState = any>(
+  props: GatsbyLinkProps<TState> & React.RefAttributes<HTMLAnchorElement>,
+) => React.ReactElement | null
 /** Programmatic navigation (Gatsby `navigate`) */
 export function navigate(to: string, options?: NavigateOptions<{}>): void
 export function navigate(to: number): void
@@ -86,7 +96,10 @@ export enum ScriptStrategy {
   idle = "idle",
   offMainThread = "off-main-thread",
 }
-export interface ScriptProps extends Omit<React.ScriptHTMLAttributes<HTMLScriptElement>, "onLoad" | "onError"> {
+export interface ScriptProps extends Omit<
+  React.ScriptHTMLAttributes<HTMLScriptElement>,
+  "onLoad" | "onError"
+> {
   id?: string
   strategy?: ScriptStrategy | `post-hydrate` | `idle` | `off-main-thread`
   children?: string
@@ -103,9 +116,12 @@ export const collectedScriptsByPage: Map<string, Array<unknown>>
  * little-gatsby: `<html>` / `<body>` elements inside a `Head` export are compiled to these
  * components (React 19 treats `<html>`/`<body>` as document singletons). They can also be used directly.
  */
-export function HtmlAttributes(props: React.HTMLAttributes<HTMLHtmlElement> & Record<string, unknown>): null
-export function BodyAttributes(props: React.HTMLAttributes<HTMLBodyElement> & Record<string, unknown>): null
-
+export function HtmlAttributes(
+  props: React.HTMLAttributes<HTMLHtmlElement> & Record<string, unknown>,
+): null
+export function BodyAttributes(
+  props: React.HTMLAttributes<HTMLBodyElement> & Record<string, unknown>,
+): null
 
 export class StaticQueryDocument {
   /** Prevents structural type widening. */
@@ -158,7 +174,7 @@ export type PageProps<
   DataType = object,
   PageContextType = object,
   LocationState = WindowLocation["state"],
-  ServerDataType = object
+  ServerDataType = object,
 > = {
   /** The path for this current page */
   path: string
@@ -224,11 +240,7 @@ export type PageProps<
 /**
  * A props object passed into the Head function for [Gatsby Head API](https://gatsby.dev/gatsby-head).
  */
-export type HeadProps<
-  DataType = object,
-  PageContextType = object,
-  ServerDataType = object
-> = {
+export type HeadProps<DataType = object, PageContextType = object, ServerDataType = object> = {
   location: {
     /**
      * Returns the Location object's URL's path.
@@ -255,7 +267,7 @@ export type HeadProps<
  * A shorthand type for combining the props and return type for the [Gatsby Head API](https://gatsby.dev/gatsby-head).
  */
 export type HeadFC<DataType = object, PageContextType = object> = (
-  props: HeadProps<DataType, PageContextType>
+  props: HeadProps<DataType, PageContextType>,
 ) => JSX.Element
 
 type SerializableProps =
@@ -292,7 +304,7 @@ export declare function Slice(props: SlicePlaceholderProps): JSX.Element
 export type SliceComponentProps<
   DataType = object,
   SliceContextType = object,
-  AdditionalSerializableProps extends ISerializableObject = object
+  AdditionalSerializableProps extends ISerializableObject = object,
 > = {
   data: DataType
   sliceContext: SliceContextType
@@ -314,18 +326,17 @@ export type GetServerDataProps = {
 /**
  * The return type (promise payload) from the [getServerData](https://www.gatsbyjs.com/docs/reference/rendering-options/server-side-rendering/) function.
  */
-export type GetServerDataReturn<ServerDataType = Record<string, unknown>> =
-  Promise<{
-    headers?: Record<string, unknown>
-    props?: ServerDataType
-    status?: number
-  }>
+export type GetServerDataReturn<ServerDataType = Record<string, unknown>> = Promise<{
+  headers?: Record<string, unknown>
+  props?: ServerDataType
+  status?: number
+}>
 
 /**
  * A shorthand type for combining the props and return type for the [getServerData](https://www.gatsbyjs.com/docs/reference/rendering-options/server-side-rendering/) function.
  */
 export type GetServerData<ServerDataType> = (
-  props: GetServerDataProps
+  props: GetServerDataProps,
 ) => GetServerDataReturn<ServerDataType>
 
 /**
@@ -363,9 +374,7 @@ export interface StaticQueryProps<T = any> {
  * @see https://www.gatsbyjs.com/docs/static-query/
  */
 
-export class StaticQuery<T = any> extends React.Component<
-  StaticQueryProps<T>
-> {}
+export class StaticQuery<T = any> extends React.Component<StaticQueryProps<T>> {}
 
 /**
  * graphql is a tag function. Behind the scenes Gatsby handles these tags in a particular way
@@ -454,7 +463,12 @@ export interface GatsbyConfig {
   /** Pluggable node storage (default: in-memory with disk persistence). */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /** Additional Vite configuration, merged into the generated config (for all stages). */
-  vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: GatsbyStages }) => Record<string, any> | Promise<Record<string, any>>)
+  vite?:
+    | Record<string, any>
+    | ((env: {
+        command: "build" | "serve"
+        stage: GatsbyStages
+      }) => Record<string, any> | Promise<Record<string, any>>)
   /** Worker threads used for parallel query running and HTML rendering (default: CPU cores - 1). */
   renderWorkers?: number
   /** Run page queries in worker threads (default: true for sites with 500+ pages). */
@@ -499,7 +513,7 @@ export interface DataStore {
  */
 export interface GatsbyNode<
   TNode extends Record<string, unknown> = Record<string, unknown>,
-  TContext = Record<string, unknown>
+  TContext = Record<string, unknown>,
 > {
   /**
    * Tell plugins to add pages. This extension point is called only after the initial
@@ -513,7 +527,7 @@ export interface GatsbyNode<
       traceId: "initial-createPages"
     },
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -535,7 +549,7 @@ export interface GatsbyNode<
       traceId: "initial-createPagesStatefully"
     },
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -546,7 +560,7 @@ export interface GatsbyNode<
   onCreateBabelConfig?(
     args: CreateBabelConfigArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -566,7 +580,7 @@ export interface GatsbyNode<
   onCreateDevServer?(
     args: CreateDevServerArgs,
     options: PluginOptions,
-    calllback: PluginCallback<void>
+    calllback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -607,7 +621,7 @@ export interface GatsbyNode<
   onCreateNode?(
     args: CreateNodeArgs<TNode>,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -632,7 +646,7 @@ export interface GatsbyNode<
   onCreatePage?(
     args: CreatePageArgs<TContext>,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -642,42 +656,42 @@ export interface GatsbyNode<
   onCreateWebpackConfig?(
     args: CreateWebpackConfigArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** Called at the end of the bootstrap process after all other extension APIs have been called. */
   onPostBootstrap?(
     args: ParentSpanPluginArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** The last extension point called after all other parts of the build process are complete. */
   onPostBuild?(
     args: BuildArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** Called at the end of the bootstrap process after all other extension APIs have been called. If you indend to use this API in a plugin, use "onPluginInit" instead. */
   onPreBootstrap?(
     args: ParentSpanPluginArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** The first extension point called during the build process. Called after the bootstrap has completed but before the build steps start. */
   onPreBuild?(
     args: BuildArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** Called once Gatsby has initialized itself and is ready to bootstrap your site. */
   onPreExtractQueries?(
     args: ParentSpanPluginArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -693,14 +707,14 @@ export interface GatsbyNode<
   onPluginInit?(
     args: ParentSpanPluginArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /** The first API called during Gatsby execution, runs as soon as plugins are loaded, before cache initialization and bootstrap preparation. If you indend to use this API in a plugin, use "onPluginInit" instead. */
   onPreInit?(
     args: PreInitArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -710,7 +724,7 @@ export interface GatsbyNode<
   preprocessSource?(
     args: PreprocessSourceArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | string | Promise<void | string>
 
   /**
@@ -719,7 +733,7 @@ export interface GatsbyNode<
   resolvableExtensions?(
     args: ResolvableExtensionsArgs,
     options: PluginOptions,
-    callback: PluginCallback<Array<string>>
+    callback: PluginCallback<Array<string>>,
   ): Array<string> | Promise<Array<string>>
 
   /**
@@ -744,7 +758,7 @@ export interface GatsbyNode<
   setFieldsOnGraphQLNodeType?(
     args: SetFieldsOnGraphQLNodeTypeArgs,
     options: PluginOptions,
-    callback: PluginCallback<any>
+    callback: PluginCallback<any>,
   ): any
 
   /**
@@ -760,7 +774,7 @@ export interface GatsbyNode<
   sourceNodes?(
     args: SourceNodesArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -800,7 +814,7 @@ export interface GatsbyNode<
   createResolvers?(
     args: CreateResolversArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -816,7 +830,7 @@ export interface GatsbyNode<
   createSchemaCustomization?(
     args: CreateSchemaCustomizationArgs,
     options: PluginOptions,
-    callback: PluginCallback<void>
+    callback: PluginCallback<void>,
   ): void | Promise<void>
 
   /**
@@ -843,62 +857,32 @@ export interface GatsbyNode<
 export interface GatsbyBrowser<
   DataType = Record<string, unknown>,
   PageContext = Record<string, unknown>,
-  LocationState = WindowLocation["state"]
+  LocationState = WindowLocation["state"],
 > {
-  disableCorePrefetching?(
-    args: BrowserPluginArgs,
-    options: PluginOptions
-  ): boolean
+  disableCorePrefetching?(args: BrowserPluginArgs, options: PluginOptions): boolean
   onClientEntry?(args: BrowserPluginArgs, options: PluginOptions): void
   onInitialClientRender?(args: BrowserPluginArgs, options: PluginOptions): void
-  onPostPrefetchPathname?(
-    args: PrefetchPathnameArgs,
-    options: PluginOptions
-  ): void
+  onPostPrefetchPathname?(args: PrefetchPathnameArgs, options: PluginOptions): void
   onPreRouteUpdate?(args: RouteUpdateArgs, options: PluginOptions): void
   onPrefetchPathname?(args: PrefetchPathnameArgs, options: PluginOptions): void
   onRouteUpdate?(args: RouteUpdateArgs, options: PluginOptions): void
-  onRouteUpdateDelayed?(
-    args: RouteUpdateDelayedArgs,
-    options: PluginOptions
-  ): void
+  onRouteUpdateDelayed?(args: RouteUpdateDelayedArgs, options: PluginOptions): void
   onServiceWorkerActive?(args: ServiceWorkerArgs, options: PluginOptions): void
-  onServiceWorkerInstalled?(
-    args: ServiceWorkerArgs,
-    options: PluginOptions
-  ): void
-  onServiceWorkerRedundant?(
-    args: ServiceWorkerArgs,
-    options: PluginOptions
-  ): void
-  onServiceWorkerUpdateFound?(
-    args: ServiceWorkerArgs,
-    options: PluginOptions
-  ): void
-  onServiceWorkerUpdateReady?(
-    args: ServiceWorkerArgs,
-    options: PluginOptions
-  ): void
-  registerServiceWorker?(
-    args: BrowserPluginArgs,
-    options: PluginOptions
-  ): boolean
-  replaceHydrateFunction?(
-    args: BrowserPluginArgs,
-    options: PluginOptions
-  ): Renderer
+  onServiceWorkerInstalled?(args: ServiceWorkerArgs, options: PluginOptions): void
+  onServiceWorkerRedundant?(args: ServiceWorkerArgs, options: PluginOptions): void
+  onServiceWorkerUpdateFound?(args: ServiceWorkerArgs, options: PluginOptions): void
+  onServiceWorkerUpdateReady?(args: ServiceWorkerArgs, options: PluginOptions): void
+  registerServiceWorker?(args: BrowserPluginArgs, options: PluginOptions): boolean
+  replaceHydrateFunction?(args: BrowserPluginArgs, options: PluginOptions): Renderer
   shouldUpdateScroll?(
     args: ShouldUpdateScrollArgs,
-    options: PluginOptions
+    options: PluginOptions,
   ): boolean | [number, number] | string
   wrapPageElement?(
     args: WrapPageElementBrowserArgs<DataType, PageContext, LocationState>,
-    options: PluginOptions
+    options: PluginOptions,
   ): React.ReactElement
-  wrapRootElement?(
-    args: WrapRootElementBrowserArgs,
-    options: PluginOptions
-  ): React.ReactElement
+  wrapRootElement?(args: WrapRootElementBrowserArgs, options: PluginOptions): React.ReactElement
 }
 
 /**
@@ -908,7 +892,7 @@ export interface GatsbyBrowser<
  */
 export interface GatsbySSR<
   DataSet = Record<string, unknown>,
-  PageContext = Record<string, unknown>
+  PageContext = Record<string, unknown>,
 > {
   /**
    * Called after every page Gatsby server renders while building HTML so you can
@@ -986,10 +970,7 @@ export interface GatsbySSR<
    *   replaceBodyHTMLString(inlinedHTML)
    * }
    */
-  replaceRenderer?(
-    args: ReplaceRendererArgs,
-    options: PluginOptions
-  ): void | Promise<void>
+  replaceRenderer?(args: ReplaceRendererArgs, options: PluginOptions): void | Promise<void>
 
   /**
    * Allow a plugin to wrap the page element.
@@ -1010,7 +991,7 @@ export interface GatsbySSR<
    */
   wrapPageElement?(
     args: WrapPageElementNodeArgs<DataSet, PageContext>,
-    options: PluginOptions
+    options: PluginOptions,
   ): React.ReactElement
 
   /**
@@ -1035,10 +1016,7 @@ export interface GatsbySSR<
    *   )
    * }
    */
-  wrapRootElement?(
-    args: WrapRootElementNodeArgs,
-    options: PluginOptions
-  ): React.ReactElement
+  wrapRootElement?(args: WrapRootElementNodeArgs, options: PluginOptions): React.ReactElement
 }
 
 export interface PluginOptions {
@@ -1051,7 +1029,7 @@ export type PluginCallback<R = any> = (err: Error | null, result?: R) => void
 export interface CreatePagesArgs extends ParentSpanPluginArgs {
   graphql<TData, TVariables = any>(
     query: string,
-    variables?: TVariables
+    variables?: TVariables,
   ): Promise<{
     errors?: any
     data?: TData
@@ -1060,11 +1038,7 @@ export interface CreatePagesArgs extends ParentSpanPluginArgs {
   waitForCascadingActions: boolean
 }
 
-type GatsbyStages =
-  | "develop"
-  | "develop-html"
-  | "build-javascript"
-  | "build-html"
+type GatsbyStages = "develop" | "develop-html" | "build-javascript" | "build-html"
 
 export interface CreateBabelConfigArgs extends ParentSpanPluginArgs {
   stage: GatsbyStages
@@ -1075,7 +1049,7 @@ export interface CreateDevServerArgs extends ParentSpanPluginArgs {
 }
 
 export interface CreateNodeArgs<
-  TNode extends Record<string, unknown> = Record<string, unknown>
+  TNode extends Record<string, unknown> = Record<string, unknown>,
 > extends ParentSpanPluginArgs {
   node: Node & TNode
   traceId: string
@@ -1085,8 +1059,7 @@ export interface CreateNodeArgs<
   }
 }
 
-export interface CreatePageArgs<TContext = Record<string, unknown>>
-  extends ParentSpanPluginArgs {
+export interface CreatePageArgs<TContext = Record<string, unknown>> extends ParentSpanPluginArgs {
   page: Page<TContext>
   traceId: string
 }
@@ -1155,18 +1128,10 @@ export type GatsbyGraphQLType =
   | GatsbyGraphQLScalarType
 
 export interface NodePluginSchema {
-  buildObjectType(
-    config: ComposeObjectTypeConfig<any, any>
-  ): GatsbyGraphQLObjectType
-  buildUnionType(
-    config: ComposeUnionTypeConfig<any, any>
-  ): GatsbyGraphQLUnionType
-  buildInterfaceType(
-    config: ComposeInterfaceTypeConfig<any, any>
-  ): GatsbyGraphQLInterfaceType
-  buildInputObjectType(
-    config: ComposeInputObjectTypeConfig
-  ): GatsbyGraphQLInputObjectType
+  buildObjectType(config: ComposeObjectTypeConfig<any, any>): GatsbyGraphQLObjectType
+  buildUnionType(config: ComposeUnionTypeConfig<any, any>): GatsbyGraphQLUnionType
+  buildInterfaceType(config: ComposeInterfaceTypeConfig<any, any>): GatsbyGraphQLInterfaceType
+  buildInputObjectType(config: ComposeInputObjectTypeConfig): GatsbyGraphQLInputObjectType
   buildEnumType(config: ComposeEnumTypeConfig): GatsbyGraphQLEnumType
   buildScalarType(config: ComposeScalarTypeConfig): GatsbyGraphQLScalarType
 }
@@ -1200,10 +1165,7 @@ export interface PreRenderHTMLArgs {
   pathname: string
 }
 
-type ReactProps<T extends Element> = React.DetailedHTMLProps<
-  React.HTMLAttributes<T>,
-  T
->
+type ReactProps<T extends Element> = React.DetailedHTMLProps<React.HTMLAttributes<T>, T>
 export interface RenderBodyArgs {
   loadPageDataSync: (pathname: string) => { result: Record<string, unknown> }
   pathname: string
@@ -1229,7 +1191,7 @@ export interface ReplaceRendererArgs {
 
 export interface WrapPageElementNodeArgs<
   DataType = Record<string, unknown>,
-  PageContextType = Record<string, unknown>
+  PageContextType = Record<string, unknown>,
 > {
   element: React.ReactElement
   props: PageProps<DataType, PageContextType>
@@ -1420,7 +1382,7 @@ interface ActionOptions {
 export interface BuildArgs extends ParentSpanPluginArgs {
   graphql<TData, TVariables = any>(
     query: string,
-    variables?: TVariables
+    variables?: TVariables,
   ): Promise<{
     errors?: any
     data?: TData
@@ -1436,7 +1398,7 @@ export interface Actions {
     this: void,
     args: Page<TContext>,
     plugin?: ActionPlugin,
-    option?: ActionOptions
+    option?: ActionOptions,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/reference/config-files/actions/#createSlice */
@@ -1444,7 +1406,7 @@ export interface Actions {
     this: void,
     args: SliceInput<TContext>,
     plugin?: ActionPlugin,
-    option?: ActionOptions
+    option?: ActionOptions,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#deleteNode */
@@ -1455,7 +1417,7 @@ export interface Actions {
     this: void,
     node: NodeInput & TNode,
     plugin?: ActionPlugin,
-    options?: ActionOptions
+    options?: ActionOptions,
   ): void | Promise<void>
 
   /** @see https://www.gatsbyjs.com/docs/actions/#touchNode */
@@ -1470,14 +1432,14 @@ export interface Actions {
       value: any
     },
     plugin?: ActionPlugin,
-    options?: ActionOptions
+    options?: ActionOptions,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createParentChildLink */
   createParentChildLink(
     this: void,
     args: { parent: Node; child: NodeInput },
-    plugin?: ActionPlugin
+    plugin?: ActionPlugin,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/reference/config-files/actions/#unstable_createNodeManifest */
@@ -1488,14 +1450,14 @@ export interface Actions {
       node: Node
       updatedAtUTC?: string | number
     },
-    plugin?: ActionPlugin
+    plugin?: ActionPlugin,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setRequestHeaders */
   setRequestHeaders(
     this: void,
     args: { domain: string; headers: Record<string, string> },
-    plugin?: ActionPlugin
+    plugin?: ActionPlugin,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setWebpackConfig */
@@ -1508,25 +1470,13 @@ export interface Actions {
   setBabelOptions(this: void, options: object, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setBabelPlugin */
-  setBabelPlugin(
-    this: void,
-    config: { name: string; options: object },
-    plugin?: ActionPlugin
-  ): void
+  setBabelPlugin(this: void, config: { name: string; options: object }, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setBabelPreset */
-  setBabelPreset(
-    this: void,
-    config: { name: string; options: object },
-    plugin?: ActionPlugin
-  ): void
+  setBabelPreset(this: void, config: { name: string; options: object }, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createJob */
-  createJob(
-    this: void,
-    job: Record<string, unknown> & { id: string },
-    plugin?: ActionPlugin
-  ): void
+  createJob(this: void, job: Record<string, unknown> & { id: string }, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createJobV2 */
   createJobV2(
@@ -1537,28 +1487,20 @@ export interface Actions {
       outputDir: string
       args: Record<string, unknown>
     },
-    plugin?: ActionPlugin
+    plugin?: ActionPlugin,
   ): Promise<unknown>
 
   /** @see https://www.gatsbyjs.com/docs/actions/#addGatsbyImageSourceUrl */
   addGatsbyImageSourceUrl(this: void, sourceUrl: string): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setJob */
-  setJob(
-    this: void,
-    job: Record<string, unknown> & { id: string },
-    plugin?: ActionPlugin
-  ): void
+  setJob(this: void, job: Record<string, unknown> & { id: string }, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#endJob */
   endJob(this: void, job: { id: string }, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#setPluginStatus */
-  setPluginStatus(
-    this: void,
-    status: Record<string, unknown>,
-    plugin?: ActionPlugin
-  ): void
+  setPluginStatus(this: void, status: Record<string, unknown>, plugin?: ActionPlugin): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createRedirect */
   createRedirect(
@@ -1573,7 +1515,7 @@ export interface Actions {
       ignoreCase?: boolean
       [key: string]: unknown
     },
-    plugin?: ActionPlugin
+    plugin?: ActionPlugin,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#addThirdPartySchema */
@@ -1581,7 +1523,7 @@ export interface Actions {
     this: void,
     args: { schema: object },
     plugin?: ActionPlugin,
-    traceId?: string
+    traceId?: string,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createTypes */
@@ -1593,16 +1535,11 @@ export interface Actions {
       | GatsbyGraphQLType
       | Array<string | GraphQLOutputType | GatsbyGraphQLType>,
     plugin?: ActionPlugin,
-    traceId?: string
+    traceId?: string,
   ): void
 
   /** @see https://www.gatsbyjs.com/docs/actions/#createFieldExtension */
-  createFieldExtension(
-    this: void,
-    extension: object,
-    plugin?: ActionPlugin,
-    traceId?: string
-  ): void
+  createFieldExtension(this: void, extension: object, plugin?: ActionPlugin, traceId?: string): void
 
   printTypeDefinitions(
     this: void,
@@ -1613,7 +1550,7 @@ export interface Actions {
       withFieldTypes?: boolean
     },
     plugin?: ActionPlugin,
-    traceId?: string
+    traceId?: string,
   ): void
 
   /**
@@ -1626,7 +1563,7 @@ export interface Actions {
     this: void,
     url: string | Array<string>,
     plugin?: ActionPlugin,
-    traceId?: string
+    traceId?: string,
   ): void
 }
 
@@ -1640,10 +1577,10 @@ export interface Store {
 export type ActivityTracker = {
   start(): () => void
   end(): () => void
-  span: Object
+  span: object
   setStatus(status: string): void
-  panic: (errorMeta: string | Object, error?: Object) => never
-  panicOnBuild: (errorMeta: string | Object, error?: Object) => void
+  panic: (errorMeta: string | object, error?: object) => never
+  panicOnBuild: (errorMeta: string | object, error?: object) => void
 }
 
 export type ProgressActivityTracker = Omit<ActivityTracker, "end"> & {
@@ -1653,7 +1590,7 @@ export type ProgressActivityTracker = Omit<ActivityTracker, "end"> & {
 }
 
 export type ActivityArgs = {
-  parentSpan?: Object
+  parentSpan?: object
   id?: string
 }
 
@@ -1842,7 +1779,7 @@ export interface ShouldUpdateScrollArgs extends BrowserPluginArgs {
 export interface WrapPageElementBrowserArgs<
   DataType = Record<string, unknown>,
   PageContextType = Record<string, unknown>,
-  LocationState = WindowLocation["state"]
+  LocationState = WindowLocation["state"],
 > extends BrowserPluginArgs {
   element: React.ReactElement
   props: PageProps<DataType, PageContextType, LocationState>
@@ -1956,17 +1893,17 @@ export interface GatsbyFunctionResponse<T = any> extends ServerResponse {
  */
 export interface GatsbyFunctionRequest<ReqBody = any> extends IncomingMessage {
   /**
-   * Object of values from URL query parameters (after the ? in the URL)
+   * object of values from URL query parameters (after the ? in the URL)
    */
   query: Record<string, string>
 
   /**
-   * Object of values from route parameters
+   * object of values from route parameters
    */
   params: Record<string, string>
   body: ReqBody
   /**
-   * Object of `cookies` from header
+   * object of `cookies` from header
    */
   cookies: Record<string, string>
   /**
@@ -1980,8 +1917,7 @@ export interface GatsbyFunctionBodyParserCommonMiddlewareConfig {
   limit?: string | number
 }
 
-export interface GatsbyFunctionBodyParserUrlencodedConfig
-  extends GatsbyFunctionBodyParserCommonMiddlewareConfig {
+export interface GatsbyFunctionBodyParserUrlencodedConfig extends GatsbyFunctionBodyParserCommonMiddlewareConfig {
   extended: boolean
 }
 
@@ -1996,7 +1932,7 @@ export interface GatsbyFunctionConfig {
   bodyParser?: GatsbyFunctionBodyParserConfig
 }
 
-declare module NodeJS {
+declare namespace NodeJS {
   interface Global {
     __GATSBY: {
       buildId: string

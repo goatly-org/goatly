@@ -44,7 +44,16 @@ function enhance(req: any, res: any) {
     return res
   }
   res.type = (type: string) => {
-    res.setHeader("Content-Type", type.includes("/") ? type : type === "html" ? "text/html; charset=utf-8" : type === "json" ? "application/json" : "text/plain")
+    res.setHeader(
+      "Content-Type",
+      type.includes("/")
+        ? type
+        : type === "html"
+          ? "text/html; charset=utf-8"
+          : type === "json"
+            ? "application/json"
+            : "text/plain",
+    )
     return res
   }
   res.send = (body: unknown) => {
@@ -53,7 +62,11 @@ function enhance(req: any, res: any) {
       return res
     }
     if (typeof body === "object" && !Buffer.isBuffer(body)) return res.json(body)
-    if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", typeof body === "string" ? "text/html; charset=utf-8" : "application/octet-stream")
+    if (!res.getHeader("Content-Type"))
+      res.setHeader(
+        "Content-Type",
+        typeof body === "string" ? "text/html; charset=utf-8" : "application/octet-stream",
+      )
     res.end(body)
     return res
   }
@@ -120,7 +133,10 @@ export function createApp() {
     const prefix = pathOrHandler
     stack.push((req, res, next) => {
       const pathname = (req.url ?? "/").split("?")[0]
-      const matches = typeof prefix === "string" ? pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`) : prefix.test(pathname)
+      const matches =
+        typeof prefix === "string"
+          ? pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
+          : prefix.test(pathname)
       if (!matches) return next()
       runHandlers(handlers, req, res, next)
     })

@@ -32,12 +32,18 @@ export interface State {
   components: Map<string, ComponentState>
   staticQueryComponents: Map<string, StaticQueryState>
   redirects: Redirect[]
-  status: { plugins: Record<string, Record<string, unknown>>; PLUGINS_HASH: string; LAST_NODE_COUNTER: number }
+  status: {
+    plugins: Record<string, Record<string, unknown>>
+    PLUGINS_HASH: string
+    LAST_NODE_COUNTER: number
+  }
   schema: unknown
   schemaCustomization: SchemaCustomizationState
   inferenceMetadata: { step: string; typeMap: Record<string, unknown> }
   webpack: Record<string, unknown>
-  babelrc: { stages: Record<string, { plugins: any[]; presets: any[]; options: Record<string, unknown> }> }
+  babelrc: {
+    stages: Record<string, { plugins: any[]; presets: any[]; options: Record<string, unknown> }>
+  }
   jobs: { active: any[]; done: any[] }
   jobsV2: { incomplete: Map<string, { job: Job }>; complete: Map<string, { result: unknown }> }
   requestHeaders: Map<string, Record<string, string>>
@@ -189,7 +195,8 @@ function reduce(s: State, action: Action) {
         const component = s.components.get(page.componentPath)
         if (component) {
           component.pages.delete(page.path)
-          if (component.pages.size === 0 && !component.isSlice) s.components.delete(page.componentPath)
+          if (component.pages.size === 0 && !component.isSlice)
+            s.components.delete(page.componentPath)
         }
       }
       break
@@ -220,7 +227,8 @@ function reduce(s: State, action: Action) {
     }
     case "CREATE_TYPES": {
       const types = Array.isArray(action.payload) ? action.payload : [action.payload]
-      for (const typeOrTypeDef of types) s.schemaCustomization.types.push({ typeOrTypeDef, plugin: action.plugin ?? undefined })
+      for (const typeOrTypeDef of types)
+        s.schemaCustomization.types.push({ typeOrTypeDef, plugin: action.plugin ?? undefined })
       break
     }
     case "CREATE_FIELD_EXTENSION": {
@@ -238,7 +246,10 @@ function reduce(s: State, action: Action) {
       s.schemaCustomization.context = { ...s.schemaCustomization.context, ...action.payload }
       break
     case "CLEAR_SCHEMA_CUSTOMIZATION":
-      s.schemaCustomization = { ...initialState().schemaCustomization, composer: s.schemaCustomization.composer }
+      s.schemaCustomization = {
+        ...initialState().schemaCustomization,
+        composer: s.schemaCustomization.composer,
+      }
       break
     case "SET_SCHEMA":
       s.schema = action.payload
@@ -310,14 +321,19 @@ export function deepMerge(target: any, source: any): any {
   if (Array.isArray(target) && Array.isArray(source)) return [...target, ...source]
   if (isPlainObject(target) && isPlainObject(source)) {
     const out: any = { ...target }
-    for (const key of Object.keys(source)) out[key] = key in target ? deepMerge(target[key], source[key]) : source[key]
+    for (const key of Object.keys(source))
+      out[key] = key in target ? deepMerge(target[key], source[key]) : source[key]
     return out
   }
   return source
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+  return (
+    v !== null &&
+    typeof v === "object" &&
+    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+  )
 }
 
 type Listener = () => void

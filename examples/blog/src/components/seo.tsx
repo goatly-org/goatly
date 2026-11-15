@@ -1,7 +1,15 @@
 import type { ReactNode } from "react"
 import { graphql, useStaticQuery } from "gatsby"
 
-export function Seo({ title, description, children }: { title?: string; description?: string; children?: ReactNode }) {
+export function Seo({
+  title,
+  description,
+  children,
+}: {
+  title?: string
+  description?: string
+  children?: ReactNode
+}) {
   const { site } = useStaticQuery(graphql`
     query SeoSiteMetadata {
       site {

@@ -42,7 +42,11 @@ export function findPackageDir(name: string, fromDir: string): string | undefine
 }
 
 export function createPluginId(name: string, plugin?: unknown): string {
-  return createNodeId(name + (plugin && typeof plugin === "object" ? JSON.stringify((plugin as any).options ?? {}) : ""), "Plugin")
+  return createNodeId(
+    name +
+      (plugin && typeof plugin === "object" ? JSON.stringify((plugin as any).options ?? {}) : ""),
+    "Plugin",
+  )
 }
 
 /** Same resolution algorithm as Gatsby's `resolvePlugin` (local `plugins/` dir first, then node_modules). */
@@ -58,7 +62,9 @@ export function resolvePlugin(pluginName: string, rootDir: string): ResolvedPlug
   if (fs.existsSync(local)) return fromDir(local, pluginName)
   const dir = findPackageDir(pluginName, rootDir)
   if (!dir) {
-    throw new Error(`Unable to find plugin "${pluginName}". Perhaps you need to install its package?`)
+    throw new Error(
+      `Unable to find plugin "${pluginName}". Perhaps you need to install its package?`,
+    )
   }
   return fromDir(dir, pluginName)
 }
@@ -78,7 +84,10 @@ function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
 }
 
 /** Resolves a sub-plugin module entry (e.g. gatsby-remark-* main file). */
-export function resolvePluginModulePath(info: ResolvedPluginInfo, entry?: string): string | undefined {
+export function resolvePluginModulePath(
+  info: ResolvedPluginInfo,
+  entry?: string,
+): string | undefined {
   const req = createRequire(path.join(info.resolve, "package.json"))
   try {
     return req.resolve(entry ? path.join(info.resolve, entry) : info.resolve)

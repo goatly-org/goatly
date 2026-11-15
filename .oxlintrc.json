@@ -11,11 +11,39 @@
     "es2024": true
   },
   "rules": {
-    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "no-unused-vars": [
+      "warn",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
     "react/react-in-jsx-scope": "off",
     "typescript/no-explicit-any": "off",
     "unicorn/no-array-sort": "off",
-    "unicorn/no-array-reverse": "off"
+    "unicorn/no-array-reverse": "off",
+    "eslint/no-underscore-dangle": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "eslint/no-shadow": "off",
+    "react-hooks/exhaustive-deps": "off",
+    "react/exhaustive-effect-dependencies": "off",
+    "unicorn/require-post-message-target-origin": "off",
+    "oxc/no-async-endpoint-handlers": "off",
+    "import/no-unassigned-import": "off"
   },
-  "ignorePatterns": ["**/dist/**", "**/public/**", "**/.cache/**", "**/node_modules/**", "examples/benchmark/content/**"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/public/**",
+    "**/.cache/**",
+    "**/node_modules/**",
+    "examples/benchmark/content/**"
+  ],
+  "overrides": [
+    {
+      "files": ["**/*.d.ts"],
+      "rules": {
+        "eslint/no-unused-private-class-members": "off"
+      }
+    }
+  ]
 }

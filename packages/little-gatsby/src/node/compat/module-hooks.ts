@@ -27,9 +27,13 @@ const MAP: Record<string, string> = {
 }
 
 /** Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file) */
-export function mapInternalSpecifier(specifier: string, parent: string | undefined): string | undefined {
+export function mapInternalSpecifier(
+  specifier: string,
+  parent: string | undefined,
+): string | undefined {
   if (!parent || !parent.includes("/gatsby-core-utils/")) return undefined
-  if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs") return distFile("compat/md5-file.js")
+  if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
+    return distFile("compat/md5-file.js")
   return undefined
 }
 
@@ -54,13 +58,20 @@ let registered = false
 export function registerGatsbyModuleHooks() {
   if (registered) return
   registered = true
-  const registerHooks = (nodeModule as any).registerHooks as typeof import("node:module").registerHooks | undefined
+  const registerHooks = (nodeModule as any).registerHooks as
+    | typeof import("node:module").registerHooks
+    | undefined
   if (!isBun && typeof registerHooks === "function") {
     registerHooks({
       resolve(specifier, context, nextResolve) {
-        const mapped = mapGatsbySpecifier(specifier) ?? mapInternalSpecifier(specifier, context.parentURL)
+        const mapped =
+          mapGatsbySpecifier(specifier) ?? mapInternalSpecifier(specifier, context.parentURL)
         if (mapped) {
-          return { url: pathToFileURL(mapped).href, shortCircuit: true, format: mapped.endsWith(".json") ? "json" : "module" }
+          return {
+            url: pathToFileURL(mapped).href,
+            shortCircuit: true,
+            format: mapped.endsWith(".json") ? "json" : "module",
+          }
         }
         return nextResolve(specifier, context)
       },

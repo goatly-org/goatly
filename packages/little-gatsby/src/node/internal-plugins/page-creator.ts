@@ -15,7 +15,11 @@ import { GraphQLString } from "../gql"
 // ---------------------------------------------------------------------------
 
 /** `blog/index.tsx` → `/blog/`, `about.tsx` → `/about/` */
-export function createPath(filePath: string, withTrailingSlash = true, usePathBase = false): string {
+export function createPath(
+  filePath: string,
+  withTrailingSlash = true,
+  usePathBase = false,
+): string {
   const { dir, name, base } = path.posix.parse(slash(filePath))
   const parsedBase = base === "index" ? "" : base
   const parsedName = name === "index" ? "" : name
@@ -23,7 +27,10 @@ export function createPath(filePath: string, withTrailingSlash = true, usePathBa
   return path.posix.join("/", dir, usePathBase ? parsedBase : parsedName, postfix)
 }
 
-const isTestFile = picomatch(["**/__tests__/**/*.?(m)[jt]s?(x)", "**/?(*.)+(spec|test).?(m)[jt]s?(x)"])
+const isTestFile = picomatch([
+  "**/__tests__/**/*.?(m)[jt]s?(x)",
+  "**/?(*.)+(spec|test).?(m)[jt]s?(x)",
+])
 
 export function validatePath(filePath: string): boolean {
   const { name } = path.posix.parse(slash(filePath))
@@ -34,7 +41,11 @@ export function validatePath(filePath: string): boolean {
 
 export function ignorePath(filePath: string, ignore?: unknown): boolean {
   if (!ignore) return false
-  const settings: any = Array.isArray(ignore) ? { patterns: ignore } : typeof ignore === "string" ? { patterns: [ignore] } : ignore
+  const settings: any = Array.isArray(ignore)
+    ? { patterns: ignore }
+    : typeof ignore === "string"
+      ? { patterns: [ignore] }
+      : ignore
   if (!settings.patterns?.length) return false
   return picomatch(settings.patterns, settings.options ?? {})(slash(filePath))
 }
@@ -109,7 +120,10 @@ function getCollectionRouteParams(urlTemplate: string, urlPath: string) {
   const params: Record<string, string> = {}
   const cleaned = removeFileExtension(urlTemplate)
   const templateParts = cleaned.split("/")
-  const templateRegex = cleaned.replace(/\./g, "\\.").replace(/(\{.*?\})/g, "(.+)").split("/")
+  const templateRegex = cleaned
+    .replace(/\./g, "\\.")
+    .replace(/(\{.*?\})/g, "(.+)")
+    .split("/")
   const urlParts = urlPath.split("/")
   templateParts.forEach((part, i) => {
     if (!part.includes("{") || !part.includes("}")) return
@@ -148,17 +162,30 @@ function reverseLookupParams(node: any, filePath: string) {
 // ---------------------------------------------------------------------------
 
 function pageExtensions(): string[] {
-  return store.getState().program.extensions.filter((e) => [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mdx", ".md"].includes(e) || !e.endsWith(".json"))
+  return store
+    .getState()
+    .program.extensions.filter(
+      (e) =>
+        [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mdx", ".md"].includes(e) ||
+        !e.endsWith(".json"),
+    )
 }
 
 async function findPageFiles(pagesPath: string): Promise<string[]> {
   if (!fs.existsSync(pagesPath)) return []
-  const exts = pageExtensions().filter((e) => e !== ".json" && e !== ".wasm").map((e) => e.slice(1))
-  const files = await glob(`**/*.{${exts.join(",")}}`, { cwd: pagesPath, ignore: ["**/node_modules/**"] })
+  const exts = pageExtensions()
+    .filter((e) => e !== ".json" && e !== ".wasm")
+    .map((e) => e.slice(1))
+  const files = await glob(`**/*.{${exts.join(",")}}`, {
+    cwd: pagesPath,
+    ignore: ["**/node_modules/**"],
+  })
   return files.sort()
 }
 
-export function createPageCreatorPlugin(options: Record<string, unknown>): InternalPluginDefinition {
+export function createPageCreatorPlugin(
+  options: Record<string, unknown>,
+): InternalPluginDefinition {
   const pagesPath = path.resolve(String(options.path ?? "src/pages"))
   const collectionTypes = new Map<string, string[]>() // collection query -> files
   const state = { files: new Set<string>() }
@@ -201,7 +228,12 @@ export function createPageCreatorPlugin(options: Record<string, unknown>): Inter
         const trailingSlash = store.getState().config.trailingSlash
         const files = await findPageFiles(pagesPath)
         for (const filePath of files) {
-          if (!filePath.includes("{") || !validatePath(filePath) || ignorePath(filePath, options.ignore)) continue
+          if (
+            !filePath.includes("{") ||
+            !validatePath(filePath) ||
+            ignorePath(filePath, options.ignore)
+          )
+            continue
           const model = extractModel(filePath)
           if (!model) continue
           const absolutePath = slash(path.join(pagesPath, filePath))
@@ -209,7 +241,9 @@ export function createPageCreatorPlugin(options: Record<string, unknown>): Inter
           const { data, errors } = await graphql(query)
           if (errors?.length) {
             reporter.panicOnBuild({
-              context: { sourceMessage: `Could not create collection route pages for "${filePath}":\n${errors.map((e: any) => e.message).join("\n")}` },
+              context: {
+                sourceMessage: `Could not create collection route pages for "${filePath}":\n${errors.map((e: any) => e.message).join("\n")}`,
+              },
             })
             continue
           }
@@ -226,7 +260,9 @@ export function createPageCreatorPlugin(options: Record<string, unknown>): Inter
             actions.createPage({
               path: pagePath,
               matchPath: getMatchPath(createdPath),
-              component: contentFilePath ? `${absolutePath}?__contentFilePath=${contentFilePath}` : absolutePath,
+              component: contentFilePath
+                ? `${absolutePath}?__contentFilePath=${contentFilePath}`
+                : absolutePath,
               context: { ...reverseLookupParams(node, filePath), __params: params },
             })
           }
@@ -249,7 +285,11 @@ export function createPageCreatorPlugin(options: Record<string, unknown>): Inter
                 }
                 return copy
               }
-              const { derivedPath } = derivePath(filePath, appendParents(source), options.slugify as any)
+              const { derivedPath } = derivePath(
+                filePath,
+                appendParents(source),
+                options.slugify as any,
+              )
               return applyTrailingSlashOption(createPath(derivedPath), trailingSlash)
             },
           },

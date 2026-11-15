@@ -4,5 +4,11 @@
   "semi": false,
   "singleQuote": false,
   "trailingComma": "all",
-  "ignorePatterns": ["**/dist/**", "**/public/**", "**/.cache/**", "pnpm-lock.yaml", "examples/benchmark/content/**"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/public/**",
+    "**/.cache/**",
+    "pnpm-lock.yaml",
+    "examples/benchmark/content/**"
+  ]
 }

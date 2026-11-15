@@ -4,7 +4,12 @@ import { Seo } from "../components/seo"
 type Data = {
   allMarkdownRemark: {
     totalCount: number
-    nodes: Array<{ id: string; excerpt: string; fields: { slug: string }; frontmatter: { title: string; date: string } }>
+    nodes: Array<{
+      id: string
+      excerpt: string
+      fields: { slug: string }
+      frontmatter: { title: string; date: string }
+    }>
   }
 }
 
@@ -15,7 +20,8 @@ export default function IndexPage({ data }: PageProps<Data>) {
       <ul>
         {data.allMarkdownRemark.nodes.map((post) => (
           <li key={post.id}>
-            <Link to={post.fields.slug}>{post.frontmatter.title}</Link> <small>{post.frontmatter.date}</small>
+            <Link to={post.fields.slug}>{post.frontmatter.title}</Link>{" "}
+            <small>{post.frontmatter.date}</small>
             <p>{post.excerpt}</p>
           </li>
         ))}

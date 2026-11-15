@@ -43,7 +43,8 @@ function walk(node: any, visit: (node: any, parent: any) => void, parent: any = 
   if (typeof node.type !== "string") return
   visit(node, parent)
   for (const key in node) {
-    if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range") continue
+    if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range")
+      continue
     const value = node[key]
     if (value && typeof value === "object") walk(value, visit, node)
   }
@@ -51,7 +52,11 @@ function walk(node: any, visit: (node: any, parent: any) => void, parent: any = 
 
 function tagName(tag: any): string | undefined {
   if (tag?.type === "Identifier") return tag.name
-  if ((tag?.type === "MemberExpression" || tag?.type === "StaticMemberExpression") && tag.property?.name === "graphql") return "graphql"
+  if (
+    (tag?.type === "MemberExpression" || tag?.type === "StaticMemberExpression") &&
+    tag.property?.name === "graphql"
+  )
+    return "graphql"
   return undefined
 }
 
@@ -77,7 +82,11 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   try {
     const result = parseSync(file, code, { lang: langFor(file) } as any)
     if (result.errors?.length && !result.program?.body?.length) {
-      return { file, tags: [], error: new Error(result.errors.map((e: any) => e.message).join("\n")) }
+      return {
+        file,
+        tags: [],
+        error: new Error(result.errors.map((e: any) => e.message).join("\n")),
+      }
     }
     program = result.program
   } catch (e) {
@@ -104,15 +113,23 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   const exportedTags = new Map<number, string>()
 
   walk(program, (node, parent) => {
-    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init?.type === "TaggedTemplateExpression") {
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id?.type === "Identifier" &&
+      node.init?.type === "TaggedTemplateExpression"
+    ) {
       variableInits.set(node.id.name, node.init)
       if (parent?.type === "VariableDeclaration") {
         // export const query = graphql`...` – parent of the declaration is the export
       }
     }
-    if (node.type === "ExportNamedDeclaration" && node.declaration?.type === "VariableDeclaration") {
+    if (
+      node.type === "ExportNamedDeclaration" &&
+      node.declaration?.type === "VariableDeclaration"
+    ) {
       for (const d of node.declaration.declarations) {
-        if (d.init?.type === "TaggedTemplateExpression" && d.id?.type === "Identifier") exportedTags.set(d.init.start, d.id.name)
+        if (d.init?.type === "TaggedTemplateExpression" && d.id?.type === "Identifier")
+          exportedTags.set(d.init.start, d.id.name)
       }
     }
     if (node.type === "CallExpression") {
@@ -122,7 +139,11 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     }
     if (node.type === "JSXOpeningElement" && node.name?.name === "StaticQuery") {
       for (const attr of node.attributes ?? []) {
-        if (attr.type === "JSXAttribute" && attr.name?.name === "query" && attr.value?.type === "JSXExpressionContainer") {
+        if (
+          attr.type === "JSXAttribute" &&
+          attr.name?.name === "query" &&
+          attr.value?.type === "JSXExpressionContainer"
+        ) {
           markStatic(attr.value.expression)
         }
       }
@@ -152,7 +173,8 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     }
     const text: string = quasi.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
     const { operationNames, fragmentNames } = quickNames(text)
-    const hasOperation = /^\s*(query\b|\{)/m.test(text.replace(/#[^\n]*/g, "")) || operationNames.length > 0
+    const hasOperation =
+      /^\s*(query\b|\{)/m.test(text.replace(/#[^\n]*/g, "")) || operationNames.length > 0
     let kind: GraphQLTagKind
     if (staticTagStarts.has(node.start)) kind = "static"
     else if (hasOperation) kind = "page"
@@ -181,9 +203,19 @@ function langFor(file: string): string {
 export const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
 
 /** Files scanned for queries & fragments: site src/, plugin src/ and page components. */
-export async function findQueryFiles(siteDir: string, pluginDirs: string[], extraFiles: string[]): Promise<string[]> {
+export async function findQueryFiles(
+  siteDir: string,
+  pluginDirs: string[],
+  extraFiles: string[],
+): Promise<string[]> {
   const pattern = `**/*.{${SOURCE_EXTENSIONS.join(",")}}`
-  const ignore = ["**/node_modules/**", "**/*.d.ts", "**/__tests__/**", "**/*.test.*", "**/*.spec.*"]
+  const ignore = [
+    "**/node_modules/**",
+    "**/*.d.ts",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+  ]
   const dirs = [path.join(siteDir, "src"), ...pluginDirs.map((d) => path.join(d, "src"))]
   const files = new Set<string>()
   await Promise.all(

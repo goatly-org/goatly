@@ -8,5 +8,6 @@ export const wrapPageElement: GatsbyBrowser["wrapPageElement"] = ({ element, pro
 
 export const onRouteUpdate: GatsbyBrowser["onRouteUpdate"] = ({ location, prevLocation }) => {
   ;(window as any).__routeUpdates = ((window as any).__routeUpdates ?? 0) + 1
-  if (prevLocation) console.info(`[example] navigated from ${prevLocation.pathname} to ${location.pathname}`)
+  if (prevLocation)
+    console.info(`[example] navigated from ${prevLocation.pathname} to ${location.pathname}`)
 }

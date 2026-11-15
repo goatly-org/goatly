@@ -14,8 +14,19 @@ export function PageRenderer(props: { location?: any; [key: string]: unknown }) 
   const location = props.location ?? ctx.location
   const resources = loader.loadPageSync(location.pathname + (location.search ?? ""))
   if (!resources) return null
-  const params = { ...grabMatchParams(location.pathname, resources.page.matchPath), ...(resources.json.pageContext?.__params ?? {}) }
-  const pageProps = { ...props, location, navigate, pageResources: resources, ...resources.json, params, path: resources.page.matchPath || resources.page.path }
+  const params = {
+    ...grabMatchParams(location.pathname, resources.page.matchPath),
+    ...resources.json.pageContext?.__params,
+  }
+  const pageProps = {
+    ...props,
+    location,
+    navigate,
+    pageResources: resources,
+    ...resources.json,
+    params,
+    path: resources.page.matchPath || resources.page.path,
+  }
   const element = createElement(resources.component, pageProps)
   return runner ? wrapElement(runner, "wrapPageElement", element, { props: pageProps }) : element
 }

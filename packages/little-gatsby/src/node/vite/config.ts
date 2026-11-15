@@ -26,7 +26,8 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     "process.env.GATSBY_SLICES": JSON.stringify(true),
   }
   for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith("GATSBY_") && value !== undefined) defines[`process.env.${key}`] = JSON.stringify(value)
+    if (key.startsWith("GATSBY_") && value !== undefined)
+      defines[`process.env.${key}`] = JSON.stringify(value)
   }
   return defines
 }
@@ -36,16 +37,35 @@ export function getDefines(stage: ViteStage): Record<string, string> {
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
  * DefinePlugin definitions) are translated. Everything else is ignored.
  */
-async function runWebpackCompat(stage: ViteStage): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
-  const plugins = store.getState().flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
+async function runWebpackCompat(
+  stage: ViteStage,
+): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+  const plugins = store
+    .getState()
+    .flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
   if (plugins.length === 0) return { alias: {}, define: {} }
   store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
-  const marker = (kind: string) => (...args: unknown[]) => ({ __lgWebpackPlugin: kind, args })
-  const rule = (kind: string) => (options: unknown = {}) => ({ __lgRule: kind, options })
-  const pluginsHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => marker(kind) })
-  const rulesHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => rule(kind) })
-  const loadersHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, { get: (_t, kind: string) => (options: unknown) => ({ loader: kind, options }) })
-  const config = { mode: stage.startsWith("build") ? "production" : "development", resolve: { alias: {}, extensions: [] }, module: { rules: [] }, plugins: [] }
+  const marker =
+    (kind: string) =>
+    (...args: unknown[]) => ({ __lgWebpackPlugin: kind, args })
+  const rule =
+    (kind: string) =>
+    (options: unknown = {}) => ({ __lgRule: kind, options })
+  const pluginsHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
+    get: (_t, kind: string) => marker(kind),
+  })
+  const rulesHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
+    get: (_t, kind: string) => rule(kind),
+  })
+  const loadersHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
+    get: (_t, kind: string) => (options: unknown) => ({ loader: kind, options }),
+  })
+  const config = {
+    mode: stage.startsWith("build") ? "production" : "development",
+    resolve: { alias: {}, extensions: [] },
+    module: { rules: [] },
+    plugins: [],
+  }
   await apiRunnerNode("onCreateWebpackConfig", {
     stage,
     getConfig: () => config,
@@ -58,21 +78,26 @@ async function runWebpackCompat(stage: ViteStage): Promise<{ alias: Record<strin
   const define: Record<string, string> = {}
   const rawAlias = webpack?.resolve?.alias
   if (rawAlias && typeof rawAlias === "object" && !Array.isArray(rawAlias)) {
-    for (const [k, v] of Object.entries(rawAlias)) if (typeof v === "string") alias[k.replace(/\$$/, "")] = v
+    for (const [k, v] of Object.entries(rawAlias))
+      if (typeof v === "string") alias[k.replace(/\$$/, "")] = v
   }
   for (const p of webpack?.plugins ?? []) {
     if (p?.__lgWebpackPlugin === "define" && p.args?.[0]) Object.assign(define, p.args[0])
     else if (p?.definitions) Object.assign(define, p.definitions)
   }
   const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
-  if (ignored.length) reporter.verbose(`onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`)
+  if (ignored.length)
+    reporter.verbose(
+      `onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`,
+    )
   return { alias, define }
 }
 
 async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
   const results = await apiRunnerNode("onCreateViteConfig", { stage, getConfig: () => base })
   let merged = base
-  for (const r of results) if (r && typeof r === "object") merged = mergeConfig(merged, r as InlineConfig)
+  for (const r of results)
+    if (r && typeof r === "object") merged = mergeConfig(merged, r as InlineConfig)
   return merged
 }
 
@@ -81,7 +106,10 @@ export interface CreateViteConfigOptions {
   ctx: LittleGatsbyPluginContext
 }
 
-export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions): Promise<InlineConfig> {
+export async function createViteConfig({
+  stage,
+  ctx,
+}: CreateViteConfigOptions): Promise<InlineConfig> {
   const { config, program } = store.getState()
   const directory = program.directory
   const isBuild = stage.startsWith("build")
@@ -136,7 +164,14 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
         importSource: config.jsxImportSource,
       },
     } as any,
-    plugins: [littleGatsbyVitePlugin({ ...ctx, jsxRuntime: config.jsxRuntime, jsxImportSource: config.jsxImportSource }), reactPlugin],
+    plugins: [
+      littleGatsbyVitePlugin({
+        ...ctx,
+        jsxRuntime: config.jsxRuntime,
+        jsxImportSource: config.jsxImportSource,
+      }),
+      reactPlugin,
+    ],
     optimizeDeps: {
       exclude: ["little-gatsby", "gatsby"],
       entries: [],
@@ -148,7 +183,16 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
-      external: isBuild ? ["react", "react-dom", "react-dom/server", "react-dom/static", "react/jsx-runtime", "react/jsx-dev-runtime"] : undefined,
+      external: isBuild
+        ? [
+            "react",
+            "react-dom",
+            "react-dom/server",
+            "react-dom/static",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+          ]
+        : undefined,
     },
     build: isSSR
       ? {
@@ -160,7 +204,11 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
           sourcemap: false,
           reportCompressedSize: false,
           rolldownOptions: {
-            output: { format: "esm", entryFileNames: "render-page.mjs", chunkFileNames: "chunks/[name]-[hash].mjs" },
+            output: {
+              format: "esm",
+              entryFileNames: "render-page.mjs",
+              chunkFileNames: "chunks/[name]-[hash].mjs",
+            },
           },
         }
       : {
@@ -177,7 +225,10 @@ export async function createViteConfig({ stage, ctx }: CreateViteConfigOptions):
         },
   }
   if (config.vite) {
-    const user = typeof config.vite === "function" ? await config.vite({ command: isBuild ? "build" : "serve", stage }) : config.vite
+    const user =
+      typeof config.vite === "function"
+        ? await config.vite({ command: isBuild ? "build" : "serve", stage })
+        : config.vite
     if (user) viteConfig = mergeConfig(viteConfig, user)
   }
   viteConfig = await runViteConfigApi(stage, viteConfig)

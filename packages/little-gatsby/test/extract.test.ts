@@ -26,13 +26,19 @@ describe("query extraction", () => {
     expect(extractFromSource("/a.ts", code).tags).toEqual([])
   })
   it("rewrites static queries to data module imports and removes page queries", () => {
-    const out = transformGraphQLTags(source, "/site/src/pages/x.tsx", { virtualPrefix: "virtual:sq/" })!
+    const out = transformGraphQLTags(source, "/site/src/pages/x.tsx", {
+      virtualPrefix: "virtual:sq/",
+    })!
     expect(out.code).toMatch(/import __lg_sq_\d+ from "virtual:sq\/\d+"/)
     expect(out.code).not.toContain("graphql`")
     expect(out.code).toMatch(/export const query = "\d+"/)
   })
   it("rewrites <html>/<body> in Head exports", () => {
-    const out = transformHtmlBodyJsx(`export const Head = () => <><html lang="en" /><body className="x"></body><title>t</title></>`, "/a.tsx", "/rt/head-tags.js")!
+    const out = transformHtmlBodyJsx(
+      `export const Head = () => <><html lang="en" /><body className="x"></body><title>t</title></>`,
+      "/a.tsx",
+      "/rt/head-tags.js",
+    )!
     expect(out.code).toContain(`<__LgHtmlAttributes lang="en" />`)
     expect(out.code).toContain(`<__LgBodyAttributes className="x"></__LgBodyAttributes>`)
     expect(out.code).toContain(`from "/rt/head-tags.js"`)

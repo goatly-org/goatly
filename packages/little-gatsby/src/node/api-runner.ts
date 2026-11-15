@@ -34,7 +34,7 @@ export async function waitForCascade(traceId?: string) {
   for (;;) {
     const set = pendingByTrace.get(key)
     if (!set || set.size === 0) return
-    await Promise.allSettled([...set])
+    await Promise.allSettled(set)
   }
 }
 
@@ -85,7 +85,10 @@ export function getPluginTracing() {
  * Builds the first argument passed to every Node API, identical in shape to Gatsby's.
  */
 export function buildApiArgs(plugin: FlattenedPlugin, api: string, args: Record<string, any>) {
-  const actions = getActionsForApi(api, plugin, { traceId: args.traceId, parentSpan: args.parentSpan })
+  const actions = getActionsForApi(api, plugin, {
+    traceId: args.traceId,
+    parentSpan: args.parentSpan,
+  })
   const { config, program } = store.getState()
   const basePath = (program.prefixPaths && config.pathPrefix) || ""
   const local = createLocalReporter(plugin.name)
@@ -113,7 +116,11 @@ export function buildApiArgs(plugin: FlattenedPlugin, api: string, args: Record<
   return { apiArgs, endActivities: local.endAll }
 }
 
-async function runPluginApi(plugin: FlattenedPlugin, api: string, args: Record<string, any>): Promise<unknown> {
+async function runPluginApi(
+  plugin: FlattenedPlugin,
+  api: string,
+  args: Record<string, any>,
+): Promise<unknown> {
   const fn = plugin.module?.[api]
   if (typeof fn !== "function") return null
   const { apiArgs, endActivities } = buildApiArgs(plugin, api, args)
@@ -121,7 +128,9 @@ async function runPluginApi(plugin: FlattenedPlugin, api: string, args: Record<s
     if (fn.length === 3) {
       return await new Promise((resolve, reject) => {
         try {
-          fn(apiArgs, plugin.pluginOptions, (err: Error | null, value?: unknown) => (err ? reject(err) : resolve(value)))
+          fn(apiArgs, plugin.pluginOptions, (err: Error | null, value?: unknown) =>
+            err ? reject(err) : resolve(value),
+          )
         } catch (e) {
           reject(e)
         }
@@ -135,7 +144,11 @@ async function runPluginApi(plugin: FlattenedPlugin, api: string, args: Record<s
 
 function reportApiError(plugin: FlattenedPlugin, api: string, err: unknown) {
   const pluginName = plugin.name === "default-site-plugin" ? "gatsby-node" : plugin.name
-  reporter.panicOnBuild({ id: "11321", context: { pluginName, api, sourceMessage: (err as Error)?.message ?? String(err) }, error: err })
+  reporter.panicOnBuild({
+    id: "11321",
+    context: { pluginName, api, sourceMessage: (err as Error)?.message ?? String(err) },
+    error: err,
+  })
 }
 
 function implementingPlugins(api: string, pluginSource?: string): FlattenedPlugin[] {
@@ -148,10 +161,16 @@ function implementingPlugins(api: string, pluginSource?: string): FlattenedPlugi
  * Runs a Node API for all plugins implementing it, sequentially in plugin order
  * (same semantics as Gatsby's `apiRunnerNode`). Returns the array of non-empty results.
  */
-export async function apiRunnerNode(api: string, args: Record<string, any> = {}, options: ApiRunnerOptions = {}): Promise<unknown[]> {
+export async function apiRunnerNode(
+  api: string,
+  args: Record<string, any> = {},
+  options: ApiRunnerOptions = {},
+): Promise<unknown[]> {
   let plugins = implementingPlugins(api, options.pluginSource)
-  if (api === "onPluginInit") plugins = [...plugins, ...implementingPlugins("unstable_onPluginInit", options.pluginSource)]
-  if (api === "sourceNodes" && args.pluginName) plugins = plugins.filter((p) => p.name === args.pluginName)
+  if (api === "onPluginInit")
+    plugins = [...plugins, ...implementingPlugins("unstable_onPluginInit", options.pluginSource)]
+  if (api === "sourceNodes" && args.pluginName)
+    plugins = plugins.filter((p) => p.name === args.pluginName)
   if (plugins.length === 0) {
     if (args.waitForCascadingActions) await waitForCascade(args.traceId)
     return []
@@ -166,7 +185,11 @@ export async function apiRunnerNode(api: string, args: Record<string, any> = {},
       const implName = plugin.nodeAPIs.includes(name) ? name : api
       try {
         const result = await runPluginApi(plugin, implName, args)
-        if (result !== undefined && result !== null && !(typeof result === "object" && Object.keys(result).length === 0)) {
+        if (
+          result !== undefined &&
+          result !== null &&
+          !(typeof result === "object" && Object.keys(result).length === 0)
+        ) {
           results.push(result)
         }
       } catch (err) {
@@ -182,7 +205,11 @@ export async function apiRunnerNode(api: string, args: Record<string, any> = {},
 }
 
 /** Runs onCreateNode for a newly created node (respecting shouldOnCreateNode). */
-export function runOnCreateNode(node: Node, traceId?: string, parentSpan?: unknown): Promise<unknown> {
+export function runOnCreateNode(
+  node: Node,
+  traceId?: string,
+  parentSpan?: unknown,
+): Promise<unknown> {
   const plugins = implementingPlugins("onCreateNode")
   if (plugins.length === 0) return Promise.resolve()
   const run = (async () => {
@@ -208,7 +235,11 @@ export function runOnCreateNode(node: Node, traceId?: string, parentSpan?: unkno
 }
 
 /** Runs a single plugin's API (used e.g. for `loadNodeContent`). */
-export async function runSinglePluginApi(pluginName: string, api: string, args: Record<string, any>) {
+export async function runSinglePluginApi(
+  pluginName: string,
+  api: string,
+  args: Record<string, any>,
+) {
   const plugin = store.getState().flattenedPlugins.find((p) => p.name === pluginName)
   if (!plugin) return undefined
   return runPluginApi(plugin, api, args)

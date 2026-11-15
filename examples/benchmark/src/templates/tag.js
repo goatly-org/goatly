@@ -23,7 +23,11 @@ export const Head = ({ pageContext }) => <title>{`#${pageContext.tag}`}</title>
 
 export const query = graphql`
   query BenchTag($tag: String!) {
-    allMarkdownRemark(filter: { frontmatter: { tags: { in: [$tag] } } }, sort: { frontmatter: { date: DESC } }, limit: 50) {
+    allMarkdownRemark(
+      filter: { frontmatter: { tags: { in: [$tag] } } }
+      sort: { frontmatter: { date: DESC } }
+      limit: 50
+    ) {
       totalCount
       nodes {
         fields {

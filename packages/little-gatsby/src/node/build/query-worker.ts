@@ -45,11 +45,15 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
-    const { persistCaches, releaseCaches } = await import("../cache")
+    const { releaseCaches } = await import("../cache")
     const { getDataStore } = await import("../datastore")
     const { clearQueryEngineCaches } = await import("../schema/query-engine")
     const { clearDocumentCache } = await import("../query/graphql-runner")
-    await bootstrapWorker({ directory: data.directory, prefixPaths: data.prefixPaths, workerId: data.workerId })
+    await bootstrapWorker({
+      directory: data.directory,
+      prefixPaths: data.prefixPaths,
+      workerId: data.workerId,
+    })
     const results = new Map<string, { page: Page; resultJson: string }>()
 
     port.on("message", async (msg: any) => {
@@ -61,10 +65,17 @@ async function main(data: QueryWorkerData) {
             let resultData: unknown
             if (query) {
               const res = await runGraphQL(query, { ...page, ...page.context }, page.path)
-              if (res.errors?.length) errors.push({ pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") })
+              if (res.errors?.length)
+                errors.push({
+                  pagePath: page.path,
+                  message: res.errors.map((e) => e.message).join("\n"),
+                })
               resultData = res.data
             }
-            results.set(page.path, { page, resultJson: JSON.stringify({ data: resultData, pageContext: page.context }) })
+            results.set(page.path, {
+              page,
+              resultJson: JSON.stringify({ data: resultData, pageContext: page.context }),
+            })
           }),
         )
         port.postMessage({ type: "queried", id: msg.id, count: msg.pages.length, errors })
@@ -99,9 +110,16 @@ async function main(data: QueryWorkerData) {
             const slicesMap = { ...job.defaultSlicesMap, ...page.slices }
             const htmlFile = generateHtmlPath(job.publicDir, page.path)
             const pageDataFile = generatePageDataPath(job.publicDir, page.path)
-            const digest = hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultJson}|${JSON.stringify(slicesMap)}`)
+            const digest = hashString(
+              `${page.componentChunkName}|${page.matchPath ?? ""}|${resultJson}|${JSON.stringify(slicesMap)}`,
+            )
             out.digests[page.path] = digest
-            if (job.previous?.ssrHash === job.ssrHash && job.previous.pages[page.path] === digest && fs.existsSync(htmlFile) && fs.existsSync(pageDataFile)) {
+            if (
+              job.previous?.ssrHash === job.ssrHash &&
+              job.previous.pages[page.path] === digest &&
+              fs.existsSync(htmlFile) &&
+              fs.existsSync(pageDataFile)
+            ) {
               out.skipped++
               continue
             }
@@ -129,7 +147,11 @@ async function main(data: QueryWorkerData) {
           }
           lap(`render ${tasks.length} pages`)
         } catch (e) {
-          out.errors.push({ pagePath: "(worker)", message: (e as Error)?.message ?? String(e), stack: (e as Error)?.stack })
+          out.errors.push({
+            pagePath: "(worker)",
+            message: (e as Error)?.message ?? String(e),
+            stack: (e as Error)?.stack,
+          })
         }
         port.postMessage({ type: "rendered", id: msg.id, result: out })
       }

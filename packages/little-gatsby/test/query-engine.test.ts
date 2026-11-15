@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest"
-import { compileFilter, fieldSelectorToPath, getValueAt, normalizeSort } from "../src/node/schema/query-engine"
+import {
+  compileFilter,
+  fieldSelectorToPath,
+  getValueAt,
+  normalizeSort,
+} from "../src/node/schema/query-engine"
 
 const nodes = [
-  { id: "1", title: "Alpha", n: 1, tags: ["a", "b"], meta: { draft: false }, list: [{ k: "x" }, { k: "y" }] },
+  {
+    id: "1",
+    title: "Alpha",
+    n: 1,
+    tags: ["a", "b"],
+    meta: { draft: false },
+    list: [{ k: "x" }, { k: "y" }],
+  },
   { id: "2", title: "Beta", n: 5, tags: ["c"], meta: { draft: true }, list: [{ k: "z" }] },
   { id: "3", title: "Gamma", n: 10, tags: [], meta: {}, list: [] },
 ]
@@ -33,7 +45,9 @@ describe("filters", () => {
 
 describe("sort & selectors", () => {
   it("normalizes Gatsby 5 and Gatsby 4 sort arguments", () => {
-    expect(normalizeSort({ frontmatter: { date: "DESC" } })).toEqual([{ path: ["frontmatter", "date"], order: "DESC" }])
+    expect(normalizeSort({ frontmatter: { date: "DESC" } })).toEqual([
+      { path: ["frontmatter", "date"], order: "DESC" },
+    ])
     expect(normalizeSort([{ a: "ASC" }, { b: { c: "DESC" } }])).toEqual([
       { path: ["a"], order: "ASC" },
       { path: ["b", "c"], order: "DESC" },

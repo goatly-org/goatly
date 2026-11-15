@@ -37,7 +37,9 @@ const cssCache = new Map<string, string>()
 /** Creates the page renderer (used in worker threads and in-process for small sites). */
 export async function createRenderer(options: RendererOptions) {
   const mod = await import(pathToFileURL(options.ssrBundle).href)
-  const renderPage = mod.renderPage as (input: any) => Promise<{ html: string; staticQueryHashes: string[] }>
+  const renderPage = mod.renderPage as (
+    input: any,
+  ) => Promise<{ html: string; staticQueryHashes: string[] }>
   const createdDirs = new Set<string>()
   const ensureDir = async (file: string) => {
     const dir = path.dirname(file)
@@ -51,7 +53,10 @@ export async function createRenderer(options: RendererOptions) {
       let content = cssCache.get(href)
       if (content === undefined) {
         const rel = href.replace(/^https?:\/\/[^/]+/, "").replace(/^\/+/, "")
-        const candidates = [path.join(options.publicDir, rel), path.join(options.publicDir, rel.split("/").slice(1).join("/"))]
+        const candidates = [
+          path.join(options.publicDir, rel),
+          path.join(options.publicDir, rel.split("/").slice(1).join("/")),
+        ]
         content = ""
         for (const c of candidates) {
           try {
@@ -94,7 +99,10 @@ export async function createRenderer(options: RendererOptions) {
       (task.matchPath ? `"matchPath":${JSON.stringify(task.matchPath)},` : "") +
       `"result":${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":${JSON.stringify(task.slicesMap)}}`
     await Promise.all([ensureDir(task.htmlFile), ensureDir(task.pageDataFile)])
-    await Promise.all([fs.promises.writeFile(task.pageDataFile, pageDataJson), fs.promises.writeFile(task.htmlFile, html)])
+    await Promise.all([
+      fs.promises.writeFile(task.pageDataFile, pageDataJson),
+      fs.promises.writeFile(task.htmlFile, html),
+    ])
     return staticQueryHashes
   }
 
@@ -107,7 +115,11 @@ export async function createRenderer(options: RendererOptions) {
           result.rendered++
         } catch (e) {
           const err = e as Error
-          result.errors.push({ pagePath: task.pagePath, message: err?.message ?? String(e), stack: err?.stack })
+          result.errors.push({
+            pagePath: task.pagePath,
+            message: err?.message ?? String(e),
+            stack: err?.stack,
+          })
         }
       }),
     )

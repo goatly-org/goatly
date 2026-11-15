@@ -165,7 +165,9 @@ export interface NormalizedConfig extends LittleGatsbyExtras {
   polyfill: boolean
   jsxRuntime: "automatic" | "classic"
   jsxImportSource?: string
-  graphqlTypegen: false | { typesOutputPath: string; generateOnBuild: boolean; documentSearchPaths: string[] }
+  graphqlTypegen:
+    | false
+    | { typesOutputPath: string; generateOnBuild: boolean; documentSearchPaths: string[] }
   flags: Record<string, boolean>
   mapping: Record<string, string>
   proxy?: unknown

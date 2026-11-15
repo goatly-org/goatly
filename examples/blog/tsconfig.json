@@ -8,7 +8,10 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": {
+      "@reach/router": ["./node_modules/gatsby/types/router.d.ts"]
+    }
   },
   "include": ["src", "gatsby-*.ts", "gatsby-*.tsx"]
 }

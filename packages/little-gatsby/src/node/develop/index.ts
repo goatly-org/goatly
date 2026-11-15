@@ -40,7 +40,9 @@ function findPageForPath(rawPath: string): Page | undefined {
     const page = pages.get(c)
     if (page) return page
   }
-  const routes = [...pages.values()].filter((p) => p.matchPath).map((p) => ({ path: p.matchPath!, page: p }))
+  const routes = [...pages.values()]
+    .filter((p) => p.matchPath)
+    .map((p) => ({ path: p.matchPath!, page: p }))
   const matched = pick(routes, pathname) as any
   return matched?.route.page
 }
@@ -68,7 +70,14 @@ export async function develop(options: DevelopOptions) {
   const directory = path.resolve(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
-  await bootstrap({ directory, command: "develop", host, port, verbose: options.verbose, prefixPaths: options.prefixPaths })
+  await bootstrap({
+    directory,
+    command: "develop",
+    host,
+    port,
+    verbose: options.verbose,
+    prefixPaths: options.prefixPaths,
+  })
   const { config } = store.getState()
   const devSSR = config.devSSR !== false
 
@@ -80,7 +89,10 @@ export async function develop(options: DevelopOptions) {
     await Promise.all(
       [...store.getState().staticQueryComponents.values()].map(async (sq) => {
         const res = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
-        if (res.errors?.length) reporter.error(`Error in static query (${sq.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`)
+        if (res.errors?.length)
+          reporter.error(
+            `Error in static query (${sq.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`,
+          )
         const prev = staticResults.get(sq.hash)
         if (JSON.stringify(prev) !== JSON.stringify(res.data)) changed.push(sq.hash)
         staticResults.set(sq.hash, res.data)
@@ -103,7 +115,9 @@ export async function develop(options: DevelopOptions) {
         if (component?.query) {
           const res = await runGraphQL(component.query, { ...page, ...page.context }, page.path)
           if (res.errors?.length) {
-            reporter.error(`Error running page query for "${page.path}":\n${res.errors.map((e) => e.message).join("\n")}`)
+            reporter.error(
+              `Error running page query for "${page.path}":\n${res.errors.map((e) => e.message).join("\n")}`,
+            )
           }
           data = res.data
         }
@@ -128,8 +142,12 @@ export async function develop(options: DevelopOptions) {
     if (!slice) return undefined
     const component = state.components.get(slice.componentPath)
     let data: unknown
-    if (component?.query) data = (await runGraphQL(component.query, { ...slice.context }, `slice--${name}`)).data
-    return { componentChunkName: slice.componentChunkName, result: { data, sliceContext: slice.context } }
+    if (component?.query)
+      data = (await runGraphQL(component.query, { ...slice.context }, `slice--${name}`)).data
+    return {
+      componentChunkName: slice.componentChunkName,
+      result: { data, sliceContext: slice.context },
+    }
   }
 
   // ---- vite ---------------------------------------------------------------------------------
@@ -142,10 +160,19 @@ export async function develop(options: DevelopOptions) {
     getStaticQueryResult: (hash: string) => staticResults.get(hash),
   }
   const viteConfig = await createViteConfig({ stage: "develop", ctx: pluginCtx })
-  const browserFiles = store.getState().flattenedPlugins.map((p) => p.gatsbyBrowserPath).filter(Boolean) as string[]
+  const browserFiles = store
+    .getState()
+    .flattenedPlugins.map((p) => p.gatsbyBrowserPath)
+    .filter(Boolean) as string[]
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
-    entries: [...new Set([...[...getPageComponents().values()].map((c) => c.split("?")[0]!), ...browserFiles, clientEntry])].map(slash),
+    entries: [
+      ...new Set([
+        ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),
+        ...browserFiles,
+        clientEntry,
+      ]),
+    ].map(slash),
   }
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
@@ -158,13 +185,18 @@ export async function develop(options: DevelopOptions) {
     const visit = (mod: any) => {
       if (!mod || seen.has(mod.id ?? mod.url)) return
       seen.add(mod.id ?? mod.url)
-      if (mod.id && isCSSRequest(mod.id) && !/[?&](inline|raw|url)\b/.test(mod.id)) cssIds.push(mod.id)
+      if (mod.id && isCSSRequest(mod.id) && !/[?&](inline|raw|url)\b/.test(mod.id))
+        cssIds.push(mod.id)
       for (const dep of mod.importedModules ?? []) visit(dep)
     }
-    const toUrl = (file: string) => (slash(file).startsWith(`${slash(directory)}/`) ? `/${slash(path.relative(directory, file))}` : `/@fs${slash(file)}`)
+    const toUrl = (file: string) =>
+      slash(file).startsWith(`${slash(directory)}/`)
+        ? `/${slash(path.relative(directory, file))}`
+        : `/@fs${slash(file)}`
     // page component + gatsby-ssr files: SSR module graph
     for (const file of [componentPath.split("?")[0]!, ssrEntry]) {
-      for (const mod of vite.environments.ssr.moduleGraph.getModulesByFile(slash(file)) ?? []) visit(mod)
+      for (const mod of vite.environments.ssr.moduleGraph.getModulesByFile(slash(file)) ?? [])
+        visit(mod)
     }
     // gatsby-browser files (global styles): client module graph
     for (const file of browserFiles) {
@@ -174,7 +206,8 @@ export async function develop(options: DevelopOptions) {
           await vite.environments.client.transformRequest(toUrl(file))
         } catch {}
       }
-      for (const mod of vite.environments.client.moduleGraph.getModulesByFile(slash(file)) ?? []) visit(mod)
+      for (const mod of vite.environments.client.moduleGraph.getModulesByFile(slash(file)) ?? [])
+        visit(mod)
     }
     const styles = await Promise.all(
       [...new Set(cssIds)].map(async (id) => {
@@ -190,10 +223,15 @@ export async function develop(options: DevelopOptions) {
     return styles.join("")
   }
 
-  async function renderHtml(url: string, page: Page, status = 200): Promise<{ status: number; html: string }> {
+  async function renderHtml(
+    url: string,
+    page: Page,
+    status = 200,
+  ): Promise<{ status: number; html: string }> {
     const pageData = await getPageData(page)
     const slices: Record<string, unknown> = {}
-    for (const name of new Set(Object.values(pageData.slicesMap ?? {}) as string[])) slices[name] = await getSliceData(name)
+    for (const name of new Set(Object.values(pageData.slicesMap ?? {}) as string[]))
+      slices[name] = await getSliceData(name)
     const clientScript = `/@fs${slash(clientEntry)}`
     let html: string
     if (devSSR) {
@@ -213,7 +251,12 @@ export async function develop(options: DevelopOptions) {
         html = rendered.html
       } catch (e) {
         if (e instanceof Error) vite.ssrFixStacktrace(e)
-        reporter.error({ context: { sourceMessage: `There was an error server-rendering "${page.path}" – falling back to client-side rendering` }, error: e })
+        reporter.error({
+          context: {
+            sourceMessage: `There was an error server-rendering "${page.path}" – falling back to client-side rendering`,
+          },
+          error: e,
+        })
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
@@ -230,31 +273,53 @@ export async function develop(options: DevelopOptions) {
     const pathname: string = (req.url ?? "/").split("?")[0]
     try {
       if (pathname === "/___graphql" || pathname === "/__graphql") {
-        if (req.method === "GET" && !req.query.query) return res.type("html").send(graphiqlHtml(pathname))
+        if (req.method === "GET" && !req.query.query)
+          return res.type("html").send(graphiqlHtml(pathname))
         let body: any = {}
         if (req.method === "POST") {
           const chunks: Buffer[] = []
           for await (const chunk of req) chunks.push(chunk)
           body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")
-        } else body = { query: req.query.query, variables: req.query.variables ? JSON.parse(req.query.variables) : {} }
+        } else
+          body = {
+            query: req.query.query,
+            variables: req.query.variables ? JSON.parse(req.query.variables) : {},
+          }
         const result = await runGraphQL(body.query, body.variables ?? {}, "/___graphql")
-        return res.json({ ...result, errors: result.errors?.map((e: any) => ({ message: e.message, locations: e.locations, path: e.path })) })
+        return res.json({
+          ...result,
+          errors: result.errors?.map((e: any) => ({
+            message: e.message,
+            locations: e.locations,
+            path: e.path,
+          })),
+        })
       }
       if (pathname === "/__refresh" && req.method === "POST") {
-        if (process.env.ENABLE_GATSBY_REFRESH_ENDPOINT || process.env.GATSBY_EXPERIMENTAL_ENABLE_REFRESH) {
+        if (
+          process.env.ENABLE_GATSBY_REFRESH_ENDPOINT ||
+          process.env.GATSBY_EXPERIMENTAL_ENABLE_REFRESH
+        ) {
           const chunks: Buffer[] = []
           for await (const chunk of req) chunks.push(chunk)
           let webhookBody = {}
           try {
             webhookBody = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")
           } catch {}
-          await apiRunnerNode("sourceNodes", { traceId: "refresh-sourceNodes", waitForCascadingActions: true, webhookBody })
+          await apiRunnerNode("sourceNodes", {
+            traceId: "refresh-sourceNodes",
+            waitForCascadingActions: true,
+            webhookBody,
+          })
           return res.status(200).send("ok")
         }
-        return res.status(404).send("Refresh endpoint disabled. Set ENABLE_GATSBY_REFRESH_ENDPOINT=true")
+        return res
+          .status(404)
+          .send("Refresh endpoint disabled. Set ENABLE_GATSBY_REFRESH_ENDPOINT=true")
       }
       if (pathname.startsWith("/page-data/")) {
-        if (pathname === "/page-data/app-data.json") return res.json({ webpackCompilationHash: "develop" })
+        if (pathname === "/page-data/app-data.json")
+          return res.json({ webpackCompilationHash: "develop" })
         const sq = /^\/page-data\/sq\/d\/(.+)\.json$/.exec(pathname)
         if (sq) return res.json({ data: staticResults.get(sq[1]!) })
         const m = /^\/page-data\/(.*)\/page-data\.json$/.exec(pathname)
@@ -283,7 +348,8 @@ export async function develop(options: DevelopOptions) {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
     const accept = String(req.headers.accept ?? "")
     const pathname: string = (req.url ?? "/").split("?")[0]
-    if (!accept.includes("text/html") && !pathname.endsWith("/") && path.extname(pathname)) return next()
+    if (!accept.includes("text/html") && !pathname.endsWith("/") && path.extname(pathname))
+      return next()
     try {
       let page = findPageForPath(pathname)
       let status = 200
@@ -303,7 +369,12 @@ export async function develop(options: DevelopOptions) {
   let refreshing = false
   let refreshTimer: NodeJS.Timeout | undefined
   let queued = false
-  const notifyClients = () => vite.environments.client.hot.send({ type: "custom", event: "little-gatsby:data-update", data: {} })
+  const notifyClients = () =>
+    vite.environments.client.hot.send({
+      type: "custom",
+      event: "little-gatsby:data-update",
+      data: {},
+    })
 
   async function refreshQueries() {
     extraction = (async () => {
@@ -312,24 +383,33 @@ export async function develop(options: DevelopOptions) {
     })()
     await extraction
     const changed = await runStaticQueries()
-    for (const hash of changed) await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
+    for (const hash of changed)
+      await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
     pageDataCache.clear()
   }
 
   async function refreshPages() {
     const before = new Map(store.getState().pages)
-    const createdBefore = [...before.values()].filter((p) => !p.isCreatedByStatefulCreatePages).map((p) => p.path)
+    const createdBefore = [...before.values()]
+      .filter((p) => !p.isCreatedByStatefulCreatePages)
+      .map((p) => p.path)
     const touched = new Set<string>()
     const onCreate = (action: any) => touched.add(action.payload.path)
     emitter.on("CREATE_PAGE", onCreate)
     try {
-      await apiRunnerNode("createPages", { graphql: graphqlForApis, traceId: "dev-createPages", waitForCascadingActions: true })
+      await apiRunnerNode("createPages", {
+        graphql: graphqlForApis,
+        traceId: "dev-createPages",
+        waitForCascadingActions: true,
+      })
       await waitForCascade("dev-createPages")
     } finally {
       emitter.off("CREATE_PAGE", onCreate)
     }
     for (const p of createdBefore) if (!touched.has(p)) deletePage({ path: p })
-    const componentsChanged = [...getPageComponents().keys()].sort().join() !== [...new Set([...before.values()].map((p) => p.componentChunkName))].sort().join()
+    const componentsChanged =
+      [...getPageComponents().keys()].sort().join() !==
+      [...new Set([...before.values()].map((p) => p.componentChunkName))].sort().join()
     if (componentsChanged) await invalidateVirtualModule(vite, VIRTUAL.asyncRequires)
   }
 
@@ -363,8 +443,15 @@ export async function develop(options: DevelopOptions) {
     refreshTimer = setTimeout(onDataChange, 50)
   }
   const isInternal = (action: any) =>
-    action.plugin?.name === "internal-data-bridge" || action.payload?.internal?.type === "SitePage" || refreshing
-  for (const type of ["CREATE_NODE", "DELETE_NODE", "ADD_FIELD_TO_NODE", "ADD_CHILD_NODE_TO_PARENT_NODE"]) {
+    action.plugin?.name === "internal-data-bridge" ||
+    action.payload?.internal?.type === "SitePage" ||
+    refreshing
+  for (const type of [
+    "CREATE_NODE",
+    "DELETE_NODE",
+    "ADD_FIELD_TO_NODE",
+    "ADD_CHILD_NODE_TO_PARENT_NODE",
+  ]) {
     emitter.on(type, (action: any) => {
       if (!isInternal(action)) scheduleRefresh()
     })
@@ -382,11 +469,14 @@ export async function develop(options: DevelopOptions) {
     const f = slash(file)
     if (f.includes("/node_modules/") || f.includes("/.cache/") || f.includes("/public/")) return
     if (restartFiles.some((r) => f.startsWith(`${r}.`))) {
-      reporter.warn(`${path.basename(f)} changed – restart "little-gatsby develop" to apply the change.`)
+      reporter.warn(
+        `${path.basename(f)} changed – restart "little-gatsby develop" to apply the change.`,
+      )
       return
     }
     if (!/\.(m|c)?[jt]sx?$/.test(f)) return
-    if ((event === "add" || event === "unlink") && pageDirs.some((d) => f.startsWith(`${d}/`))) pageFilesChanged = true
+    if ((event === "add" || event === "unlink") && pageDirs.some((d) => f.startsWith(`${d}/`)))
+      pageFilesChanged = true
     pendingFiles.add(f)
     clearTimeout(fileTimer)
     fileTimer = setTimeout(async () => {
@@ -397,18 +487,30 @@ export async function develop(options: DevelopOptions) {
       try {
         if (pagesChanged) {
           const state = store.getState()
-          for (const page of [...state.pages.values()]) {
-            if (page.isCreatedByStatefulCreatePages && !fs.existsSync(page.componentPath.split("?")[0]!)) deletePage(page)
+          for (const page of state.pages.values()) {
+            if (
+              page.isCreatedByStatefulCreatePages &&
+              !fs.existsSync(page.componentPath.split("?")[0]!)
+            )
+              deletePage(page)
           }
-          await apiRunnerNode("createPagesStatefully", { graphql: graphqlForApis, traceId: "dev-createPagesStatefully", waitForCascadingActions: true })
+          await apiRunnerNode("createPagesStatefully", {
+            graphql: graphqlForApis,
+            traceId: "dev-createPagesStatefully",
+            waitForCascadingActions: true,
+          })
           await refreshPages()
           await invalidateVirtualModule(vite, VIRTUAL.asyncRequires)
           notifyClients()
         }
         if (files.length) {
-          const before = JSON.stringify([...store.getState().components.values()].map((c) => c.query))
+          const before = JSON.stringify(
+            [...store.getState().components.values()].map((c) => c.query),
+          )
           await refreshQueries()
-          const after = JSON.stringify([...store.getState().components.values()].map((c) => c.query))
+          const after = JSON.stringify(
+            [...store.getState().components.values()].map((c) => c.query),
+          )
           if (before !== after) notifyClients()
         }
       } catch (e) {
@@ -436,8 +538,12 @@ export async function develop(options: DevelopOptions) {
   }
   store.dispatch({ type: "SET_PROGRAM", payload: { port } })
   reporter.log("")
-  reporter.success(`You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`)
-  reporter.info(`development server running on ${runtimeName} (Vite ${(await import("vite")).version})`)
+  reporter.success(
+    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
+  )
+  reporter.info(
+    `development server running on ${runtimeName} (Vite ${(await import("vite")).version})`,
+  )
   return {
     server: httpServer,
     vite,

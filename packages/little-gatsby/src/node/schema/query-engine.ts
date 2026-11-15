@@ -44,12 +44,24 @@ let dataVersion = 0
 const bump = () => {
   dataVersion++
 }
-for (const t of ["CREATE_NODE", "DELETE_NODE", "ADD_FIELD_TO_NODE", "ADD_CHILD_NODE_TO_PARENT_NODE", "SET_SCHEMA"]) {
+for (const t of [
+  "CREATE_NODE",
+  "DELETE_NODE",
+  "ADD_FIELD_TO_NODE",
+  "ADD_CHILD_NODE_TO_PARENT_NODE",
+  "SET_SCHEMA",
+]) {
   emitter.on(t, bump)
 }
 // emitter.removeAllListeners() (store reset) must not detach the engine permanently
 export function reattachQueryEngineListeners() {
-  for (const t of ["CREATE_NODE", "DELETE_NODE", "ADD_FIELD_TO_NODE", "ADD_CHILD_NODE_TO_PARENT_NODE", "SET_SCHEMA"]) {
+  for (const t of [
+    "CREATE_NODE",
+    "DELETE_NODE",
+    "ADD_FIELD_TO_NODE",
+    "ADD_CHILD_NODE_TO_PARENT_NODE",
+    "SET_SCHEMA",
+  ]) {
     emitter.off(t, bump)
     emitter.on(t, bump)
   }
@@ -146,15 +158,28 @@ const looseEq = (a: unknown, b: unknown) => (b === null ? a == null : a === b)
 
 function compileLeaf(ops: Record<string, any>): (v: any) => boolean {
   const tests: Array<(v: any) => boolean> = []
-  const some = (test: (x: any) => boolean) => (v: any) => (Array.isArray(v) ? v.some(test) : test(v))
+  const some = (test: (x: any) => boolean) => (v: any) =>
+    Array.isArray(v) ? v.some(test) : test(v)
   for (const [op, fv] of Object.entries(ops)) {
     if (fv === undefined) continue
     switch (op) {
       case "eq":
-        tests.push((v) => (Array.isArray(v) ? (fv === null ? v.length === 0 : v.some((x) => looseEq(x, fv))) : looseEq(v, fv)))
+        tests.push((v) =>
+          Array.isArray(v)
+            ? fv === null
+              ? v.length === 0
+              : v.some((x) => looseEq(x, fv))
+            : looseEq(v, fv),
+        )
         break
       case "ne":
-        tests.push((v) => (Array.isArray(v) ? (fv === null ? v.length > 0 : !v.some((x) => looseEq(x, fv))) : !looseEq(v, fv)))
+        tests.push((v) =>
+          Array.isArray(v)
+            ? fv === null
+              ? v.length > 0
+              : !v.some((x) => looseEq(x, fv))
+            : !looseEq(v, fv),
+        )
         break
       case "in": {
         const list = ([] as unknown[]).concat(fv)
@@ -217,13 +242,18 @@ function isOperatorObject(value: any): boolean {
   return keys.length > 0 && keys.every((k) => OPERATORS.has(k))
 }
 
-function fieldsOf(type: GraphQLNamedType | undefined): Record<string, GraphQLField<any, any>> | undefined {
+function fieldsOf(
+  type: GraphQLNamedType | undefined,
+): Record<string, GraphQLField<any, any>> | undefined {
   if (type && (isObjectType(type) || isInterfaceType(type))) return type.getFields()
   return undefined
 }
 
 /** Compiles a (schema-aware) Gatsby filter object into a predicate. */
-export function compileFilter(filter: Record<string, any> | undefined, type?: GraphQLNamedType): (obj: any) => boolean {
+export function compileFilter(
+  filter: Record<string, any> | undefined,
+  type?: GraphQLNamedType,
+): (obj: any) => boolean {
   if (!filter || Object.keys(filter).length === 0) return () => true
   const fields = fieldsOf(type)
   const preds: Array<(obj: any) => boolean> = []
@@ -307,7 +337,12 @@ export function hasCustomResolver(def: GraphQLField<any, any> | undefined): bool
   return true
 }
 
-function treeNeedsResolve(tree: FieldTree, type: GraphQLNamedType | undefined, schema: GraphQLSchema, seen = new Set<string>()): boolean {
+function treeNeedsResolve(
+  tree: FieldTree,
+  type: GraphQLNamedType | undefined,
+  schema: GraphQLSchema,
+  seen = new Set<string>(),
+): boolean {
   const fields = fieldsOf(type)
   if (!fields) return isAbstractType(type as any)
   for (const [field, sub] of tree) {
@@ -320,7 +355,8 @@ function treeNeedsResolve(tree: FieldTree, type: GraphQLNamedType | undefined, s
       if (seen.has(key)) continue
       seen.add(key)
       if (isAbstractType(named)) {
-        for (const t of schema.getPossibleTypes(named)) if (treeNeedsResolve(sub, t, schema, seen)) return true
+        for (const t of schema.getPossibleTypes(named) as readonly GraphQLNamedType[])
+          if (treeNeedsResolve(sub, t, schema, seen)) return true
       } else if (treeNeedsResolve(sub, named, schema, seen)) return true
     }
   }
@@ -332,7 +368,11 @@ export interface ResolveContext {
   context: Record<string, any>
 }
 
-function fakeInfo(def: GraphQLField<any, any>, parentType: GraphQLNamedType, schema: GraphQLSchema): any {
+function fakeInfo(
+  def: GraphQLField<any, any>,
+  parentType: GraphQLNamedType,
+  schema: GraphQLSchema,
+): any {
   return {
     fieldName: def.name,
     fieldNodes: [],
@@ -342,7 +382,11 @@ function fakeInfo(def: GraphQLField<any, any>, parentType: GraphQLNamedType, sch
     schema,
     fragments: {},
     rootValue: undefined,
-    operation: { kind: "OperationDefinition", operation: "query", selectionSet: { kind: "SelectionSet", selections: [] } },
+    operation: {
+      kind: "OperationDefinition",
+      operation: "query",
+      selectionSet: { kind: "SelectionSet", selections: [] },
+    },
     variableValues: {},
   }
 }
@@ -353,13 +397,22 @@ function defaultArgs(def: GraphQLField<any, any>): Record<string, unknown> {
   return args
 }
 
-function concreteType(value: any, type: GraphQLNamedType, schema: GraphQLSchema): GraphQLNamedType | undefined {
+function concreteType(
+  value: any,
+  type: GraphQLNamedType,
+  schema: GraphQLSchema,
+): GraphQLNamedType | undefined {
   if (!isAbstractType(type)) return type
   const t = value?.internal?.type ? schema.getType(value.internal.type) : undefined
   return t ?? undefined
 }
 
-async function materialize(obj: any, type: GraphQLNamedType | undefined, tree: FieldTree, rc: ResolveContext): Promise<any> {
+async function materialize(
+  obj: any,
+  type: GraphQLNamedType | undefined,
+  tree: FieldTree,
+  rc: ResolveContext,
+): Promise<any> {
   if (obj == null || typeof obj !== "object") return obj
   const fields = fieldsOf(type)
   if (!fields) return obj
@@ -373,7 +426,9 @@ async function materialize(obj: any, type: GraphQLNamedType | undefined, tree: F
     if (sub && value != null) {
       const named = getNamedType(def.type)
       if (Array.isArray(value)) {
-        value = await Promise.all(value.map((v) => materialize(v, concreteType(v, named, rc.schema), sub, rc)))
+        value = await Promise.all(
+          value.map((v) => materialize(v, concreteType(v, named, rc.schema), sub, rc)),
+        )
       } else value = await materialize(value, concreteType(value, named, rc.schema), sub, rc)
     }
     out[field] = value
@@ -402,7 +457,8 @@ export function clearQueryEngineCaches() {
 
 export function getNodeTypeNames(type: GraphQLNamedType, schema: GraphQLSchema): string[] {
   if (isObjectType(type)) return [type.name]
-  if (isInterfaceType(type) || isUnionType(type)) return schema.getPossibleTypes(type).map((t) => t.name)
+  if (isInterfaceType(type) || isUnionType(type))
+    return schema.getPossibleTypes(type).map((t) => t.name)
   return []
 }
 
@@ -419,7 +475,11 @@ function getNodesForTypes(typeNames: string[]): Node[] {
 }
 
 /** Finds a top level indexable `eq` (raw value, no custom resolvers along the path). */
-function findIndexableEq(filter: any, type: GraphQLNamedType, prefix: string[] = []): { path: string[]; value: unknown } | undefined {
+function findIndexableEq(
+  filter: any,
+  type: GraphQLNamedType,
+  prefix: string[] = [],
+): { path: string[]; value: unknown } | undefined {
   const fields = fieldsOf(type)
   if (!fields || !filter) return undefined
   for (const [key, value] of Object.entries(filter)) {
@@ -429,7 +489,8 @@ function findIndexableEq(filter: any, type: GraphQLNamedType, prefix: string[] =
     const named = getNamedType(def.type)
     if (isLeafType(named)) {
       const eq = (value as any).eq
-      if (eq !== undefined && eq !== null && typeof eq !== "object") return { path: [...prefix, key], value: eq }
+      if (eq !== undefined && eq !== null && typeof eq !== "object")
+        return { path: [...prefix, key], value: eq }
     } else if (!("elemMatch" in value) && isObjectType(named)) {
       const found = findIndexableEq(value, named, [...prefix, key])
       if (found) return found
@@ -505,7 +566,9 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
         const vk = `${dataVersion}:${tk}`
         let view = views.get(vk)
         if (view === undefined) {
-          const concrete = isAbstractType(type) ? (schema.getType(node.internal.type) as GraphQLObjectType) : type
+          const concrete = isAbstractType(type)
+            ? (schema.getType(node.internal.type) as GraphQLObjectType)
+            : type
           view = await materialize(node, concrete, tree, rc)
           if (views.size > 8) views.clear()
           views.set(vk, view)
@@ -528,7 +591,11 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
 
   if (sorts.length) {
     const getters = sorts.map((s) => ({ path: s.path, dir: s.order === "DESC" ? -1 : 1 }))
-    const keyed = pairs.map((p, i) => ({ p, i, keys: getters.map((g) => getValueAt(p.view, g.path)) }))
+    const keyed = pairs.map((p, i) => ({
+      p,
+      i,
+      keys: getters.map((g) => getValueAt(p.view, g.path)),
+    }))
     keyed.sort((a, b) => {
       for (let k = 0; k < getters.length; k++) {
         const c = compareAscending(a.keys[k], b.keys[k])
@@ -548,7 +615,12 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
 }
 
 /** Resolves (materializes) a field path on a node, e.g. for distinct/group on resolver fields. */
-export async function resolveFieldPath(node: any, type: GraphQLNamedType, path: string[], rc: ResolveContext): Promise<any> {
+export async function resolveFieldPath(
+  node: any,
+  type: GraphQLNamedType,
+  path: string[],
+  rc: ResolveContext,
+): Promise<any> {
   const tree: FieldTree = new Map()
   addPath(tree, path)
   if (!treeNeedsResolve(tree, type, rc.schema)) return getValueAt(node, path)

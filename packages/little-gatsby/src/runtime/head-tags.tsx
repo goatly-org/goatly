@@ -31,7 +31,12 @@ function useDocumentAttributes(target: "html" | "body", props: Record<string, an
       const attr = toDomAttribute(key)
       applied.push([attr, el.getAttribute(attr)])
       if (key === "style" && typeof value === "object") {
-        el.setAttribute("style", Object.entries(value).map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${v}`).join(";"))
+        el.setAttribute(
+          "style",
+          Object.entries(value)
+            .map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${v}`)
+            .join(";"),
+        )
       } else el.setAttribute(attr, value === true ? "" : String(value))
     }
     return () => {

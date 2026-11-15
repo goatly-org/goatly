@@ -7,7 +7,14 @@ import {
   UnionTypeComposer,
   type SchemaComposer,
 } from "graphql-compose"
-import { getNamedType, getNullableType, GraphQLList, isEnumType, isScalarType, type GraphQLNamedType } from "../gql"
+import {
+  getNamedType,
+  getNullableType,
+  GraphQLList,
+  isEnumType,
+  isScalarType,
+  type GraphQLNamedType,
+} from "../gql"
 import { createConnectionResolvers } from "./resolvers"
 
 type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
@@ -27,16 +34,60 @@ export function getPageInfo(sc: SchemaComposer<any>) {
 }
 
 const OPERATOR_INPUTS: Record<string, Record<string, string>> = {
-  String: { eq: "String", ne: "String", in: "[String]", nin: "[String]", regex: "String", glob: "String" },
-  ID: { eq: "String", ne: "String", in: "[String]", nin: "[String]", regex: "String", glob: "String" },
-  Int: { eq: "Int", ne: "Int", gt: "Int", gte: "Int", lt: "Int", lte: "Int", in: "[Int]", nin: "[Int]" },
-  Float: { eq: "Float", ne: "Float", gt: "Float", gte: "Float", lt: "Float", lte: "Float", in: "[Float]", nin: "[Float]" },
+  String: {
+    eq: "String",
+    ne: "String",
+    in: "[String]",
+    nin: "[String]",
+    regex: "String",
+    glob: "String",
+  },
+  ID: {
+    eq: "String",
+    ne: "String",
+    in: "[String]",
+    nin: "[String]",
+    regex: "String",
+    glob: "String",
+  },
+  Int: {
+    eq: "Int",
+    ne: "Int",
+    gt: "Int",
+    gte: "Int",
+    lt: "Int",
+    lte: "Int",
+    in: "[Int]",
+    nin: "[Int]",
+  },
+  Float: {
+    eq: "Float",
+    ne: "Float",
+    gt: "Float",
+    gte: "Float",
+    lt: "Float",
+    lte: "Float",
+    in: "[Float]",
+    nin: "[Float]",
+  },
   Boolean: { eq: "Boolean", ne: "Boolean", in: "[Boolean]", nin: "[Boolean]" },
-  Date: { eq: "Date", ne: "Date", gt: "Date", gte: "Date", lt: "Date", lte: "Date", in: "[Date]", nin: "[Date]" },
+  Date: {
+    eq: "Date",
+    ne: "Date",
+    gt: "Date",
+    gte: "Date",
+    lt: "Date",
+    lte: "Date",
+    in: "[Date]",
+    nin: "[Date]",
+  },
   JSON: { eq: "JSON", ne: "JSON", in: "[JSON]", nin: "[JSON]", regex: "JSON", glob: "JSON" },
 }
 
-export function getQueryOperatorInput(sc: SchemaComposer<any>, type: GraphQLNamedType): InputTypeComposer<any> | undefined {
+export function getQueryOperatorInput(
+  sc: SchemaComposer<any>,
+  type: GraphQLNamedType,
+): InputTypeComposer<any> | undefined {
   const name = type.name === "ID" ? "String" : type.name
   const fields = OPERATOR_INPUTS[name]
   if (fields) return sc.getOrCreateITC(`${name}QueryOperatorInput`, (itc) => itc.addFields(fields))
@@ -80,7 +131,9 @@ export function getFilterInput(sc: SchemaComposer<any>, tc: AnyTC): InputTypeCom
     if (isComposite(fieldTC)) {
       const sub = getFilterInput(sc, fieldTC)
       fields[fieldName] = fieldIsList(tc, fieldName)
-        ? sc.getOrCreateITC(`${fieldTC.getTypeName()}FilterListInput`, (l) => l.addFields({ elemMatch: sub }))
+        ? sc.getOrCreateITC(`${fieldTC.getTypeName()}FilterListInput`, (l) =>
+            l.addFields({ elemMatch: sub }),
+          )
         : sub
     } else if (fieldTC instanceof ScalarTypeComposer || fieldTC instanceof EnumTypeComposer) {
       const op = getQueryOperatorInput(sc, getNamedType(tc.getFieldType(fieldName)))
@@ -96,7 +149,6 @@ function nestedInput(
   tc: AnyTC,
   postfix: string,
   leaf: () => EnumTypeComposer<any>,
-  seen = new Set<string>(),
 ): InputTypeComposer<any> {
   const name = `${tc.getTypeName()}${postfix}`
   if (sc.has(name)) return sc.getITC(name)
@@ -112,7 +164,7 @@ function nestedInput(
       continue
     }
     if (fieldTC instanceof UnionTypeComposer) continue
-    if (isComposite(fieldTC)) fields[fieldName] = nestedInput(sc, fieldTC, postfix, leaf, seen)
+    if (isComposite(fieldTC)) fields[fieldName] = nestedInput(sc, fieldTC, postfix, leaf)
     else fields[fieldName] = leaf()
   }
   itc.addFields(fields)
@@ -120,11 +172,15 @@ function nestedInput(
 }
 
 export function getSortOrderEnum(sc: SchemaComposer<any>) {
-  return sc.getOrCreateETC("SortOrderEnum", (etc) => etc.setFields({ ASC: { value: "ASC" }, DESC: { value: "DESC" } }))
+  return sc.getOrCreateETC("SortOrderEnum", (etc) =>
+    etc.setFields({ ASC: { value: "ASC" }, DESC: { value: "DESC" } }),
+  )
 }
 
 export function getFieldSelectorEnum(sc: SchemaComposer<any>) {
-  return sc.getOrCreateETC("FieldSelectorEnum", (etc) => etc.setFields({ SELECT: { value: "SELECT" } }))
+  return sc.getOrCreateETC("FieldSelectorEnum", (etc) =>
+    etc.setFields({ SELECT: { value: "SELECT" } }),
+  )
 }
 
 /** `${Type}SortInput` (Gatsby 5 nested sort input) */
@@ -161,7 +217,12 @@ export function getEdge(sc: SchemaComposer<any>, tc: AnyTC) {
   })
 }
 
-function createPagination(sc: SchemaComposer<any>, tc: AnyTC, typeName: string, extraFields: Record<string, any> = {}) {
+function createPagination(
+  sc: SchemaComposer<any>,
+  tc: AnyTC,
+  typeName: string,
+  extraFields: Record<string, any> = {},
+) {
   const fieldSelector = getFieldSelector(sc, tc).getTypeNonNull()
   const resolvers = createConnectionResolvers(tc.getTypeName())
   return sc.getOrCreateOTC(typeName, (conn) => {
@@ -185,7 +246,10 @@ function createPagination(sc: SchemaComposer<any>, tc: AnyTC, typeName: string, 
 }
 
 export function getGroup(sc: SchemaComposer<any>, tc: AnyTC) {
-  return createPagination(sc, tc, `${tc.getTypeName()}GroupConnection`, { field: "String!", fieldValue: "String" })
+  return createPagination(sc, tc, `${tc.getTypeName()}GroupConnection`, {
+    field: "String!",
+    fieldValue: "String",
+  })
 }
 
 export function getConnection(sc: SchemaComposer<any>, tc: AnyTC) {

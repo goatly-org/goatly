@@ -59,7 +59,9 @@ export class AssetResolver {
     if (this.manifest[rel]) return rel
     const base = rel.split("?")[0]!
     if (this.manifest[base]) return base
-    return Object.keys(this.manifest).find((k) => this.manifest[k]!.src === rel || this.manifest[k]!.src === base)
+    return Object.keys(this.manifest).find(
+      (k) => this.manifest[k]!.src === rel || this.manifest[k]!.src === base,
+    )
   }
 
   forComponents(componentPaths: string[]): PageAssets {
