@@ -1,6 +1,7 @@
 import { useId, useSyncExternalStore, version } from "react"
 import { version as domVersion } from "react-dom"
-import { graphql, Link, Slice, StaticQuery, useStaticQuery, type HeadFC } from "gatsby"
+import { graphql, Link, StaticQuery, useStaticQuery, type HeadFC } from "gatsby"
+import Header from "../components/header"
 import { Seo } from "../components/seo"
 
 const subscribe = () => () => {}
@@ -25,7 +26,7 @@ export default function Index() {
   return (
     <main>
       <h1>Home</h1>
-      <Slice alias="header" />
+      <Header greeting="Hi from the header" />
       <label htmlFor={id}>Name</label>
       <input id={id} />
       <p id="react-version-ssr">{version}</p>

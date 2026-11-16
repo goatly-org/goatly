@@ -125,14 +125,13 @@ export async function develop(options: DevelopOptions) {
           }
           data = res.data
         }
-        const sliceNames = [...state.slices.keys()]
         return {
           componentChunkName: page.componentChunkName,
           path: page.path,
           ...(page.matchPath ? { matchPath: page.matchPath } : {}),
           result: { data, pageContext: page.context },
           staticQueryHashes: [],
-          slicesMap: { ...Object.fromEntries(sliceNames.map((n) => [n, n])), ...page.slices },
+          slicesMap: {},
         }
       })()
       pageDataCache.set(page.path, cached)
@@ -140,20 +139,6 @@ export async function develop(options: DevelopOptions) {
     }
     return cached
   }
-  async function getSliceData(name: string) {
-    const state = store.getState()
-    const slice = state.slices.get(name)
-    if (!slice) return undefined
-    const component = state.components.get(slice.componentPath)
-    let data: unknown
-    if (component?.query)
-      data = (await runGraphQL(component.query, { ...slice.context }, `slice--${name}`)).data
-    return {
-      componentChunkName: slice.componentChunkName,
-      result: { data, sliceContext: slice.context },
-    }
-  }
-
   // ---- vite ---------------------------------------------------------------------------------
   const app = createApp()
   const httpServer = http.createServer(app)
@@ -233,9 +218,6 @@ export async function develop(options: DevelopOptions) {
     status = 200,
   ): Promise<{ status: number; html: string }> {
     const pageData = await getPageData(page)
-    const slices: Record<string, unknown> = {}
-    for (const name of new Set(Object.values(pageData.slicesMap ?? {}) as string[]))
-      slices[name] = await getSliceData(name)
     const clientScript = `/@fs${slash(clientEntry)}`
     let html: string
     if (devSSR) {
@@ -245,7 +227,6 @@ export async function develop(options: DevelopOptions) {
           pagePath: page.path,
           url: url.split("?")[0],
           pageData,
-          slices,
           scripts: [clientScript],
           headHtml: await collectCss(page.componentPath),
           inlinePageData: true,
@@ -339,11 +320,6 @@ export async function develop(options: DevelopOptions) {
           res.setHeader("Cache-Control", "no-store")
           return res.json(await getPageData(page))
         }
-      }
-      if (pathname.startsWith("/slice-data/")) {
-        const name = pathname.slice("/slice-data/".length).replace(/\.json$/, "")
-        const data = await getSliceData(name)
-        return data ? res.json(data) : res.status(404).json({})
       }
     } catch (e) {
       return next(e)

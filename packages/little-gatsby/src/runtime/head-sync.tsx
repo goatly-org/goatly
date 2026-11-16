@@ -96,7 +96,7 @@ const isServer = () => false
 
 /**
  * React 18: renders the Head export into a detached element – inside the app tree, so it has every
- * context (wrapRootElement providers, location, static queries, slices) – and syncs the result into
+ * context (wrapRootElement providers, location, static queries) – and syncs the result into
  * `document.head`. Renders nothing on the server and while hydrating: the server puts the Head
  * markup into `<head>` itself, so the app markup has nothing at this position. Stays mounted when a
  * page has no Head, so an empty container removes the previous page's elements.

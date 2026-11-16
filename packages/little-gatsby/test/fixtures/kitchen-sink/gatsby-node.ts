@@ -1,12 +1,6 @@
-import path from "node:path"
 import type { GatsbyNode } from "gatsby"
 
 export const createPages: GatsbyNode["createPages"] = async ({ actions }) => {
-  actions.createSlice({
-    id: "header",
-    component: path.resolve("src/components/header-slice.tsx"),
-    context: { greeting: "Hello from a slice" },
-  })
   actions.createRedirect({
     fromPath: "/old",
     toPath: "/about",

@@ -1,10 +1,4 @@
-import { createContext, createElement, useContext, type ReactNode } from "react"
-import type { LoadedSlice } from "./loader"
-
-export const SlicesMapContext = createContext<Record<string, string>>({})
-SlicesMapContext.displayName = "SlicesMapContext"
-export const SlicesResultsContext = createContext<Map<string, LoadedSlice>>(new Map())
-SlicesResultsContext.displayName = "SlicesResultsContext"
+import type { ReactNode } from "react"
 
 export interface SlicePlaceholderProps {
   alias: string
@@ -13,19 +7,12 @@ export interface SlicePlaceholderProps {
   [key: string]: unknown
 }
 
-/** `<Slice alias="header" />` – renders the slice component mapped to the alias for the current page. */
-export function Slice({ alias, allowEmpty, children, ...props }: SlicePlaceholderProps) {
-  const slicesMap = useContext(SlicesMapContext)
-  const results = useContext(SlicesResultsContext)
-  const sliceName = slicesMap[alias] ?? alias
-  const slice = results.get(sliceName)
-  if (!slice) {
-    if (allowEmpty) return null
-    throw new Error(`Slice "${sliceName}" for "${alias}" slot not found`)
-  }
-  return createElement(
-    slice.component,
-    { ...props, sliceContext: slice.sliceContext, data: slice.data },
-    children,
+/**
+ * Gatsby's `<Slice>` – Slices are not supported by little-gatsby: rendering one fails (the build
+ * reports the page), so a missing part of a page never goes unnoticed.
+ */
+export function Slice({ alias }: SlicePlaceholderProps): never {
+  throw new Error(
+    `<Slice alias="${alias}"> – Gatsby Slices are not supported by little-gatsby. Render the slice component directly instead.`,
   )
 }

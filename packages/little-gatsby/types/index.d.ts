@@ -298,6 +298,7 @@ export interface SlicePlaceholderProps {
 
 /**
  * Component used as a slice placholder, to mark a place in the page where a [slice](https://gatsbyjs.com/docs/reference/built-in-components/gatsby-slice/) should be inserted.
+ * little-gatsby does not support Slices: rendering a `<Slice>` fails the build (render the slice component directly).
  */
 export declare function Slice(props: SlicePlaceholderProps): React.ReactElement
 
@@ -1429,7 +1430,10 @@ export interface Actions {
     option?: ActionOptions,
   ): void
 
-  /** @see https://www.gatsbyjs.com/docs/reference/config-files/actions/#createSlice */
+  /**
+   * little-gatsby does not support Slices: logs a warning and is ignored.
+   * @see https://www.gatsbyjs.com/docs/reference/config-files/actions/#createSlice
+   */
   createSlice<TContext = Record<string, unknown>>(
     this: void,
     args: SliceInput<TContext>,
@@ -1862,6 +1866,7 @@ export interface Page<TContext = Record<string, unknown>> {
   context?: TContext
   ownerNodeId?: string
   defer?: boolean
+  /** Gatsby's slice alias map (ignored: little-gatsby does not support Slices) */
   slices?: Record<string, string>
 }
 

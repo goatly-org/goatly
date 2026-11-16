@@ -21,8 +21,6 @@ export interface WorkerRenderJob {
   base: string
   pagePrefix: string
   publicDir: string
-  defaultSlicesMap: Record<string, string>
-  sliceComponents: string[]
   ssrHash: string
   previous: { ssrHash: string; pages: Record<string, string> } | null
 }
@@ -139,10 +137,9 @@ async function main(data: QueryWorkerData) {
       const tasks: RenderTask[] = []
       for (let item of items) {
         const { page } = item
-        const slicesMap = { ...job.defaultSlicesMap, ...page.slices }
         const htmlFile = generateHtmlPath(job.publicDir, page.path)
         const pageDataFile = generatePageDataPath(job.publicDir, page.path)
-        let digest = htmlDigest(page, slicesMap, item.resultHash)
+        let digest = htmlDigest(page, item.resultHash)
         if (
           job.previous?.ssrHash === job.ssrHash &&
           job.previous.pages[page.path] === digest &&
@@ -158,7 +155,7 @@ async function main(data: QueryWorkerData) {
           // the cached result is gone: run the query after all
           item = await runQuery(page, queries, errors)
           resultJson = item.resultJson!
-          digest = htmlDigest(page, slicesMap, item.resultHash)
+          digest = htmlDigest(page, item.resultHash)
         }
         out.digests[page.path] = digest
         const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
@@ -167,8 +164,7 @@ async function main(data: QueryWorkerData) {
           componentChunkName: page.componentChunkName,
           matchPath: page.matchPath,
           resultJson,
-          slicesMap,
-          assets: assets.forComponents([page.componentPath, ...job.sliceComponents]),
+          assets: assets.forComponents([page.componentPath]),
           pageDataUrl: `${job.pagePrefix}/page-data/${fixed}/page-data.json`,
           htmlFile,
           pageDataFile,

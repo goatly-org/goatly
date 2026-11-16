@@ -10,7 +10,6 @@ import type {
   Page,
   ProgramState,
   Redirect,
-  Slice,
   StaticQueryState,
 } from "../types"
 
@@ -28,8 +27,6 @@ export interface State {
   config: NormalizedConfig
   flattenedPlugins: FlattenedPlugin[]
   pages: Map<string, Page>
-  slices: Map<string, Slice>
-  slicesByTemplate: Map<string, Set<string>>
   components: Map<string, ComponentState>
   staticQueryComponents: Map<string, StaticQueryState>
   redirects: Redirect[]
@@ -95,8 +92,6 @@ function initialState(): State {
     },
     flattenedPlugins: [],
     pages: new Map(),
-    slices: new Map(),
-    slicesByTemplate: new Map(),
     components: new Map(),
     staticQueryComponents: new Map(),
     redirects: [],
@@ -248,24 +243,8 @@ function reduce(s: State, action: Action) {
         const component = s.components.get(page.componentPath)
         if (component) {
           component.pages.delete(page.path)
-          if (component.pages.size === 0 && !component.isSlice)
-            s.components.delete(page.componentPath)
+          if (component.pages.size === 0) s.components.delete(page.componentPath)
         }
-      }
-      break
-    }
-    case "CREATE_SLICE": {
-      const slice = action.payload as Slice
-      s.slices.set(slice.name, slice)
-      if (!s.components.has(slice.componentPath)) {
-        s.components.set(slice.componentPath, {
-          componentPath: slice.componentPath,
-          componentChunkName: slice.componentChunkName,
-          query: "",
-          pages: new Set(),
-          isInBootstrap: true,
-          isSlice: true,
-        })
       }
       break
     }

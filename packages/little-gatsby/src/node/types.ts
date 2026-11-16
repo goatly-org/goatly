@@ -64,7 +64,6 @@ export interface Page {
   internalComponentName: string
   context: Record<string, unknown>
   updatedAt: number
-  slices: Record<string, string>
   pluginCreator___NODE: string
   pluginCreatorId: string
   ownerNodeId?: string
@@ -73,21 +72,12 @@ export interface Page {
   isCreatedByStatefulCreatePages: boolean
 }
 
-export interface Slice {
-  name: string
-  componentPath: string
-  componentChunkName: string
-  context: Record<string, unknown>
-  updatedAt: number
-}
-
 export interface ComponentState {
   componentPath: string
   componentChunkName: string
   query: string
   pages: Set<string>
   isInBootstrap: boolean
-  isSlice?: boolean
   Head?: boolean
 }
 

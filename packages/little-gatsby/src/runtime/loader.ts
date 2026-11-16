@@ -8,18 +8,6 @@ export interface PageData {
   matchPath?: string
   result: { data?: any; pageContext?: Record<string, any> }
   staticQueryHashes?: string[]
-  slicesMap?: Record<string, string>
-}
-
-export interface SliceData {
-  componentChunkName: string
-  result: { data?: any; sliceContext?: Record<string, any> }
-}
-
-export interface LoadedSlice {
-  component: any
-  data: any
-  sliceContext: Record<string, any>
 }
 
 export interface PageResources {
@@ -32,8 +20,6 @@ export interface PageResources {
     matchPath?: string
     webpackCompilationHash: string
   }
-  slicesMap: Record<string, string>
-  slices: Map<string, LoadedSlice>
   staticQueryHashes: string[]
   notFound?: boolean
 }
@@ -158,29 +144,9 @@ class PageLoader {
     return p
   }
 
-  private async loadSlice(sliceName: string): Promise<LoadedSlice | null> {
-    const fixed = sliceName.replace(/^\//, "")
-    const data = await fetchJson<SliceData>(`${__PATH_PREFIX__}/slice-data/${fixed}.json`)
-    if (!data) return null
-    const mod = await this.loadComponent(data.componentChunkName)
-    return {
-      component: mod.default,
-      data: data.result.data,
-      sliceContext: data.result.sliceContext ?? {},
-    }
-  }
-
   /** Builds page resources from page data that is already known (initial render / dev) */
   async resourcesFromPageData(pageData: PageData, notFound = false): Promise<PageResources> {
     const mod = await this.loadComponent(pageData.componentChunkName)
-    const slicesMap = pageData.slicesMap ?? {}
-    const slices = new Map<string, LoadedSlice>()
-    await Promise.all(
-      [...new Set(Object.values(slicesMap))].map(async (name) => {
-        const slice = await this.loadSlice(name)
-        if (slice) slices.set(name, slice)
-      }),
-    )
     return {
       component: mod.default,
       head: mod.Head,
@@ -191,8 +157,6 @@ class PageLoader {
         matchPath: pageData.matchPath,
         webpackCompilationHash: this.buildHash,
       },
-      slicesMap,
-      slices,
       staticQueryHashes: pageData.staticQueryHashes ?? [],
       notFound,
     }

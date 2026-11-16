@@ -15,7 +15,6 @@ import {
   type NavigateFn,
 } from "./router"
 import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
-import { SlicesMapContext, SlicesResultsContext } from "./slice"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
@@ -150,12 +149,12 @@ export interface AppRootProps {
 }
 
 /**
- * Everything around the page: plugin/static query/slice contexts, then wrapRootElement around the
+ * Everything around the page: plugin/static query contexts, then wrapRootElement around the
  * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
  * on the server (React 18: separate render) as in the browser.
  */
 function withAppContexts(props: AppRootProps, children: ReactNode) {
-  const { location, pageResources, runner } = props
+  const { location, runner } = props
   const nav = props.navigate ?? routerNavigate
   const basePath = __BASE_PATH__ || "/"
   const inner = (
@@ -173,11 +172,7 @@ function withAppContexts(props: AppRootProps, children: ReactNode) {
       <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
         <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
           <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
-            <SlicesMapContext.Provider value={pageResources.slicesMap}>
-              <SlicesResultsContext.Provider value={pageResources.slices}>
-                {wrapped}
-              </SlicesResultsContext.Provider>
-            </SlicesMapContext.Provider>
+            {wrapped}
           </HtmlAttributeCollectorContext.Provider>
         </StaticQueryUsageContext.Provider>
       </StaticQueryContext.Provider>

@@ -6,7 +6,7 @@ import ssrPlugins from "virtual:little-gatsby/ssr-plugins"
 import Html from "virtual:little-gatsby/html"
 import { createApiRunner } from "./api-runner"
 import { HeadRoot, Root } from "./app"
-import type { LoadedSlice, PageData, PageResources, SliceData } from "./loader"
+import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
@@ -18,8 +18,6 @@ export interface RenderPageInput {
   /** URL used as location while rendering (defaults to the page path) */
   url?: string
   pageData: PageData
-  /** slice name -> slice data (from slice-data/<name>.json) */
-  slices?: Record<string, SliceData>
   /** module entry script URLs */
   scripts: string[]
   modulePreloads?: string[]
@@ -125,24 +123,6 @@ function withKeys(list: ReactNode[], prefix: string): ReactNode[] {
   )
 }
 
-async function loadSlices(
-  pageData: PageData,
-  slices: Record<string, SliceData> = {},
-): Promise<Map<string, LoadedSlice>> {
-  const result = new Map<string, LoadedSlice>()
-  for (const name of new Set(Object.values(pageData.slicesMap ?? {}))) {
-    const data = slices[name]
-    if (!data) continue
-    const mod = await components[data.componentChunkName]!()
-    result.set(name, {
-      component: mod.default,
-      data: data.result.data,
-      sliceContext: data.result.sliceContext ?? {},
-    })
-  }
-  return result
-}
-
 /**
  * Renders a page to a complete HTML document – the equivalent of Gatsby's `static-entry`.
  * Implements `replaceRenderer`, `onRenderBody`, `onPreRenderHTML`, `wrapRootElement`,
@@ -168,8 +148,6 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       matchPath: pageData.matchPath,
       webpackCompilationHash: input.buildHash ?? "",
     },
-    slicesMap: pageData.slicesMap ?? {},
-    slices: await loadSlices(pageData, input.slices),
     staticQueryHashes: pageData.staticQueryHashes ?? [],
   }
 

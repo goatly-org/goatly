@@ -9,7 +9,6 @@ export interface RenderTask {
   matchPath?: string
   /** JSON string of `{ data, pageContext }` */
   resultJson: string
-  slicesMap: Record<string, string>
   assets: { scripts: string[]; modulePreloads: string[]; stylesheets: string[] }
   pageDataUrl: string
   htmlFile: string
@@ -22,7 +21,6 @@ export interface RendererOptions {
   inlinePageData: boolean
   inlineCss: boolean
   publicDir: string
-  slices: Record<string, unknown>
   generator: string
 }
 
@@ -79,12 +77,11 @@ export async function createRenderer(options: RendererOptions) {
       ...(task.matchPath ? { matchPath: task.matchPath } : {}),
       result,
       staticQueryHashes: [] as string[],
-      slicesMap: task.slicesMap,
+      slicesMap: {},
     }
     const { html, staticQueryHashes } = await renderPage({
       pagePath: task.pagePath,
       pageData,
-      slices: options.slices,
       scripts: task.assets.scripts,
       modulePreloads: task.assets.modulePreloads,
       stylesheets: options.inlineCss ? [] : task.assets.stylesheets,
@@ -97,7 +94,7 @@ export async function createRenderer(options: RendererOptions) {
     const pageDataJson =
       `{"componentChunkName":${JSON.stringify(task.componentChunkName)},"path":${JSON.stringify(task.pagePath)},` +
       (task.matchPath ? `"matchPath":${JSON.stringify(task.matchPath)},` : "") +
-      `"result":${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":${JSON.stringify(task.slicesMap)}}`
+      `"result":${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":{}}`
     await Promise.all([ensureDir(task.htmlFile), ensureDir(task.pageDataFile)])
     await Promise.all([
       fs.promises.writeFile(task.pageDataFile, pageDataJson),

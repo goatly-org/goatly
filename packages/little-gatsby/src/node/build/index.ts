@@ -195,33 +195,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })()
   bundlePromise.catch(() => {})
 
-  // ---- slice queries ------------------------------------------------------------------------
-  const sliceNames = [...state.slices.keys()]
-  const sliceData: Record<string, unknown> = {}
-  for (const [name, slice] of state.slices) {
-    const component = state.components.get(slice.componentPath)
-    let data: unknown
-    if (component?.query) {
-      const res = await runGraphQL(component.query, { ...slice.context }, `slice--${name}`)
-      if (res.errors?.length) {
-        queryErrors++
-        reporter.error(
-          `Error running slice query for "${name}":\n${res.errors.map((e) => e.message).join("\n")}`,
-        )
-      }
-      data = res.data
-    }
-    sliceData[name] = {
-      componentChunkName: slice.componentChunkName,
-      result: { data, sliceContext: slice.context },
-    }
-    await writeJson(path.join(publicDir, "slice-data", `${name}.json`), sliceData[name])
-  }
-  const defaultSlicesMap = Object.fromEntries(sliceNames.map((n) => [n, n]))
-  const sliceComponents = sliceNames.length
-    ? [...state.slices.values()].map((s) => s.componentPath)
-    : []
-
   // ---- render setup (once the bundles exist) ----------------------------------------------
   const pages = [...state.pages.values()]
   const pagePrefix = program.prefixPaths
@@ -238,7 +211,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const ssrHash = hashString(
       fs.readFileSync(ssrBundle, "utf8") +
         JSON.stringify(manifest) +
-        JSON.stringify(sliceData) +
         // render options that change the output
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
@@ -254,7 +226,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlinePageData: !!config.inlinePageData,
       inlineCss: !!config.inlineCss,
       publicDir,
-      slices: sliceData,
       generator: GENERATOR,
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
@@ -398,8 +369,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       base,
       pagePrefix,
       publicDir,
-      defaultSlicesMap,
-      sliceComponents,
       ssrHash: s.ssrHash,
       previous,
     }))
@@ -467,10 +436,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
     renderProgress.start()
     const assets = new AssetResolver(setup.manifest, program.directory, base)
-    const outdated: Array<{ page: Page; slicesMap: Record<string, string> }> = []
+    const outdated: Page[] = []
     for (const page of pages) {
-      const slicesMap = { ...defaultSlicesMap, ...page.slices }
-      const digest = htmlDigest(page, slicesMap, nextQueries.pages[page.path]!.r)
+      const digest = htmlDigest(page, nextQueries.pages[page.path]!.r)
       nextState.pages[page.path] = digest
       if (
         previous?.ssrHash === setup.ssrHash &&
@@ -481,16 +449,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         skipped++
         continue
       }
-      outdated.push({ page, slicesMap })
+      outdated.push(page)
     }
     renderProgress.tick(skipped)
     // results of unchanged queries are read from page-data.json right before rendering
-    const toTask = async ({ page, slicesMap }: (typeof outdated)[number]): Promise<RenderTask> => {
+    const toTask = async (page: Page): Promise<RenderTask> => {
       let resultJson = results.get(page.path) ?? readCachedResult(publicDir, page.path)
       if (resultJson === undefined) {
         // the cached result is gone: run the query after all
         resultJson = await runPageQuery(page)
-        nextState.pages[page.path] = htmlDigest(page, slicesMap, nextQueries.pages[page.path]!.r)
+        nextState.pages[page.path] = htmlDigest(page, nextQueries.pages[page.path]!.r)
       }
       results.delete(page.path)
       const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
@@ -499,8 +467,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         componentChunkName: page.componentChunkName,
         matchPath: page.matchPath,
         resultJson,
-        slicesMap,
-        assets: assets.forComponents([page.componentPath, ...sliceComponents]),
+        assets: assets.forComponents([page.componentPath]),
         pageDataUrl: `${pagePrefix}/page-data/${fixed}/page-data.json`,
         htmlFile: generateHtmlPath(publicDir, page.path),
         pageDataFile: generatePageDataPath(publicDir, page.path),

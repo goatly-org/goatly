@@ -194,7 +194,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     expect(head).toMatch(/<meta name="root-ctx" content="root-ctx"/)
   })
 
-  it("records static queries used only by the Head and renders slices", () => {
+  it("records static queries used only by the Head", () => {
     const pageData = JSON.parse(read("page-data/head-only-sq/page-data.json"))
     expect(pageData.staticQueryHashes).toHaveLength(1)
     expect(
@@ -202,7 +202,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         path.join(site, "public/page-data/sq/d", `${pageData.staticQueryHashes[0]}.json`),
       ),
     ).toBe(true)
-    expect(read("index.html")).toContain("Hi from slice")
+    expect(read("index.html")).toContain("Hi from the header")
   })
 
   it("does not server-render Script components and builds client-only routes", () => {
@@ -264,7 +264,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       expect(state.title).toBe(`Home | ${SITE_TITLE}`)
       expect(state.description).toBe("Home page")
       expect(state.canonical).toBe(1)
-      expect(await page.isVisible("[data-testid=slice]")).toBe(true)
+      expect(await page.isVisible("[data-testid=header]")).toBe(true)
       expect(errors).toEqual([])
       await page.close()
     })
@@ -307,7 +307,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
         expectCleanHead(await headState(page))
       }
-      expect(await page.isVisible("[data-testid=slice]")).toBe(true)
+      expect(await page.isVisible("[data-testid=header]")).toBe(true)
       expect(errors).toEqual([])
       await page.close()
     })

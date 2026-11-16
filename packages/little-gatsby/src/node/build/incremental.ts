@@ -191,10 +191,8 @@ export function classifyPages(options: {
 }
 
 /** Digest of everything the HTML/page-data of a page depends on (besides the renderer). */
-export function htmlDigest(page: Page, slicesMap: Record<string, string>, resultHash: string) {
-  return hashString(
-    `${page.componentChunkName}|${page.matchPath ?? ""}|${resultHash}|${JSON.stringify(slicesMap)}`,
-  )
+export function htmlDigest(page: Page, resultHash: string) {
+  return hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultHash}`)
 }
 
 /** The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json. */

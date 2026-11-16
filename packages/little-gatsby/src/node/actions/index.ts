@@ -381,7 +381,6 @@ export function createPage(
     isCreatedByStatefulCreatePages: actionOptions.traceId === "initial-createPagesStatefully",
     context: page.context || {},
     updatedAt: Date.now(),
-    slices: page.slices || {},
     pluginCreator___NODE: (plugin?.id as string) ?? "",
     pluginCreatorId: (plugin?.id as string) ?? "",
     mode: "SSG",
@@ -468,30 +467,17 @@ export function deletePage(page: { path: string; component?: string }) {
     store.dispatch({ type: "DELETE_NODE", plugin: { name: "internal-data-bridge" }, payload: node })
 }
 
+let warnedSlices = false
+/** Gatsby's `createSlice` – Slices are not supported by little-gatsby (`<Slice>` fails the build). */
 export function createSlice(
   input: { id: string; component: string; context?: Record<string, unknown> },
   plugin?: ActionPlugin | null,
 ) {
-  if (!input?.id)
-    reporter.panic(`${pluginDisplayName(plugin)} must set the "id" when creating a slice`)
-  if (!input.component || !path.isAbsolute(input.component)) {
-    reporter.panic(
-      `${pluginDisplayName(plugin)} must set the absolute path to the slice component when creating a slice`,
-    )
-  }
-  const { program } = store.getState()
-  const component = slash(input.component)
-  store.dispatch({
-    type: "CREATE_SLICE",
-    plugin,
-    payload: {
-      name: input.id,
-      componentPath: component,
-      componentChunkName: generateComponentChunkName(component, program.directory, "slice"),
-      context: input.context ?? {},
-      updatedAt: Date.now(),
-    },
-  })
+  if (warnedSlices) return
+  warnedSlices = true
+  reporter.warn(
+    `${pluginDisplayName(plugin)} created the slice "${input?.id}": Gatsby Slices are not supported by little-gatsby. Render the slice component directly (pages rendering <Slice> fail to build).`,
+  )
 }
 
 export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlugin | null) {

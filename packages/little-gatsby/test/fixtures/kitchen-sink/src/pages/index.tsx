@@ -1,4 +1,5 @@
-import { Link, Slice, graphql, type PageProps } from "gatsby"
+import { Link, graphql, type PageProps } from "gatsby"
+import Header from "../components/header"
 
 type Data = {
   allProduct: { nodes: Array<{ name: string; gatsbyPath: string; priceLabel: string }> }
@@ -7,7 +8,7 @@ type Data = {
 export default function Index({ data }: PageProps<Data>) {
   return (
     <main>
-      <Slice alias="header" title="(index)" />
+      <Header greeting="Hello from a header" title="(index)" />
       <h1>Products</h1>
       <ul>
         {data.allProduct.nodes.map((p) => (

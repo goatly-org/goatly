@@ -21,7 +21,7 @@ async function developSession(port: number, env: Record<string, string> = {}) {
   return exited
 }
 
-describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPrefix, trailingSlash never)", () => {
+describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, trailingSlash never)", () => {
   beforeAll(() => {
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
@@ -47,13 +47,20 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPre
     expect(read("index.html")).toContain('href="/prefix/products/product-1"')
   })
 
-  it("renders slices with sliceContext and placeholder props", () => {
+  it("writes page-data in Gatsby's format (without slices)", () => {
     expect(read("index.html")).toMatch(
-      /<header data-testid="slice">Hello from a slice(<!-- -->)? (<!-- -->)?\(index\)<\/header>/,
+      /<header data-testid="header">Hello from a header(<!-- -->)? (<!-- -->)?\(index\)<\/header>/,
     )
-    expect(JSON.parse(read("slice-data/header.json")).result.sliceContext.greeting).toBe(
-      "Hello from a slice",
-    )
+    const pageData = JSON.parse(read("page-data/products/product-1/page-data.json"))
+    expect(Object.keys(pageData).sort()).toEqual([
+      "componentChunkName",
+      "path",
+      "result",
+      "slicesMap",
+      "staticQueryHashes",
+    ])
+    expect(pageData.slicesMap).toEqual({})
+    expect(fs.existsSync(path.join(site, "public/slice-data"))).toBe(false)
   })
 
   it("applies the path prefix to assets, page data and withPrefix", () => {

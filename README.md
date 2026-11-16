@@ -4,7 +4,7 @@ A Gatsby-compatible static site generator built on **Vite 8 (Rolldown)**, **oxc*
 
 little-gatsby implements Gatsby 5's **Node, SSR and Browser APIs with the same method signatures** (the
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
-Route API, Head API, Slices, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
+Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it.
 
@@ -174,7 +174,7 @@ With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by
 `schema.build*Type`, `tracing`, `parentSpan`, `traceId`, `graphql` (where Gatsby provides it).
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
-`createPage`, `deletePage`, `createSlice`, `createRedirect`, `createTypes`, `createFieldExtension`,
+`createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
 `addThirdPartySchema`, `printTypeDefinitions`, `createResolverContext`, `createJobV2` (runs
 `gatsby-worker` jobs), `createJob`/`setJob`/`endJob`, `setPluginStatus`, `setRequestHeaders`,
 `enableStatefulSourceNodes`, `unstable_createNodeManifest`, `addRemoteFileAllowedUrl`,
@@ -199,7 +199,7 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `registerServiceWorker` + `onServiceWorker*`.
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
-`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Slice`, `Script` (`post-hydrate`, `idle`),
+`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
 `PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
@@ -231,6 +231,8 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 - Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
+- Slices: `createSlice` logs a warning and is ignored, and a page rendering `<Slice>` fails to build.
+  Render the slice component directly. `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
 - `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.
