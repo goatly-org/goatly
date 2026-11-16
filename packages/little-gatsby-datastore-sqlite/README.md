@@ -14,7 +14,8 @@ export default {
 
 - Nodes live in a SQLite database at `.cache/data/nodes.sqlite`. It uses the runtime's built-in SQLite (`node:sqlite` on
   Node.js ≥ 22.18, `bun:sqlite` on Bun), so there are no native dependencies.
-- Only recently used nodes stay deserialized in memory (an LRU of `cacheSize` nodes, default 10,000).
+- Only recently used nodes stay deserialized in memory (an LRU of `cacheSize` nodes, default 10,000,
+  and 2,000 in query workers, which read most nodes once per page).
   A small type index keeps `countNodes()`, `getTypes()` and node ids per type cheap.
 - Query workers open the same database read-only instead of loading a copy of all nodes. The build
   starts query workers based on the available memory, so large sites keep their parallelism.
@@ -30,6 +31,9 @@ export default {
 Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `sqliteCacheMb` (SQLite
 page cache per connection, default 64).
 
+At 200k posts (400k nodes) the benchmark site builds with 3.5 GB peak memory instead of 7.4 GB with
+the memory store, and faster (see "Large sites" in the main README).
+
 ## Things to know
 
 - **Nodes are immutable.** Writes are buffered and serialized in batches of 1,000. After that, reads
@@ -42,8 +46,10 @@ page cache per connection, default 64).
 - **CPU for memory.** A query that touches every node of a type deserializes those nodes, so builds
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than with the memory store. Page queries that read a few nodes each are about as fast.
-- Plugins that call `getNodes()` / `getNodesByType()` still get complete arrays. That loads all those
-  nodes at once, as with any store.
+- Plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes when an element is
+  read, in chunks and without filling the cache. Plugins often keep such a list without reading most
+  of it (gatsby-transformer-remark keeps every File node). A plugin that does read every element still
+  loads all of those nodes, as with any store.
 - The database is a cache. It is rebuilt when little-gatsby's cache is invalidated, when the schema
   version changes, and when it was written by the other runtime (Node.js and Bun serialize values
   differently). Nodes of a run that did not finish (a crash, Ctrl+C while sourcing) are not

@@ -45,23 +45,23 @@ All builds use identical site files and content, on the same 4-core / 15 GB Linu
 
 | 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **47.9 s** (2.6× faster) | **41.9 s** (3.0× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **6.4 s** (3.7× faster) |  **4.2 s** (5.6× faster) |
-| **Warm build**, one post edited                    |    **31.0 s** |  **9.6 s** (3.2× faster) |  **6.4 s** (4.9× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.4 s** (3.3× faster) |  **7.2 s** (4.7× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **50.4 s** (2.5× faster) | **40.4 s** (3.1× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **5.5 s** (4.3× faster) |  **4.4 s** (5.4× faster) |
+| **Warm build**, one post edited                    |    **31.0 s** |  **8.6 s** (3.6× faster) |  **6.3 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **9.8 s** (3.5× faster) |  **7.2 s** (4.7× faster) |
 
 Peak memory of the whole process tree (all processes and worker threads), in MB:
 
 |                      | Gatsby PSS | Gatsby anon | Node PSS | Node anon | Bun PSS | Bun anon |
 | -------------------- | ---------: | ----------: | -------: | --------: | ------: | -------: |
-| Cold build           |      4,245 |       3,771 |    2,649 |     2,582 |   2,002 |    1,943 |
-| Nothing changed      |      2,136 |       1,371 |      817 |       746 |     717 |      664 |
-| One post edited      |      3,183 |       1,968 |    1,127 |     1,061 |     796 |      750 |
-| Post template edited |      2,613 |       1,561 |      923 |       858 |     807 |      754 |
+| Cold build           |      4,245 |       3,771 |    1,702 |     1,638 |   1,773 |    1,713 |
+| Nothing changed      |      2,136 |       1,371 |      739 |       672 |     671 |      620 |
+| One post edited      |      3,183 |       1,968 |      776 |       710 |     771 |      713 |
+| Post template edited |      2,613 |       1,561 |      842 |       777 |     828 |      772 |
 
 - **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
   fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 2,709 MB for little-gatsby on Node,
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,765 MB for little-gatsby on Node,
   which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
 - Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
@@ -75,9 +75,9 @@ Where the time goes (cold build):
 
 | Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
 | ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
-| Source & transform nodes      |                     19.1 s |                                      6.1 s |                2.9 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 1.0 s (Rolldown, in parallel with queries) |                1.4 s |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              38.8 s (3 workers, pipelined) |               35.8 s |
+| Source & transform nodes      |                     19.1 s |                                      6.0 s |                3.1 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                1.2 s |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              41.6 s (3 workers, pipelined) |               34.0 s |
 
 Notes:
 
@@ -96,7 +96,66 @@ Notes:
   `node measure.mjs -- bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build` and
   `node measure.mjs -- node node_modules/gatsby/cli.js build`, run one after the other on a quiet machine.
 
-Why it is faster:
+### Large sites (100k+ pages)
+
+The same benchmark site with 100,000 and 200,000 posts: 105,022 / 210,022 pages, 200k / 400k nodes.
+Each row is a cold build followed by a warm build with nothing changed, on the 4-core / 15 GB
+machine, with 3 query workers. The exception is the memory store at 200k: there was only room for 2
+workers (about 3.3 GB each), and the build said so.
+
+| Posts | Datastore        | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
+| ----: | ---------------- | ------- | ---------: | -------: | ---------: | -------: |
+|  100k | memory (default) | Node    |      270 s |   5.3 GB |     29.9 s |   2.1 GB |
+|  100k | SQLite           | Node    |      268 s |   2.4 GB |     28.9 s |   1.6 GB |
+|  100k | memory (default) | Bun     |      218 s |   5.4 GB |     19.3 s |   2.2 GB |
+|  100k | SQLite           | Bun     |      226 s |   3.3 GB |     20.0 s |   1.7 GB |
+|  200k | memory (default) | Node    |      680 s |   7.4 GB |     61.9 s |   3.5 GB |
+|  200k | SQLite           | Node    |      537 s |   3.5 GB |     62.0 s |   2.5 GB |
+
+The **memory store** (default) keeps every node in memory, and so does each query worker, which
+rebuilds the data layer from a node snapshot. It handles these sizes:
+
+- The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's memory.
+  `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
+- The number of query workers depends on the free memory: each one needs about 1.25 × the main
+  thread's heap. If the configured number doesn't fit, the build uses fewer workers and says so.
+- The node snapshot for workers and the next build is written in chunks of 2,000 nodes, so it never
+  needs one buffer for all nodes.
+- Worker heap limits apply to the workers themselves (`LITTLE_GATSBY_WORKER_HEAP_MB` overrides them),
+  and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
+  default). Without that, V8 lets each heap grow to about 4× its live size before collecting. This
+  took the 200k peak from 11.2 GB to 7.4 GB.
+
+The **SQLite store** ([`little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite))
+keeps nodes on disk and only recently used ones in memory. Query workers read the same database
+instead of copying all nodes, and plugins get node lists that load nodes only when read. At 200k
+posts the build needs less than half the memory and is faster too: all 3 workers fit, and they start
+without rebuilding the data layer. The trade-off is CPU when queries read every node of a type, which makes
+`createPages` slower when it lists every post. Use it when the memory store's peak gets close to the
+machine's memory, or to keep all workers on a smaller machine.
+
+```ts
+// gatsby-config.ts
+import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
+export default { datastore: sqliteDataStore() }
+```
+
+Other limits that large sites hit, and what little-gatsby does about them:
+
+- **inotify watches** (`ENOSPC`): `gatsby-source-filesystem` starts a chokidar watcher even in
+  `gatsby build`. During builds plugins get a chokidar that only lists files
+  (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
+- **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
+  `gatsby-transformer-remark` opening all of them at once.
+- **Warm builds** don't read every node. Node changes recorded by actions are applied to the previous
+  build's node digests, inference results of unchanged node types are reused, unchanged nodes and
+  pages are only touched (the SQLite store answers from its digest index), and stale nodes are found
+  through the store's indexes.
+- Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
+  `FAST_HASH=1 DATASTORE=sqlite node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  (without `DATASTORE` for the memory store).
+
+### Why it is faster
 
 - Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
 - **Parallel query running** in worker threads, which rebuild the data layer from a node snapshot. The same
