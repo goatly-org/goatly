@@ -68,7 +68,12 @@ export function createQueryWorkers(
       state.dead = e
       state.onDeath?.(e)
     }
-    worker.on("error", (e) => die(e instanceof Error ? e : new Error(String(e))))
+    worker.on("error", (e) => {
+      const error = e instanceof Error ? e : new Error(String(e))
+      if ((error as NodeJS.ErrnoException).code === "ERR_WORKER_OUT_OF_MEMORY")
+        error.message = `A query worker ran out of memory (heap limit ${options.heapLimitMb ?? "default"} MB). Set LITTLE_GATSBY_WORKER_HEAP_MB to a higher limit (MB).\n${error.message}`
+      die(error)
+    })
     worker.on("exit", (code) => die(new Error(`query worker exited with code ${code}`)))
     const ready = new Promise<void>((resolve, reject) => {
       worker.on("message", (msg: FromWorker) => {

@@ -1,5 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
+import v8 from "node:v8"
+import vm from "node:vm"
 
 const MB = 1024 * 1024
 
@@ -61,4 +63,39 @@ export function planQueryWorkers(options: {
           ? 1536
           : Math.max(2048, Math.ceil(perWorkerMb * 1.5)),
   }
+}
+
+const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
+
+/**
+ * V8 settings for a build (Node only, process-wide, read by isolates created afterwards):
+ * - `--max-old-space-size` given to the main thread (the bin sets 75% of the memory) would also be
+ *   every worker's limit and override their `resourceLimits`: reset, so worker limits apply
+ * - V8 lets a heap grow to about 4× its live size before a major GC once its limit is 2 GB or more;
+ *   `--heap-growing-percent` keeps heaps closer to their live size (LITTLE_GATSBY_HEAP_GROWING_PERCENT,
+ *   0: V8's default)
+ */
+export function configureBuildHeap() {
+  if (isBun) return
+  try {
+    v8.setFlagsFromString("--max-old-space-size=0")
+    const growing = Number(process.env.LITTLE_GATSBY_HEAP_GROWING_PERCENT ?? 50)
+    if (growing > 0) v8.setFlagsFromString(`--heap-growing-percent=${Math.round(growing)}`)
+  } catch {}
+}
+
+/** A full, memory-reducing GC (releases heap pages, not only objects) – e.g. before workers start. */
+export function collectGarbage() {
+  try {
+    if (isBun) {
+      ;(globalThis as any).Bun?.gc?.(true)
+      return
+    }
+    let gc = (globalThis as any).gc as ((options?: unknown) => void) | undefined
+    if (typeof gc !== "function") {
+      v8.setFlagsFromString("--expose-gc")
+      gc = vm.runInNewContext("gc")
+    }
+    gc!({ type: "major", execution: "sync", flavor: "last-resort" })
+  } catch {}
 }

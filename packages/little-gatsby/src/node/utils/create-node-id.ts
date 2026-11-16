@@ -23,7 +23,7 @@ export function uuidv5(name: string, namespace: string): string {
   return bytesToUuid(bytes)
 }
 
-const namespaceCache = new Map<string, Map<string, string>>()
+const namespaceUuids = new Map<string, string>()
 
 /**
  * Generate a stable, unique node id. Matches `gatsby/dist/utils/create-node-id`.
@@ -34,16 +34,10 @@ export function createNodeId(id: string | number, namespace = ""): string {
   else if (typeof input !== "string") {
     throw new Error(`createNodeId() expects a string or number, received ${typeof input}`)
   }
-  let cache = namespaceCache.get(namespace)
-  if (!cache) {
-    cache = new Map()
-    namespaceCache.set(namespace, cache)
+  let ns = namespaceUuids.get(namespace)
+  if (ns === undefined) {
+    ns = namespace === "" ? SEED_CONSTANT : uuidv5(namespace, SEED_CONSTANT)
+    namespaceUuids.set(namespace, ns)
   }
-  let result = cache.get(input)
-  if (result === undefined) {
-    const ns = namespace === "" ? SEED_CONSTANT : uuidv5(namespace, SEED_CONSTANT)
-    result = uuidv5(input, ns)
-    cache.set(input, result)
-  }
-  return result
+  return uuidv5(input, ns)
 }

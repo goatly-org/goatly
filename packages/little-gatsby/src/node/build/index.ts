@@ -42,8 +42,9 @@ import {
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
+import { clearQueryEngineCaches } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
-import { planQueryWorkers } from "../utils/memory"
+import { collectGarbage, configureBuildHeap, planQueryWorkers } from "../utils/memory"
 import type { Page } from "../types"
 
 export interface BuildOptions {
@@ -129,6 +130,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   process.env.NODE_ENV = "production"
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
+  configureBuildHeap()
   await bootstrap({
     directory: options.directory,
     command: "build",
@@ -136,6 +138,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     verbose: options.verbose,
   })
   timings.bootstrap = performance.now() - t0
+  clearQueryEngineCaches()
+  store.getState().nodesTouched.clear()
   const state = store.getState()
   const { program, config } = state
   const publicDir = program.publicDir
@@ -256,6 +260,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   ) {
     nodeStates = applyNodeChanges(previousQueries.nodes, getNodeChanges())
     if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
+  } else if (!datastoreRestored) {
+    // nothing restored: every node was created by this run and its change recorded
+    nodeStates = applyNodeChanges(Object.create(null), getNodeChanges())
+    if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
   }
   const nextQueries = createQueryState(
     schemaHash,
@@ -351,6 +359,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       fs.mkdirSync(path.dirname(inferenceFile), { recursive: true })
       fs.writeFileSync(inferenceFile, v8.serialize(inference))
     }
+    // the workers start with the main thread's bootstrap garbage collected
+    collectGarbage()
     const queryWorkers: QueryWorkers = createQueryWorkers(
       workerPlan.count,
       {

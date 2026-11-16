@@ -139,6 +139,30 @@ describe("lazy datastores in the query engine", () => {
     setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
   })
 
+  it("gives plugins lazy node lists that load nodes only when read", async () => {
+    const { ds } = await setup("sqlite")
+    const store = ds as any
+    store.cache.clear()
+    const { getNodesByType, getNodes } = await import("../src/node/datastore")
+    const posts = getNodesByType("Post")
+    expect(Array.isArray(posts)).toBe(true)
+    expect(posts).toHaveLength(POSTS)
+    // nothing loaded until an element is read, and reading does not fill the store's cache
+    expect(store.cache.size).toBe(0)
+    expect(posts[1234]!.title).toBe("Post 1234")
+    expect(posts.find((p) => p.slug === "/post-7/")!.id).toBe("p7")
+    expect(posts.filter((p) => (p.views as number) === 0).length).toBeGreaterThan(0)
+    expect([...posts].map((p) => p.id).slice(0, 3)).toEqual(["p0", "p1", "p2"])
+    expect(JSON.parse(JSON.stringify(posts.slice(0, 2))).map((p: any) => p.id)).toEqual([
+      "p0",
+      "p1",
+    ])
+    expect(store.cache.size).toBe(0)
+    expect(getNodes()).toHaveLength(POSTS + 2)
+    ds!.close()
+    setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
+  })
+
   it("touches unchanged nodes and pages without loading them", async () => {
     const { ds } = await setup("sqlite")
     const store = ds as any

@@ -517,7 +517,7 @@ export interface DataStore {
   /** `internal.contentDigest` of a node without loading it (unchanged nodes are only touched) */
   getNodeDigest?(id: string): string | undefined
   /** batched lookup in the order of `ids` (lazy stores) */
-  getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
+  getNodesByIds?(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
   getNode(id: string): Node | undefined
   getTypes(): string[]
   countNodes(typeName?: string): number

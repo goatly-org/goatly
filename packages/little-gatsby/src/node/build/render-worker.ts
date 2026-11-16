@@ -38,11 +38,13 @@ export async function createRenderer(options: RendererOptions) {
   const renderPage = mod.renderPage as (
     input: any,
   ) => Promise<{ html: string; staticQueryHashes: string[] }>
+  // (bounded: two directories per page would otherwise grow with the site)
   const createdDirs = new Set<string>()
   const ensureDir = async (file: string) => {
     const dir = path.dirname(file)
     if (createdDirs.has(dir)) return
     await fs.promises.mkdir(dir, { recursive: true })
+    if (createdDirs.size >= 4096) createdDirs.clear()
     createdDirs.add(dir)
   }
   const inlineStyles = async (hrefs: string[]) => {
