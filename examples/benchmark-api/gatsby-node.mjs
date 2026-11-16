@@ -6,6 +6,8 @@ import path from "node:path"
 // - "delta": only the first build fetches every post. Later builds fetch the posts changed since the
 //   last sync and the list of ids (to delete removed posts), like the delta syncs of CMS source
 //   plugins. The nodes of the other posts are kept with enableStatefulSourceNodes.
+// The checkpoint of the last sync is a node (BenchmarkApiSync), not a cache entry: nodes and plugin
+// caches are persisted separately, and the checkpoint must describe the nodes a build starts from.
 const apiUrl = (process.env.API_URL ?? "http://127.0.0.1:4100").replace(/\/+$/, "")
 const sync = process.env.API_SYNC === "delta" ? "delta" : "full"
 const perPage = 100
@@ -55,12 +57,14 @@ export const createSchemaCustomization = ({ actions }) => {
       readingTime: Int!
       body: String!
     }
+    type BenchmarkApiSync implements Node @dontInfer {
+      syncedAt: String!
+    }
   `)
 }
 
 export const sourceNodes = async ({
   actions,
-  cache,
   createNodeId,
   createContentDigest,
   getNode,
@@ -83,34 +87,42 @@ export const sourceNodes = async ({
       fetched.push(id)
     }
   }
+  // the API, the time of the last sync and the ids of the posts that have nodes
+  const checkpointId = createNodeId("BenchmarkApiSync")
+  const saveCheckpoint = (syncedAt, ids) => {
+    const checkpoint = { apiUrl, syncedAt, ids }
+    createNode({
+      ...checkpoint,
+      id: checkpointId,
+      parent: null,
+      children: [],
+      internal: { type: "BenchmarkApiSync", contentDigest: createContentDigest(checkpoint) },
+    })
+  }
   const start = performance.now()
   const done = (what) =>
     reporter.info(
       `${what} from ${apiUrl} (${sync} sync) in ${((performance.now() - start) / 1000).toFixed(2)}s`,
     )
 
-  if (sync === "full") {
-    await fetchPosts("", createPostNodes)
+  const checkpoint = getNode(checkpointId)
+  if (sync === "full" || checkpoint?.apiUrl !== apiUrl) {
+    // every post, without enableStatefulSourceNodes: the nodes of posts that are gone (or that came
+    // from another API) are deleted as stale nodes
+    const first = await fetchPosts("", createPostNodes)
+    saveCheckpoint(first.syncedAt, fetched)
     return done(`Fetched ${fetched.length} posts`)
   }
 
   enableStatefulSourceNodes()
-  // { syncedAt, ids }: the time of the last sync and the ids of the posts that have nodes
-  const state = await cache.get("sync")
-  // (without the nodes of the last sync, e.g. after deleting .cache/data, everything is fetched again)
-  if (!state || (state.ids.length && !getNode(nodeId(state.ids[0])))) {
-    const first = await fetchPosts("", createPostNodes)
-    await cache.set("sync", { syncedAt: first.syncedAt, ids: fetched })
-    return done(`Fetched ${fetched.length} posts`)
-  }
   const first = await fetchPosts(
-    `updated_since=${encodeURIComponent(state.syncedAt)}`,
+    `updated_since=${encodeURIComponent(checkpoint.syncedAt)}`,
     createPostNodes,
   )
   const { ids } = await getJson("/posts/ids")
   const current = new Set(ids)
   let deleted = 0
-  for (const id of state.ids) {
+  for (const id of checkpoint.ids) {
     if (current.has(id)) continue
     const node = getNode(nodeId(id))
     if (node) {
@@ -120,7 +132,7 @@ export const sourceNodes = async ({
   }
   // (with the posts fetched now: one deleted after the request for the ids is deleted next time)
   for (const id of fetched) current.add(id)
-  await cache.set("sync", { syncedAt: first.syncedAt, ids: [...current] })
+  saveCheckpoint(first.syncedAt, [...current])
   done(`Fetched ${fetched.length} changed posts, deleted ${deleted}`)
 }
 
