@@ -25,7 +25,7 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toContain("January 15, 2024")
   })
 
-  it("puts Head export output (React 19 hoisting) and <html lang> into the document", () => {
+  it("puts Head export output and <html lang> into the document", () => {
     const html = read("about/index.html")
     expect(html).toMatch(/<html lang="en">/)
     const head = html.slice(0, html.indexOf("</head>"))

@@ -19,6 +19,8 @@ import { SlicesMapContext, SlicesResultsContext } from "./slice"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
+import { LEGACY_REACT } from "./react-compat"
+import { HeadPortal } from "./head-sync"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
 
@@ -105,9 +107,11 @@ function PageRenderer({
 }
 
 /**
- * React 19 native Head support: the page's `Head` export is rendered inside the app tree.
- * `<title>`, `<meta>` and `<link>` are hoisted into `<head>` by React itself (during SSR the
- * hoisted preamble is moved into the document head, during hydration React adopts it).
+ * Renders the page's `Head` export.
+ * - React 19: inside the app tree. React hoists `<title>`, `<meta>` and `<link>` into `<head>` itself
+ *   (SSR: the hoisted preamble is moved into the document head; hydration adopts it).
+ * - React 18: inside the app tree too, but through `HeadPortal` (a detached element synced into
+ *   `document.head`) on the client, and separately through `HeadRoot` + `headMarkup` on the server.
  */
 function HeadRenderer({
   location,
@@ -146,33 +150,18 @@ export interface AppRootProps {
 }
 
 /**
- * The application tree. Used *identically* for SSR (build & develop) and for hydration,
- * so `React.useId()` and any other tree-position based logic produce matching results.
+ * Everything around the page: plugin/static query/slice contexts, then wrapRootElement around the
+ * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
+ * on the server (React 18: separate render) as in the browser.
  */
-export function AppRoot(props: AppRootProps) {
-  const { location, pageResources, runner, onCommit, onBeforePaint } = props
+function withAppContexts(props: AppRootProps, children: ReactNode) {
+  const { location, pageResources, runner } = props
   const nav = props.navigate ?? routerNavigate
-  useIsoLayoutEffect(() => {
-    onBeforePaint?.(location)
-  }, [location.key, location.pathname, pageResources])
-  useEffect(() => {
-    onCommit?.(location, pageResources)
-  }, [location.key, location.pathname, pageResources])
-
   const basePath = __BASE_PATH__ || "/"
   const inner = (
     <LocationContext.Provider value={{ location, navigate: nav }}>
       <BaseContext.Provider value={{ baseuri: basePath, basepath: basePath }}>
-        <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
-          <PageRenderer
-            location={location}
-            pageResources={pageResources}
-            runner={runner}
-            nav={nav}
-          />
-        </div>
-        <RouteAnnouncer location={location} />
-        <HeadRenderer location={location} pageResources={pageResources} />
+        {children}
       </BaseContext.Provider>
     </LocationContext.Provider>
   )
@@ -193,6 +182,42 @@ export function AppRoot(props: AppRootProps) {
         </StaticQueryUsageContext.Provider>
       </StaticQueryContext.Provider>
     </ApiRunnerContext.Provider>
+  )
+}
+
+/**
+ * The application tree. Used *identically* for SSR (build & develop) and for hydration,
+ * so `React.useId()` and any other tree-position based logic produce matching results.
+ */
+export function AppRoot(props: AppRootProps) {
+  const { location, pageResources, runner, onCommit, onBeforePaint } = props
+  const nav = props.navigate ?? routerNavigate
+  useIsoLayoutEffect(() => {
+    onBeforePaint?.(location)
+  }, [location.key, location.pathname, pageResources])
+  useEffect(() => {
+    onCommit?.(location, pageResources)
+  }, [location.key, location.pathname, pageResources])
+
+  const head = <HeadRenderer location={location} pageResources={pageResources} />
+  return withAppContexts(
+    props,
+    <>
+      <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
+        <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
+      </div>
+      <RouteAnnouncer location={location} />
+      {/* one child in both branches: the tree shape (and useId) does not depend on the branch */}
+      {LEGACY_REACT ? <HeadPortal>{head}</HeadPortal> : head}
+    </>,
+  )
+}
+
+/** React 18 SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
+export function HeadRoot(props: AppRootProps) {
+  return withAppContexts(
+    props,
+    <HeadRenderer location={props.location} pageResources={props.pageResources} />,
   )
 }
 

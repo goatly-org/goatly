@@ -1,6 +1,6 @@
 # little-gatsby
 
-A Gatsby-compatible static site generator built on **Vite 8 (Rolldown)**, **oxc** and **React 19**.
+A Gatsby-compatible static site generator built on **Vite 8 (Rolldown)**, **oxc** and **React 18 or 19**.
 
 little-gatsby implements Gatsby 5's **Node, SSR and Browser APIs with the same method signatures** (the
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
@@ -13,26 +13,26 @@ through Vite and hydrated.
 
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
-npm install gatsby@npm:little-gatsby react@19 react-dom@19
+npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
 
 ## What is different from Gatsby
 
-|                                 | Gatsby 5                                                                                                | little-gatsby                                                                                                                                                       |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bundler                         | webpack (+ Babel)                                                                                       | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                         |
-| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                             | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`            |
-| Runtime                         | Node.js (Bun only by running Node)                                                                      | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                   |
-| Node storage                    | LMDB (hard-coded)                                                                                       | **Pluggable `datastore`**, defaults to an in-memory store with disk persistence                                                                                     |
-| Plugin cache                    | LMDB                                                                                                    | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                          |
-| CSS                             | CSS Modules, PostCSS, … built in                                                                        | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                 |
-| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings              |
-| Data changes in develop         | websocket refresh                                                                                       | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                       |
-| React 19                        | supported via workarounds (`createElement` patching for `Head`)                                         | **Native**: `Head` exports render in the React tree. React 19 hoists `<title>/<meta>/<link>`, SSR moves the hoisted preamble into `<head>`, and hydration adopts it |
-| Browsers                        | browserslist + polyfills                                                                                | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                              |
-| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                   | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                         |
-| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                   | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                               |
+|                                 | Gatsby 5                                                                                                | little-gatsby                                                                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bundler                         | webpack (+ Babel)                                                                                       | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                     |
+| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                             | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                        |
+| Runtime                         | Node.js (Bun only by running Node)                                                                      | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                               |
+| Node storage                    | LMDB (hard-coded)                                                                                       | **Pluggable `datastore`**, defaults to an in-memory store with disk persistence                                                                                                                 |
+| Plugin cache                    | LMDB                                                                                                    | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                      |
+| CSS                             | CSS Modules, PostCSS, … built in                                                                        | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                             |
+| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                          |
+| Data changes in develop         | websocket refresh                                                                                       | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                   |
+| React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                      | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5 |
+| Browsers                        | browserslist + polyfills                                                                                | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                          |
+| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                   | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                     |
+| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                   | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                           |
 
 ## Performance
 
@@ -132,6 +132,8 @@ and the `gatsby` CLI resolve to it:
 }
 ```
 
+React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
+
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)
 
 Without the alias it also works: install `little-gatsby` and run the `little-gatsby` CLI. Inside the
@@ -142,7 +144,7 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 ### Requirements
 
 - Node.js ≥ 22.18 or Bun (tested with 1.4)
-- React 19 (`react`, `react-dom`)
+- React 18 or 19 (`react`, `react-dom`)
 
 ### CLI
 
@@ -215,7 +217,11 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby.
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
-  as document singletons.
+  as document singletons (and React 18 can't render them inside a `Head` either).
+- **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
+  (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
+  the browser it renders into a detached element and is synced into `<head>` in the same commit as the
+  page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 
 ### Not supported (yet)

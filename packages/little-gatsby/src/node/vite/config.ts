@@ -184,14 +184,7 @@ export async function createViteConfig({
     ssr: {
       noExternal: isBuild ? true : undefined,
       external: isBuild
-        ? [
-            "react",
-            "react-dom",
-            "react-dom/server",
-            "react-dom/static",
-            "react/jsx-runtime",
-            "react/jsx-dev-runtime",
-          ]
+        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
         : undefined,
     },
     build: isSSR

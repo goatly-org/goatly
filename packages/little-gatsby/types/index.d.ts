@@ -109,7 +109,7 @@ export interface ScriptProps extends Omit<
   /** Partytown `forward` entries in Gatsby (ignored by little-gatsby) */
   forward?: Array<string>
 }
-export function Script(props: ScriptProps): JSX.Element | null
+export function Script(props: ScriptProps): React.JSX.Element | null
 export const scriptCache: Set<string>
 export const scriptCallbackCache: Map<string, unknown>
 /** Gatsby collects off-main-thread scripts here for Partytown (always empty in little-gatsby) */
@@ -117,7 +117,7 @@ export const collectedScriptsByPage: Map<string, Array<ScriptProps>>
 
 /**
  * little-gatsby: `<html>` / `<body>` elements inside a `Head` export are compiled to these
- * components (React 19 treats `<html>`/`<body>` as document singletons). They can also be used directly.
+ * components (React 19 treats `<html>`/`<body>` as document singletons; React 18 cannot render them inside a Head either). They can also be used directly.
  */
 export function HtmlAttributes(
   props: React.HTMLAttributes<HTMLHtmlElement> & Record<string, unknown>,
@@ -271,7 +271,7 @@ export type HeadProps<DataType = object, PageContextType = object, ServerDataTyp
  */
 export type HeadFC<DataType = object, PageContextType = object> = (
   props: HeadProps<DataType, PageContextType>,
-) => JSX.Element
+) => React.JSX.Element
 
 type SerializableProps =
   | ISerializableObject
@@ -299,7 +299,7 @@ export interface SlicePlaceholderProps {
 /**
  * Component used as a slice placholder, to mark a place in the page where a [slice](https://gatsbyjs.com/docs/reference/built-in-components/gatsby-slice/) should be inserted.
  */
-export declare function Slice(props: SlicePlaceholderProps): JSX.Element
+export declare function Slice(props: SlicePlaceholderProps): React.JSX.Element
 
 /**
  * A props object for [slice component](https://gatsbyjs.com/docs/reference/built-in-components/gatsby-slice/)

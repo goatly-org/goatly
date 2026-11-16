@@ -32,7 +32,8 @@ function langFor(file: string) {
 
 /**
  * Rewrites `<html ...>` / `<body ...>` JSX (used inside `Head` exports) to components that set
- * document attributes. React 19 would otherwise treat them as document singletons.
+ * document attributes. React 19 would otherwise treat them as document singletons, React 18 would
+ * render real `<html>`/`<body>` elements inside the Head container.
  */
 export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: string) {
   if (!/<(html|body)[\s/>]/.test(code)) return null

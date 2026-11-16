@@ -1,0 +1,426 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { createRequire } from "node:module"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+
+/**
+ * The same site (test/fixtures/react18) built, served and developed with React 18 (the fixture
+ * itself) and React 19 (a temporary copy using the package's own React 19).
+ */
+
+const pkgDir = path.resolve(import.meta.dirname, "..")
+const bin = path.join(pkgDir, "bin/little-gatsby.js")
+const fixture = path.join(import.meta.dirname, "fixtures/react18")
+const SITE_TITLE = "React 18 fixture"
+
+function react19Copy(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-react19-"))
+  for (const entry of [
+    "src",
+    "static",
+    "gatsby-config.mjs",
+    "gatsby-node.ts",
+    "gatsby-ssr.tsx",
+    "gatsby-browser.tsx",
+    "package.json",
+  ])
+    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
+  const modules = path.join(dir, "node_modules")
+  fs.mkdirSync(modules)
+  fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
+  for (const name of ["react", "react-dom"])
+    fs.symlinkSync(
+      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
+      path.join(modules, name),
+      "dir",
+    )
+  return dir
+}
+
+const variants = [
+  { major: 18, makeSite: () => fixture, serve: 8460, develop: 8461 },
+  { major: 19, makeSite: react19Copy, serve: 8462, develop: 8463 },
+]
+
+/** the last span of the unicode page (React separates adjacent text with `<!-- -->`) */
+const UNICODE_TAIL = /✓✓✓ (<!-- -->)?2999(<!-- -->)? 日本語<\/span><\/main>/
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const split = (html: string) => {
+  const end = html.indexOf("</head>")
+  return { head: html.slice(0, end), body: html.slice(end) }
+}
+
+/** what the browser shows of the Head elements */
+function headState(page: any) {
+  return page.evaluate(() => {
+    const selectors = [
+      "title",
+      'meta[name="description"]',
+      'link[rel="canonical"]',
+      'meta[name="root-ctx"]',
+    ]
+    const counts: Record<string, { head: number; total: number }> = {}
+    for (const s of selectors)
+      counts[s] = {
+        head: document.head.querySelectorAll(s).length,
+        total: document.querySelectorAll(s).length,
+      }
+    return {
+      counts,
+      inBody: document.querySelectorAll(selectors.map((s) => `#___gatsby ${s}`).join(",")).length,
+      title: document.title,
+      description:
+        document.head.querySelector('meta[name="description"]')?.getAttribute("content") ?? null,
+      canonical: document.head.querySelectorAll('link[rel="canonical"]').length,
+      lang: document.documentElement.getAttribute("lang"),
+      bodyClass: document.body.className,
+      icon: document.head.querySelectorAll('link[rel="icon"]').length,
+      fromSsr: document.head.querySelectorAll('meta[name="from-ssr"]').length,
+    }
+  })
+}
+
+function expectCleanHead(state: Awaited<ReturnType<typeof headState>>) {
+  for (const [selector, count] of Object.entries(state.counts) as Array<
+    [string, { head: number; total: number }]
+  >) {
+    expect(count.total, selector).toBeLessThanOrEqual(1)
+    expect(count.total, `${selector} outside <head>`).toBe(count.head)
+  }
+  expect(state.inBody).toBe(0)
+  // onRenderBody / html.js elements are never touched
+  expect(state.icon).toBe(1)
+  expect(state.fromSsr).toBe(1)
+}
+
+/** the server-rendered DOM survived hydration (production builds report no hydration errors) */
+const hydrated = (page: any) =>
+  page.evaluate(() => {
+    const w = window as any
+    return !!w.__ssrNode?.isConnected && w.__ssrNode === document.getElementById("ssr-marker")
+  })
+
+describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop }) => {
+  let site: string
+  let expected: string
+  const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
+
+  beforeAll(() => {
+    site = makeSite()
+    expected = createRequire(path.join(site, "package.json"))("react/package.json").version
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    execFileSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      stdio: "pipe",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "1" },
+    })
+  })
+  afterAll(() => {
+    if (site !== fixture) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  it("renders with the site's React on the server and in the browser bundle", () => {
+    expect(expected.startsWith(`${major}.`)).toBe(true)
+    expect(read("index.html")).toContain(`<p id="react-version-ssr">${expected}</p>`)
+    const assets = path.join(site, "public/assets")
+    const js = fs
+      .readdirSync(assets)
+      .filter((f) => f.endsWith(".js"))
+      .map((f) => fs.readFileSync(path.join(assets, f), "utf8"))
+      .join("\n")
+    expect(js).toMatch(new RegExp(`version:\\s*[\`"']${escapeRe(expected)}[\`"']`))
+    const other = major === 18 ? 19 : 18
+    expect(js).not.toMatch(new RegExp(`version:\\s*[\`"']${other}\\.\\d+\\.\\d+[\`"']`))
+  })
+
+  it("puts the Head export into <head>", () => {
+    const titles: Record<string, string> = {
+      "index.html": `Home | ${SITE_TITLE}`,
+      "about/index.html": `About | ${SITE_TITLE}`,
+      "head-only-sq/index.html": "SQ https://example.com",
+      "head-extras/index.html": `Extras | ${SITE_TITLE}`,
+      "404.html": "Not found",
+      "app/[...]/index.html": "App: [...]",
+    }
+    for (const [file, title] of Object.entries(titles)) {
+      const { head, body } = split(read(file))
+      expect(head.match(/<title[\s>]/g) ?? [], file).toHaveLength(1)
+      expect(head, file).toMatch(new RegExp(`<title[^>]*>${escapeRe(title)}</title>`))
+      expect(body, file).not.toMatch(/<title[\s>]/)
+      expect(body, file).not.toContain('name="description"')
+    }
+    expect(split(read("index.html")).head).toContain('rel="canonical"')
+    expect(split(read("about/index.html")).head).toMatch(
+      /<meta name="description" content="About page"/,
+    )
+  })
+
+  it.runIf(major === 18)("puts scripts and styles of the Head export into <head> too", () => {
+    const { head } = split(read("head-extras/index.html"))
+    const jsonLd = /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/.exec(head)
+    expect(jsonLd).not.toBeNull()
+    // React 18 HTML-escapes script text: un-escaped for valid JSON
+    expect(JSON.parse(jsonLd![1]!).name).toBe('R18 <site> & "co"')
+    expect(head).toContain("main>h1{color:rgb(1, 2, 3)}")
+    // duplicate ids: the last element wins (like Gatsby)
+    expect(head.match(/<meta id="dup"[^>]*>/g)).toEqual([
+      '<meta id="dup" name="dup" content="b" data-gatsby-head="true"/>',
+    ])
+  })
+
+  it("applies <html>/<body> attributes of the Head export over onRenderBody ones", () => {
+    const about = read("about/index.html")
+    expect(about).toMatch(/<html[^>]* lang="fr"/)
+    expect(about).toMatch(/<body[^>]* class="about-body"/)
+    expect(read("index.html")).toMatch(/<html[^>]* lang="en"/)
+    for (const file of ["index.html", "about/index.html", "404.html"])
+      expect(read(file)).toContain('data-ssr-body="yes"')
+  })
+
+  it("keeps gatsby-ssr components, the custom html.js and the wrappers", () => {
+    const html = read("about/index.html")
+    const { head, body } = split(html)
+    expect(head).toContain('<link rel="icon" href="/icon.svg"/>')
+    expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
+    expect(head).toContain('<noscript id="custom-html">')
+    expect(html).toMatch(/<body[^>]*><div id="pre-body"><\/div>/)
+    expect(html).toContain('id="hydration-probe"')
+    expect(body).toContain('data-testid="page-wrapper" data-path="/about/"')
+    // wrapRootElement's context reaches the Head
+    expect(head).toMatch(/<meta name="root-ctx" content="root-ctx"/)
+  })
+
+  it("records static queries used only by the Head and renders slices", () => {
+    const pageData = JSON.parse(read("page-data/head-only-sq/page-data.json"))
+    expect(pageData.staticQueryHashes).toHaveLength(1)
+    expect(
+      fs.existsSync(
+        path.join(site, "public/page-data/sq/d", `${pageData.staticQueryHashes[0]}.json`),
+      ),
+    ).toBe(true)
+    expect(read("index.html")).toContain("Hi from slice")
+  })
+
+  it("does not server-render Script components and builds client-only routes", () => {
+    const html = read("scripts/index.html")
+    for (const id of ["r18-post-hydrate", "r18-idle", "r18-html"]) expect(html).not.toContain(id)
+    expect(JSON.parse(read("page-data/app/[...]/page-data.json")).matchPath).toBe("/app/*")
+  })
+
+  it("writes no NUL bytes (react-dom 18 pads stream chunks)", () => {
+    const walk = (dir: string): string[] =>
+      fs
+        .readdirSync(dir, { withFileTypes: true })
+        .flatMap((e) =>
+          e.isDirectory()
+            ? walk(path.join(dir, e.name))
+            : e.name.endsWith(".html")
+              ? [path.join(dir, e.name)]
+              : [],
+        )
+    const files = walk(path.join(site, "public"))
+    expect(files.length).toBeGreaterThan(5)
+    for (const file of files) expect(fs.readFileSync(file).includes(0), file).toBe(false)
+    expect(read("unicode/index.html")).toMatch(UNICODE_TAIL)
+  })
+
+  describe.skipIf(!chromium)("in the browser (little-gatsby serve)", () => {
+    let server: ChildProcess
+    let browser: any
+    const url = (p: string) => `http://127.0.0.1:${serve}${p}`
+
+    beforeAll(async () => {
+      server = spawn(process.execPath, [bin, "serve", "-p", String(serve), "-H", "127.0.0.1"], {
+        cwd: site,
+        stdio: "pipe",
+      })
+      await waitForOutput(server, "You can now view", "serve")
+      browser = await chromium.launch()
+    })
+    afterAll(async () => {
+      await browser?.close()
+      await stopProcess(server)
+    })
+
+    const load = async (p: string) => {
+      const { page, errors } = await newPage(browser, { warnings: true })
+      const response = await page.goto(url(p))
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      return { page, errors, response }
+    }
+
+    it("hydrates without errors and keeps the Head in <head>", async () => {
+      const { page, errors } = await load("/")
+      expect(await hydrated(page)).toBe(true)
+      await expect
+        .poll(() => page.textContent("#react-version-client"))
+        .toMatch(new RegExp(`^${escapeRe(expected)}/${escapeRe(expected)}`))
+      const state = await headState(page)
+      expectCleanHead(state)
+      expect(state.title).toBe(`Home | ${SITE_TITLE}`)
+      expect(state.description).toBe("Home page")
+      expect(state.canonical).toBe(1)
+      expect(await page.isVisible("[data-testid=slice]")).toBe(true)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("updates the Head on client-side navigation (before onRouteUpdate)", async () => {
+      const { page, errors } = await load("/")
+      await page.evaluate(() => ((window as any).__noReload = true))
+      await page.click("#to-about")
+      await expect.poll(async () => (await headState(page)).title).toBe(`About | ${SITE_TITLE}`)
+      let state = await headState(page)
+      expectCleanHead(state)
+      expect(state.description).toBe("About page")
+      expect(state.canonical).toBe(0)
+      expect(state.lang).toBe("fr")
+      expect(state.bodyClass).toContain("about-body")
+      const w = await page.evaluate(() => {
+        const w = window as any
+        return {
+          title: w.__titleAtRouteUpdate,
+          updates: w.__routeUpdates,
+          noReload: w.__noReload,
+        }
+      })
+      expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 1, noReload: true })
+      await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
+      // back: the previous Head again, the about attributes are gone
+      await page.goBack()
+      await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
+      state = await headState(page)
+      expectCleanHead(state)
+      expect(state.canonical).toBe(1)
+      expect(state.lang).toBe("en")
+      expect(state.bodyClass).not.toContain("about-body")
+      // back and forth: never duplicated
+      for (let i = 0; i < 3; i++) {
+        await page.click("#to-about")
+        await expect.poll(async () => (await headState(page)).title).toBe(`About | ${SITE_TITLE}`)
+        expectCleanHead(await headState(page))
+        await page.click("#to-home")
+        await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
+        expectCleanHead(await headState(page))
+      }
+      expect(await page.isVisible("[data-testid=slice]")).toBe(true)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("renders Heads with static queries, client-only routes and the 404 page", async () => {
+      const { page, errors } = await load("/")
+      await page.click("#to-sq")
+      await expect.poll(async () => (await headState(page)).title).toBe("SQ https://example.com")
+      await page.goto(url("/app/profile/42/"))
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      await expect.poll(async () => (await headState(page)).title).toBe("App: profile/42")
+      await page.click("#to-settings")
+      await expect.poll(async () => (await headState(page)).title).toBe("App: settings")
+      const missing = await page.goto(url("/nope/"))
+      expect(missing.status()).toBe(404)
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      const state = await headState(page)
+      expect(state.title).toBe("Not found")
+      expect(state.inBody).toBe(0)
+      // (the browser reports the 404 status of the page itself)
+      expect(errors.filter((e) => !e.includes("status of 404"))).toEqual([])
+      await page.close()
+    })
+
+    it("runs Script components once per session", async () => {
+      const { page, errors } = await load("/scripts/")
+      await expect.poll(() => page.textContent("#post-hydrate-target")).toBe("post-hydrate ran")
+      await expect.poll(() => page.textContent("#idle-target")).toBe("idle ran")
+      await expect.poll(() => page.textContent("#html-target")).toBe("dangerouslySetInnerHTML ran")
+      await expect.poll(() => page.textContent("#src-loaded")).toBe("loaded")
+      await page.click("#to-home")
+      await page.waitForSelector("#to-scripts")
+      await page.click("#to-scripts")
+      await expect.poll(() => page.textContent("#src-loaded")).toBe("loaded")
+      expect(
+        await page.evaluate(() => [(window as any).__inlineRuns, (window as any).__extRuns]),
+      ).toEqual([1, 1])
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("runs and applies scripts and styles of the Head export once", async () => {
+      const { page, errors } = await load("/head-extras/")
+      expect(await hydrated(page)).toBe(true)
+      expect(await page.evaluate(() => (window as any).__headRuns)).toBe(1)
+      const jsonLd = await page.evaluate(
+        () => document.querySelector('script[type="application/ld+json"]')!.textContent,
+      )
+      expect(JSON.parse(jsonLd!).name).toBe('R18 <site> & "co"')
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector("h1")!).color)).toBe(
+        "rgb(1, 2, 3)",
+      )
+      if (major === 18) {
+        expect(
+          await page.evaluate(() => document.head.querySelectorAll("script#head-counter").length),
+        ).toBe(1)
+        expect(
+          await page.evaluate(() => document.head.querySelectorAll("[data-gatsby-head]").length),
+        ).toBeGreaterThan(3)
+      }
+      expect(errors).toEqual([])
+      await page.close()
+    })
+  })
+
+  describe("in develop", () => {
+    let child: ChildProcess
+    const base = `http://localhost:${develop}`
+    beforeAll(async () => {
+      child = spawn(process.execPath, [bin, "develop", "-p", String(develop)], {
+        cwd: site,
+        stdio: "pipe",
+      })
+      await waitForOutput(child, "/___graphql", "dev server")
+    })
+    afterAll(() => stopProcess(child))
+
+    it("server-renders the Head into <head>", async () => {
+      const html = await (await fetch(`${base}/about/`)).text()
+      const { head, body } = split(html)
+      expect(head).toMatch(new RegExp(`<title[^>]*>${escapeRe(`About | ${SITE_TITLE}`)}</title>`))
+      expect(body).not.toMatch(/<title[\s>]/)
+      expect(html).toMatch(/<html[^>]* lang="fr"/)
+      expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
+      expect(html).toContain('id="hydration-probe"')
+      const unicode = Buffer.from(await (await fetch(`${base}/unicode/`)).arrayBuffer())
+      expect(unicode.includes(0)).toBe(false)
+      expect(unicode.toString("utf8")).toMatch(UNICODE_TAIL)
+    })
+
+    it.skipIf(!chromium)("hydrates and updates the Head without warnings", async () => {
+      const browser = await chromium.launch()
+      try {
+        const { page, errors } = await newPage(browser, { warnings: true })
+        await page.goto(`${base}/`)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        expect(await hydrated(page)).toBe(true)
+        expectCleanHead(await headState(page))
+        await page.click("#to-about")
+        await expect.poll(async () => (await headState(page)).title).toBe(`About | ${SITE_TITLE}`)
+        expect((await headState(page)).lang).toBe("fr")
+        await page.goBack()
+        await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
+        expectCleanHead(await headState(page))
+        // a full load of a page with a Head
+        await page.goto(`${base}/about/`)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        expect(await hydrated(page)).toBe(true)
+        expectCleanHead(await headState(page))
+        expect(errors).toEqual([])
+      } finally {
+        await browser.close()
+      }
+    })
+  })
+})

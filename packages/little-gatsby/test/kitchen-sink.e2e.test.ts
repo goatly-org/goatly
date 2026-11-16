@@ -1,38 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
-import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
-
-/** Playwright is optional (browser tests are skipped without it) */
-const chromium: any = (() => {
-  try {
-    return createRequire(import.meta.url)("playwright").chromium
-  } catch {
-    return undefined
-  }
-})()
-
-function waitForOutput(child: ChildProcess, text: string, name: string) {
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${name} did not start:\n${output}`)), 60_000)
-    let output = ""
-    const onData = (d: unknown) => {
-      output += String(d)
-      if (output.includes(text)) {
-        clearTimeout(timer)
-        resolve()
-      }
-    }
-    child.stdout!.on("data", onData)
-    child.stderr!.on("data", (d) => (output += String(d)))
-    child.on("exit", (code) => reject(new Error(`${name} exited with ${code}:\n${output}`)))
-  })
-}
 
 /** runs `develop` until it is ready, then stops it like Ctrl+C (it persists its nodes) */
 async function developSession(port: number, env: Record<string, string> = {}) {
@@ -45,16 +19,6 @@ async function developSession(port: number, env: Record<string, string> = {}) {
   await waitForOutput(child, "/___graphql", "dev server")
   child.kill("SIGTERM")
   return exited
-}
-
-async function newPage(browser: any) {
-  const page = await browser.newPage()
-  const errors: string[] = []
-  page.on("console", (m: any) => {
-    if (m.type() === "error") errors.push(m.text())
-  })
-  page.on("pageerror", (e: Error) => errors.push(String(e)))
-  return { page, errors }
 }
 
 describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPrefix, trailingSlash never)", () => {
@@ -292,14 +256,8 @@ describe("e2e: kitchen sink in develop", () => {
     })
     await waitForOutput(child, "/___graphql", "dev server")
   })
-  afterAll(async () => {
-    // develop persists its state when it stops: wait for that before other tests touch .cache
-    if (child && child.exitCode === null) {
-      const exited = new Promise((resolve) => child.once("exit", resolve))
-      child.kill()
-      await exited
-    }
-  })
+  // develop persists its state when it stops: wait for that before other tests touch .cache
+  afterAll(() => stopProcess(child))
 
   it("serves onCreateDevServer routes (Express compatible app)", async () => {
     const res = await fetch(`http://localhost:${port}/api/hello/world`)

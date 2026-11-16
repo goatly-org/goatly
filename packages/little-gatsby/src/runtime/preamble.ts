@@ -4,6 +4,7 @@ const VOID = new Set(["meta", "link", "base"])
 /**
  * React 19 emits hoistable elements (`<title>`, `<meta>`, `<link>`, resources…) at the very start
  * of the output when rendering a non-document root. Split them off so they can be put in `<head>`.
+ * Only used with React 19 (React 18 does not hoist; see head-markup.ts).
  */
 export function splitPreamble(html: string): { preamble: string; body: string } {
   let pos = 0

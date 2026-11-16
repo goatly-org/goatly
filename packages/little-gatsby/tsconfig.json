@@ -14,5 +14,7 @@
     "noImplicitOverride": true,
     "types": ["node"]
   },
-  "include": ["src", "types", "test"]
+  "include": ["src", "types", "test"],
+  // (its own @types/react 18)
+  "exclude": ["test/fixtures/react18"]
 }

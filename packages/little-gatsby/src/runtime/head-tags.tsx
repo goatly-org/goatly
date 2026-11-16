@@ -2,7 +2,9 @@ import { createContext, useContext, useLayoutEffect, useEffect } from "react"
 
 /**
  * `<html>` / `<body>` elements rendered inside a `Head` export are compiled to these
- * components (React 19 would otherwise treat them as document singletons).
+ * components: React 19 treats `<html>`/`<body>` as document singletons, and React 18 would render
+ * real `<html>`/`<body>` elements inside the Head container. They also feed the server-side
+ * collector.
  */
 export interface HtmlAttributeCollector {
   html: Record<string, any>
