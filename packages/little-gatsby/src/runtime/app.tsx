@@ -18,7 +18,6 @@ import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
-import { LEGACY_REACT } from "./react-compat"
 import { HeadPortal } from "./head-sync"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
@@ -106,11 +105,9 @@ function PageRenderer({
 }
 
 /**
- * Renders the page's `Head` export.
- * - React 19: inside the app tree. React hoists `<title>`, `<meta>` and `<link>` into `<head>` itself
- *   (SSR: the hoisted preamble is moved into the document head; hydration adopts it).
- * - React 18: inside the app tree too, but through `HeadPortal` (a detached element synced into
- *   `document.head`) on the client, and separately through `HeadRoot` + `headMarkup` on the server.
+ * Renders the page's `Head` export: inside the app tree through `HeadPortal` (a detached element
+ * synced into `document.head`) in the browser, and separately through `HeadRoot` + `headMarkup` on
+ * the server (see react-compat.ts).
  */
 function HeadRenderer({
   location,
@@ -151,7 +148,7 @@ export interface AppRootProps {
 /**
  * Everything around the page: plugin/static query contexts, then wrapRootElement around the
  * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
- * on the server (React 18: separate render) as in the browser.
+ * on the server (separate render) as in the browser.
  */
 function withAppContexts(props: AppRootProps, children: ReactNode) {
   const { location, runner } = props
@@ -202,13 +199,12 @@ export function AppRoot(props: AppRootProps) {
         <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
       </div>
       <RouteAnnouncer location={location} />
-      {/* one child in both branches: the tree shape (and useId) does not depend on the branch */}
-      {LEGACY_REACT ? <HeadPortal>{head}</HeadPortal> : head}
+      <HeadPortal>{head}</HeadPortal>
     </>,
   )
 }
 
-/** React 18 SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
+/** SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
 export function HeadRoot(props: AppRootProps) {
   return withAppContexts(
     props,

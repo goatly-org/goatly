@@ -50,6 +50,6 @@ jobs:
       - name: Build the example site with Bun
         working-directory: examples/blog
         run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
-      - name: Build the React 18 fixture with Bun
-        working-directory: packages/little-gatsby/test/fixtures/react18
+      - name: Build the Redact fixture with Bun
+        working-directory: packages/little-gatsby/test/fixtures/redact
         run: bun --bun ../../../bin/little-gatsby.js build

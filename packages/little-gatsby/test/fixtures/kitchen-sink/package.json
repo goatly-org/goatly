@@ -3,9 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@tanstack/redact": "^0.3.1",
     "gatsby": "workspace:little-gatsby@*",
-    "little-gatsby-datastore-sqlite": "workspace:*",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "little-gatsby-datastore-sqlite": "workspace:*"
   }
 }

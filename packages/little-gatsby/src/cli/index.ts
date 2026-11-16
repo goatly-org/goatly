@@ -6,7 +6,7 @@ import { reporter } from "../node/reporter"
 import { runtimeName } from "../node/utils/runtime"
 
 const HELP = `
-${pc.bold("little-gatsby")} – Gatsby compatible static site generator (Vite + Rolldown + React 18/19)
+${pc.bold("little-gatsby")} – Gatsby compatible static site generator (Vite + Rolldown + TanStack Redact)
 
 Usage: little-gatsby <command> [options]
        (also available as "gatsby" when installed as an alias)

@@ -63,6 +63,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "inlinePageData",
     "inlineCss",
     "devSSR",
+    "redact",
     "gatsbyModuleAlias",
   ])
   for (const key of Object.keys(raw)) {

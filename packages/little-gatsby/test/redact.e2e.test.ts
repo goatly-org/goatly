@@ -1,51 +1,23 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
- * The same site (test/fixtures/react18) built, served and developed with React 18 (the fixture
- * itself) and React 19 (a temporary copy using the package's own React 19).
+ * A site (test/fixtures/redact) built, served and developed with TanStack Redact in place of React:
+ * the site has no react/react-dom, only @tanstack/redact.
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/little-gatsby.js")
-const fixture = path.join(import.meta.dirname, "fixtures/react18")
-const SITE_TITLE = "React 18 fixture"
+const site = path.join(import.meta.dirname, "fixtures/redact")
+const SITE_TITLE = "Redact fixture"
+const serve = 8460
+const develop = 8461
 
-function react19Copy(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-react19-"))
-  for (const entry of [
-    "src",
-    "static",
-    "gatsby-config.mjs",
-    "gatsby-ssr.tsx",
-    "gatsby-browser.tsx",
-    "package.json",
-  ])
-    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
-  const modules = path.join(dir, "node_modules")
-  fs.mkdirSync(modules)
-  fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
-  for (const name of ["react", "react-dom"])
-    fs.symlinkSync(
-      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
-      path.join(modules, name),
-      "dir",
-    )
-  return dir
-}
-
-const variants = [
-  { major: 18, makeSite: () => fixture, serve: 8460, develop: 8461 },
-  { major: 19, makeSite: react19Copy, serve: 8462, develop: 8463 },
-]
-
-/** the last span of the unicode page (React separates adjacent text with `<!-- -->`) */
-const UNICODE_TAIL = /✓✓✓ (<!-- -->)?2999(<!-- -->)? 日本語<\/span><\/main>/
+/** the last span of the unicode page (adjacent text is separated with `<!-- -->`) */
+const UNICODE_TAIL = /✓✓✓ <!-- -->2999<!-- --> 日本語<\/span><\/main>/
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const split = (html: string) => {
   const end = html.indexOf("</head>")
@@ -102,14 +74,13 @@ const hydrated = (page: any) =>
     return !!w.__ssrNode?.isConnected && w.__ssrNode === document.getElementById("ssr-marker")
   })
 
-describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop }) => {
-  let site: string
+describe("e2e: Redact", () => {
   let expected: string
   const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 
-  beforeAll(() => {
-    site = makeSite()
-    expected = createRequire(path.join(site, "package.json"))("react/package.json").version
+  beforeAll(async () => {
+    // the React version Redact implements (`React.version`)
+    expected = (await import("@tanstack/redact")).version
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
     execFileSync(process.execPath, [bin, "build"], {
@@ -118,12 +89,12 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       env: { ...process.env, LITTLE_GATSBY_SILENT: "1" },
     })
   })
-  afterAll(() => {
-    if (site && site !== fixture) fs.rmSync(site, { recursive: true, force: true })
-  })
-
-  it("renders with the site's React on the server and in the browser bundle", () => {
-    expect(expected.startsWith(`${major}.`)).toBe(true)
+  it("renders with Redact on the server and in the browser bundle, without React", () => {
+    // the site has no React: every `react` import is Redact
+    const pkg = JSON.parse(fs.readFileSync(path.join(site, "package.json"), "utf8"))
+    expect(Object.keys(pkg.dependencies)).toEqual(["@tanstack/redact", "gatsby"])
+    for (const name of ["react", "react-dom"])
+      expect(fs.existsSync(path.join(site, "node_modules", name)), name).toBe(false)
     expect(read("index.html")).toContain(`<p id="react-version-ssr">${expected}</p>`)
     const assets = path.join(site, "public/assets")
     const js = fs
@@ -131,9 +102,18 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       .filter((f) => f.endsWith(".js"))
       .map((f) => fs.readFileSync(path.join(assets, f), "utf8"))
       .join("\n")
-    expect(js).toMatch(new RegExp(`version:\\s*[\`"']${escapeRe(expected)}[\`"']`))
-    const other = major === 18 ? 19 : 18
-    expect(js).not.toMatch(new RegExp(`version:\\s*[\`"']${other}\\.\\d+\\.\\d+[\`"']`))
+    expect(js).toMatch(new RegExp(`[\`"']${escapeRe(expected)}[\`"']`))
+    // Redact's hydration error, not React DOM's (which links to react.dev/errors)
+    expect(js).toContain("Hydration mismatch.")
+    expect(js).not.toContain("react.dev/errors")
+    // the SSR bundle contains Redact instead of importing react/react-dom
+    const ssr = fs
+      .readdirSync(path.join(site, ".cache/page-ssr"), { recursive: true })
+      .filter((f) => String(f).endsWith(".mjs"))
+      .map((f) => fs.readFileSync(path.join(site, ".cache/page-ssr", String(f)), "utf8"))
+      .join("\n")
+    expect(ssr).not.toMatch(/from ["']react(-dom)?(\/[^"']*)?["']/)
+    expect(ssr).toContain("BOUNDARY_REVEAL_RUNTIME")
   })
 
   it("puts the Head export into <head>", () => {
@@ -158,12 +138,15 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     )
   })
 
-  it.runIf(major === 18)("puts scripts and styles of the Head export into <head> too", () => {
-    const { head } = split(read("head-extras/index.html"))
+  it("puts scripts and styles of the Head export into <head> too", () => {
+    const { head, body } = split(read("head-extras/index.html"))
     const jsonLd = /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/.exec(head)
     expect(jsonLd).not.toBeNull()
-    // React 18 HTML-escapes script text: un-escaped for valid JSON
-    expect(JSON.parse(jsonLd![1]!).name).toBe('R18 <site> & "co"')
+    // script text is not HTML-escaped: valid JSON
+    expect(JSON.parse(jsonLd![1]!).name).toBe('Redact <site> & "co"')
+    // `</script` and `<!--` in script text are escaped
+    expect(head).toContain('window.__close="<\\/script>";window.__comment="<\\!-- c -->"')
+    expect(body).not.toContain("head-counter")
     expect(head).toContain("main>h1{color:rgb(1, 2, 3)}")
     // duplicate ids: the last element wins (like Gatsby)
     expect(head.match(/<meta id="dup"[^>]*>/g)).toEqual([
@@ -206,11 +189,23 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
 
   it("does not server-render Script components and builds client-only routes", () => {
     const html = read("scripts/index.html")
-    for (const id of ["r18-post-hydrate", "r18-idle", "r18-html"]) expect(html).not.toContain(id)
+    for (const id of ["redact-post-hydrate", "redact-idle", "redact-html"])
+      expect(html).not.toContain(id)
     expect(JSON.parse(read("page-data/app/[...]/page-data.json")).matchPath).toBe("/app/*")
   })
 
-  it("writes no NUL bytes (react-dom 18 pads stream chunks)", () => {
+  it("renders React.lazy inside Suspense in place (no streaming instructions)", () => {
+    const html = read("lazy/index.html")
+    expect(html).toContain('<section id="lazy-panel">')
+    expect(html).toMatch(/Clicked <!-- -->0<!-- --> times/)
+    // a resolved boundary: Redact's markers around the content, no fallback, no reveal script
+    expect(html).toMatch(/<!--\$\d+--><section id="lazy-panel">/)
+    expect(html).not.toContain("lazy-fallback")
+    expect(html).not.toContain('<div hidden id="S:')
+    expect(html).not.toContain("$RC")
+  })
+
+  it("writes complete UTF-8 markup", () => {
     const walk = (dir: string): string[] =>
       fs
         .readdirSync(dir, { withFileTypes: true })
@@ -345,6 +340,27 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       await page.close()
     })
 
+    it("hydrates React.lazy content inside Suspense", async () => {
+      const { page, errors } = await load("/lazy/")
+      const panel = await page.evaluate(() => {
+        const w = window as any
+        w.__panel = document.getElementById("lazy-panel")
+        return !!w.__panel
+      })
+      expect(panel).toBe(true)
+      await page.click("#lazy-button")
+      await expect.poll(() => page.textContent("#lazy-button")).toBe("Clicked 1 times")
+      // the server-rendered panel was adopted, not replaced
+      expect(
+        await page.evaluate(
+          () => (window as any).__panel === document.getElementById("lazy-panel"),
+        ),
+      ).toBe(true)
+      expect(await page.isVisible("#lazy-fallback")).toBe(false)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("runs Script components once per session", async () => {
       const { page, errors } = await load("/scripts/")
       await expect.poll(() => page.textContent("#post-hydrate-target")).toBe("post-hydrate ran")
@@ -370,28 +386,26 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
           const w = window as any
           return [w.__headRuns, w.__closeRuns, w.__ampRuns, w.__close, w.__amp]
         })
-      const expectedRuns =
-        major === 18 ? [1, 1, 1, "</script>", "Q&amp;A"] : [1, undefined, 1, undefined, "Q&amp;A"]
+      const expectedRuns = [1, 1, 1, "</script>", "Q&amp;A"]
       expect(await runs()).toEqual(expectedRuns)
+      expect(await page.evaluate(() => (window as any).__comment)).toBe("<!-- c -->")
       const jsonLd = await page.evaluate(
         () => document.querySelector('script[type="application/ld+json"]')!.textContent,
       )
-      expect(JSON.parse(jsonLd!).name).toBe('R18 <site> & "co"')
+      expect(JSON.parse(jsonLd!).name).toBe('Redact <site> & "co"')
       // (after the global stylesheet with the same specificity, like Gatsby 5)
       expect(await page.evaluate(() => getComputedStyle(document.querySelector("h1")!).color)).toBe(
         "rgb(1, 2, 3)",
       )
-      if (major === 18) {
-        expect(
-          await page.evaluate(() => document.head.querySelectorAll("script#head-counter").length),
-        ).toBe(1)
-        expect(
-          await page.evaluate(() => document.head.querySelectorAll("[data-gatsby-head]").length),
-        ).toBeGreaterThan(3)
-        // nothing ran again after hydration (the server elements were adopted)
-        await page.waitForTimeout(100)
-        expect(await runs()).toEqual(expectedRuns)
-      }
+      expect(
+        await page.evaluate(() => document.head.querySelectorAll("script#head-counter").length),
+      ).toBe(1)
+      expect(
+        await page.evaluate(() => document.head.querySelectorAll("[data-gatsby-head]").length),
+      ).toBeGreaterThan(3)
+      // nothing ran again after hydration (the server elements were adopted)
+      await page.waitForTimeout(100)
+      expect(await runs()).toEqual(expectedRuns)
       expect(errors).toEqual([])
       await page.close()
     })

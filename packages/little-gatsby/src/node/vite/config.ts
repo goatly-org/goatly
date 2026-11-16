@@ -7,6 +7,7 @@ import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { redactVitePlugins } from "./redact"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -153,7 +154,8 @@ export async function createViteConfig({
     define: { ...getDefines(stage), ...webpackCompat.define },
     resolve: {
       alias,
-      dedupe: ["react", "react-dom"],
+      // one Redact instance, resolved from the site (dev SSR externalizes it, see ./redact.ts)
+      dedupe: ["@tanstack/redact"],
     },
     oxc: {
       // .js/.mjs files with JSX are compiled by the little-gatsby plugin
@@ -171,6 +173,8 @@ export async function createViteConfig({
         jsxImportSource: config.jsxImportSource,
       }),
       reactPlugin,
+      // React → TanStack Redact (browser bundle, SSR bundle and dev SSR)
+      ...(await redactVitePlugins({ isBuild, root: directory, config: config.redact })),
     ],
     optimizeDeps: {
       exclude: ["little-gatsby", "gatsby"],
@@ -183,9 +187,6 @@ export async function createViteConfig({
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
-      external: isBuild
-        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
-        : undefined,
     },
     build: isSSR
       ? {

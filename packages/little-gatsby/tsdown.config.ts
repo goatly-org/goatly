@@ -16,6 +16,12 @@ export default defineConfig({
     { from: "src/compat/gatsby-package.json", to: "dist/compat" },
   ],
   deps: {
-    neverBundle: [/^virtual:/, /^little-gatsby(\/.*)?$/, /^node:/, /^react(-dom)?(\/.*)?$/],
+    neverBundle: [
+      /^virtual:/,
+      /^little-gatsby(\/.*)?$/,
+      /^node:/,
+      /^react(-dom)?(\/.*)?$/,
+      /^@tanstack\/redact(\/.*)?$/,
+    ],
   },
 })

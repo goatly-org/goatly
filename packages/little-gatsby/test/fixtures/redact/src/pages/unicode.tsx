@@ -1,6 +1,6 @@
 import type { HeadFC } from "gatsby"
 
-/** Lots of multi-byte text: react-dom 18's stream writer used to pad its chunks with NUL bytes */
+/** Lots of multi-byte text (streamed by the server renderer in chunks) */
 export default function Unicode() {
   return (
     <main>

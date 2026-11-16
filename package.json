@@ -10,7 +10,7 @@
     "lint": "oxlint",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture typecheck"
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter redact-fixture typecheck"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

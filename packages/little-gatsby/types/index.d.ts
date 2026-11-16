@@ -117,7 +117,7 @@ export const collectedScriptsByPage: Map<string, Array<ScriptProps>>
 
 /**
  * little-gatsby: `<html>` / `<body>` elements inside a `Head` export are compiled to these
- * components (React 19 treats `<html>`/`<body>` as document singletons; React 18 cannot render them inside a Head either). They can also be used directly.
+ * components (a Head cannot render real `<html>`/`<body>` elements). They can also be used directly.
  */
 export function HtmlAttributes(
   props: React.HTMLAttributes<HTMLHtmlElement> & Record<string, unknown>,
@@ -489,6 +489,24 @@ export interface GatsbyConfig {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true). */
   devSSR?: boolean
+  /**
+   * TanStack Redact options for the browser bundle: `preset` (`"full"`, the default, or `"nano"`)
+   * and `features` to turn individual React features on or off. `hydration`, `context` and
+   * `portal` are always on (the little-gatsby runtime uses them).
+   */
+  redact?: {
+    preset?: "full" | "nano"
+    features?: {
+      activity?: boolean
+      fragmentRefs?: boolean
+      viewTransitions?: boolean
+      suspense?: boolean
+      memo?: boolean
+      forwardRef?: boolean
+      lazy?: boolean
+      classComponents?: boolean
+    }
+  }
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
 }

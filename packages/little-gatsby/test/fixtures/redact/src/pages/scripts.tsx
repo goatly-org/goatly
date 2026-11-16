@@ -13,14 +13,14 @@ export default function Scripts() {
       <p id="idle-target">pending</p>
       <p id="html-target">pending</p>
       <p id="src-loaded">{loaded}</p>
-      <Script id="r18-post-hydrate" strategy="post-hydrate">
+      <Script id="redact-post-hydrate" strategy="post-hydrate">
         {`window.__inlineRuns = (window.__inlineRuns || 0) + 1; ${set("post-hydrate-target", "post-hydrate ran")}`}
       </Script>
-      <Script id="r18-idle" strategy="idle">
+      <Script id="redact-idle" strategy="idle">
         {set("idle-target", "idle ran")}
       </Script>
       <Script
-        id="r18-html"
+        id="redact-html"
         dangerouslySetInnerHTML={{ __html: set("html-target", "dangerouslySetInnerHTML ran") }}
       />
       <Script src="/ext-script.js" onLoad={() => setLoaded("loaded")} />

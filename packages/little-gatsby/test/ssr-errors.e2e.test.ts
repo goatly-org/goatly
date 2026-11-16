@@ -5,9 +5,9 @@ import { execFileSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
 
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
-const fixture = path.resolve(import.meta.dirname, "fixtures/react18")
+const fixture = path.resolve(import.meta.dirname, "fixtures/redact")
 
-/** a copy of the React 18 fixture with one extra page */
+/** a copy of the Redact fixture with one extra page */
 function siteWith(page: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-ssr-errors-"))
   for (const entry of [

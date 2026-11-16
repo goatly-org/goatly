@@ -1,5 +1,6 @@
 import type { DataStore } from "./datastore/types"
 import type { ReporterTransport } from "./reporter-transports"
+import type { RedactConfig } from "./vite/redact"
 
 export interface NodeInternal {
   type: string
@@ -145,6 +146,8 @@ export interface LittleGatsbyExtras {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true) */
   devSSR?: boolean
+  /** TanStack Redact options for the browser bundle (preset and features) */
+  redact?: RedactConfig
   /** Enable Gatsby module aliasing for Node plugins (`require("gatsby/graphql")` etc). Default true */
   gatsbyModuleAlias?: boolean
 }

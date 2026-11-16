@@ -8,7 +8,8 @@ const subscribe = () => () => {}
 
 export default function Index() {
   const id = useId()
-  // "" while server rendering and hydrating, the browser's React versions afterwards
+  // "" while server rendering and hydrating, the browser's versions afterwards (Redact reports the
+  // React version it implements)
   const clientVersion = useSyncExternalStore(
     subscribe,
     () => `${version}/${domVersion}`,

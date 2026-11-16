@@ -3,6 +3,7 @@ import * as nodeModule from "node:module"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isBun } from "../utils/runtime"
+import { mapReactSpecifier } from "../vite/redact"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -84,6 +85,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
       resolve(specifier, context, nextResolve) {
         const mapped =
           mapGatsbySpecifier(specifier) ??
+          mapReactSpecifier(specifier) ??
           mapInternalSpecifier(specifier, context.parentURL) ??
           mapWatcherSpecifier(specifier, context.parentURL)
         if (mapped) {
@@ -105,6 +107,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
     const parent = rest[0] as { filename?: string } | undefined
     const mapped =
       mapGatsbySpecifier(request) ??
+      mapReactSpecifier(request) ??
       mapInternalSpecifier(request, parent?.filename) ??
       mapWatcherSpecifier(request, parent?.filename)
     if (mapped) return mapped

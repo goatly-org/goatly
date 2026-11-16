@@ -1,6 +1,9 @@
-import { Writable } from "node:stream"
 import { cloneElement, createElement, isValidElement, type ReactNode } from "react"
-import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server"
+import {
+  BOUNDARY_REVEAL_RUNTIME,
+  renderToPipeableStream,
+  renderToStaticMarkup,
+} from "@tanstack/redact/server"
 import { components } from "virtual:little-gatsby/async-requires"
 import ssrPlugins from "virtual:little-gatsby/ssr-plugins"
 import Html from "virtual:little-gatsby/html"
@@ -11,7 +14,6 @@ import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
 import { headMarkupParts } from "./head-markup"
-import { LEGACY_REACT } from "./react-compat"
 
 export interface RenderPageInput {
   pagePath: string
@@ -38,63 +40,70 @@ export interface RenderPageOutput {
 
 const runner = createApiRunner(ssrPlugins)
 const PREAMBLE_PLACEHOLDER = "__little_gatsby_head__"
-/** React 18: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
+/** where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
 const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
-const REACT18_VIEW_SIZE = 2048
+/**
+ * The page markup is put into the document after `renderToStaticMarkup`: Redact's static markup
+ * drops every HTML comment of its output, including those of `dangerouslySetInnerHTML` – and the
+ * page markup has the comments hydration needs (text separators, Suspense boundaries).
+ */
+const BODY_PLACEHOLDER = "__little_gatsby_body__"
+/** renders of a page whose Suspense boundaries still suspend (each pass waits for all of them) */
+const MAX_SUSPENSE_PASSES = 10
 
 /**
- * Renders the whole tree, waiting for every Suspense boundary (React.lazy, suspending data), with
- * `renderToPipeableStream` – the API Gatsby 5 uses, available in react-dom 18 and 19 (on 19 the
- * output is byte-identical to `prerenderToNodeStream` from react-dom/static, which 18 lacks).
- * Piping only starts in `onAllReady`, so the output has no streaming instructions.
+ * One render of the whole tree with Redact's `renderToPipeableStream`, resolved when every Suspense
+ * boundary is done. Errors outside of any boundary (`onShellError`) reject – including reach-router
+ * redirects (see isRedirect below). Errors inside a `<Suspense>` boundary fail the page as well
+ * (like Gatsby): the fallback would be shipped and the page would be broken without anyone noticing.
  */
-function renderToStringAsync(element: ReactNode): Promise<string> {
+function renderOnce(element: ReactNode): Promise<string> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
     let settled = false
+    let boundaryError: { error: unknown } | undefined
     const fail = (error: unknown) => {
       if (settled) return
       settled = true
       reject(error)
     }
-    const sink = new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        // react-dom 18's writeStringChunk flushes its whole 2048-byte view when the next multi-byte
-        // character does not fit, so the view ends in up to 3 NUL bytes (fixed in react-dom 19)
-        if (LEGACY_REACT && chunk.length === REACT18_VIEW_SIZE) {
-          let end = chunk.length
-          while (end > chunk.length - 3 && chunk[end - 1] === 0) end--
-          if (end !== chunk.length) chunk = chunk.subarray(0, end)
-        }
-        chunks.push(chunk)
-        callback()
-      },
-      final(callback) {
-        if (!settled) {
-          settled = true
-          resolve(Buffer.concat(chunks).toString("utf8"))
-        }
-        callback()
-      },
-    })
-    sink.on("error", fail)
-    // errors inside a <Suspense> boundary fail the page as well (like Gatsby): React would ship the
-    // fallback and the page would be broken without anyone noticing
-    let boundaryError: unknown
-    const { pipe } = renderToPipeableStream(element, {
-      // react-dom 18 also calls onAllReady after onShellError
-      onAllReady: () => {
-        if (settled) return
-        if (boundaryError !== undefined) fail(boundaryError)
-        else pipe(sink)
-      },
-      // errors outside of any <Suspense> – including reach-router redirects (see isRedirect below)
+    const parts: string[] = []
+    const { pipe } = renderToPipeableStream(element as any, {
       onShellError: fail,
       onError: (error) => {
-        if (!isRedirect(error) && boundaryError === undefined) boundaryError = error
+        if (!isRedirect(error) && !boundaryError) boundaryError = { error }
       },
     })
+    pipe({
+      write: (chunk: string) => void parts.push(chunk),
+      end() {
+        if (boundaryError) fail(boundaryError.error)
+        else if (!settled) {
+          settled = true
+          resolve(parts.join(""))
+        }
+      },
+      destroy: (error?: unknown) => fail(error ?? new Error("Rendering the page failed")),
+    })
   })
+}
+
+/**
+ * Renders the whole tree to static markup, waiting for every Suspense boundary (React.lazy,
+ * suspending data). Redact streams boundaries that suspended out of order (fallback, then the
+ * content in a hidden element with a script that moves it into place), even when everything has
+ * resolved before the output is read. A static page should contain its content in place, so a
+ * render that suspended is repeated: the lazy components and cached promises it waited for are
+ * resolved now, and the next render completes synchronously.
+ */
+async function renderToStringAsync(element: ReactNode): Promise<string> {
+  for (let pass = 1; ; pass++) {
+    const html = await renderOnce(element)
+    if (!html.includes(BOUNDARY_REVEAL_RUNTIME)) return html
+    if (pass === MAX_SUSPENSE_PASSES)
+      throw new Error(
+        `The page still suspends after ${MAX_SUSPENSE_PASSES} renders. Components that suspend must cache what they wait for (React.lazy, or use() with a promise created outside of render).`,
+      )
+  }
 }
 
 const flatten = (components: unknown): ReactNode[] =>
@@ -225,10 +234,8 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       if (!isRedirect(e)) throw e
     }
   }
-  // React 19 emits the hoisted Head elements at the start of the body markup; React 18 does not hoist
-  const { preamble, body } = LEGACY_REACT
-    ? { preamble: "", body: bodyHtml }
-    : splitPreamble(bodyHtml)
+  // resources Redact hoists (stylesheets with a precedence, async scripts, preloads) come first
+  const { preamble, body } = splitPreamble(bodyHtml)
 
   runner.apiRunner("onRenderBody", {
     setHeadComponents,
@@ -245,13 +252,13 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     pathPrefix: __PATH_PREFIX__,
   })
 
-  // React 18: the Head export is rendered on its own (like Gatsby 5, after onRenderBody), with the
-  // same contexts as the page, so <html>/<body> attributes and static query hashes are collected too
+  // the Head export is rendered on its own (like Gatsby 5, after onRenderBody), with the same
+  // contexts as the page, so <html>/<body> attributes and static query hashes are collected too
   const head =
-    LEGACY_REACT && typeof pageResources.head === "function"
+    typeof pageResources.head === "function"
       ? headMarkupParts(
           renderToStaticMarkup(
-            createElement(HeadRoot, {
+            createElement(HeadRoot as any, {
               location,
               pageResources,
               runner,
@@ -335,17 +342,17 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
 
   const HtmlComponent = Html?.default ?? Html
   const markup = renderToStaticMarkup(
-    createElement(HtmlComponent, {
+    createElement(HtmlComponent as any, {
       ...bodyProps,
       headComponents: withKeys(headComponents, "head"),
       htmlAttributes,
       bodyAttributes,
       preBodyComponents: withKeys(preBodyComponents, "pre"),
       postBodyComponents: withKeys(postBodyComponents, "post"),
-      body,
+      body: BODY_PLACEHOLDER,
       path: pagePath,
-    }),
-  )
+    }) as any,
+  ).replace(BODY_PLACEHOLDER, () => body)
   const placeholder = `<meta name="${PREAMBLE_PLACEHOLDER}"/>`
   const restPlaceholder = `<noscript id="${HEAD_REST_PLACEHOLDER}"></noscript>`
   const insert = (html: string, marker: string, content: string) =>
@@ -354,7 +361,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       : html.replace("</head>", () => `${content}</head>`)
   let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
-  return { html: `<!DOCTYPE html>${out}`, staticQueryHashes: [...staticQueryUsage].sort() }
+  // (Redact writes the doctype itself when it renders <html>)
+  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
+  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }

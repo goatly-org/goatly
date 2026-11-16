@@ -1,7 +1,7 @@
 {
   "name": "little-gatsby",
   "version": "0.1.0",
-  "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 18/19 – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
+  "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and TanStack Redact (instead of React) – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
   "license": "MIT",
   "bin": {
     "gatsby": "./bin/little-gatsby.js",
@@ -66,18 +66,16 @@
     "vite": "^8.3.8"
   },
   "devDependencies": {
+    "@tanstack/redact": "0.3.1",
     "@types/picomatch": "^4.0.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "pino": "^9.14.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "tsdown": "^0.23.7",
     "winston": "^3.19.0"
   },
   "peerDependencies": {
-    "react": "^18.0.0 || ^19.0.0",
-    "react-dom": "^18.0.0 || ^19.0.0"
+    "@tanstack/redact": "^0.3.1"
   },
   "engines": {
     "node": ">=22.18.0"

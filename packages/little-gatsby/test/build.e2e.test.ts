@@ -29,8 +29,12 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     const html = read("about/index.html")
     expect(html).toMatch(/<html lang="en">/)
     const head = html.slice(0, html.indexOf("</head>"))
-    expect(head).toContain("<title>About | little-gatsby blog</title>")
-    expect(head).toContain(`<meta name="description" content="About page at /about/"/>`)
+    // (marked as elements of the Head export, like Gatsby 5)
+    expect(head).toContain('<title data-gatsby-head="true">About | little-gatsby blog</title>')
+    expect(head).toContain(
+      `<meta name="description" content="About page at /about/" data-gatsby-head="true"/>`,
+    )
+    expect(html.slice(html.indexOf("</head>"))).not.toMatch(/<title[\s>]/)
   })
 
   it("writes Gatsby compatible page-data with static query hashes", () => {

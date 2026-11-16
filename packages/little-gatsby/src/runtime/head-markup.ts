@@ -2,31 +2,14 @@ import { HEAD_ATTRIBUTE, VALID_HEAD_TAGS } from "./react-compat"
 
 const VOID = new Set(["link", "meta", "base"])
 const RAW_TEXT = new Set(["script", "style"])
-// exactly what React 18's escapeTextForBrowser produces
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#x27;": "'",
-}
-const decode = (text: string) => text.replace(/&(?:amp|lt|gt|quot|#x27);/g, (e) => ENTITIES[e]!)
 
 /**
- * The text of a `<script>`/`<style>` as it is written into the document: `</script` / `</style`
- * escaped, so the element is not closed early. The browser head sync compares server elements
- * with this form of the client text.
+ * The text of a `<script>`/`<style>` as Redact's server renderer writes it into the document:
+ * `</script`, `</style` and `<!--` escaped (`<\/script`, `<\!--`), so the element is not closed
+ * early. The browser head sync compares server elements with this form of the client text.
  */
-export function escapeRawText(tag: string, text: string): string {
-  return text.replace(new RegExp(`</(?=${tag})`, "gi"), "<\\/")
-}
-
-/**
- * React 18 HTML-escapes text children of `<script>`/`<style>`, but writes
- * `dangerouslySetInnerHTML` as it is. Escaped text never contains a raw `<`, `>`, `"` or `'`.
- */
-function rawTextOf(tag: string, inner: string): string {
-  return escapeRawText(tag, /[<>"']/.test(inner) ? inner : decode(inner))
+export function escapeRawText(text: string): string {
+  return text.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--")
 }
 
 export interface HeadElementMarkup {
@@ -35,16 +18,16 @@ export interface HeadElementMarkup {
 }
 
 /**
- * React 18: turns the `renderToStaticMarkup` output of a `Head` export into the markup that goes
+ * Turns the `renderToStaticMarkup` output of a `Head` export into the markup that goes
  * into `<head>` – the equivalent of Gatsby 5's `getValidHeadNodesAndAttributesSSR`:
  * - keeps only valid head elements, at any depth (DOM wrappers – e.g. rendered by
  *   `wrapRootElement`, which also wraps the Head – are dropped, their head elements kept)
  * - marks each kept element with `data-gatsby-head="true"` (the browser head sync removes and
  *   diffs exactly these, and compares them with `isEqualNode`, so the value must be "true")
- * - un-escapes `<script>`/`<style>` text, which React 18 HTML-escapes (`{&quot;@type&quot;…}`
- *   would be invalid JSON-LD); `</script` / `</style` are escaped as `<\/script` / `<\/style`
+ * - keeps `<script>`/`<style>` text as Redact writes it (not HTML-escaped, so JSON-LD stays valid;
+ *   `</script`, `</style` and `<!--` escaped, see `escapeRawText`)
  * - keeps the last element of duplicate ids (Gatsby 5)
- * Input is React output: attribute values and text never contain a raw `<` or `>`.
+ * Input is Redact output: attribute values and text never contain a raw `<` or `>`.
  */
 export function headMarkup(html: string): string {
   return parseHeadMarkup(html)
@@ -99,7 +82,7 @@ function parseHeadMarkup(html: string): HeadElementMarkup[] {
       const close = `</${tag}>`
       const closeAt = html.indexOf(close, end)
       let inner = closeAt === -1 ? html.slice(end) : html.slice(end, closeAt)
-      if (RAW_TEXT.has(tag)) inner = rawTextOf(tag, inner)
+      if (RAW_TEXT.has(tag)) inner = escapeRawText(inner)
       markup += inner + close
       end = closeAt === -1 ? html.length : closeAt + close.length
     }

@@ -1,21 +1,14 @@
-import * as ReactDOM from "react-dom"
-
 /**
- * `true` with react-dom 18, `false` with react-dom 19 (and 19 canary/experimental builds).
+ * How the `Head` export gets into `<head>` with TanStack Redact.
  *
- * react-dom 19 hoists `<title>`/`<meta>`/`<link>` rendered anywhere in the tree into `<head>`
- * (server and client). That shipped together with the resource APIs (`preinit`, `preload`), so
- * their presence identifies it. react-dom 18 renders head elements where they are, and its Node
- * stream writer pads chunks with NUL bytes (see `renderToStringAsync` in ssr.tsx).
- *
- * Server and browser evaluate this against the same react-dom (one copy: Vite `resolve.dedupe`
- * in the browser and dev SSR, an external resolved from the site in the SSR bundle), so the
- * tree rendered on the server and the tree that hydrates always take the same branch.
+ * Redact only hoists `<title>`/`<meta>`/`<link>` into `<head>` when it renders the whole document
+ * (the root container is `document`). little-gatsby renders into `<div id="___gatsby">`, so the
+ * `Head` export works like in Gatsby 5: on the server it is rendered on its own (with the same
+ * contexts as the page) into `<head>`, with `data-gatsby-head` markers, and in the browser it is
+ * rendered into a detached element and synced into `document.head` (see head-sync.tsx).
  */
-export const LEGACY_REACT: boolean =
-  typeof (ReactDOM as { preinit?: unknown }).preinit !== "function"
 
-/** Gatsby 5's marker of elements owned by the `Head` export (React 18 path only). */
+/** Gatsby 5's marker of elements owned by the `Head` export. */
 export const HEAD_ATTRIBUTE = "data-gatsby-head"
 
 /** Elements a `Head` export may render (Gatsby 5 `VALID_NODE_NAMES` without html/body). */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { headMarkup } from "../src/runtime/head-markup"
+import { escapeRawText, headMarkup } from "../src/runtime/head-markup"
 
-/** React 18: renderToStaticMarkup output of a Head export → markup for <head> */
+/** renderToStaticMarkup output of a Head export (Redact) → markup for <head> */
 describe("headMarkup", () => {
   it("keeps head elements only, also inside wrappers (e.g. from wrapRootElement)", () => {
     expect(headMarkup('<div class="theme"><span>x</span><title>T</title></div>')).toBe(
@@ -10,22 +10,30 @@ describe("headMarkup", () => {
     expect(headMarkup("")).toBe("")
   })
 
-  it("un-escapes script and style text (React 18 HTML-escapes it)", () => {
-    expect(
-      headMarkup(
-        '<script type="application/ld+json">{&quot;a&quot;:&quot;&lt;b&gt; &amp; &#x27;&quot;}</script>',
-      ),
-    ).toBe(`<script type="application/ld+json" data-gatsby-head="true">{"a":"<b> & '"}</script>`)
-    expect(headMarkup("<script>a=&quot;&lt;/script&gt;&quot;</script>")).toBe(
-      '<script data-gatsby-head="true">a="<\\/script>"</script>',
+  it("keeps script and style text as Redact writes it (not HTML-escaped)", () => {
+    const jsonLd = `<script type="application/ld+json">{"a":"<b> &amp; '"}</script>`
+    expect(headMarkup(jsonLd)).toBe(
+      `<script type="application/ld+json" data-gatsby-head="true">{"a":"<b> &amp; '"}</script>`,
     )
-    expect(headMarkup("<style>a&gt;b{content:&quot;&lt;/style&gt;&quot;}</style>")).toBe(
+    // Redact escapes `</script`, `</style` and `<!--`; the output stays the same
+    expect(headMarkup('<script>a="<\\/script>";b="<\\!--"</script>')).toBe(
+      '<script data-gatsby-head="true">a="<\\/script>";b="<\\!--"</script>',
+    )
+    expect(headMarkup('<style>a>b{content:"<\\/style>"}</style>')).toBe(
       '<style data-gatsby-head="true">a>b{content:"<\\/style>"}</style>',
     )
     // title text stays escaped
     expect(headMarkup("<title>a &amp; b</title>")).toBe(
       '<title data-gatsby-head="true">a &amp; b</title>',
     )
+  })
+
+  it("escapes raw text like Redact's server renderer", () => {
+    expect(escapeRawText('x="</script>";y="</STYLE>";z="<!-- c -->"')).toBe(
+      'x="<\\/script>";y="<\\/STYLE>";z="<\\!-- c -->"',
+    )
+    // idempotent: text the server already escaped stays the same
+    expect(escapeRawText(escapeRawText("</script><!--"))).toBe("<\\/script><\\!--")
   })
 
   it("keeps the last element of duplicate ids", () => {
