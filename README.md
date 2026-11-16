@@ -39,28 +39,30 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That
 makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](examples/benchmark).
-Both builds use identical site files and content, on the same 4-core / 15 GB Linux machine, with Gatsby 5.16.1 (React 18) vs little-gatsby (React 19), Node 22.23:
+All builds use identical site files and content, on the same 4-core / 15 GB Linux machine: Gatsby
+5.16.1 (React 18) on Node 22.23, and little-gatsby (React 19) on Node 22.23 and on Bun 1.4.4
+(`bun --bun gatsby build`):
 
-| 21,022 pages                                       | Gatsby 5.16.1 | little-gatsby |             |
-| -------------------------------------------------- | ------------: | ------------: | ----------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** |    **57.8 s** | 2.2× faster |
-| **Warm build**, nothing changed                    |    **23.6 s** |     **8.6 s** | 2.7× faster |
-| **Warm build**, one post edited                    |    **31.0 s** |    **11.7 s** | 2.6× faster |
-| **Warm build**, post template edited (code change) |    **34.1 s** |    **12.6 s** | 2.7× faster |
+| 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
+| -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **47.9 s** (2.6× faster) | **41.9 s** (3.0× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **6.4 s** (3.7× faster) |  **4.2 s** (5.6× faster) |
+| **Warm build**, one post edited                    |    **31.0 s** |  **9.6 s** (3.2× faster) |  **6.4 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** | **10.4 s** (3.3× faster) |  **7.2 s** (4.7× faster) |
 
 Peak memory of the whole process tree (all processes and worker threads), in MB:
 
-|                      | Gatsby PSS | Gatsby anon | little-gatsby PSS | little-gatsby anon |
-| -------------------- | ---------: | ----------: | ----------------: | -----------------: |
-| Cold build           |      4,245 |       3,771 |             3,231 |              3,173 |
-| Nothing changed      |      2,136 |       1,371 |             1,185 |              1,125 |
-| One post edited      |      3,183 |       1,968 |             1,174 |              1,113 |
-| Post template edited |      2,613 |       1,561 |             1,224 |              1,165 |
+|                      | Gatsby PSS | Gatsby anon | Node PSS | Node anon | Bun PSS | Bun anon |
+| -------------------- | ---------: | ----------: | -------: | --------: | ------: | -------: |
+| Cold build           |      4,245 |       3,771 |    2,649 |     2,582 |   2,002 |    1,943 |
+| Nothing changed      |      2,136 |       1,371 |      817 |       746 |     717 |      664 |
+| One post edited      |      3,183 |       1,968 |    1,127 |     1,061 |     796 |      750 |
+| Post template edited |      2,613 |       1,561 |      923 |       858 |     807 |      754 |
 
 - **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
   fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 3,262 MB for little-gatsby, which
-  is a single process with worker threads.
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 2,709 MB for little-gatsby on Node,
+  which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
 - Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
   (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
@@ -71,17 +73,15 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
 
 Where the time goes (cold build):
 
-| Phase                         |                     Gatsby |                                   little-gatsby |
-| ----------------------------- | -------------------------: | ----------------------------------------------: |
-| Source & transform nodes      |                     19.1 s |                                           7.4 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 1.2 s (Rolldown, runs in parallel with queries) |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |                   47.6 s (3 workers, pipelined) |
+| Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
+| ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
+| Source & transform nodes      |                     19.1 s |                                      6.1 s |                2.9 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 1.0 s (Rolldown, in parallel with queries) |                1.4 s |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              38.8 s (3 workers, pipelined) |               35.8 s |
 
 Notes:
 
-- On **Bun 1.4.4** (`bun --bun gatsby build`) little-gatsby takes 49.4 s cold (2.1 GB peak PSS) and 6.6 s
-  warm with nothing changed (1.0 GB).
-- Both runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
+- All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
   With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
   one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
   sourcing after 15 minutes with 125 TB of reserved virtual memory). little-gatsby replaces that module
@@ -92,7 +92,8 @@ Notes:
   `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory of a
   command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
   The numbers above come from
-  `node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build` and
+  `node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`,
+  `node measure.mjs -- bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build` and
   `node measure.mjs -- node node_modules/gatsby/cli.js build`, run one after the other on a quiet machine.
 
 Why it is faster:
