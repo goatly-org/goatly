@@ -32,6 +32,19 @@ export interface DevelopOptions {
   prefixPaths?: boolean
   /** reporter transports (overrides `reporter` in gatsby-config) */
   reporter?: ReporterTransport | ReporterTransport[]
+  /**
+   * Called with the server once it listens, right before the ready message is printed – e.g. to
+   * shut it down on a signal: from that message on, anyone may stop the process.
+   */
+  onReady?: (server: DevServer) => void
+}
+
+export interface DevServer {
+  server: http.Server
+  vite: ViteDevServer
+  port: number
+  /** stops the server and persists nodes and caches */
+  close(): Promise<void>
 }
 
 function findPageForPath(rawPath: string): Page | undefined {
@@ -536,14 +549,7 @@ export async function develop(options: DevelopOptions) {
     }
   }
   store.dispatch({ type: "SET_PROGRAM", payload: { port } })
-  reporter.log("")
-  reporter.success(
-    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
-  )
-  reporter.info(
-    `development server running on ${runtimeName} (Vite ${(await import("vite")).version})`,
-  )
-  return {
+  const devServer: DevServer = {
     server: httpServer,
     vite,
     port,
@@ -563,4 +569,12 @@ export async function develop(options: DevelopOptions) {
         )
     },
   }
+  options.onReady?.(devServer)
+  const viteVersion = (await import("vite")).version
+  reporter.log("")
+  reporter.success(
+    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
+  )
+  reporter.info(`development server running on ${runtimeName} (Vite ${viteVersion})`)
+  return devServer
 }
