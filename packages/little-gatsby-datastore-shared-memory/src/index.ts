@@ -35,7 +35,7 @@ export interface Node {
 export interface SharedMemoryDataStoreOptions {
   /** directory of the persisted nodes (default: `<cacheDir>/data/shared-memory`) */
   dir?: string
-  /** decoded nodes kept in memory per thread (default: 10,000) */
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
 }
 
@@ -119,7 +119,8 @@ export class SharedMemoryDataStore {
     )
     this.readonly = !isMainThread
     this.envKey = `little-gatsby-datastore-shared-memory:${this.dir}`
-    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? 10_000))
+    // (query workers read most nodes once per page: a small cache is enough there)
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
     this.codec = this.createCodec([])
   }
 
@@ -227,8 +228,20 @@ export class SharedMemoryDataStore {
   }
 
   /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined> {
-    return ids.map((id) => this.getNode(id))
+  getNodesByIds(
+    ids: readonly string[],
+    options: { cache?: boolean } = {},
+  ): Array<Node | undefined> {
+    if (options.cache !== false) return ids.map((id) => this.getNode(id))
+    // without filling the cache (e.g. a lazy node list a plugin keeps)
+    return ids.map((id) => {
+      const pending = this.pending.get(id)
+      if (pending) return pending
+      const cached = this.cache.peek(id)
+      if (cached) return cached
+      const address = this.addresses.get(id)
+      return address === undefined || address === PENDING ? undefined : this.decode(address)
+    })
   }
 
   getTypes(): string[] {

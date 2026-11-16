@@ -3,7 +3,7 @@ import type { DataStore, Node } from "little-gatsby/node"
 export interface LmdbDataStoreOptions {
   /** database file (default: `<cacheDir>/data/nodes.mdb`) */
   file?: string
-  /** decoded nodes kept in memory per thread (default: 10,000) */
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
 }
 
@@ -18,7 +18,7 @@ export declare class LmdbDataStore implements DataStore {
   readonly sharedAcrossThreads: true
   readonly lazy: true
   getNode(id: string): Node | undefined
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined>
+  getNodesByIds(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
   getNodeIdsByType(typeName: string): string[]
   getNodeType(id: string): string | undefined
   getNodeParent(id: string): string | null | undefined

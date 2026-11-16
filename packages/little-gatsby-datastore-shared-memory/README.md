@@ -18,8 +18,8 @@ export default {
   structures into `SharedArrayBuffer` segments. Decoding is 2–4× faster than `v8.deserialize`
   (which the memory and sqlite stores use), and the encoded nodes are about 15% smaller.
 - Every thread decodes the nodes it reads on demand and keeps recently used ones decoded (a cache of
-  `cacheSize` nodes, default 10,000). Type, parent and `contentDigest` are read from a record
-  header without decoding the node.
+  `cacheSize` nodes, default 10,000; 2,000 in query workers). Type, parent and `contentDigest` are
+  read from a record header without decoding the node.
 - **Query workers attach to the main thread's memory.** A `SharedArrayBuffer` is shared, not copied,
   when it is handed to a worker, so a worker starts in a fraction of a second and holds only a
   small id index, whatever the number of nodes.

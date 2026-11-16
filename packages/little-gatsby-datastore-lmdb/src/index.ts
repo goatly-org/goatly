@@ -32,7 +32,7 @@ export interface Node {
 export interface LmdbDataStoreOptions {
   /** database file (default: `<cacheDir>/data/nodes.mdb`) */
   file?: string
-  /** decoded nodes kept in memory per thread (default: 10,000) */
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
 }
 
@@ -112,7 +112,8 @@ export class LmdbDataStore {
       options.file ?? path.join(options.cacheDir ?? ".cache", "data", "nodes.mdb"),
     )
     this.readonly = !isMainThread
-    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? 10_000))
+    // (query workers read most nodes once per page: a small cache is enough there)
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
   }
 
   // ---- database -------------------------------------------------------------------------------
@@ -232,8 +233,17 @@ export class LmdbDataStore {
   }
 
   /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined> {
-    return ids.map((id) => this.getNode(id))
+  getNodesByIds(
+    ids: readonly string[],
+    options: { cache?: boolean } = {},
+  ): Array<Node | undefined> {
+    if (options.cache !== false) return ids.map((id) => this.getNode(id))
+    // without filling the cache (e.g. a lazy node list a plugin keeps)
+    return ids.map((id) => {
+      const pending = this.pending.get(id)
+      if (pending) return pending.node ?? undefined
+      return this.entries.has(id) ? (this.cache.peek(id) ?? this.read(id)) : undefined
+    })
   }
 
   getTypes(): string[] {

@@ -21,10 +21,10 @@ export default {
   1,000 nodes.
 - Nodes are encoded with msgpackr and shared record structures (lmdb-js keeps them in the
   database). Decoding is 2–4× faster than `v8.deserialize`, which the memory and sqlite stores use.
-- Only recently used nodes stay decoded in memory (a cache of `cacheSize` nodes, default 10,000).
-  A small in-memory index of every node's type, parent and `contentDigest` (restored from an index
-  table, without reading nodes) answers `countNodes()`, `getTypes()`, node ids per type and the
-  "is this node unchanged?" questions of warm builds.
+- Only recently used nodes stay decoded in memory (a cache of `cacheSize` nodes, default 10,000;
+  2,000 in query workers). A small in-memory index of every node's type, parent and `contentDigest`
+  (restored from an index table, without reading nodes) answers `countNodes()`, `getTypes()`, node
+  ids per type and the "is this node unchanged?" questions of warm builds.
 - **Query workers read the same database.** LMDB is shared by all threads and processes of a
   machine, so workers start without loading a copy of the nodes and their reads share one page
   cache. The build starts query workers based on the available memory, so large sites keep their

@@ -185,6 +185,24 @@ describe("SharedMemoryDataStore", () => {
     expect((ds as any).cache.size).toBe(before)
   })
 
+  it("looks up nodes without filling the cache", async () => {
+    const ds = new SharedMemoryDataStore({ dir: tmpDir(), cacheSize: 100 })
+    await ds.load()
+    for (let i = 0; i < 500; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.ready()
+    ;(ds as any).cache.clear()
+    // e.g. a lazy node list a plugin keeps
+    const nodes = ds.getNodesByIds(["n1", "missing", "n2"], { cache: false })
+    expect(nodes.map((x) => x?.i)).toEqual([1, undefined, 2])
+    expect((ds as any).cache.size).toBe(0)
+    // cached nodes and buffered writes are returned as they are
+    const cached = ds.getNode("n3")
+    expect(ds.getNodesByIds(["n3"], { cache: false })[0]).toBe(cached)
+    ds.setNode(node("n4", "T", { i: -4 }))
+    expect(ds.getNodesByIds(["n4"], { cache: false })[0]).toMatchObject({ i: -4 })
+    expect((ds as any).cache.size).toBe(1)
+  })
+
   it("reads written nodes back as stored (mutations without setNode are not kept)", async () => {
     const ds = new SharedMemoryDataStore({ dir: tmpDir() })
     await ds.load()
@@ -429,7 +447,7 @@ describe("SharedMemoryDataStore", () => {
       catch (e) { writeError = e.message }
       const shared = ds.arena.segments.every((s) => s instanceof SharedArrayBuffer)
       // (writes of the main thread into the shared segment)
-      parentPort.postMessage({ loaded, count: ds.countNodes(), node: ds.getNode("n999"), late: ds.getNode("late") ?? null, writeError, shared, ids: ds.getNodeIdsByType("T").slice(0, 2) })`,
+      parentPort.postMessage({ loaded, count: ds.countNodes(), node: ds.getNode("n999"), late: ds.getNode("late") ?? null, writeError, shared, ids: ds.getNodeIdsByType("T").slice(0, 2), cacheSize: ds.cache.half * 2 })`,
       { dir },
     )
     expect(result).toMatchObject({
@@ -439,6 +457,8 @@ describe("SharedMemoryDataStore", () => {
       late: null,
       shared: true,
       ids: ["n0", "n1"],
+      // (query workers read most nodes once per page: a smaller cache)
+      cacheSize: 2000,
     })
     expect(result.writeError).toMatch(/read-only/)
     // the worker really uses the main thread's memory: a byte changed here is seen there

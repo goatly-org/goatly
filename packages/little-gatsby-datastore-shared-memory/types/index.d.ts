@@ -3,7 +3,7 @@ import type { DataStore, Node } from "little-gatsby/node"
 export interface SharedMemoryDataStoreOptions {
   /** directory of the persisted nodes (default: `<cacheDir>/data/shared-memory`) */
   dir?: string
-  /** decoded nodes kept in memory per thread (default: 10,000) */
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
 }
 
@@ -18,7 +18,7 @@ export declare class SharedMemoryDataStore implements DataStore {
   readonly sharedAcrossThreads: true
   readonly lazy: true
   getNode(id: string): Node | undefined
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined>
+  getNodesByIds(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
   getNodeIdsByType(typeName: string): string[]
   getNodeType(id: string): string | undefined
   getNodeParent(id: string): string | null | undefined

@@ -154,6 +154,27 @@ describe("LmdbDataStore", () => {
     await ds.close()
   })
 
+  it("looks up nodes without filling the cache", async () => {
+    const ds = new LmdbDataStore({ file: tmpFile(), cacheSize: 100 })
+    await ds.load()
+    for (let i = 0; i < 500; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.ready()
+    ;(ds as any).cache.clear()
+    // e.g. a lazy node list a plugin keeps
+    const nodes = ds.getNodesByIds(["n1", "missing", "n2"], { cache: false })
+    expect(nodes.map((x) => x?.i)).toEqual([1, undefined, 2])
+    expect((ds as any).cache.size).toBe(0)
+    // cached nodes and buffered writes are returned as they are
+    const cached = ds.getNode("n3")
+    expect(ds.getNodesByIds(["n3"], { cache: false })[0]).toBe(cached)
+    ds.setNode(node("n4", "T", { i: -4 }))
+    expect(ds.getNodesByIds(["n4"], { cache: false })[0]).toMatchObject({ i: -4 })
+    ds.deleteNode(node("n5", "T"))
+    expect(ds.getNodesByIds(["n5"], { cache: false })[0]).toBeUndefined()
+    expect((ds as any).cache.size).toBe(1)
+    await ds.close()
+  })
+
   it("reads written nodes back as stored (mutations without setNode are not kept)", async () => {
     const ds = new LmdbDataStore({ file: tmpFile() })
     await ds.load()
@@ -347,7 +368,7 @@ describe("LmdbDataStore", () => {
         let writeError = ""
         try { ds.setNode({ id: "x", parent: null, children: [], internal: { type: "T", contentDigest: "x" } }) }
         catch (e) { writeError = e.message }
-        parentPort.postMessage({ loaded, count: ds.countNodes(), node: ds.getNode("n999"), ids: ds.getNodeIdsByType("T").slice(0, 2), writeError })
+        parentPort.postMessage({ loaded, count: ds.countNodes(), node: ds.getNode("n999"), ids: ds.getNodeIdsByType("T").slice(0, 2), writeError, cacheSize: ds.cache.half * 2 })
       }).catch((e) => parentPort.postMessage({ error: e.stack }))`,
       { eval: true, workerData: { file, entry } },
     )
@@ -357,7 +378,14 @@ describe("LmdbDataStore", () => {
     })
     await worker.terminate()
     expect(result.error).toBeUndefined()
-    expect(result).toMatchObject({ loaded: true, count: 1000, node: { i: 999 }, ids: ["n0", "n1"] })
+    expect(result).toMatchObject({
+      loaded: true,
+      count: 1000,
+      node: { i: 999 },
+      ids: ["n0", "n1"],
+      // (query workers read most nodes once per page: a smaller cache)
+      cacheSize: 2000,
+    })
     expect(result.writeError).toMatch(/read-only/)
     // the main thread keeps working with the database after the worker is gone
     ds.setNode(node("after", "T"))
