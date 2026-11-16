@@ -52,6 +52,9 @@ function loadEnvFiles(directory: string, command: string) {
     if (process.env[key] === undefined) process.env[key] = value
 }
 
+/** whether the nodes of the previous build were restored from the cache (main thread) */
+export let datastoreRestored = false
+
 function computeCacheKey(directory: string): string {
   const { flattenedPlugins, config } = store.getState()
   const files: string[] = []
@@ -284,6 +287,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   }
   const ds = await initDataStore(config, cacheDir)
   const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  datastoreRestored = cacheRestored
   if (cacheRestored) {
     let max = 0
     for (const n of ds.iterateNodes())

@@ -3,10 +3,10 @@ import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
-import { bootstrap, persistState } from "../bootstrap"
+import { bootstrap, datastoreRestored, persistState } from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
-import { store } from "../redux"
+import { getNodeChanges, store } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
@@ -26,6 +26,7 @@ import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import {
+  applyNodeChanges,
   classifyPages,
   computeNodeStates,
   createQueryState,
@@ -35,6 +36,7 @@ import {
   readQueryState,
   serializeDependencies,
   writeQueryState,
+  type NodeStates,
 } from "./incremental"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
@@ -284,7 +286,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const schemaHash = hashString(
     `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
   )
-  const nextQueries = createQueryState(schemaHash, computeNodeStates(ds.iterateNodes()))
+  // node digests: the previous build's plus the changes of this run (no pass over all nodes); a
+  // full pass when there is nothing to start from or the result is not consistent
+  let nodeStates: NodeStates | undefined
+  if (previousQueries && datastoreRestored) {
+    nodeStates = applyNodeChanges(previousQueries.nodes, getNodeChanges())
+    if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
+  }
+  const nextQueries = createQueryState(
+    schemaHash,
+    nodeStates ?? computeNodeStates(ds.iterateNodes()),
+  )
   const { dirty, clean, queryHashes, reason } = classifyPages({
     pages,
     componentQueries,
@@ -353,8 +365,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
     }),
   )
-  if (previousQueries && dirty.length) {
-    const pending = { ...previousQueries, pages: { ...previousQueries.pages } }
+  if (previousQueries) {
+    // (with the current node digests: the persisted nodes may already be the ones of this build)
+    const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
     for (const page of dirty) delete pending.pages[page.path]
     await writeQueryState(queryStateFile, pending)
   }

@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { getDataStore } from "../datastore"
+import { nodeDigest } from "../build/incremental"
 import type {
   ComponentState,
   FlattenedPlugin,
@@ -137,6 +138,22 @@ emitter.setMaxListeners(1000)
 /** fromPath → JSON of the redirects stored for it (identical redirects are stored once) */
 const redirectIndex = new Map<string, Set<string>>()
 
+/**
+ * Nodes changed by actions since the process started: id → [digest, type] (null: deleted).
+ * Incremental query running applies these to the previous build's node digests instead of
+ * reading every node again (for lazy datastores that means not deserializing all nodes).
+ */
+const nodeChanges = new Map<string, [string, string] | null>()
+
+export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  return nodeChanges
+}
+
+function recordNodeChange(node: Node | undefined) {
+  if (node?.id && node.internal?.type)
+    nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+}
+
 function reduce(s: State, action: Action) {
   const ds = getDataStore()
   switch (action.type) {
@@ -152,6 +169,7 @@ function reduce(s: State, action: Action) {
     case "CREATE_NODE": {
       const node = action.payload as Node
       ds.setNode(node, action.oldNode as Node | undefined)
+      recordNodeChange(node)
       s.nodesTouched.add(node.id)
       if (node.internal.counter && node.internal.counter > s.status.LAST_NODE_COUNTER) {
         s.status.LAST_NODE_COUNTER = node.internal.counter
@@ -162,11 +180,13 @@ function reduce(s: State, action: Action) {
     case "ADD_CHILD_NODE_TO_PARENT_NODE": {
       const node = action.payload as Node
       ds.setNode(node)
+      recordNodeChange(node)
       break
     }
     case "DELETE_NODE": {
       if (action.payload) {
         ds.deleteNode(action.payload as Node)
+        nodeChanges.set((action.payload as Node).id, null)
         s.nodesTouched.delete((action.payload as Node).id)
       }
       break
@@ -388,6 +408,7 @@ export const store = {
 export function resetStore() {
   state = initialState()
   redirectIndex.clear()
+  nodeChanges.clear()
   emitter.removeAllListeners()
   listeners.clear()
 }

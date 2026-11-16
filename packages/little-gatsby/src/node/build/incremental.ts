@@ -71,6 +71,19 @@ export function nodeDigest(node: Node): string {
   )
 }
 
+/** previous node digests with the changes of this run applied (deleted nodes removed) */
+export function applyNodeChanges(
+  previous: NodeStates,
+  changes: ReadonlyMap<string, [string, string] | null>,
+): NodeStates {
+  const states: NodeStates = Object.assign(Object.create(null), previous)
+  for (const [id, state] of changes) {
+    if (state) states[id] = state
+    else delete states[id]
+  }
+  return states
+}
+
 export function computeNodeStates(nodes: Iterable<Node>): NodeStates {
   const states: NodeStates = Object.create(null)
   for (const node of nodes) states[node.id] = [nodeDigest(node), node.internal.type]

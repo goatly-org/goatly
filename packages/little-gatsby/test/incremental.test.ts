@@ -9,6 +9,7 @@ import { createContentDigest } from "../src/node/utils/content-digest"
 import { getNode } from "../src/node/datastore"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import {
+  applyNodeChanges,
   classifyPages,
   computeNodeStates,
   createQueryState,
@@ -276,6 +277,22 @@ describe("incremental query running", () => {
     ])
     fs.rmSync(generatePageDataPath(publicDir, "/b/"))
     expect(classify(nodesA)).toEqual(["/b/"])
+  })
+
+  it("applies the node changes of a run to the previous digests", () => {
+    const previous = computeNodeStates(nodesA)
+    const changed = node("Post", "a", { v: 2 })
+    const states = applyNodeChanges(
+      previous,
+      new Map<string, [string, string] | null>([
+        ["a", [nodeDigest(changed), "Post"]],
+        ["b", null],
+        ["new", ["d", "Tag"]],
+      ]),
+    )
+    expect(Object.keys(states).sort()).toEqual(["a", "new", "t"])
+    expect(states.a).toEqual([nodeDigest(changed), "Post"])
+    expect(previous.b).toBeDefined() // not mutated
   })
 
   it("sees createNodeField and parent/children changes", () => {
