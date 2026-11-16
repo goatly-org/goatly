@@ -344,7 +344,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   // From here on pages are written. Until the build succeeds the saved state must not describe the
   // output: a failed build would leave newer files behind that the next build trusted.
-  if (previous) fs.writeFileSync(htmlStateFile, JSON.stringify({ ...previous, ssrHash: "" }))
+  // (with every path this build may write: a later successful build cleans up after it)
+  fs.writeFileSync(
+    htmlStateFile,
+    JSON.stringify({
+      ...previous,
+      ssrHash: "",
+      pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
+    }),
+  )
   if (previousQueries && dirty.length) {
     const pending = { ...previousQueries, pages: { ...previousQueries.pages } }
     for (const page of dirty) delete pending.pages[page.path]

@@ -249,8 +249,9 @@ partytownProxiedURLs: ["https://www.googletagmanager.com/gtag/js?id=G-XXXX"],
   loaded on demand and picks up new scripts itself), and like the other strategies each script runs
   once per session. Partytown
   can't add `forward` entries after it has started, so a page's `forward`s only take effect when that page loads Partytown.
-- Partytown needs a secure context (https or localhost) for its service worker. Otherwise it only
-  runs inline scripts, and on the main thread.
+- Partytown needs a secure context (https or localhost) for its service worker. Otherwise it falls
+  back to running all off-main-thread scripts (inline and with `src`) on the main thread, and the
+  `forward` stubs are removed.
 
 ### Not supported (yet)
 

@@ -61,6 +61,15 @@ export function createQueryWorkers(
         : {}),
     })
     let onMessage: ((msg: FromWorker) => void) | undefined
+    // a worker can die at any time – also after "ready" while others are still starting
+    const state: { dead?: Error; onDeath?: (e: Error) => void } = {}
+    const die = (e: Error) => {
+      if (state.dead) return
+      state.dead = e
+      state.onDeath?.(e)
+    }
+    worker.on("error", (e) => die(e instanceof Error ? e : new Error(String(e))))
+    worker.on("exit", (code) => die(new Error(`query worker exited with code ${code}`)))
     const ready = new Promise<void>((resolve, reject) => {
       worker.on("message", (msg: FromWorker) => {
         if (msg.type === "ready") resolve()
@@ -78,6 +87,7 @@ export function createQueryWorkers(
     return {
       worker,
       ready,
+      state,
       post: (msg: ToWorker) => worker.postMessage(msg),
       setHandler(fn: (msg: FromWorker) => void) {
         onMessage = fn
@@ -153,11 +163,10 @@ export function createQueryWorkers(
                   if (msg.id !== undefined) void sendNext()
                 } else if (msg.type === "finished") resolve()
               })
-              w.worker.once("error", reject)
-              // any exit before "finished" is a failure (also code 0, e.g. process.exit())
-              w.worker.once("exit", (code) =>
-                reject(new Error(`query worker exited with code ${code} before it finished`)),
-              )
+              // any exit before "finished" is a failure (also code 0, e.g. process.exit()) – also
+              // one that happened before this run started
+              if (w.state.dead) return reject(w.state.dead)
+              w.state.onDeath = (e) => reject(e)
               void sendNext()
             }),
         ),
