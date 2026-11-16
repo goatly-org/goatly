@@ -49,6 +49,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@qwik.dev/partytown": "^1.0.5",
     "@sindresorhus/slugify": "^2.2.1",
     "@vitejs/plugin-react": "^6.3.0",
     "dayjs": "^1.11.23",

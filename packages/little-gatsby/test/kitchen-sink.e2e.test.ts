@@ -1,11 +1,69 @@
 import fs from "node:fs"
+import http from "node:http"
 import path from "node:path"
+import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
+
+/** Playwright is optional (browser tests are skipped without it) */
+const chromium: any = (() => {
+  try {
+    return createRequire(import.meta.url)("playwright").chromium
+  } catch {
+    return undefined
+  }
+})()
+
+const THIRD_PARTY_URL = "http://127.0.0.1:47123/third-party.js"
+
+/** A third-party host without CORS headers (Partytown can only load it through the proxy). */
+async function startThirdParty(): Promise<http.Server> {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/third-party.js") {
+      res.setHeader("content-type", "text/javascript")
+      res.setHeader("set-cookie", "tracking=1")
+      res.end(
+        `document.getElementById("pt-third-party-target").textContent = "third-party script ran";`,
+      )
+      return
+    }
+    res.statusCode = 404
+    res.end()
+  })
+  await new Promise<void>((resolve) => server.listen(47123, "127.0.0.1", resolve))
+  return server
+}
+
+function waitForOutput(child: ChildProcess, text: string, name: string) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${name} did not start:\n${output}`)), 60_000)
+    let output = ""
+    const onData = (d: unknown) => {
+      output += String(d)
+      if (output.includes(text)) {
+        clearTimeout(timer)
+        resolve()
+      }
+    }
+    child.stdout!.on("data", onData)
+    child.stderr!.on("data", (d) => (output += String(d)))
+    child.on("exit", (code) => reject(new Error(`${name} exited with ${code}:\n${output}`)))
+  })
+}
+
+async function newPage(browser: any) {
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("console", (m: any) => {
+    if (m.type() === "error") errors.push(m.text())
+  })
+  page.on("pageerror", (e: Error) => errors.push(String(e)))
+  return { page, errors }
+}
 
 describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPrefix, trailingSlash never)", () => {
   beforeAll(() => {
@@ -51,38 +109,129 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPre
 
   it("records redirects with the path prefix", () => {
     const redirects = JSON.parse(fs.readFileSync(path.join(site, ".cache/redirects.json"), "utf8"))
-    expect(redirects[0]).toMatchObject({
+    expect(redirects.find((r: any) => r.fromPath === "/prefix/old")).toMatchObject({
       fromPath: "/prefix/old",
       toPath: "/prefix/about",
       redirectInBrowser: true,
     })
   })
+
+  it("server-renders off-main-thread scripts with the Partytown snippet", () => {
+    const html = read("partytown/index.html")
+    const head = html.slice(0, html.indexOf("</head>"))
+    expect(head).toMatch(/<script data-partytown="">/)
+    expect(head).toContain('"lib":"/prefix/~partytown/"')
+    expect(head).toContain('.concat(["ptEvents.push"])')
+    // resolveUrl proxies allowed scripts loaded by third-party scripts themselves
+    expect(head).toContain(JSON.stringify(THIRD_PARTY_URL).slice(1, -1))
+    expect(html).toMatch(
+      /<script id="pt-inline" type="text\/partytown" data-strategy="off-main-thread">document\.getElementById/,
+    )
+    expect(html).toContain(
+      `<script id="pt-third-party" type="text/partytown" data-strategy="off-main-thread" src="/prefix/__third-party-proxy?url=${encodeURIComponent(THIRD_PARTY_URL)}">`,
+    )
+    // only pages with off-main-thread scripts get the snippet
+    expect(read("about/index.html")).not.toContain("data-partytown")
+  })
+
+  it("copies the Partytown library and creates rewrites for proxied URLs", () => {
+    expect(fs.existsSync(path.join(site, "public/~partytown/partytown-sw.js"))).toBe(true)
+    expect(fs.existsSync(path.join(site, "public/~partytown/partytown.js"))).toBe(true)
+    expect(fs.existsSync(path.join(site, "public/~partytown/debug"))).toBe(false)
+    const redirects = JSON.parse(fs.readFileSync(path.join(site, ".cache/redirects.json"), "utf8"))
+    expect(redirects).toContainEqual(
+      expect.objectContaining({
+        fromPath: `/prefix/__third-party-proxy?url=${encodeURIComponent(THIRD_PARTY_URL)}`,
+        toPath: THIRD_PARTY_URL,
+        statusCode: 200,
+      }),
+    )
+    const state = JSON.parse(fs.readFileSync(path.join(site, ".cache/html-state.json"), "utf8"))
+    expect(state.partytown).toEqual(["/partytown"])
+  })
+})
+
+describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serve)", () => {
+  let server: ChildProcess
+  let thirdParty: http.Server
+  let browser: any
+  const port = 8457
+  const url = (p: string) => `http://127.0.0.1:${port}/prefix${p}`
+
+  beforeAll(async () => {
+    thirdParty = await startThirdParty()
+    server = spawn(
+      process.execPath,
+      [bin, "serve", "--prefix-paths", "-p", String(port), "-H", "127.0.0.1"],
+      {
+        cwd: site,
+        stdio: "pipe",
+      },
+    )
+    await waitForOutput(server, "You can now view", "serve")
+    browser = await chromium.launch()
+  })
+  afterAll(async () => {
+    await browser?.close()
+    server?.kill()
+    thirdParty?.close()
+  })
+
+  it("runs off-main-thread scripts with Partytown after a full page load", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(url("/partytown"))
+    await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+    await expect
+      .poll(() => page.textContent("#pt-third-party-target"))
+      .toBe("third-party script ran")
+    // executed by Partytown in its web worker (it marks the elements), not by the browser
+    expect(await page.getAttribute("#pt-inline", "type")).toBe("text/partytown-x")
+    expect(await page.getAttribute("#pt-third-party", "type")).toBe("text/partytown-x")
+    // forwarded functions are stubbed on the main thread
+    expect(await page.evaluate(() => typeof (window as any).ptEvents?.push)).toBe("function")
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
+  it("runs off-main-thread scripts after client-side navigation", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(url("/about"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    expect(await page.$("script[data-partytown]")).toBeNull()
+    await page.evaluate(() => ((window as any).__noReload = true))
+    await page.click("#to-partytown")
+    await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+    await expect
+      .poll(() => page.textContent("#pt-third-party-target"))
+      .toBe("third-party script ran")
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    // navigating away and back renders (and runs) the scripts again
+    await page.click("#to-about")
+    await page.waitForSelector("#to-partytown")
+    await page.click("#to-partytown")
+    await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+    expect(await page.$$("script[data-partytown]")).toHaveLength(1)
+    expect(errors).toEqual([])
+    await page.close()
+  })
 })
 
 describe("e2e: kitchen sink in develop", () => {
   let child: ChildProcess
+  let thirdParty: http.Server
   const port = 8456
   beforeAll(async () => {
+    thirdParty = await startThirdParty()
     child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
       cwd: site,
       stdio: "pipe",
     })
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("dev server did not start")), 60_000)
-      let output = ""
-      child.stdout!.on("data", (d) => {
-        output += String(d)
-        if (output.includes("/___graphql")) {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-      child.stderr!.on("data", (d) => (output += String(d)))
-      child.on("exit", (code) => reject(new Error(`dev server exited with ${code}:\n${output}`)))
-    })
+    await waitForOutput(child, "/___graphql", "dev server")
   })
   afterAll(() => {
     child?.kill()
+    thirdParty?.close()
   })
 
   it("serves onCreateDevServer routes (Express compatible app)", async () => {
@@ -108,5 +257,46 @@ describe("e2e: kitchen sink in develop", () => {
       body: JSON.stringify({ query: "{ allProduct { totalCount } }" }),
     })
     expect((await res.json()).data.allProduct.totalCount).toBe(3)
+  })
+
+  it("serves the Partytown library and the third-party proxy", async () => {
+    const lib = await fetch(`http://localhost:${port}/~partytown/partytown-sw.js`)
+    expect(lib.status).toBe(200)
+    expect(lib.headers.get("content-type")).toMatch(/javascript/)
+    const html = await (await fetch(`http://localhost:${port}/partytown`)).text()
+    expect(html).toContain('<script data-partytown="">')
+    expect(html).toContain('"lib":"/~partytown/"')
+    expect(html).toContain(`src="/__third-party-proxy?url=${encodeURIComponent(THIRD_PARTY_URL)}"`)
+    const proxied = await fetch(
+      `http://localhost:${port}/__third-party-proxy?url=${encodeURIComponent(THIRD_PARTY_URL)}`,
+    )
+    expect(proxied.headers.get("content-type")).toBe("text/javascript")
+    expect(proxied.headers.get("set-cookie")).toBeNull()
+    expect(await proxied.text()).toContain("third-party script ran")
+    const denied = await fetch(
+      `http://localhost:${port}/__third-party-proxy?url=${encodeURIComponent("http://127.0.0.1:47123/other.js")}`,
+    )
+    expect(denied.status).toBe(403)
+  })
+
+  it.skipIf(!chromium)("runs off-main-thread scripts in the browser", async () => {
+    const browser = await chromium.launch()
+    try {
+      const { page, errors } = await newPage(browser)
+      await page.goto(`http://localhost:${port}/about`)
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      await page.click("#to-partytown")
+      await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+      await expect
+        .poll(() => page.textContent("#pt-third-party-target"))
+        .toBe("third-party script ran")
+      // full page load (dev SSR + hydration)
+      await page.goto(`http://localhost:${port}/partytown`)
+      await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      expect(errors.filter((e) => !e.includes("[vite]"))).toEqual([])
+    } finally {
+      await browser.close()
+    }
   })
 })

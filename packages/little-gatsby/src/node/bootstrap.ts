@@ -7,6 +7,7 @@ import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
 import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
+import { createPartytownPlugin } from "./internal-plugins/partytown"
 import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
@@ -158,7 +159,11 @@ async function loadSiteAndPlugins(
     rootDir: directory,
     plugins: config.plugins,
     siteMetadata,
-    internalPluginsBefore: [createDataBridgePlugin(), createProd404Plugin()],
+    internalPluginsBefore: [
+      createDataBridgePlugin(),
+      createProd404Plugin(),
+      createPartytownPlugin(),
+    ],
     createPageCreator: (opts) => createPageCreatorPlugin(opts),
   })
   store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config, siteMetadata } })

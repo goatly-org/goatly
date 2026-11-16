@@ -1,4 +1,4 @@
-import { useEffect, type ScriptHTMLAttributes } from "react"
+import { createContext, useContext, useEffect, type ScriptHTMLAttributes } from "react"
 
 export enum ScriptStrategy {
   postHydrate = "post-hydrate",
@@ -15,6 +15,7 @@ export interface ScriptProps extends Omit<
   children?: string
   onLoad?: (event: Event) => void
   onError?: (event: ErrorEvent | Event) => void
+  /** Partytown `forward` entries (only for `off-main-thread`), e.g. `["dataLayer.push"]` */
   forward?: string[]
 }
 
@@ -26,7 +27,87 @@ export const scriptCallbackCache = new Map<
     error?: { callbacks: Array<(e: Event) => void>; event?: Event }
   }
 >()
-export const collectedScriptsByPage = new Map<string, unknown[]>()
+/** off-main-thread scripts rendered per page (pathname → script attributes incl. `forward`) */
+export const collectedScriptsByPage = new Map<string, ScriptProps[]>()
+
+export interface PartytownContextValue {
+  /** set during server rendering: collects the off-main-thread scripts of the page */
+  collectScript?: (script: ScriptProps) => void
+}
+
+/** Same name and shape as `gatsby-script`'s context. */
+export const PartytownContext = createContext<PartytownContextValue>({})
+
+/** Partytown executes `<script type="text/partytown">` in a web worker. */
+const PARTYTOWN_TYPE = "text/partytown"
+const PARTYTOWN_PROXY = "/__third-party-proxy"
+
+const basePath = () => (typeof __BASE_PATH__ !== "undefined" ? __BASE_PATH__ : "")
+
+/**
+ * Third-party scripts are fetched by Partytown's worker, so they go through the site's proxy
+ * (configured with `partytownProxiedURLs`). Relative URLs are same-origin and stay as they are.
+ */
+export function proxyPartytownUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  const absolute = url.startsWith("//") ? `https:${url}` : url
+  if (!/^https?:\/\//i.test(absolute)) return url
+  return `${basePath()}${PARTYTOWN_PROXY}?url=${encodeURIComponent(absolute)}`
+}
+
+function inlineScriptOf(props: ScriptProps): string | undefined {
+  return props.children ?? (props.dangerouslySetInnerHTML as any)?.__html
+}
+
+/** The HTML attributes of an off-main-thread script (without React/Gatsby specific props). */
+function attributesOf(props: ScriptProps) {
+  const {
+    strategy: _strategy,
+    onLoad: _onLoad,
+    onError: _onError,
+    children: _children,
+    dangerouslySetInnerHTML: _html,
+    forward: _forward,
+    src: _src,
+    async: _async,
+    defer: _defer,
+    type: _type,
+    ...attributes
+  } = props
+  return attributes
+}
+
+let partytownUpdate: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Client: after off-main-thread scripts were rendered (client-side navigation or hydration) make
+ * Partytown execute them – load Partytown when the page was not server rendered with it,
+ * otherwise notify it with the `ptupdate` event (it only picks up scripts it has not run yet).
+ */
+function schedulePartytownUpdate() {
+  if (partytownUpdate !== undefined) return
+  partytownUpdate = setTimeout(() => {
+    partytownUpdate = undefined
+    if (document.querySelector("script[data-partytown]")) {
+      window.dispatchEvent(new CustomEvent("ptupdate"))
+      return
+    }
+    const w = window as any
+    const lib = `${basePath()}/~partytown/`
+    const forward = (collectedScriptsByPage.get(window.location.pathname) ?? []).flatMap(
+      (script) => script.forward ?? [],
+    )
+    w.partytown = {
+      ...w.partytown,
+      lib,
+      forward: [...new Set([...(w.partytown?.forward ?? []), ...forward])],
+    }
+    const script = document.createElement("script")
+    script.setAttribute("data-partytown", "")
+    script.src = `${lib}partytown.js`
+    document.head.appendChild(script)
+  }, 0)
+}
 
 function injectScript(props: ScriptProps) {
   const {
@@ -89,11 +170,27 @@ function injectScript(props: ScriptProps) {
 
 /**
  * Gatsby's `<Script>` component. `post-hydrate` scripts are injected after hydration,
- * `idle` scripts when the browser is idle. `off-main-thread` (Partytown) falls back to `idle`.
+ * `idle` scripts when the browser is idle and `off-main-thread` scripts run in a web worker
+ * with [Partytown](https://partytown.qwik.dev/).
  */
 export function Script(props: ScriptProps) {
   const strategy = props.strategy ?? ScriptStrategy.postHydrate
+  const { collectScript } = useContext(PartytownContext)
+
   useEffect(() => {
+    if (strategy === ScriptStrategy.offMainThread) {
+      const pathname = window.location.pathname
+      const scripts = collectedScriptsByPage.get(pathname) ?? []
+      scripts.push({ ...attributesOf(props), src: props.src, forward: props.forward })
+      collectedScriptsByPage.set(pathname, scripts)
+      schedulePartytownUpdate()
+      return () => {
+        const list = collectedScriptsByPage.get(pathname)
+        const index = list?.findIndex((s) => s.id === props.id && s.src === props.src) ?? -1
+        if (list && index !== -1) list.splice(index, 1)
+        if (list?.length === 0) collectedScriptsByPage.delete(pathname)
+      }
+    }
     if (strategy === ScriptStrategy.postHydrate) {
       injectScript(props)
       return
@@ -103,5 +200,37 @@ export function Script(props: ScriptProps) {
     const handle = ric(() => injectScript(props))
     return () => cic(handle)
   }, [])
-  return null
+
+  if (strategy !== ScriptStrategy.offMainThread) return null
+
+  const attributes = attributesOf(props)
+  const inline = inlineScriptOf(props)
+  if (typeof window === "undefined") {
+    if (collectScript) collectScript({ ...attributes, src: props.src, forward: props.forward })
+    else
+      console.warn(
+        `Unable to collect off-main-thread script "${props.id || props.src || "no-id-or-src"}" for configuration with Partytown.\n` +
+          `Script components must be rendered by a page, wrapPageElement or wrapRootElement.`,
+      )
+  }
+  // Partytown marks scripts it ran (attributes), hence suppressHydrationWarning
+  if (inline !== undefined)
+    return (
+      <script
+        {...attributes}
+        type={PARTYTOWN_TYPE}
+        data-strategy={strategy}
+        dangerouslySetInnerHTML={{ __html: inline }}
+        suppressHydrationWarning
+      />
+    )
+  return (
+    <script
+      {...attributes}
+      type={PARTYTOWN_TYPE}
+      data-strategy={strategy}
+      src={proxyPartytownUrl(props.src)}
+      suppressHydrationWarning
+    />
+  )
 }

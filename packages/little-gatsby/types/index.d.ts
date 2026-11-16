@@ -110,7 +110,16 @@ export interface ScriptProps extends Omit<
 export function Script(props: ScriptProps): JSX.Element | null
 export const scriptCache: Set<string>
 export const scriptCallbackCache: Map<string, unknown>
-export const collectedScriptsByPage: Map<string, Array<unknown>>
+/** Off-main-thread scripts rendered per page (pathname → script attributes incl. `forward`) */
+export const collectedScriptsByPage: Map<string, Array<ScriptProps>>
+export interface PartytownContextValue {
+  /** set during server rendering: collects the off-main-thread scripts of the page */
+  collectScript?: (script: ScriptProps) => void
+}
+/** `gatsby-script`'s Partytown context (provided by the framework during server rendering) */
+export const PartytownContext: React.Context<PartytownContextValue>
+/** URL an off-main-thread script with an absolute `src` is loaded from (the third-party proxy) */
+export function proxyPartytownUrl(url: string | undefined): string | undefined
 
 /**
  * little-gatsby: `<html>` / `<body>` elements inside a `Head` export are compiled to these

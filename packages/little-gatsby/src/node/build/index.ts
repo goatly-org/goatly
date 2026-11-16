@@ -21,8 +21,10 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore } from "../datastore"
-import { mergeWorkerCaches, persistCaches } from "../cache"
+import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers } from "./query-workers"
+import type { WorkerRenderJob } from "./query-worker"
+import { syncPartytownLib } from "../partytown"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
 
@@ -44,7 +46,8 @@ type RenderError = { pagePath: string; message: string; stack?: string }
 
 const GENERATOR = "little-gatsby 0.1.0"
 const IN_PROCESS_THRESHOLD = 150
-const PARALLEL_QUERY_THRESHOLD = 500
+/** sites with at least this many pages run their queries in workers (overridable for tests) */
+const PARALLEL_QUERY_THRESHOLD = Number(process.env.LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD) || 500
 const BATCH_SIZE = 32
 
 function hashString(s: string) {
@@ -71,6 +74,8 @@ async function mapLimit<T, R>(
 interface HtmlState {
   ssrHash: string
   pages: Record<string, string>
+  /** pages using off-main-thread (Partytown) scripts */
+  partytown?: string[]
 }
 
 function readHtmlState(file: string): HtmlState | null {
@@ -191,11 +196,44 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ? [...state.slices.values()].map((s) => s.componentPath)
     : []
 
-  // ---- page queries ---------------------------------------------------------------------------
+  // ---- render setup (once the bundles exist) ----------------------------------------------
   const pages = [...state.pages.values()]
-  const tQueries = performance.now()
-  const progress = reporter.createProgress("run page queries", pages.length)
-  progress.start()
+  const pagePrefix = program.prefixPaths
+    ? `${config.assetPrefix || ""}${config.pathPrefix || ""}`
+    : ""
+  const base = `${pagePrefix}/`
+  const htmlStateFile = path.join(program.cacheDir, "html-state.json")
+  const previous = readHtmlState(htmlStateFile)
+  const prepareRender = () => {
+    const manifest = readManifest(publicDir)
+    fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
+    const buildHash = hashString(JSON.stringify(manifest))
+    const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
+    const ssrHash = hashString(
+      fs.readFileSync(ssrBundle, "utf8") +
+        JSON.stringify(manifest) +
+        JSON.stringify(sliceData) +
+        // (part of the Partytown snippet)
+        JSON.stringify(config.partytownProxiedURLs ?? []) +
+        GENERATOR,
+    )
+    const rendererOptions: RendererOptions = {
+      ssrBundle,
+      buildHash,
+      inlinePageData: !!config.inlinePageData,
+      inlineCss: !!config.inlineCss,
+      publicDir,
+      slices: sliceData,
+      generator: GENERATOR,
+      partytown: {
+        basePath: program.prefixPaths ? config.pathPrefix || "" : "",
+        proxiedURLs: config.partytownProxiedURLs ?? [],
+      },
+    }
+    return { manifest, buildHash, ssrHash, rendererOptions }
+  }
+  type RenderSetup = ReturnType<typeof prepareRender>
+
   const workerCount = defaultWorkerCount(config.renderWorkers)
   const ds = getDataStore()
   const parallel =
@@ -205,124 +243,101 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&
     typeof ds.persist === "function" &&
     typeof ds.load === "function"
-  let queryWorkers: QueryWorkers | undefined
-  const results: string[] = Array.from({ length: pages.length })
-  try {
-    if (parallel) {
-      await ds.persist!()
-      persistCaches()
-      const componentQueries: Record<string, string> = {}
-      for (const [componentPath, c] of state.components)
-        if (c.query) componentQueries[componentPath] = c.query
-      queryWorkers = createQueryWorkers(workerCount, {
-        directory: program.directory,
-        prefixPaths: program.prefixPaths,
-        componentQueries,
-      })
-      const errors = await queryWorkers.runQueries(pages, (n) => progress.tick(n))
-      for (const e of errors.slice(0, 20))
-        reporter.error({
-          id: "85925",
-          context: { sourceMessage: `Error running page query for "${e.pagePath}":\n${e.message}` },
-        })
-      queryErrors += errors.length
-      progress.setStatus(`${workerCount} workers`)
-    } else {
-      await mapLimit(pages, 64, async (page, i) => {
-        const component = state.components.get(page.componentPath)
-        let data: unknown
-        if (component?.query) {
-          const res = await runGraphQL(component.query, { ...page, ...page.context }, page.path)
-          if (res.errors?.length) {
-            queryErrors++
-            reporter.error({
-              id: "85925",
-              context: {
-                sourceMessage: `Error running page query for "${page.path}" (${page.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`,
-              },
-            })
-          }
-          data = res.data
-        }
-        results[i] = JSON.stringify({ data, pageContext: page.context })
-        progress.tick()
+
+  const nextState: HtmlState = { ssrHash: "", pages: {}, partytown: [] }
+  let setup: RenderSetup
+  let skipped = 0
+  let rendered = 0
+  let renderErrors: RenderError[] = []
+  let partytownPages: string[] = []
+  const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
+    for (const e of errors.slice(0, 20)) {
+      reporter.error({
+        id: "85925",
+        context: { sourceMessage: `Error running page query for "${e.pagePath}":\n${e.message}` },
       })
     }
+    queryErrors += errors.length
+  }
+
+  if (parallel) {
+    // ---- parallel query running: workers query and render (pipelined) ---------------------------
+    const tWork = performance.now()
+    const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
+    progress.start()
+    await ds.persist!()
+    persistCaches()
+    const componentQueries: Record<string, string> = {}
+    for (const [componentPath, c] of state.components)
+      if (c.query) componentQueries[componentPath] = c.query
+    const queryWorkers: QueryWorkers = createQueryWorkers(workerCount, {
+      directory: program.directory,
+      prefixPaths: program.prefixPaths,
+      componentQueries,
+    })
+    const setupPromise = bundlePromise.then(prepareRender)
+    const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
+      renderer: s.rendererOptions,
+      manifest: s.manifest,
+      root: program.directory,
+      base,
+      pagePrefix,
+      publicDir,
+      defaultSlicesMap,
+      sliceComponents,
+      ssrHash: s.ssrHash,
+      previous,
+    }))
+    try {
+      const res = await queryWorkers.run(pages, renderJob, {
+        onQueried: () => {},
+        onRendered: (n) => progress.tick(n),
+      })
+      setup = await setupPromise
+      reportQueryErrors(res.queryErrors)
+      Object.assign(nextState.pages, res.render.digests)
+      skipped = res.render.skipped
+      rendered = res.render.rendered
+      renderErrors = res.render.errors
+      partytownPages = res.render.partytownPages
+    } finally {
+      await queryWorkers.close()
+    }
+    progress.setStatus(`${queryWorkers.size} workers${skipped ? `, ${skipped} unchanged` : ""}`)
+    progress.end()
+    timings.pageQueries = timings.render = performance.now() - tWork
+    if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
+  } else {
+    // ---- small sites: queries in the main thread, then render ---------------------------------
+    const tQueries = performance.now()
+    const progress = reporter.createProgress("run page queries", pages.length)
+    progress.start()
+    const results: string[] = Array.from({ length: pages.length })
+    await mapLimit(pages, 64, async (page, i) => {
+      const component = state.components.get(page.componentPath)
+      let data: unknown
+      if (component?.query) {
+        const res = await runGraphQL(component.query, { ...page, ...page.context }, page.path)
+        if (res.errors?.length)
+          reportQueryErrors([
+            { pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") },
+          ])
+        data = res.data
+      }
+      results[i] = JSON.stringify({ data, pageContext: page.context })
+      progress.tick()
+    })
     progress.end()
     timings.pageQueries = performance.now() - tQueries
     if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
     await bundlePromise
-  } catch (e) {
-    await queryWorkers?.close()
-    throw e
-  }
+    setup = prepareRender()
 
-  // ---- HTML + page-data ------------------------------------------------------------------------
-  const manifest = readManifest(publicDir)
-  fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
-  const buildHash = hashString(JSON.stringify(manifest))
-  const pagePrefix = program.prefixPaths
-    ? `${config.assetPrefix || ""}${config.pathPrefix || ""}`
-    : ""
-  const base = `${pagePrefix}/`
-  const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
-  const ssrHash = hashString(
-    fs.readFileSync(ssrBundle, "utf8") +
-      JSON.stringify(manifest) +
-      JSON.stringify(sliceData) +
-      GENERATOR,
-  )
-  const htmlStateFile = path.join(program.cacheDir, "html-state.json")
-  const previous = readHtmlState(htmlStateFile)
-  const nextState: HtmlState = { ssrHash, pages: {} }
-  const rendererOptions: RendererOptions = {
-    ssrBundle,
-    buildHash,
-    inlinePageData: !!config.inlinePageData,
-    inlineCss: !!config.inlineCss,
-    publicDir,
-    slices: sliceData,
-    generator: GENERATOR,
-  }
-
-  const tRender = performance.now()
-  const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
-  renderProgress.start()
-  let skipped = 0
-  let rendered = 0
-  let renderErrors: RenderError[] = []
-  let status = ""
-
-  if (queryWorkers) {
-    try {
-      const res = await queryWorkers.render(
-        {
-          renderer: rendererOptions,
-          manifest,
-          root: program.directory,
-          base,
-          pagePrefix,
-          publicDir,
-          defaultSlicesMap,
-          sliceComponents,
-          ssrHash,
-          previous,
-        },
-        (n) => renderProgress.tick(n),
-        // merge the plugin caches written by the workers while they render (main thread is idle)
-        () => mergeWorkerCaches(program.cacheDir),
-      )
-      Object.assign(nextState.pages, res.digests)
-      skipped = res.skipped
-      rendered = res.rendered
-      renderErrors = res.errors
-      renderProgress.tick(skipped)
-      status = `${queryWorkers.size} workers`
-    } finally {
-      await queryWorkers.close()
-    }
-  } else {
-    const assets = new AssetResolver(manifest, program.directory, base)
+    const tRender = performance.now()
+    const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
+    renderProgress.start()
+    const assets = new AssetResolver(setup.manifest, program.directory, base)
+    const previousPartytown = new Set(previous?.partytown ?? [])
     const tasks: RenderTask[] = []
     pages.forEach((page: Page, i) => {
       const slicesMap = { ...defaultSlicesMap, ...page.slices }
@@ -334,12 +349,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       )
       nextState.pages[page.path] = digest
       if (
-        previous?.ssrHash === ssrHash &&
+        previous?.ssrHash === setup.ssrHash &&
         previous.pages[page.path] === digest &&
         fs.existsSync(htmlFile) &&
         fs.existsSync(pageDataFile)
       ) {
         skipped++
+        // unchanged pages keep using Partytown if they did before
+        if (previousPartytown.has(page.path)) partytownPages.push(page.path)
         return
       }
       const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
@@ -356,11 +373,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       })
     })
     renderProgress.tick(skipped)
+    let status = ""
     if (tasks.length) {
       const pool: RenderPool =
         tasks.length < IN_PROCESS_THRESHOLD || workerCount === 1
-          ? await createInProcessPool(rendererOptions)
-          : createWorkerPool(rendererOptions, workerCount)
+          ? await createInProcessPool(setup.rendererOptions)
+          : createWorkerPool(setup.rendererOptions, workerCount)
       const batches: RenderTask[][] = []
       for (let i = 0; i < tasks.length; i += BATCH_SIZE)
         batches.push(tasks.slice(i, i + BATCH_SIZE))
@@ -371,6 +389,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             rendered += res.rendered
             renderProgress.tick(res.rendered)
             renderErrors = renderErrors.concat(res.errors)
+            partytownPages = partytownPages.concat(res.partytownPages)
           }),
         )
       } finally {
@@ -378,17 +397,30 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
       status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
     }
+    renderProgress.setStatus(
+      `${status}${skipped ? `${status ? ", " : ""}${skipped} unchanged` : ""}`,
+    )
+    renderProgress.end()
+    timings.render = performance.now() - tRender
   }
-  renderProgress.setStatus(`${status}${skipped ? `${status ? ", " : ""}${skipped} unchanged` : ""}`)
-  renderProgress.end()
-  timings.render = performance.now() - tRender
+  nextState.ssrHash = setup.ssrHash
+
   if (renderErrors.length) {
-    for (const e of renderErrors.slice(0, 10))
+    for (const e of renderErrors.slice(0, 10)) {
       reporter.error(
         `Building static HTML failed for path "${e.pagePath}"\n\n${e.stack ?? e.message}`,
       )
+    }
     reporter.panic(`Building static HTML failed for ${renderErrors.length} page(s)`)
   }
+
+  // Partytown: copy the library when a page uses off-main-thread scripts (pages skipped by the
+  // incremental build report their previous state) or proxied URLs are configured
+  nextState.partytown = [...new Set(partytownPages)].sort()
+  await syncPartytownLib(
+    publicDir,
+    nextState.partytown.length > 0 || (config.partytownProxiedURLs ?? []).length > 0,
+  )
 
   // remove output of deleted pages
   if (previous) {
@@ -411,7 +443,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     JSON.stringify(store.getState().redirects),
   )
   await writeJson(path.join(publicDir, "page-data", "app-data.json"), {
-    webpackCompilationHash: buildHash,
+    webpackCompilationHash: setup.buildHash,
   })
 
   const post = reporter.activityTimer("onPostBuild")

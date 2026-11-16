@@ -67,6 +67,8 @@ class SqliteBackend {
     { name: string; key: string; value: unknown; deleted: boolean }
   >()
   private timer: NodeJS.Timeout | undefined
+  /** values that cannot be serialized (functions, native handles …) stay in memory for the process lifetime */
+  private memoryOnly = new Map<string, unknown>()
 
   constructor(db: SqliteDb) {
     this.db = db
@@ -83,15 +85,17 @@ class SqliteBackend {
   }
 
   get(name: string, key: string): unknown {
-    const p = this.pending.get(`${name}\0${key}`)
+    const id = `${name}\0${key}`
+    const p = this.pending.get(id)
     if (p) return p.deleted ? undefined : p.value
+    if (this.memoryOnly.has(id)) return this.memoryOnly.get(id)
     const row = this.getStmt.get(name, key)
     if (!row || row.value == null) return undefined
     return v8.deserialize(Buffer.from(row.value))
   }
 
   private schedule() {
-    if (this.pending.size >= 2000) this.flush()
+    if (this.pending.size >= 500) this.flush()
     else if (!this.timer) {
       this.timer = setTimeout(() => this.flush(), 2000)
       this.timer.unref?.()
@@ -99,16 +103,21 @@ class SqliteBackend {
   }
 
   set(name: string, key: string, value: unknown) {
+    this.memoryOnly.delete(`${name}\0${key}`)
     this.pending.set(`${name}\0${key}`, { name, key, value, deleted: false })
     this.schedule()
   }
 
   del(name: string, key: string) {
+    this.memoryOnly.delete(`${name}\0${key}`)
     this.pending.set(`${name}\0${key}`, { name, key, value: undefined, deleted: true })
     this.schedule()
   }
 
   reset(name: string) {
+    for (const id of this.memoryOnly.keys()) {
+      if (id.startsWith(`${name}\0`)) this.memoryOnly.delete(id)
+    }
     this.flush()
     this.resetStmt.run(name)
   }
@@ -127,7 +136,8 @@ class SqliteBackend {
         try {
           rows.push({ name: p.name, key: p.key, buf: v8.serialize(p.value) })
         } catch {
-          // not serializable (functions…) – memory only
+          // not serializable (functions…) – keep it in memory for the lifetime of the process
+          this.memoryOnly.set(`${p.name}\0${p.key}`, p.value)
         }
       }
     }
@@ -165,10 +175,17 @@ function getBackend(rootDir: string): SqliteBackend | null {
   return backend
 }
 
+/**
+ * Recently used values kept deserialized in memory per cache (SQLite backend). Everything is
+ * persisted, so evicted values are read back when needed again – this keeps memory flat even
+ * when plugins cache large values (e.g. remark ASTs) for every node.
+ */
+const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 500)
+
 export class GatsbyCache {
   readonly name: string
   readonly directory: string
-  /** values read or written by this process (avoids repeated deserialization) */
+  /** LRU of recently used values (avoids repeated deserialization) */
   private memory = new Map<string, unknown>()
   private snapshot: Map<string, unknown> | null = null
   private dirty = false
@@ -204,19 +221,32 @@ export class GatsbyCache {
     return this.snapshot
   }
 
+  private remember(key: string, value: unknown) {
+    this.memory.delete(key)
+    this.memory.set(key, value)
+    if (this.memory.size > MEMORY_ENTRIES) this.memory.delete(this.memory.keys().next().value!)
+  }
+
   async get<T = any>(key: string): Promise<T | undefined> {
-    if (this.memory.has(key)) return this.memory.get(key) as T
     const db = this.sqlite
-    const value = db ? db.get(this.name, key) : this.loadSnapshot().get(key)
-    if (value !== undefined) this.memory.set(key, value)
+    // snapshot fallback: the snapshot itself is the in-memory store
+    if (!db) return this.loadSnapshot().get(key) as T | undefined
+    if (this.memory.has(key)) {
+      const hit = this.memory.get(key)
+      this.remember(key, hit)
+      return hit as T
+    }
+    const value = db.get(this.name, key)
+    if (value !== undefined) this.remember(key, value)
     return value as T | undefined
   }
 
   async set<T>(key: string, value: T): Promise<T> {
-    this.memory.set(key, value)
     const db = this.sqlite
-    if (db) db.set(this.name, key, value)
-    else {
+    if (db) {
+      this.remember(key, value)
+      db.set(this.name, key, value)
+    } else {
       this.loadSnapshot().set(key, value)
       this.dirty = true
     }

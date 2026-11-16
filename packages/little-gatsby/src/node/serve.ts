@@ -5,6 +5,7 @@ import sirv from "sirv"
 import { loadConfigFile, normalizeConfig } from "./config"
 import { reporter } from "./reporter"
 import { pick } from "../runtime/router/utils"
+import { handlePartytownProxy } from "./partytown"
 
 export interface ServeOptions {
   directory: string
@@ -39,7 +40,8 @@ export async function serve(options: ServeOptions) {
     )
   } catch {}
   const matchRoutes = matchPaths.map((m) => ({ path: m.matchPath, page: m.path }))
-  const server = http.createServer((req, res) => {
+  const proxiedURLs = config.partytownProxiedURLs ?? []
+  const server = http.createServer(async (req, res) => {
     let url = req.url ?? "/"
     if (prefix) {
       if (!url.startsWith(prefix)) {
@@ -50,6 +52,8 @@ export async function serve(options: ServeOptions) {
       url = url.slice(prefix.length) || "/"
       req.url = url
     }
+    // Partytown: proxy for off-main-thread scripts (`partytownProxiedURLs`)
+    if (await handlePartytownProxy(req, res, proxiedURLs)) return
     assets(req, res, () => {
       // client-only routes: serve the HTML of the page owning the matchPath
       const matched = matchRoutes.length ? (pick(matchRoutes, url.split("?")[0]!) as any) : null

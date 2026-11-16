@@ -19,6 +19,13 @@ import { createApp } from "./express-compat"
 import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
+import sirv from "sirv"
+import {
+  createPartytownSnippet,
+  handlePartytownProxy,
+  partytownLibDir,
+  PARTYTOWN_LIB_DIR,
+} from "../partytown"
 
 export interface DevelopOptions {
   directory: string
@@ -223,6 +230,18 @@ export async function develop(options: DevelopOptions) {
     return styles.join("")
   }
 
+  let partytownSnippet: ((forward: string[]) => string) | undefined
+  let partytownSnippetKey = ""
+  async function getPartytownSnippet() {
+    const proxiedURLs = store.getState().config.partytownProxiedURLs ?? []
+    const key = JSON.stringify(proxiedURLs)
+    if (!partytownSnippet || key !== partytownSnippetKey) {
+      partytownSnippet = await createPartytownSnippet({ basePath: "", proxiedURLs })
+      partytownSnippetKey = key
+    }
+    return partytownSnippet
+  }
+
   async function renderHtml(
     url: string,
     page: Page,
@@ -247,6 +266,7 @@ export async function develop(options: DevelopOptions) {
           inlinePageData: true,
           buildHash: "develop",
           generator: "little-gatsby (develop)",
+          partytownSnippet: await getPartytownSnippet(),
         })
         html = rendered.html
       } catch (e) {
@@ -269,6 +289,26 @@ export async function develop(options: DevelopOptions) {
   }
 
   // ---- middlewares ---------------------------------------------------------------------------
+  // Partytown (off-main-thread scripts): library files and the third-party script proxy
+  const partytownLib = sirv(await partytownLibDir(), { dev: true })
+  const partytownPrefix = `/${PARTYTOWN_LIB_DIR}/`
+  app.use(async (req: any, res: any, next: any) => {
+    const url: string = req.url ?? "/"
+    if (url.startsWith(partytownPrefix)) {
+      req.url = url.slice(partytownPrefix.length - 1)
+      return partytownLib(req, res, () => {
+        req.url = url
+        next()
+      })
+    }
+    try {
+      if (await handlePartytownProxy(req, res, store.getState().config.partytownProxiedURLs ?? []))
+        return
+    } catch (e) {
+      return next(e)
+    }
+    next()
+  })
   app.use(async (req: any, res: any, next: any) => {
     const pathname: string = (req.url ?? "/").split("?")[0]
     try {
