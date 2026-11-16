@@ -32,7 +32,12 @@ import {
   registerFieldExtensionDirectives,
   type FieldExtension,
 } from "./extensions"
-import { collectTypeMetadata, inferTypeFields, type TypeMetadata } from "./infer"
+import {
+  collectTypeMetadata,
+  inferTypeFields,
+  resetInferenceMemo,
+  type TypeMetadata,
+} from "./infer"
 import { fieldNames } from "./naming"
 import { LocalNodeModel } from "./node-model"
 import {
@@ -431,7 +436,21 @@ function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
  * Builds the Gatsby compatible GraphQL schema from createTypes definitions,
  * inferred node data, plugin field extensions and resolvers.
  */
+let inferenceSnapshot: Map<string, TypeMetadata> | undefined
+let lastInferenceMetadata: Map<string, TypeMetadata> | undefined
+
+/** inference results of the last schema build (main thread → query workers) */
+export function getInferenceMetadata() {
+  return lastInferenceMetadata
+}
+
+/** use inference results of another thread instead of scanning the nodes (same nodes!) */
+export function setInferenceSnapshot(snapshot: Map<string, TypeMetadata> | undefined) {
+  inferenceSnapshot = snapshot
+}
+
 export async function buildSchema(): Promise<GraphQLSchema> {
+  resetInferenceMemo()
   const state = store.getState()
   const sc = new SchemaComposer<any>()
   addBuiltInTypes(sc)
@@ -452,7 +471,8 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   for (const typeName of typeNames) {
     const tc = sc.getOrCreateOTC(typeName)
     if (!tc.hasInterface("Node")) tc.addInterfaces(["Node"])
-    const meta = collectTypeMetadata(typeName)
+    // query workers get the main thread's inference results (no scan over all nodes per worker)
+    const meta = inferenceSnapshot?.get(typeName) ?? collectTypeMetadata(typeName)
     metadata.set(typeName, meta)
     if (tc.getExtension("infer") !== false && meta.nodeCount > 0) {
       inferTypeFields(sc, tc, meta, state.config.mapping ?? {})
@@ -460,13 +480,20 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     addNodeInterfaceFields(tc)
   }
 
+  lastInferenceMetadata = metadata
   addThirdPartySchemas(sc)
 
   // setFieldsOnGraphQLNodeType (only for types with nodes or declared node types)
   for (const typeName of typeNames) {
     const tc = sc.getOTC(typeName)
     const results = await apiRunnerNode("setFieldsOnGraphQLNodeType", {
-      type: { name: typeName, nodes: getNodesByType(typeName) },
+      // (nodes only when a plugin reads them – lazy datastores never load all nodes otherwise)
+      type: {
+        name: typeName,
+        get nodes() {
+          return getNodesByType(typeName)
+        },
+      },
       traceId: "initial-setFieldsOnGraphQLNodeType",
     })
     for (const fields of results) {

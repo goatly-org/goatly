@@ -405,3 +405,44 @@ describe("e2e: kitchen sink in develop", () => {
     }
   })
 })
+
+describe("e2e: kitchen sink with the sqlite datastore", () => {
+  const build = (env: Record<string, string> = {}) => {
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+      cwd: site,
+      stdio: "pipe",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "1", ...env },
+    })
+  }
+  /** HTML and page-data of all pages */
+  const output = () => {
+    const files: Record<string, string> = {}
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (/\.(html|json)$/.test(entry.name))
+          files[path.relative(path.join(site, "public"), full)] = fs.readFileSync(full, "utf8")
+      }
+    }
+    walk(path.join(site, "public"))
+    return files
+  }
+  afterAll(() => build())
+
+  it("builds exactly the same site as the memory store (also with query workers)", () => {
+    build()
+    const expected = output()
+    build({ KS_DATASTORE: "sqlite" })
+    expect(fs.existsSync(path.join(site, ".cache/data/nodes.sqlite"))).toBe(true)
+    expect(output()).toEqual(expected)
+    build({
+      KS_DATASTORE: "sqlite",
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    })
+    expect(output()).toEqual(expected)
+  })
+})

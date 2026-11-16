@@ -1,0 +1,373 @@
+import fs from "node:fs"
+import path from "node:path"
+import v8 from "node:v8"
+import { isMainThread } from "node:worker_threads"
+import { LruCache } from "./lru"
+import { isBun, openDatabase, type Database, type Statement } from "./sqlite"
+
+/**
+ * A disk-backed, lazy node datastore for little-gatsby (`datastore` in gatsby-config).
+ *
+ * Nodes live in a SQLite database (the runtime's built-in SQLite: `node:sqlite` / `bun:sqlite`),
+ * only recently used nodes are kept deserialized in memory. Query workers open the same database
+ * read-only instead of loading a copy of all nodes, so memory stays bounded for 100k+ page sites.
+ */
+
+/** Gatsby node (structural – no dependency on little-gatsby's types at runtime) */
+export interface Node {
+  id: string
+  parent: string | null
+  children: string[]
+  internal: {
+    type: string
+    contentDigest: string
+    owner?: string
+    counter?: number
+    [k: string]: unknown
+  }
+  [key: string]: unknown
+}
+
+export interface SqliteDataStoreOptions {
+  /** database file (default: `<cacheDir>/data/nodes.sqlite`) */
+  file?: string
+  /** deserialized nodes kept in memory per thread (default: 10,000) */
+  cacheSize?: number
+  /** SQLite page cache per connection in MB (default: 64) */
+  sqliteCacheMb?: number
+}
+
+const SCHEMA_VERSION = 1
+const FLUSH_EVERY = 1000
+/** bound parameters per `IN (...)` lookup */
+const LOOKUP_CHUNK = 500
+
+type Pending = { node: Node | null; type: string }
+
+export class SqliteDataStore {
+  readonly name = "sqlite"
+  /** query workers open the database instead of loading a copy of all nodes */
+  readonly sharedAcrossThreads = true
+  /** nodes are deserialized on demand: object identity is not stable, mutated nodes have to be set again */
+  readonly lazy = true
+
+  private readonly file: string
+  private readonly readonly: boolean
+  private readonly options: SqliteDataStoreOptions
+  private db: Database | undefined
+  private statements:
+    | {
+        get: Statement
+        upsert: Statement
+        delete: Statement
+        clear: Statement
+        scanType: Statement
+        scanAll: Statement
+        index: Statement
+      }
+    | undefined
+  private readonly cache: LruCache<string, Node>
+  /** type → ids in insertion order, id → type (the whole index is small) */
+  private readonly byType = new Map<string, Set<string>>()
+  private readonly typeOf = new Map<string, string>()
+  /** writes not in the database yet (null: deleted) */
+  private readonly pending = new Map<string, Pending>()
+
+  constructor(options: SqliteDataStoreOptions & { cacheDir?: string } = {}) {
+    this.options = options
+    this.file = options.file ?? path.join(options.cacheDir ?? ".cache", "data", "nodes.sqlite")
+    this.readonly = !isMainThread
+    this.cache = new LruCache(Math.max(1, options.cacheSize ?? 10_000))
+  }
+
+  // ---- database -------------------------------------------------------------------------------
+
+  private open() {
+    if (this.db) return this.db
+    if (!this.readonly) fs.mkdirSync(path.dirname(this.file), { recursive: true })
+    const db = openDatabase(this.file, { readonly: this.readonly })
+    const cacheKb = Math.round((this.options.sqliteCacheMb ?? 64) * 1024)
+    db.exec(`PRAGMA cache_size = -${cacheKb}`)
+    db.exec("PRAGMA temp_store = MEMORY")
+    db.exec("PRAGMA mmap_size = 268435456")
+    if (!this.readonly) {
+      db.exec("PRAGMA page_size = 8192")
+      db.exec("PRAGMA journal_mode = WAL")
+      // a cache: losing the last writes on a power failure only means rebuilding it
+      db.exec("PRAGMA synchronous = OFF")
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+      )
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, data BLOB NOT NULL)",
+      )
+      db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
+    } else db.exec("PRAGMA query_only = ON")
+    this.db = db
+    this.statements = {
+      get: db.prepare("SELECT data FROM nodes WHERE id = ?"),
+      upsert: this.readonly
+        ? (undefined as unknown as Statement)
+        : db.prepare(
+            "INSERT INTO nodes (id, type, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = excluded.type, data = excluded.data",
+          ),
+      delete: this.readonly
+        ? (undefined as unknown as Statement)
+        : db.prepare("DELETE FROM nodes WHERE id = ?"),
+      clear: this.readonly ? (undefined as unknown as Statement) : db.prepare("DELETE FROM nodes"),
+      scanType: db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq"),
+      scanAll: db.prepare("SELECT id, data FROM nodes ORDER BY seq"),
+      index: db.prepare("SELECT id, type FROM nodes ORDER BY seq"),
+    }
+    return db
+  }
+
+  private get stmt() {
+    this.open()
+    return this.statements!
+  }
+
+  private decode(data: Uint8Array): Node {
+    return v8.deserialize(data) as Node
+  }
+
+  /** writes buffered changes in one transaction */
+  private flush() {
+    if (!this.pending.size || this.readonly) return
+    // serialize before taking the write lock
+    const rows: Array<[string, string, Buffer | null]> = []
+    for (const [id, { node, type }] of this.pending)
+      rows.push([id, type, node ? v8.serialize(node) : null])
+    this.pending.clear()
+    const db = this.open()
+    const { upsert, delete: del } = this.stmt
+    db.exec("BEGIN")
+    try {
+      for (const [id, type, data] of rows) {
+        if (data) upsert.run(id, type, data)
+        else del.run(id)
+      }
+      db.exec("COMMIT")
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK")
+      } catch {}
+      throw e
+    }
+  }
+
+  private index(id: string, type: string) {
+    const previous = this.typeOf.get(id)
+    if (previous === type) return
+    if (previous !== undefined) this.byType.get(previous)?.delete(id)
+    this.typeOf.set(id, type)
+    let ids = this.byType.get(type)
+    if (!ids) {
+      ids = new Set()
+      this.byType.set(type, ids)
+    }
+    ids.add(id)
+  }
+
+  // ---- DataStore ---------------------------------------------------------------------------------
+
+  getNode(id: string): Node | undefined {
+    if (id == null) return undefined
+    const pending = this.pending.get(id)
+    if (pending) return pending.node ?? undefined
+    const cached = this.cache.get(id)
+    if (cached) return cached
+    if (!this.typeOf.has(id)) return undefined
+    const row = this.stmt.get.get(id)
+    if (!row) return undefined
+    const node = this.decode(row.data)
+    this.cache.set(id, node)
+    return node
+  }
+
+  /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
+  getNodesByIds(ids: readonly string[]): Array<Node | undefined> {
+    const result: Array<Node | undefined> = Array.from({ length: ids.length })
+    const missing: number[] = []
+    ids.forEach((id, i) => {
+      const pending = this.pending.get(id)
+      if (pending) result[i] = pending.node ?? undefined
+      else {
+        const cached = this.cache.get(id)
+        if (cached) result[i] = cached
+        else if (this.typeOf.has(id)) missing.push(i)
+      }
+    })
+    const db = this.open()
+    for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
+      const chunk = missing.slice(start, start + LOOKUP_CHUNK)
+      const rows = db
+        .prepare(`SELECT id, data FROM nodes WHERE id IN (${chunk.map(() => "?").join(",")})`)
+        .all(...chunk.map((i) => ids[i]))
+      const byId = new Map<string, Uint8Array>(rows.map((r: any) => [r.id, r.data]))
+      for (const i of chunk) {
+        const data = byId.get(ids[i]!)
+        if (!data) continue
+        const node = this.decode(data)
+        this.cache.set(ids[i]!, node)
+        result[i] = node
+      }
+    }
+    return result
+  }
+
+  getTypes(): string[] {
+    return [...this.byType].filter(([, ids]) => ids.size > 0).map(([type]) => type)
+  }
+
+  countNodes(typeName?: string): number {
+    if (!typeName) return this.typeOf.size
+    return this.byType.get(typeName)?.size ?? 0
+  }
+
+  /** type of a node without loading it */
+  getNodeType(id: string): string | undefined {
+    return this.typeOf.get(id)
+  }
+
+  /** node ids of a type in insertion order – without deserializing nodes */
+  getNodeIdsByType(typeName: string): string[] {
+    return [...(this.byType.get(typeName) ?? [])]
+  }
+
+  /**
+   * Scans nodes (all or of one type) in insertion order. Nodes found in the cache (or pending
+   * writes) are returned as they are; scanned nodes are not put into the cache, so one scan
+   * over 200k nodes does not evict the recently used ones.
+   */
+  private *scan(typeName?: string): Generator<Node> {
+    this.flush()
+    if (typeName !== undefined && !this.byType.get(typeName)?.size) return
+    const rows =
+      typeName === undefined ? this.stmt.scanAll.iterate() : this.stmt.scanType.iterate(typeName)
+    for (const row of rows) {
+      const cached = this.cache.peek(row.id)
+      yield cached ?? this.decode(row.data)
+    }
+  }
+
+  getNodes(): Node[] {
+    return [...this.scan()]
+  }
+  getNodesByType(typeName: string): Node[] {
+    return [...this.scan(typeName)]
+  }
+  iterateNodes(): Iterable<Node> {
+    return this.scan()
+  }
+  iterateNodesByType(typeName: string): Iterable<Node> {
+    return this.scan(typeName)
+  }
+
+  setNode(node: Node, oldNode?: Node): void {
+    if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    const type = node.internal.type
+    this.index(node.id, type)
+    this.pending.set(node.id, { node, type })
+    this.cache.set(node.id, node)
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  deleteNode(node: Node): void {
+    if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
+    const type = this.typeOf.get(node.id)
+    if (type === undefined) return
+    this.byType.get(type)?.delete(node.id)
+    this.typeOf.delete(node.id)
+    this.cache.delete(node.id)
+    this.pending.set(node.id, { node: null, type })
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  async ready(): Promise<void> {
+    this.flush()
+  }
+
+  clear(): void {
+    this.pending.clear()
+    this.cache.clear()
+    this.byType.clear()
+    this.typeOf.clear()
+    if (!this.readonly) this.stmt.clear.run()
+  }
+
+  /** opens the database and reads the type index. Returns true when nodes were restored. */
+  async load(): Promise<boolean> {
+    if (!fs.existsSync(this.file)) {
+      if (this.readonly) return false
+      this.open()
+      this.writeMeta()
+      return false
+    }
+    const db = this.open()
+    let meta: Record<string, string> = {}
+    try {
+      meta = Object.fromEntries(
+        db
+          .prepare("SELECT key, value FROM meta")
+          .all()
+          .map((r: any) => [r.key, r.value]),
+      )
+    } catch {}
+    if (meta.version !== String(SCHEMA_VERSION) || meta.runtime !== runtime()) {
+      // written by another version / runtime (v8 serialization differs between Node and Bun)
+      if (this.readonly) return false
+      this.clear()
+      this.writeMeta()
+      return false
+    }
+    this.byType.clear()
+    this.typeOf.clear()
+    for (const row of this.stmt.index.iterate()) this.index(row.id, row.type)
+    return this.typeOf.size > 0
+  }
+
+  private writeMeta() {
+    const db = this.open()
+    const set = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
+    set.run("version", String(SCHEMA_VERSION))
+    set.run("runtime", runtime())
+  }
+
+  /** writes everything, so query workers (separate connections) see all nodes */
+  async persist(): Promise<void> {
+    if (this.readonly) return
+    this.flush()
+    try {
+      this.open().exec("PRAGMA wal_checkpoint(PASSIVE)")
+    } catch {}
+  }
+
+  /** closes the database (flushes first) */
+  close() {
+    if (!this.db) return
+    this.flush()
+    this.db.close()
+    this.db = undefined
+    this.statements = undefined
+  }
+}
+
+function runtime() {
+  return isBun ? "bun" : "node"
+}
+
+/**
+ * The datastore factory for gatsby-config:
+ *
+ * ```ts
+ * import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
+ * export default { datastore: sqliteDataStore() }
+ * ```
+ */
+export function sqliteDataStore(options: SqliteDataStoreOptions = {}) {
+  return ({ cacheDir }: { cacheDir: string }) => new SqliteDataStore({ ...options, cacheDir })
+}
+
+export default sqliteDataStore

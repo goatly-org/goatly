@@ -1,6 +1,15 @@
 import type { GraphQLResolveInfo } from "graphql"
 import type { Node } from "../types"
-import { fieldSelectorToPath, getValueAt, resolveFieldPath, runQuery } from "./query-engine"
+import {
+  fieldSelectorToPath,
+  getValueAt,
+  isLazyStore,
+  nodesByIds,
+  resolveFieldPath,
+  runQuery,
+  runQueryIds,
+} from "./query-engine"
+import { getDataStore } from "../datastore"
 
 export interface PaginationArgs {
   skip?: number
@@ -57,6 +66,84 @@ export function findOneResolver(typeName: string) {
   }
 }
 
+/** connections with more nodes than this are resolved node by node (lazy datastores) */
+const LAZY_LIST_THRESHOLD = 1000
+
+/**
+ * `paginate` for node ids (lazy datastores): only the returned page of nodes is loaded, large
+ * pages are resolved one node at a time while GraphQL consumes the list.
+ */
+export function paginateIds(
+  ids: readonly string[],
+  { skip = 0, limit }: PaginationArgs,
+  context: any,
+) {
+  const totalCount = ids.length
+  const pageIds =
+    skip || (limit !== undefined && limit !== null)
+      ? ids.slice(skip, limit != null ? skip + limit : undefined)
+      : ids
+  const page = paginate([], { skip, limit })
+  const pageInfo = {
+    ...page.pageInfo,
+    hasNextPage: limit ? skip + limit < totalCount : false,
+    itemCount: pageIds.length,
+    pageCount: limit
+      ? Math.ceil(skip / limit) + Math.ceil((totalCount - skip) / limit)
+      : skip
+        ? 2
+        : 1,
+    totalCount,
+  }
+  const track = (node: Node) => {
+    context?.nodeModel?.trackInlineObjectsInRootNode?.(node)
+    return node
+  }
+  if (pageIds.length <= LAZY_LIST_THRESHOLD) {
+    const items = nodesByIds(pageIds).map(track)
+    return {
+      totalCount,
+      edges: items.map((node, i, arr) => ({ node, next: arr[i + 1], previous: arr[i - 1] })),
+      nodes: items,
+      pageInfo,
+    }
+  }
+  const nodeAt = (i: number) => {
+    const id = pageIds[i]
+    const node = id === undefined ? undefined : getDataStore().getNode(id)
+    return node ? track(node) : undefined
+  }
+  return {
+    totalCount,
+    pageInfo,
+    get nodes() {
+      return (function* () {
+        for (let i = 0; i < pageIds.length; i++) {
+          const node = nodeAt(i)
+          if (node) yield node
+        }
+      })()
+    },
+    get edges() {
+      return (function* () {
+        for (let i = 0; i < pageIds.length; i++) {
+          const node = nodeAt(i)
+          if (!node) continue
+          yield {
+            node,
+            get next() {
+              return nodeAt(i + 1)
+            },
+            get previous() {
+              return nodeAt(i - 1)
+            },
+          }
+        }
+      })()
+    },
+  }
+}
+
 export function findManyPaginatedResolver(typeName: string) {
   return async function resolveFindMany(
     _source: unknown,
@@ -64,6 +151,13 @@ export function findManyPaginatedResolver(typeName: string) {
     context: any,
     info: GraphQLResolveInfo,
   ) {
+    if (isLazyStore()) {
+      const ids = await runQueryIds(
+        { type: info.schema.getType(typeName)!, query: { filter: args.filter, sort: args.sort } },
+        { schema: info.schema, context },
+      )
+      return paginateIds(ids, { skip: args.skip ?? 0, limit: args.limit }, context)
+    }
     const type = info.schema.getType(typeName)!
     const all = await runQuery(
       { type, query: { filter: args.filter, sort: args.sort } },

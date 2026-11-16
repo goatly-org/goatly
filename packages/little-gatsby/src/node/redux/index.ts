@@ -134,6 +134,9 @@ class GatsbyEmitter extends EventEmitter {}
 export const emitter = new GatsbyEmitter()
 emitter.setMaxListeners(1000)
 
+/** fromPath → JSON of the redirects stored for it (identical redirects are stored once) */
+const redirectIndex = new Map<string, Set<string>>()
+
 function reduce(s: State, action: Action) {
   const ds = getDataStore()
   switch (action.type) {
@@ -219,12 +222,15 @@ function reduce(s: State, action: Action) {
     case "CREATE_REDIRECT": {
       // like Gatsby: identical redirects (e.g. from re-running createPages in develop) are kept once
       const json = JSON.stringify(action.payload)
-      if (
-        !s.redirects.some(
-          (r: any) => r.fromPath === action.payload.fromPath && JSON.stringify(r) === json,
-        )
-      )
+      let seen = redirectIndex.get(action.payload.fromPath)
+      if (!seen) {
+        seen = new Set()
+        redirectIndex.set(action.payload.fromPath, seen)
+      }
+      if (!seen.has(json)) {
+        seen.add(json)
         s.redirects.push(action.payload)
+      }
       break
     }
     case "SET_PLUGIN_STATUS": {
@@ -381,6 +387,7 @@ export const store = {
 
 export function resetStore() {
   state = initialState()
+  redirectIndex.clear()
   emitter.removeAllListeners()
   listeners.clear()
 }

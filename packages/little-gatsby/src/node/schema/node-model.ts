@@ -1,7 +1,14 @@
 import { isAbstractType, type GraphQLNamedType, type GraphQLSchema } from "../gql"
 import { getDataStore, getNode } from "../datastore"
 import type { Node } from "../types"
-import { getNodeTypeNames, resolveFieldPath, runQuery } from "./query-engine"
+import {
+  getNodeTypeNames,
+  isLazyStore,
+  nodesByIds,
+  resolveFieldPath,
+  runQuery,
+  runQueryIds,
+} from "./query-engine"
 import { ALL_TYPES, QueryDependencies } from "../query/dependencies"
 import { inlineObjectRoots, trackInlineObjects } from "./inline-objects"
 
@@ -112,6 +119,22 @@ export class LocalNodeModel {
   ): Promise<{ entries: Node[]; totalCount: () => Promise<number> }> {
     const type = this.resolveType(args.type)
     if (!type) return { entries: [], totalCount: async () => 0 }
+    if (isLazyStore()) {
+      // only load the nodes that are returned
+      const ids = await runQueryIds(
+        { type, query: args.query },
+        { schema: this.schema, context: this.createResolverContext() },
+      )
+      const skip = args.query?.skip ?? 0
+      const limit = args.query?.limit
+      const pageIds =
+        skip || limit !== undefined
+          ? ids.slice(skip, limit !== undefined ? skip + limit : undefined)
+          : ids
+      const entries = nodesByIds(pageIds)
+      for (const n of entries) trackInlineObjects(n)
+      return { entries, totalCount: async () => ids.length }
+    }
     const all = await runQuery(
       { type, query: args.query },
       { schema: this.schema, context: this.createResolverContext() },

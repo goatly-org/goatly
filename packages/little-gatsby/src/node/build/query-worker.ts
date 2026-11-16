@@ -10,6 +10,8 @@ export interface QueryWorkerData {
   prefixPaths?: boolean
   workerId: number
   componentQueries: Record<string, string>
+  /** inference results of the main thread (workers skip scanning all nodes) */
+  inferenceFile?: string
 }
 
 export interface WorkerRenderJob {
@@ -91,6 +93,7 @@ async function main(data: QueryWorkerData) {
       directory: data.directory,
       prefixPaths: data.prefixPaths,
       workerId: data.workerId,
+      inferenceFile: data.inferenceFile,
     })
 
     type Item = { page: Page; resultHash: string; resultJson?: string }

@@ -1,13 +1,17 @@
 import type { DataStore, GatsbyConfig, Node, Page } from "./index"
-export type { DataStore }
+export type { DataStore, Node }
 
 export interface BuildOptions {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
+  /** reporter transports (override `reporter` in gatsby-config) */
+  reporter?: import("./reporter").ReporterTransport | Array<import("./reporter").ReporterTransport>
 }
 export interface BuildResult {
   pages: number
+  /** page queries that ran (the others were unchanged – incremental query running) */
+  queries: number
   rendered: number
   skipped: number
   parallelQueries: boolean
@@ -22,6 +26,8 @@ export interface DevelopOptions {
   verbose?: boolean
   open?: boolean
   prefixPaths?: boolean
+  /** reporter transports (override `reporter` in gatsby-config) */
+  reporter?: import("./reporter").ReporterTransport | Array<import("./reporter").ReporterTransport>
 }
 export declare function develop(
   options: DevelopOptions,

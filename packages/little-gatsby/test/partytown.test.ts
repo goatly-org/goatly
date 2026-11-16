@@ -196,6 +196,10 @@ describe("partytown: snippet", () => {
     const snippetFor = await createPartytownSnippet({ basePath: "", proxiedURLs: [] })
     const snippet = snippetFor(["</script><script>alert(1)//"])
     expect(snippet).not.toMatch(/<\/script/i)
+    const tricky = snippetFor(["a<!--<script>b"])
+    expect(tricky).not.toMatch(/<!--|<script/i)
+    // still valid JavaScript with the original value
+    expect(configOf(tricky).forward).toEqual(["a<!--<script>b"])
     expect(configOf(snippetFor([])).resolveUrl).toBeUndefined()
     expect(configOf(snippetFor([])).lib).toBe("/~partytown/")
   })

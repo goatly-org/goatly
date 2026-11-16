@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ScriptHTMLAttributes } from "react"
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ScriptHTMLAttributes,
+} from "react"
 
 export enum ScriptStrategy {
   postHydrate = "post-hydrate",
@@ -84,25 +91,6 @@ const partytownKey = (props: ScriptProps) => props.id || props.src || inlineScri
 let hydrated = false
 let clientConfig: { resolveUrl?: string } = {}
 let partytownUpdate: ReturnType<typeof setTimeout> | undefined
-/** Partytown finished running the scripts of the initial document (its `pt0` event) */
-let partytownInitialized = false
-/** scripts were rendered before that: notify Partytown once it is done */
-let notifyAfterInit = false
-
-if (typeof document !== "undefined") {
-  // (the client bundle is evaluated before DOMContentLoaded, Partytown starts after it)
-  document.addEventListener(
-    "pt0",
-    () => {
-      partytownInitialized = true
-      if (notifyAfterInit) {
-        notifyAfterInit = false
-        window.dispatchEvent(new CustomEvent("ptupdate"))
-      }
-    },
-    { once: true },
-  )
-}
 
 /** @internal called by the client runtime */
 export function configurePartytown(config: { resolveUrl?: string }) {
@@ -115,21 +103,16 @@ export function markHydrated() {
 }
 
 /**
- * Client: after off-main-thread scripts were rendered make Partytown execute them – load
- * Partytown when the page was not server rendered with it, otherwise notify it with the
- * `ptupdate` event (it only runs scripts it has not run yet). Never while Partytown still runs the
- * scripts of the initial document: a concurrent scan would run scripts out of order. Extra
- * notifications are harmless.
+ * Client: after off-main-thread scripts were rendered make sure Partytown runs them. Once loaded,
+ * Partytown finds scripts itself (its initial scan and a MutationObserver for `text/partytown`
+ * elements) – it is never notified with `ptupdate`, a second scan would run scripts out of order.
+ * When the page was not server rendered with Partytown, it is loaded here.
  */
 function schedulePartytownUpdate() {
   if (partytownUpdate !== undefined) return
   partytownUpdate = setTimeout(() => {
     partytownUpdate = undefined
-    if (document.querySelector("script[data-partytown]")) {
-      if (partytownInitialized) window.dispatchEvent(new CustomEvent("ptupdate"))
-      else notifyAfterInit = true
-      return
-    }
+    if (document.querySelector("script[data-partytown]")) return
     const w = window as any
     const lib = `${basePath()}/~partytown/`
     const forward = (collectedScriptsByPage.get(window.location.pathname) ?? []).flatMap(
@@ -215,6 +198,7 @@ function injectScript(props: ScriptProps) {
 export function Script(props: ScriptProps) {
   const strategy = props.strategy ?? ScriptStrategy.postHydrate
   const { collectScript } = useContext(PartytownContext)
+  const element = useRef<HTMLScriptElement>(null)
 
   useEffect(() => {
     if (strategy === ScriptStrategy.offMainThread) {
@@ -225,7 +209,17 @@ export function Script(props: ScriptProps) {
       const key = partytownKey(props)
       if (key) partytownScripts.add(key)
       schedulePartytownUpdate()
+      const rendered = element.current
       return () => {
+        // unmounted before Partytown took the script (e.g. navigated away right away): it did not
+        // run, so it may run when it is rendered again
+        if (
+          key &&
+          rendered &&
+          rendered.getAttribute("type") === PARTYTOWN_TYPE &&
+          !rendered.hasAttribute("data-ptid")
+        )
+          partytownScripts.delete(key)
         const list = collectedScriptsByPage.get(pathname)
         const index = list?.findIndex((s) => s.id === props.id && s.src === props.src) ?? -1
         if (list && index !== -1) list.splice(index, 1)
@@ -270,6 +264,7 @@ export function Script(props: ScriptProps) {
         type={type}
         data-strategy={strategy}
         dangerouslySetInnerHTML={{ __html: inline }}
+        ref={element}
         suppressHydrationWarning
       />
     )
@@ -279,6 +274,7 @@ export function Script(props: ScriptProps) {
       type={type}
       data-strategy={strategy}
       src={proxyPartytownUrl(props.src)}
+      ref={element}
       suppressHydrationWarning
     />
   )

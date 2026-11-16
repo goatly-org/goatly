@@ -13,6 +13,18 @@ export interface DataStore {
    * instead of loading a copy of all nodes, so they need much less memory.
    */
   readonly sharedAcrossThreads?: boolean
+  /**
+   * Nodes are read on demand (e.g. from disk) instead of living in memory: the query engine keeps
+   * node ids instead of node objects in its caches and never loads all nodes at once. Object
+   * identity is not stable – mutated nodes are written back with `setNode`.
+   */
+  readonly lazy?: boolean
+  /** node ids of a type in insertion order (lazy stores) */
+  getNodeIdsByType?(typeName: string): string[]
+  /** type of a node without loading it (lazy stores) */
+  getNodeType?(id: string): string | undefined
+  /** batched lookup, same order as `ids` (lazy stores) */
+  getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   getNode(id: string): Node | undefined
   getTypes(): string[]
   countNodes(typeName?: string): number

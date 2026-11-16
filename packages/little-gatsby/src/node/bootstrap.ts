@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { loadEnv } from "vite"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
@@ -14,7 +15,7 @@ import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
 import { emitter, store } from "./redux"
 import { reporter } from "./reporter"
-import { buildSchema } from "./schema"
+import { buildSchema, setInferenceSnapshot } from "./schema"
 import { deleteNode } from "./actions"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { createContentDigest } from "./utils/content-digest"
@@ -363,6 +364,8 @@ export async function bootstrapWorker(options: {
   directory: string
   prefixPaths?: boolean
   workerId: number
+  /** inference results of the main thread (v8 serialized) */
+  inferenceFile?: string
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -386,7 +389,16 @@ export async function bootstrapWorker(options: {
     await apiRunnerNode("createSchemaCustomization", {
       traceId: "initial-createSchemaCustomization",
     })
-    await buildSchema()
+    let snapshot: Map<string, any> | undefined
+    try {
+      if (options.inferenceFile) snapshot = v8.deserialize(fs.readFileSync(options.inferenceFile))
+    } catch {}
+    setInferenceSnapshot(snapshot)
+    try {
+      await buildSchema()
+    } finally {
+      setInferenceSnapshot(undefined)
+    }
   } finally {
     reporter.silent = quiet
   }

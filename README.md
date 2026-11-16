@@ -239,14 +239,15 @@ partytownProxiedURLs: ["https://www.googletagmanager.com/gtag/js?id=G-XXXX"],
 ```
 
 - Pages with off-main-thread scripts get the Partytown snippet in `<head>` (with the collected
-  `forward`s). The library is copied to `public/~partytown/` and served from `<pathPrefix>/~partytown/`.
+  `forward`s). Like Gatsby, every build copies the library to `public/~partytown/`; it is served from `<pathPrefix>/~partytown/`.
 - Scripts with an absolute `src` load through `<pathPrefix>/__third-party-proxy?url=…`. `develop` and
   `serve` proxy exactly the URLs listed in `partytownProxiedURLs`; they forward no cookies and
   follow redirects only to other listed URLs. For hosting providers, status 200 redirects are created
   for these URLs, as Gatsby does. Scripts that third-party scripts load themselves are proxied too
   when they are listed (Partytown `resolveUrl`).
 - Differences from Gatsby: off-main-thread scripts also run after client-side navigation (Partytown is
-  loaded on demand), and like the other strategies each script runs once per session. Partytown
+  loaded on demand and picks up new scripts itself), and like the other strategies each script runs
+  once per session. Partytown
   can't add `forward` entries after it has started, so a page's `forward`s only take effect when that page loads Partytown.
 - Partytown needs a secure context (https or localhost) for its service worker. Otherwise it only
   runs inline scripts, and on the main thread.

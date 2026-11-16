@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
@@ -37,7 +38,7 @@ import {
 } from "./incremental"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
-import { getSchema } from "../schema"
+import { getInferenceMetadata, getSchema } from "../schema"
 import { partytownVersion, syncPartytownLib } from "../partytown"
 import { runtimeName } from "../utils/runtime"
 import { planQueryWorkers } from "../utils/memory"
@@ -357,9 +358,21 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     progress.start()
     await ds.persist!()
     persistCaches()
+    // the workers rebuild the schema from the same nodes: give them the inference results
+    const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
+    const inference = getInferenceMetadata()
+    if (inference) {
+      fs.mkdirSync(path.dirname(inferenceFile), { recursive: true })
+      fs.writeFileSync(inferenceFile, v8.serialize(inference))
+    }
     const queryWorkers: QueryWorkers = createQueryWorkers(
       workerPlan.count,
-      { directory: program.directory, prefixPaths: program.prefixPaths, componentQueries },
+      {
+        directory: program.directory,
+        prefixPaths: program.prefixPaths,
+        componentQueries,
+        inferenceFile: inference ? inferenceFile : undefined,
+      },
       { heapLimitMb: workerPlan.heapLimitMb },
     )
     const setupPromise = bundlePromise.then(prepareRender)
@@ -522,14 +535,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     reporter.panic(`Building static HTML failed for ${renderErrors.length} page(s)`)
   }
 
-  // Partytown: copy the library when a page uses off-main-thread scripts (pages skipped by the
-  // incremental build report their previous state) or proxied URLs are configured
+  // pages using off-main-thread scripts (pages skipped by the incremental build report their
+  // previous state)
   nextState.partytown = [...new Set(partytownPages)].sort()
-  nextState.partytownLib = await syncPartytownLib(
-    publicDir,
-    nextState.partytown.length > 0 || (config.partytownProxiedURLs ?? []).length > 0,
-    previous?.partytownLib,
-  )
+  // like Gatsby on every build: off-main-thread scripts rendered only in the browser (client-only
+  // routes, after navigation) load the library too
+  nextState.partytownLib = await syncPartytownLib(publicDir, true, previous?.partytownLib)
 
   // remove output of deleted pages – only files no current page writes (e.g. /a/ vs /a), and
   // page-data directories only when empty (nested pages keep theirs)

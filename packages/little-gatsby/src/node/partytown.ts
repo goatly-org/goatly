@@ -284,10 +284,11 @@ export async function createPartytownSnippet(
     const key = forward.join("\0")
     const cached = cache.get(key)
     if (cached !== undefined) return cached
-    // never let config values end the inline <script>
+    // config values (inside JS strings) must neither end the inline <script> nor switch the HTML
+    // parser into a script data escape state ("<!--", "<script")
     const snippet = partytownSnippet({ ...config, forward } as any).replace(
-      /<\/(script)/gi,
-      "<\\/$1",
+      /<(\/?script|!--)/gi,
+      "<\\$1",
     )
     cache.set(key, snippet)
     return snippet

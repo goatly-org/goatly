@@ -503,6 +503,19 @@ export interface GatsbyConfig {
  */
 export interface DataStore {
   readonly name: string
+  /** shared between threads (e.g. a database file): query workers don't load a copy of all nodes */
+  readonly sharedAcrossThreads?: boolean
+  /**
+   * nodes are read on demand: the query engine keeps node ids instead of node objects in its caches
+   * and never loads all nodes at once (object identity is not stable; mutated nodes are set again)
+   */
+  readonly lazy?: boolean
+  /** node ids of a type in insertion order (lazy stores) */
+  getNodeIdsByType?(typeName: string): string[]
+  /** type of a node without loading it (lazy stores) */
+  getNodeType?(id: string): string | undefined
+  /** batched lookup in the order of `ids` (lazy stores) */
+  getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   getNode(id: string): Node | undefined
   getTypes(): string[]
   countNodes(typeName?: string): number

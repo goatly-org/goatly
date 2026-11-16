@@ -111,12 +111,16 @@ export function collectTypeMetadata(typeName: string): TypeMetadata {
     parentTypes: new Set(),
     mediaTypes: new Set(),
   }
-  for (const node of getDataStore().iterateNodesByType(typeName)) {
+  const ds = getDataStore()
+  for (const node of ds.iterateNodesByType(typeName)) {
     meta.nodeCount++
     describeObject(meta.fields, node as Record<string, unknown>, node.id, true)
     if (node.parent) {
-      const parent = getNode(node.parent)
-      if (parent) meta.parentTypes.add(parent.internal.type)
+      // (lazy stores know the type without loading the parent)
+      const parentType = ds.getNodeType
+        ? ds.getNodeType(node.parent)
+        : getNode(node.parent)?.internal.type
+      if (parentType) meta.parentTypes.add(parentType)
     }
     if (node.internal.mediaType) meta.mediaTypes.add(node.internal.mediaType)
   }
@@ -198,10 +202,26 @@ function isFileReference(example: Descriptor["example"]): boolean {
     node = node.parent ? getNode(node.parent) : undefined
   if (!node || typeof node.dir !== "string") return false
   const absolutePath = slash(path.join(node.dir as string, example.value))
-  for (const file of getDataStore().iterateNodesByType("File")) {
-    if (file.absolutePath === absolutePath) return true
-  }
-  return false
+  return fileAbsolutePaths().has(absolutePath)
+}
+
+/** absolute paths of all File nodes (one scan per inference run instead of one per field) */
+let filePathsMemo: { ds: object; count: number; paths: Set<string> } | undefined
+function fileAbsolutePaths(): Set<string> {
+  const ds = getDataStore()
+  const count = ds.countNodes("File")
+  if (filePathsMemo && filePathsMemo.ds === ds && filePathsMemo.count === count)
+    return filePathsMemo.paths
+  const paths = new Set<string>()
+  for (const file of ds.iterateNodesByType("File"))
+    if (typeof file.absolutePath === "string") paths.add(file.absolutePath)
+  filePathsMemo = { ds, count, paths }
+  return paths
+}
+
+/** forget memoized data (a new inference run) */
+export function resetInferenceMemo() {
+  filePathsMemo = undefined
 }
 
 function scalarFor(kind: string): string | undefined {
