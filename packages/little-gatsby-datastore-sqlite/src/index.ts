@@ -46,6 +46,8 @@ type Pending = { node: Node | null; type: string; parent: string | null }
 
 const counterOf = (node: Node) =>
   typeof node.internal.counter === "number" ? node.internal.counter : null
+const digestOf = (node: Node) =>
+  typeof node.internal.contentDigest === "string" ? node.internal.contentDigest : null
 
 export class SqliteDataStore {
   readonly name = "sqlite"
@@ -75,6 +77,8 @@ export class SqliteDataStore {
   private readonly byType = new Map<string, Set<string>>()
   private readonly typeOf = new Map<string, string>()
   private readonly parentOf = new Map<string, string>()
+  /** id → contentDigest: createNode/createPage detect unchanged nodes without loading them */
+  private readonly digestOf = new Map<string, string>()
   /** writes not in the database yet (null: deleted) */
   private readonly pending = new Map<string, Pending>()
   /** set while load() opens the database (the nodes are kept) */
@@ -111,7 +115,7 @@ export class SqliteDataStore {
       const compatible = isCompatible(readMeta(db))
       if (!compatible) db.exec("DROP TABLE IF EXISTS nodes")
       db.exec(
-        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, data BLOB NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
       )
       db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
       // only load() restores nodes – a store opened without it starts empty (like the memory store)
@@ -126,7 +130,7 @@ export class SqliteDataStore {
       upsert: this.readonly
         ? (undefined as unknown as Statement)
         : db.prepare(
-            "INSERT INTO nodes (id, type, parent, counter, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = excluded.type, parent = excluded.parent, counter = excluded.counter, data = excluded.data",
+            "INSERT INTO nodes (id, type, parent, counter, digest, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = excluded.type, parent = excluded.parent, counter = excluded.counter, digest = excluded.digest, data = excluded.data",
           ),
       delete: this.readonly
         ? (undefined as unknown as Statement)
@@ -134,7 +138,7 @@ export class SqliteDataStore {
       clear: this.readonly ? (undefined as unknown as Statement) : db.prepare("DELETE FROM nodes"),
       scanType: db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq"),
       scanAll: db.prepare("SELECT id, data FROM nodes ORDER BY seq"),
-      index: db.prepare("SELECT id, type, parent, counter FROM nodes ORDER BY seq"),
+      index: db.prepare("SELECT id, type, parent, counter, digest FROM nodes ORDER BY seq"),
       lookup: db.prepare(
         `SELECT id, data FROM nodes WHERE id IN (${Array.from({ length: LOOKUP_CHUNK }, () => "?").join(",")})`,
       ),
@@ -155,9 +159,15 @@ export class SqliteDataStore {
   private flush() {
     if (!this.pending.size || this.readonly) return
     // serialize before taking the write lock
-    const rows: Array<[string, string, string | null, number | null, Buffer | null]> = []
+    const rows: Array<
+      [string, string, string | null, number | null, string | null, Buffer | null]
+    > = []
     for (const [id, { node, type, parent }] of this.pending) {
-      rows.push([id, type, parent, node ? counterOf(node) : null, node ? v8.serialize(node) : null])
+      rows.push(
+        node
+          ? [id, type, parent, counterOf(node), digestOf(node), v8.serialize(node)]
+          : [id, type, parent, null, null, null],
+      )
       // later reads get what was written, like a query worker would (mutating a node without
       // setting it again does not change the stored node)
       this.cache.delete(id)
@@ -167,8 +177,8 @@ export class SqliteDataStore {
     const { upsert, delete: del } = this.stmt
     db.exec("BEGIN")
     try {
-      for (const [id, type, parent, counter, data] of rows) {
-        if (data) upsert.run(id, type, parent, counter, data)
+      for (const [id, type, parent, counter, digest, data] of rows) {
+        if (data) upsert.run(id, type, parent, counter, digest, data)
         else del.run(id)
       }
       db.exec("COMMIT")
@@ -266,6 +276,11 @@ export class SqliteDataStore {
     return this.parentOf.get(id) ?? null
   }
 
+  /** `internal.contentDigest` of a node – without deserializing it */
+  getNodeDigest(id: string): string | undefined {
+    return this.digestOf.get(id)
+  }
+
   /** highest `internal.counter` of all nodes – without deserializing nodes */
   getMaxNodeCounter(): number {
     return this.maxCounter
@@ -313,6 +328,9 @@ export class SqliteDataStore {
     this.index(node.id, type, parent)
     const counter = counterOf(node)
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
+    const digest = digestOf(node)
+    if (digest === null) this.digestOf.delete(node.id)
+    else this.digestOf.set(node.id, digest)
     this.pending.set(node.id, { node, type, parent })
     this.cache.set(node.id, node)
     if (this.pending.size >= FLUSH_EVERY) this.flush()
@@ -325,6 +343,7 @@ export class SqliteDataStore {
     this.byType.get(type)?.delete(node.id)
     this.typeOf.delete(node.id)
     this.parentOf.delete(node.id)
+    this.digestOf.delete(node.id)
     this.cache.delete(node.id)
     this.pending.set(node.id, { node: null, type, parent: null })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
@@ -340,6 +359,7 @@ export class SqliteDataStore {
     this.byType.clear()
     this.typeOf.clear()
     this.parentOf.clear()
+    this.digestOf.clear()
     this.maxCounter = 0
     if (!this.readonly) this.stmt.clear.run()
   }
@@ -360,11 +380,13 @@ export class SqliteDataStore {
     this.byType.clear()
     this.typeOf.clear()
     this.parentOf.clear()
+    this.digestOf.clear()
     this.maxCounter = 0
     for (const row of this.stmt.index.iterate()) {
       this.index(row.id, row.type, row.parent)
       const counter = row.counter === null ? 0 : Number(row.counter)
       if (counter > this.maxCounter) this.maxCounter = counter
+      if (typeof row.digest === "string") this.digestOf.set(row.id, row.digest)
     }
     return this.typeOf.size > 0
   }

@@ -22,7 +22,7 @@ import {
 import { apiRunnerNode } from "../api-runner"
 import { getDataStore, getNodesByType } from "../datastore"
 import type { QueryDependencies } from "../query/dependencies"
-import { store } from "../redux"
+import { clearChangedNodeTypes, getChangedNodeTypes, getStoreEpoch, store } from "../redux"
 import { reporter } from "../reporter"
 import { GraphQLDate } from "./date"
 import {
@@ -449,6 +449,21 @@ export function setInferenceSnapshot(snapshot: Map<string, TypeMetadata> | undef
   inferenceSnapshot = snapshot
 }
 
+/**
+ * Inference results to start from: types without node changes since (see
+ * `getChangedNodeTypes`) are not scanned again. Set after each schema build, and at start-up from
+ * the previous build's results when its nodes were restored.
+ */
+let inferenceBaseline:
+  | { ds: object; epoch: number; metadata: Map<string, TypeMetadata> }
+  | undefined
+
+export function setInferenceBaseline(metadata: Map<string, TypeMetadata> | undefined) {
+  inferenceBaseline = metadata
+    ? { ds: getDataStore(), epoch: getStoreEpoch(), metadata }
+    : undefined
+}
+
 export async function buildSchema(): Promise<GraphQLSchema> {
   resetInferenceMemo()
   const state = store.getState()
@@ -465,6 +480,16 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   const ds = getDataStore()
   const metadata = new Map<string, TypeMetadata>()
   const typeNames = new Set<string>(ds.getTypes())
+  const baseline =
+    inferenceBaseline?.ds === ds && inferenceBaseline.epoch === getStoreEpoch()
+      ? inferenceBaseline.metadata
+      : undefined
+  const changed = getChangedNodeTypes()
+  const reusable = (typeName: string) => {
+    if (!baseline || changed.has(typeName)) return undefined
+    const meta = baseline.get(typeName)
+    return meta && meta.nodeCount === ds.countNodes(typeName) ? meta : undefined
+  }
   sc.forEach((tc) => {
     if (isNodeType(tc)) typeNames.add(tc.getTypeName())
   })
@@ -472,7 +497,9 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     const tc = sc.getOrCreateOTC(typeName)
     if (!tc.hasInterface("Node")) tc.addInterfaces(["Node"])
     // query workers get the main thread's inference results (no scan over all nodes per worker)
-    const meta = inferenceSnapshot?.get(typeName) ?? collectTypeMetadata(typeName)
+    // (and types without node changes keep their results: no scan over unchanged nodes)
+    const meta =
+      inferenceSnapshot?.get(typeName) ?? reusable(typeName) ?? collectTypeMetadata(typeName)
     metadata.set(typeName, meta)
     if (tc.getExtension("infer") !== false && meta.nodeCount > 0) {
       inferTypeFields(sc, tc, meta, state.config.mapping ?? {})
@@ -481,6 +508,8 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   }
 
   lastInferenceMetadata = metadata
+  inferenceBaseline = { ds, epoch: getStoreEpoch(), metadata }
+  clearChangedNodeTypes()
   addThirdPartySchemas(sc)
 
   // setFieldsOnGraphQLNodeType (only for types with nodes or declared node types)

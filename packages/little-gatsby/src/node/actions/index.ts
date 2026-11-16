@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { getNode } from "../datastore"
+import { getDataStore, getNode, nodeTypeOf } from "../datastore"
 import { store, type Action } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
@@ -169,13 +169,24 @@ function createNodeActions(
     )
   } else if (plugin && !owner) typeOwners.set(type, plugin.name)
 
+  // unchanged: only touched (lazy stores answer this without loading the node)
+  const ds = getDataStore()
+  const touch = () => [
+    { ...actionOptions, type: "TOUCH_NODE", plugin, payload: node.id, typeName: type },
+  ]
+  if (
+    typeof ds.getNodeDigest === "function" &&
+    ds.getNodeDigest(node.id) === node.internal.contentDigest &&
+    nodeTypeOf(node.id) === type
+  )
+    return touch()
   const oldNode = getNode(node.id)
   if (
     oldNode &&
     oldNode.internal.contentDigest === node.internal.contentDigest &&
     oldNode.internal.type === node.internal.type
   ) {
-    return [{ ...actionOptions, type: "TOUCH_NODE", plugin, payload: node.id, typeName: type }]
+    return touch()
   }
   const actions: Action[] = []
   if (oldNode) {
@@ -404,7 +415,11 @@ export function createPage(
     ...sitePageNode,
     internal: undefined,
   })
-  const oldNode = getNode(sitePageNode.id)
+  const ds = getDataStore()
+  const digest = sitePageNode.internal.contentDigest
+  const unchanged =
+    typeof ds.getNodeDigest === "function" ? ds.getNodeDigest(sitePageNode.id) === digest : false
+  const oldNode = unchanged ? undefined : getNode(sitePageNode.id)
   const actions: Action[] = [
     {
       ...actionOptions,
@@ -416,7 +431,7 @@ export function createPage(
       payload: internalPage,
     },
   ]
-  if (oldNode && oldNode.internal.contentDigest === sitePageNode.internal.contentDigest) {
+  if (unchanged || (oldNode && oldNode.internal.contentDigest === digest)) {
     actions.push({
       ...actionOptions,
       type: "TOUCH_NODE",

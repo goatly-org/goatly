@@ -149,9 +149,28 @@ export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
   return nodeChanges
 }
 
+/**
+ * Node types with created, changed or deleted nodes since the last schema build: inference
+ * results of all other types are still valid. `storeEpoch` changes when the store is reset.
+ */
+const changedTypes = new Set<string>()
+let storeEpoch = 0
+
+export function getChangedNodeTypes(): ReadonlySet<string> {
+  return changedTypes
+}
+export function clearChangedNodeTypes() {
+  changedTypes.clear()
+}
+export function getStoreEpoch() {
+  return storeEpoch
+}
+
 function recordNodeChange(node: Node | undefined) {
-  if (node?.id && node.internal?.type)
+  if (node?.id && node.internal?.type) {
     nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+    changedTypes.add(node.internal.type)
+  }
 }
 
 function reduce(s: State, action: Action) {
@@ -168,8 +187,10 @@ function reduce(s: State, action: Action) {
       break
     case "CREATE_NODE": {
       const node = action.payload as Node
-      ds.setNode(node, action.oldNode as Node | undefined)
+      const oldNode = action.oldNode as Node | undefined
+      ds.setNode(node, oldNode)
       recordNodeChange(node)
+      if (oldNode?.internal?.type) changedTypes.add(oldNode.internal.type)
       s.nodesTouched.add(node.id)
       if (node.internal.counter && node.internal.counter > s.status.LAST_NODE_COUNTER) {
         s.status.LAST_NODE_COUNTER = node.internal.counter
@@ -187,6 +208,8 @@ function reduce(s: State, action: Action) {
       if (action.payload) {
         ds.deleteNode(action.payload as Node)
         nodeChanges.set((action.payload as Node).id, null)
+        const type = (action.payload as Node).internal?.type
+        if (type) changedTypes.add(type)
         s.nodesTouched.delete((action.payload as Node).id)
       }
       break
@@ -409,6 +432,8 @@ export function resetStore() {
   state = initialState()
   redirectIndex.clear()
   nodeChanges.clear()
+  changedTypes.clear()
+  storeEpoch++
   emitter.removeAllListeners()
   listeners.clear()
 }

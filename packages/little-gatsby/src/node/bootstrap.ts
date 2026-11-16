@@ -13,9 +13,15 @@ import { createPartytownPlugin } from "./internal-plugins/partytown"
 import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
-import { emitter, store } from "./redux"
+import { emitter, getChangedNodeTypes, store } from "./redux"
 import { reporter } from "./reporter"
-import { buildSchema, setInferenceSnapshot } from "./schema"
+import {
+  buildSchema,
+  getInferenceMetadata,
+  setInferenceBaseline,
+  setInferenceSnapshot,
+} from "./schema"
+import type { TypeMetadata } from "./schema/infer"
 import { deleteNode } from "./actions"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { createContentDigest } from "./utils/content-digest"
@@ -63,6 +69,9 @@ export let datastoreRestored = false
 export let restoredGeneration: string | undefined
 
 const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
+/** inference results of the persisted nodes (types are only scanned again when they changed) */
+const inferenceStateFile = (cacheDir: string) => path.join(cacheDir, "data", "inference-state.v8")
+const INFERENCE_STATE_VERSION = 1
 
 function computeCacheKey(directory: string): string {
   const { flattenedPlugins, config } = store.getState()
@@ -353,6 +362,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.verbose(`Restored ${ds.countNodes()} nodes from cache`)
   }
   fs.rmSync(generationFile(cacheDir), { force: true })
+  setInferenceBaseline(restoredGeneration ? readInferenceState(cacheDir) : undefined)
   fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
   activity.end()
 
@@ -475,10 +485,36 @@ export async function persistState(generation?: string) {
   persistCaches()
   await getDataStore().persist?.()
   if (generation) {
-    const file = generationFile(store.getState().program.cacheDir)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, generation)
+    const { cacheDir } = store.getState().program
+    fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
+    writeInferenceState(cacheDir, generation)
+    fs.writeFileSync(generationFile(cacheDir), generation)
   }
+}
+
+function readInferenceState(cacheDir: string): Map<string, TypeMetadata> | undefined {
+  try {
+    const state = v8.deserialize(fs.readFileSync(inferenceStateFile(cacheDir)))
+    if (state?.version === INFERENCE_STATE_VERSION && state.generation === restoredGeneration)
+      return state.metadata as Map<string, TypeMetadata>
+  } catch {}
+  return undefined
+}
+
+function writeInferenceState(cacheDir: string, generation: string) {
+  const file = inferenceStateFile(cacheDir)
+  const metadata = getInferenceMetadata()
+  if (!metadata) {
+    fs.rmSync(file, { force: true })
+    return
+  }
+  // without the types that changed after the schema was built (e.g. SitePage)
+  const changed = getChangedNodeTypes()
+  const valid = new Map([...metadata].filter(([type]) => !changed.has(type)))
+  fs.writeFileSync(
+    file,
+    v8.serialize({ version: INFERENCE_STATE_VERSION, generation, metadata: valid }),
+  )
 }
 
 export { emitter, getCache }

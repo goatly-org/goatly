@@ -130,7 +130,7 @@ describe("SqliteDataStore", () => {
     ds.close()
   })
 
-  it("restores the highest node counter without loading nodes", async () => {
+  it("restores the highest node counter and content digests without loading nodes", async () => {
     const file = tmpFile()
     const ds = new SqliteDataStore({ file })
     await ds.load()
@@ -141,11 +141,16 @@ describe("SqliteDataStore", () => {
     ] as const)
       ds.setNode({ ...node(id, "T"), internal: { type: "T", contentDigest: id, counter } })
     expect(ds.getMaxNodeCounter()).toBe(7)
+    expect(ds.getNodeDigest("b")).toBe("b")
     await ds.persist()
     ds.close()
     const restored = new SqliteDataStore({ file })
     await restored.load()
     expect(restored.getMaxNodeCounter()).toBe(7)
+    // content digests too (unchanged nodes are detected without loading them)
+    expect(restored.getNodeDigest("b")).toBe("b")
+    restored.deleteNode(node("b", "T"))
+    expect(restored.getNodeDigest("b")).toBeUndefined()
     restored.close()
   })
 

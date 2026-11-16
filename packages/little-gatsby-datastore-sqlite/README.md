@@ -22,8 +22,28 @@ export default {
   results hold ids or small projections, paginated connections load only the returned page, and
   long lists are resolved node by node.
 
+- An in-memory index of every node's type, parent, `contentDigest` and counter answers the
+  questions builds ask most without deserializing nodes: unchanged nodes and pages are only touched
+  on warm builds, stale nodes are found through the parent index, and the node counter is restored
+  from the index.
+
 Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `sqliteCacheMb` (SQLite
 page cache per connection, default 64).
 
-Plugins that call `getNodes()` / `getNodesByType()` still get complete arrays: that loads all those
-nodes at once, as with any store.
+## Things to know
+
+- **Nodes are immutable.** Writes are buffered and serialized in batches of 1,000. After that, reads
+  return the stored node, so mutating a node object without an action (`createNode`,
+  `createNodeField`, …) is not kept. Gatsby's LMDB store behaves the same way, and Gatsby documents
+  nodes as immutable. The memory store keeps such mutations, because it holds the objects themselves.
+- **`getNode()` returns a new object** once the node has left the LRU. Do not compare nodes by identity.
+- **Values must survive `v8.serialize`.** Class instances lose their prototype, and some values
+  (e.g. `URL`) can't be stored. Plain JSON-like data, `Date`, `Map`, `Set` and typed arrays are fine.
+- **CPU for memory.** A query that touches every node of a type deserializes those nodes, so builds
+  that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
+  longer than with the memory store. Page queries that read a few nodes each are about as fast.
+- Plugins that call `getNodes()` / `getNodesByType()` still get complete arrays. That loads all those
+  nodes at once, as with any store.
+- The database is a cache. It is rebuilt when little-gatsby's cache is invalidated, when the schema
+  version changes, and when it was written by the other runtime (Node.js and Bun serialize values
+  differently).

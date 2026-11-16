@@ -199,6 +199,8 @@ describe("e2e: kitchen sink incremental builds", () => {
     const out = buildSite()
     expect(queriesRun(out)).toBe(0)
     expect(htmlUnchanged(out)).toBe(6)
+    // (the schema is the same with the previous build's inference results: no query re-runs)
+    expect(fs.existsSync(path.join(site, ".cache/data/inference-state.v8"))).toBe(true)
   })
 
   it("re-runs only the queries depending on changed nodes", () => {

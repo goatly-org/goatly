@@ -138,4 +138,34 @@ describe("lazy datastores in the query engine", () => {
     sqlite.ds!.close()
     setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
   })
+
+  it("touches unchanged nodes and pages without loading them", async () => {
+    const { ds } = await setup("sqlite")
+    const store = ds as any
+    let loads = 0
+    const getNode = store.getNode.bind(store)
+    store.getNode = (id: string) => (loads++, getNode(id))
+    const component = path.join(dir, "page.tsx")
+    fs.writeFileSync(component, "export default () => null")
+    const { createPage } = actionsFor("pages", "createPages")
+    createPage({ path: "/a/", component, context: { x: 1 } })
+    loads = 0
+    // the same nodes and pages again (a warm build sourcing unchanged data)
+    const { createNode } = actionsFor()
+    await createNode(node("Author", "a1", { name: "Ada" }))
+    for (let i = 0; i < 50; i++)
+      await createNode(
+        node("Author", `a${i % 2 ? 2 : 1}`, i % 2 ? { name: "Grace" } : { name: "Ada" }),
+      )
+    createPage({ path: "/a/", component, context: { x: 1 } })
+    expect(loads).toBe(0)
+    // changed: loaded and replaced
+    await createNode(node("Author", "a1", { name: "Ada Lovelace" }))
+    createPage({ path: "/a/", component, context: { x: 2 } })
+    expect(loads).toBeGreaterThan(0)
+    expect(getNode("a1").name).toBe("Ada Lovelace")
+    expect(getNode("SitePage /a/").pageContext).toEqual({ x: 2 })
+    ds!.close()
+    setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
+  })
 })

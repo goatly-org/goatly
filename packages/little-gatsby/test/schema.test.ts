@@ -4,6 +4,7 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { store } from "../src/node/redux"
+import { getDataStore } from "../src/node/datastore"
 
 async function q(query: string, variables?: Record<string, unknown>) {
   const schema = await buildSchema()
@@ -34,6 +35,26 @@ function node(
 
 describe("schema", () => {
   beforeEach(() => freshState())
+
+  it("infers again only the node types that changed since the last schema build", async () => {
+    const { createNode } = actionsFor()
+    await createNode(node("A", "a1", { x: 1 }))
+    await createNode(node("B", "b1", { y: "s" }))
+    await buildSchema()
+    const ds = getDataStore() as any
+    const scanned: string[] = []
+    const iterate = ds.iterateNodesByType.bind(ds)
+    ds.iterateNodesByType = (t: string) => (scanned.push(t), iterate(t))
+    await createNode(node("A", "a2", { x: 2, z: true }))
+    const schema = await buildSchema()
+    expect(scanned.filter((t) => t === "A" || t === "B")).toEqual(["A"])
+    expect(Object.keys((schema.getType("A") as any).getFields())).toContain("z")
+    expect(Object.keys((schema.getType("B") as any).getFields())).toContain("y")
+    // nothing changed: nothing is scanned
+    scanned.length = 0
+    await buildSchema()
+    expect(scanned.filter((t) => t === "A" || t === "B")).toEqual([])
+  })
 
   it("infers File links for relative paths, but not for fields of File nodes", async () => {
     const { createNode } = actionsFor()

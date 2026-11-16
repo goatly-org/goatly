@@ -518,6 +518,8 @@ export interface DataStore {
   getNodeParent?(id: string): string | null | undefined
   /** highest `internal.counter` of all nodes, without loading them (restored stores) */
   getMaxNodeCounter?(): number
+  /** `internal.contentDigest` of a node without loading it (unchanged nodes are only touched) */
+  getNodeDigest?(id: string): string | undefined
   /** batched lookup in the order of `ids` (lazy stores) */
   getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   getNode(id: string): Node | undefined

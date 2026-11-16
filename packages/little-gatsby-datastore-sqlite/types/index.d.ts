@@ -24,6 +24,7 @@ export declare class SqliteDataStore implements DataStore {
   getNodeType(id: string): string | undefined
   getNodeParent(id: string): string | null | undefined
   getMaxNodeCounter(): number
+  getNodeDigest(id: string): string | undefined
   getTypes(): string[]
   countNodes(typeName?: string): number
   getNodes(): Node[]
