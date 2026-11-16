@@ -77,8 +77,12 @@ const digestOf = (node: Node) =>
   typeof node.internal.contentDigest === "string" && node.internal.contentDigest
     ? node.internal.contentDigest
     : null
-/** msgpackr options of node data: structured clone keeps what v8.serialize keeps (Map, Set, Date, cycles, …) */
-const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160 } as const
+/**
+ * msgpackr options of node data: structured clone keeps what v8.serialize keeps (Map, Set, Date,
+ * cycles, …); decoded Buffers are copies, not views of the shared memory (a plugin writing into one
+ * would change the stored node for every thread)
+ */
+const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 /** the index file: plain msgpack */
 const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
 

@@ -108,6 +108,22 @@ describe("SharedMemoryDataStore", () => {
     expect(read.self).toBe(read)
   })
 
+  it("decodes Buffers as copies, not views of the shared memory", async () => {
+    const ds = new SharedMemoryDataStore({ dir: tmpDir(), cacheSize: 1 })
+    await ds.load()
+    ds.setNode(node("a", "T", { buf: Buffer.from("abc"), bytes: new Uint8Array([1, 2, 3]) }))
+    ds.setNode(node("b", "T"))
+    await ds.ready()
+    const first = ds.getNode("a")!
+    // a plugin writing into a decoded value without setting the node again
+    ;(first.buf as Buffer)[0] = 120
+    ;(first.bytes as Uint8Array)[0] = 99
+    ds.getNode("b") // evicts "a"
+    const again = ds.getNode("a")!
+    expect((again.buf as Buffer).toString()).toBe("abc")
+    expect([...(again.bytes as Uint8Array)]).toEqual([1, 2, 3])
+  })
+
   it("persists nodes and restores them in a new instance", async () => {
     const dir = tmpDir()
     const ds = new SharedMemoryDataStore({ dir })
