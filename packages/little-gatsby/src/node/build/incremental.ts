@@ -36,6 +36,8 @@ export interface PageQueryState {
 
 export interface QueryState {
   version: number
+  /** marker of the persisted nodes this state belongs to (see `restoredGeneration`) */
+  generation?: string
   schemaHash: string
   nodes: NodeStates
   pages: Record<string, PageQueryState>

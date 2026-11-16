@@ -81,6 +81,19 @@ describe("actions", () => {
     expect(getNode("child")).toBeUndefined()
   })
 
+  it("createNodeField checks the owner of the stored node (older copies of lazy stores)", async () => {
+    const { createNode, createNodeField } = actionsFor("p")
+    await createNode(node("n", "N"))
+    // e.g. a node deserialized before the field was added
+    const copy = structuredClone(getNode("n")!)
+    createNodeField({ node: getNode("n")!, name: "slug", value: "/x/" })
+    const other = actionsFor("other", "onCreateNode")
+    expect(() => other.createNodeField({ node: copy, name: "slug", value: "/y/" })).toThrow(
+      /doesn't own/,
+    )
+    expect(getNode("n")!.fields).toEqual({ slug: "/x/" })
+  })
+
   it("createPage creates SitePage nodes, applies trailing slashes and triggers onCreatePage", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
     const component = path.join(dir, "page.tsx")

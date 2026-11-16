@@ -118,6 +118,47 @@ describe("SqliteDataStore", () => {
     ds.close()
   })
 
+  it("reads written nodes back as stored (mutations without setNode are not kept)", async () => {
+    const ds = new SqliteDataStore({ file: tmpFile() })
+    await ds.load()
+    const created = node("a", "T", { title: "A" })
+    ds.setNode(created)
+    await ds.ready()
+    // e.g. a plugin mutating a node after createNode: the main thread sees what workers see
+    created.title = "mutated"
+    expect(ds.getNode("a")!.title).toBe("A")
+    ds.close()
+  })
+
+  it("restores the highest node counter without loading nodes", async () => {
+    const file = tmpFile()
+    const ds = new SqliteDataStore({ file })
+    await ds.load()
+    for (const [id, counter] of [
+      ["a", 3],
+      ["b", 7],
+      ["c", 5],
+    ] as const)
+      ds.setNode({ ...node(id, "T"), internal: { type: "T", contentDigest: id, counter } })
+    expect(ds.getMaxNodeCounter()).toBe(7)
+    await ds.persist()
+    ds.close()
+    const restored = new SqliteDataStore({ file })
+    await restored.load()
+    expect(restored.getMaxNodeCounter()).toBe(7)
+    restored.close()
+  })
+
+  it("looks up more nodes than fit in one statement", async () => {
+    const ds = new SqliteDataStore({ file: tmpFile(), cacheSize: 1 })
+    await ds.load()
+    for (let i = 0; i < 1234; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.ready()
+    const ids = Array.from({ length: 1234 }, (_, i) => `n${1233 - i}`)
+    expect(ds.getNodesByIds(ids).map((x) => x?.i)).toEqual(ids.map((id) => Number(id.slice(1))))
+    ds.close()
+  })
+
   it("starts empty when opened without load() and writes its metadata for workers", async () => {
     const file = tmpFile()
     const first = new SqliteDataStore({ file })

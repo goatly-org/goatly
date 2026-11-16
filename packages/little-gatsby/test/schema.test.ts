@@ -35,6 +35,26 @@ function node(
 describe("schema", () => {
   beforeEach(() => freshState())
 
+  it("infers File links for relative paths, but not for fields of File nodes", async () => {
+    const { createNode } = actionsFor()
+    const file = (id: string, base: string) =>
+      node("File", id, {
+        base,
+        relativePath: base,
+        dir: "/site/content",
+        absolutePath: `/site/content/${base}`,
+      })
+    await createNode(file("f-md", "post.md"))
+    await createNode(file("f-img", "img.png"))
+    await createNode(node("Md", "md", { frontmatter: { image: "./img.png" } }, "f-md"))
+    const schema = await buildSchema()
+    // `base` of a File resolves to the File itself – Gatsby keeps it a String
+    expect(String((schema.getType("File") as any).getFields().base.type)).toBe("String")
+    expect(String((schema.getType("File") as any).getFields().relativePath.type)).toBe("String")
+    const data = await q(`{ md { frontmatter { image { base } } } }`)
+    expect(data.md.frontmatter.image.base).toBe("img.png")
+  })
+
   it("infers types, filters, sorts and paginates", async () => {
     const { createNode } = actionsFor()
     for (let i = 0; i < 10; i++) {

@@ -55,6 +55,19 @@ function waitForOutput(child: ChildProcess, text: string, name: string) {
   })
 }
 
+/** runs `develop` until it is ready, then stops it like Ctrl+C (it persists its nodes) */
+async function developSession(port: number, env: Record<string, string> = {}) {
+  const child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
+    cwd: site,
+    stdio: "pipe",
+    env: { ...process.env, ...env },
+  })
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
+  await waitForOutput(child, "/___graphql", "dev server")
+  child.kill("SIGTERM")
+  return exited
+}
+
 async function newPage(browser: any) {
   const page = await browser.newPage()
   // count Partytown update notifications sent while Partytown still runs the initial scripts
@@ -247,6 +260,18 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(state.pages["/"].c).toEqual(["Product"])
     expect(state.pages["/products/product-2"].n).toHaveLength(1)
   })
+
+  it("does not trust nodes changed by a develop session", async () => {
+    buildSite()
+    // develop sources a changed price and persists its nodes when it stops
+    expect(await developSession(8457, { KS_PRODUCT_2_PRICE_BUMP: "9" })).toBe(0)
+    // the build creates the same nodes again: unchanged for the restored store, but not for the
+    // previous build's query results
+    const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "9" })
+    expect(queriesRun(out)).toBe(2)
+    expect(read("products/product-2/index.html")).toContain("$29")
+    expect(queriesRun(buildSite({ KS_PRODUCT_2_PRICE_BUMP: "9" }))).toBe(0)
+  })
 })
 
 describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serve)", () => {
@@ -407,13 +432,15 @@ describe("e2e: kitchen sink in develop", () => {
 })
 
 describe("e2e: kitchen sink with the sqlite datastore", () => {
-  const build = (env: Record<string, string> = {}) => {
-    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
-    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
-    execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+  const build = (env: Record<string, string> = {}, clean = true) => {
+    if (clean) {
+      fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+      fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    }
+    return execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
-      stdio: "pipe",
-      env: { ...process.env, LITTLE_GATSBY_SILENT: "1", ...env },
+      encoding: "utf8",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
     })
   }
   /** HTML and page-data of all pages */
@@ -444,5 +471,14 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
       LITTLE_GATSBY_RENDER_WORKERS: "2",
     })
     expect(output()).toEqual(expected)
+  })
+
+  it("does not trust nodes changed by a develop session (written in place)", async () => {
+    build({ KS_DATASTORE: "sqlite" })
+    const env = { KS_DATASTORE: "sqlite", KS_PRODUCT_2_PRICE_BUMP: "4" }
+    expect(await developSession(8458, env)).toBe(0)
+    build(env, false)
+    expect(read("products/product-2/index.html")).toContain("$24")
+    expect(read("index.html")).toContain("$24")
   })
 })

@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
-import { bootstrap, datastoreRestored, persistState } from "../bootstrap"
+import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChanges, store } from "../redux"
@@ -21,7 +22,7 @@ import {
 } from "./worker-pool"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
-import { getDataStore, getNode } from "../datastore"
+import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
@@ -289,7 +290,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // node digests: the previous build's plus the changes of this run (no pass over all nodes); a
   // full pass when there is nothing to start from or the result is not consistent
   let nodeStates: NodeStates | undefined
-  if (previousQueries && datastoreRestored) {
+  if (
+    previousQueries?.generation !== undefined &&
+    datastoreRestored &&
+    previousQueries.generation === restoredGeneration
+  ) {
     nodeStates = applyNodeChanges(previousQueries.nodes, getNodeChanges())
     if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
   }
@@ -455,7 +460,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         data = res.data
       }
       const resultJson = JSON.stringify({ data, pageContext: page.context })
-      const { n, c } = serializeDependencies(deps, (id) => getNode(id)?.internal.type)
+      const { n, c } = serializeDependencies(deps, nodeTypeOf)
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
@@ -585,7 +590,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
   }
   fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
-  await writeQueryState(queryStateFile, nextQueries)
+  // the node digests belong to the nodes persisted at the end of this build
+  const generation = randomUUID()
+  await writeQueryState(queryStateFile, { ...nextQueries, generation })
   fs.writeFileSync(
     path.join(program.cacheDir, "match-paths.json"),
     JSON.stringify(computeMatchPaths()),
@@ -604,7 +611,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   await waitUntilAllJobsComplete()
   post.end()
 
-  await persistState()
+  await persistState(generation)
   timings.total = performance.now() - t0
   reporter.success(
     `Done building ${pages.length} pages in ${(timings.total / 1000).toFixed(2)}s (${runtimeName})`,

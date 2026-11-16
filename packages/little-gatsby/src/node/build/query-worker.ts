@@ -85,7 +85,7 @@ async function main(data: QueryWorkerData) {
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
     const { persistCaches } = await import("../cache")
-    const { getNode } = await import("../datastore")
+    const { nodeTypeOf } = await import("../datastore")
     const { QueryDependencies } = await import("../query/dependencies")
     const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
       await import("./incremental")
@@ -128,7 +128,7 @@ async function main(data: QueryWorkerData) {
       }
       const resultJson = JSON.stringify({ data: resultData, pageContext: page.context })
       const resultHash = hashString(resultJson)
-      const { n, c } = serializeDependencies(deps, (id) => getNode(id)?.internal.type)
+      const { n, c } = serializeDependencies(deps, nodeTypeOf)
       queries.push([page.path, resultHash, n, c])
       return { page, resultHash, resultJson }
     }

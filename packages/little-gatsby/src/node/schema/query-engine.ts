@@ -459,6 +459,7 @@ const MAX_RESULT_CACHE = 1000
 export function clearQueryEngineCaches() {
   indexCache.clear()
   resultCache.clear()
+  nodesCache.clear()
   clearLazyQueryCaches()
 }
 
@@ -469,15 +470,25 @@ export function getNodeTypeNames(type: GraphQLNamedType, schema: GraphQLSchema):
   return []
 }
 
+/** node lists per type set (one copy per data version instead of one per query) */
+const nodesCache = new Map<string, { version: number; nodes: Node[] }>()
+
 function getNodesForTypes(typeNames: string[]): Node[] {
+  const key = typeNames.join("|")
+  const cached = nodesCache.get(key)
+  if (cached && cached.version === dataVersion) return cached.nodes
   const ds = getDataStore()
+  let all: Node[]
   if (typeNames.length === 1) {
     const nodes = ds.iterateNodesByType(typeNames[0]!)
-    return Array.isArray(nodes) ? nodes : [...nodes]
+    all = Array.isArray(nodes) ? nodes : [...nodes]
+  } else {
+    all = []
+    for (const t of typeNames) for (const n of ds.iterateNodesByType(t)) all.push(n)
+    all.sort((a, b) => (a.internal.counter ?? 0) - (b.internal.counter ?? 0))
   }
-  const all: Node[] = []
-  for (const t of typeNames) for (const n of ds.iterateNodesByType(t)) all.push(n)
-  all.sort((a, b) => (a.internal.counter ?? 0) - (b.internal.counter ?? 0))
+  if (nodesCache.size >= 256) nodesCache.delete(nodesCache.keys().next().value!)
+  nodesCache.set(key, { version: dataVersion, nodes: all })
   return all
 }
 
@@ -506,12 +517,12 @@ function findIndexableEq(
   return undefined
 }
 
-function getIndex(typeNames: string[], path: string[], nodes: Node[]): Map<unknown, Node[]> {
+function getIndex(typeNames: string[], path: string[]): Map<unknown, Node[]> {
   const key = `${typeNames.join("|")}::${path.join(".")}`
   const cached = indexCache.get(key)
   if (cached && cached.version === dataVersion) return cached.index
   const index = new Map<unknown, Node[]>()
-  for (const node of nodes) {
+  for (const node of getNodesForTypes(typeNames)) {
     const v = getValueAt(node, path)
     const values = Array.isArray(v) ? new Set(v) : [v]
     for (const value of values) {
@@ -578,16 +589,18 @@ async function runQueryInternal(
   }
 
   let cacheKey: string | undefined
-  let nodes = getNodesForTypes(typeNames)
+  if (!hasFilter && !sorts.length) return { nodes: getNodesForTypes(typeNames) }
   const indexable = hasFilter ? findIndexableEq(filter, type) : undefined
+  let nodes: Node[]
   if (indexable) {
-    nodes = getIndex(typeNames, indexable.path, nodes).get(indexable.value) ?? []
-  } else if (hasFilter || sorts.length) {
+    const index = getIndex(typeNames, indexable.path)
+    nodes = index.get(indexable.value) ?? []
+  } else {
+    // a cached result first: building the candidate list is O(nodes)
     cacheKey = `${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
     const cached = resultCache.get(cacheKey)
     if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
-  } else {
-    return { nodes }
+    nodes = getNodesForTypes(typeNames)
   }
 
   // field tree for materialization (filter + sort)
@@ -625,7 +638,8 @@ async function runQueryInternal(
               : rc
           // (resolvers of nested objects, e.g. @fileByRelativePath, look up their root node)
           trackInlineObjects(node)
-          view = await materialize(node, concrete, tree, viewRc)
+          // only the filter/sort values are kept (materialize copies whole nodes)
+          view = project(await materialize(node, concrete, tree, viewRc), tree)
           if (collected.size && view !== null && typeof view === "object")
             viewDeps.set(view, collected)
           if (views.size > 8) views.clear()
@@ -719,22 +733,31 @@ const lazyResultCache = new Map<
 const MAX_LAZY_VIEW_SETS = 32
 
 export function clearLazyQueryCaches() {
+  lazyIdsCache.clear()
   lazyIndexCache.clear()
   lazyViewCache.clear()
   lazyResultCache.clear()
 }
+
+const lazyIdsCache = new Map<string, { version: number; ids: string[] }>()
 
 /** all node ids of the types in insertion order */
 function lazyIds(typeNames: string[]): string[] {
   const ds = getDataStore()
   if (typeNames.length === 1 && typeof ds.getNodeIdsByType === "function")
     return ds.getNodeIdsByType(typeNames[0]!)
+  const key = typeNames.join("|")
+  const cached = lazyIdsCache.get(key)
+  if (cached && cached.version === dataVersion) return cached.ids
   const all: Array<{ id: string; counter: number }> = []
   for (const t of typeNames) {
     for (const node of ds.iterateNodesByType(t))
       all.push({ id: node.id, counter: node.internal.counter ?? 0 })
   }
-  return all.sort((a, b) => a.counter - b.counter).map((e) => e.id)
+  const ids = all.sort((a, b) => a.counter - b.counter).map((e) => e.id)
+  if (lazyIdsCache.size >= 256) lazyIdsCache.delete(lazyIdsCache.keys().next().value!)
+  lazyIdsCache.set(key, { version: dataVersion, ids })
+  return ids
 }
 
 /** value of a field path → node ids (built with one streaming scan per path) */
@@ -810,7 +833,8 @@ async function lazyViews(
         ? { ...rc, context: { ...rc.context, nodeModel: nodeModel.withDependencies(collected) } }
         : rc
     trackInlineObjects(node)
-    const view = await materialize(node, concrete, tree, viewRc)
+    // only the filter/sort values are kept (materialize copies whole nodes)
+    const view = project(await materialize(node, concrete, tree, viewRc), tree)
     if (collected.size && view !== null && typeof view === "object") viewDeps.set(view, collected)
     return view
   }

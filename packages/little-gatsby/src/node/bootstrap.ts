@@ -54,6 +54,15 @@ function loadEnvFiles(directory: string, command: string) {
 
 /** whether the nodes of the previous build were restored from the cache (main thread) */
 export let datastoreRestored = false
+/**
+ * Marker of the restored nodes: written after a completed build persisted them (and stored in its
+ * query state), removed as soon as a process may change them – incremental builds only trust
+ * node changes recorded relative to nodes they know (develop or a failed build may have changed
+ * the store, e.g. the sqlite store writes in place).
+ */
+export let restoredGeneration: string | undefined
+
+const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
 
 function computeCacheKey(directory: string): string {
   const { flattenedPlugins, config } = store.getState()
@@ -330,13 +339,20 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const ds = await initDataStore(config, cacheDir)
   const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
   datastoreRestored = cacheRestored
+  restoredGeneration = undefined
   if (cacheRestored) {
+    try {
+      restoredGeneration = fs.readFileSync(generationFile(cacheDir), "utf8").trim() || undefined
+    } catch {}
     let max = 0
-    for (const n of ds.iterateNodes())
-      if ((n.internal.counter ?? 0) > max) max = n.internal.counter ?? 0
+    if (typeof ds.getMaxNodeCounter === "function") max = ds.getMaxNodeCounter()
+    else
+      for (const n of ds.iterateNodes())
+        if ((n.internal.counter ?? 0) > max) max = n.internal.counter ?? 0
     store.getState().status.LAST_NODE_COUNTER = max
     reporter.verbose(`Restored ${ds.countNodes()} nodes from cache`)
   }
+  fs.rmSync(generationFile(cacheDir), { force: true })
   fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
   activity.end()
 
@@ -451,9 +467,18 @@ export async function bootstrapWorker(options: {
   }
 }
 
-export async function persistState() {
+/**
+ * Persists plugin caches and nodes. `generation`: the marker of a completed build (see
+ * `restoredGeneration`), written once the nodes are on disk.
+ */
+export async function persistState(generation?: string) {
   persistCaches()
   await getDataStore().persist?.()
+  if (generation) {
+    const file = generationFile(store.getState().program.cacheDir)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, generation)
+  }
 }
 
 export { emitter, getCache }

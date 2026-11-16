@@ -85,7 +85,7 @@ export async function run(argv: string[]) {
       }
       case "develop": {
         const { develop } = await import("../node/develop/index")
-        await develop({
+        const server = await develop({
           directory,
           host: (values.host as string) ?? "localhost",
           port: Number(values.port ?? 8000),
@@ -93,6 +93,23 @@ export async function run(argv: string[]) {
           open: !!values.open,
           prefixPaths: !!values["prefix-paths"],
         })
+        // Ctrl+C: persist nodes and caches before exiting (a second Ctrl+C exits right away)
+        let closing = false
+        const shutdown = () => {
+          if (closing) process.exit(130)
+          closing = true
+          const timeout = setTimeout(() => process.exit(0), 60_000)
+          timeout.unref()
+          server
+            .close()
+            .catch((e) => reporter.error("Could not shut down the development server", e))
+            .finally(async () => {
+              await reporter.flush()
+              process.exit(0)
+            })
+        }
+        process.on("SIGINT", shutdown)
+        process.on("SIGTERM", shutdown)
         break
       }
       case "serve": {

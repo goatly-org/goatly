@@ -2,7 +2,7 @@ import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
-import { bootstrap } from "../bootstrap"
+import { bootstrap, persistState } from "../bootstrap"
 import { apiRunnerNode, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
@@ -594,7 +594,12 @@ export async function develop(options: DevelopOptions) {
     port,
     async close() {
       await vite.close()
-      await new Promise((r) => httpServer.close(r))
+      const closed = new Promise((r) => httpServer.close(r))
+      // (keep-alive connections of open browser tabs would keep the server open)
+      httpServer.closeAllConnections?.()
+      await closed
+      // keep nodes and plugin caches for the next run (the sqlite store buffers writes)
+      await persistState()
     },
   }
 }

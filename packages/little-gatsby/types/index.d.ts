@@ -514,6 +514,10 @@ export interface DataStore {
   getNodeIdsByType?(typeName: string): string[]
   /** type of a node without loading it (lazy stores) */
   getNodeType?(id: string): string | undefined
+  /** parent id of a node without loading it (lazy stores) */
+  getNodeParent?(id: string): string | null | undefined
+  /** highest `internal.counter` of all nodes, without loading them (restored stores) */
+  getMaxNodeCounter?(): number
   /** batched lookup in the order of `ids` (lazy stores) */
   getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   getNode(id: string): Node | undefined

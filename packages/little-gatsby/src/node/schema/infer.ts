@@ -1,6 +1,6 @@
 import path from "node:path"
 import { ObjectTypeComposer, type SchemaComposer } from "graphql-compose"
-import { getDataStore, getNode } from "../datastore"
+import { getDataStore, getNode, nodeTypeOf } from "../datastore"
 import { reporter } from "../reporter"
 import type { Node } from "../types"
 import { isDate } from "./date"
@@ -243,8 +243,8 @@ function scalarFor(kind: string): string | undefined {
 function relatedNodeConfig(desc: NonNullable<Descriptor["relatedNode"]>, ctx: InferContext): any {
   const types = new Set<string>()
   for (const id of desc.ids) {
-    const n = getNode(id)
-    if (n) types.add(n.internal.type)
+    const type = nodeTypeOf(id)
+    if (type) types.add(type)
   }
   if (types.size === 0) return undefined
   const sorted = [...types].sort()
@@ -298,7 +298,8 @@ function fieldConfigFor(
     if (!item) return undefined
     return { ...item, type: [item.type] }
   }
-  if (kind === "string" && isFileReference(desc.example)) {
+  // (like Gatsby: fields of File nodes themselves – e.g. `base` – stay strings)
+  if (kind === "string" && !selector.startsWith("File.") && isFileReference(desc.example)) {
     return { type: "File", extensions: { fileByRelativePath: {} } }
   }
   if (kind === "date") return { type: "Date", extensions: { dateformat: {} } }

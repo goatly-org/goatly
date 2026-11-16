@@ -251,7 +251,10 @@ export function createNodeField(
   node.internal.fieldOwners ??= {}
   node.fields ??= {}
   const schemaFieldName = name.includes("___NODE") ? name.split("___")[0]! : name
-  const fieldOwner = node.internal.fieldOwners[schemaFieldName]
+  // the stored node is authoritative: `node` may be an older copy (lazy datastores)
+  const stored = getNode(node.id)
+  const fieldOwner =
+    stored?.internal.fieldOwners?.[schemaFieldName] ?? node.internal.fieldOwners[schemaFieldName]
   const pluginName = plugin?.name ?? "unknown"
   if (fieldOwner && fieldOwner !== pluginName) {
     throw new Error(
@@ -261,7 +264,6 @@ export function createNodeField(
   node.fields[name] = value
   node.internal.fieldOwners[schemaFieldName] = pluginName
   // keep the stored instance in sync when plugins mutate copies
-  const stored = getNode(node.id)
   if (stored && stored !== node) {
     stored.fields = { ...stored.fields, [name]: value }
     stored.internal.fieldOwners = { ...stored.internal.fieldOwners, [schemaFieldName]: pluginName }
