@@ -27,7 +27,8 @@ export default {
   `.cache/data/shared-memory/data-*` and rewrites a small index file. Warm builds read the file
   back with one sequential read and decode nothing up front.
 - No native dependencies: Node.js ≥ 22.18 and Bun. The format does not depend on the runtime, so a
-  cache written by Node.js is restored by Bun and vice versa.
+  cache written by Node.js is restored by Bun and vice versa. For large sites on Bun, see the note
+  below.
 
 Options: `dir` (directory of the persisted files, default `<cacheDir>/data/shared-memory`),
 `cacheSize` (decoded nodes per thread).
@@ -43,13 +44,19 @@ Options: `dir` (directory of the persisted files, default `<cacheDir>/data/share
 | Memory bounded independent of nodes | no                        | no (~1.5 KB of RAM per node)        | yes (page cache)                        | yes (page cache)                            |
 
 Pick shared-memory when the nodes (encoded, roughly the size of the `.cache/data` folder) fit
-comfortably into RAM, lmdb when they don't. With the benchmark site and 100k posts (300k nodes),
-shared-memory builds faster than every other store when the build is cold or nothing changed, and
-needs 21–27% less memory than the memory store; three query workers start in 1.1 s and add 0.5 GB
-(memory store: 4.8 s and 2.5 GB). See the [root README](../../README.md#large-sites-datastores) for
-all numbers.
+comfortably into RAM, lmdb when they don't. On Node.js, the benchmark site with 100k posts builds as
+fast as with the memory store with half its memory (2.6 instead of 5.3 GB peak for a cold build),
+and with 200k posts shared-memory has the fastest cold and warm builds of all stores. Three query
+workers start in 0.9 s and add 0.3 GB (memory store: 4.7 s and 2.4 GB). See the
+[root README](../../README.md#large-sites-100k-pages) for all numbers.
 
 ## Things to know
+
+- **Bun: not for large sites.** JavaScriptCore counts the shared memory towards the heap size of
+  every thread that uses it, and paces garbage collection by that size, so each thread collects much
+  later than it would otherwise. With 100k posts on Bun the cold build peaked at 6.5 GB, more than
+  the memory store (5.1 GB); use lmdb or sqlite there. Node.js is not affected, and on Bun the
+  difference is small for smaller sites (about 0.1 GB with 20k posts).
 
 - **Nodes are immutable.** Writes are buffered and encoded in batches of 1,000. After that, reads
   return the stored node, so mutating a node object without an action (`createNode`,

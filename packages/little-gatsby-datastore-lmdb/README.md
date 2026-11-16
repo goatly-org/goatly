@@ -4,8 +4,9 @@ A disk-backed, lazy node datastore for [little-gatsby](../little-gatsby) on
 [LMDB](https://github.com/kriszyp/lmdb-js), the store Gatsby itself uses. It is meant for sites with
 100k+ pages, where keeping every node in memory (the default) gets expensive. It does what
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) does: writes, loads and random
-reads are 2–3× faster, and builds of a 100k-post site 1–12% faster with about the same heap (see the
-[root README](../../README.md#large-sites-datastores) for the numbers).
+reads are 2–3× faster, warm builds of the benchmark site with 100k–200k posts 18–24% faster, cold
+builds about as fast, with 4–22% more heap (see the
+[root README](../../README.md#large-sites-100k-pages) for the numbers).
 
 ```ts
 // gatsby-config.ts
