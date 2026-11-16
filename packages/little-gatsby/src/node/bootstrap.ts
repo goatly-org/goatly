@@ -208,7 +208,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
   loadEnvFiles(directory, options.command)
-  registerGatsbyModuleHooks()
+  registerGatsbyModuleHooks({ build: options.command === "build" })
 
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
@@ -320,7 +320,7 @@ export async function bootstrapWorker(options: {
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
-  registerGatsbyModuleHooks()
+  registerGatsbyModuleHooks({ build: true })
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
   setCacheSuffix(`worker-${options.workerId}`)

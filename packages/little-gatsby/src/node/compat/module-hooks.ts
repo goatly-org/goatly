@@ -37,6 +37,22 @@ export function mapInternalSpecifier(
   return undefined
 }
 
+/** `little-gatsby build`: plugins get a chokidar that does not watch (see compat/chokidar-shim) */
+let replaceChokidar = false
+const KEEP_CHOKIDAR =
+  /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:vite|rolldown|@vitejs|@rolldown)[\\/]/
+
+export function mapWatcherSpecifier(
+  specifier: string,
+  parent: string | undefined,
+): string | undefined {
+  if (!replaceChokidar || specifier !== "chokidar" || !parent) return undefined
+  const parentPath = parent.startsWith("file:") ? fileURLToPath(parent) : parent
+  if (KEEP_CHOKIDAR.test(parentPath) || parentPath.startsWith(packageRoot + path.sep))
+    return undefined
+  return distFile("node/compat/chokidar-shim.js")
+}
+
 export function mapGatsbySpecifier(specifier: string): string | undefined {
   if (specifier !== "gatsby" && !specifier.startsWith("gatsby/")) return undefined
   const target = MAP[specifier]
@@ -55,7 +71,9 @@ let registered = false
  *   plugins use). For ESM `import "gatsby/..."` under Bun, alias the package:
  *   `"gatsby": "npm:little-gatsby"`.
  */
-export function registerGatsbyModuleHooks() {
+export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
+  if (options.build && process.env.LITTLE_GATSBY_BUILD_FILE_WATCHERS !== "true")
+    replaceChokidar = true
   if (registered) return
   registered = true
   const registerHooks = (nodeModule as any).registerHooks as
@@ -65,7 +83,9 @@ export function registerGatsbyModuleHooks() {
     registerHooks({
       resolve(specifier, context, nextResolve) {
         const mapped =
-          mapGatsbySpecifier(specifier) ?? mapInternalSpecifier(specifier, context.parentURL)
+          mapGatsbySpecifier(specifier) ??
+          mapInternalSpecifier(specifier, context.parentURL) ??
+          mapWatcherSpecifier(specifier, context.parentURL)
         if (mapped) {
           return {
             url: pathToFileURL(mapped).href,
@@ -83,7 +103,10 @@ export function registerGatsbyModuleHooks() {
   if (typeof original !== "function") return
   M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
     const parent = rest[0] as { filename?: string } | undefined
-    const mapped = mapGatsbySpecifier(request) ?? mapInternalSpecifier(request, parent?.filename)
+    const mapped =
+      mapGatsbySpecifier(request) ??
+      mapInternalSpecifier(request, parent?.filename) ??
+      mapWatcherSpecifier(request, parent?.filename)
     if (mapped) return mapped
     return original.call(this, request, ...rest)
   }
