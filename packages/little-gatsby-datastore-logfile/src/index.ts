@@ -1,0 +1,699 @@
+import { randomBytes } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import { isMainThread } from "node:worker_threads"
+import { Packr } from "msgpackr"
+import { NodeCache } from "./cache"
+import {
+  dataStart,
+  digestStart,
+  encodedSize,
+  HEADER_BYTES,
+  parentStart,
+  readHeader,
+  recordSize,
+  writeRecord,
+  type Header,
+} from "./record"
+
+/**
+ * A log-structured node datastore for little-gatsby (`datastore` in gatsby-config).
+ *
+ * Nodes are msgpack-encoded (msgpackr with shared record structures) and appended to a data file.
+ * Reads are positional reads (`pread`) of single records, so the node data lives in the OS page
+ * cache: shared by all threads and processes, not part of any process's memory, and dropped by the
+ * kernel when memory is needed. Every thread keeps a compact index (id → position and type) and
+ * the recently used nodes decoded. Query workers read the same file.
+ */
+
+/** Gatsby node (structural – no dependency on little-gatsby's types at runtime) */
+export interface Node {
+  id: string
+  parent: string | null
+  children: string[]
+  internal: {
+    type: string
+    contentDigest: string
+    owner?: string
+    counter?: number
+    [k: string]: unknown
+  }
+  [key: string]: unknown
+}
+
+export interface LogFileDataStoreOptions {
+  /** directory of the data and index files (default: `<cacheDir>/data/logfile`) */
+  dir?: string
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
+  cacheSize?: number
+}
+
+/** a msgpackr record structure (the keys of an object shape) */
+type Structure = {}
+
+/** format version of the files (another version is not restored) */
+const FORMAT_VERSION = 1
+const MAGIC = "LGLOG"
+const FLUSH_EVERY = 1000
+/** an address packs the record's file offset and the node's type index */
+const TYPE_SLOTS = 65536
+/** address of a node that has not been written yet */
+const PENDING = -1
+/** compact when superseded records take this many bytes and a quarter of the file */
+const COMPACT_MIN_BYTES = 64 * 1024 * 1024
+const COMPACT_SHARE = 0.25
+/** first read of a record (most nodes fit: one read) */
+const READ_AHEAD = 8192
+/** scans read the file in windows of this size (records of a scan are mostly in file order) */
+const SCAN_WINDOW = 256 * 1024
+
+/** the index file: what every thread needs */
+interface IndexMain {
+  version: number
+  dataId: string
+  /** bytes of the data file that belong to this index */
+  length: number
+  /** bytes of live records (the rest is garbage) */
+  liveBytes: number
+  types: string[]
+  structures: Structure[]
+  maxCounter: number
+  /** node ids and their addresses, in insertion order */
+  ids: string[]
+  addresses: Float64Array
+}
+/** the index file: what only the writing thread needs (aligned with `ids`) */
+interface IndexWriter {
+  digests: Array<string | null>
+  parents: Array<string | null>
+}
+
+const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
+const digestOf = (node: Node) =>
+  typeof node.internal.contentDigest === "string" && node.internal.contentDigest
+    ? node.internal.contentDigest
+    : null
+/**
+ * msgpackr options of node data: structured clone keeps what v8.serialize keeps (Map, Set, Date,
+ * cycles, …); decoded Buffers are copies, not views of the (reused) read buffer
+ */
+const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
+const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
+const offsetOf = (address: number) => Math.floor(address / TYPE_SLOTS)
+
+export class LogFileDataStore {
+  readonly name = "logfile"
+  /** query workers read the data file instead of loading a copy of all nodes */
+  readonly sharedAcrossThreads = true
+  /** nodes are decoded on demand: object identity is not stable, mutated nodes have to be set again */
+  readonly lazy = true
+
+  private readonly dir: string
+  private readonly readonly: boolean
+  private readonly cache: NodeCache<Node>
+  /** id → address (record offset × TYPE_SLOTS + type index; PENDING: not written), insertion order */
+  private readonly addresses = new Map<string, number>()
+  /** type → ids in insertion order */
+  private readonly byType = new Map<string, Set<string>>()
+  private types: string[] = []
+  private readonly typeIndexes = new Map<string, number>()
+  /** writer only (warm builds compare digests, stale nodes are found by parents) */
+  private readonly digests = new Map<string, string>()
+  private readonly parents = new Map<string, string>()
+  /** node writes not encoded yet (the file has the previous version, if any) */
+  private readonly pending = new Map<string, Node>()
+  private structures: Structure[] = []
+  private codec: Packr
+  private maxCounter = 0
+  /** bytes of superseded and deleted records */
+  private garbage = 0
+  /** the data file: id, descriptor, bytes written, bytes the persisted index covers */
+  private dataId: string | undefined
+  private fd: number | undefined
+  private fileEnd = 0
+  /** changed since the last persist() / load() */
+  private dirty = true
+  private readBuffer = Buffer.allocUnsafe(64 * 1024)
+  /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
+  private window = Buffer.allocUnsafe(SCAN_WINDOW)
+  private windowStart = 0
+  private windowEnd = 0
+  private writeBuffer = Buffer.allocUnsafe(1024 * 1024)
+
+  constructor(options: LogFileDataStoreOptions & { cacheDir?: string } = {}) {
+    this.dir = path.resolve(
+      options.dir ?? path.join(options.cacheDir ?? ".cache", "data", "logfile"),
+    )
+    this.readonly = !isMainThread
+    // (query workers read most nodes once per page: a small cache is enough there)
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
+    this.codec = this.createCodec([])
+  }
+
+  private createCodec(structures: Structure[]) {
+    this.structures = structures
+    return new Packr({
+      ...NODE_CODEC,
+      structures,
+      getStructures: () => this.structures,
+      saveStructures: (s: Structure[]) => {
+        this.structures = s
+        return !this.readonly
+      },
+    })
+  }
+
+  private dataFile(id: string) {
+    return path.join(this.dir, `data-${id}`)
+  }
+
+  // ---- records -----------------------------------------------------------------------------------
+
+  /** reads `length` bytes at `position` into the read buffer (from its start) */
+  private readAt(position: number, length: number): Buffer {
+    if (length > this.readBuffer.length)
+      this.readBuffer = Buffer.allocUnsafe(Math.max(length, this.readBuffer.length * 2))
+    const buffer = this.readBuffer
+    for (let done = 0; done < length;) {
+      const n = fs.readSync(this.fd!, buffer, done, length - done, position + done)
+      if (n <= 0)
+        throw new Error(`The logfile datastore could not read ${this.dataFile(this.dataId!)}`)
+      done += n
+    }
+    return buffer
+  }
+
+  /** reads a whole record into the read buffer */
+  private readRecord(address: number): Header {
+    const offset = offsetOf(address)
+    const first = Math.min(READ_AHEAD, this.fileEnd - offset)
+    const header = readHeader(this.readAt(offset, Math.max(first, HEADER_BYTES)))
+    const size = recordSize(header)
+    if (size > first) this.readAt(offset, size)
+    return header
+  }
+
+  /** reads a record's header and strings (not its data) */
+  private readHead(address: number): Header {
+    const offset = offsetOf(address)
+    const header = readHeader(this.readAt(offset, HEADER_BYTES))
+    this.readAt(offset, dataStart(header))
+    return header
+  }
+
+  private decode(address: number): Node {
+    const header = this.readRecord(address)
+    const start = dataStart(header)
+    return this.codec.unpack(this.readBuffer, { start, end: start + header.dataLength }) as Node
+  }
+
+  /** decodes a record for a scan: from the scan window, which is read ahead in large chunks */
+  private decodeInWindow(address: number): Node {
+    const offset = offsetOf(address)
+    if (offset < this.windowStart || offset + HEADER_BYTES > this.windowEnd) this.fillWindow(offset)
+    let at = offset - this.windowStart
+    const header = readHeader(this.window, at)
+    const size = recordSize(header)
+    if (offset + size > this.windowEnd) {
+      this.fillWindow(offset, size)
+      at = 0
+    }
+    const start = at + dataStart(header)
+    return this.codec.unpack(this.window, { start, end: start + header.dataLength }) as Node
+  }
+
+  private fillWindow(offset: number, size = 0) {
+    const length = Math.min(Math.max(SCAN_WINDOW, size), this.fileEnd - offset)
+    if (length > this.window.length) this.window = Buffer.allocUnsafe(length)
+    for (let done = 0; done < length;) {
+      const n = fs.readSync(this.fd!, this.window, done, length - done, offset + done)
+      if (n <= 0)
+        throw new Error(`The logfile datastore could not read ${this.dataFile(this.dataId!)}`)
+      done += n
+    }
+    this.windowStart = offset
+    this.windowEnd = offset + length
+  }
+
+  /** the file changed under the window (another file, or bytes replaced) */
+  private dropWindow() {
+    this.windowStart = 0
+    this.windowEnd = 0
+  }
+
+  private sizeAt(address: number): number {
+    return recordSize(readHeader(this.readAt(offsetOf(address), HEADER_BYTES)))
+  }
+
+  private typeIndex(type: string): number {
+    let index = this.typeIndexes.get(type)
+    if (index === undefined) {
+      index = this.types.length
+      if (index >= TYPE_SLOTS)
+        throw new Error(`The logfile datastore holds at most ${TYPE_SLOTS} node types`)
+      this.types.push(type)
+      this.typeIndexes.set(type, index)
+    }
+    return index
+  }
+
+  private idsOf(type: string): Set<string> {
+    let ids = this.byType.get(type)
+    if (!ids) {
+      ids = new Set()
+      this.byType.set(type, ids)
+    }
+    return ids
+  }
+
+  /** creates a new data file when there is none to append to */
+  private openForAppend() {
+    if (this.fd !== undefined) return
+    fs.mkdirSync(this.dir, { recursive: true })
+    this.dataId = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
+    this.fd = fs.openSync(this.dataFile(this.dataId), "w+")
+    this.fileEnd = 0
+  }
+
+  /** encodes buffered writes and appends them to the data file (one write) */
+  private flush() {
+    if (!this.pending.size || this.readonly) return
+    this.openForAppend()
+    const written: Array<[id: string, at: number, typeIndex: number]> = []
+    let used = 0
+    for (const [id, node] of this.pending) {
+      let data: Uint8Array
+      try {
+        data = this.codec.pack(node)
+      } catch (e) {
+        throw new Error(
+          `The logfile datastore could not serialize node "${id}" (${node.internal.type}): ${(e as Error).message}`,
+          { cause: e },
+        )
+      }
+      const parent = parentOf(node)
+      const digest = digestOf(node)
+      const size = encodedSize(id, parent, digest, data)
+      if (used + size > this.writeBuffer.length) {
+        const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
+        this.writeBuffer.copy(grown, 0, 0, used)
+        this.writeBuffer = grown
+      }
+      const typeIndex = this.typeIndex(node.internal.type)
+      written.push([id, used, typeIndex])
+      used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+    }
+    for (let done = 0; done < used;)
+      done += fs.writeSync(this.fd!, this.writeBuffer, done, used - done, this.fileEnd + done)
+    for (const [id, at, typeIndex] of written) {
+      const previous = this.addresses.get(id)
+      if (previous !== undefined && previous !== PENDING) this.garbage += this.sizeAt(previous)
+      // (an existing key keeps its position: insertion order is not changed by updates)
+      this.addresses.set(id, (this.fileEnd + at) * TYPE_SLOTS + typeIndex)
+      // later reads get what was written, like a query worker would (mutating a node without
+      // setting it again does not change the stored node)
+      this.cache.delete(id)
+    }
+    this.fileEnd += used
+    this.pending.clear()
+    if (this.writeBuffer.length > 16 * 1024 * 1024)
+      this.writeBuffer = Buffer.allocUnsafe(1024 * 1024)
+  }
+
+  /** copies the live records into a new data file, in insertion order */
+  private compact() {
+    const oldFd = this.fd!
+    const oldEnd = this.fileEnd
+    this.fd = undefined
+    this.openForAppend()
+    const out = this.fd!
+    let used = 0
+    let written = 0
+    const chunk = () => {
+      for (let done = 0; done < used;)
+        done += fs.writeSync(out, this.writeBuffer, done, used - done, written + done)
+      written += used
+      used = 0
+    }
+    // (reads come from the old file)
+    this.fd = oldFd
+    this.fileEnd = oldEnd
+    for (const [id, address] of this.addresses) {
+      if (address === PENDING) continue
+      const header = this.readRecord(address)
+      const size = recordSize(header)
+      if (used + size > this.writeBuffer.length) {
+        chunk()
+        if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
+      }
+      this.readBuffer.copy(this.writeBuffer, used, 0, size)
+      this.addresses.set(id, (written + used) * TYPE_SLOTS + (address % TYPE_SLOTS))
+      used += size
+    }
+    chunk()
+    fs.closeSync(oldFd)
+    this.fd = out
+    this.dropWindow()
+    this.fileEnd = written
+    this.garbage = 0
+  }
+
+  // ---- DataStore ---------------------------------------------------------------------------------
+
+  getNode(id: string): Node | undefined {
+    if (id == null) return undefined
+    const pending = this.pending.get(id)
+    if (pending) return pending
+    const cached = this.cache.get(id)
+    if (cached) return cached
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    const node = this.decode(address)
+    this.cache.set(id, node)
+    return node
+  }
+
+  /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
+  getNodesByIds(
+    ids: readonly string[],
+    options: { cache?: boolean } = {},
+  ): Array<Node | undefined> {
+    if (options.cache !== false) return ids.map((id) => this.getNode(id))
+    // without filling the cache (e.g. a lazy node list a plugin keeps)
+    return ids.map((id) => {
+      const pending = this.pending.get(id)
+      if (pending) return pending
+      const cached = this.cache.peek(id)
+      if (cached) return cached
+      const address = this.addresses.get(id)
+      return address === undefined || address === PENDING ? undefined : this.decode(address)
+    })
+  }
+
+  getTypes(): string[] {
+    return [...this.byType].filter(([, ids]) => ids.size > 0).map(([type]) => type)
+  }
+
+  countNodes(typeName?: string): number {
+    if (!typeName) return this.addresses.size
+    return this.byType.get(typeName)?.size ?? 0
+  }
+
+  /** type of a node without reading it */
+  getNodeType(id: string): string | undefined {
+    const pending = this.pending.get(id)
+    if (pending) return pending.internal.type
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    return this.types[address % TYPE_SLOTS]
+  }
+
+  /** parent id of a node without decoding it */
+  getNodeParent(id: string): string | null | undefined {
+    const pending = this.pending.get(id)
+    if (pending) return parentOf(pending)
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    if (!this.readonly) return this.parents.get(id) ?? null
+    const header = this.readHead(address)
+    if (!header.parentLength) return null
+    const start = parentStart(header)
+    return this.readBuffer.toString("utf8", start, start + header.parentLength)
+  }
+
+  /** `internal.contentDigest` of a node without decoding it */
+  getNodeDigest(id: string): string | undefined {
+    const pending = this.pending.get(id)
+    if (pending) return digestOf(pending) ?? undefined
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    if (!this.readonly) return this.digests.get(id)
+    const header = this.readHead(address)
+    if (!header.digestLength) return undefined
+    const start = digestStart(header)
+    return this.readBuffer.toString("utf8", start, start + header.digestLength)
+  }
+
+  /** highest `internal.counter` of all nodes, without reading nodes */
+  getMaxNodeCounter(): number {
+    return this.maxCounter
+  }
+
+  /** node ids of a type in insertion order, without reading nodes */
+  getNodeIdsByType(typeName: string): string[] {
+    return [...(this.byType.get(typeName) ?? [])]
+  }
+
+  /**
+   * Nodes (all or of one type) in insertion order. Cached nodes are returned as they are; scanned
+   * nodes are not put into the cache, so one scan over 200k nodes does not evict the recently used
+   * ones.
+   */
+  private *scan(typeName?: string): Generator<Node> {
+    this.flush()
+    const ids = typeName === undefined ? this.addresses.keys() : this.byType.get(typeName)
+    if (!ids) return
+    for (const id of ids) {
+      // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
+      const pending = this.pending.get(id)
+      if (pending) {
+        yield pending
+        continue
+      }
+      const address = this.addresses.get(id)
+      if (address === undefined || address === PENDING) continue
+      yield this.cache.peek(id) ?? this.decodeInWindow(address)
+    }
+  }
+
+  getNodes(): Node[] {
+    return [...this.scan()]
+  }
+  getNodesByType(typeName: string): Node[] {
+    return [...this.scan(typeName)]
+  }
+  iterateNodes(): Iterable<Node> {
+    return this.scan()
+  }
+  iterateNodesByType(typeName: string): Iterable<Node> {
+    return this.scan(typeName)
+  }
+
+  setNode(node: Node, oldNode?: Node): void {
+    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    const { id } = node
+    const type = node.internal.type
+    const previousType = this.getNodeType(id)
+    // a new type: written as a new node (the end of the insertion order, like after a delete)
+    if (previousType !== undefined && previousType !== type) this.deleteNode(node)
+    if (!this.addresses.has(id)) this.addresses.set(id, PENDING)
+    this.idsOf(type).add(id)
+    const parent = parentOf(node)
+    if (parent) this.parents.set(id, parent)
+    else this.parents.delete(id)
+    const digest = digestOf(node)
+    if (digest) this.digests.set(id, digest)
+    else this.digests.delete(id)
+    const counter = node.internal.counter
+    if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
+    this.pending.set(id, node)
+    this.dirty = true
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  deleteNode(node: Node): void {
+    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    const { id } = node
+    const address = this.addresses.get(id)
+    if (address === undefined) return
+    const type = this.getNodeType(id)
+    if (type !== undefined) this.byType.get(type)?.delete(id)
+    if (address !== PENDING) this.garbage += this.sizeAt(address)
+    this.addresses.delete(id)
+    this.pending.delete(id)
+    this.parents.delete(id)
+    this.digests.delete(id)
+    this.cache.delete(id)
+    this.dirty = true
+  }
+
+  async ready(): Promise<void> {
+    this.flush()
+  }
+
+  clear(): void {
+    this.pending.clear()
+    this.cache.clear()
+    this.addresses.clear()
+    this.byType.clear()
+    this.digests.clear()
+    this.parents.clear()
+    this.types = []
+    this.typeIndexes.clear()
+    this.codec = this.createCodec([])
+    this.garbage = 0
+    this.maxCounter = 0
+    this.closeFile()
+    this.dataId = undefined
+    this.dirty = true
+  }
+
+  private closeFile() {
+    if (this.fd !== undefined) fs.closeSync(this.fd)
+    this.fd = undefined
+    this.fileEnd = 0
+    this.dropWindow()
+  }
+
+  /** restores the nodes of the last persist(). Returns true when nodes were restored. */
+  async load(): Promise<boolean> {
+    this.clear()
+    const index = this.readIndex()
+    if (!index) return false
+    const { main, writer } = index
+    let fd: number
+    try {
+      fd = fs.openSync(this.dataFile(main.dataId), this.readonly ? "r" : "r+")
+    } catch {
+      return false
+    }
+    if (fs.fstatSync(fd).size < main.length) {
+      fs.closeSync(fd)
+      return false
+    }
+    // (bytes of a run that wrote and did not persist)
+    if (!this.readonly) fs.ftruncateSync(fd, main.length)
+    this.fd = fd
+    this.dataId = main.dataId
+    this.fileEnd = main.length
+    this.types = main.types.slice()
+    this.types.forEach((type, i) => this.typeIndexes.set(type, i))
+    this.codec = this.createCodec(main.structures.slice())
+    this.maxCounter = main.maxCounter
+    this.garbage = main.length - main.liveBytes
+    const { ids, addresses } = main
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]!
+      const address = addresses[i]!
+      this.addresses.set(id, address)
+      this.idsOf(this.types[address % TYPE_SLOTS]!).add(id)
+      if (writer) {
+        const digest = writer.digests[i]
+        if (digest) this.digests.set(id, digest)
+        const parent = writer.parents[i]
+        if (parent) this.parents.set(id, parent)
+      }
+    }
+    this.dirty = this.readonly
+    return this.addresses.size > 0
+  }
+
+  /** the index file: MAGIC, version, the main section, the writer section (each length-prefixed) */
+  private readIndex(): { main: IndexMain; writer?: IndexWriter } | undefined {
+    let raw: Buffer
+    try {
+      raw = fs.readFileSync(path.join(this.dir, "index"))
+    } catch {
+      return undefined
+    }
+    try {
+      if (raw.toString("latin1", 0, MAGIC.length) !== MAGIC) return undefined
+      let at = MAGIC.length
+      if (raw.readUInt32LE(at) !== FORMAT_VERSION) return undefined
+      at += 4
+      const codec = indexCodec()
+      const mainLength = raw.readUInt32LE(at)
+      const main = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength)) as IndexMain
+      at += 4 + mainLength
+      if (this.readonly) return { main }
+      const writerLength = raw.readUInt32LE(at)
+      const writer = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength)) as IndexWriter
+      return { main, writer }
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Writes the index of the nodes (the records were appended to the data file while writing), so
+   * query workers started from now on and the next build see them. Compacts the data file first
+   * when superseded records take too much of it.
+   */
+  async persist(): Promise<void> {
+    if (this.readonly) return
+    this.flush()
+    if (!this.dirty && this.dataId) return
+    this.openForAppend()
+    if (this.garbage > COMPACT_MIN_BYTES && this.garbage > this.fileEnd * COMPACT_SHARE)
+      this.compact()
+    const ids = [...this.addresses.keys()]
+    const main: IndexMain = {
+      version: FORMAT_VERSION,
+      dataId: this.dataId!,
+      length: this.fileEnd,
+      liveBytes: this.fileEnd - this.garbage,
+      types: this.types.slice(),
+      structures: this.structures.map((s) => (Array.isArray(s) ? [...s] : s)),
+      maxCounter: this.maxCounter,
+      ids,
+      addresses: Float64Array.from(this.addresses.values()),
+    }
+    const writer: IndexWriter = {
+      digests: ids.map((id) => this.digests.get(id) ?? null),
+      parents: ids.map((id) => this.parents.get(id) ?? null),
+    }
+    const codec = indexCodec()
+    const mainBytes = Buffer.from(codec.pack(main))
+    const writerBytes = Buffer.from(codec.pack(writer))
+    const head = Buffer.alloc(MAGIC.length + 4)
+    head.write(MAGIC, 0, "latin1")
+    head.writeUInt32LE(FORMAT_VERSION, MAGIC.length)
+    const length = (n: number) => {
+      const b = Buffer.alloc(4)
+      b.writeUInt32LE(n)
+      return b
+    }
+    const indexFile = path.join(this.dir, "index")
+    const tmp = `${indexFile}.${process.pid}.tmp`
+    await fs.promises.writeFile(
+      tmp,
+      Buffer.concat([
+        head,
+        length(mainBytes.length),
+        mainBytes,
+        length(writerBytes.length),
+        writerBytes,
+      ]),
+    )
+    await fs.promises.rename(tmp, indexFile)
+    this.dirty = false
+    // data files of earlier runs or compactions, temporary files of runs that did not finish
+    for (const name of await fs.promises.readdir(this.dir))
+      if (
+        (name.startsWith("data-") && name !== `data-${this.dataId}`) ||
+        (name.startsWith("index.") && name.endsWith(".tmp") && path.join(this.dir, name) !== tmp)
+      )
+        await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+  }
+
+  /** flushes buffered writes and closes the data file */
+  close(): void {
+    if (!this.readonly) this.flush()
+    this.closeFile()
+  }
+}
+
+/**
+ * The datastore factory for gatsby-config:
+ *
+ * ```ts
+ * import { logFileDataStore } from "little-gatsby-datastore-logfile"
+ * export default { datastore: logFileDataStore() }
+ * ```
+ */
+export function logFileDataStore(options: LogFileDataStoreOptions = {}) {
+  return ({ cacheDir }: { cacheDir: string }) => new LogFileDataStore({ ...options, cacheDir })
+}
+
+export default logFileDataStore

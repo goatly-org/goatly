@@ -12,10 +12,11 @@ import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
 import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
 import { SharedMemoryDataStore } from "../../little-gatsby-datastore-shared-memory/src/index"
+import { LogFileDataStore } from "../../little-gatsby-datastore-logfile/src/index"
 
 /**
- * The query engine's lazy path (node ids instead of node objects, used by the sqlite, lmdb and
- * shared-memory stores) has to return exactly what the in-memory path returns.
+ * The query engine's lazy path (node ids instead of node objects, used by the sqlite, lmdb,
+ * shared-memory and logfile stores) has to return exactly what the in-memory path returns.
  */
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-lazy-"))
@@ -32,8 +33,8 @@ function node(type: string, id: string, data: Record<string, unknown>) {
   }
 }
 
-type LazyStore = "sqlite" | "lmdb" | "shared-memory"
-type Store = SqliteDataStore | LmdbDataStore | SharedMemoryDataStore
+type LazyStore = "sqlite" | "lmdb" | "shared-memory" | "logfile"
+type Store = SqliteDataStore | LmdbDataStore | SharedMemoryDataStore | LogFileDataStore
 
 function createLazyStore(store: LazyStore): Store {
   const name = `nodes-${Math.random()}`
@@ -41,6 +42,8 @@ function createLazyStore(store: LazyStore): Store {
     return new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 200 })
   if (store === "shared-memory")
     return new SharedMemoryDataStore({ dir: path.join(dir, name), cacheSize: 200 })
+  if (store === "logfile")
+    return new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 200 })
   return new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 200 })
 }
 
@@ -127,7 +130,7 @@ async function runAll(schema: any) {
   return out
 }
 
-describe.each<LazyStore>(["sqlite", "lmdb", "shared-memory"])(
+describe.each<LazyStore>(["sqlite", "lmdb", "shared-memory", "logfile"])(
   "lazy datastore %s in the query engine",
   (lazyStore) => {
     it("returns the same results and dependencies as the memory store", async () => {

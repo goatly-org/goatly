@@ -1,0 +1,41 @@
+{
+  "name": "little-gatsby-datastore-logfile",
+  "version": "0.1.0",
+  "description": "Log-structured node datastore for little-gatsby: nodes in an append-only file read through the OS page cache, a compact index in memory, shared by all query workers (no native dependencies, Node.js and Bun)",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "types"
+  ],
+  "type": "module",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "msgpackr": "^2.1.4"
+  },
+  "devDependencies": {
+    "little-gatsby": "workspace:*",
+    "tsdown": "^0.23.7"
+  },
+  "peerDependencies": {
+    "little-gatsby": "*"
+  },
+  "peerDependenciesMeta": {
+    "little-gatsby": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}
