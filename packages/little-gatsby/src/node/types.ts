@@ -1,4 +1,5 @@
 import type { DataStore } from "./datastore/types"
+import type { ReporterTransport } from "./reporter-transports"
 
 export interface NodeInternal {
   type: string
@@ -138,6 +139,8 @@ export interface ProgramState {
 }
 
 export interface LittleGatsbyExtras {
+  /** Reporter transports all output goes to (default: the console), see `little-gatsby/reporter` */
+  reporter?: ReporterTransport | ReporterTransport[]
   /** Custom datastore implementation (defaults to an in-memory datastore with disk persistence) */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /** Additional Vite configuration merged into the generated config */

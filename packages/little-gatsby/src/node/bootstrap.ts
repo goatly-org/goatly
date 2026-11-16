@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { isMainThread } from "node:worker_threads"
 import { loadEnv } from "vite"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
@@ -133,6 +134,9 @@ async function loadSiteAndPlugins(
   activity.start()
   const { config: rawConfig } = await loadConfigFile(directory)
   const config = normalizeConfig(typeof rawConfig === "function" ? await rawConfig({}) : rawConfig)
+  // custom reporter transports (worker threads forward their output to the main thread instead)
+  if (config.reporter && isMainThread && reporter.transportSource !== "api")
+    reporter.setTransports(config.reporter, "config")
   const sitePackageJson = readSitePackageJson(directory)
   store.dispatch({
     type: "SET_PROGRAM",

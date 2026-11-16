@@ -471,6 +471,11 @@ export interface GatsbyConfig {
 
   /** Pluggable node storage (default: in-memory with disk persistence). */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
+  /**
+   * little-gatsby: where reporter output goes (default: the console), e.g.
+   * `reporter: loggerTransport(winstonLogger)` – see `gatsby/reporter`
+   */
+  reporter?: import("./reporter").ReporterTransport | Array<import("./reporter").ReporterTransport>
   /** Additional Vite configuration, merged into the generated config (for all stages). */
   vite?:
     | Record<string, any>

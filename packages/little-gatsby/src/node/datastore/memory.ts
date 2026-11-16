@@ -9,7 +9,14 @@ export interface MemoryDataStoreOptions {
   cacheDir?: string
 }
 
-const CACHE_VERSION = 1
+/**
+ * File format: a header and length-prefixed chunks of v8-serialized node arrays. Persisting and
+ * loading never hold more than one chunk in a buffer (a single buffer for 400k nodes needs
+ * gigabytes of extra memory).
+ */
+const CACHE_VERSION = 2
+const MAGIC = "LGNODES"
+const CHUNK_NODES = 2000
 
 export class MemoryDataStore implements DataStore {
   readonly name = "memory"
@@ -70,23 +77,66 @@ export class MemoryDataStore implements DataStore {
 
   async load(): Promise<boolean> {
     if (!this.file) return false
+    let handle: fs.promises.FileHandle | undefined
     try {
-      const buf = await fs.promises.readFile(this.file)
-      const data = v8.deserialize(buf) as { version: number; nodes: Node[] }
-      if (data.version !== CACHE_VERSION) return false
+      handle = await fs.promises.open(this.file, "r")
+      const header = Buffer.alloc(MAGIC.length + 4)
+      const { bytesRead } = await handle.read(header, 0, header.length, 0)
+      if (bytesRead < header.length || header.toString("latin1", 0, MAGIC.length) !== MAGIC)
+        return false
+      if (header.readUInt32LE(MAGIC.length) !== CACHE_VERSION) return false
       this.clear()
-      for (const node of data.nodes) this.setNode(node)
+      let position = header.length
+      const lengthBuf = Buffer.alloc(4)
+      for (;;) {
+        const r = await handle.read(lengthBuf, 0, 4, position)
+        if (r.bytesRead === 0) break
+        if (r.bytesRead < 4) throw new Error("truncated node cache")
+        const length = lengthBuf.readUInt32LE(0)
+        const chunk = Buffer.allocUnsafe(length)
+        const c = await handle.read(chunk, 0, length, position + 4)
+        if (c.bytesRead < length) throw new Error("truncated node cache")
+        position += 4 + length
+        for (const node of v8.deserialize(chunk) as Node[]) this.setNode(node)
+      }
       return true
     } catch {
+      this.clear()
       return false
+    } finally {
+      await handle?.close()
     }
   }
 
   async persist(): Promise<void> {
     if (!this.file) return
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
-    const buf = v8.serialize({ version: CACHE_VERSION, nodes: [...this.nodes.values()] })
-    await fs.promises.writeFile(this.file, buf)
+    // write to a temporary file first: a crash never leaves a half written cache behind
+    const tmp = `${this.file}.${process.pid}.tmp`
+    const handle = await fs.promises.open(tmp, "w")
+    try {
+      const header = Buffer.alloc(MAGIC.length + 4)
+      header.write(MAGIC, 0, "latin1")
+      header.writeUInt32LE(CACHE_VERSION, MAGIC.length)
+      await handle.write(header)
+      let chunk: Node[] = []
+      const flush = async () => {
+        if (!chunk.length) return
+        const data = v8.serialize(chunk)
+        const length = Buffer.alloc(4)
+        length.writeUInt32LE(data.length, 0)
+        await handle.writev([length, data])
+        chunk = []
+      }
+      for (const node of this.nodes.values()) {
+        chunk.push(node)
+        if (chunk.length >= CHUNK_NODES) await flush()
+      }
+      await flush()
+    } finally {
+      await handle.close()
+    }
+    await fs.promises.rename(tmp, this.file)
   }
 }
 

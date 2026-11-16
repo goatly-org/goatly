@@ -8,6 +8,7 @@ import { extractAndCompileQueries } from "../query/compile"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
 import { reporter } from "../reporter"
+import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
 import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
@@ -34,6 +35,8 @@ export interface DevelopOptions {
   verbose?: boolean
   open?: boolean
   prefixPaths?: boolean
+  /** reporter transports (overrides `reporter` in gatsby-config) */
+  reporter?: ReporterTransport | ReporterTransport[]
 }
 
 function findPageForPath(rawPath: string): Page | undefined {
@@ -74,6 +77,7 @@ function dev404Html(pathname: string): string {
  */
 export async function develop(options: DevelopOptions) {
   process.env.NODE_ENV = "development"
+  if (options.reporter) reporter.setTransports(options.reporter)
   const directory = path.resolve(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000

@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads"
+import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import type {
@@ -42,7 +43,9 @@ export interface QueryWorkers {
 export function createQueryWorkers(
   count: number,
   data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId">,
+  options: { heapLimitMb?: number } = {},
 ): QueryWorkers {
+  reporter.receiveWorkerOutput()
   const workers = Array.from({ length: count }, (_, i) => {
     const worker = new Worker(workerFile, {
       workerData: {
@@ -50,7 +53,12 @@ export function createQueryWorkers(
         workerId: i,
         __littleGatsbyQueryWorker: true,
       } satisfies QueryWorkerData,
-      env: { ...process.env, NODE_ENV: "production" },
+      env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
+      // worker threads get V8's default heap limit (about 2 GB) otherwise – too small for the data
+      // layer of large sites
+      ...(options.heapLimitMb
+        ? { resourceLimits: { maxOldGenerationSizeMb: options.heapLimitMb } }
+        : {}),
     })
     let onMessage: ((msg: FromWorker) => void) | undefined
     const ready = new Promise<void>((resolve, reject) => {

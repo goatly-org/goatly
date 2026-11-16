@@ -1,5 +1,6 @@
 import os from "node:os"
 import { Worker } from "node:worker_threads"
+import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import {
@@ -61,10 +62,11 @@ export function createWorkerPool(options: RendererOptions, count: number): Rende
     }
   }
 
+  reporter.receiveWorkerOutput()
   for (let i = 0; i < count; i++) {
     const worker = new Worker(workerFile, {
       workerData: { __littleGatsbyRenderWorker: true, options },
-      env: { ...process.env, NODE_ENV: "production" },
+      env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
     })
     const slot: Slot = { worker, busy: false }
     worker.on("message", (msg: { id: number; result?: RenderBatchResult; error?: string }) => {

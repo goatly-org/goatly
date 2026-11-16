@@ -8,6 +8,11 @@ import type { Node } from "../types"
 export interface DataStore {
   /** human readable name, used in logs */
   readonly name: string
+  /**
+   * The store is shared between threads (e.g. a database file): query workers read nodes on demand
+   * instead of loading a copy of all nodes, so they need much less memory.
+   */
+  readonly sharedAcrossThreads?: boolean
   getNode(id: string): Node | undefined
   getTypes(): string[]
   countNodes(typeName?: string): number

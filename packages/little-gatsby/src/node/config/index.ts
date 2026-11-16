@@ -56,6 +56,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "adapter",
     // little-gatsby extensions
     "datastore",
+    "reporter",
     "vite",
     "renderWorkers",
     "parallelQueryRunning",

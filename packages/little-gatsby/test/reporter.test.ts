@@ -1,0 +1,285 @@
+import path from "node:path"
+import { PassThrough, Writable } from "node:stream"
+import { Worker } from "node:worker_threads"
+import { afterEach, describe, expect, it } from "vitest"
+import winston from "winston"
+import pino from "pino"
+import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
+import {
+  consoleTransport,
+  jsonTransport,
+  loggerTransport,
+  type ActivityInfo,
+  type LogEntry,
+  type ReporterTransport,
+} from "../src/node/reporter-transports"
+
+function capture() {
+  const entries: LogEntry[] = []
+  const events: Array<{ kind: string; activity: ActivityInfo }> = []
+  const transport: ReporterTransport = {
+    log: (entry) => entries.push(entry),
+    activityStart: (activity) => events.push({ kind: "start", activity }),
+    activityUpdate: (activity) => events.push({ kind: "update", activity }),
+    activityEnd: (activity) => events.push({ kind: "end", activity }),
+  }
+  return { entries, events, transport }
+}
+
+function memoryStream() {
+  let data = ""
+  const stream = new Writable({
+    write(chunk, _enc, done) {
+      data += String(chunk)
+      done()
+    },
+  })
+  return { stream, text: () => data }
+}
+
+const original = reporter.getTransports()
+const originalState = { silent: reporter.silent, verbose: reporter.isVerbose }
+afterEach(() => {
+  reporter.setTransports(original)
+  reporter.transportSource = "default"
+  reporter.silent = originalState.silent
+  reporter.setVerbose(originalState.verbose)
+  reporter.throwOnPanic = false
+})
+
+describe("reporter transports", () => {
+  it("sends log entries with structured errors to the transports", () => {
+    const { entries, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    reporter.info("hello")
+    reporter.warn(reporter.format.red("colored"))
+    reporter.verbose("hidden")
+    reporter.setVerbose(true)
+    reporter.verbose("shown")
+    reporter.error(
+      { id: "85925", context: { sourceMessage: "query failed" }, filePath: "/src/a.js" },
+      new Error("boom"),
+    )
+    expect(entries.map((e) => [e.level, e.text.split("\n")[0]])).toEqual([
+      ["info", "hello"],
+      ["warn", "colored"],
+      ["verbose", "shown"],
+      ["error", "query failed"],
+    ])
+    const error = entries[3]!.error!
+    expect(error).toMatchObject({
+      id: "85925",
+      filePath: "/src/a.js",
+      message: "boom",
+      name: "Error",
+    })
+    expect(error.stack).toContain("boom")
+    expect(entries[3]!.text).toContain("File: /src/a.js")
+    expect(typeof entries[0]!.timestamp).toBe("number")
+  })
+
+  it("reports activities and progress", () => {
+    const { entries, events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    const timer = reporter.activityTimer("build schema")
+    timer.start()
+    timer.setStatus("12 nodes")
+    timer.end()
+    timer.end() // once
+    const progress = reporter.createProgress("run queries", 3)
+    progress.start()
+    progress.tick()
+    progress.tick(2)
+    progress.end()
+    expect(entries).toEqual([])
+    const ends = events.filter((e) => e.kind === "end").map((e) => e.activity)
+    expect(ends).toMatchObject([
+      { text: "build schema", type: "spinner", status: "12 nodes", outcome: "success" },
+      { text: "run queries", type: "progress", current: 3, total: 3, outcome: "success" },
+    ])
+    expect(events.filter((e) => e.kind === "start")).toHaveLength(2)
+    expect(new Set(events.map((e) => e.activity.id)).size).toBe(2)
+  })
+
+  it("turns activity ends into success entries for transports without activityEnd", () => {
+    const entries: LogEntry[] = []
+    reporter.silent = false
+    reporter.setTransports({ log: (e) => entries.push(e) })
+    const timer = reporter.activityTimer("load plugins")
+    timer.start()
+    timer.end()
+    expect(entries[0]).toMatchObject({ level: "success", activity: { text: "load plugins" } })
+    expect(entries[0]!.text).toMatch(/^load plugins - \d+\.\d{3}s$/)
+  })
+
+  it("keeps errors when silent and survives broken transports", () => {
+    const { entries, transport } = capture()
+    reporter.silent = true
+    reporter.setTransports([
+      {
+        log: () => {
+          throw new Error("broken transport")
+        },
+      },
+      transport,
+    ])
+    const stderr = process.stderr.write
+    process.stderr.write = (() => true) as any
+    try {
+      reporter.info("dropped")
+      reporter.error("kept")
+    } finally {
+      process.stderr.write = stderr
+    }
+    expect(entries.map((e) => e.text)).toEqual(["kept"])
+  })
+
+  it("throws on panic when asked to and validates transports", () => {
+    const { entries, transport } = capture()
+    reporter.setTransports(transport)
+    reporter.throwOnPanic = true
+    expect(() => reporter.panic("fatal")).toThrow("fatal")
+    expect(entries[0]).toMatchObject({ level: "error", text: "fatal" })
+    expect(() => reporter.setTransports({} as any)).toThrow(/log\(entry\)/)
+  })
+
+  it("prints like Gatsby with the console transport", () => {
+    const out = memoryStream()
+    const err = memoryStream()
+    const console = consoleTransport({
+      stdout: out.stream,
+      stderr: err.stream,
+      colors: false,
+      silent: false,
+    })
+    console.log({ level: "success", text: "done", timestamp: 0 })
+    console.log({ level: "log", text: "plain", timestamp: 0 })
+    console.log({
+      level: "error",
+      text: "bad",
+      timestamp: 0,
+      error: { stack: "Error: bad\n    at x (y.js:1:1)" },
+    })
+    expect(out.text()).toBe("success done\nplain\n")
+    expect(err.text()).toBe("error bad\n\n    at x (y.js:1:1)\n")
+  })
+
+  it("writes JSON lines", () => {
+    const out = memoryStream()
+    const json = jsonTransport({ stream: out.stream })
+    json.log({ level: "info", text: "hi", timestamp: 1 })
+    json.activityEnd!({ id: "1", text: "x", type: "spinner", elapsed: 1.5, outcome: "success" })
+    const lines = out
+      .text()
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+    expect(lines[0]).toEqual({ type: "log", level: "info", text: "hi", timestamp: 1 })
+    expect(lines[1]).toMatchObject({ type: "activityEnd", activity: { text: "x", elapsed: 1.5 } })
+  })
+})
+
+describe("logger transport", () => {
+  it("works with winston (message first)", () => {
+    const stream = new PassThrough()
+    const lines: any[] = []
+    stream.on("data", (d) =>
+      lines.push(
+        ...String(d)
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l)),
+      ),
+    )
+    const logger = winston.createLogger({
+      level: "debug",
+      format: winston.format.json(),
+      transports: [new winston.transports.Stream({ stream })],
+    })
+    const transport = loggerTransport(logger as any)
+    transport.log({ level: "info", text: "hello", timestamp: 0 })
+    transport.log({ level: "verbose", text: "details", timestamp: 0 })
+    transport.log({ level: "error", text: "bad", timestamp: 0, error: { id: "123" } })
+    transport.activityEnd!({
+      id: "1",
+      text: "build schema",
+      type: "spinner",
+      elapsed: 0.5,
+      outcome: "success",
+    })
+    expect(lines).toEqual([
+      { level: "info", message: "hello" },
+      { level: "verbose", message: "details" },
+      { level: "error", message: "bad", error: { id: "123" } },
+      expect.objectContaining({ level: "info", message: "build schema - 0.500s" }),
+    ])
+  })
+
+  it("works with pino (object first, detected)", async () => {
+    const lines: any[] = []
+    const stream = new Writable({
+      write(chunk, _enc, done) {
+        lines.push(JSON.parse(String(chunk)))
+        done()
+      },
+    })
+    const logger = pino({ level: "debug", base: undefined, timestamp: false }, stream)
+    const transport = loggerTransport(logger as any)
+    transport.log({ level: "warn", text: "careful", timestamp: 0 })
+    transport.log({ level: "verbose", text: "details", timestamp: 0 })
+    transport.log({ level: "error", text: "bad", timestamp: 0, error: { id: "9" } })
+    expect(lines).toEqual([
+      { level: 40, msg: "careful" },
+      { level: 20, msg: "details" },
+      { level: 50, msg: "bad", error: { id: "9" } },
+    ])
+  })
+
+  it("works with console-like loggers", () => {
+    const calls: unknown[][] = []
+    const logger = {
+      error: (...a: unknown[]) => calls.push(["error", ...a]),
+      warn: (...a: unknown[]) => calls.push(["warn", ...a]),
+      info: (...a: unknown[]) => calls.push(["info", ...a]),
+      debug: (...a: unknown[]) => calls.push(["debug", ...a]),
+    }
+    const transport = loggerTransport(logger)
+    transport.log({ level: "success", text: "ok", timestamp: 0 })
+    transport.log({ level: "verbose", text: "v", timestamp: 0, threadId: 2 })
+    expect(calls).toEqual([
+      ["info", "ok"],
+      ["debug", "v", { threadId: 2 }],
+    ])
+  })
+})
+
+describe("worker threads", () => {
+  it("forward their output to the main thread's transports", async () => {
+    const { entries, events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    reporter.receiveWorkerOutput()
+    const reporterModule = path.resolve(import.meta.dirname, "../dist/node/reporter.js")
+    const worker = new Worker(
+      `import(${JSON.stringify(reporterModule)}).then(({ reporter }) => {
+        reporter.info("from worker")
+        reporter.verbose("worker details")
+        reporter.error({ id: "1", context: { sourceMessage: "worker error" } })
+        const t = reporter.activityTimer("worker activity"); t.start(); t.end()
+      })`,
+      { eval: true, env: { ...process.env, ...REPORTER_BRIDGE_ENV } },
+    )
+    const workerThreadId = worker.threadId
+    await new Promise((resolve) => worker.once("exit", resolve))
+    await expect.poll(() => events.filter((e) => e.kind === "end").length).toBe(1)
+    // verbose output of workers follows the main thread's setting (off)
+    expect(entries.map((e) => [e.level, e.text])).toEqual([
+      ["info", "from worker"],
+      ["error", "worker error"],
+    ])
+    expect(entries[0]!.threadId).toBe(workerThreadId)
+    expect(events.find((e) => e.kind === "end")!.activity.text).toBe("worker activity")
+  })
+})

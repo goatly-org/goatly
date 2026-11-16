@@ -7,6 +7,7 @@ import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { store } from "../redux"
 import { reporter } from "../reporter"
+import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
@@ -39,12 +40,15 @@ import { printSchema } from "../gql"
 import { getSchema } from "../schema"
 import { partytownVersion, syncPartytownLib } from "../partytown"
 import { runtimeName } from "../utils/runtime"
+import { planQueryWorkers } from "../utils/memory"
 import type { Page } from "../types"
 
 export interface BuildOptions {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
+  /** reporter transports (overrides `reporter` in gatsby-config) */
+  reporter?: ReporterTransport | ReporterTransport[]
 }
 
 export interface BuildResult {
@@ -124,6 +128,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   process.env.NODE_ENV = "production"
+  if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   await bootstrap({
     directory: options.directory,
@@ -285,13 +290,27 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const unchangedQueries = clean.length ? `${clean.length} unchanged` : ""
 
   const workerCount = defaultWorkerCount(config.renderWorkers)
-  const parallel =
+  const wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
     config.parallelQueryRunning !== false &&
     process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&
     typeof ds.persist === "function" &&
     typeof ds.load === "function"
+  // every query worker rebuilds the data layer: only start as many as fit into memory
+  const workerPlan = planQueryWorkers({
+    wanted: workerCount,
+    heapUsedMb: process.memoryUsage().heapUsed / 1048576,
+    sharedDatastore: !!ds.sharedAcrossThreads,
+  })
+  if (wantParallel && workerPlan.count < workerCount) {
+    reporter.warn(
+      `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
+        workerPlan.count >= 2 ? workerPlan.count : "the main thread"
+      }. A datastore shared between threads (e.g. little-gatsby-datastore-sqlite) needs less memory.`,
+    )
+  }
+  const parallel = wantParallel && workerPlan.count >= 2
 
   const nextState: HtmlState = { ssrHash: "", pages: {}, partytown: [] }
   let setup: RenderSetup
@@ -319,11 +338,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     progress.start()
     await ds.persist!()
     persistCaches()
-    const queryWorkers: QueryWorkers = createQueryWorkers(workerCount, {
-      directory: program.directory,
-      prefixPaths: program.prefixPaths,
-      componentQueries,
-    })
+    const queryWorkers: QueryWorkers = createQueryWorkers(
+      workerPlan.count,
+      { directory: program.directory, prefixPaths: program.prefixPaths, componentQueries },
+      { heapLimitMb: workerPlan.heapLimitMb },
+    )
     const setupPromise = bundlePromise.then(prepareRender)
     const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
       renderer: s.rendererOptions,

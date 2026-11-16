@@ -26,6 +26,19 @@ Options:
   -h, --help         Show help
 `
 
+async function loadReporterModule(directory: string, specifier: string) {
+  const { importModule, normalizeModuleExports } = await import("../node/loader/import-module")
+  const { createRequire } = await import("node:module")
+  const resolved =
+    specifier.startsWith(".") || path.isAbsolute(specifier)
+      ? path.resolve(directory, specifier)
+      : createRequire(path.join(directory, "package.json")).resolve(specifier)
+  const mod = normalizeModuleExports(await importModule(resolved)) as any
+  let transports = mod?.default ?? mod
+  if (typeof transports === "function") transports = await transports()
+  reporter.setTransports(transports)
+}
+
 export async function run(argv: string[]) {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -49,12 +62,24 @@ export async function run(argv: string[]) {
   const directory = process.cwd()
   const verbose = !!values.verbose
   if (verbose) reporter.setVerbose(true)
+  // LITTLE_GATSBY_REPORTER=./my-reporter.mjs – a module exporting reporter transport(s) (or a
+  // function returning them) as default export
+  try {
+    if (process.env.LITTLE_GATSBY_REPORTER)
+      await loadReporterModule(directory, process.env.LITTLE_GATSBY_REPORTER)
+  } catch (e) {
+    reporter.panic(
+      `Could not load the reporter module LITTLE_GATSBY_REPORTER=${process.env.LITTLE_GATSBY_REPORTER}`,
+      e,
+    )
+  }
   reporter.verbose(`running on ${runtimeName}`)
   try {
     switch (command) {
       case "build": {
         const { build } = await import("../node/build/index")
         await build({ directory, prefixPaths: !!values["prefix-paths"], verbose })
+        await reporter.flush()
         process.exit(0)
         break
       }

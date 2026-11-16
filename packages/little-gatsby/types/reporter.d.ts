@@ -49,5 +49,104 @@ export interface Reporter {
   ): ProgressActivityTracker
 }
 
-export declare const reporter: Reporter
+export type LogLevel = "error" | "warn" | "info" | "success" | "verbose" | "log"
+
+/** Gatsby structured error details (see `reporter.error(errorMeta, error)`) */
+export interface LogEntryError {
+  id?: string
+  category?: string
+  type?: string
+  level?: string
+  context?: Record<string, unknown>
+  filePath?: string
+  location?: unknown
+  pluginName?: string
+  message?: string
+  stack?: string
+  name?: string
+}
+
+export interface ActivityInfo {
+  id: string
+  text: string
+  type: "spinner" | "progress"
+  status?: string
+  current?: number
+  total?: number
+  /** seconds since the activity started */
+  elapsed: number
+  outcome?: "success" | "failed"
+}
+
+export interface LogEntry {
+  level: LogLevel
+  /** the message without ANSI colors */
+  text: string
+  /** milliseconds since the epoch */
+  timestamp: number
+  error?: LogEntryError
+  /** success lines of finished activities */
+  activity?: ActivityInfo
+  /** worker thread id for entries logged in a worker thread */
+  threadId?: number
+}
+
+/** Where reporter output goes. All methods but `log` are optional. */
+export interface ReporterTransport {
+  log(entry: LogEntry): void
+  activityStart?(activity: ActivityInfo): void
+  activityUpdate?(activity: ActivityInfo): void
+  /** transports without it receive a `success` log entry with `activity` set */
+  activityEnd?(activity: ActivityInfo): void
+  flush?(): void | Promise<void>
+}
+
+export interface ConsoleTransportOptions {
+  stdout?: NodeJS.WritableStream
+  stderr?: NodeJS.WritableStream
+  colors?: boolean
+  silent?: boolean
+}
+export interface JsonTransportOptions {
+  stream?: NodeJS.WritableStream
+  activityEvents?: boolean
+}
+export interface LoggerLike {
+  error: (...args: any[]) => unknown
+  warn: (...args: any[]) => unknown
+  info: (...args: any[]) => unknown
+  debug?: (...args: any[]) => unknown
+  verbose?: (...args: any[]) => unknown
+  [key: string]: unknown
+}
+export interface LoggerTransportOptions {
+  /** `logger.info(message, meta)` (winston, consola, console) or `logger.info(meta, message)` (pino, bunyan); detected by default */
+  style?: "message-first" | "object-first"
+  verboseLevel?: string
+  successLevel?: string
+  activityStarts?: boolean
+}
+
+/** Gatsby style console output (the default) */
+export declare function consoleTransport(options?: ConsoleTransportOptions): ReporterTransport
+/** one JSON object per line */
+export declare function jsonTransport(options?: JsonTransportOptions): ReporterTransport
+/** all output to an existing logger: winston, pino, bunyan, consola, console, … */
+export declare function loggerTransport(
+  logger: LoggerLike,
+  options?: LoggerTransportOptions,
+): ReporterTransport
+export declare function activityEndText(activity: ActivityInfo): string
+
+export interface ReporterControl {
+  /** replaces the transports (overrides `reporter` in gatsby-config) */
+  setTransports(transports: ReporterTransport | ReporterTransport[]): void
+  addTransport(transport: ReporterTransport): void
+  getTransports(): ReporterTransport[]
+  /** resolves when asynchronous transports wrote their output */
+  flush(): Promise<void>
+  isVerbose: boolean
+}
+
+export declare const reporter: Reporter & ReporterControl
 export default reporter
