@@ -31,7 +31,8 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Data changes in develop         | websocket refresh                                                                                       | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                       |
 | React 19                        | supported via workarounds (`createElement` patching for `Head`)                                         | **Native**: `Head` exports render in the React tree. React 19 hoists `<title>/<meta>/<link>`, SSR moves the hoisted preamble into `<head>`, and hydration adopts it |
 | Browsers                        | browserslist + polyfills                                                                                | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                              |
-| Rebuilds                        | re-runs queries, re-renders HTML                                                                        | Re-renders only pages whose data/template changed (incremental HTML)                                                                                                |
+| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                   | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                         |
+| Partytown                       | `@builder.io/partytown` 0.7                                                                             | `@qwik.dev/partytown` (the maintained successor). Also runs off-main-thread scripts after client-side navigation                                                    |
 
 ## Performance
 
@@ -40,19 +41,41 @@ makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Eac
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](examples/benchmark).
 Both builds use identical site files and content, on the same 4-core / 15 GB Linux machine, with Gatsby 5.16.1 (React 18) vs little-gatsby (React 19), Node 22.23:
 
-| 21,022 pages                            | Gatsby 5.16.1 | little-gatsby |             |
-| --------------------------------------- | ------------: | ------------: | ----------: |
-| **Cold build** (no `.cache`, `public`)  |   **109.0 s** |    **46.3 s** | 2.4× faster |
-| **Warm build** (second run, no changes) |    **89.3 s** |    **14.5 s** | 6.1× faster |
+| 21,022 pages                                       | Gatsby 5.16.1 | little-gatsby |             |
+| -------------------------------------------------- | ------------: | ------------: | ----------: |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** |    **57.8 s** | 2.2× faster |
+| **Warm build**, nothing changed                    |    **23.6 s** |     **8.6 s** | 2.7× faster |
+| **Warm build**, one post edited                    |    **31.0 s** |    **11.7 s** | 2.6× faster |
+| **Warm build**, post template edited (code change) |    **34.1 s** |    **12.6 s** | 2.7× faster |
+
+Peak memory of the whole process tree (all processes and worker threads), in MB:
+
+|                      | Gatsby PSS | Gatsby anon | little-gatsby PSS | little-gatsby anon |
+| -------------------- | ---------: | ----------: | ----------------: | -----------------: |
+| Cold build           |      4,245 |       3,771 |             3,231 |              3,173 |
+| Nothing changed      |      2,136 |       1,371 |             1,185 |              1,125 |
+| One post edited      |      3,183 |       1,968 |             1,174 |              1,113 |
+| Post template edited |      2,613 |       1,561 |             1,224 |              1,165 |
+
+- **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
+  fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 3,262 MB for little-gatsby, which
+  is a single process with worker threads.
+- **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
+- Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
+  (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
+  page's HTML, because the other results did not change.
+- The template edit makes little-gatsby re-render all pages from their existing page-data, with no queries.
+  Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
+  HTML); little-gatsby is still faster.
 
 Where the time goes (cold build):
 
-| Phase                                |           Gatsby |                                   little-gatsby |
-| ------------------------------------ | ---------------: | ----------------------------------------------: |
-| Source & transform nodes             |           17.2 s |                                           7.0 s |
-| JS + HTML renderer bundles           | 14.5 s (webpack) | 0.8 s (Rolldown, runs in parallel with queries) |
-| Page queries (3 workers)             |           52.8 s |                                          33.1 s |
-| page-data + HTML (+ slice stitching) |           16.8 s |                                           4.2 s |
+| Phase                         |                     Gatsby |                                   little-gatsby |
+| ----------------------------- | -------------------------: | ----------------------------------------------: |
+| Source & transform nodes      |                     19.1 s |                                           7.4 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 1.2 s (Rolldown, runs in parallel with queries) |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |                   47.6 s (3 workers, pipelined) |
 
 Notes:
 
@@ -64,6 +87,11 @@ Notes:
 - Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
   little-gatsby's query engine plus graphql-js account for about 3%.
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
+  `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory of a
+  command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
+  The numbers above come from
+  `node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build` and
+  `node measure.mjs -- node node_modules/gatsby/cli.js build`, run one after the other on a quiet machine.
 
 Why it is faster:
 
@@ -74,8 +102,16 @@ Why it is faster:
   (pagination, tags) and materialization of resolver fields only when filters or sorts need them.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
+- **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
+  it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
+  calls and the values resolved for filters and sorts. The next build re-runs only queries whose
+  dependencies, query text, page context or the schema changed. A node change is detected by its
+  `contentDigest`, its `createNodeField` fields and its parent/children.
 - Incremental HTML: a page is re-rendered only if its query result, template or the bundles changed.
-  The build hash is derived from the client manifest, so bundles are deterministic.
+  Pages with an unchanged query are rendered from their existing `page-data.json`. The build hash is
+  derived from the client manifest, so bundles are deterministic.
+- No work, no workers: when few queries are dirty they run in the main thread. Query workers each rebuild
+  the data layer, which costs seconds and memory, so they only start when that pays off.
 
 ## Setup
 
@@ -158,7 +194,8 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `registerServiceWorker` + `onServiceWorker*`.
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
-`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Slice`, `Script` (`post-hydrate`, `idle`),
+`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Slice`, `Script` (`post-hydrate`, `idle`,
+`off-main-thread`; see [Partytown](#partytown-off-main-thread-scripts)), `PartytownContext`,
 `PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
@@ -180,14 +217,44 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   as document singletons.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 
+### Partytown (off-main-thread scripts)
+
+`<Script strategy="off-main-thread">` works as in Gatsby:
+
+```tsx
+import { Script } from "gatsby"
+
+;<Script
+  src="https://www.googletagmanager.com/gtag/js?id=G-XXXX"
+  strategy="off-main-thread"
+  forward={["gtag"]}
+/>
+```
+
+```ts
+// gatsby-config.ts – third-party scripts have to be proxied (Partytown fetches them from a web worker)
+partytownProxiedURLs: ["https://www.googletagmanager.com/gtag/js?id=G-XXXX"],
+```
+
+- Pages with off-main-thread scripts get the Partytown snippet in `<head>` (with the collected
+  `forward`s). The library is copied to `public/~partytown/` and served from `<pathPrefix>/~partytown/`.
+- Scripts with an absolute `src` load through `<pathPrefix>/__third-party-proxy?url=…`. `develop` and
+  `serve` proxy exactly the URLs listed in `partytownProxiedURLs`; they forward no cookies and
+  follow redirects only to other listed URLs. For hosting providers, status 200 redirects are created
+  for these URLs, as Gatsby does. Scripts that third-party scripts load themselves are proxied too
+  when they are listed (Partytown `resolveUrl`).
+- Differences from Gatsby: off-main-thread scripts also run after client-side navigation (Partytown is
+  loaded on demand), and like the other strategies each script runs once per session. Partytown
+  can't add `forward` entries after it has started, so a page's `forward`s only take effect when that page loads Partytown.
+- Partytown needs a secure context (https or localhost) for its service worker. Otherwise it only
+  runs inline scripts, and on the main thread.
+
 ### Not supported (yet)
 
 - Rendering modes other than SSG: `getServerData` (SSR), `defer: true` (DSG). Deferred pages are built statically.
 - Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
-- `off-main-thread` scripts (Partytown) fall back to `idle`.
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
-- Query re-running is not incremental yet. Queries always re-run, HTML rendering is incremental.
 - `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.
 
 ## little-gatsby specific configuration
@@ -201,7 +268,7 @@ const config: GatsbyConfig = {
   datastore: myLmdbStore, // pluggable node storage (DataStore interface, see types)
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
-  parallelQueryRunning: true, // default: on for 500+ pages
+  parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
   inlineCss: false, // Gatsby inlines CSS; little-gatsby links it by default
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
@@ -219,9 +286,10 @@ bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPlugin
          → onPreBootstrap → sourceNodes (+ cascading onCreateNode) → stale node GC
          → createSchemaCustomization → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
          → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap
-build:     onPreBuild → static queries → ┬ Vite client + SSR builds (Rolldown)
-                                        └ page queries (worker threads with their own data layer)
-         → HTML + page-data rendered by the same workers (incremental) → onPostBuild
+build:     onPreBuild → static queries → dirty page queries (node dependencies of the last build)
+         → ┬ Vite client + SSR builds (Rolldown)
+           └ page queries (main thread, or worker threads with their own data layer)
+         → HTML + page-data of changed pages (rendered by the same workers) → onPostBuild
 develop:   Vite dev server (middleware mode) + module runner for SSR, page-data on demand,
            data changes → schema/pages/queries refresh → HMR event → page updates in place
 ```

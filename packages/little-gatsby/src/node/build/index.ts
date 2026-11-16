@@ -61,9 +61,18 @@ type RenderError = { pagePath: string; message: string; stack?: string }
 
 const GENERATOR = "little-gatsby 0.1.0"
 const IN_PROCESS_THRESHOLD = 150
-/** sites with at least this many pages run their queries in workers (overridable for tests) */
-const PARALLEL_QUERY_THRESHOLD = Number(process.env.LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD) || 500
 const BATCH_SIZE = 32
+
+/**
+ * Minimum number of page queries to run them in query workers. Every worker rebuilds the whole
+ * data layer (seconds and memory for large sites), so a few dirty queries of an incremental build
+ * of a large site run faster in the main thread (overridable for tests).
+ */
+function parallelQueryThreshold(pageCount: number) {
+  const configured = Number(process.env.LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD)
+  if (configured > 0) return configured
+  return Math.max(500, Math.min(2000, Math.round(pageCount / 4)))
+}
 
 async function mapLimit<T, R>(
   items: T[],
@@ -277,7 +286,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   const workerCount = defaultWorkerCount(config.renderWorkers)
   const parallel =
-    dirty.length >= PARALLEL_QUERY_THRESHOLD &&
+    dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
     config.parallelQueryRunning !== false &&
     process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&

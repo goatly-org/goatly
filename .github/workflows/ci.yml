@@ -21,6 +21,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # browser tests (Partytown, client navigation) are skipped when Playwright is not installed
+      - name: Install Playwright
+        if: matrix.node == 22
+        run: |
+          npm install --global playwright@1.63.0
+          npx playwright install --with-deps chromium
+          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint
