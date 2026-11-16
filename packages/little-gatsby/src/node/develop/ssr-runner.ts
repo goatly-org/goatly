@@ -17,12 +17,19 @@ export function interopExternalNamespace(ns: any): any {
   if (cjs == null || (typeof cjs !== "object" && typeof cjs !== "function")) return ns
   const esModule = !!cjs.__esModule
   const unwrapDefault = esModule && "default" in cjs
-  const missing = Object.keys(cjs).filter((k) => k !== "default" && k !== "__esModule" && !(k in ns))
+  const missing = Object.keys(cjs).filter(
+    (k) => k !== "default" && k !== "__esModule" && !(k in ns),
+  )
   if (!unwrapDefault && missing.length === 0) return ns
+  // Getters instead of copies: exports of an ES module stay live bindings, and getters on
+  // `module.exports` (lazy re-exports, optional dependencies) only run when the name is used.
   const out: Record<PropertyKey, unknown> = Object.create(null)
-  for (const key of missing) out[key] = cjs[key]
-  for (const key of Object.keys(ns)) out[key] = ns[key]
-  if (unwrapDefault) out.default = cjs.default
+  const define = (key: string, get: () => unknown) =>
+    Object.defineProperty(out, key, { enumerable: true, get })
+  for (const key of missing) define(key, () => cjs[key])
+  for (const key of Object.keys(ns))
+    if (!(unwrapDefault && key === "default")) define(key, () => ns[key])
+  if (unwrapDefault) define("default", () => cjs.default)
   Object.defineProperty(out, Symbol.toStringTag, { value: "Module" })
   return Object.freeze(out)
 }

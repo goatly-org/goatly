@@ -14,11 +14,11 @@ import { createViteConfig } from "../vite/config"
 import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
-import { applyTrailingSlashOption, slash } from "../utils/paths"
+import { slash, trailingSlashRedirect } from "../utils/paths"
 import { deletePage } from "../actions"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
-import { formatHydrationReport, HYDRATION_EVENT } from "./hydration-report"
+import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
@@ -168,10 +168,10 @@ export async function develop(options: DevelopOptions) {
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
-  vite.environments.client.hot.on(HYDRATION_EVENT, (report: any) => {
-    const text = formatHydrationReport(report)
-    if (text) reporter.warn(text)
-  })
+  vite.environments.client.hot.on(
+    HYDRATION_EVENT,
+    createHydrationReportListener((text) => reporter.warn(text)),
+  )
 
   const clientWarmed = new Set<string>()
   async function collectCss(componentPath: string): Promise<string> {
@@ -343,8 +343,8 @@ export async function develop(options: DevelopOptions) {
       return next()
     try {
       // like Gatsby's dev server: redirect to the URL form the trailingSlash option asks for
-      const canonical = applyTrailingSlashOption(pathname, store.getState().config.trailingSlash)
-      if (canonical !== pathname && findPageForPath(canonical)) {
+      const canonical = trailingSlashRedirect(pathname, store.getState().config.trailingSlash)
+      if (canonical && findPageForPath(canonical)) {
         const search = (req.url ?? "").slice(pathname.length)
         return res.redirect(301, `${canonical}${search}`)
       }

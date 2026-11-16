@@ -1,9 +1,10 @@
-import { describe, expect, it, beforeEach } from "vitest"
+import { describe, expect, it, beforeEach, vi } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { store } from "../src/node/redux"
+import { reporter } from "../src/node/reporter"
 import { getDataStore } from "../src/node/datastore"
 
 async function q(query: string, variables?: Record<string, unknown>) {
@@ -90,6 +91,89 @@ describe("schema", () => {
       const concrete = await run(`{ allMdPost(filter: ${filter}) { nodes { id } } }`)
       expect(iface.allBlogPost.nodes.map((n: any) => n.id)).toEqual(["p1", "p3"])
       expect(concrete.allMdPost.nodes.map((n: any) => n.id)).toEqual(["p1", "p3"])
+    }
+  })
+
+  it("filters `id` as String and other ID fields as ID, like Gatsby", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(node("Post", "p1", { remoteId: "r1" }))
+    await createNode(node("Post", "p2", { remoteId: "r2" }))
+    actionsFor("p", "createSchemaCustomization").createTypes(
+      `type Post implements Node { remoteId: ID! }`,
+    )
+    const byId = await q(`query($id: String!) { post(id: { eq: $id }) { id } }`, { id: "p1" })
+    expect(byId.post.id).toBe("p1")
+    const byRemote = await q(`query($rid: ID!) { post(remoteId: { eq: $rid }) { id } }`, {
+      rid: "r2",
+    })
+    expect(byRemote.post.id).toBe("p2")
+    const some = await q(`{ allPost(filter: { remoteId: { in: ["r1", "r2"] } }) { totalCount } }`)
+    expect(some.allPost.totalCount).toBe(2)
+    // ID fields have eq/ne/in/nin only, and a String variable doesn't fit them (as in Gatsby)
+    await expect(
+      q(`{ allPost(filter: { remoteId: { regex: "/r/" } }) { totalCount } }`),
+    ).rejects.toThrow(/regex/)
+    await expect(
+      q(`query($rid: String!) { post(remoteId: { eq: $rid }) { id } }`, { rid: "r1" }),
+    ).rejects.toThrow(/"\$rid" of type "String!" used in position expecting type "ID"/)
+  })
+
+  it("merges interfaces and union members when a type is defined again", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(node("Doc", "d1", { title: "t" }))
+    const { createTypes } = actionsFor("p", "createSchemaCustomization")
+    createTypes(`
+      type Doc implements Node { title: String things: [Thing] }
+      type Extra { x: String }
+      union Thing = Doc
+    `)
+    createTypes(`
+      interface Titled { title: String }
+      type Doc implements Node & Titled { title: String subtitle: String }
+      union Thing = Extra
+    `)
+    // the site's gatsby-node extends the plugin's type
+    actionsFor("default-site-plugin", "createSchemaCustomization").createTypes(
+      `type Doc implements Node { fromSite: String }`,
+    )
+    const schema = await buildSchema()
+    const doc: any = schema.getType("Doc")
+    expect(
+      doc
+        .getInterfaces()
+        .map((i: any) => i.name)
+        .sort(),
+    ).toEqual(["Node", "Titled"])
+    expect(Object.keys(doc.getFields())).toEqual(
+      expect.arrayContaining(["title", "things", "subtitle", "fromSite"]),
+    )
+    const thing: any = schema.getType("Thing")
+    expect(
+      thing
+        .getTypes()
+        .map((t: any) => t.name)
+        .sort(),
+    ).toEqual(["Doc", "Extra"])
+    const data = await q(`{ doc { ... on Titled { title } } }`)
+    expect(data).toEqual({ doc: { title: "t" } })
+  })
+
+  it("merges another plugin's definition of a type with a warning, like Gatsby", async () => {
+    actionsFor("a", "createSchemaCustomization").createTypes(
+      `type Owned implements Node { a: String }`,
+    )
+    actionsFor("b", "createSchemaCustomization").createTypes(
+      `type Owned implements Node { b: String }`,
+    )
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    try {
+      const fields = Object.keys(((await buildSchema()).getType("Owned") as any).getFields())
+      expect(fields).toEqual(expect.arrayContaining(["a", "b"]))
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("Plugin `b` has customized the GraphQL type `Owned`"),
+      )
+    } finally {
+      warn.mockRestore()
     }
   })
 

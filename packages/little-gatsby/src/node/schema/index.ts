@@ -124,16 +124,62 @@ function applyTypeDirectives(tc: any) {
   )
 }
 
-function mergeInto(sc: SchemaComposer<any>, incoming: any, pluginName: string | undefined) {
+/**
+ * Removes a type composer from the schema composer's storage. graphql-compose registers every
+ * composer it creates (`typeMapper.makeSchemaDef`, `createTemp(…, sc)`) under its GraphQL type
+ * and itself; a definition that was merged into an existing type (or ignored) must not stay
+ * there: buildSchema adds stored implementations of interfaces, so it would end up in the schema
+ * as a second type of the same name ("Schema must contain uniquely named types").
+ */
+function forgetTypeComposer(sc: SchemaComposer<any>, tc: unknown) {
+  const keys: unknown[] = []
+  sc.forEach((value, key) => {
+    if (value === tc) keys.push(key)
+  })
+  for (const key of keys) sc.delete(key)
+}
+
+/** The type composer registered under `name`, looked up before a new definition is created. */
+function definedType(sc: SchemaComposer<any>, name: unknown): any {
+  return typeof name === "string" && sc.has(name) ? sc.get(name) : undefined
+}
+
+/**
+ * Adds a type definition, or merges it into `existing` – the type of that name defined before.
+ * (`existing` must be looked up before `incoming` is created: graphql-compose's SDL conversion
+ * registers the new composer under the name, replacing the earlier definition.)
+ */
+function mergeInto(
+  sc: SchemaComposer<any>,
+  incoming: any,
+  pluginName: string | undefined,
+  existing: any,
+) {
   const name = incoming.getTypeName()
   applyTypeDirectives(incoming)
-  if (!sc.has(name)) {
+  if (!existing || existing === incoming) {
     if (pluginName) incoming.setExtension("plugin", pluginName)
     sc.add(incoming)
     sc.set(name, incoming)
     return
   }
-  const existing: any = sc.get(name)
+  sc.set(name, existing)
+  try {
+    mergeIntoExisting(sc, existing, incoming, pluginName)
+  } finally {
+    // the definition that lost leaves the storage: incoming when it was merged or ignored,
+    // existing when incoming replaced it
+    forgetTypeComposer(sc, sc.get(name) === incoming ? existing : incoming)
+  }
+}
+
+function mergeIntoExisting(
+  sc: SchemaComposer<any>,
+  existing: any,
+  incoming: any,
+  pluginName: string | undefined,
+) {
+  const name = incoming.getTypeName()
   const owner = existing.getExtension?.("plugin")
   const canMerge =
     !pluginName ||
@@ -141,12 +187,11 @@ function mergeInto(sc: SchemaComposer<any>, incoming: any, pluginName: string | 
     !owner ||
     owner === pluginName ||
     existing.getExtension?.("createdFrom") === "inference"
-  if (!canMerge) {
+  // like Gatsby: another plugin's definition is merged too, with a warning
+  if (!canMerge)
     reporter.warn(
-      `Plugin \`${pluginName}\` tried to define the GraphQL type \`${name}\`, which has already been defined by the plugin \`${owner}\`. Overriding types is only allowed for the plugin that owns the type or the site's gatsby-node.`,
+      `Plugin \`${pluginName}\` has customized the GraphQL type \`${name}\`, which has already been defined by the plugin \`${owner}\`. This could potentially cause conflicts.`,
     )
-    return
-  }
   if (
     (existing instanceof ObjectTypeComposer || existing instanceof InterfaceTypeComposer) &&
     (incoming instanceof ObjectTypeComposer || incoming instanceof InterfaceTypeComposer)
@@ -189,12 +234,14 @@ function addUserTypes(sc: SchemaComposer<any>) {
               if (tc) applyTypeDirectives(tc)
               continue
             }
+            const existing = definedType(sc, (node as any).name?.value)
             const tc = sc.typeMapper.makeSchemaDef(node as any)
-            if (tc) mergeInto(sc, tc, pluginName)
+            if (tc) mergeInto(sc, tc, pluginName, existing)
           }
         } else if (isGatsbyType(def)) {
           let tc: any
           const config = { ...def.config }
+          const existing = definedType(sc, config.name)
           switch (def.kind) {
             case "OBJECT":
               tc = ObjectTypeComposer.createTemp(config, sc)
@@ -215,9 +262,10 @@ function addUserTypes(sc: SchemaComposer<any>) {
               tc = ScalarTypeComposer.createTemp(config, sc)
               break
           }
-          if (tc) mergeInto(sc, tc, pluginName)
+          if (tc) mergeInto(sc, tc, pluginName, existing)
         } else if (def && isNamedType(def as any)) {
-          mergeInto(sc, sc.createTempTC(def as any), pluginName)
+          const existing = definedType(sc, (def as any).name)
+          mergeInto(sc, sc.createTempTC(def as any), pluginName, existing)
         } else if (Array.isArray(def)) {
           def.forEach(add)
         }

@@ -30,7 +30,7 @@ describe("window.___loader (page loader)", () => {
     )
     const { loader } = await import("../src/runtime/loader")
 
-    // what fcb-website's gatsby-browser does to serve channel specific 404 page-data
+    // what a site's gatsby-browser can do, e.g. to serve a different 404 page-data per section
     const { loadPage, loadPageSync } = loader
     loader.loadPage = async (url: string) => {
       const loaded = await loadPage(url)

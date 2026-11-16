@@ -25,6 +25,13 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
   beforeAll(() => {
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    // left over from an earlier run (e.g. an older plugin version): conflicts with the fragment
+    // the local plugin writes, unless .cache/fragments is emptied first – as Gatsby does
+    fs.mkdirSync(path.join(site, ".cache/fragments"), { recursive: true })
+    fs.writeFileSync(
+      path.join(site, ".cache/fragments/stale.js"),
+      'import { graphql } from "gatsby"\nexport const f = graphql`fragment ProductPrice on Product { name }`\n',
+    )
     execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
       stdio: "pipe",
@@ -38,6 +45,12 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
     expect(html).toContain("$30")
     // sorted by price DESC
     expect(html.indexOf("Product 3")).toBeLessThan(html.indexOf("Product 1"))
+  })
+
+  it("extracts fragments plugins write to .cache/fragments, and only this run's", () => {
+    // ProductPrice comes from .cache/fragments/product-fragments.js
+    expect(read("products/product-2/index.html")).toContain('data-testid="price">$20<')
+    expect(fs.readdirSync(path.join(site, ".cache/fragments"))).toEqual(["product-fragments.js"])
   })
 
   it("creates collection route pages and gatsbyPath links (trailingSlash: never, pathPrefix)", () => {

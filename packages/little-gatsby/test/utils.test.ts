@@ -7,6 +7,7 @@ import {
   applyTrailingSlashOption,
   generateComponentChunkName,
   generateHtmlPath,
+  trailingSlashRedirect,
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 import { parseVmStatAvailableMb, planQueryWorkers } from "../src/node/utils/memory"
@@ -51,6 +52,17 @@ describe("Gatsby compatible utilities", () => {
     expect(applyTrailingSlashOption("/", "never")).toBe("/")
     expect(applyTrailingSlashOption("/404.html", "always")).toBe("/404.html")
     expect(applyTrailingSlashOption("/blog", "ignore")).toBe("/blog")
+  })
+
+  it("redirects develop requests to the trailingSlash form, never to another host", () => {
+    expect(trailingSlashRedirect("/about", "always")).toBe("/about/")
+    expect(trailingSlashRedirect("/about/", "never")).toBe("/about")
+    expect(trailingSlashRedirect("/about/", "always")).toBeNull()
+    expect(trailingSlashRedirect("/about", "ignore")).toBeNull()
+    // `Location: //evil.example:443/` (or `/\evil.example/`) would leave the dev server
+    for (const p of ["//evil.example:443", "//evil.example.", "/\\evil.example", "//evil.example/"])
+      for (const option of ["always", "never"] as const)
+        expect([p, option, trailingSlashRedirect(p, option)]).toEqual([p, option, null])
   })
 
   it("generates paths and chunk names", () => {

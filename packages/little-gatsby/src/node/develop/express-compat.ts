@@ -40,20 +40,33 @@ function httpError(status: number, message: string, code?: string) {
   return Object.assign(new Error(message), { status, statusCode: status, code })
 }
 
-/** Express 4 `res.sendFile` semantics: absolute path, or relative to `root` without escaping it. */
+/** a `..` segment (the check of the `send` package behind Express' `res.sendFile`) */
+const UP_PATH_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/
+
+/**
+ * Express 4 `res.sendFile` semantics (the `send` package): an absolute path, or one relative to
+ * `root`. The path is used as given – like Express, it is not URL-decoded, so `%2F` or `%2e` stay
+ * part of the file name. `..` segments are rejected (403) with or without `root`, and the
+ * `dotfiles` option applies to every segment (below `root`), not only to the file name.
+ */
 async function sendFile(req: any, res: any, file: string, options: SendFileOptions) {
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(file)
-  } catch {
-    throw httpError(400, "Bad Request")
+  if (typeof file !== "string") throw new TypeError("path argument is required to res.sendFile")
+  if (file.includes("\0")) throw httpError(400, "Bad Request")
+  let full: string
+  let segments: string[]
+  if (options.root) {
+    const relative = path.normalize(`.${path.sep}${file}`)
+    if (UP_PATH_RE.test(relative)) throw httpError(403, "Forbidden")
+    segments = relative.split(path.sep)
+    full = path.join(path.resolve(options.root), relative)
+  } else {
+    if (!path.isAbsolute(file))
+      throw new TypeError("path must be absolute or specify root to res.sendFile")
+    if (UP_PATH_RE.test(file)) throw httpError(403, "Forbidden")
+    segments = path.normalize(file).split(path.sep)
+    full = path.resolve(file)
   }
-  if (decoded.includes("\0")) throw httpError(400, "Bad Request")
-  if (!options.root && !path.isAbsolute(decoded))
-    throw new TypeError("path must be absolute or specify root to res.sendFile")
-  if (options.root && decoded.split(/[\\/]/).includes("..")) throw httpError(403, "Forbidden")
-  const full = options.root ? path.join(path.resolve(options.root), decoded) : path.normalize(decoded)
-  if (path.basename(full).startsWith(".") && options.dotfiles !== "allow")
+  if (options.dotfiles !== "allow" && segments.some((s) => s.length > 1 && s.startsWith(".")))
     throw options.dotfiles === "deny"
       ? httpError(403, "Forbidden")
       : httpError(404, `ENOENT: no such file or directory, stat '${full}'`, "ENOENT")
@@ -136,7 +149,7 @@ function enhance(req: any, res: any) {
     optionsOrCallback?: SendFileOptions | ((err?: Error) => void),
     maybeCallback?: (err?: Error) => void,
   ) => {
-    const options = typeof optionsOrCallback === "object" ? optionsOrCallback : {}
+    const options = (typeof optionsOrCallback === "object" && optionsOrCallback) || {}
     const callback = typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback
     void sendFile(req, res, file, options).then(
       () => callback?.(),

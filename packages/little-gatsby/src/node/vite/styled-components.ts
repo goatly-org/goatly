@@ -19,7 +19,9 @@ export function toOxcStyledComponentsOptions(babel: Record<string, any>) {
     minify: babel.minify ?? true,
     pure: babel.pure ?? false,
     ...(babel.namespace ? { namespace: babel.namespace } : {}),
-    ...(babel.topLevelImportPaths?.length ? { topLevelImportPaths: babel.topLevelImportPaths } : {}),
+    ...(babel.topLevelImportPaths?.length
+      ? { topLevelImportPaths: babel.topLevelImportPaths }
+      : {}),
     ...(babel.meaninglessFileNames ? { meaninglessFileNames: babel.meaninglessFileNames } : {}),
     // Always deterministic component ids: without them styled-components numbers components in
     // module evaluation order, which differs between dev SSR and the browser (className mismatch).
@@ -51,7 +53,8 @@ export function styledComponentsPlugin(babelOptions: Record<string, any>): Plugi
       filter: { id: /\.(m?[jt]sx?|[mc]ts|cjs)(\?|$)/ },
       async handler(code, id) {
         const file = id.split("?")[0]!
-        if (file.includes("/node_modules/") && !/\/node_modules\/gatsby-theme-/.test(file)) return null
+        if (file.includes("/node_modules/") && !/\/node_modules\/gatsby-theme-/.test(file))
+          return null
         if (!importPaths.some((p) => code.includes(p))) return null
         const out = await transformWithOxc(code, file, {
           lang: langFor(file),

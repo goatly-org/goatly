@@ -6,17 +6,33 @@ import {
   isHydrationWarning,
   shortenComponentStack,
 } from "../src/runtime/hydration-report"
-import { formatHydrationReport } from "../src/node/develop/hydration-report"
+import {
+  createHydrationReportListener,
+  formatHydrationReport,
+} from "../src/node/develop/hydration-report"
 
 const stack18 =
   "\n    at div\n    at P (http://localhost:8000/.cache/vite/deps/styled-components.js?v=f2a6d29a:1442:4)\n    at FloatingActionContainer (http://localhost:8000/@fs/repo/src/fab.tsx?t=17:3:9)"
 
 describe("hydration mismatch reporting", () => {
   it("recognizes React 18 and 19 hydration warnings only", () => {
-    expect(isHydrationWarning(["Warning: Prop `%s` did not match. Server: %s Client: %s%s", "className"])).toBe(true)
-    expect(isHydrationWarning(["Warning: Expected server HTML to contain a matching <%s> in <%s>.%s"])).toBe(true)
-    expect(isHydrationWarning(["A tree hydrated but some attributes of the server rendered HTML didn't match"])).toBe(true)
-    expect(isHydrationWarning(["Warning: Each child in a list should have a unique \"key\" prop.%s%s"])).toBe(false)
+    expect(
+      isHydrationWarning([
+        "Warning: Prop `%s` did not match. Server: %s Client: %s%s",
+        "className",
+      ]),
+    ).toBe(true)
+    expect(
+      isHydrationWarning(["Warning: Expected server HTML to contain a matching <%s> in <%s>.%s"]),
+    ).toBe(true)
+    expect(
+      isHydrationWarning([
+        "A tree hydrated but some attributes of the server rendered HTML didn't match",
+      ]),
+    ).toBe(true)
+    expect(
+      isHydrationWarning(['Warning: Each child in a list should have a unique "key" prop.%s%s']),
+    ).toBe(false)
     expect(isHydrationWarning([new Error("x")])).toBe(false)
   })
 
@@ -42,7 +58,8 @@ describe("hydration mismatch reporting", () => {
     ])
     expect(issue).toMatchObject({
       kind: "error",
-      message: "An error occurred during hydration. The server HTML was replaced with client content in <div>.",
+      message:
+        "An error occurred during hydration. The server HTML was replaced with client content in <div>.",
     })
   })
 
@@ -55,7 +72,9 @@ describe("hydration mismatch reporting", () => {
       sent.length = 0
       originalError = console.error
       console.error = vi.fn()
-      ;(globalThis as any).window = { location: { pathname: "/de", origin: "http://localhost:8000" } }
+      ;(globalThis as any).window = {
+        location: { pathname: "/de", origin: "http://localhost:8000" },
+      }
     })
     afterEach(() => {
       vi.useRealTimers()
@@ -67,8 +86,20 @@ describe("hydration mismatch reporting", () => {
       const inner = console.error
       const onRecoverableError = installHydrationReporter(hot)
       expect(console.error).not.toBe(inner)
-      console.error("Warning: Prop `%s` did not match. Server: %s Client: %s%s", "className", "a", "b", stack18)
-      console.error("Warning: Prop `%s` did not match. Server: %s Client: %s%s", "className", "a", "b", stack18)
+      console.error(
+        "Warning: Prop `%s` did not match. Server: %s Client: %s%s",
+        "className",
+        "a",
+        "b",
+        stack18,
+      )
+      console.error(
+        "Warning: Prop `%s` did not match. Server: %s Client: %s%s",
+        "className",
+        "a",
+        "b",
+        stack18,
+      )
       console.error("unrelated")
       onRecoverableError(new Error("Hydration failed because the initial UI does not match"), {
         componentStack: "\n    at Page",
@@ -96,7 +127,11 @@ describe("hydration mismatch reporting", () => {
       path: "/de",
       dropped: 2,
       issues: [
-        { kind: "warning", message: "Prop `className` did not match.", componentStack: "at div\nat Fab (/src/fab.tsx:3:9)" },
+        {
+          kind: "warning",
+          message: "Prop `className` did not match.",
+          componentStack: "at div\nat Fab (/src/fab.tsx:3:9)",
+        },
         { kind: "error", message: "Hydration failed" },
       ],
     })!
@@ -107,5 +142,23 @@ describe("hydration mismatch reporting", () => {
     expect(text).toContain("… and 2 more")
     expect(formatHydrationReport({ path: "/", issues: [], dropped: 0 })).toBeNull()
     expect(formatHydrationReport(null as any)).toBeNull()
+  })
+
+  it("ignores malformed payloads from the websocket instead of throwing", () => {
+    const warned: string[] = []
+    const listener = createHydrationReportListener((t) => warned.push(t))
+    const payloads: unknown[] = [
+      undefined,
+      "x",
+      { path: "/", issues: [null, 1, "s"], dropped: 0 },
+      { path: "/", issues: [{ message: { toString: null } }] },
+      { path: "/", issues: [], dropped: "3" },
+    ]
+    for (const p of payloads) expect(() => listener(p)).not.toThrow()
+    expect(warned).toEqual([])
+    listener({ path: "/x", issues: [null, { kind: "warning", message: "m", componentStack: 42 }] })
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain("  • m\n    (DOM keeps the server value)")
+    expect(warned[0]).not.toContain("42")
   })
 })

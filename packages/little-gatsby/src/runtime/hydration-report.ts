@@ -107,7 +107,10 @@ export function installHydrationReporter(hot: { send(event: string, data: unknow
     if (sent >= MAX_ISSUES) dropped++
     else {
       sent++
-      pending.push({ ...issue, componentStack: shortenComponentStack(issue.componentStack, origin) })
+      pending.push({
+        ...issue,
+        componentStack: shortenComponentStack(issue.componentStack, origin),
+      })
     }
     clearTimeout(batchTimer)
     batchTimer = setTimeout(flush, BATCH_MS)

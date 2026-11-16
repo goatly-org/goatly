@@ -136,7 +136,8 @@ class PageLoader {
     // (the runtime calls `loader.loadPage(…)`, so such overrides apply to navigation, as in Gatsby)
     for (const key of Object.getOwnPropertyNames(PageLoader.prototype)) {
       const value = (this as any)[key]
-      if (key !== "constructor" && typeof value === "function") (this as any)[key] = value.bind(this)
+      if (key !== "constructor" && typeof value === "function")
+        (this as any)[key] = value.bind(this)
     }
   }
 

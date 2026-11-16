@@ -44,6 +44,36 @@ describe("dev SSR external interop", () => {
     expect(out.default).toBe(exp)
   })
 
+  it("keeps live bindings and runs getters of module.exports only when a name is used", () => {
+    // an ES module whose default export has extra keys: `export let count`, `export default { a }`
+    let count = 0
+    const esm: any = Object.create(null)
+    Object.defineProperty(esm, "count", { enumerable: true, get: () => count })
+    Object.defineProperty(esm, "default", { enumerable: true, value: { a: 1 } })
+    const out = interopExternalNamespace(esm)
+    count = 5
+    expect(out.count).toBe(5)
+    expect(out.a).toBe(1)
+
+    // CommonJS with a lazy getter for an optional dependency that isn't installed
+    const exp: any = { __esModule: true, default: () => "d" }
+    let evaluated = 0
+    Object.defineProperty(exp, "optional", {
+      enumerable: true,
+      get() {
+        evaluated++
+        throw new Error("Cannot find module 'optional-peer'")
+      },
+    })
+    const lazy = interopExternalNamespace(nodeCjsNamespace(exp, ["__esModule"]))
+    expect(lazy.default()).toBe("d")
+    expect(evaluated).toBe(0)
+    expect(() => lazy.optional).toThrow("optional-peer")
+    // Vite's `export * from` copies with for…in and `in` checks
+    expect(Object.keys(lazy).sort()).toEqual(["__esModule", "default", "optional"])
+    expect(Object.isFrozen(lazy)).toBe(true)
+  })
+
   it("leaves fully detected CommonJS and ESM namespaces untouched", () => {
     const plain = nodeCjsNamespace({ createElement() {} })
     expect(interopExternalNamespace(plain)).toBe(plain)

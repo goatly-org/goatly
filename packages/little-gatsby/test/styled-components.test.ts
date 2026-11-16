@@ -12,7 +12,11 @@ async function run(code: string, id: string) {
 
 describe("styled-components transform (babel-plugin-styled-components replacement)", () => {
   it("maps gatsby-plugin-styled-components options and always emits component ids", () => {
-    const o = toOxcStyledComponentsOptions({ ssr: false, transpileTemplateLiterals: true, namespace: "" })
+    const o = toOxcStyledComponentsOptions({
+      ssr: false,
+      transpileTemplateLiterals: true,
+      namespace: "",
+    })
     expect(o).toMatchObject({ ssr: true, transpileTemplateLiterals: false, displayName: true })
     expect(o).not.toHaveProperty("namespace")
   })
