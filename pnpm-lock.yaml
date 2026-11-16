@@ -35,6 +35,12 @@ importers:
       gatsby-transformer-remark:
         specifier: ^6.16.0
         version: 6.16.0(gatsby@packages+little-gatsby)
+      little-gatsby-datastore-lmdb:
+        specifier: workspace:*
+        version: link:../../packages/little-gatsby-datastore-lmdb
+      little-gatsby-datastore-shared-memory:
+        specifier: workspace:*
+        version: link:../../packages/little-gatsby-datastore-shared-memory
       little-gatsby-datastore-sqlite:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-sqlite
@@ -149,6 +155,32 @@ importers:
         specifier: ^3.19.0
         version: 3.19.0
 
+  packages/little-gatsby-datastore-lmdb:
+    dependencies:
+      lmdb:
+        specifier: ^3.5.10
+        version: 3.5.10
+    devDependencies:
+      little-gatsby:
+        specifier: workspace:*
+        version: link:../little-gatsby
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(typescript@7.0.2)
+
+  packages/little-gatsby-datastore-shared-memory:
+    dependencies:
+      msgpackr:
+        specifier: ^2.1.4
+        version: 2.1.4
+    devDependencies:
+      little-gatsby:
+        specifier: workspace:*
+        version: link:../little-gatsby
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(typescript@7.0.2)
+
   packages/little-gatsby-datastore-sqlite:
     devDependencies:
       little-gatsby:
@@ -241,6 +273,9 @@ packages:
   '@hapi/topo@6.0.2':
     resolution: {integrity: sha512-KR3rD5inZbGMrHmgPxsJ9dbi6zEK+C3ZwUwTa+eMwWLz7oijWUTWD2pMSNNYJAU6Qq+65NkxXjqHr/7LM2Xkqg==}
 
+  '@harperfast/extended-iterable@1.0.5':
+    resolution: {integrity: sha512-4ScXlphaKEa49RpHmqwATq9QI9aUTdWVYDlJkzxhsD7ShJP+pHCYLznMO9n/wREY8jPjRZ59wLJY6HM5yB5Gkw==}
+
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
     engines: {node: '>=6.0.0'}
@@ -256,8 +291,18 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@lmdb/lmdb-darwin-arm64@3.5.10':
+    resolution: {integrity: sha512-F69uuCB80CxlKXZIEwvNEIKF2DiWAXWt0EWbxgZKjpjXwAETvej3SJHiOYw2cmwaNeuvWqzaLRUxjGWesGOe7A==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@lmdb/lmdb-darwin-x64@2.5.3':
     resolution: {integrity: sha512-337dNzh5yCdNCTk8kPfoU7jR3otibSlPDGW0vKZT97rKnQMb9tNdto3RtWoGPsQ8hKmlRZpojOJtmwjncq1MoA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@lmdb/lmdb-darwin-x64@3.5.10':
+    resolution: {integrity: sha512-iEgQ8lgKGaspVBfLFiAZZ9sW2w5VZBOsn3PorP+FeWS+gkzSZzVT+EfF6J0Jd0QyyNUUaz+MfZnQcXOsFRn9yg==}
     cpu: [x64]
     os: [darwin]
 
@@ -266,8 +311,18 @@ packages:
     cpu: [arm64]
     os: [linux]
 
+  '@lmdb/lmdb-linux-arm64@3.5.10':
+    resolution: {integrity: sha512-QADLn0ILKIoUiD0HSAny+A2TZq3DNCELEpZ6YHDDI1J7TScWZkipNgvcxU5KI4OYF66BARhiNy3ZNvbTXRWAqA==}
+    cpu: [arm64]
+    os: [linux]
+
   '@lmdb/lmdb-linux-arm@2.5.3':
     resolution: {integrity: sha512-mU2HFJDGwECkoD9dHQEfeTG5mp8hNS2BCfwoiOpVPMeapjYpQz9Uw3FkUjRZ4dGHWKbin40oWHuL0bk2bCx+Sg==}
+    cpu: [arm]
+    os: [linux]
+
+  '@lmdb/lmdb-linux-arm@3.5.10':
+    resolution: {integrity: sha512-OyXzjDZjpCn+0At2A9DfIWBgSXS+Ka0wO20P5o5yWcMfLuVVFhvYv44ToDcciecAkTPGCGt9l07iDacCNCDYqA==}
     cpu: [arm]
     os: [linux]
 
@@ -276,8 +331,23 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@lmdb/lmdb-linux-x64@3.5.10':
+    resolution: {integrity: sha512-kr0gMtexNcyCRRBqHxFs8/MtHXCNJ7MJy4uU86MOvqSz36heK6pNdb3esTEN+qaJppsaC/heTPbQzWgw9blMIw==}
+    cpu: [x64]
+    os: [linux]
+
+  '@lmdb/lmdb-win32-arm64@3.5.10':
+    resolution: {integrity: sha512-lL3SVOMsrBZWhWEako1HRLQvL4HmXRlxksT9Q4osV1wKo/kObsEbXWeus2ifAQmHahOSPQJrUAFYJuxy4SX0NA==}
+    cpu: [arm64]
+    os: [win32]
+
   '@lmdb/lmdb-win32-x64@2.5.3':
     resolution: {integrity: sha512-cK+Elf3RjEzrm3SerAhrFWL5oQAsZSJ/LmjL1joIpTfEP1etJJ9CTRvdaV6XLYAxaEkfdhk/9hOvHLbR9yIhCA==}
+    cpu: [x64]
+    os: [win32]
+
+  '@lmdb/lmdb-win32-x64@3.5.10':
+    resolution: {integrity: sha512-e01yANog2yev3U8d2T2wQwq873hwREG8Vt03EUTpD+lqp9NAgBY9xg1MolTvQlWiJv4w1l8v4EgXIFBnrgcI9w==}
     cpu: [x64]
     os: [win32]
 
@@ -1711,6 +1781,10 @@ packages:
   lmdb@2.5.3:
     resolution: {integrity: sha512-iBA0cb13CobBSoGJLfZgnrykLlfJipDAnvtf+YwIqqzBEsTeQYsXrHaSBkaHd5wCWeabwrNvhjZoFMUrlo+eLw==}
 
+  lmdb@3.5.10:
+    resolution: {integrity: sha512-BmqrG6y8xxmmNvEARFLy/6Nxst+Iy05l2XnfbLog+j/yRAEL3MBTmxj1a3R18h9PJ4gw7gEkSypC5iAUNwPWhQ==}
+    hasBin: true
+
   lock@1.1.0:
     resolution: {integrity: sha512-NZQIJJL5Rb9lMJ0Yl1JoVr9GSdo4HTPsUEWsSFzB8dE8DSoiLCVavWZPi7Rnlv/o73u6I24S/XYc/NmG4l8EKA==}
 
@@ -1844,6 +1918,9 @@ packages:
   msgpackr@1.12.1:
     resolution: {integrity: sha512-4EUH9tQHnMmEgzW/MdAP0KIfa1T9AF+htl0ffe2n5vb2EKn9y2co8ccpgWko6S52Jy1PQZKwRnx5/KkYjtd9MQ==}
 
+  msgpackr@2.1.4:
+    resolution: {integrity: sha512-TvP18sX5U3MXoHHSUZen/FagaNTEJObyb8OlnJcNbqN6Ux/oCwYJrHhCOzi31bItyW/Efz1IDnRDKQ23j4ZuvA==}
+
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
@@ -1854,6 +1931,9 @@ packages:
 
   node-addon-api@4.3.0:
     resolution: {integrity: sha512-73sE9+3UaLYYFmDsFZnqCInzPyh3MqIwZO9cw58yIqAZhONrrabrYyYe3TuIqtIiOuTXVhsGau8hcrhhwSsDIQ==}
+
+  node-addon-api@6.1.0:
+    resolution: {integrity: sha512-+eawOlIgy680F0kBzPUNFhMZGtJ1YmqM6l4+Crf4IkImjYrO/mqPwRMh352g23uIaQKFItcQ64I7KMaJxHgAVA==}
 
   node-gyp-build-optional-packages@5.0.3:
     resolution: {integrity: sha512-k75jcVzk5wnnc/FMxsf4udAoTEUv2jY3ycfdSd3yWu6Cnd1oee6/CfZJApyscA4FJOmdoixWwiwOyf16RzD5JA==}
@@ -2555,6 +2635,8 @@ snapshots:
     dependencies:
       '@hapi/hoek': 11.0.7
 
+  '@harperfast/extended-iterable@1.0.5': {}
+
   '@jridgewell/resolve-uri@3.1.3': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
@@ -2567,19 +2649,40 @@ snapshots:
   '@lmdb/lmdb-darwin-arm64@2.5.3':
     optional: true
 
+  '@lmdb/lmdb-darwin-arm64@3.5.10':
+    optional: true
+
   '@lmdb/lmdb-darwin-x64@2.5.3':
+    optional: true
+
+  '@lmdb/lmdb-darwin-x64@3.5.10':
     optional: true
 
   '@lmdb/lmdb-linux-arm64@2.5.3':
     optional: true
 
+  '@lmdb/lmdb-linux-arm64@3.5.10':
+    optional: true
+
   '@lmdb/lmdb-linux-arm@2.5.3':
+    optional: true
+
+  '@lmdb/lmdb-linux-arm@3.5.10':
     optional: true
 
   '@lmdb/lmdb-linux-x64@2.5.3':
     optional: true
 
+  '@lmdb/lmdb-linux-x64@3.5.10':
+    optional: true
+
+  '@lmdb/lmdb-win32-arm64@3.5.10':
+    optional: true
+
   '@lmdb/lmdb-win32-x64@2.5.3':
+    optional: true
+
+  '@lmdb/lmdb-win32-x64@3.5.10':
     optional: true
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.7':
@@ -3678,6 +3781,23 @@ snapshots:
       '@lmdb/lmdb-linux-x64': 2.5.3
       '@lmdb/lmdb-win32-x64': 2.5.3
 
+  lmdb@3.5.10:
+    dependencies:
+      '@harperfast/extended-iterable': 1.0.5
+      msgpackr: 1.12.1
+      node-addon-api: 6.1.0
+      node-gyp-build-optional-packages: 5.2.2
+      ordered-binary: 1.6.3
+      weak-lru-cache: 1.2.3
+    optionalDependencies:
+      '@lmdb/lmdb-darwin-arm64': 3.5.10
+      '@lmdb/lmdb-darwin-x64': 3.5.10
+      '@lmdb/lmdb-linux-arm': 3.5.10
+      '@lmdb/lmdb-linux-arm64': 3.5.10
+      '@lmdb/lmdb-linux-x64': 3.5.10
+      '@lmdb/lmdb-win32-arm64': 3.5.10
+      '@lmdb/lmdb-win32-x64': 3.5.10
+
   lock@1.1.0: {}
 
   lodash@4.18.1: {}
@@ -3894,18 +4014,23 @@ snapshots:
     optionalDependencies:
       msgpackr-extract: 3.0.7
 
+  msgpackr@2.1.4:
+    optionalDependencies:
+      msgpackr-extract: 3.0.7
+
   nanoid@3.3.20: {}
 
   nlcst-to-string@2.0.4: {}
 
   node-addon-api@4.3.0: {}
 
+  node-addon-api@6.1.0: {}
+
   node-gyp-build-optional-packages@5.0.3: {}
 
   node-gyp-build-optional-packages@5.2.2:
     dependencies:
       detect-libc: 2.1.2
-    optional: true
 
   node-object-hash@2.3.10: {}
 

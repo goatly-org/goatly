@@ -1,0 +1,434 @@
+import { createHash } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import { isMainThread } from "node:worker_threads"
+import { open, type Database, type RootDatabase } from "lmdb"
+import { NodeCache } from "./cache"
+
+/**
+ * A disk-backed, lazy node datastore for little-gatsby (`datastore` in gatsby-config) on LMDB.
+ *
+ * Nodes live in a memory-mapped LMDB database (lmdb-js), encoded with msgpackr and shared record
+ * structures – several times faster to decode than `v8.deserialize`. Only recently used nodes stay
+ * decoded in memory. Query workers read the same database (LMDB is shared by all threads and
+ * processes; reads come from the OS page cache without a copy into each thread).
+ */
+
+/** Gatsby node (structural – no dependency on little-gatsby's types at runtime) */
+export interface Node {
+  id: string
+  parent: string | null
+  children: string[]
+  internal: {
+    type: string
+    contentDigest: string
+    owner?: string
+    counter?: number
+    [k: string]: unknown
+  }
+  [key: string]: unknown
+}
+
+export interface LmdbDataStoreOptions {
+  /** database file (default: `<cacheDir>/data/nodes.mdb`) */
+  file?: string
+  /** decoded nodes kept in memory per thread (default: 10,000) */
+  cacheSize?: number
+}
+
+/** database format version (a database of another version is started over) */
+const SCHEMA_VERSION = 1
+const FLUSH_EVERY = 1000
+/** ids longer than this (UTF-8 bytes) are stored under a hash: LMDB keys are at most ~2 KB */
+const MAX_KEY_BYTES = 1024
+
+/** per node: what builds ask without loading the node */
+interface Entry {
+  type: string
+  parent: string | null
+  /** (not kept by read-only worker threads: only writes compare digests) */
+  digest: string | null
+  /** insertion order (the key of the node's row in the index database) */
+  seq: number
+}
+
+/** a buffered write. `stored`: the seq of the node's index row in the database */
+interface Pending {
+  node: Node | null
+  stored: number | undefined
+}
+
+/** a row of the index database (key: seq) */
+type IndexRow = [
+  id: string,
+  type: string,
+  parent: string | null,
+  digest: string | null,
+  counter: number | null,
+]
+
+const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
+const digestOf = (node: Node) =>
+  typeof node.internal.contentDigest === "string" && node.internal.contentDigest
+    ? node.internal.contentDigest
+    : null
+const counterOf = (node: Node) =>
+  typeof node.internal.counter === "number" ? node.internal.counter : null
+/** the key of a node: its id, or a hash of a very long id */
+const keyOf = (id: string) =>
+  id.length < MAX_KEY_BYTES / 3 || Buffer.byteLength(id) <= MAX_KEY_BYTES
+    ? id
+    : `\u0000sha256:${createHash("sha256").update(id).digest("hex")}`
+
+export class LmdbDataStore {
+  readonly name = "lmdb"
+  /** query workers read the database instead of loading a copy of all nodes */
+  readonly sharedAcrossThreads = true
+  /** nodes are decoded on demand: object identity is not stable, mutated nodes have to be set again */
+  readonly lazy = true
+
+  private readonly file: string
+  private readonly readonly: boolean
+  private env: RootDatabase | undefined
+  private nodes!: Database<Node, string>
+  private index!: Database<IndexRow, number>
+  private meta!: Database<number, string>
+  private readonly cache: NodeCache<Node>
+  /** id → entry, in insertion order */
+  private readonly entries = new Map<string, Entry>()
+  /** type → ids in insertion order */
+  private readonly byType = new Map<string, Set<string>>()
+  /** writes not in the database yet */
+  private readonly pending = new Map<string, Pending>()
+  private seq = 0
+  private maxCounter = 0
+  /** set while load() opens the database (the nodes are kept) */
+  private restoring = false
+  /** the database was changed since the last persist() (it is not marked clean) */
+  private dirty = false
+
+  constructor(options: LmdbDataStoreOptions & { cacheDir?: string } = {}) {
+    this.file = path.resolve(
+      options.file ?? path.join(options.cacheDir ?? ".cache", "data", "nodes.mdb"),
+    )
+    this.readonly = !isMainThread
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? 10_000))
+  }
+
+  // ---- database -------------------------------------------------------------------------------
+
+  private open() {
+    if (this.env) return
+    if (!this.readonly) fs.mkdirSync(path.dirname(this.file), { recursive: true })
+    const env = open({
+      path: this.file,
+      readOnly: this.readonly,
+      // a cache: losing the last writes on a power failure only means rebuilding it
+      ...(this.readonly ? {} : { noSync: true }),
+      compression: false,
+      maxDbs: 4,
+    })
+    this.env = env
+    // (lmdb-js passes `encoder` on to msgpackr – its typings only declare it for the root database)
+    const nodeOptions = {
+      sharedStructuresKey: Symbol.for("structures"),
+      // structured clone keeps what v8.serialize keeps: Map, Set, Date, cycles, …
+      encoder: { structuredClone: true, maxSharedStructures: 1024 },
+      cache: false,
+    }
+    this.nodes = env.openDB<Node, string>("nodes", nodeOptions)
+    const indexOptions = { encoder: { useRecords: false }, cache: false }
+    this.index = env.openDB<IndexRow, number>("index", indexOptions)
+    this.meta = env.openDB<number, string>("meta", {})
+    if (this.readonly) return
+    // another format version: start over
+    if (this.meta.get("version") !== SCHEMA_VERSION) {
+      this.clearDatabases()
+      this.meta.putSync("version", SCHEMA_VERSION)
+    } else if (!this.restoring) {
+      // only load() restores nodes – a store opened without it starts empty (like the memory store)
+      this.clearDatabases()
+    }
+  }
+
+  private clearDatabases() {
+    this.nodes.clearSync()
+    this.index.clearSync()
+    this.meta.removeSync("clean")
+    this.dirty = true
+  }
+
+  /** writes buffered changes in one transaction */
+  private flush() {
+    if (!this.pending.size || this.readonly) return
+    this.open()
+    this.markDirty()
+    try {
+      this.env!.transactionSync(() => {
+        for (const [id, { node, stored }] of this.pending) {
+          const key = keyOf(id)
+          if (node) {
+            const { seq } = this.entries.get(id)!
+            if (stored !== undefined && stored !== seq) this.index.removeSync(stored)
+            this.nodes.putSync(key, node)
+            this.index.putSync(seq, [
+              id,
+              node.internal.type,
+              parentOf(node),
+              digestOf(node),
+              counterOf(node),
+            ])
+          } else {
+            this.nodes.removeSync(key)
+            if (stored !== undefined) this.index.removeSync(stored)
+          }
+        }
+      })
+    } catch (e) {
+      // (the transaction was rolled back: the writes stay buffered)
+      throw new Error(`The lmdb datastore could not write nodes: ${(e as Error).message}`, {
+        cause: e,
+      })
+    }
+    // later reads get what was written, like a query worker would (mutating a node without
+    // setting it again does not change the stored node)
+    for (const id of this.pending.keys()) this.cache.delete(id)
+    this.pending.clear()
+  }
+
+  /** before the first write after load()/persist(): the database is no longer a complete state */
+  private markDirty() {
+    if (this.dirty || this.readonly) return
+    this.dirty = true
+    this.meta.putSync("clean", 0)
+  }
+
+  private idsOf(type: string): Set<string> {
+    let ids = this.byType.get(type)
+    if (!ids) {
+      ids = new Set()
+      this.byType.set(type, ids)
+    }
+    return ids
+  }
+
+  private read(id: string): Node | undefined {
+    this.open()
+    return this.nodes.get(keyOf(id))
+  }
+
+  // ---- DataStore ---------------------------------------------------------------------------------
+
+  getNode(id: string): Node | undefined {
+    if (id == null) return undefined
+    const pending = this.pending.get(id)
+    if (pending) return pending.node ?? undefined
+    const cached = this.cache.get(id)
+    if (cached) return cached
+    if (!this.entries.has(id)) return undefined
+    const node = this.read(id)
+    if (node) this.cache.set(id, node)
+    return node
+  }
+
+  /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
+  getNodesByIds(ids: readonly string[]): Array<Node | undefined> {
+    return ids.map((id) => this.getNode(id))
+  }
+
+  getTypes(): string[] {
+    return [...this.byType].filter(([, ids]) => ids.size > 0).map(([type]) => type)
+  }
+
+  countNodes(typeName?: string): number {
+    if (!typeName) return this.entries.size
+    return this.byType.get(typeName)?.size ?? 0
+  }
+
+  /** type of a node without loading it */
+  getNodeType(id: string): string | undefined {
+    return this.entries.get(id)?.type
+  }
+
+  /** parent id of a node without loading it */
+  getNodeParent(id: string): string | null | undefined {
+    return this.entries.get(id)?.parent
+  }
+
+  /** `internal.contentDigest` of a node without loading it */
+  getNodeDigest(id: string): string | undefined {
+    return this.entries.get(id)?.digest ?? undefined
+  }
+
+  /** highest `internal.counter` of all nodes, without loading nodes */
+  getMaxNodeCounter(): number {
+    return this.maxCounter
+  }
+
+  /** node ids of a type in insertion order, without loading nodes */
+  getNodeIdsByType(typeName: string): string[] {
+    return [...(this.byType.get(typeName) ?? [])]
+  }
+
+  /**
+   * Nodes (all or of one type) in insertion order. Cached nodes are returned as they are; scanned
+   * nodes are not put into the cache, so one scan over 200k nodes does not evict the recently used
+   * ones.
+   */
+  private *scan(typeName?: string): Generator<Node> {
+    this.flush()
+    const ids = typeName === undefined ? this.entries.keys() : this.byType.get(typeName)
+    if (!ids) return
+    for (const id of ids) {
+      // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
+      const pending = this.pending.get(id)
+      if (pending) {
+        if (pending.node) yield pending.node
+        continue
+      }
+      const node = this.cache.peek(id) ?? this.read(id)
+      if (node) yield node
+    }
+  }
+
+  getNodes(): Node[] {
+    return [...this.scan()]
+  }
+  getNodesByType(typeName: string): Node[] {
+    return [...this.scan(typeName)]
+  }
+  iterateNodes(): Iterable<Node> {
+    return this.scan()
+  }
+  iterateNodesByType(typeName: string): Iterable<Node> {
+    return this.scan(typeName)
+  }
+
+  setNode(node: Node, oldNode?: Node): void {
+    if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    const { id } = node
+    const type = node.internal.type
+    let entry = this.entries.get(id)
+    // a new type: written as a new node (the end of the insertion order, like after a delete)
+    if (entry && entry.type !== type) {
+      this.deleteNode(node)
+      entry = undefined
+    }
+    const stored = this.pending.has(id) ? this.pending.get(id)!.stored : entry?.seq
+    if (entry) {
+      entry.parent = parentOf(node)
+      entry.digest = digestOf(node)
+    } else {
+      entry = { type, parent: parentOf(node), digest: digestOf(node), seq: ++this.seq }
+      this.entries.set(id, entry)
+      this.idsOf(type).add(id)
+    }
+    const counter = counterOf(node)
+    if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
+    this.pending.set(id, { node, stored })
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  deleteNode(node: Node): void {
+    if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
+    const { id } = node
+    const entry = this.entries.get(id)
+    if (!entry) return
+    this.byType.get(entry.type)?.delete(id)
+    this.entries.delete(id)
+    this.cache.delete(id)
+    const stored = this.pending.has(id) ? this.pending.get(id)!.stored : entry.seq
+    // (a node that never reached the database has nothing to delete)
+    if (stored === undefined) this.pending.delete(id)
+    else this.pending.set(id, { node: null, stored })
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  async ready(): Promise<void> {
+    this.flush()
+  }
+
+  clear(): void {
+    this.pending.clear()
+    this.cache.clear()
+    this.entries.clear()
+    this.byType.clear()
+    this.seq = 0
+    this.maxCounter = 0
+    if (!this.readonly) {
+      this.open()
+      this.clearDatabases()
+    }
+  }
+
+  /** opens the database and reads the index. Returns true when nodes were restored. */
+  async load(): Promise<boolean> {
+    if (this.readonly && !fs.existsSync(this.file)) return false
+    if (!this.env) {
+      this.restoring = true
+      try {
+        this.open()
+      } finally {
+        this.restoring = false
+      }
+    }
+    // worker threads: only a database of this version
+    if (this.readonly && this.meta.get("version") !== SCHEMA_VERSION) return false
+    // a run that did not finish (crash, Ctrl+C while sourcing) left a partial state: restoring it
+    // would only touch nodes whose derived nodes were never created
+    if (!this.readonly && this.meta.get("clean") !== 1) {
+      this.clear()
+      return false
+    }
+    this.pending.clear()
+    this.cache.clear()
+    this.entries.clear()
+    this.byType.clear()
+    this.seq = 0
+    this.maxCounter = 0
+    for (const { key: seq, value } of this.index.getRange()) {
+      const [id, type, parent, digest, counter] = value
+      this.entries.set(id, { type, parent, digest: this.readonly ? null : digest, seq })
+      this.idsOf(type).add(id)
+      if (seq > this.seq) this.seq = seq
+      if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
+    }
+    this.dirty = false
+    return this.entries.size > 0
+  }
+
+  /** writes everything, so query workers see all nodes */
+  async persist(): Promise<void> {
+    if (this.readonly) return
+    this.flush()
+    this.open()
+    this.meta.putSync("clean", 1)
+    this.dirty = false
+  }
+
+  /** closes the database (flushes first) */
+  async close(): Promise<void> {
+    if (!this.env) return
+    this.flush()
+    const env = this.env
+    this.env = undefined
+    // (a database closed without persist() stays marked as not clean)
+    this.dirty = false
+    await env.close()
+  }
+}
+
+/**
+ * The datastore factory for gatsby-config:
+ *
+ * ```ts
+ * import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
+ * export default { datastore: lmdbDataStore() }
+ * ```
+ */
+export function lmdbDataStore(options: LmdbDataStoreOptions = {}) {
+  return ({ cacheDir }: { cacheDir: string }) => new LmdbDataStore({ ...options, cacheDir })
+}
+
+export default lmdbDataStore
