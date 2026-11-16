@@ -203,6 +203,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     runner,
     staticQueryUsage,
     htmlAttributes: htmlAttributeCollector,
+    wrapRootPathname: pagePath,
   })
 
   await runner.apiRunnerAsync("replaceRenderer", {
@@ -257,6 +258,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
               runner,
               staticQueryUsage,
               htmlAttributes: htmlAttributeCollector,
+              wrapRootPathname: pagePath,
             }),
           ),
         )

@@ -7,9 +7,10 @@ import {
   applyTrailingSlashOption,
   generateComponentChunkName,
   generateHtmlPath,
+  trailingSlashRedirect,
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
-import { planQueryWorkers } from "../src/node/utils/memory"
+import { parseVmStatAvailableMb, planQueryWorkers } from "../src/node/utils/memory"
 
 // real Gatsby packages installed for the example sites
 const require = createRequire(
@@ -51,6 +52,17 @@ describe("Gatsby compatible utilities", () => {
     expect(applyTrailingSlashOption("/", "never")).toBe("/")
     expect(applyTrailingSlashOption("/404.html", "always")).toBe("/404.html")
     expect(applyTrailingSlashOption("/blog", "ignore")).toBe("/blog")
+  })
+
+  it("redirects develop requests to the trailingSlash form, never to another host", () => {
+    expect(trailingSlashRedirect("/about", "always")).toBe("/about/")
+    expect(trailingSlashRedirect("/about/", "never")).toBe("/about")
+    expect(trailingSlashRedirect("/about/", "always")).toBeNull()
+    expect(trailingSlashRedirect("/about", "ignore")).toBeNull()
+    // `Location: //evil.example:443/` (or `/\evil.example/`) would leave the dev server
+    for (const p of ["//evil.example:443", "//evil.example.", "/\\evil.example", "//evil.example/"])
+      for (const option of ["always", "never"] as const)
+        expect([p, option, trailingSlashRedirect(p, option)]).toEqual([p, option, null])
   })
 
   it("generates paths and chunk names", () => {
@@ -100,6 +112,33 @@ describe("planQueryWorkers", () => {
     } finally {
       delete process.env.LITTLE_GATSBY_WORKER_HEAP_MB
     }
+  })
+})
+
+describe("parseVmStatAvailableMb", () => {
+  // real `vm_stat` output of a busy 24 GB Mac: only ~61 MB "free" (what os.freemem() reports)
+  const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                     3927.
+Pages active:                                 273584.
+Pages inactive:                               269519.
+Pages speculative:                              2390.
+Pages wired down:                             243076.
+Pages purgeable:                                  18.
+File-backed pages:                            184437.
+Anonymous pages:                              361056.
+Pages stored in compressor:                  2558446.
+Pages occupied by compressor:                 720351.
+`
+  it("counts reclaimable memory as available, like Activity Monitor", () => {
+    // 24 GB − (app (anonymous − purgeable) + wired + compressed) = 24576 − 1324465 pages × 16 KB
+    expect(parseVmStatAvailableMb(vmStat, 24576 * 1048576)).toBeCloseTo(24576 - 1324465 / 64)
+  })
+
+  it("returns undefined for output it doesn't understand", () => {
+    expect(parseVmStatAvailableMb("", 24576 * 1048576)).toBeUndefined()
+    expect(
+      parseVmStatAvailableMb(vmStat.replace(/^Anonymous pages.*$/m, ""), 24576 * 1048576),
+    ).toBeUndefined()
   })
 })
 

@@ -17,7 +17,7 @@ export const query = graphql`
   query ProductPage($id: String!) {
     product(id: { eq: $id }) {
       name
-      priceLabel
+      ...ProductPrice
     }
   }
 `

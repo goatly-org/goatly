@@ -85,17 +85,19 @@ export async function run(argv: string[]) {
       }
       case "develop": {
         const { develop } = await import("../node/develop/index")
-        const server = await develop({
-          directory,
-          host: (values.host as string) ?? "localhost",
-          port: Number(values.port ?? 8000),
-          verbose,
-          open: !!values.open,
-          prefixPaths: !!values["prefix-paths"],
-        })
-        // Ctrl+C: persist nodes and caches before exiting (a second Ctrl+C exits right away)
+        // Ctrl+C / SIGTERM: persist nodes and caches before exiting (a second one exits right
+        // away). Installed before starting, and the server is known from right before the ready
+        // message: a signal sent on that message must not meet Node's default handler, which
+        // would end the process without persisting. While starting, a signal exits as before.
+        let server: { close(): Promise<void> } | undefined
         let closing = false
-        const shutdown = () => {
+        const shutdown = (signal: NodeJS.Signals) => {
+          if (!server) {
+            process.off("SIGINT", shutdown)
+            process.off("SIGTERM", shutdown)
+            process.kill(process.pid, signal)
+            return
+          }
           if (closing) process.exit(130)
           closing = true
           const timeout = setTimeout(() => process.exit(0), 60_000)
@@ -110,6 +112,15 @@ export async function run(argv: string[]) {
         }
         process.on("SIGINT", shutdown)
         process.on("SIGTERM", shutdown)
+        await develop({
+          directory,
+          host: (values.host as string) ?? "localhost",
+          port: Number(values.port ?? 8000),
+          verbose,
+          open: !!values.open,
+          prefixPaths: !!values["prefix-paths"],
+          onReady: (s) => (server = s),
+        })
         break
       }
       case "serve": {
