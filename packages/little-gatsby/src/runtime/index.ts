@@ -9,8 +9,6 @@ export {
   scriptCache,
   scriptCallbackCache,
   collectedScriptsByPage,
-  PartytownContext,
-  proxyPartytownUrl,
 } from "./script"
 export { useScrollRestoration } from "./scroll"
 export { PageRenderer } from "./page-renderer"

@@ -10,7 +10,6 @@ import type { LoadedSlice, PageData, PageResources, SliceData } from "./loader"
 import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
-import type { ScriptProps } from "./script"
 
 export interface RenderPageInput {
   pagePath: string
@@ -30,18 +29,11 @@ export interface RenderPageInput {
   inlinePageData?: boolean
   buildHash?: string
   generator?: string
-  /**
-   * Returns the inline Partytown snippet for the given `forward` entries (provided by the node
-   * side, used when the page renders off-main-thread scripts)
-   */
-  partytownSnippet?: (forward: string[]) => string
 }
 
 export interface RenderPageOutput {
   html: string
   staticQueryHashes: string[]
-  /** whether the page renders off-main-thread (Partytown) scripts */
-  partytown: boolean
 }
 
 const runner = createApiRunner(ssrPlugins)
@@ -180,20 +172,11 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   }
   const staticQueryUsage = new Set<string>(pageData.staticQueryHashes ?? [])
   const htmlAttributeCollector: HtmlAttributeCollector = { html: {}, body: {} }
-  const partytownScripts = new Map<string, ScriptProps>()
-  const partytown = {
-    collectScript(script: ScriptProps) {
-      // (components may render more than once, e.g. after suspending)
-      const key = script.id ?? script.src ?? JSON.stringify(script)
-      partytownScripts.set(key, script)
-    },
-  }
   const bodyComponent = createElement(Root, {
     initial: { location, pageResources },
     runner,
     staticQueryUsage,
     htmlAttributes: htmlAttributeCollector,
-    partytown,
   })
 
   await runner.apiRunnerAsync("replaceRenderer", {
@@ -217,19 +200,6 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     }
   }
   const { preamble, body } = splitPreamble(bodyHtml)
-
-  // off-main-thread scripts: Partytown's snippet goes into <head> (like Gatsby's internal plugin)
-  const usesPartytown = partytownScripts.size > 0
-  if (usesPartytown && input.partytownSnippet) {
-    const forward = [...new Set([...partytownScripts.values()].flatMap((s) => s.forward ?? []))]
-    setHeadComponents(
-      createElement("script", {
-        key: "partytown",
-        "data-partytown": "",
-        dangerouslySetInnerHTML: { __html: input.partytownSnippet(forward) },
-      }),
-    )
-  }
 
   runner.apiRunner("onRenderBody", {
     setHeadComponents,
@@ -328,7 +298,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   const placeholder = `<meta name="${PREAMBLE_PLACEHOLDER}"/>`
   const headExtra = preamble + (input.headHtml ?? "")
   const html = `<!DOCTYPE html>${markup.includes(placeholder) ? markup.replace(placeholder, () => headExtra) : markup.replace("</head>", () => `${headExtra}</head>`)}`
-  return { html, staticQueryHashes: [...staticQueryUsage].sort(), partytown: usesPartytown }
+  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }

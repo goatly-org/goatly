@@ -42,7 +42,6 @@ import {
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { partytownVersion, syncPartytownLib } from "../partytown"
 import { runtimeName } from "../utils/runtime"
 import { planQueryWorkers } from "../utils/memory"
 import type { Page } from "../types"
@@ -102,10 +101,6 @@ async function mapLimit<T, R>(
 interface HtmlState {
   ssrHash: string
   pages: Record<string, string>
-  /** pages using off-main-thread (Partytown) scripts */
-  partytown?: string[]
-  /** whether public/~partytown was copied by the build */
-  partytownLib?: boolean
 }
 
 function readHtmlState(file: string): HtmlState | null {
@@ -244,9 +239,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       fs.readFileSync(ssrBundle, "utf8") +
         JSON.stringify(manifest) +
         JSON.stringify(sliceData) +
-        // (inlined Partytown snippet)
-        JSON.stringify(config.partytownProxiedURLs ?? []) +
-        partytownVersion() +
         // render options that change the output
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
@@ -264,10 +256,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       publicDir,
       slices: sliceData,
       generator: GENERATOR,
-      partytown: {
-        basePath: program.prefixPaths ? config.pathPrefix || "" : "",
-        proxiedURLs: config.partytownProxiedURLs ?? [],
-      },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
   }
@@ -340,12 +328,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   }
   const parallel = wantParallel && workerPlan.count >= 2
 
-  const nextState: HtmlState = { ssrHash: "", pages: {}, partytown: [] }
+  const nextState: HtmlState = { ssrHash: "", pages: {} }
   let setup: RenderSetup
   let skipped = 0
   let rendered = 0
   let renderErrors: RenderError[] = []
-  let partytownPages: string[] = []
   const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
     for (const e of errors.slice(0, 20)) {
       reporter.error({
@@ -429,7 +416,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       skipped = res.render.skipped
       rendered = res.render.rendered
       renderErrors = res.render.errors
-      partytownPages = res.render.partytownPages
     } finally {
       await queryWorkers.close()
     }
@@ -479,7 +465,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
     renderProgress.start()
     const assets = new AssetResolver(setup.manifest, program.directory, base)
-    const previousPartytown = new Set(previous?.partytown ?? [])
     const outdated: Array<{ page: Page; slicesMap: Record<string, string> }> = []
     for (const page of pages) {
       const slicesMap = { ...defaultSlicesMap, ...page.slices }
@@ -492,8 +477,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         fs.existsSync(generatePageDataPath(publicDir, page.path))
       ) {
         skipped++
-        // unchanged pages keep using Partytown if they did before
-        if (previousPartytown.has(page.path)) partytownPages.push(page.path)
         continue
       }
       outdated.push({ page, slicesMap })
@@ -536,7 +519,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           rendered += res.rendered
           renderProgress.tick(res.rendered)
           renderErrors = renderErrors.concat(res.errors)
-          partytownPages = partytownPages.concat(res.partytownPages)
         })
       } finally {
         await pool.close()
@@ -560,13 +542,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     reporter.panic(`Building static HTML failed for ${renderErrors.length} page(s)`)
   }
-
-  // pages using off-main-thread scripts (pages skipped by the incremental build report their
-  // previous state)
-  nextState.partytown = [...new Set(partytownPages)].sort()
-  // like Gatsby on every build: off-main-thread scripts rendered only in the browser (client-only
-  // routes, after navigation) load the library too
-  nextState.partytownLib = await syncPartytownLib(publicDir, true, previous?.partytownLib)
 
   // remove output of deleted pages – only files no current page writes (e.g. /a/ vs /a), and
   // page-data directories only when empty (nested pages keep theirs)

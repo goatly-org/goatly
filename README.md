@@ -32,7 +32,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | React 19                        | supported via workarounds (`createElement` patching for `Head`)                                         | **Native**: `Head` exports render in the React tree. React 19 hoists `<title>/<meta>/<link>`, SSR moves the hoisted preamble into `<head>`, and hydration adopts it |
 | Browsers                        | browserslist + polyfills                                                                                | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                              |
 | Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                   | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                         |
-| Partytown                       | `@builder.io/partytown` 0.7                                                                             | `@qwik.dev/partytown` (the maintained successor). Also runs off-main-thread scripts after client-side navigation                                                    |
+| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                   | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                               |
 
 ## Performance
 
@@ -196,8 +196,7 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `registerServiceWorker` + `onServiceWorker*`.
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
-`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Slice`, `Script` (`post-hydrate`, `idle`,
-`off-main-thread`; see [Partytown](#partytown-off-main-thread-scripts)), `PartytownContext`,
+`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Slice`, `Script` (`post-hydrate`, `idle`),
 `PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
@@ -219,44 +218,12 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   as document singletons.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 
-### Partytown (off-main-thread scripts)
-
-`<Script strategy="off-main-thread">` works as in Gatsby:
-
-```tsx
-import { Script } from "gatsby"
-
-;<Script
-  src="https://www.googletagmanager.com/gtag/js?id=G-XXXX"
-  strategy="off-main-thread"
-  forward={["gtag"]}
-/>
-```
-
-```ts
-// gatsby-config.ts – third-party scripts have to be proxied (Partytown fetches them from a web worker)
-partytownProxiedURLs: ["https://www.googletagmanager.com/gtag/js?id=G-XXXX"],
-```
-
-- Pages with off-main-thread scripts get the Partytown snippet in `<head>` (with the collected
-  `forward`s). Like Gatsby, every build copies the library to `public/~partytown/`; it is served from `<pathPrefix>/~partytown/`.
-- Scripts with an absolute `src` load through `<pathPrefix>/__third-party-proxy?url=…`. `develop` and
-  `serve` proxy exactly the URLs listed in `partytownProxiedURLs`; they forward no cookies and
-  follow redirects only to other listed URLs. For hosting providers, status 200 redirects are created
-  for these URLs, as Gatsby does. Scripts that third-party scripts load themselves are proxied too
-  when they are listed (Partytown `resolveUrl`).
-- Differences from Gatsby: off-main-thread scripts also run after client-side navigation (Partytown is
-  loaded on demand and picks up new scripts itself), and like the other strategies each script runs
-  once per session. Partytown
-  can't add `forward` entries after it has started, so a page's `forward`s only take effect when that page loads Partytown.
-- Partytown needs a secure context (https or localhost) for its service worker. Otherwise it falls
-  back to running all off-main-thread scripts (inline and with `src`) on the main thread, and the
-  `forward` stubs are removed.
-
 ### Not supported (yet)
 
 - Rendering modes other than SSG: `getServerData` (SSR), `defer: true` (DSG). Deferred pages are built statically.
 - Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
+- Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
+  browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
 - `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.

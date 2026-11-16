@@ -102,13 +102,12 @@ export function createQueryWorkers(
       const total: QueryWorkersRunResult = {
         queryErrors: [],
         queries: [],
-        render: { rendered: 0, skipped: 0, digests: {}, partytownPages: [], errors: [] },
+        render: { rendered: 0, skipped: 0, digests: {}, errors: [] },
       }
       const merge = (r: WorkerRenderResult) => {
         total.render.rendered += r.rendered
         total.render.skipped += r.skipped
         Object.assign(total.render.digests, r.digests)
-        total.render.partytownPages.push(...r.partytownPages)
         total.render.errors.push(...r.errors)
         progress.onRendered(r.rendered + r.skipped)
       }

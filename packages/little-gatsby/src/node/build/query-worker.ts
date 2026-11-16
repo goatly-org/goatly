@@ -24,15 +24,13 @@ export interface WorkerRenderJob {
   defaultSlicesMap: Record<string, string>
   sliceComponents: string[]
   ssrHash: string
-  previous: { ssrHash: string; pages: Record<string, string>; partytown?: string[] } | null
+  previous: { ssrHash: string; pages: Record<string, string> } | null
 }
 
 export interface WorkerRenderResult {
   rendered: number
   skipped: number
   digests: Record<string, string>
-  /** pages that used off-main-thread (Partytown) scripts */
-  partytownPages: string[]
   errors: Array<{ pagePath: string; message: string; stack?: string }>
 }
 
@@ -102,13 +100,11 @@ async function main(data: QueryWorkerData) {
     let assets: InstanceType<typeof AssetResolver> | undefined
     /** results waiting for the renderer bundle (`resultJson` unset: cached result) */
     let buffered: Item[] = []
-    let previousPartytown = new Set<string>()
 
     const emptyResult = (): WorkerRenderResult => ({
       rendered: 0,
       skipped: 0,
       digests: {},
-      partytownPages: [],
       errors: [],
     })
 
@@ -155,8 +151,6 @@ async function main(data: QueryWorkerData) {
         ) {
           out.digests[page.path] = digest
           out.skipped++
-          // unchanged pages keep using Partytown if they did before
-          if (previousPartytown.has(page.path)) out.partytownPages.push(page.path)
           continue
         }
         let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
@@ -184,7 +178,6 @@ async function main(data: QueryWorkerData) {
         const res = await renderer.renderBatch(tasks.slice(i, i + 64))
         out.rendered += res.rendered
         out.errors.push(...res.errors)
-        out.partytownPages.push(...res.partytownPages)
       }
       return out
     }
@@ -215,7 +208,6 @@ async function main(data: QueryWorkerData) {
       }
       if (msg.type === "render") {
         job = msg.job
-        previousPartytown = new Set(job.previous?.partytown ?? [])
         assets = new AssetResolver(job.manifest, job.root, job.base)
         renderer = await createRenderer(job.renderer)
         const pending = buffered

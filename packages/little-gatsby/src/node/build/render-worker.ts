@@ -24,13 +24,9 @@ export interface RendererOptions {
   publicDir: string
   slices: Record<string, unknown>
   generator: string
-  /** Partytown snippet configuration (off-main-thread scripts) */
-  partytown: { basePath: string; proxiedURLs: string[] }
 }
 
 export interface RenderBatchResult {
-  /** pages that used off-main-thread (Partytown) scripts */
-  partytownPages: string[]
   rendered: number
   errors: Array<{ pagePath: string; message: string; stack?: string }>
   staticQueryHashes: Record<string, string[]>
@@ -43,9 +39,7 @@ export async function createRenderer(options: RendererOptions) {
   const mod = await import(pathToFileURL(options.ssrBundle).href)
   const renderPage = mod.renderPage as (
     input: any,
-  ) => Promise<{ html: string; staticQueryHashes: string[]; partytown?: boolean }>
-  const { createPartytownSnippet } = await import("../partytown")
-  const partytownSnippet = await createPartytownSnippet(options.partytown)
+  ) => Promise<{ html: string; staticQueryHashes: string[] }>
   const createdDirs = new Set<string>()
   const ensureDir = async (file: string) => {
     const dir = path.dirname(file)
@@ -87,7 +81,7 @@ export async function createRenderer(options: RendererOptions) {
       staticQueryHashes: [] as string[],
       slicesMap: task.slicesMap,
     }
-    const { html, staticQueryHashes, partytown } = await renderPage({
+    const { html, staticQueryHashes } = await renderPage({
       pagePath: task.pagePath,
       pageData,
       slices: options.slices,
@@ -99,7 +93,6 @@ export async function createRenderer(options: RendererOptions) {
       inlinePageData: options.inlinePageData,
       buildHash: options.buildHash,
       generator: options.generator,
-      partytownSnippet,
     })
     const pageDataJson =
       `{"componentChunkName":${JSON.stringify(task.componentChunkName)},"path":${JSON.stringify(task.pagePath)},` +
@@ -110,7 +103,7 @@ export async function createRenderer(options: RendererOptions) {
       fs.promises.writeFile(task.pageDataFile, pageDataJson),
       fs.promises.writeFile(task.htmlFile, html),
     ])
-    return { staticQueryHashes, partytown: !!partytown }
+    return { staticQueryHashes }
   }
 
   async function renderBatch(tasks: RenderTask[]): Promise<RenderBatchResult> {
@@ -118,14 +111,12 @@ export async function createRenderer(options: RendererOptions) {
       rendered: 0,
       errors: [],
       staticQueryHashes: {},
-      partytownPages: [],
     }
     await Promise.all(
       tasks.map(async (task) => {
         try {
           const out = await renderTask(task)
           result.staticQueryHashes[task.pagePath] = out.staticQueryHashes
-          if (out.partytown) result.partytownPages.push(task.pagePath)
           result.rendered++
         } catch (e) {
           const err = e as Error

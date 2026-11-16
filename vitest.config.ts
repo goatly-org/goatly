@@ -6,7 +6,7 @@ export default defineConfig({
     testTimeout: 120_000,
     hookTimeout: 120_000,
     pool: "forks",
-    // browser tests wait for Partytown (service worker install, sandbox, web worker)
+    // browser tests wait for scripts injected after hydration / when the browser is idle
     expect: { poll: { timeout: 15_000 } },
   },
 })

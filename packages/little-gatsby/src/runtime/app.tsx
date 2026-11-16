@@ -19,7 +19,6 @@ import { SlicesMapContext, SlicesResultsContext } from "./slice"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
-import { PartytownContext, type PartytownContextValue } from "./script"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
 
@@ -44,7 +43,6 @@ export const RouteAnnouncerProps = {
 } as const
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
-const NO_PARTYTOWN: PartytownContextValue = {}
 
 function RouteAnnouncer({ location }: { location: HistoryLocation }) {
   const [announcement, setAnnouncement] = useState("")
@@ -142,8 +140,6 @@ export interface AppRootProps {
   staticQueryResults?: Record<string, { data: any }>
   staticQueryUsage?: Set<string> | null
   htmlAttributes?: HtmlAttributeCollector | null
-  /** SSR: collects off-main-thread (Partytown) scripts */
-  partytown?: PartytownContextValue
   /** called after every commit with a changed location (client only) */
   onCommit?: (location: HistoryLocation, pageResources: PageResources) => void
   onBeforePaint?: (location: HistoryLocation) => void
@@ -188,13 +184,11 @@ export function AppRoot(props: AppRootProps) {
       <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
         <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
           <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
-            <PartytownContext.Provider value={props.partytown ?? NO_PARTYTOWN}>
-              <SlicesMapContext.Provider value={pageResources.slicesMap}>
-                <SlicesResultsContext.Provider value={pageResources.slices}>
-                  {wrapped}
-                </SlicesResultsContext.Provider>
-              </SlicesMapContext.Provider>
-            </PartytownContext.Provider>
+            <SlicesMapContext.Provider value={pageResources.slicesMap}>
+              <SlicesResultsContext.Provider value={pageResources.slices}>
+                {wrapped}
+              </SlicesResultsContext.Provider>
+            </SlicesMapContext.Provider>
           </HtmlAttributeCollectorContext.Provider>
         </StaticQueryUsageContext.Provider>
       </StaticQueryContext.Provider>

@@ -15,12 +15,11 @@ describe("splitPreamble", () => {
   })
 
   it("keeps scripts and styles that React does not hoist in the body", () => {
-    // e.g. an off-main-thread <Script> rendered first in wrapRootElement
-    const html =
-      '<title>T</title><script type="text/partytown" data-strategy="off-main-thread">x()</script><div>body</div>'
+    // e.g. an inline <script> rendered first in wrapRootElement
+    const html = '<title>T</title><script id="x">x()</script><div>body</div>'
     expect(splitPreamble(html)).toEqual({
       preamble: "<title>T</title>",
-      body: '<script type="text/partytown" data-strategy="off-main-thread">x()</script><div>body</div>',
+      body: '<script id="x">x()</script><div>body</div>',
     })
     expect(splitPreamble("<style>a{}</style><p>x</p>").preamble).toBe("")
     // "async" in another attribute is not the async attribute

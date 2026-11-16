@@ -78,9 +78,6 @@ importers:
 
   packages/little-gatsby:
     dependencies:
-      '@qwik.dev/partytown':
-        specifier: ^1.0.5
-        version: 1.0.5
       '@sindresorhus/slugify':
         specifier: ^2.2.1
         version: 2.2.1
@@ -655,11 +652,6 @@ packages:
 
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
-
-  '@qwik.dev/partytown@1.0.5':
-    resolution: {integrity: sha512-E912WTT6XibcM9d4WJpMg6fjiYCYQS8j039oqYznnHis2uSjZ5622QTRaxykaveznGcwB4VhGXUEju4YCC2GOA==}
-    engines: {node: '>=18.0.0'}
-    hasBin: true
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -2745,8 +2737,6 @@ snapshots:
   '@quansync/fs@1.1.0':
     dependencies:
       quansync: 1.0.0
-
-  '@qwik.dev/partytown@1.0.5': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true

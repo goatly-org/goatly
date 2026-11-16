@@ -1,0 +1,34 @@
+import { useState } from "react"
+import { Link, Script, withPrefix } from "gatsby"
+
+const set = (id: string, text: string) =>
+  `document.getElementById(${JSON.stringify(id)}).textContent = ${JSON.stringify(text)}`
+
+export default function Scripts() {
+  const [loaded, setLoaded] = useState("pending")
+  return (
+    <>
+      <h1>Scripts</h1>
+      <p id="post-hydrate-target">pending</p>
+      <p id="idle-target">pending</p>
+      <p id="off-main-thread-target">pending</p>
+      <p id="src-loaded">{loaded}</p>
+      <Script id="ks-post-hydrate" strategy="post-hydrate">
+        {`window.__ksInlineRuns = (window.__ksInlineRuns || 0) + 1; ${set("post-hydrate-target", "post-hydrate ran")}`}
+      </Script>
+      <Script id="ks-idle" strategy="idle">
+        {set("idle-target", "idle ran")}
+      </Script>
+      {/* Partytown in Gatsby: runs on the main thread in little-gatsby */}
+      <Script id="ks-off-main-thread" strategy="off-main-thread" forward={["dataLayer.push"]}>
+        {set("off-main-thread-target", "off-main-thread ran on the main thread")}
+      </Script>
+      <Script src={withPrefix("/ks-script.js")} onLoad={() => setLoaded("loaded")} />
+      <Link to="/about" id="to-about">
+        About
+      </Link>
+    </>
+  )
+}
+
+export const Head = () => <title>Scripts</title>

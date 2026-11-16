@@ -176,6 +176,7 @@ export interface NormalizedConfig extends LittleGatsbyExtras {
   proxy?: unknown
   developMiddleware?: (app: any) => void
   headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
+  /** Gatsby's Partytown proxy URLs (accepted, not used: little-gatsby has no Partytown) */
   partytownProxiedURLs?: string[]
   adapter?: unknown
   [key: string]: unknown

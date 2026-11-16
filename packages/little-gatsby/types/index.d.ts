@@ -94,6 +94,7 @@ export function withAssetPrefix(path: string): string
 export enum ScriptStrategy {
   postHydrate = "post-hydrate",
   idle = "idle",
+  /** Partytown in Gatsby – little-gatsby runs these scripts on the main thread, like `idle` */
   offMainThread = "off-main-thread",
 }
 export interface ScriptProps extends Omit<
@@ -105,21 +106,14 @@ export interface ScriptProps extends Omit<
   children?: string
   onLoad?: (event: Event) => void
   onError?: (event: ErrorEvent) => void
+  /** Partytown `forward` entries in Gatsby (ignored by little-gatsby) */
   forward?: Array<string>
 }
 export function Script(props: ScriptProps): JSX.Element | null
 export const scriptCache: Set<string>
 export const scriptCallbackCache: Map<string, unknown>
-/** Off-main-thread scripts rendered per page (pathname → script attributes incl. `forward`) */
+/** Gatsby collects off-main-thread scripts here for Partytown (always empty in little-gatsby) */
 export const collectedScriptsByPage: Map<string, Array<ScriptProps>>
-export interface PartytownContextValue {
-  /** set during server rendering: collects the off-main-thread scripts of the page */
-  collectScript?: (script: ScriptProps) => void
-}
-/** `gatsby-script`'s Partytown context (provided by the framework during server rendering) */
-export const PartytownContext: React.Context<PartytownContextValue>
-/** URL an off-main-thread script with an absolute `src` is loaded from (the third-party proxy) */
-export function proxyPartytownUrl(url: string | undefined): string | undefined
 
 /**
  * little-gatsby: `<html>` / `<body>` elements inside a `Head` export are compiled to these
@@ -451,6 +445,7 @@ export interface GatsbyConfig {
   proxy?: Proxy | Proxy[]
   /**
    * A list of trusted URLs that will be proxied for use with the gatsby-script off-main-thread strategy.
+   * (accepted for compatibility, not used: little-gatsby has no Partytown)
    * @see https://gatsby.dev/gatsby-script
    */
   partytownProxiedURLs?: Array<string>
