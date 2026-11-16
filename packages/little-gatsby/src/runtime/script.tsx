@@ -84,8 +84,32 @@ function attributesOf(props: ScriptProps) {
   return attributes
 }
 
-/** off-main-thread scripts handed to Partytown in this session (they run once, like the others) */
-const partytownScripts = new Set<string>()
+/**
+ * The last rendered element of each off-main-thread script (by id/src/content): a script runs once
+ * per session (like the other strategies) – when it is rendered again, the previous element tells
+ * whether Partytown took it.
+ */
+const partytownElements = new Map<string, Pick<Element, "hasAttribute" | "getAttribute">>()
+
+/** @internal remembers the rendered element of an off-main-thread script */
+export function rememberPartytownElement(
+  key: string | undefined,
+  element: Pick<Element, "hasAttribute" | "getAttribute"> | null,
+) {
+  if (key && element) partytownElements.set(key, element)
+}
+
+/**
+ * @internal `type` of an off-main-thread script rendered (again) after hydration: executed
+ * (Partytown's own marker, so it does not run twice) when Partytown took its previous element.
+ */
+export function partytownScriptType(key: string | undefined): string {
+  const previous = key ? partytownElements.get(key) : undefined
+  if (!previous) return PARTYTOWN_TYPE
+  return previous.hasAttribute("data-ptid") || previous.getAttribute("type") !== PARTYTOWN_TYPE
+    ? `${PARTYTOWN_TYPE}-x`
+    : PARTYTOWN_TYPE
+}
 const partytownKey = (props: ScriptProps) => props.id || props.src || inlineScriptOf(props)
 
 let hydrated = false
@@ -207,19 +231,9 @@ export function Script(props: ScriptProps) {
       scripts.push({ ...attributesOf(props), src: props.src, forward: props.forward })
       collectedScriptsByPage.set(pathname, scripts)
       const key = partytownKey(props)
-      if (key) partytownScripts.add(key)
+      rememberPartytownElement(key, element.current)
       schedulePartytownUpdate()
-      const rendered = element.current
       return () => {
-        // unmounted before Partytown took the script (e.g. navigated away right away): it did not
-        // run, so it may run when it is rendered again
-        if (
-          key &&
-          rendered &&
-          rendered.getAttribute("type") === PARTYTOWN_TYPE &&
-          !rendered.hasAttribute("data-ptid")
-        )
-          partytownScripts.delete(key)
         const list = collectedScriptsByPage.get(pathname)
         const index = list?.findIndex((s) => s.id === props.id && s.src === props.src) ?? -1
         if (list && index !== -1) list.splice(index, 1)
@@ -236,12 +250,14 @@ export function Script(props: ScriptProps) {
     return () => cic(handle)
   }, [])
 
-  // a script Partytown already ran in this session is rendered as executed (Partytown's own
-  // marker) when mounted again – e.g. navigating back to the page (never while hydrating)
+  // A script Partytown already took in this session is rendered as executed (Partytown's own
+  // marker) when it is rendered again, e.g. on the next page. Decided from the previous element
+  // (still around while the new page renders – its cleanup runs later): if Partytown has not taken
+  // it yet (navigated away right away), this one runs instead. Never while hydrating.
   const [type] = useState(() =>
-    typeof window !== "undefined" && hydrated && partytownScripts.has(partytownKey(props) ?? "")
-      ? `${PARTYTOWN_TYPE}-x`
-      : PARTYTOWN_TYPE,
+    typeof window === "undefined" || !hydrated
+      ? PARTYTOWN_TYPE
+      : partytownScriptType(partytownKey(props)),
   )
 
   if (strategy !== ScriptStrategy.offMainThread) return null

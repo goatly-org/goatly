@@ -269,7 +269,8 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   // ... all Gatsby options ...
-  datastore: myLmdbStore, // pluggable node storage (DataStore interface, see types)
+  datastore: sqliteDataStore(), // pluggable node storage (see "Large sites"), default: in memory
+  reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
   parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
@@ -282,6 +283,39 @@ export default config
 
 Plugins can extend the Vite config with the `onCreateViteConfig({ stage, getConfig })` Node API. It
 returns a partial config that gets merged.
+
+### Logging (pluggable reporter)
+
+All output of little-gatsby and its plugins goes through Gatsby's `reporter` API. Its output is
+pluggable: every call becomes a log entry (`level`, `text`, structured `error` details) or an
+activity event (start/update/end with status, progress and elapsed time) for one or more transports.
+
+```ts
+// gatsby-config.ts
+import winston from "winston"
+import { loggerTransport, jsonTransport, consoleTransport } from "gatsby/reporter"
+
+const logger = winston.createLogger({
+  transports: [new winston.transports.File({ filename: "build.log" })],
+})
+
+export default {
+  reporter: [consoleTransport(), loggerTransport(logger)], // console output + a log file
+}
+```
+
+- `consoleTransport()` prints Gatsby-style output and is the default. `jsonTransport()` writes one JSON
+  object per line, for CI and log shippers.
+- `loggerTransport(logger)` works with winston, pino, bunyan, consola, `console` or anything with
+  `error`/`warn`/`info`/`debug` methods. It detects whether the logger takes the message first
+  (winston, consola) or a metadata object first (pino, bunyan), or you set `style`.
+- A transport is an object with `log(entry)` and optionally `activityStart/activityUpdate/activityEnd`
+  and `flush()`, which runs before the process exits.
+- You can also set transports with `build({ reporter })` / `develop({ reporter })`, with
+  `LITTLE_GATSBY_REPORTER=./my-reporter.mjs` (a module whose default export is the transport(s)), or
+  with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
+  after the config is loaded.
+- Query and render worker threads forward their output to the main thread's transports.
 
 ## How it works
 

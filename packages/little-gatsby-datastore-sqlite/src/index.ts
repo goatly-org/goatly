@@ -37,12 +37,12 @@ export interface SqliteDataStoreOptions {
   sqliteCacheMb?: number
 }
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 const FLUSH_EVERY = 1000
 /** bound parameters per `IN (...)` lookup */
 const LOOKUP_CHUNK = 500
 
-type Pending = { node: Node | null; type: string }
+type Pending = { node: Node | null; type: string; parent: string | null }
 
 export class SqliteDataStore {
   readonly name = "sqlite"
@@ -67,11 +67,14 @@ export class SqliteDataStore {
       }
     | undefined
   private readonly cache: LruCache<string, Node>
-  /** type → ids in insertion order, id → type (the whole index is small) */
+  /** type → ids in insertion order, id → type, id → parent id (the whole index is small) */
   private readonly byType = new Map<string, Set<string>>()
   private readonly typeOf = new Map<string, string>()
+  private readonly parentOf = new Map<string, string>()
   /** writes not in the database yet (null: deleted) */
   private readonly pending = new Map<string, Pending>()
+  /** set while load() opens the database (the nodes are kept) */
+  private restoring = false
 
   constructor(options: SqliteDataStoreOptions & { cacheDir?: string } = {}) {
     this.options = options
@@ -98,10 +101,18 @@ export class SqliteDataStore {
       db.exec(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
       )
+      // another schema version or runtime (v8 serialization differs between Node and Bun): start over
+      const compatible = isCompatible(readMeta(db))
+      if (!compatible) db.exec("DROP TABLE IF EXISTS nodes")
       db.exec(
-        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, data BLOB NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, data BLOB NOT NULL)",
       )
       db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
+      // only load() restores nodes – a store opened without it starts empty (like the memory store)
+      if (compatible && !this.restoring) db.exec("DELETE FROM nodes")
+      const set = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
+      set.run("version", String(SCHEMA_VERSION))
+      set.run("runtime", runtime())
     } else db.exec("PRAGMA query_only = ON")
     this.db = db
     this.statements = {
@@ -109,7 +120,7 @@ export class SqliteDataStore {
       upsert: this.readonly
         ? (undefined as unknown as Statement)
         : db.prepare(
-            "INSERT INTO nodes (id, type, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = excluded.type, data = excluded.data",
+            "INSERT INTO nodes (id, type, parent, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = excluded.type, parent = excluded.parent, data = excluded.data",
           ),
       delete: this.readonly
         ? (undefined as unknown as Statement)
@@ -117,7 +128,7 @@ export class SqliteDataStore {
       clear: this.readonly ? (undefined as unknown as Statement) : db.prepare("DELETE FROM nodes"),
       scanType: db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq"),
       scanAll: db.prepare("SELECT id, data FROM nodes ORDER BY seq"),
-      index: db.prepare("SELECT id, type FROM nodes ORDER BY seq"),
+      index: db.prepare("SELECT id, type, parent FROM nodes ORDER BY seq"),
     }
     return db
   }
@@ -135,16 +146,16 @@ export class SqliteDataStore {
   private flush() {
     if (!this.pending.size || this.readonly) return
     // serialize before taking the write lock
-    const rows: Array<[string, string, Buffer | null]> = []
-    for (const [id, { node, type }] of this.pending)
-      rows.push([id, type, node ? v8.serialize(node) : null])
+    const rows: Array<[string, string, string | null, Buffer | null]> = []
+    for (const [id, { node, type, parent }] of this.pending)
+      rows.push([id, type, parent, node ? v8.serialize(node) : null])
     this.pending.clear()
     const db = this.open()
     const { upsert, delete: del } = this.stmt
     db.exec("BEGIN")
     try {
-      for (const [id, type, data] of rows) {
-        if (data) upsert.run(id, type, data)
+      for (const [id, type, parent, data] of rows) {
+        if (data) upsert.run(id, type, parent, data)
         else del.run(id)
       }
       db.exec("COMMIT")
@@ -156,7 +167,9 @@ export class SqliteDataStore {
     }
   }
 
-  private index(id: string, type: string) {
+  private index(id: string, type: string, parent: string | null | undefined) {
+    if (parent) this.parentOf.set(id, parent)
+    else this.parentOf.delete(id)
     const previous = this.typeOf.get(id)
     if (previous === type) return
     if (previous !== undefined) this.byType.get(previous)?.delete(id)
@@ -230,6 +243,12 @@ export class SqliteDataStore {
     return this.typeOf.get(id)
   }
 
+  /** parent id of a node without loading it */
+  getNodeParent(id: string): string | null | undefined {
+    if (!this.typeOf.has(id)) return undefined
+    return this.parentOf.get(id) ?? null
+  }
+
   /** node ids of a type in insertion order – without deserializing nodes */
   getNodeIdsByType(typeName: string): string[] {
     return [...(this.byType.get(typeName) ?? [])]
@@ -268,8 +287,9 @@ export class SqliteDataStore {
     if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
     if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const type = node.internal.type
-    this.index(node.id, type)
-    this.pending.set(node.id, { node, type })
+    const parent = typeof node.parent === "string" && node.parent ? node.parent : null
+    this.index(node.id, type, parent)
+    this.pending.set(node.id, { node, type, parent })
     this.cache.set(node.id, node)
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
@@ -280,8 +300,9 @@ export class SqliteDataStore {
     if (type === undefined) return
     this.byType.get(type)?.delete(node.id)
     this.typeOf.delete(node.id)
+    this.parentOf.delete(node.id)
     this.cache.delete(node.id)
-    this.pending.set(node.id, { node: null, type })
+    this.pending.set(node.id, { node: null, type, parent: null })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
@@ -294,45 +315,28 @@ export class SqliteDataStore {
     this.cache.clear()
     this.byType.clear()
     this.typeOf.clear()
+    this.parentOf.clear()
     if (!this.readonly) this.stmt.clear.run()
   }
 
-  /** opens the database and reads the type index. Returns true when nodes were restored. */
+  /** opens the database and reads the indexes. Returns true when nodes were restored. */
   async load(): Promise<boolean> {
-    if (!fs.existsSync(this.file)) {
-      if (this.readonly) return false
-      this.open()
-      this.writeMeta()
-      return false
+    if (this.readonly && !fs.existsSync(this.file)) return false
+    if (!this.db) {
+      this.restoring = true
+      try {
+        this.open()
+      } finally {
+        this.restoring = false
+      }
     }
-    const db = this.open()
-    let meta: Record<string, string> = {}
-    try {
-      meta = Object.fromEntries(
-        db
-          .prepare("SELECT key, value FROM meta")
-          .all()
-          .map((r: any) => [r.key, r.value]),
-      )
-    } catch {}
-    if (meta.version !== String(SCHEMA_VERSION) || meta.runtime !== runtime()) {
-      // written by another version / runtime (v8 serialization differs between Node and Bun)
-      if (this.readonly) return false
-      this.clear()
-      this.writeMeta()
-      return false
-    }
+    // worker threads: only a database written by the same version and runtime
+    if (this.readonly && !isCompatible(readMeta(this.db!))) return false
     this.byType.clear()
     this.typeOf.clear()
-    for (const row of this.stmt.index.iterate()) this.index(row.id, row.type)
+    this.parentOf.clear()
+    for (const row of this.stmt.index.iterate()) this.index(row.id, row.type, row.parent)
     return this.typeOf.size > 0
-  }
-
-  private writeMeta() {
-    const db = this.open()
-    const set = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
-    set.run("version", String(SCHEMA_VERSION))
-    set.run("runtime", runtime())
   }
 
   /** writes everything, so query workers (separate connections) see all nodes */
@@ -356,6 +360,23 @@ export class SqliteDataStore {
 
 function runtime() {
   return isBun ? "bun" : "node"
+}
+
+function readMeta(db: Database): Record<string, string> {
+  try {
+    return Object.fromEntries(
+      db
+        .prepare("SELECT key, value FROM meta")
+        .all()
+        .map((r: any) => [r.key, r.value]),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function isCompatible(meta: Record<string, string>) {
+  return meta.version === String(SCHEMA_VERSION) && meta.runtime === runtime()
 }
 
 /**

@@ -71,6 +71,27 @@ describe("SqliteDataStore", () => {
       undefined,
       "n1",
     ])
+    // the type and parent indexes are restored without loading nodes
+    expect(restored.getNodeType("n7")).toBe("Odd")
+    expect(restored.getNodeParent("n7")).toBe(null)
+    expect(restored.getNodeParent("missing")).toBeUndefined()
+    restored.close()
+  })
+
+  it("indexes parents", async () => {
+    const file = tmpFile()
+    const ds = new SqliteDataStore({ file })
+    await ds.load()
+    ds.setNode(node("file", "File"))
+    ds.setNode({ ...node("md", "MarkdownRemark"), parent: "file" })
+    expect(ds.getNodeParent("md")).toBe("file")
+    await ds.persist()
+    ds.close()
+    const restored = new SqliteDataStore({ file })
+    await restored.load()
+    expect(restored.getNodeParent("md")).toBe("file")
+    restored.deleteNode(node("md", "MarkdownRemark"))
+    expect(restored.getNodeParent("md")).toBeUndefined()
     restored.close()
   })
 
@@ -95,6 +116,26 @@ describe("SqliteDataStore", () => {
     expect(count).toBe(5000)
     expect((ds as any).cache.size).toBe(before)
     ds.close()
+  })
+
+  it("starts empty when opened without load() and writes its metadata for workers", async () => {
+    const file = tmpFile()
+    const first = new SqliteDataStore({ file })
+    first.setNode(node("old", "T"))
+    await first.persist()
+    first.close()
+    // e.g. a fresh build: the core does not restore nodes
+    const fresh = new SqliteDataStore({ file })
+    fresh.setNode(node("new", "T"))
+    await fresh.persist()
+    expect(fresh.getNodes().map((n) => n.id)).toEqual(["new"])
+    // a worker (read-only) accepts the database
+    const reader = new SqliteDataStore({ file })
+    ;(reader as any).readonly = true
+    expect(await reader.load()).toBe(true)
+    expect(reader.countNodes()).toBe(1)
+    reader.close()
+    fresh.close()
   })
 
   it("starts over when the database was written by another version or runtime", async () => {

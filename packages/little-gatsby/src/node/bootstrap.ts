@@ -141,23 +141,65 @@ function findRootAncestor(node: Node): Node {
   return current
 }
 
-/** Deletes nodes whose root ancestor was not created/touched during sourcing (Gatsby semantics). */
+/**
+ * Deletes nodes whose root ancestor was not created/touched during sourcing (Gatsby semantics).
+ * Stores with type and parent indexes (lazy stores) are checked without loading every node.
+ */
 function deleteStaleNodes() {
   const { nodesTouched, statefulSourcePlugins } = store.getState()
+  const ds = getDataStore()
   const stale: Node[] = []
-  for (const node of getDataStore().iterateNodes()) {
-    if (statefulSourcePlugins.has(node.internal.owner ?? "")) continue
-    if (node.internal.type === "SitePage") {
-      stale.push(node)
-      continue
+  const isStateful = (node: Node | undefined) =>
+    !!node && statefulSourcePlugins.has(node.internal.owner ?? "")
+  if (typeof ds.getNodeIdsByType === "function" && typeof ds.getNodeParent === "function") {
+    const rootIdOf = (id: string) => {
+      const seen = new Set<string>()
+      let current = id
+      for (;;) {
+        seen.add(current)
+        const parent = ds.getNodeParent!(current)
+        if (!parent || seen.has(parent) || ds.getNodeType?.(parent) === undefined) return current
+        current = parent
+      }
     }
-    const root = findRootAncestor(node)
-    if (!nodesTouched.has(root.id) && !statefulSourcePlugins.has(root.internal.owner ?? ""))
-      stale.push(node)
+    for (const type of ds.getTypes()) {
+      // (SitePage nodes of removed pages: see deleteOrphanSitePages)
+      if (type === "SitePage") continue
+      for (const id of ds.getNodeIdsByType(type)) {
+        const rootId = rootIdOf(id)
+        if (nodesTouched.has(rootId)) continue
+        const node = getNode(id)
+        if (!node || isStateful(node) || isStateful(getNode(rootId))) continue
+        stale.push(node)
+      }
+    }
+  } else {
+    for (const node of ds.iterateNodes()) {
+      if (node.internal.type === "SitePage" || isStateful(node)) continue
+      const root = findRootAncestor(node)
+      if (!nodesTouched.has(root.id) && !isStateful(root)) stale.push(node)
+    }
   }
   for (const node of stale)
     if (getNode(node.id)) deleteNode(node, { name: node.internal.owner ?? "internal" })
   if (stale.length) reporter.verbose(`Deleted ${stale.length} stale nodes`)
+}
+
+/** SitePage nodes of pages that were not created again (unchanged pages keep their node) */
+function deleteOrphanSitePages() {
+  const { pages } = store.getState()
+  const ds = getDataStore()
+  const ids =
+    typeof ds.getNodeIdsByType === "function"
+      ? ds.getNodeIdsByType("SitePage")
+      : [...ds.iterateNodesByType("SitePage")].map((n) => n.id)
+  let deleted = 0
+  for (const id of ids) {
+    if (id.startsWith("SitePage ") && pages.has(id.slice("SitePage ".length))) continue
+    deleteNode(id, { name: "internal-data-bridge" })
+    deleted++
+  }
+  if (deleted) reporter.verbose(`Deleted ${deleted} SitePage nodes of removed pages`)
 }
 
 async function initDataStore(
@@ -344,6 +386,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     })
     await waitForCascade("initial-createPagesStatefully")
     await waitForCascade()
+    deleteOrphanSitePages()
     activity.setStatus(`${store.getState().pages.size} pages`)
     activity.end()
 

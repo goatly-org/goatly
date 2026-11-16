@@ -23,6 +23,8 @@ export interface DataStore {
   getNodeIdsByType?(typeName: string): string[]
   /** type of a node without loading it (lazy stores) */
   getNodeType?(id: string): string | undefined
+  /** parent id of a node without loading it (lazy stores) */
+  getNodeParent?(id: string): string | null | undefined
   /** batched lookup, same order as `ids` (lazy stores) */
   getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   getNode(id: string): Node | undefined
