@@ -9,7 +9,6 @@ import {
   digestStart,
   encodedSize,
   HEADER_BYTES,
-  parentStart,
   readHeader,
   recordSize,
   writeRecord,
@@ -52,7 +51,7 @@ export interface LogFileDataStoreOptions {
 type Structure = {}
 
 /** format version of the files (another version is not restored) */
-const FORMAT_VERSION = 1
+const FORMAT_VERSION = 2
 const MAGIC = "LGLOG"
 const FLUSH_EVERY = 1000
 /** an address packs the record's file offset and the node's type index */
@@ -78,14 +77,14 @@ interface IndexMain {
   types: string[]
   structures: Structure[]
   maxCounter: number
-  /** node ids and their addresses, in insertion order */
+  /** node ids, their addresses and parent ids, in insertion order */
   ids: string[]
   addresses: Float64Array
+  parents: Array<string | null>
 }
 /** the index file: what only the writing thread needs (aligned with `ids`) */
 interface IndexWriter {
   digests: Array<string | null>
-  parents: Array<string | null>
 }
 
 const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
@@ -117,9 +116,10 @@ export class LogFileDataStore {
   private readonly byType = new Map<string, Set<string>>()
   private types: string[] = []
   private readonly typeIndexes = new Map<string, number>()
-  /** writer only (warm builds compare digests, stale nodes are found by parents) */
-  private readonly digests = new Map<string, string>()
+  /** parent ids (schema building asks for every node's parent, stale nodes are found by them) */
   private readonly parents = new Map<string, string>()
+  /** writer only (warm builds compare digests) */
+  private readonly digests = new Map<string, string>()
   /** node writes not encoded yet (the file has the previous version, if any) */
   private readonly pending = new Map<string, Node>()
   private structures: Structure[] = []
@@ -202,9 +202,15 @@ export class LogFileDataStore {
   }
 
   private decode(address: number): Node {
-    const header = this.readRecord(address)
-    const start = dataStart(header)
-    return this.codec.unpack(this.readBuffer, { start, end: start + header.dataLength }) as Node
+    // (header fields read in place: no header object per read)
+    const offset = offsetOf(address)
+    const first = Math.min(READ_AHEAD, this.fileEnd - offset)
+    let buffer = this.readAt(offset, first)
+    const start =
+      HEADER_BYTES + buffer.readUInt32LE(8) + buffer.readUInt32LE(12) + buffer.readUInt32LE(16)
+    const end = start + buffer.readUInt32LE(0)
+    if (end > first) buffer = this.readAt(offset, end)
+    return this.codec.unpack(buffer, { start, end }) as Node
   }
 
   /** decodes a record for a scan: from the scan window, which is read ahead in large chunks */
@@ -212,14 +218,18 @@ export class LogFileDataStore {
     const offset = offsetOf(address)
     if (offset < this.windowStart || offset + HEADER_BYTES > this.windowEnd) this.fillWindow(offset)
     let at = offset - this.windowStart
-    const header = readHeader(this.window, at)
-    const size = recordSize(header)
+    const window = this.window
+    const head =
+      HEADER_BYTES +
+      window.readUInt32LE(at + 8) +
+      window.readUInt32LE(at + 12) +
+      window.readUInt32LE(at + 16)
+    const size = head + window.readUInt32LE(at)
     if (offset + size > this.windowEnd) {
       this.fillWindow(offset, size)
       at = 0
     }
-    const start = at + dataStart(header)
-    return this.codec.unpack(this.window, { start, end: start + header.dataLength }) as Node
+    return this.codec.unpack(this.window, { start: at + head, end: at + size }) as Node
   }
 
   private fillWindow(offset: number, size = 0) {
@@ -414,11 +424,7 @@ export class LogFileDataStore {
     if (pending) return parentOf(pending)
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
-    if (!this.readonly) return this.parents.get(id) ?? null
-    const header = this.readHead(address)
-    if (!header.parentLength) return null
-    const start = parentStart(header)
-    return this.readBuffer.toString("utf8", start, start + header.parentLength)
+    return this.parents.get(id) ?? null
   }
 
   /** `internal.contentDigest` of a node without decoding it */
@@ -572,18 +578,16 @@ export class LogFileDataStore {
     this.codec = this.createCodec(main.structures.slice())
     this.maxCounter = main.maxCounter
     this.garbage = main.length - main.liveBytes
-    const { ids, addresses } = main
+    const { ids, addresses, parents } = main
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i]!
       const address = addresses[i]!
       this.addresses.set(id, address)
       this.idsOf(this.types[address % TYPE_SLOTS]!).add(id)
-      if (writer) {
-        const digest = writer.digests[i]
-        if (digest) this.digests.set(id, digest)
-        const parent = writer.parents[i]
-        if (parent) this.parents.set(id, parent)
-      }
+      const parent = parents[i]
+      if (parent) this.parents.set(id, parent)
+      const digest = writer?.digests[i]
+      if (digest) this.digests.set(id, digest)
     }
     this.dirty = this.readonly
     return this.addresses.size > 0
@@ -638,11 +642,9 @@ export class LogFileDataStore {
       maxCounter: this.maxCounter,
       ids,
       addresses: Float64Array.from(this.addresses.values()),
-    }
-    const writer: IndexWriter = {
-      digests: ids.map((id) => this.digests.get(id) ?? null),
       parents: ids.map((id) => this.parents.get(id) ?? null),
     }
+    const writer: IndexWriter = { digests: ids.map((id) => this.digests.get(id) ?? null) }
     const codec = indexCodec()
     const mainBytes = Buffer.from(codec.pack(main))
     const writerBytes = Buffer.from(codec.pack(writer))
