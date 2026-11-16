@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import v8 from "node:v8"
@@ -6,8 +7,27 @@ import vm from "node:vm"
 const MB = 1024 * 1024
 
 /**
+ * Memory (MB) that is available on macOS, like Activity Monitor computes it:
+ * total − (app memory + wired + compressed), from `vm_stat` output. Unlike os.freemem() (only
+ * completely free pages – often ~100 MB on a busy Mac) this counts reclaimable file cache and
+ * inactive memory as available. undefined when the output can't be parsed.
+ */
+export function parseVmStatAvailableMb(vmStat: string, totalBytes: number): number | undefined {
+  const pageSize = Number(/page size of (\d+) bytes/.exec(vmStat)?.[1])
+  const pages = (label: string) => {
+    const match = new RegExp(`^${label}:\\s+(\\d+)\\.`, "m").exec(vmStat)
+    return match ? Number(match[1]) : NaN
+  }
+  const appPages = pages("Anonymous pages") - pages("Pages purgeable")
+  const usedPages = appPages + pages("Pages wired down") + pages("Pages occupied by compressor")
+  if (!(pageSize > 0) || Number.isNaN(usedPages)) return undefined
+  return Math.max(0, (totalBytes - usedPages * pageSize) / MB)
+}
+
+/**
  * Memory (MB) the process can still use: the kernel's MemAvailable (free + reclaimable page cache)
- * on Linux, os.freemem() elsewhere – bounded by a cgroup / container limit.
+ * on Linux, Activity Monitor's "available" on macOS, os.freemem() elsewhere – bounded by a
+ * cgroup / container limit.
  */
 export function availableMemoryMb(): number {
   let available = os.freemem() / MB
@@ -16,6 +36,12 @@ export function availableMemoryMb(): number {
     const match = /^MemAvailable:\s+(\d+) kB/m.exec(meminfo)
     if (match) available = Number(match[1]) / 1024
   } catch {}
+  if (process.platform === "darwin") {
+    try {
+      const vmStat = execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: 2000 })
+      available = parseVmStatAvailableMb(vmStat, os.totalmem()) ?? available
+    } catch {}
+  }
   const constrained =
     typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0
   if (constrained > 0 && constrained < os.totalmem()) {

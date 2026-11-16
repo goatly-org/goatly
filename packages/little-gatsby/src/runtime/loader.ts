@@ -128,6 +128,19 @@ class PageLoader {
   pageDb = new Map<string, PageResources>()
   buildHash = ""
 
+  constructor() {
+    // This instance is window.___loader. Like Gatsby's publicLoader, its methods must work when
+    // called detached – sites wrap them, e.g. in gatsby-browser:
+    //   const { loadPage } = window.___loader
+    //   window.___loader.loadPage = async (url) => patch(await loadPage(url))
+    // (the runtime calls `loader.loadPage(…)`, so such overrides apply to navigation, as in Gatsby)
+    for (const key of Object.getOwnPropertyNames(PageLoader.prototype)) {
+      const value = (this as any)[key]
+      if (key !== "constructor" && typeof value === "function")
+        (this as any)[key] = value.bind(this)
+    }
+  }
+
   setBuildHash(hash: string) {
     this.buildHash = hash
   }

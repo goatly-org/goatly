@@ -360,6 +360,11 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   fs.rmSync(generationFile(cacheDir), { force: true })
   setInferenceBaseline(restoredGeneration ? readInferenceState(cacheDir) : undefined)
   fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
+  // Like Gatsby: an empty .cache/fragments on every run. Plugins write the fragments the current
+  // data needs (e.g. in onPreExtractQueries); stale ones – from removed plugins, older plugin
+  // versions or a previous Gatsby build – would be extracted too (and conflict).
+  fs.rmSync(path.join(cacheDir, "fragments"), { recursive: true, force: true })
+  fs.mkdirSync(path.join(cacheDir, "fragments"), { recursive: true })
   activity.end()
 
   await apiRunnerNode("onPreBootstrap", {})
