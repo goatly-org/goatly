@@ -290,8 +290,12 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 - Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
-- Slices: `createSlice` logs a warning and is ignored, and a page rendering `<Slice>` fails to build.
-  Render the slice component directly. `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
+- Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
+  `<Slice allowEmpty>` renders nothing. Render the slice component directly: pass its `sliceContext`
+  as props, and turn its `export const query` into `useStaticQuery` or part of the page query.
+  `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
+- A render error inside a `<Suspense>` boundary fails the page, as in Gatsby (React would ship the
+  fallback instead).
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
 - `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.

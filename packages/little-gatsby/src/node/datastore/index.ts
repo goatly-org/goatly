@@ -1,3 +1,5 @@
+import { inspect } from "node:util"
+import { isMainThread } from "node:worker_threads"
 import type { Node } from "../types"
 import type { DataStore } from "./types"
 import { MemoryDataStore } from "./memory"
@@ -24,26 +26,36 @@ export const nodeTypeOf = (id: string): string | undefined =>
       ? current.getNodeType(id)
       : current.getNode(id)?.internal.type
 /**
- * `getNodes()` / `getNodesByType()` for plugins. Lazy stores return an array that loads nodes when
- * an element is read (in chunks, without filling the store's cache): plugins often keep such a list
- * for the life of the process (e.g. gatsby-transformer-remark's File nodes) without reading most of
- * it. Loaded elements are kept, so scanning the list again costs nothing.
+ * `getNodes()` / `getNodesByType()` for plugins. In query workers lazy stores return an array that
+ * loads nodes when an element is read (in chunks, without filling the store's cache): plugins often
+ * keep such a list for the life of the process (e.g. gatsby-transformer-remark's File nodes) without
+ * reading most of it. Loaded elements are kept, so scanning the list again does not load them
+ * again (each read still costs a proxy trap). Only in workers: their store is read-only, so no node
+ * of the list is deleted before it is read, and nothing there stores node lists in nodes or page
+ * context (a proxy cannot be serialized). The main thread gets plain arrays.
  */
+const lazyLists = () =>
+  !isMainThread && current.lazy === true && typeof current.getNodeIdsByType === "function"
 export const getNodes = (): Node[] =>
-  current.lazy && typeof current.getNodeIdsByType === "function"
+  lazyLists()
     ? lazyNodeList(current.getTypes().flatMap((type) => current.getNodeIdsByType!(type)))
     : current.getNodes()
 export const getNodesByType = (type: string): Node[] =>
-  current.lazy && typeof current.getNodeIdsByType === "function"
-    ? lazyNodeList(current.getNodeIdsByType(type))
-    : current.getNodesByType(type)
+  lazyLists() ? lazyNodeList(current.getNodeIdsByType!(type)) : current.getNodesByType(type)
 
 const LIST_CHUNK = 500
 
-function lazyNodeList(ids: string[]): Node[] {
+/** @internal (exported for tests) */
+export function lazyNodeList(ids: string[]): Node[] {
   const store = current
   const target: Node[] = Array.from({ length: ids.length })
   const loaded = new Uint8Array(ids.length)
+  // console.log / util.inspect look at the target (not through the traps): show the loaded list
+  Object.defineProperty(target, inspect.custom, {
+    value(this: Node[], depth: number, options: object) {
+      return inspect(Array.from(this), { ...options, depth })
+    },
+  })
   const load = (i: number) => {
     if (loaded[i]) return
     const start = i - (i % LIST_CHUNK)

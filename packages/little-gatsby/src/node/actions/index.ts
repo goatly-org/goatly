@@ -476,7 +476,7 @@ export function createSlice(
   if (warnedSlices) return
   warnedSlices = true
   reporter.warn(
-    `${pluginDisplayName(plugin)} created the slice "${input?.id}": Gatsby Slices are not supported by little-gatsby. Render the slice component directly (pages rendering <Slice> fail to build).`,
+    `${pluginDisplayName(plugin)} created the slice "${input?.id}": Gatsby Slices are not supported by little-gatsby. Render the slice component directly (its sliceContext as props, its query as useStaticQuery or part of the page query). Pages rendering <Slice> fail to build; <Slice allowEmpty> renders nothing.`,
   )
 }
 

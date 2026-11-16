@@ -18,6 +18,9 @@ import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
 
+/** files warned about an exported query outside a page component (once per process) */
+const warnedNonPageQueries = new Set<string>()
+
 export interface StaticQueryInfo {
   id: string
   hash: string
@@ -205,10 +208,12 @@ export async function compileFiles(
     if (tag.kind === "page") {
       const file = slash(tag.file)
       if (!components.has(file)) {
-        if (tag.exportName)
-          reporter.verbose(
-            `Exported query in "${file}" is ignored because the file is not a page component.`,
+        if (tag.exportName && !warnedNonPageQueries.has(file)) {
+          warnedNonPageQueries.add(file)
+          reporter.warn(
+            `Exported queries are only executed for page components – the query in "${file}" is ignored. Use useStaticQuery (or a fragment in the page query) in other components.`,
           )
+        }
         continue
       }
       if (result.pageQueries.has(file)) {

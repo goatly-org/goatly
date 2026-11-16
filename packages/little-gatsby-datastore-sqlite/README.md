@@ -46,10 +46,11 @@ the memory store, and faster (see "Large sites" in the main README).
 - **CPU for memory.** A query that touches every node of a type deserializes those nodes, so builds
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than with the memory store. Page queries that read a few nodes each are about as fast.
-- Plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes when an element is
-  read, in chunks and without filling the cache. Plugins often keep such a list without reading most
-  of it (gatsby-transformer-remark keeps every File node). A plugin that does read every element still
-  loads all of those nodes, as with any store.
+- In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
+  when an element is read, in chunks and without filling the cache. Plugins often keep such a list
+  without reading most of it (gatsby-transformer-remark keeps every File node). Reading an element
+  goes through a proxy, which makes scans of such a list several times slower than scans of a plain
+  array. The main thread, where nodes are created and deleted, gets plain arrays.
 - The database is a cache. It is rebuilt when little-gatsby's cache is invalidated, when the schema
   version changes, and when it was written by the other runtime (Node.js and Bun serialize values
   differently). Nodes of a run that did not finish (a crash, Ctrl+C while sourcing) are not
