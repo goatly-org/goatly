@@ -9,6 +9,7 @@ import {
   generateHtmlPath,
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
+import { planQueryWorkers } from "../src/node/utils/memory"
 
 // real Gatsby packages installed for the example sites
 const require = createRequire(
@@ -65,5 +66,39 @@ describe("Gatsby compatible utilities", () => {
     expect(camelCase("SitePage")).toBe("sitePage")
     expect(camelCase("all HTMLPage")).toBe("allHtmlPage")
     expect(camelCase("child ImageSharp")).toBe("childImageSharp")
+  })
+})
+
+describe("planQueryWorkers", () => {
+  it("fits workers into the available memory (each copies the data layer, unless shared)", () => {
+    // memory store: about 1.25 × the main thread's heap per worker
+    const copy = planQueryWorkers({
+      wanted: 3,
+      heapUsedMb: 3000,
+      sharedDatastore: false,
+      availableMb: 10000,
+    })
+    expect(copy.count).toBe(2)
+    expect(copy.heapLimitMb).toBeGreaterThanOrEqual(copy.perWorkerMb)
+    // shared store: small workers with a lower heap limit
+    const shared = planQueryWorkers({
+      wanted: 3,
+      heapUsedMb: 3000,
+      sharedDatastore: true,
+      availableMb: 9000,
+    })
+    expect(shared).toEqual({ count: 3, perWorkerMb: 512, heapLimitMb: 1536 })
+  })
+
+  it("takes the worker heap limit from LITTLE_GATSBY_WORKER_HEAP_MB", () => {
+    process.env.LITTLE_GATSBY_WORKER_HEAP_MB = "900"
+    try {
+      expect(
+        planQueryWorkers({ wanted: 2, heapUsedMb: 100, sharedDatastore: true, availableMb: 9000 })
+          .heapLimitMb,
+      ).toBe(900)
+    } finally {
+      delete process.env.LITTLE_GATSBY_WORKER_HEAP_MB
+    }
   })
 })

@@ -48,9 +48,17 @@ export function planQueryWorkers(options: {
   // keep head room for the main thread (rendering, page-data, Vite)
   const available = (options.availableMb ?? availableMemoryMb()) - 1024
   const fit = Math.max(0, Math.floor(available / perWorkerMb))
+  // V8 lets a heap grow towards its limit before it collects old garbage: workers of a shared store
+  // need little (nodes are read on demand), a lower limit keeps their peak close to that
+  const override = Number(process.env.LITTLE_GATSBY_WORKER_HEAP_MB)
   return {
     count: Math.min(options.wanted, fit),
     perWorkerMb,
-    heapLimitMb: Math.max(2048, Math.ceil(perWorkerMb * 1.5)),
+    heapLimitMb:
+      override > 0
+        ? override
+        : options.sharedDatastore
+          ? 1536
+          : Math.max(2048, Math.ceil(perWorkerMb * 1.5)),
   }
 }
