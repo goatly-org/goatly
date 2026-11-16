@@ -12,6 +12,7 @@ import {
   type GraphQLSchema,
 } from "../gql"
 import { getDataStore } from "../datastore"
+import { QueryDependencies } from "../query/dependencies"
 import { emitter } from "../redux"
 import type { Node } from "../types"
 
@@ -443,11 +444,15 @@ async function materialize(
 interface CacheEntry {
   version: number
   value: Node[]
+  /** nodes/types read by resolvers while materializing the filtered/sorted fields */
+  deps?: QueryDependencies
 }
 
 const indexCache = new Map<string, { version: number; index: Map<unknown, Node[]> }>()
 const resultCache = new Map<string, CacheEntry>()
 const viewCache = new WeakMap<object, Map<string, any>>()
+/** dependencies collected while materializing a (cached) view */
+const viewDeps = new WeakMap<object, QueryDependencies>()
 const MAX_RESULT_CACHE = 1000
 
 export function clearQueryEngineCaches() {
@@ -523,6 +528,11 @@ function getIndex(typeNames: string[], path: string[], nodes: Node[]): Map<unkno
 
 /**
  * Runs a filter + sort query and returns the complete (unpaginated) result list.
+ *
+ * Records the data dependencies of the query in `rc.context.nodeModel.dependencies` (when the
+ * query runs with dependency tracking) with Gatsby's semantics: queries for a single node depend
+ * on the node found (or on its types when nothing was found), list queries on their node types –
+ * plus the nodes read by resolvers to filter/sort.
  */
 export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<Node[]> {
   const { schema } = rc
@@ -530,6 +540,23 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   if (!type) throw new Error(`Unknown type "${String(args.type)}"`)
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
+  const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
+  const { nodes, deps } = await runQueryInternal(args, rc, type, typeNames)
+  if (tracked) {
+    tracked.merge(deps)
+    if (args.firstOnly && nodes[0]) tracked.addNode(nodes[0].id)
+    else for (const t of typeNames) tracked.addConnection(t)
+  }
+  return nodes
+}
+
+async function runQueryInternal(
+  args: RunQueryArgs,
+  rc: ResolveContext,
+  type: GraphQLNamedType,
+  typeNames: string[],
+): Promise<{ nodes: Node[]; deps?: QueryDependencies }> {
+  const { schema } = rc
   const filter = args.query?.filter
   const sorts = normalizeSort(args.query?.sort)
   const hasFilter = !!filter && Object.keys(filter).length > 0
@@ -542,9 +569,9 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   } else if (hasFilter || sorts.length) {
     cacheKey = `${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
     const cached = resultCache.get(cacheKey)
-    if (cached && cached.version === dataVersion) return cached.value
+    if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
   } else {
-    return nodes
+    return { nodes }
   }
 
   // field tree for materialization (filter + sort)
@@ -554,8 +581,10 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   const needsResolve = tree.size > 0 && treeNeedsResolve(tree, type, schema)
 
   let pairs: Array<{ node: Node; view: any }>
+  let deps: QueryDependencies | undefined
   if (needsResolve) {
     const tk = treeKey(tree)
+    const nodeModel = rc.context?.nodeModel
     pairs = await Promise.all(
       nodes.map(async (node) => {
         let views = viewCache.get(node)
@@ -569,13 +598,29 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
           const concrete = isAbstractType(type)
             ? (schema.getType(node.internal.type) as GraphQLObjectType)
             : type
-          view = await materialize(node, concrete, tree, rc)
+          // resolvers may read other nodes (e.g. links): remember them with the cached view
+          const collected = new QueryDependencies()
+          const viewRc: ResolveContext =
+            typeof nodeModel?.withDependencies === "function"
+              ? {
+                  ...rc,
+                  context: { ...rc.context, nodeModel: nodeModel.withDependencies(collected) },
+                }
+              : rc
+          view = await materialize(node, concrete, tree, viewRc)
+          if (collected.size && view !== null && typeof view === "object")
+            viewDeps.set(view, collected)
           if (views.size > 8) views.clear()
           views.set(vk, view)
         }
         return { node, view }
       }),
     )
+    // the result depends on the materialized values of all candidates
+    for (const p of pairs) {
+      const d = p.view !== null && typeof p.view === "object" ? viewDeps.get(p.view) : undefined
+      if (d) (deps ??= new QueryDependencies()).merge(d)
+    }
   } else {
     pairs = nodes.map((node) => ({ node, view: node }))
   }
@@ -584,7 +629,7 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
     const predicate = compileFilter(filter, type)
     if (args.firstOnly && !sorts.length) {
       const found = pairs.find((p) => predicate(p.view))
-      return found ? [found.node] : []
+      return { nodes: found ? [found.node] : [], deps }
     }
     pairs = pairs.filter((p) => predicate(p.view))
   }
@@ -609,9 +654,9 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   const result = pairs.map((p) => p.node)
   if (cacheKey) {
     if (resultCache.size >= MAX_RESULT_CACHE) resultCache.delete(resultCache.keys().next().value!)
-    resultCache.set(cacheKey, { version: dataVersion, value: result })
+    resultCache.set(cacheKey, { version: dataVersion, value: result, deps })
   }
-  return result
+  return { nodes: result, deps }
 }
 
 /** Resolves (materializes) a field path on a node, e.g. for distinct/group on resolver fields. */

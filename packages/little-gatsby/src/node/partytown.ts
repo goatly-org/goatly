@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { createRequire } from "node:module"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 /**
@@ -20,6 +21,8 @@ export const THIRD_PARTY_PROXY_PATH = "/__third-party-proxy"
 
 const MAX_REDIRECTS = 5
 const TIMEOUT_MS = 30_000
+/** third-party scripts larger than this are not proxied */
+const MAX_BODY_BYTES = 16 * 1024 * 1024
 /** request headers forwarded to the third party (never cookies/authorization of our origin) */
 const FORWARD_REQUEST_HEADERS = [
   "accept",
@@ -45,18 +48,33 @@ export async function partytownLibDir(): Promise<string> {
   return libDirPath()
 }
 
+/** Version of the Partytown library (part of the renderer hash: the snippet is inlined). */
+export function partytownVersion(): string {
+  try {
+    return createRequire(import.meta.url)("@qwik.dev/partytown/package.json").version
+  } catch {
+    return "unknown"
+  }
+}
+
 /**
- * Copies the Partytown library to `public/~partytown` when it is used – and removes a stale copy
- * when it is not anymore.
+ * Copies the Partytown library to `public/~partytown` when it is used and removes the copy of a
+ * previous build when it is not anymore (`copiedBefore`; never files a site put there itself,
+ * e.g. from `static/~partytown`). Returns whether the library was copied.
  */
-export async function syncPartytownLib(publicDir: string, used: boolean): Promise<void> {
+export async function syncPartytownLib(
+  publicDir: string,
+  used: boolean,
+  copiedBefore = false,
+): Promise<boolean> {
   const dest = path.join(publicDir, PARTYTOWN_LIB_DIR)
   if (!used) {
-    await fs.promises.rm(dest, { recursive: true, force: true })
-    return
+    if (copiedBefore) await fs.promises.rm(dest, { recursive: true, force: true })
+    return false
   }
   const { copyLibFiles } = await import("@qwik.dev/partytown/utils")
   await copyLibFiles(dest, { debugDir: false })
+  return true
 }
 
 function parseHttpUrl(value: unknown): URL | null {
@@ -181,8 +199,13 @@ export async function handlePartytownProxy(
       res.end()
       return true
     }
-    // (fetch already decoded any content-encoding – third-party scripts are small)
-    const body = Buffer.from(await response.arrayBuffer())
+    // (fetch already decoded any content-encoding)
+    const body = await readLimited(response, MAX_BODY_BYTES)
+    if (!body) {
+      for (const name of FORWARD_RESPONSE_HEADERS) res.removeHeader(name)
+      sendText(res, 502, `"${target}" is larger than ${MAX_BODY_BYTES} bytes`)
+      return true
+    }
     res.setHeader("Content-Length", body.length)
     res.end(body)
   } catch (e) {
@@ -191,6 +214,50 @@ export async function handlePartytownProxy(
     else res.end()
   }
   return true
+}
+
+/** Reads a response body – `null` when it exceeds `limit` bytes. */
+async function readLimited(response: Response, limit: number): Promise<Buffer | null> {
+  const declared = Number(response.headers.get("content-length"))
+  if (declared > limit) {
+    await response.body?.cancel()
+    return null
+  }
+  if (!response.body) return Buffer.alloc(0)
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = response.body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > limit) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks)
+}
+
+/**
+ * Source of Partytown's `resolveUrl` config function: proxies scripts that third-party scripts
+ * load themselves inside the worker when they are allowed. Partytown passes config functions to
+ * its worker as source code (`new Function`), so the function is self-contained. The proxy URL
+ * uses the URL as configured, so it matches the redirects created for hosting providers.
+ */
+export function partytownResolveUrlSource(
+  basePath: string,
+  proxiedURLs: readonly unknown[],
+): string | undefined {
+  const allowed = allowList(proxiedURLs)
+  if (!allowed.size) return undefined
+  return `function (url, location, type) {
+  if (type !== "script" || url.origin === location.origin) return
+  var allowed = ${JSON.stringify(Object.fromEntries(allowed))}
+  if (!Object.prototype.hasOwnProperty.call(allowed, url.href)) return
+  return new URL(${JSON.stringify(`${basePath}${THIRD_PARTY_PROXY_PATH}?url=`)} + encodeURIComponent(allowed[url.href]), location.origin)
+}`
 }
 
 export interface PartytownSnippetOptions {
@@ -209,19 +276,9 @@ export async function createPartytownSnippet(
   options: PartytownSnippetOptions,
 ): Promise<(forward: string[]) => string> {
   const { partytownSnippet } = await import("@qwik.dev/partytown/integration")
-  const allowed = allowList(options.proxiedURLs)
   const config: Record<string, unknown> = { lib: `${options.basePath}/${PARTYTOWN_LIB_DIR}/` }
-  if (allowed.size) {
-    // Partytown passes config functions to its worker as source code (`new Function`), so the
-    // function has to be self-contained. The proxy URL uses the URL as configured, so it matches
-    // the redirects created for hosting providers.
-    config.resolveUrl = `function (url, location, type) {
-  if (type !== "script" || url.origin === location.origin) return
-  var allowed = ${JSON.stringify(Object.fromEntries(allowed))}
-  if (!Object.prototype.hasOwnProperty.call(allowed, url.href)) return
-  return new URL(${JSON.stringify(`${options.basePath}${THIRD_PARTY_PROXY_PATH}?url=`)} + encodeURIComponent(allowed[url.href]), location.origin)
-}`
-  }
+  const resolveUrl = partytownResolveUrlSource(options.basePath, options.proxiedURLs)
+  if (resolveUrl) config.resolveUrl = resolveUrl
   const cache = new Map<string, string>()
   return (forward) => {
     const key = forward.join("\0")

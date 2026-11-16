@@ -53,7 +53,14 @@ export async function serve(options: ServeOptions) {
       req.url = url
     }
     // Partytown: proxy for off-main-thread scripts (`partytownProxiedURLs`)
-    if (await handlePartytownProxy(req, res, proxiedURLs)) return
+    try {
+      if (await handlePartytownProxy(req, res, proxiedURLs)) return
+    } catch (e) {
+      reporter.error(`Proxying ${req.url} failed`, e as Error)
+      if (!res.headersSent) res.statusCode = 500
+      res.end()
+      return
+    }
     assets(req, res, () => {
       // client-only routes: serve the HTML of the page owning the matchPath
       const matched = matchRoutes.length ? (pick(matchRoutes, url.split("?")[0]!) as any) : null

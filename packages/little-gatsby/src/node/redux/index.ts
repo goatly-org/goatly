@@ -217,7 +217,14 @@ function reduce(s: State, action: Action) {
       break
     }
     case "CREATE_REDIRECT": {
-      s.redirects.push(action.payload)
+      // like Gatsby: identical redirects (e.g. from re-running createPages in develop) are kept once
+      const json = JSON.stringify(action.payload)
+      if (
+        !s.redirects.some(
+          (r: any) => r.fromPath === action.payload.fromPath && JSON.stringify(r) === json,
+        )
+      )
+        s.redirects.push(action.payload)
       break
     }
     case "SET_PLUGIN_STATUS": {

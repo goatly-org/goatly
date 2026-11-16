@@ -13,8 +13,14 @@ export const sourceNodes: GatsbyNode["sourceNodes"] = (
   options,
 ) => {
   const { count, label } = options as unknown as Options
+  // (incremental build tests change the price of product 2)
+  const bump = Number(process.env.KS_PRODUCT_2_PRICE_BUMP ?? 0)
   for (let i = 1; i <= count; i++) {
-    const data = { name: `${label} ${i}`, slug: `product-${i}`, price: i * 10 }
+    const data = {
+      name: `${label} ${i}`,
+      slug: `product-${i}`,
+      price: i * 10 + (i === 2 ? bump : 0),
+    }
     actions.createNode({
       ...data,
       id: createNodeId(`product-${i}`),

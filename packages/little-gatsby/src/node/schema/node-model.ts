@@ -2,6 +2,7 @@ import { isAbstractType, type GraphQLNamedType, type GraphQLSchema } from "../gq
 import { getDataStore, getNode } from "../datastore"
 import type { Node } from "../types"
 import { getNodeTypeNames, resolveFieldPath, runQuery } from "./query-engine"
+import { ALL_TYPES, QueryDependencies } from "../query/dependencies"
 
 const inlineObjectRoots = new WeakMap<object, string>()
 const trackedNodes = new WeakSet<object>()
@@ -36,20 +37,36 @@ export interface NodeModelOptions {
 export class LocalNodeModel {
   private getSchema: () => GraphQLSchema
   readonly path?: string
+  /** data dependencies of the running query (incremental query running) */
+  readonly dependencies?: QueryDependencies
   private customContext: Record<string, unknown>
 
-  constructor(options: NodeModelOptions, path?: string) {
+  constructor(options: NodeModelOptions, path?: string, dependencies?: QueryDependencies) {
     this.getSchema = options.schema
     this.customContext = options.customContext ?? {}
     this.path = path
+    this.dependencies = dependencies
   }
 
   get schema() {
     return this.getSchema()
   }
 
-  withContext({ path }: { path?: string } = {}) {
-    return new LocalNodeModel({ schema: this.getSchema, customContext: this.customContext }, path)
+  withContext({ path, dependencies }: { path?: string; dependencies?: QueryDependencies } = {}) {
+    return new LocalNodeModel(
+      { schema: this.getSchema, customContext: this.customContext },
+      path,
+      dependencies,
+    )
+  }
+
+  /** the same node model recording reads into `dependencies` */
+  withDependencies(dependencies: QueryDependencies) {
+    return new LocalNodeModel(
+      { schema: this.getSchema, customContext: this.customContext },
+      this.path,
+      dependencies,
+    )
   }
 
   private resolveType(type: unknown): GraphQLNamedType | undefined {
@@ -69,6 +86,8 @@ export class LocalNodeModel {
   getNodeById(args: { id: string; type?: unknown }, _pageDependencies?: unknown): Node | null {
     const { id, type } = args ?? ({} as any)
     if (!id) return null
+    // (also when the node does not exist yet: creating it changes the result)
+    this.dependencies?.addNode(id)
     const node = getNode(id)
     if (!node || !this.matchesType(node, type)) return null
     trackInlineObjects(node)
@@ -80,6 +99,7 @@ export class LocalNodeModel {
     if (!Array.isArray(ids)) return []
     const result: Node[] = []
     for (const id of ids) {
+      this.dependencies?.addNode(id)
       const node = getNode(id)
       if (node && this.matchesType(node, type)) {
         trackInlineObjects(node)
@@ -92,10 +112,15 @@ export class LocalNodeModel {
   /** @deprecated removed in Gatsby 5 – kept for older plugins */
   getAllNodes(args: { type?: string } = {}): Node[] {
     const ds = getDataStore()
-    if (!args.type) return ds.getNodes()
+    if (!args.type) {
+      this.dependencies?.addConnection(ALL_TYPES)
+      return ds.getNodes()
+    }
     const t = this.resolveType(args.type)
     if (!t) return []
-    return getNodeTypeNames(t, this.schema).flatMap((n) => ds.getNodesByType(n))
+    const typeNames = getNodeTypeNames(t, this.schema)
+    for (const n of typeNames) this.dependencies?.addConnection(n)
+    return typeNames.flatMap((n) => ds.getNodesByType(n))
   }
 
   async findAll(
@@ -143,7 +168,18 @@ export class LocalNodeModel {
     return getDataStore().getTypes()
   }
 
-  trackPageDependencies<T>(result: T, _pageDependencies?: unknown): T {
+  trackPageDependencies<T>(
+    result: T,
+    pageDependencies?: { path?: string; nodeId?: string; connectionType?: string },
+  ): T {
+    const deps = this.dependencies
+    if (!deps) return result
+    if (pageDependencies?.connectionType) deps.addConnection(pageDependencies.connectionType)
+    if (pageDependencies?.nodeId) deps.addNode(pageDependencies.nodeId)
+    if (!pageDependencies?.connectionType)
+      for (const node of Array.isArray(result) ? result : [result])
+        if (node && typeof node === "object" && (node as any).internal)
+          deps.addNode((node as any).id)
     return result
   }
 
@@ -156,6 +192,7 @@ export class LocalNodeModel {
     }
     let last: Node | undefined
     while (node) {
+      this.dependencies?.addNode(node.id)
       if (predicate?.(node)) return node
       last = node
       node = node.parent ? getNode(node.parent) : undefined

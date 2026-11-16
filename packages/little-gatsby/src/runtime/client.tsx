@@ -14,6 +14,7 @@ import {
 } from "./router"
 import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
+import { configurePartytown, markHydrated } from "./script"
 
 declare global {
   interface Window {
@@ -251,6 +252,7 @@ export async function startClient() {
   window.___replace = (to) => void navigateImpl(to, { replace: true })
   setNavigateImplementation((to, options) => navigateImpl(to, options))
   loader.setBuildHash(window.___buildHash ?? runtimeConfig.buildHash)
+  configurePartytown({ resolveUrl: runtimeConfig.partytownResolveUrl })
   if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"
 
   runner.apiRunner("onClientEntry")
@@ -354,6 +356,7 @@ export async function startClient() {
       lastCommittedLocation = id
       if (!initialRenderDone) {
         initialRenderDone = true
+        markHydrated()
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         runner.apiRunner("onInitialClientRender")
         const saved = sessionStorageScroll.read(loc.pathname, loc.key)

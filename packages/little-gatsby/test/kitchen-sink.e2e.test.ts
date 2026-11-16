@@ -57,6 +57,11 @@ function waitForOutput(child: ChildProcess, text: string, name: string) {
 
 async function newPage(browser: any) {
   const page = await browser.newPage()
+  // count Partytown update notifications
+  await page.addInitScript(() => {
+    ;(window as any).__ptupdates = 0
+    window.addEventListener("ptupdate", () => (window as any).__ptupdates++)
+  })
   const errors: string[] = []
   page.on("console", (m: any) => {
     if (m.type() === "error") errors.push(m.text())
@@ -151,6 +156,82 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, slices, pathPre
   })
 })
 
+describe("e2e: kitchen sink incremental builds", () => {
+  const buildSite = (env: Record<string, string> = {}) =>
+    execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+      cwd: site,
+      encoding: "utf8",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
+    })
+  const line = (out: string, re: RegExp) => out.split("\n").find((l) => re.test(l)) ?? ""
+  const queriesRun = (out: string) => {
+    const sequential = /run page queries - [\d.]+s - (\d+)\//.exec(out)
+    if (sequential) return Number(sequential[1])
+    return Number(/(\d+) queries/.exec(line(out, /run page queries and build static HTML/))?.[1])
+  }
+  const htmlUnchanged = (out: string) =>
+    Number(/(\d+) unchanged/.exec(line(out, /static HTML/))?.[1] ?? 0)
+  const pageData = (p: string) => JSON.parse(read(`page-data/${p}/page-data.json`)).result.data
+
+  afterAll(() => {
+    // leave the fixture as the other tests expect it
+    buildSite()
+  })
+
+  it("runs no queries and renders nothing when nothing changed", () => {
+    const out = buildSite()
+    expect(queriesRun(out)).toBe(0)
+    expect(htmlUnchanged(out)).toBe(6)
+  })
+
+  it("re-runs only the queries depending on changed nodes", () => {
+    const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5" })
+    // the product-2 page (depends on its node) and the index (depends on all Product nodes)
+    expect(queriesRun(out)).toBe(2)
+    expect(htmlUnchanged(out)).toBe(4)
+    expect(read("products/product-2/index.html")).toContain("$25")
+    expect(read("index.html")).toContain("$25")
+    expect(pageData("products/product-1").product.priceLabel).toBe("$10")
+    const back = buildSite()
+    expect(queriesRun(back)).toBe(2)
+    expect(read("products/product-2/index.html")).toContain("$20")
+  })
+
+  it("renders pages with unchanged queries from their page-data when the HTML is missing", () => {
+    fs.rmSync(path.join(site, "public/about/index.html"))
+    fs.rmSync(path.join(site, "public/page-data/products/product-3"), { recursive: true })
+    const out = buildSite()
+    // product-3 lost its result: its query runs again
+    expect(queriesRun(out)).toBe(1)
+    expect(htmlUnchanged(out)).toBe(4)
+    expect(read("about/index.html")).toContain("About</h1>")
+    expect(pageData("products/product-3").product.priceLabel).toBe("$30")
+  })
+
+  it("works the same with parallel query running", () => {
+    const parallel = {
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    }
+    const out = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })
+    expect(out).toContain("run page queries and build static HTML")
+    expect(queriesRun(out)).toBe(2)
+    expect(htmlUnchanged(out)).toBe(4)
+    expect(read("index.html")).toContain("$27")
+    fs.rmSync(path.join(site, "public/about/index.html"))
+    const again = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })
+    // no queries: the parallel path is not even used
+    expect(queriesRun(again)).toBe(0)
+    expect(htmlUnchanged(again)).toBe(5)
+    expect(read("about/index.html")).toContain("About</h1>")
+    const state = JSON.parse(
+      fs.readFileSync(path.join(site, ".cache/data/query-state.json"), "utf8"),
+    )
+    expect(state.pages["/"].c).toEqual(["Product"])
+    expect(state.pages["/products/product-2"].n).toHaveLength(1)
+  })
+})
+
 describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serve)", () => {
   let server: ChildProcess
   let thirdParty: http.Server
@@ -190,6 +271,8 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     // forwarded functions are stubbed on the main thread
     expect(await page.evaluate(() => typeof (window as any).ptEvents?.push)).toBe("function")
     await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    // Partytown found the server-rendered scripts itself – no update notification while hydrating
+    expect(await page.evaluate(() => (window as any).__ptupdates)).toBe(0)
     expect(errors).toEqual([])
     await page.close()
   })
@@ -206,11 +289,14 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
       .poll(() => page.textContent("#pt-third-party-target"))
       .toBe("third-party script ran")
     expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
-    // navigating away and back renders (and runs) the scripts again
+    // like the other strategies, a script runs once per session: navigating away and back renders
+    // it as already executed
     await page.click("#to-about")
     await page.waitForSelector("#to-partytown")
     await page.click("#to-partytown")
-    await expect.poll(() => page.textContent("#pt-inline-target")).toBe("inline script ran")
+    await page.waitForSelector("#pt-inline", { state: "attached" })
+    expect(await page.getAttribute("#pt-inline", "type")).toBe("text/partytown-x")
+    expect(await page.textContent("#pt-inline-target")).toBe("pending")
     expect(await page.$$("script[data-partytown]")).toHaveLength(1)
     expect(errors).toEqual([])
     await page.close()

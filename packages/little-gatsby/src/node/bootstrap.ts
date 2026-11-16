@@ -140,7 +140,10 @@ async function loadSiteAndPlugins(
       directory,
       command: options.command,
       sitePackageJson,
-      prefixPaths: !!options.prefixPaths || process.env.PREFIX_PATHS === "true",
+      // like Gatsby, `develop` serves the site without the path prefix
+      prefixPaths:
+        options.command !== "develop" &&
+        (!!options.prefixPaths || process.env.PREFIX_PATHS === "true"),
       host: options.host ?? "localhost",
       port: options.port ?? 8000,
       verbose: !!options.verbose,

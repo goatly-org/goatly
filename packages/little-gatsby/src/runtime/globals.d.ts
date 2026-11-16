@@ -41,6 +41,12 @@ declare module "virtual:little-gatsby/redirects" {
   export default redirects
 }
 declare module "virtual:little-gatsby/runtime-config" {
-  const config: { buildHash: string; dev: boolean; devSSR: boolean }
+  const config: {
+    buildHash: string
+    dev: boolean
+    devSSR: boolean
+    /** source of Partytown's `resolveUrl` (proxied third-party scripts) */
+    partytownResolveUrl?: string
+  }
   export default config
 }

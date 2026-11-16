@@ -1,6 +1,6 @@
 import { store } from "../redux"
 import type { InternalPluginDefinition } from "../plugins/load-plugins"
-import { partytownRedirects } from "../partytown"
+import { isProxiedUrlAllowed, partytownRedirects } from "../partytown"
 
 /**
  * `partytown`: like Gatsby's internal plugin, creates a status 200 redirect (rewrite) for
@@ -12,6 +12,15 @@ export function createPartytownPlugin(): InternalPluginDefinition {
     name: "partytown",
     resolve: "partytown",
     module: {
+      onPreBootstrap({ reporter }: any) {
+        const { partytownProxiedURLs = [] } = store.getState().config
+        for (const url of partytownProxiedURLs) {
+          if (!isProxiedUrlAllowed(url, [url]))
+            reporter.warn(
+              `"partytownProxiedURLs" contains "${url}", which is not an absolute http(s) URL – it is ignored.`,
+            )
+        }
+      },
       createPages({ actions }: any) {
         const { partytownProxiedURLs = [] } = store.getState().config
         for (const redirect of partytownRedirects(partytownProxiedURLs))

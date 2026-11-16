@@ -10,6 +10,7 @@ import {
   type GraphQLSchema,
 } from "../gql"
 import { createGraphQLContext, getSchema } from "../schema"
+import type { QueryDependencies } from "./dependencies"
 
 const documentCache = new Map<
   string,
@@ -51,10 +52,15 @@ export interface QueryResult {
  * Runs a GraphQL query against the current schema. Documents are parsed and
  * validated once and cached (page templates execute the same query many times).
  */
+/**
+ * Runs a GraphQL query against the site's schema. With `dependencies` the nodes and node types
+ * the query reads are recorded (incremental query running).
+ */
 export async function runGraphQL(
   query: string | DocumentNode,
   variables: Record<string, unknown> = {},
   path?: string,
+  dependencies?: QueryDependencies,
 ): Promise<QueryResult> {
   const schema = getSchema()
   if (typeof query !== "string") {
@@ -62,7 +68,7 @@ export async function runGraphQL(
       schema,
       document: query,
       variableValues: variables,
-      contextValue: createGraphQLContext(path),
+      contextValue: createGraphQLContext(path, dependencies),
     }) as Promise<QueryResult>
   }
   const { document, errors } = prepare(query, schema)
@@ -71,7 +77,7 @@ export async function runGraphQL(
     schema,
     document,
     variableValues: variables,
-    contextValue: createGraphQLContext(path),
+    contextValue: createGraphQLContext(path, dependencies),
   }) as Promise<QueryResult>
 }
 

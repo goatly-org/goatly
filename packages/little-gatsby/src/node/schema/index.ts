@@ -21,6 +21,7 @@ import {
 } from "graphql-compose"
 import { apiRunnerNode } from "../api-runner"
 import { getDataStore, getNodesByType } from "../datastore"
+import type { QueryDependencies } from "../query/dependencies"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { GraphQLDate } from "./date"
@@ -523,9 +524,12 @@ export async function buildSchema(): Promise<GraphQLSchema> {
 }
 
 /** Creates the GraphQL context passed to resolvers. */
-export function createGraphQLContext(path?: string) {
+export function createGraphQLContext(path?: string, dependencies?: QueryDependencies) {
   const customContext = store.getState().schemaCustomization.context
-  const nodeModel = new LocalNodeModel({ schema: getSchema, customContext }).withContext({ path })
+  const nodeModel = new LocalNodeModel({ schema: getSchema, customContext }).withContext({
+    path,
+    dependencies,
+  })
   return { ...customContext, nodeModel, path }
 }
 

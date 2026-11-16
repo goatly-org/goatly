@@ -47,6 +47,29 @@ export function createDataBridgePlugin(): InternalPluginDefinition {
           }
         `)
       },
+      createResolvers({ createResolvers }: any) {
+        // Like Gatsby: the Site node does not change on every build (queries using `site` stay
+        // cached by incremental query running), `buildTime` comes from SiteBuildMetadata.
+        createResolvers({
+          Site: {
+            buildTime: {
+              type: "Date",
+              resolve(source: any, args: any, context: any, info: any) {
+                const meta = context.nodeModel.getNodeById({
+                  id: "SiteBuildMetadata",
+                  type: "SiteBuildMetadata",
+                })
+                return info.originalResolver(
+                  { ...source, buildTime: meta?.buildTime },
+                  args,
+                  context,
+                  info,
+                )
+              },
+            },
+          },
+        })
+      },
       sourceNodes({ actions }: any) {
         const { createNode } = actions
         const { config, program, flattenedPlugins } = store.getState()
@@ -87,7 +110,6 @@ export function createDataBridgePlugin(): InternalPluginDefinition {
           jsxRuntime: config.jsxRuntime,
           trailingSlash: config.trailingSlash,
           graphqlTypegen: !!config.graphqlTypegen,
-          buildTime,
         }
         createNode({
           ...site,

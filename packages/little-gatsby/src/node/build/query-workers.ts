@@ -1,32 +1,37 @@
 import { Worker } from "node:worker_threads"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
-import type { Page } from "../types"
 import type {
   FromWorker,
+  QueryError,
+  QueryRecord,
   QueryWorkerData,
   ToWorker,
   WorkerRenderJob,
   WorkerRenderResult,
+  WorkItem,
 } from "./query-worker"
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
 const QUERY_BATCH = 50
 
 export interface QueryWorkersRunResult {
-  queryErrors: Array<{ pagePath: string; message: string }>
+  queryErrors: QueryError[]
+  /** the queries that ran, with their data dependencies */
+  queries: QueryRecord[]
   render: WorkerRenderResult
 }
 
 export interface QueryWorkers {
   size: number
   /**
-   * Runs all page queries (work stealing in batches) and renders the pages in the same workers.
+   * Runs the page queries (work stealing in batches) and renders the pages in the same workers.
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built), afterwards each
-   * batch is queried, rendered and written immediately.
+   * batch is queried, rendered and written immediately. Items with a `resultHash` (still valid
+   * query results) are only rendered – when their HTML is outdated.
    */
   run(
-    pages: Page[],
+    items: WorkItem[],
     renderJob: Promise<WorkerRenderJob>,
     progress: { onQueried(n: number): void; onRendered(n: number): void },
   ): Promise<QueryWorkersRunResult>
@@ -70,10 +75,11 @@ export function createQueryWorkers(
 
   return {
     size: count,
-    async run(pages, renderJob, progress) {
+    async run(items, renderJob, progress) {
       await Promise.all(workers.map((w) => w.ready))
       const total: QueryWorkersRunResult = {
         queryErrors: [],
+        queries: [],
         render: { rendered: 0, skipped: 0, digests: {}, partytownPages: [], errors: [] },
       }
       const merge = (r: WorkerRenderResult) => {
@@ -110,10 +116,10 @@ export function createQueryWorkers(
               )
               const sendNext = async () => {
                 if (failed) return reject(failed)
-                if (next < pages.length) {
-                  const batch = pages.slice(next, next + QUERY_BATCH)
+                if (next < items.length) {
+                  const batch = items.slice(next, next + QUERY_BATCH)
                   next += batch.length
-                  w.post({ type: "query", id: id++, pages: batch })
+                  w.post({ type: "query", id: id++, items: batch })
                   return
                 }
                 // all pages dispatched: make sure the render config reached the worker, then finish
@@ -129,7 +135,8 @@ export function createQueryWorkers(
               w.setHandler((msg) => {
                 if (msg.type === "batch") {
                   total.queryErrors.push(...msg.queryErrors)
-                  if (msg.queried) progress.onQueried(msg.queried)
+                  for (const q of msg.queries) total.queries.push(q)
+                  if (msg.handled) progress.onQueried(msg.handled)
                   merge(msg.render)
                   if (msg.id !== undefined) void sendNext()
                 } else if (msg.type === "finished") resolve()

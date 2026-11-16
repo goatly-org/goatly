@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
@@ -35,9 +34,20 @@ export interface WorkerRenderResult {
   errors: Array<{ pagePath: string; message: string; stack?: string }>
 }
 
+/** a page whose query has to run (`resultHash` unset) or whose cached result is still valid */
+export interface WorkItem {
+  page: Page
+  resultHash?: string
+}
+
+/** [pagePath, resultHash, node ids, connection types] of a query that ran */
+export type QueryRecord = [string, string, string[], string[]]
+
+export type QueryError = { pagePath: string; message: string }
+
 /** messages main → worker */
 export type ToWorker =
-  | { type: "query"; id: number; pages: Page[] }
+  | { type: "query"; id: number; items: WorkItem[] }
   | { type: "render"; job: WorkerRenderJob }
   | { type: "finish" }
 
@@ -48,20 +58,21 @@ export type FromWorker =
   | {
       type: "batch"
       id?: number
-      queried: number
-      queryErrors: Array<{ pagePath: string; message: string }>
+      /** number of work items handled */
+      handled: number
+      /** the queries that ran (with their dependencies) */
+      queries: QueryRecord[]
+      queryErrors: QueryError[]
       render: WorkerRenderResult
     }
   | { type: "finished" }
 
-function hashString(s: string) {
-  return createHash("sha1").update(s).digest("hex").slice(0, 16)
-}
-
 /**
  * Query worker (parallel query running): rebuilds the data layer from the node snapshot, runs
- * page queries and – as soon as the main thread sent the renderer config – renders each batch
- * right after querying it. Query results therefore never accumulate for the whole site.
+ * page queries (recording their data dependencies) and – as soon as the main thread sent the
+ * renderer config – renders each batch right after querying it. Query results therefore never
+ * accumulate for the whole site. Pages with a still valid query result (incremental builds) are
+ * rendered from their existing page-data.json when their HTML is outdated.
  */
 async function main(data: QueryWorkerData) {
   const port = parentPort!
@@ -72,17 +83,23 @@ async function main(data: QueryWorkerData) {
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
     const { persistCaches } = await import("../cache")
+    const { getNode } = await import("../datastore")
+    const { QueryDependencies } = await import("../query/dependencies")
+    const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
+      await import("./incremental")
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
       workerId: data.workerId,
     })
 
+    type Item = { page: Page; resultHash: string; resultJson?: string }
     let job: WorkerRenderJob | undefined
     let renderer: Awaited<ReturnType<typeof createRenderer>> | undefined
     let assets: InstanceType<typeof AssetResolver> | undefined
-    /** query results waiting for the renderer bundle */
-    let buffered: Array<{ page: Page; resultJson: string }> = []
+    /** results waiting for the renderer bundle (`resultJson` unset: cached result) */
+    let buffered: Item[] = []
+    let previousPartytown = new Set<string>()
 
     const emptyResult = (): WorkerRenderResult => ({
       rendered: 0,
@@ -92,33 +109,61 @@ async function main(data: QueryWorkerData) {
       errors: [],
     })
 
-    let previousPartytown = new Set<string>()
+    async function runQuery(page: Page, queries: QueryRecord[], errors: QueryError[]) {
+      const query = data.componentQueries[page.componentPath]
+      let resultData: unknown
+      const deps = new QueryDependencies()
+      if (query) {
+        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        if (res.errors?.length) {
+          errors.push({
+            pagePath: page.path,
+            message: res.errors.map((e) => e.message).join("\n"),
+          })
+        }
+        resultData = res.data
+      }
+      const resultJson = JSON.stringify({ data: resultData, pageContext: page.context })
+      const resultHash = hashString(resultJson)
+      const { n, c } = serializeDependencies(deps, (id) => getNode(id)?.internal.type)
+      queries.push([page.path, resultHash, n, c])
+      return { page, resultHash, resultJson }
+    }
 
     async function render(
-      items: Array<{ page: Page; resultJson: string }>,
+      items: Item[],
+      queries: QueryRecord[],
+      errors: QueryError[],
     ): Promise<WorkerRenderResult> {
       const out = emptyResult()
       if (!job || !renderer || !assets) return out
       const tasks: RenderTask[] = []
-      for (const { page, resultJson } of items) {
+      for (let item of items) {
+        const { page } = item
         const slicesMap = { ...job.defaultSlicesMap, ...page.slices }
         const htmlFile = generateHtmlPath(job.publicDir, page.path)
         const pageDataFile = generatePageDataPath(job.publicDir, page.path)
-        const digest = hashString(
-          `${page.componentChunkName}|${page.matchPath ?? ""}|${resultJson}|${JSON.stringify(slicesMap)}`,
-        )
-        out.digests[page.path] = digest
+        let digest = htmlDigest(page, slicesMap, item.resultHash)
         if (
           job.previous?.ssrHash === job.ssrHash &&
           job.previous.pages[page.path] === digest &&
           fs.existsSync(htmlFile) &&
           fs.existsSync(pageDataFile)
         ) {
+          out.digests[page.path] = digest
           out.skipped++
           // unchanged pages keep using Partytown if they did before
           if (previousPartytown.has(page.path)) out.partytownPages.push(page.path)
           continue
         }
+        let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
+        if (resultJson === undefined) {
+          // the cached result is gone: run the query after all
+          item = await runQuery(page, queries, errors)
+          resultJson = item.resultJson!
+          digest = htmlDigest(page, slicesMap, item.resultHash)
+        }
+        out.digests[page.path] = digest
         const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
         tasks.push({
           pagePath: page.path,
@@ -143,35 +188,24 @@ async function main(data: QueryWorkerData) {
 
     async function handle(msg: ToWorker) {
       if (msg.type === "query") {
-        const queryErrors: Array<{ pagePath: string; message: string }> = []
-        const items = await Promise.all(
-          msg.pages.map(async (page) => {
-            const query = data.componentQueries[page.componentPath]
-            let resultData: unknown
-            if (query) {
-              const res = await runGraphQL(query, { ...page, ...page.context }, page.path)
-              if (res.errors?.length) {
-                queryErrors.push({
-                  pagePath: page.path,
-                  message: res.errors.map((e) => e.message).join("\n"),
-                })
-              }
-              resultData = res.data
-            }
-            return {
-              page,
-              resultJson: JSON.stringify({ data: resultData, pageContext: page.context }),
-            }
-          }),
+        const errors: QueryError[] = []
+        const queries: QueryRecord[] = []
+        const items: Item[] = await Promise.all(
+          msg.items.map((item) =>
+            item.resultHash !== undefined
+              ? { page: item.page, resultHash: item.resultHash }
+              : runQuery(item.page, queries, errors),
+          ),
         )
         let result = emptyResult()
-        if (job) result = await render(items)
+        if (job) result = await render(items, queries, errors)
         else buffered.push(...items)
         port.postMessage({
           type: "batch",
           id: msg.id,
-          queried: msg.pages.length,
-          queryErrors,
+          handled: msg.items.length,
+          queries,
+          queryErrors: errors,
           render: result,
         } satisfies FromWorker)
         return
@@ -183,11 +217,14 @@ async function main(data: QueryWorkerData) {
         renderer = await createRenderer(job.renderer)
         const pending = buffered
         buffered = []
-        const result = await render(pending)
+        const errors: QueryError[] = []
+        const queries: QueryRecord[] = []
+        const result = await render(pending, queries, errors)
         port.postMessage({
           type: "batch",
-          queried: 0,
-          queryErrors: [],
+          handled: 0,
+          queries,
+          queryErrors: errors,
           render: result,
         } satisfies FromWorker)
         return
@@ -211,7 +248,9 @@ async function main(data: QueryWorkerData) {
           }
           port.postMessage({
             type: "batch",
-            queried: msg.type === "query" ? msg.pages.length : 0,
+            id: msg.type === "query" ? msg.id : undefined,
+            handled: msg.type === "query" ? msg.items.length : 0,
+            queries: [],
             queryErrors: [],
             render: { ...emptyResult(), errors: [error] },
           } satisfies FromWorker)

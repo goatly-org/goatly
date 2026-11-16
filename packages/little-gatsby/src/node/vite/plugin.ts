@@ -8,6 +8,7 @@ import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
 import { runtimeDir } from "./paths"
+import { partytownResolveUrlSource } from "../partytown"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -127,7 +128,12 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         return `export default ${JSON.stringify(state.redirects.filter((r) => r.redirectInBrowser))}\n`
       }
       if (name === VIRTUAL.runtimeConfig) {
-        return `export default ${JSON.stringify({ buildHash: ctx.buildHash, dev: ctx.command === "develop", devSSR: ctx.devSSR })}\n`
+        const { config, program } = store.getState()
+        const partytownResolveUrl = partytownResolveUrlSource(
+          program.prefixPaths ? config.pathPrefix || "" : "",
+          config.partytownProxiedURLs ?? [],
+        )
+        return `export default ${JSON.stringify({ buildHash: ctx.buildHash, dev: ctx.command === "develop", devSSR: ctx.devSSR, partytownResolveUrl })}\n`
       }
       if (name.startsWith(VIRTUAL.staticQueryPrefix)) {
         const hash = name.slice(VIRTUAL.staticQueryPrefix.length)
