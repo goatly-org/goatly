@@ -30,6 +30,12 @@ export default {
 Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `sqliteCacheMb` (SQLite
 page cache per connection, default 64).
 
+See also [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) (the same approach on
+LMDB, faster, with a native dependency) and
+[`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory) (nodes in RAM,
+shared by all threads, no native dependency), compared in the
+[root README](../../README.md#large-sites-datastores).
+
 ## Things to know
 
 - **Nodes are immutable.** Writes are buffered and serialized in batches of 1,000. After that, reads

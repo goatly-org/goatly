@@ -198,7 +198,8 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   // ... all Gatsby options ...
-  datastore: myLmdbStore, // pluggable node storage (DataStore interface, see types)
+  datastore: sharedMemoryDataStore(), // node storage, default: in memory. Large sites: the packages
+  // little-gatsby-datastore-shared-memory, -lmdb and -sqlite, or your own (DataStore interface)
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
   parallelQueryRunning: true, // default: on for 500+ pages

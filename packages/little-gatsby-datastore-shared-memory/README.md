@@ -43,8 +43,11 @@ Options: `dir` (directory of the persisted files, default `<cacheDir>/data/share
 | Memory bounded independent of nodes | no                        | no (~1.5 KB of RAM per node)        | yes (page cache)                        | yes (page cache)                            |
 
 Pick shared-memory when the nodes (encoded, roughly the size of the `.cache/data` folder) fit
-comfortably into RAM, lmdb when they don't. Both are faster than sqlite (see the
-[root README](../../README.md#large-sites-datastores) for build numbers).
+comfortably into RAM, lmdb when they don't. With the benchmark site and 100k posts (300k nodes),
+shared-memory builds faster than every other store when the build is cold or nothing changed, and
+needs 21–27% less memory than the memory store; three query workers start in 1.1 s and add 0.5 GB
+(memory store: 4.8 s and 2.5 GB). See the [root README](../../README.md#large-sites-datastores) for
+all numbers.
 
 ## Things to know
 
