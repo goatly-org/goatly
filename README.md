@@ -79,6 +79,8 @@ Where the time goes (cold build):
 
 Notes:
 
+- On **Bun 1.4.4** (`bun --bun gatsby build`) little-gatsby takes 49.4 s cold (2.1 GB peak PSS) and 6.6 s
+  warm with nothing changed (1.0 GB).
 - Both runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
   With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
   one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
