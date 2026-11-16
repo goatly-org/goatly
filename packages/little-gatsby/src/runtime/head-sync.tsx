@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { escapeRawText } from "./head-markup"
 import { HEAD_ATTRIBUTE, VALID_HEAD_TAGS } from "./react-compat"
 
 const warned = new Set<string>()
@@ -15,13 +16,22 @@ function warnInvalid(name: string) {
 function isEqualHeadNode(existing: Element, next: Element) {
   if (next.nodeName === "NOSCRIPT")
     return existing.cloneNode(false).isEqualNode(next.cloneNode(false))
-  const nonce = next.getAttribute("nonce")
+  let candidate = next
+  if (next.nodeName === "SCRIPT" || next.nodeName === "STYLE") {
+    // the server wrote the text with `</script` escaped (see head-markup.ts)
+    const text = escapeRawText(next.nodeName.toLowerCase(), next.textContent ?? "")
+    if (text !== next.textContent) {
+      candidate = next.cloneNode(false) as Element
+      candidate.textContent = text
+    }
+  }
+  const nonce = candidate.getAttribute("nonce")
   if (nonce && !existing.getAttribute("nonce")) {
-    const clone = next.cloneNode(true) as HTMLElement
+    const clone = candidate.cloneNode(true) as HTMLElement
     clone.setAttribute("nonce", "")
     return (existing as HTMLElement).nonce === nonce && existing.isEqualNode(clone)
   }
-  return existing.isEqualNode(next)
+  return existing.isEqualNode(candidate)
 }
 
 function collectHeadNodes(root: Element, out: Element[], ids: Map<string, number>) {

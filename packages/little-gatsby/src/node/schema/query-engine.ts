@@ -345,6 +345,12 @@ function treeNeedsResolve(
   schema: GraphQLSchema,
   seen = new Set<string>(),
 ): boolean {
+  // an interface query filters/sorts each node like its own type: the implementing types'
+  // resolvers count (like Gatsby)
+  if (type && isInterfaceType(type)) {
+    for (const t of schema.getPossibleTypes(type) as readonly GraphQLNamedType[])
+      if (treeNeedsResolve(tree, t, schema, seen)) return true
+  }
   const fields = fieldsOf(type)
   if (!fields) return isAbstractType(type as any)
   for (const [field, sub] of tree) {
@@ -497,20 +503,26 @@ function findIndexableEq(
   filter: any,
   type: GraphQLNamedType,
   prefix: string[] = [],
+  schema?: GraphQLSchema,
 ): { path: string[]; value: unknown } | undefined {
   const fields = fieldsOf(type)
   if (!fields || !filter) return undefined
+  const possible =
+    schema && isInterfaceType(type)
+      ? (schema.getPossibleTypes(type) as readonly GraphQLNamedType[])
+      : []
   for (const [key, value] of Object.entries(filter)) {
     if (value == null || typeof value !== "object") continue
     const def = fields[key]
     if (!def || hasCustomResolver(def)) continue
+    if (possible.some((t) => fieldsOf(t)?.[key] && hasCustomResolver(fieldsOf(t)![key]!))) continue
     const named = getNamedType(def.type)
     if (isLeafType(named)) {
       const eq = (value as any).eq
       if (eq !== undefined && eq !== null && typeof eq !== "object")
         return { path: [...prefix, key], value: eq }
     } else if (!("elemMatch" in value) && isObjectType(named)) {
-      const found = findIndexableEq(value, named, [...prefix, key])
+      const found = findIndexableEq(value, named, [...prefix, key], schema)
       if (found) return found
     }
   }
@@ -576,6 +588,8 @@ async function runQueryInternal(
   const filter = args.query?.filter
   const sorts = normalizeSort(args.query?.sort)
   const hasFilter = !!filter && Object.keys(filter).length > 0
+  // (results are cached for the data the query started with)
+  const version = dataVersion
 
   // `x(id: { eq })` – the most common page query: a direct lookup
   const id = idEq(filter)
@@ -590,14 +604,14 @@ async function runQueryInternal(
 
   let cacheKey: string | undefined
   if (!hasFilter && !sorts.length) return { nodes: getNodesForTypes(typeNames) }
-  const indexable = hasFilter ? findIndexableEq(filter, type) : undefined
+  const indexable = hasFilter ? findIndexableEq(filter, type, [], schema) : undefined
   let nodes: Node[]
   if (indexable) {
     const index = getIndex(typeNames, indexable.path)
     nodes = index.get(indexable.value) ?? []
   } else {
     // a cached result first: building the candidate list is O(nodes)
-    cacheKey = `${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
+    cacheKey = `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
     const cached = resultCache.get(cacheKey)
     if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
     nodes = getNodesForTypes(typeNames)
@@ -686,7 +700,7 @@ async function runQueryInternal(
   const result = pairs.map((p) => p.node)
   if (cacheKey) {
     if (resultCache.size >= MAX_RESULT_CACHE) resultCache.delete(resultCache.keys().next().value!)
-    resultCache.set(cacheKey, { version: dataVersion, value: result, deps })
+    resultCache.set(cacheKey, { version, value: result, deps })
   }
   return { nodes: result, deps }
 }
@@ -723,6 +737,8 @@ const lazyIndexCache = new Map<string, { version: number; index: Map<unknown, st
 type LazyViews = {
   version: number
   complete: boolean
+  /** the full scan in progress (concurrent queries wait for it) */
+  scanning?: Promise<void>
   views: Map<string, { view: any; counter: number }>
 }
 const lazyViewCache = new Map<string, LazyViews>()
@@ -811,7 +827,7 @@ async function lazyViews(
   rc: ResolveContext,
   ids?: string[],
 ): Promise<LazyViews> {
-  const key = `${typeNames.join("|")}::${treeKey(tree)}`
+  const key = `${type.name}::${typeNames.join("|")}::${treeKey(tree)}`
   let entry = lazyViewCache.get(key)
   if (!entry || entry.version !== dataVersion) {
     entry = { version: dataVersion, complete: false, views: new Map() }
@@ -845,23 +861,36 @@ async function lazyViews(
       views.set(node.id, { view: await viewOf(node), counter: node.internal.counter ?? 0 })
     return entry
   }
-  const ds = getDataStore()
-  for (const t of typeNames) {
-    const batch: Promise<void>[] = []
-    for (const node of ds.iterateNodesByType(t)) {
-      if (views.has(node.id)) continue
-      batch.push(
-        viewOf(node).then((view) => {
-          views.set(node.id, { view, counter: node.internal.counter ?? 0 })
-        }),
-      )
-      // resolvers may be async: bounded concurrency keeps memory flat
-      if (batch.length >= 256) await Promise.all(batch.splice(0))
-    }
-    await Promise.all(batch)
+  if (entry.scanning) {
+    await entry.scanning
+    return entry
   }
-  entry.complete = true
-  return entry
+  const ds = getDataStore()
+  const target = entry
+  target.scanning = (async () => {
+    for (const t of typeNames) {
+      const batch: Promise<void>[] = []
+      for (const node of ds.iterateNodesByType(t)) {
+        if (views.has(node.id)) continue
+        batch.push(
+          viewOf(node).then((view) => {
+            views.set(node.id, { view, counter: node.internal.counter ?? 0 })
+          }),
+        )
+        // resolvers may be async: bounded concurrency keeps memory flat
+        if (batch.length >= 256) await Promise.all(batch.splice(0))
+      }
+      await Promise.all(batch)
+    }
+    // (nodes changed during the scan: the views are not complete for the new data)
+    if (target.version === dataVersion) target.complete = true
+  })()
+  try {
+    await target.scanning
+  } finally {
+    target.scanning = undefined
+  }
+  return target
 }
 
 async function runLazyQueryIds(
@@ -880,11 +909,12 @@ async function runLazyQueryIds(
   }
   if (!hasFilter && !sorts.length) return { ids: lazyIds(typeNames) }
 
-  const cacheKey = `${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
+  const cacheKey = `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
+  const version = dataVersion
   const cached = lazyResultCache.get(cacheKey)
   if (cached && cached.version === dataVersion) return { ids: cached.ids, deps: cached.deps }
 
-  const indexable = hasFilter ? findIndexableEq(filter, type) : undefined
+  const indexable = hasFilter ? findIndexableEq(filter, type, [], rc.schema) : undefined
   const candidates = indexable
     ? (lazyIndex(typeNames, indexable.path).get(indexable.value) ?? [])
     : undefined
@@ -938,7 +968,7 @@ async function runLazyQueryIds(
   const ids = entries.map((e) => e.id)
   if (lazyResultCache.size >= MAX_RESULT_CACHE)
     lazyResultCache.delete(lazyResultCache.keys().next().value!)
-  lazyResultCache.set(cacheKey, { version: dataVersion, ids, deps })
+  lazyResultCache.set(cacheKey, { version, ids, deps })
   return { ids, deps }
 }
 

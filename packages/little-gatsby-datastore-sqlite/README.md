@@ -46,4 +46,5 @@ page cache per connection, default 64).
   nodes at once, as with any store.
 - The database is a cache. It is rebuilt when little-gatsby's cache is invalidated, when the schema
   version changes, and when it was written by the other runtime (Node.js and Bun serialize values
-  differently).
+  differently). Nodes of a run that did not finish (a crash, Ctrl+C while sourcing) are not
+  restored: the next run starts empty instead of trusting a half-written state.

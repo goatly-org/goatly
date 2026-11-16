@@ -103,6 +103,25 @@ export interface TypeMetadata {
   mediaTypes: Set<string>
 }
 
+/** the types of the parents of a type's nodes (from the store's indexes when it has them) */
+export function collectParentTypes(typeName: string): Set<string> {
+  const ds = getDataStore()
+  const types = new Set<string>()
+  if (typeof ds.getNodeIdsByType === "function" && typeof ds.getNodeParent === "function") {
+    for (const id of ds.getNodeIdsByType(typeName)) {
+      const parent = ds.getNodeParent(id)
+      const type = parent ? nodeTypeOf(parent) : undefined
+      if (type) types.add(type)
+    }
+    return types
+  }
+  for (const node of ds.iterateNodesByType(typeName)) {
+    const type = node.parent ? nodeTypeOf(node.parent) : undefined
+    if (type) types.add(type)
+  }
+  return types
+}
+
 export function collectTypeMetadata(typeName: string): TypeMetadata {
   const meta: TypeMetadata = {
     typeName,

@@ -51,6 +51,17 @@ export class MemoryDataStore implements DataStore {
   iterateNodesByType(typeName: string): Iterable<Node> {
     return this.byType.get(typeName)?.values() ?? []
   }
+  /** node ids of a type in insertion order */
+  getNodeIdsByType(typeName: string): string[] {
+    return [...(this.byType.get(typeName)?.keys() ?? [])]
+  }
+  getNodeType(id: string): string | undefined {
+    return this.nodes.get(id)?.internal.type
+  }
+  getNodeParent(id: string): string | null | undefined {
+    const node = this.nodes.get(id)
+    return node ? node.parent || null : undefined
+  }
   setNode(node: Node, oldNode?: Node) {
     if (oldNode && oldNode.internal.type !== node.internal.type) {
       this.byType.get(oldNode.internal.type)?.delete(oldNode.id)

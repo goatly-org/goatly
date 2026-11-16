@@ -155,7 +155,12 @@ export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
  */
 const changedTypes = new Set<string>()
 let storeEpoch = 0
+/** number of node changes since the process started (monotonic) */
+let nodeChangeCount = 0
 
+export function getNodeChangeCount() {
+  return nodeChangeCount
+}
 export function getChangedNodeTypes(): ReadonlySet<string> {
   return changedTypes
 }
@@ -170,6 +175,7 @@ function recordNodeChange(node: Node | undefined) {
   if (node?.id && node.internal?.type) {
     nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
     changedTypes.add(node.internal.type)
+    nodeChangeCount++
   }
 }
 
@@ -208,6 +214,7 @@ function reduce(s: State, action: Action) {
       if (action.payload) {
         ds.deleteNode(action.payload as Node)
         nodeChanges.set((action.payload as Node).id, null)
+        nodeChangeCount++
         const type = (action.payload as Node).internal?.type
         if (type) changedTypes.add(type)
         s.nodesTouched.delete((action.payload as Node).id)

@@ -7,7 +7,7 @@ import { build as viteBuild } from "vite"
 import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
-import { getNodeChanges, store } from "../redux"
+import { getNodeChangeCount, getNodeChanges, store } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
@@ -290,6 +290,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     schemaHash,
     nodeStates ?? computeNodeStates(ds.iterateNodes()),
   )
+  // nodes changed after this point (resolvers, onPostBuild) are not in these digests
+  const changesAtSnapshot = getNodeChangeCount()
   const { dirty, clean, queryHashes, reason } = classifyPages({
     pages,
     componentQueries,
@@ -565,8 +567,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
   }
   fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
-  // the node digests belong to the nodes persisted at the end of this build
-  const generation = randomUUID()
+  // the node digests belong to the nodes persisted at the end of this build – unless nodes changed
+  // after they were taken (then the next build compares all nodes)
+  let generation: string | undefined =
+    getNodeChangeCount() === changesAtSnapshot ? randomUUID() : undefined
   await writeQueryState(queryStateFile, { ...nextQueries, generation })
   fs.writeFileSync(
     path.join(program.cacheDir, "match-paths.json"),
@@ -586,6 +590,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   await waitUntilAllJobsComplete()
   post.end()
 
+  if (generation && getNodeChangeCount() !== changesAtSnapshot) {
+    generation = undefined
+    await writeQueryState(queryStateFile, nextQueries)
+  }
   await persistState(generation)
   timings.total = performance.now() - t0
   reporter.success(

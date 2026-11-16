@@ -141,10 +141,8 @@ export class LocalNodeModel {
     )
     const skip = args.query?.skip ?? 0
     const limit = args.query?.limit
-    const entries =
-      skip || limit !== undefined
-        ? all.slice(skip, limit !== undefined ? skip + limit : undefined)
-        : all
+    // (a copy: the query engine's result arrays are shared cache entries callers might mutate)
+    const entries = all.slice(skip, limit !== undefined ? skip + limit : undefined)
     for (const n of entries) trackInlineObjects(n)
     return { entries, totalCount: async () => all.length }
   }

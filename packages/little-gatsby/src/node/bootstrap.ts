@@ -477,10 +477,16 @@ export async function bootstrapWorker(options: {
  * `restoredGeneration`), written once the nodes are on disk.
  */
 export async function persistState(generation?: string) {
+  const { cacheDir } = store.getState().program
+  // the marker only ever describes nodes written by the build that wrote it (e.g. a build that
+  // finished while develop was running must not vouch for develop's nodes)
+  if (!generation && cacheDir) {
+    fs.rmSync(generationFile(cacheDir), { force: true })
+    fs.rmSync(inferenceStateFile(cacheDir), { force: true })
+  }
   persistCaches()
   await getDataStore().persist?.()
   if (generation) {
-    const { cacheDir } = store.getState().program
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
     writeInferenceState(cacheDir, generation)
     fs.writeFileSync(generationFile(cacheDir), generation)

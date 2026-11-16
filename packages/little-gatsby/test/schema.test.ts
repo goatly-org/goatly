@@ -56,6 +56,109 @@ describe("schema", () => {
     expect(scanned.filter((t) => t === "A" || t === "B")).toEqual([])
   })
 
+  it("filters interface queries with the implementing types' resolvers (own cache entries)", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(node("Author", "a1", { name: "Ada" }))
+    await createNode(node("Author", "a2", { name: "Grace" }))
+    await createNode(node("MdPost", "p1", { title: "one", authorName: "Ada" }))
+    await createNode(node("MdPost", "p2", { title: "two", authorName: "Grace" }))
+    await createNode(node("MdPost", "p3", { title: "three", authorName: "Ada" }))
+    const { createTypes } = actionsFor("p", "createSchemaCustomization")
+    createTypes(`
+      interface BlogPost implements Node { id: ID! title: String author: Author }
+      type MdPost implements Node & BlogPost {
+        title: String
+        author: Author @link(by: "name", from: "authorName")
+      }
+    `)
+    const schema = await buildSchema()
+    const run = async (query: string) => {
+      const result = await graphql({
+        schema,
+        source: query,
+        contextValue: createGraphQLContext("/"),
+      })
+      if (result.errors) throw new Error(result.errors.map((e) => e.message).join("\n"))
+      return result.data as any
+    }
+    for (const filter of [
+      '{ author: { name: { eq: "Ada" } } }',
+      '{ author: { name: { regex: "/Ada/" } } }',
+    ]) {
+      // the interface query first: its result must not become the concrete query's result
+      const iface = await run(`{ allBlogPost(filter: ${filter}) { nodes { id } } }`)
+      const concrete = await run(`{ allMdPost(filter: ${filter}) { nodes { id } } }`)
+      expect(iface.allBlogPost.nodes.map((n: any) => n.id)).toEqual(["p1", "p3"])
+      expect(concrete.allMdPost.nodes.map((n: any) => n.id)).toEqual(["p1", "p3"])
+    }
+  })
+
+  it("does not cache results of queries that ran while nodes changed", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let waitForGate = true
+    freshState([
+      {
+        name: "my-plugin",
+        module: {
+          setFieldsOnGraphQLNodeType: ({ type }: any) =>
+            type.name === "Item"
+              ? {
+                  score: {
+                    type: "Int",
+                    resolve: async (s: any) => {
+                      if (waitForGate) await gate
+                      return s.n
+                    },
+                  },
+                }
+              : {},
+        },
+      },
+    ])
+    const { createNode } = actionsFor("my-plugin")
+    await createNode(node("Item", "i1", { n: 1 }))
+    await createNode(node("Item", "i2", { n: 2 }))
+    const schema = await buildSchema()
+    const run = () =>
+      graphql({
+        schema,
+        source: `{ allItem(filter: { score: { gte: 0 } }) { nodes { id } } }`,
+        contextValue: createGraphQLContext("/"),
+      }) as Promise<any>
+    const first = run()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // a node is created while the query waits for its resolvers
+    await createNode(node("Item", "i3", { n: 3 }))
+    waitForGate = false
+    release()
+    expect((await first).errors).toBeUndefined()
+    const again = await run()
+    expect(again.errors).toBeUndefined()
+    expect(again.data.allItem.nodes.map((n: any) => n.id)).toEqual(["i1", "i2", "i3"])
+  })
+
+  it("re-infers child fields when a parent appears for an unchanged child type", async () => {
+    const { createNode } = actionsFor()
+    // the parent does not exist yet (e.g. a comment whose post arrives later)
+    await createNode(node("Third", "c1", { title: "c" }, "p9"))
+    await buildSchema()
+    await createNode(node("Other", "p9", { x: 1 }))
+    const schema = await buildSchema()
+    expect(Object.keys((schema.getType("Other") as any).getFields())).toContain("childThird")
+  })
+
+  it("nodeModel.findAll returns arrays callers may change", async () => {
+    const { createNode } = actionsFor()
+    for (const id of ["i1", "i2", "i3"]) await createNode(node("Item", id, { n: 1 }))
+    await buildSchema()
+    const { nodeModel } = createGraphQLContext("/") as any
+    const first = await nodeModel.findAll({ type: "Item" })
+    first.entries.splice(0, 2)
+    const again = await nodeModel.findAll({ type: "Item" })
+    expect(again.entries.map((n: any) => n.id)).toEqual(["i1", "i2", "i3"])
+  })
+
   it("infers File links for relative paths, but not for fields of File nodes", async () => {
     const { createNode } = actionsFor()
     const file = (id: string, base: string) =>

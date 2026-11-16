@@ -219,6 +219,9 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     await expect.poll(() => page.textContent("#src-loaded")).toBe("loaded")
     expect(await page.evaluate(() => (window as any).__ksSrcRuns)).toBe(1)
     expect(await page.$$("script[type='text/partytown']")).toHaveLength(0)
+    // injected like gatsby-script, with the strategy as data attribute
+    expect(await page.getAttribute("#ks-post-hydrate", "data-strategy")).toBe("post-hydrate")
+    expect(await page.getAttribute("#ks-idle", "data-strategy")).toBe("idle")
     expect(errors).toEqual([])
     await page.close()
   })
@@ -240,6 +243,10 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     expect(await page.textContent("#post-hydrate-target")).toBe("pending")
     expect(await page.evaluate(() => (window as any).__ksInlineRuns)).toBe(1)
     expect(await page.evaluate(() => (window as any).__ksSrcRuns)).toBe(1)
+    // inline scripts without id run on every mount
+    expect(await page.evaluate(() => (window as any).__ksAnonRuns)).toBe(2)
+    // the elements of the first visit were removed when the page unmounted
+    expect(await page.$$("#ks-post-hydrate")).toHaveLength(0)
     expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
     expect(errors).toEqual([])
     await page.close()

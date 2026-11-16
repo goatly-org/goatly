@@ -31,15 +31,19 @@ function useDocumentAttributes(target: "html" | "body", props: Record<string, an
     for (const [key, value] of Object.entries(props)) {
       if (key === "children" || value === undefined || value === null || value === false) continue
       const attr = toDomAttribute(key)
-      applied.push([attr, el.getAttribute(attr)])
-      if (key === "style" && typeof value === "object") {
-        el.setAttribute(
-          "style",
-          Object.entries(value)
-            .map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${v}`)
-            .join(";"),
-        )
-      } else el.setAttribute(attr, value === true ? "" : String(value))
+      const next =
+        key === "style" && typeof value === "object"
+          ? Object.entries(value)
+              .map(([k, v]) => `${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${v}`)
+              .join(";")
+          : value === true
+            ? ""
+            : String(value)
+      const current = el.getAttribute(attr)
+      // already this value: rendered by the server for this Head (or set by it) – removed again on
+      // cleanup like Gatsby 5 does, instead of "restoring" this page's own value on the next page
+      applied.push([attr, current === next ? null : current])
+      el.setAttribute(attr, next)
     }
     return () => {
       for (const [attr, previous] of applied) {

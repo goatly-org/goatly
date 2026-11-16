@@ -109,7 +109,7 @@ export interface ScriptProps extends Omit<
   /** Partytown `forward` entries in Gatsby (ignored by little-gatsby) */
   forward?: Array<string>
 }
-export function Script(props: ScriptProps): React.JSX.Element | null
+export function Script(props: ScriptProps): React.ReactElement | null
 export const scriptCache: Set<string>
 export const scriptCallbackCache: Map<string, unknown>
 /** Gatsby collects off-main-thread scripts here for Partytown (always empty in little-gatsby) */
@@ -271,7 +271,7 @@ export type HeadProps<DataType = object, PageContextType = object, ServerDataTyp
  */
 export type HeadFC<DataType = object, PageContextType = object> = (
   props: HeadProps<DataType, PageContextType>,
-) => React.JSX.Element
+) => React.ReactElement
 
 type SerializableProps =
   | ISerializableObject
@@ -299,7 +299,7 @@ export interface SlicePlaceholderProps {
 /**
  * Component used as a slice placholder, to mark a place in the page where a [slice](https://gatsbyjs.com/docs/reference/built-in-components/gatsby-slice/) should be inserted.
  */
-export declare function Slice(props: SlicePlaceholderProps): React.JSX.Element
+export declare function Slice(props: SlicePlaceholderProps): React.ReactElement
 
 /**
  * A props object for [slice component](https://gatsbyjs.com/docs/reference/built-in-components/gatsby-slice/)

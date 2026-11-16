@@ -312,6 +312,20 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       await page.close()
     })
 
+    it("does not keep <html>/<body> attributes of the first page's Head", async () => {
+      const { page, errors } = await load("/about/")
+      let state = await headState(page)
+      expect(state.lang).toBe("fr")
+      expect(state.bodyClass).toContain("about-body")
+      await page.click("#to-home")
+      await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
+      state = await headState(page)
+      expect(state.lang).not.toBe("fr")
+      expect(state.bodyClass).not.toContain("about-body")
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("renders Heads with static queries, client-only routes and the 404 page", async () => {
       const { page, errors } = await load("/")
       await page.click("#to-sq")
@@ -352,11 +366,19 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     it("runs and applies scripts and styles of the Head export once", async () => {
       const { page, errors } = await load("/head-extras/")
       expect(await hydrated(page)).toBe(true)
-      expect(await page.evaluate(() => (window as any).__headRuns)).toBe(1)
+      const runs = () =>
+        page.evaluate(() => {
+          const w = window as any
+          return [w.__headRuns, w.__closeRuns, w.__ampRuns, w.__close, w.__amp]
+        })
+      const expectedRuns =
+        major === 18 ? [1, 1, 1, "</script>", "Q&amp;A"] : [1, undefined, 1, undefined, "Q&amp;A"]
+      expect(await runs()).toEqual(expectedRuns)
       const jsonLd = await page.evaluate(
         () => document.querySelector('script[type="application/ld+json"]')!.textContent,
       )
       expect(JSON.parse(jsonLd!).name).toBe('R18 <site> & "co"')
+      // (after the global stylesheet with the same specificity, like Gatsby 5)
       expect(await page.evaluate(() => getComputedStyle(document.querySelector("h1")!).color)).toBe(
         "rgb(1, 2, 3)",
       )
@@ -367,6 +389,9 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         expect(
           await page.evaluate(() => document.head.querySelectorAll("[data-gatsby-head]").length),
         ).toBeGreaterThan(3)
+        // nothing ran again after hydration (the server elements were adopted)
+        await page.waitForTimeout(100)
+        expect(await runs()).toEqual(expectedRuns)
       }
       expect(errors).toEqual([])
       await page.close()

@@ -29,6 +29,12 @@ export function trackCascade(traceId: string | undefined, promise: Promise<unkno
   promise.finally(() => set.delete(promise)).catch(() => {})
 }
 
+/** no cascading API run (onCreateNode, onCreatePage, …) is in progress */
+export function cascadeIdle(): boolean {
+  for (const set of pendingByTrace.values()) if (set.size > 0) return false
+  return true
+}
+
 export async function waitForCascade(traceId?: string) {
   const key = traceId ?? "__global__"
   for (;;) {

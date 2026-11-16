@@ -37,12 +37,13 @@ export interface SqliteDataStoreOptions {
   sqliteCacheMb?: number
 }
 
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 const FLUSH_EVERY = 1000
 /** bound parameters per `IN (...)` lookup */
 const LOOKUP_CHUNK = 500
 
-type Pending = { node: Node | null; type: string; parent: string | null }
+/** `recreate`: deleted or retyped before: written as a new row (insertion order like the memory store) */
+type Pending = { node: Node | null; type: string; parent: string | null; recreate?: boolean }
 
 const counterOf = (node: Node) =>
   typeof node.internal.counter === "number" ? node.internal.counter : null
@@ -66,8 +67,6 @@ export class SqliteDataStore {
         upsert: Statement
         delete: Statement
         clear: Statement
-        scanType: Statement
-        scanAll: Statement
         index: Statement
         lookup: Statement
       }
@@ -85,6 +84,8 @@ export class SqliteDataStore {
   private restoring = false
   /** highest `internal.counter` written (restored by load()) */
   private maxCounter = 0
+  /** the database was changed since the last persist() (it is not marked clean) */
+  private dirty = false
 
   constructor(options: SqliteDataStoreOptions & { cacheDir?: string } = {}) {
     this.options = options
@@ -112,7 +113,7 @@ export class SqliteDataStore {
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
       )
       // another schema version or runtime (v8 serialization differs between Node and Bun): start over
-      const compatible = isCompatible(readMeta(db))
+      const compatible = isCompatible(readMeta(db)) && hasColumns(db)
       if (!compatible) db.exec("DROP TABLE IF EXISTS nodes")
       db.exec(
         "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
@@ -120,9 +121,8 @@ export class SqliteDataStore {
       db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
       // only load() restores nodes – a store opened without it starts empty (like the memory store)
       if (compatible && !this.restoring) db.exec("DELETE FROM nodes")
-      const set = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
-      set.run("version", String(SCHEMA_VERSION))
-      set.run("runtime", runtime())
+      setMeta(db, "version", String(SCHEMA_VERSION))
+      setMeta(db, "runtime", runtime())
     } else db.exec("PRAGMA query_only = ON")
     this.db = db
     this.statements = {
@@ -136,8 +136,6 @@ export class SqliteDataStore {
         ? (undefined as unknown as Statement)
         : db.prepare("DELETE FROM nodes WHERE id = ?"),
       clear: this.readonly ? (undefined as unknown as Statement) : db.prepare("DELETE FROM nodes"),
-      scanType: db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq"),
-      scanAll: db.prepare("SELECT id, data FROM nodes ORDER BY seq"),
       index: db.prepare("SELECT id, type, parent, counter, digest FROM nodes ORDER BY seq"),
       lookup: db.prepare(
         `SELECT id, data FROM nodes WHERE id IN (${Array.from({ length: LOOKUP_CHUNK }, () => "?").join(",")})`,
@@ -162,7 +160,9 @@ export class SqliteDataStore {
     const rows: Array<
       [string, string, string | null, number | null, string | null, Buffer | null]
     > = []
-    for (const [id, { node, type, parent }] of this.pending) {
+    const recreated: string[] = []
+    for (const [id, { node, type, parent, recreate }] of this.pending) {
+      if (node && recreate) recreated.push(id)
       rows.push(
         node
           ? [id, type, parent, counterOf(node), digestOf(node), v8.serialize(node)]
@@ -174,9 +174,12 @@ export class SqliteDataStore {
     }
     this.pending.clear()
     const db = this.open()
+    this.markDirty()
     const { upsert, delete: del } = this.stmt
     db.exec("BEGIN")
     try {
+      // a new row (seq) for recreated nodes: scans keep the order of the type index
+      for (const id of recreated) del.run(id)
       for (const [id, type, parent, counter, digest, data] of rows) {
         if (data) upsert.run(id, type, parent, counter, digest, data)
         else del.run(id)
@@ -299,8 +302,13 @@ export class SqliteDataStore {
   private *scan(typeName?: string): Generator<Node> {
     this.flush()
     if (typeName !== undefined && !this.byType.get(typeName)?.size) return
+    // a statement per scan: scans may interleave (async resolvers between nodes), and running a
+    // statement again resets the cursor of a running iteration
+    const db = this.open()
     const rows =
-      typeName === undefined ? this.stmt.scanAll.iterate() : this.stmt.scanType.iterate(typeName)
+      typeName === undefined
+        ? db.prepare("SELECT id, data FROM nodes ORDER BY seq").iterate()
+        : db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq").iterate(typeName)
     for (const row of rows) {
       const cached = this.cache.peek(row.id)
       yield cached ?? this.decode(row.data)
@@ -325,13 +333,19 @@ export class SqliteDataStore {
     if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const type = node.internal.type
     const parent = typeof node.parent === "string" && node.parent ? node.parent : null
+    const previous = this.pending.get(node.id)
+    const previousType = this.typeOf.get(node.id)
+    const recreate =
+      previous?.recreate ||
+      previous?.node === null ||
+      (previousType !== undefined && previousType !== type)
     this.index(node.id, type, parent)
     const counter = counterOf(node)
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
     const digest = digestOf(node)
     if (digest === null) this.digestOf.delete(node.id)
     else this.digestOf.set(node.id, digest)
-    this.pending.set(node.id, { node, type, parent })
+    this.pending.set(node.id, recreate ? { node, type, parent, recreate } : { node, type, parent })
     this.cache.set(node.id, node)
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
@@ -361,7 +375,17 @@ export class SqliteDataStore {
     this.parentOf.clear()
     this.digestOf.clear()
     this.maxCounter = 0
-    if (!this.readonly) this.stmt.clear.run()
+    if (!this.readonly) {
+      this.markDirty()
+      this.stmt.clear.run()
+    }
+  }
+
+  /** before the first write after load()/persist(): the database is no longer a complete state */
+  private markDirty() {
+    if (this.dirty || this.readonly) return
+    this.dirty = true
+    setMeta(this.open(), "clean", "0")
   }
 
   /** opens the database and reads the indexes. Returns true when nodes were restored. */
@@ -377,6 +401,12 @@ export class SqliteDataStore {
     }
     // worker threads: only a database written by the same version and runtime
     if (this.readonly && !isCompatible(readMeta(this.db!))) return false
+    // a run that did not finish (crash, Ctrl+C while sourcing) left a partial state: restoring it
+    // would only touch nodes whose derived nodes were never created
+    if (!this.readonly && readMeta(this.db!).clean !== "1") {
+      this.clear()
+      return false
+    }
     this.byType.clear()
     this.typeOf.clear()
     this.parentOf.clear()
@@ -395,8 +425,11 @@ export class SqliteDataStore {
   async persist(): Promise<void> {
     if (this.readonly) return
     this.flush()
+    const db = this.open()
+    setMeta(db, "clean", "1")
+    this.dirty = false
     try {
-      this.open().exec("PRAGMA wal_checkpoint(PASSIVE)")
+      db.exec("PRAGMA wal_checkpoint(PASSIVE)")
     } catch {}
   }
 
@@ -407,11 +440,30 @@ export class SqliteDataStore {
     this.db.close()
     this.db = undefined
     this.statements = undefined
+    // (a database closed without persist() stays marked as not clean)
+    this.dirty = false
   }
 }
 
 function runtime() {
   return isBun ? "bun" : "node"
+}
+
+function setMeta(db: Database, key: string, value: string) {
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value)
+}
+
+const COLUMNS = ["seq", "id", "type", "parent", "counter", "digest", "data"]
+
+/** an existing nodes table has every column of this version (or there is none yet) */
+function hasColumns(db: Database) {
+  const names = new Set(
+    db
+      .prepare("PRAGMA table_info(nodes)")
+      .all()
+      .map((r: any) => r.name),
+  )
+  return names.size === 0 || COLUMNS.every((c) => names.has(c))
 }
 
 function readMeta(db: Database): Record<string, string> {

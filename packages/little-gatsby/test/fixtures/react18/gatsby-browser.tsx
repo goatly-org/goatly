@@ -1,5 +1,6 @@
 import type { GatsbyBrowser } from "gatsby"
 import { PageWrapper, RootWrapper } from "./src/wrappers"
+import "./src/global.css"
 
 export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => (
   <RootWrapper>{element}</RootWrapper>

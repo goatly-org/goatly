@@ -31,7 +31,22 @@ export const scriptCallbackCache = new Map<
 /** Gatsby collects off-main-thread scripts here for Partytown (always empty in little-gatsby) */
 export const collectedScriptsByPage = new Map<string, ScriptProps[]>()
 
-function injectScript(props: ScriptProps) {
+type Callback = (e: Event) => void
+
+/** what one mounted `<Script>` injected or registered (for its cleanup) */
+interface Injected {
+  /** the element this mount created */
+  script?: HTMLScriptElement
+  key?: string
+  onLoad?: Callback
+  onError?: Callback
+}
+
+/**
+ * Injects a script like gatsby-script: scripts with an `id` or `src` run once per session (later
+ * mounts get the cached load/error event), inline scripts without an `id` run on every mount.
+ */
+function injectScript(props: ScriptProps, strategy: string): Injected {
   const {
     id,
     src,
@@ -44,15 +59,15 @@ function injectScript(props: ScriptProps) {
     ...attributes
   } = props
   const inline = children ?? (dangerouslySetInnerHTML as any)?.__html
-  const key = id || src || inline
-  if (!key) return undefined
-  if (scriptCache.has(key)) {
+  const key = id || src
+  if (!key && !inline) return {}
+  if (key && scriptCache.has(key)) {
     const cached = scriptCallbackCache.get(key)
     if (cached?.load?.event && onLoad) onLoad(cached.load.event)
     else if (onLoad) cached?.load?.callbacks.push(onLoad)
     if (cached?.error?.event && onError) onError(cached.error.event)
     else if (onError) cached?.error?.callbacks.push(onError)
-    return undefined
+    return { key, onLoad, onError }
   }
   const script = document.createElement("script")
   if (id) script.id = id
@@ -63,31 +78,44 @@ function injectScript(props: ScriptProps) {
       value === true ? "" : String(value),
     )
   }
+  script.dataset.strategy = strategy
   const entry = {
     load: {
-      callbacks: onLoad ? [onLoad] : ([] as Array<(e: Event) => void>),
+      callbacks: onLoad ? [onLoad] : ([] as Callback[]),
       event: undefined as Event | undefined,
     },
     error: {
-      callbacks: onError ? [onError] : ([] as Array<(e: Event) => void>),
+      callbacks: onError ? [onError] : ([] as Callback[]),
       event: undefined as Event | undefined,
     },
   }
-  scriptCallbackCache.set(key, entry)
-  if (src) {
-    script.src = src
-    script.addEventListener("load", (e) => {
-      entry.load.event = e
-      entry.load.callbacks.forEach((cb) => cb(e))
-    })
-    script.addEventListener("error", (e) => {
-      entry.error.event = e
-      entry.error.callbacks.forEach((cb) => cb(e))
-    })
-  } else if (inline) script.textContent = inline
-  scriptCache.add(key)
+  if (key) scriptCallbackCache.set(key, entry)
+  script.addEventListener("load", (e) => {
+    entry.load.event = e
+    for (const cb of entry.load.callbacks.slice()) cb(e)
+  })
+  script.addEventListener("error", (e) => {
+    entry.error.event = e
+    for (const cb of entry.error.callbacks.slice()) cb(e)
+  })
+  if (src) script.src = src
+  else if (inline) script.textContent = inline
+  if (key) scriptCache.add(key)
   document.body.appendChild(script)
-  return script
+  return { script, key, onLoad, onError }
+}
+
+/** unmount: the element goes away and this mount's callbacks are not called any more (Gatsby) */
+function removeInjected(injected: Injected | undefined) {
+  if (!injected) return
+  const entry = injected.key ? scriptCallbackCache.get(injected.key) : undefined
+  const drop = (list: Callback[] | undefined, cb: Callback | undefined) => {
+    const index = list && cb ? list.indexOf(cb) : -1
+    if (index !== -1) list!.splice(index, 1)
+  }
+  drop(entry?.load?.callbacks, injected.onLoad)
+  drop(entry?.error?.callbacks, injected.onError)
+  injected.script?.remove()
 }
 
 /**
@@ -98,15 +126,17 @@ function injectScript(props: ScriptProps) {
 export function Script(props: ScriptProps) {
   const strategy = props.strategy ?? ScriptStrategy.postHydrate
   useEffect(() => {
-    if (strategy === ScriptStrategy.postHydrate) {
-      injectScript(props)
-      return
+    let injected: Injected | undefined
+    if (strategy === ScriptStrategy.postHydrate) injected = injectScript(props, strategy)
+    else {
+      if (strategy === ScriptStrategy.offMainThread) warnOffMainThread(props)
+      const ric = (window as any).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 1))
+      // (like Gatsby, an idle script still runs when its component unmounted before)
+      ric(() => {
+        injected = injectScript(props, strategy)
+      })
     }
-    if (strategy === ScriptStrategy.offMainThread) warnOffMainThread(props)
-    const ric = (window as any).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 1))
-    const cic = (window as any).cancelIdleCallback ?? clearTimeout
-    const handle = ric(() => injectScript(props))
-    return () => cic(handle)
+    return () => removeInjected(injected)
   }, [])
   return null
 }

@@ -33,6 +33,7 @@ import {
   type FieldExtension,
 } from "./extensions"
 import {
+  collectParentTypes,
   collectTypeMetadata,
   inferTypeFields,
   resetInferenceMemo,
@@ -488,7 +489,9 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   const reusable = (typeName: string) => {
     if (!baseline || changed.has(typeName)) return undefined
     const meta = baseline.get(typeName)
-    return meta && meta.nodeCount === ds.countNodes(typeName) ? meta : undefined
+    if (!meta || meta.nodeCount !== ds.countNodes(typeName)) return undefined
+    // the parent types depend on other nodes (a parent created or retyped later)
+    return { ...meta, parentTypes: collectParentTypes(typeName) }
   }
   sc.forEach((tc) => {
     if (isNodeType(tc)) typeNames.add(tc.getTypeName())
@@ -538,6 +541,17 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     if (!all.includes(tc)) all.push(tc)
   })
   for (const tc of all) {
+    // like Gatsby: interfaces implementing Node get the Node fields (declaring `id` is enough)
+    if (isNodeInterface(tc)) {
+      if (!tc.hasInterface("Node")) tc.addInterfaces(["Node"])
+      for (const [name, type] of [
+        ["id", "ID!"],
+        ["parent", "Node"],
+        ["children", "[Node!]!"],
+        ["internal", "Internal!"],
+      ] as const)
+        if (!tc.hasField(name)) tc.setField(name, { type } as any)
+    }
     if (tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer) {
       if (tc.getTypeName() === "Query") continue
       processFieldExtensions(tc, extensions)

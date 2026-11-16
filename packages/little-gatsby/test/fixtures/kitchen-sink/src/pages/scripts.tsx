@@ -24,6 +24,8 @@ export default function Scripts() {
         {set("off-main-thread-target", "off-main-thread ran on the main thread")}
       </Script>
       <Script src={withPrefix("/ks-script.js")} onLoad={() => setLoaded("loaded")} />
+      {/* no id: runs on every mount (like gatsby-script) */}
+      <Script>{"window.__ksAnonRuns = (window.__ksAnonRuns || 0) + 1"}</Script>
       <Link to="/about" id="to-about">
         About
       </Link>

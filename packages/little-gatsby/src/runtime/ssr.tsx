@@ -10,7 +10,7 @@ import type { LoadedSlice, PageData, PageResources, SliceData } from "./loader"
 import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
-import { headMarkup } from "./head-markup"
+import { headMarkupParts } from "./head-markup"
 import { LEGACY_REACT } from "./react-compat"
 
 export interface RenderPageInput {
@@ -40,6 +40,8 @@ export interface RenderPageOutput {
 
 const runner = createApiRunner(ssrPlugins)
 const PREAMBLE_PLACEHOLDER = "__little_gatsby_head__"
+/** React 18: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
+const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
 const REACT18_VIEW_SIZE = 2048
 
 /**
@@ -263,9 +265,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
 
   // React 18: the Head export is rendered on its own (like Gatsby 5, after onRenderBody), with the
   // same contexts as the page, so <html>/<body> attributes and static query hashes are collected too
-  const headHtml =
+  const head =
     LEGACY_REACT && typeof pageResources.head === "function"
-      ? headMarkup(
+      ? headMarkupParts(
           renderToStaticMarkup(
             createElement(HeadRoot, {
               location,
@@ -276,7 +278,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
             }),
           ),
         )
-      : ""
+      : { meta: "", rest: "" }
 
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones
   setHtmlAttributes(htmlAttributeCollector.html)
@@ -284,6 +286,11 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   headComponents.push(
     createElement("meta", { name: PREAMBLE_PLACEHOLDER, key: PREAMBLE_PLACEHOLDER }),
   )
+  // (not a <meta>: stays after the stylesheets prepended below when the metas are moved up)
+  if (head.rest)
+    headComponents.push(
+      createElement("noscript", { id: HEAD_REST_PLACEHOLDER, key: HEAD_REST_PLACEHOLDER }),
+    )
 
   const styleElements: ReactNode[] = []
   for (const href of input.stylesheets ?? [])
@@ -358,9 +365,14 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     }),
   )
   const placeholder = `<meta name="${PREAMBLE_PLACEHOLDER}"/>`
-  const headExtra = preamble + headHtml + (input.headHtml ?? "")
-  const html = `<!DOCTYPE html>${markup.includes(placeholder) ? markup.replace(placeholder, () => headExtra) : markup.replace("</head>", () => `${headExtra}</head>`)}`
-  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
+  const restPlaceholder = `<noscript id="${HEAD_REST_PLACEHOLDER}"></noscript>`
+  const insert = (html: string, marker: string, content: string) =>
+    html.includes(marker)
+      ? html.replace(marker, () => content)
+      : html.replace("</head>", () => `${content}</head>`)
+  let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
+  if (head.rest) out = insert(out, restPlaceholder, head.rest)
+  return { html: `<!DOCTYPE html>${out}`, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }

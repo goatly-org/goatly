@@ -3,7 +3,7 @@ import http from "node:http"
 import path from "node:path"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
-import { apiRunnerNode, waitForCascade } from "../api-runner"
+import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
@@ -310,11 +310,16 @@ export async function develop(options: DevelopOptions) {
           try {
             webhookBody = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")
           } catch {}
-          await apiRunnerNode("sourceNodes", {
-            traceId: "refresh-sourceNodes",
-            waitForCascadingActions: true,
-            webhookBody,
-          })
+          activeSourcing++
+          try {
+            await apiRunnerNode("sourceNodes", {
+              traceId: "refresh-sourceNodes",
+              waitForCascadingActions: true,
+              webhookBody,
+            })
+          } finally {
+            activeSourcing--
+          }
           return res.status(200).send("ok")
         }
         return res
@@ -371,6 +376,8 @@ export async function develop(options: DevelopOptions) {
 
   // ---- watching & data refresh --------------------------------------------------------------
   let refreshing = false
+  /** /__refresh requests running sourceNodes */
+  let activeSourcing = 0
   let refreshTimer: NodeJS.Timeout | undefined
   let queued = false
   const notifyClients = () =>
@@ -558,8 +565,13 @@ export async function develop(options: DevelopOptions) {
       // (keep-alive connections of open browser tabs would keep the server open)
       httpServer.closeAllConnections?.()
       await closed
-      // keep nodes and plugin caches for the next run (the sqlite store buffers writes)
-      await persistState()
+      // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
+      // settled state: nodes of a refresh still running would be restored half-transformed
+      if (!refreshing && activeSourcing === 0 && cascadeIdle()) await persistState()
+      else
+        reporter.warn(
+          "Data was still being refreshed: this session's nodes and caches are not kept",
+        )
     },
   }
 }
