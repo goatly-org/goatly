@@ -23,7 +23,7 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     __ASSET_PREFIX__: JSON.stringify(assetPrefix),
     __TRAILING_SLASH__: JSON.stringify(config.trailingSlash),
     "process.env.BUILD_STAGE": JSON.stringify(stage),
-    "process.env.GATSBY_SLICES": JSON.stringify(true),
+    "process.env.GATSBY_SLICES": JSON.stringify(false),
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)

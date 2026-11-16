@@ -56,11 +56,24 @@ export function generatePageDataPath(publicDir: string, pagePath: string): strin
 }
 
 /** Gatsby compatible component chunk name, e.g. `component---src-pages-index-tsx`. */
+const chunkNames = new Map<string, string>()
+
 export function generateComponentChunkName(
   componentPath: string,
   directory: string,
   kind = "component",
 ): string {
+  const key = `${kind}\0${directory}\0${componentPath}`
+  let cached = chunkNames.get(key)
+  if (cached === undefined) {
+    cached = computeComponentChunkName(componentPath, directory, kind)
+    if (chunkNames.size >= 10_000) chunkNames.clear()
+    chunkNames.set(key, cached)
+  }
+  return cached
+}
+
+function computeComponentChunkName(componentPath: string, directory: string, kind: string) {
   const [componentFile, query] = componentPath.split("?__contentFilePath=")
   let name = slash(path.relative(directory, componentFile!))
   if (query) name += `-${slash(path.relative(directory, query))}`

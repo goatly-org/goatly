@@ -19,7 +19,7 @@ export declare class SqliteDataStore implements DataStore {
   readonly sharedAcrossThreads: true
   readonly lazy: true
   getNode(id: string): Node | undefined
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined>
+  getNodesByIds(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
   getNodeIdsByType(typeName: string): string[]
   getNodeType(id: string): string | undefined
   getNodeParent(id: string): string | null | undefined

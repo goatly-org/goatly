@@ -78,16 +78,20 @@ function renderToStringAsync(element: ReactNode): Promise<string> {
       },
     })
     sink.on("error", fail)
+    // errors inside a <Suspense> boundary fail the page as well (like Gatsby): React would ship the
+    // fallback and the page would be broken without anyone noticing
+    let boundaryError: unknown
     const { pipe } = renderToPipeableStream(element, {
       // react-dom 18 also calls onAllReady after onShellError
       onAllReady: () => {
-        if (!settled) pipe(sink)
+        if (settled) return
+        if (boundaryError !== undefined) fail(boundaryError)
+        else pipe(sink)
       },
       // errors outside of any <Suspense> – including reach-router redirects (see isRedirect below)
       onShellError: fail,
-      // errors inside a boundary: logged, the boundary is client-rendered (as with prerender)
       onError: (error) => {
-        if (!isRedirect(error)) console.error(error)
+        if (!isRedirect(error) && boundaryError === undefined) boundaryError = error
       },
     })
   })

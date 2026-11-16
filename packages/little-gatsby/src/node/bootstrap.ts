@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
-import { loadEnv } from "vite"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
@@ -47,11 +46,13 @@ export interface BootstrapResult {
 const LITTLE_GATSBY_VERSION = "0.1.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
-function loadEnvFiles(directory: string, command: string) {
+async function loadEnvFiles(directory: string, command: string) {
   const mode =
     process.env.GATSBY_ACTIVE_ENV ||
     process.env.NODE_ENV ||
     (command === "build" ? "production" : "development")
+  // (imported here: query workers never load vite)
+  const { loadEnv } = await import("vite")
   const env = loadEnv(mode, directory, "")
   for (const [key, value] of Object.entries(env))
     if (process.env[key] === undefined) process.env[key] = value
@@ -310,7 +311,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
-  loadEnvFiles(directory, options.command)
+  await loadEnvFiles(directory, options.command)
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
   const cacheDir = path.join(directory, ".cache")

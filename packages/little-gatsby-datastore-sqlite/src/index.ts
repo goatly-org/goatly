@@ -31,7 +31,7 @@ export interface Node {
 export interface SqliteDataStoreOptions {
   /** database file (default: `<cacheDir>/data/nodes.sqlite`) */
   file?: string
-  /** deserialized nodes kept in memory per thread (default: 10,000) */
+  /** deserialized nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
   /** SQLite page cache per connection in MB (default: 64) */
   sqliteCacheMb?: number
@@ -91,7 +91,8 @@ export class SqliteDataStore {
     this.options = options
     this.file = options.file ?? path.join(options.cacheDir ?? ".cache", "data", "nodes.sqlite")
     this.readonly = !isMainThread
-    this.cache = new LruCache(Math.max(1, options.cacheSize ?? 10_000))
+    // (query workers read most nodes once per page: a small cache is enough there)
+    this.cache = new LruCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
   }
 
   // ---- database -------------------------------------------------------------------------------
@@ -225,7 +226,11 @@ export class SqliteDataStore {
   }
 
   /** batched lookup (keeps the order of `ids`, undefined for missing nodes) */
-  getNodesByIds(ids: readonly string[]): Array<Node | undefined> {
+  getNodesByIds(
+    ids: readonly string[],
+    options: { cache?: boolean } = {},
+  ): Array<Node | undefined> {
+    const cache = options.cache !== false
     const result: Array<Node | undefined> = Array.from({ length: ids.length })
     const missing: number[] = []
     ids.forEach((id, i) => {
@@ -252,7 +257,7 @@ export class SqliteDataStore {
         const data = byId.get(ids[i]!)
         if (!data) continue
         const node = this.decode(data)
-        this.cache.set(ids[i]!, node)
+        if (cache) this.cache.set(ids[i]!, node)
         result[i] = node
       }
     }
@@ -416,7 +421,7 @@ export class SqliteDataStore {
       this.index(row.id, row.type, row.parent)
       const counter = row.counter === null ? 0 : Number(row.counter)
       if (counter > this.maxCounter) this.maxCounter = counter
-      if (typeof row.digest === "string") this.digestOf.set(row.id, row.digest)
+      if (!this.readonly && typeof row.digest === "string") this.digestOf.set(row.id, row.digest)
     }
     return this.typeOf.size > 0
   }

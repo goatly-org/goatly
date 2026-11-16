@@ -102,3 +102,27 @@ describe("planQueryWorkers", () => {
     }
   })
 })
+
+describe("configureBuildHeap", () => {
+  it("lets worker heap limits apply although the process has a large --max-old-space-size", async () => {
+    const { execFileSync } = await import("node:child_process")
+    const memory = new URL("../dist/node/utils/memory.js", import.meta.url).href
+    const script = `
+      import { Worker } from "node:worker_threads"
+      const { configureBuildHeap } = await import(${JSON.stringify(memory)})
+      configureBuildHeap()
+      const worker = new Worker(
+        "import v8 from 'node:v8'; import { parentPort } from 'node:worker_threads'; parentPort.postMessage(v8.getHeapStatistics().heap_size_limit)",
+        { eval: true, resourceLimits: { maxOldGenerationSizeMb: 384 } },
+      )
+      worker.once("message", (limit) => { console.log(Math.round(limit / 1048576)); worker.terminate() })
+    `
+    // (the built package – run `pnpm build` first)
+    const out = execFileSync(
+      process.execPath,
+      ["--max-old-space-size=4000", "--input-type=module", "-e", script],
+      { encoding: "utf8" },
+    )
+    expect(Number(out.trim())).toBeLessThan(1000)
+  })
+})

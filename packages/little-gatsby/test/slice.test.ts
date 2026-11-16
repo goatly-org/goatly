@@ -29,4 +29,10 @@ describe("Slices", () => {
       /<Slice alias="header"> – Gatsby Slices are not supported by little-gatsby/,
     )
   })
+
+  it("<Slice allowEmpty> renders nothing (no slice exists for the alias)", () => {
+    expect(renderToStaticMarkup(createElement(Slice, { alias: "header", allowEmpty: true }))).toBe(
+      "",
+    )
+  })
 })

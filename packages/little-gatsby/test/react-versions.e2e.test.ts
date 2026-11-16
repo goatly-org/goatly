@@ -22,7 +22,6 @@ function react19Copy(): string {
     "src",
     "static",
     "gatsby-config.mjs",
-    "gatsby-node.ts",
     "gatsby-ssr.tsx",
     "gatsby-browser.tsx",
     "package.json",
@@ -120,7 +119,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     })
   })
   afterAll(() => {
-    if (site !== fixture) fs.rmSync(site, { recursive: true, force: true })
+    if (site && site !== fixture) fs.rmSync(site, { recursive: true, force: true })
   })
 
   it("renders with the site's React on the server and in the browser bundle", () => {

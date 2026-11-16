@@ -139,6 +139,39 @@ describe("lazy datastores in the query engine", () => {
     setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
   })
 
+  it("gives plugins in workers lazy node lists that load nodes only when read", async () => {
+    const { ds } = await setup("sqlite")
+    const store = ds as any
+    store.cache.clear()
+    const datastore = await import("../src/node/datastore")
+    // the main thread gets plain arrays (nodes are deleted there, lists end up in page context)
+    const plain = datastore.getNodesByType("Post")
+    expect(plain).toHaveLength(POSTS)
+    expect(() => structuredClone(plain.slice(0, 1))).not.toThrow()
+    store.cache.clear()
+    // what query workers get
+    const posts = datastore.lazyNodeList(store.getNodeIdsByType("Post"))
+    expect(Array.isArray(posts)).toBe(true)
+    expect(posts).toHaveLength(POSTS)
+    // nothing loaded until an element is read, and reading does not fill the store's cache
+    expect(posts[1234]!.title).toBe("Post 1234")
+    expect(posts.find((p) => p.slug === "/post-7/")!.id).toBe("p7")
+    expect(posts.filter((p) => (p.views as number) === 0).length).toBeGreaterThan(0)
+    expect([...posts].map((p) => p.id).slice(0, 3)).toEqual(["p0", "p1", "p2"])
+    expect(JSON.parse(JSON.stringify(posts.slice(0, 2))).map((p: any) => p.id)).toEqual([
+      "p0",
+      "p1",
+    ])
+    expect(store.cache.size).toBe(0)
+    // console.log shows the nodes (not empty slots of the proxy's target)
+    const { inspect } = await import("node:util")
+    expect(inspect(datastore.lazyNodeList(["p0", "p1"]), { depth: 0 })).toMatch(
+      /\[ \[Object\], \[Object\] \]/,
+    )
+    ds!.close()
+    setDataStore(new datastore.MemoryDataStore())
+  })
+
   it("touches unchanged nodes and pages without loading them", async () => {
     const { ds } = await setup("sqlite")
     const store = ds as any
