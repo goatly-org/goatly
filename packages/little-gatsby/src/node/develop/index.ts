@@ -14,9 +14,11 @@ import { createViteConfig } from "../vite/config"
 import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
-import { slash } from "../utils/paths"
+import { applyTrailingSlashOption, slash } from "../utils/paths"
 import { deletePage } from "../actions"
 import { createApp } from "./express-compat"
+import { createDevSsrRunner } from "./ssr-runner"
+import { formatHydrationReport, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
@@ -165,7 +167,11 @@ export async function develop(options: DevelopOptions) {
   }
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
-  const ssrEnv: any = vite.environments.ssr
+  const ssrRunner = createDevSsrRunner(vite.environments.ssr)
+  vite.environments.client.hot.on(HYDRATION_EVENT, (report: any) => {
+    const text = formatHydrationReport(report)
+    if (text) reporter.warn(text)
+  })
 
   const clientWarmed = new Set<string>()
   async function collectCss(componentPath: string): Promise<string> {
@@ -222,7 +228,7 @@ export async function develop(options: DevelopOptions) {
     let html: string
     if (devSSR) {
       try {
-        const mod = await ssrEnv.runner.import(ssrEntry)
+        const mod = await ssrRunner.import(ssrEntry)
         const rendered = await mod.renderPage({
           pagePath: page.path,
           url: url.split("?")[0],
@@ -336,6 +342,12 @@ export async function develop(options: DevelopOptions) {
     if (!accept.includes("text/html") && !pathname.endsWith("/") && path.extname(pathname))
       return next()
     try {
+      // like Gatsby's dev server: redirect to the URL form the trailingSlash option asks for
+      const canonical = applyTrailingSlashOption(pathname, store.getState().config.trailingSlash)
+      if (canonical !== pathname && findPageForPath(canonical)) {
+        const search = (req.url ?? "").slice(pathname.length)
+        return res.redirect(301, `${canonical}${search}`)
+      }
       let page = findPageForPath(pathname)
       let status = 200
       if (!page) {
@@ -536,6 +548,7 @@ export async function develop(options: DevelopOptions) {
     vite,
     port,
     async close() {
+      await ssrRunner.close()
       await vite.close()
       const closed = new Promise((r) => httpServer.close(r))
       // (keep-alive connections of open browser tabs would keep the server open)

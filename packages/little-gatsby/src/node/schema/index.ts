@@ -157,12 +157,14 @@ function mergeInto(sc: SchemaComposer<any>, incoming: any, pluginName: string | 
       else existing.setField(fieldName, config as any)
     }
     if (incoming instanceof ObjectTypeComposer && existing instanceof ObjectTypeComposer) {
-      existing.addInterfaces(incoming.getInterfaces())
+      // getInterfaces() can hold ThunkComposers (SDL / lazy refs), which
+      // hasInterface()/getComposeTypeName() can't resolve — merge by name.
+      existing.addInterfaces(incoming.getInterfaces().map((i) => i.getTypeName()))
     }
     for (const [k, v] of Object.entries(incoming.getExtensions())) existing.setExtension(k, v)
     if (incoming.getDescription()) existing.setDescription(incoming.getDescription())
   } else if (existing instanceof UnionTypeComposer && incoming instanceof UnionTypeComposer) {
-    existing.addTypes(incoming.getTypes())
+    existing.addTypes(incoming.getTypeNames())
   } else if (existing instanceof EnumTypeComposer && incoming instanceof EnumTypeComposer) {
     existing.addFields(incoming.getFields())
   } else if (existing instanceof InputTypeComposer && incoming instanceof InputTypeComposer) {

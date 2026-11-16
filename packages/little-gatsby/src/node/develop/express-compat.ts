@@ -1,4 +1,8 @@
+import fs from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import path from "node:path"
+import { pipeline } from "node:stream/promises"
+import { lookup as mimeLookup } from "mrmime"
 
 export type Next = (err?: unknown) => void
 export type Middleware = (req: any, res: any, next: Next) => void | Promise<void>
@@ -23,6 +27,53 @@ function compilePath(path: string | RegExp): (pathname: string) => Record<string
     keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]!)))
     return params
   }
+}
+
+export interface SendFileOptions {
+  root?: string
+  headers?: Record<string, string>
+  /** "allow" serves dotfiles, "deny" answers 403, "ignore" (default) answers 404 */
+  dotfiles?: "allow" | "deny" | "ignore"
+}
+
+function httpError(status: number, message: string, code?: string) {
+  return Object.assign(new Error(message), { status, statusCode: status, code })
+}
+
+/** Express 4 `res.sendFile` semantics: absolute path, or relative to `root` without escaping it. */
+async function sendFile(req: any, res: any, file: string, options: SendFileOptions) {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(file)
+  } catch {
+    throw httpError(400, "Bad Request")
+  }
+  if (decoded.includes("\0")) throw httpError(400, "Bad Request")
+  if (!options.root && !path.isAbsolute(decoded))
+    throw new TypeError("path must be absolute or specify root to res.sendFile")
+  if (options.root && decoded.split(/[\\/]/).includes("..")) throw httpError(403, "Forbidden")
+  const full = options.root ? path.join(path.resolve(options.root), decoded) : path.normalize(decoded)
+  if (path.basename(full).startsWith(".") && options.dotfiles !== "allow")
+    throw options.dotfiles === "deny"
+      ? httpError(403, "Forbidden")
+      : httpError(404, `ENOENT: no such file or directory, stat '${full}'`, "ENOENT")
+  let stat: fs.Stats
+  try {
+    stat = await fs.promises.stat(full)
+  } catch (e: any) {
+    throw httpError(404, e.message, e.code)
+  }
+  if (!stat.isFile()) throw httpError(404, `EISDIR: not a file, '${full}'`, "EISDIR")
+  if (!res.getHeader("Content-Type"))
+    res.setHeader("Content-Type", mimeLookup(full) ?? "application/octet-stream")
+  for (const [k, v] of Object.entries(options.headers ?? {})) res.setHeader(k, v)
+  res.setHeader("Content-Length", stat.size)
+  res.setHeader("Last-Modified", stat.mtime.toUTCString())
+  if (req.method === "HEAD") {
+    res.end()
+    return
+  }
+  await pipeline(fs.createReadStream(full), res)
 }
 
 function enhance(req: any, res: any) {
@@ -78,6 +129,24 @@ function enhance(req: any, res: any) {
   res.sendStatus = (code: number) => {
     res.statusCode = code
     res.end(String(code))
+    return res
+  }
+  res.sendFile = (
+    file: string,
+    optionsOrCallback?: SendFileOptions | ((err?: Error) => void),
+    maybeCallback?: (err?: Error) => void,
+  ) => {
+    const options = typeof optionsOrCallback === "object" ? optionsOrCallback : {}
+    const callback = typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback
+    void sendFile(req, res, file, options).then(
+      () => callback?.(),
+      (err: Error & { status?: number }) => {
+        if (callback) return callback(err)
+        if (res.headersSent) return res.end()
+        res.statusCode = err.status ?? 500
+        res.end(err.status === 404 ? "Not found" : String(err.message))
+      },
+    )
     return res
   }
   res.redirect = (statusOrUrl: number | string, maybeUrl?: string) => {

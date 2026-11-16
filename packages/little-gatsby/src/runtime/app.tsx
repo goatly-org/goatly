@@ -143,6 +143,12 @@ export interface AppRootProps {
   staticQueryResults?: Record<string, { data: any }>
   staticQueryUsage?: Set<string> | null
   htmlAttributes?: HtmlAttributeCollector | null
+  /**
+   * `pathname` passed to `wrapRootElement` (default: the location). SSR passes the page path, like
+   * Gatsby: plugins key per-page state by it across `wrapRootElement` and `onRenderBody` (e.g.
+   * gatsby-plugin-styled-components' style sheet), which would otherwise miss for matchPath pages.
+   */
+  wrapRootPathname?: string
   /** called after every commit with a changed location (client only) */
   onCommit?: (location: HistoryLocation, pageResources: PageResources) => void
   onBeforePaint?: (location: HistoryLocation) => void
@@ -165,7 +171,7 @@ function withAppContexts(props: AppRootProps, children: ReactNode) {
     </LocationContext.Provider>
   )
   const wrapped: ReactNode = wrapElement(runner, "wrapRootElement", inner, {
-    pathname: location.pathname,
+    pathname: props.wrapRootPathname ?? location.pathname,
   })
   return (
     <ApiRunnerContext.Provider value={runner}>

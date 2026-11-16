@@ -272,10 +272,15 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect.
+- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
+  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
+  component ids always on so dev SSR and the browser generate the same class names.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby.
+- **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
+  not only in the browser console – including React 18's attribute warnings (e.g. `className did not
+  match`), which React does not repair: the DOM keeps the server value.
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
   as document singletons (and React 18 can't render them inside a `Head` either).
 - **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
