@@ -36,7 +36,9 @@
     "**/public/**",
     "**/.cache/**",
     "**/node_modules/**",
-    "examples/benchmark/content/**"
+    "examples/benchmark/content/**",
+    "examples/benchmark-api/data/**",
+    "examples/benchmark-api/bench-logs/**"
   ],
   "overrides": [
     {

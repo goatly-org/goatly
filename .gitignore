@@ -6,3 +6,5 @@ public/
 .DS_Store
 coverage/
 /examples/benchmark/content/
+/examples/benchmark-api/data/
+/examples/benchmark-api/bench-logs/
