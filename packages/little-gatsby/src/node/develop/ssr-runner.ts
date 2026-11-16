@@ -1,8 +1,31 @@
+import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 import { createServerModuleRunner, type DevEnvironment } from "vite"
 import { ESModulesEvaluator, type ModuleRunner } from "vite/module-runner"
 
+const nodeRequire = createRequire(import.meta.url)
+
 /**
- * Applies webpack-style CommonJS interop to the namespace Node returns for an external, so dev SSR
+ * Is `ns` what Node's `import()` returned for a CommonJS file? Vite externalizes dependencies as
+ * `file://` URLs, and Node loads CommonJS through its CommonJS loader, whose cache then holds the
+ * module – with `module.exports` as the namespace's default. Native ES modules aren't there (and
+ * Bun, which applies this interop itself, gives another default).
+ */
+export function isCommonJsNamespace(url: string, ns: any): boolean {
+  if (!url.startsWith("file:")) return false
+  let file: string
+  try {
+    file = fileURLToPath(url)
+  } catch {
+    return false
+  }
+  const cached = nodeRequire.cache[file]
+  return cached !== undefined && cached.exports === ns?.default
+}
+
+/**
+ * Applies webpack-style CommonJS interop to the namespace Node returns for a CommonJS external
+ * (see isCommonJsNamespace – ES modules are left as they are), so dev SSR
  * accepts the same imports as Gatsby's webpack and the production build (bundled, `ssr.noExternal: true`):
  *
  * - default import: Node yields `module.exports`. For CommonJS compiled from ESM
@@ -21,8 +44,8 @@ export function interopExternalNamespace(ns: any): any {
     (k) => k !== "default" && k !== "__esModule" && !(k in ns),
   )
   if (!unwrapDefault && missing.length === 0) return ns
-  // Getters instead of copies: exports of an ES module stay live bindings, and getters on
-  // `module.exports` (lazy re-exports, optional dependencies) only run when the name is used.
+  // Getters instead of copies: getters on `module.exports` (lazy re-exports, optional
+  // dependencies) only run when the name is used, and later changes to the exports show.
   const out: Record<PropertyKey, unknown> = Object.create(null)
   const define = (key: string, get: () => unknown) =>
     Object.defineProperty(out, key, { enumerable: true, get })
@@ -34,9 +57,14 @@ export function interopExternalNamespace(ns: any): any {
   return Object.freeze(out)
 }
 
+/** The namespace dev SSR gets for an external: interop for CommonJS, ES modules unchanged. */
+export function externalNamespace(url: string, ns: any): any {
+  return isCommonJsNamespace(url, ns) ? interopExternalNamespace(ns) : ns
+}
+
 class InteropEvaluator extends ESModulesEvaluator {
   override async runExternalModule(filepath: string): Promise<any> {
-    return interopExternalNamespace(await super.runExternalModule(filepath))
+    return externalNamespace(filepath, await super.runExternalModule(filepath))
   }
 }
 

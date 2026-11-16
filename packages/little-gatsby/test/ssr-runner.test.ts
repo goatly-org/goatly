@@ -1,5 +1,10 @@
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import os from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import { interopExternalNamespace } from "../src/node/develop/ssr-runner"
+import { externalNamespace, interopExternalNamespace } from "../src/node/develop/ssr-runner"
 
 /** What native Node's `import()` returns for a CommonJS file: default = module.exports, plus lexer-detected names. */
 function nodeCjsNamespace(moduleExports: any, names: string[] = Object.keys(moduleExports)) {
@@ -44,17 +49,35 @@ describe("dev SSR external interop", () => {
     expect(out.default).toBe(exp)
   })
 
-  it("keeps live bindings and runs getters of module.exports only when a name is used", () => {
-    // an ES module whose default export has extra keys: `export let count`, `export default { a }`
+  it("applies to CommonJS files only: ES module namespaces and builtins stay unchanged", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-interop-"))
+    const file = path.join(dir, "styled.cjs")
+    fs.writeFileSync(
+      file,
+      "exports.__esModule = true; exports.default = function styled() {}; exports.default.div = () => 'div'",
+    )
+    // what Node's import() does for a CommonJS file: it loads it with the CommonJS loader (cached)
+    const moduleExports = createRequire(import.meta.url)(file)
+    const ns = nodeCjsNamespace(moduleExports, ["__esModule"])
+    expect(externalNamespace(pathToFileURL(file).href, ns).default.div()).toBe("div")
+
+    // an ES module (`export default { __esModule: true, default: fn }`, `export let count`)
     let count = 0
     const esm: any = Object.create(null)
     Object.defineProperty(esm, "count", { enumerable: true, get: () => count })
-    Object.defineProperty(esm, "default", { enumerable: true, value: { a: 1 } })
-    const out = interopExternalNamespace(esm)
-    count = 5
-    expect(out.count).toBe(5)
-    expect(out.a).toBe(1)
+    Object.defineProperty(esm, "default", {
+      enumerable: true,
+      value: { __esModule: true, default: () => "fn", extra: 1 },
+    })
+    expect(externalNamespace(pathToFileURL(path.join(dir, "esm.mjs")).href, esm)).toBe(esm)
+    const builtin = { default: { readFile() {} } }
+    expect(externalNamespace("node:fs", builtin)).toBe(builtin)
+    // a CommonJS namespace whose file isn't the cached module (e.g. Bun's own interop)
+    const other = { default: { other: 1 } }
+    expect(externalNamespace(pathToFileURL(file).href, other)).toBe(other)
+  })
 
+  it("runs getters of module.exports only when a name is used", () => {
     // CommonJS with a lazy getter for an optional dependency that isn't installed
     const exp: any = { __esModule: true, default: () => "d" }
     let evaluated = 0

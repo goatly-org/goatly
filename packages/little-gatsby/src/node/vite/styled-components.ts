@@ -3,11 +3,21 @@ import { store } from "../redux"
 
 const BABEL_PLUGIN_RE = /(^|[\\/])babel-plugin-styled-components([\\/]|$)/
 
-/** Options of `babel-plugin-styled-components` registered via `setBabelPlugin` (e.g. by gatsby-plugin-styled-components). */
-export function findStyledComponentsBabelOptions(): Record<string, any> | null {
-  for (const entry of Object.values<any>(store.getState().babelrc.stages))
-    for (const p of entry.plugins ?? [])
-      if (typeof p?.name === "string" && BABEL_PLUGIN_RE.test(p.name)) return p.options ?? {}
+/**
+ * Options of `babel-plugin-styled-components` registered via `setBabelPlugin` (e.g. by
+ * gatsby-plugin-styled-components) for `stage`. Several registrations merge their options in
+ * order, like Gatsby's reducer. Without one for `stage`, another stage's apply: `setBabelPlugin`
+ * without a stage registers for "develop" only.
+ */
+export function findStyledComponentsBabelOptions(stage: string): Record<string, any> | null {
+  const stages: Record<string, { plugins?: any[] }> = store.getState().babelrc.stages
+  const candidates = [stage, ...Object.keys(stages).filter((s) => s !== stage)]
+  for (const s of candidates) {
+    const matches = (stages[s]?.plugins ?? []).filter(
+      (p) => typeof p?.name === "string" && BABEL_PLUGIN_RE.test(p.name),
+    )
+    if (matches.length) return Object.assign({}, ...matches.map((p) => p.options ?? {}))
+  }
   return null
 }
 

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest"
 import {
+  findStyledComponentsBabelOptions,
   styledComponentsPlugin,
   toOxcStyledComponentsOptions,
 } from "../src/node/vite/styled-components"
+import { store } from "../src/node/redux"
+import { freshState } from "./helpers"
 
 async function run(code: string, id: string) {
   const plugin: any = styledComponentsPlugin({ displayName: true, fileName: true, namespace: "" })
@@ -11,6 +14,30 @@ async function run(code: string, id: string) {
 }
 
 describe("styled-components transform (babel-plugin-styled-components replacement)", () => {
+  it("uses the registration of the current stage, merged like Gatsby's babelrc reducer", () => {
+    freshState()
+    const name = "/x/node_modules/babel-plugin-styled-components/lib/index.js"
+    const register = (stage: string | undefined, options: Record<string, unknown>) =>
+      store.dispatch({ type: "SET_BABEL_PLUGIN", payload: { name, stage, options } })
+    register("build-javascript", { namespace: "client", displayName: true })
+    register("build-html", { namespace: "server" })
+    register("build-html", { displayName: false })
+    expect(findStyledComponentsBabelOptions("build-javascript")).toEqual({
+      namespace: "client",
+      displayName: true,
+    })
+    expect(findStyledComponentsBabelOptions("build-html")).toEqual({
+      namespace: "server",
+      displayName: false,
+    })
+    // registered without a stage (= "develop" only): applies to the other stages too
+    freshState()
+    register(undefined, { namespace: "any" })
+    expect(findStyledComponentsBabelOptions("build-html")).toEqual({ namespace: "any" })
+    freshState()
+    expect(findStyledComponentsBabelOptions("develop")).toBeNull()
+  })
+
   it("maps gatsby-plugin-styled-components options and always emits component ids", () => {
     const o = toOxcStyledComponentsOptions({
       ssr: false,

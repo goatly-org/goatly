@@ -122,7 +122,7 @@ export async function createViteConfig({
   const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
   const webpackCompat = await runWebpackCompat(stage)
   await apiRunnerNode("onCreateBabelConfig", { stage })
-  const styledComponentsBabel = findStyledComponentsBabelOptions()
+  const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
 
   const alias = [
     { find: /^gatsby$/, replacement: runtimeIndex },
