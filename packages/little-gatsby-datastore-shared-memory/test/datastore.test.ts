@@ -414,10 +414,17 @@ describe("SharedMemoryDataStore", () => {
     const body = "x".repeat(10_000)
     for (let i = 0; i < 100; i++) ds.setNode(node(`n${i}`, "T", { i, body }))
     await ds.persist()
-    // rewrite every node many times: about 100 MB of superseded records, compacted while writing
-    for (let r = 0; r < 100; r++)
+    // rewrite every node many times, each round written (buffered writes of the same node replace
+    // each other): about 100 MB of superseded records, compacted while writing
+    let compactions = 0
+    const compact = (ds as any).compact.bind(ds)
+    ;(ds as any).compact = () => (compactions++, compact())
+    for (let r = 0; r < 100; r++) {
       for (let i = 0; i < 100; i++) ds.setNode(node(`n${i}`, "T", { i, r, body }))
+      await ds.ready()
+    }
     await ds.persist()
+    expect(compactions).toBeGreaterThan(0)
     expect((ds as any).arena.bytes).toBeLessThan(64 * 1024 * 1024)
     expect((ds as any).garbage).toBeLessThan(64 * 1024 * 1024)
     expect(ds.getNodeIdsByType("T")).toEqual(Array.from({ length: 100 }, (_, i) => `n${i}`))
