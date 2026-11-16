@@ -84,7 +84,25 @@ const partytownKey = (props: ScriptProps) => props.id || props.src || inlineScri
 let hydrated = false
 let clientConfig: { resolveUrl?: string } = {}
 let partytownUpdate: ReturnType<typeof setTimeout> | undefined
-let notifyPartytown = false
+/** Partytown finished running the scripts of the initial document (its `pt0` event) */
+let partytownInitialized = false
+/** scripts were rendered before that: notify Partytown once it is done */
+let notifyAfterInit = false
+
+if (typeof document !== "undefined") {
+  // (the client bundle is evaluated before DOMContentLoaded, Partytown starts after it)
+  document.addEventListener(
+    "pt0",
+    () => {
+      partytownInitialized = true
+      if (notifyAfterInit) {
+        notifyAfterInit = false
+        window.dispatchEvent(new CustomEvent("ptupdate"))
+      }
+    },
+    { once: true },
+  )
+}
 
 /** @internal called by the client runtime */
 export function configurePartytown(config: { resolveUrl?: string }) {
@@ -99,18 +117,17 @@ export function markHydrated() {
 /**
  * Client: after off-main-thread scripts were rendered make Partytown execute them – load
  * Partytown when the page was not server rendered with it, otherwise notify it with the
- * `ptupdate` event (it only picks up scripts it has not run yet). Not during hydration: Partytown
- * finds the server-rendered scripts itself (a concurrent scan would run scripts out of order).
+ * `ptupdate` event (it only runs scripts it has not run yet). Never while Partytown still runs the
+ * scripts of the initial document: a concurrent scan would run scripts out of order. Extra
+ * notifications are harmless.
  */
 function schedulePartytownUpdate() {
-  if (hydrated) notifyPartytown = true
   if (partytownUpdate !== undefined) return
   partytownUpdate = setTimeout(() => {
     partytownUpdate = undefined
-    const notify = notifyPartytown
-    notifyPartytown = false
     if (document.querySelector("script[data-partytown]")) {
-      if (notify) window.dispatchEvent(new CustomEvent("ptupdate"))
+      if (partytownInitialized) window.dispatchEvent(new CustomEvent("ptupdate"))
+      else notifyAfterInit = true
       return
     }
     const w = window as any

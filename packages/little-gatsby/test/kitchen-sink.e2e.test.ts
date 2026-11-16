@@ -57,10 +57,14 @@ function waitForOutput(child: ChildProcess, text: string, name: string) {
 
 async function newPage(browser: any) {
   const page = await browser.newPage()
-  // count Partytown update notifications
+  // count Partytown update notifications sent while Partytown still runs the initial scripts
   await page.addInitScript(() => {
-    ;(window as any).__ptupdates = 0
-    window.addEventListener("ptupdate", () => (window as any).__ptupdates++)
+    const w = window as any
+    w.__ptupdatesBeforeInit = 0
+    document.addEventListener("pt0", () => (w.__pt0 = true))
+    window.addEventListener("ptupdate", () => {
+      if (!w.__pt0) w.__ptupdatesBeforeInit++
+    })
   })
   const errors: string[] = []
   page.on("console", (m: any) => {
@@ -271,8 +275,10 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     // forwarded functions are stubbed on the main thread
     expect(await page.evaluate(() => typeof (window as any).ptEvents?.push)).toBe("function")
     await page.waitForFunction(() => (window as any).__initialClientRender === true)
-    // Partytown found the server-rendered scripts itself – no update notification while hydrating
-    expect(await page.evaluate(() => (window as any).__ptupdates)).toBe(0)
+    // a script rendered only on the client (after hydration) runs too
+    await expect.poll(() => page.textContent("#pt-client-target")).toBe("client script ran")
+    // Partytown found the server-rendered scripts itself – it was not notified while running them
+    expect(await page.evaluate(() => (window as any).__ptupdatesBeforeInit)).toBe(0)
     expect(errors).toEqual([])
     await page.close()
   })
