@@ -11,10 +11,11 @@
 //                api-delta: this site, only changed posts fetched on warm builds (API_SYNC=delta)
 //   --runs       repeat every scenario and report the median
 //
-// Per site: a cold build (no .cache and public), a warm build with nothing changed, a warm build
+// Per site: a cold build (empty .cache and public), a warm build with nothing changed, a warm build
 // after editing one post, and a warm build after editing the post template. The edits are undone
 // at the end. The API server runs in its own process, outside the measured process tree.
-// Build logs are written to ./bench-logs.
+// Build logs are written to ./bench-logs. .cache and public may be mount points (e.g. tmpfs): they
+// are emptied, not deleted.
 import fs from "node:fs"
 import path from "node:path"
 import { spawn } from "node:child_process"
@@ -193,6 +194,13 @@ async function build(site, scenario, runIndex) {
   return result
 }
 
+/** deletes the contents of a directory (not the directory: it may be a mount point, e.g. a tmpfs) */
+function emptyDir(dir) {
+  if (!fs.existsSync(dir)) return
+  for (const entry of fs.readdirSync(dir))
+    fs.rmSync(path.join(dir, entry), { recursive: true, force: true })
+}
+
 const results = {}
 process.on("SIGINT", async () => {
   await restore().catch(() => {})
@@ -206,8 +214,8 @@ try {
       const { dir } = siteDefs[site]
       results[site] ??= Object.fromEntries(scenarios.map(([key]) => [key, []]))
       try {
-        fs.rmSync(path.join(dir, ".cache"), { recursive: true, force: true })
-        fs.rmSync(path.join(dir, "public"), { recursive: true, force: true })
+        emptyDir(path.join(dir, ".cache"))
+        emptyDir(path.join(dir, "public"))
         results[site].cold.push(await build(site, "cold", r))
         results[site].warm.push(await build(site, "warm", r))
         await editPost(site)
