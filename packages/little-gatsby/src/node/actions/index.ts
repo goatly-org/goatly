@@ -3,6 +3,7 @@ import path from "node:path"
 import { getNode } from "../datastore"
 import { store, type Action } from "../redux"
 import { reporter } from "../reporter"
+import { recordPathDependency } from "../query/dependencies"
 import { createContentDigest } from "../utils/content-digest"
 import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
@@ -540,7 +541,8 @@ export const publicActions = {
   ) => store.dispatch({ type: "SET_REQUEST_HEADERS", plugin, payload }),
   addGatsbyImageSourceUrl: (_sourceUrl: string) => {},
   createServerVisitedPage: (_chunkName: string) => {},
-  createPageDependency: (_args: unknown) => {},
+  createPageDependency: (args: { path?: string; nodeId?: string; connection?: string }) =>
+    recordPathDependency(args?.path, { nodeId: args?.nodeId, connection: args?.connection }),
   unstable_createNodeManifest: simple("CREATE_NODE_MANIFEST"),
   enableStatefulSourceNodes: (plugin?: ActionPlugin | null) =>
     store.dispatch({ type: "ENABLE_STATEFUL_SOURCE_PLUGIN", plugin }),

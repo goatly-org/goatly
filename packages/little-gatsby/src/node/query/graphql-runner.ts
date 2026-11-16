@@ -10,7 +10,11 @@ import {
   type GraphQLSchema,
 } from "../gql"
 import { createGraphQLContext, getSchema } from "../schema"
-import type { QueryDependencies } from "./dependencies"
+import {
+  registerRunningQuery,
+  unregisterRunningQuery,
+  type QueryDependencies,
+} from "./dependencies"
 
 const documentCache = new Map<
   string,
@@ -63,22 +67,25 @@ export async function runGraphQL(
   dependencies?: QueryDependencies,
 ): Promise<QueryResult> {
   const schema = getSchema()
-  if (typeof query !== "string") {
-    return execute({
+  let document: DocumentNode
+  if (typeof query !== "string") document = query
+  else {
+    const prepared = prepare(query, schema)
+    if (prepared.errors.length) return { errors: prepared.errors }
+    document = prepared.document
+  }
+  const track = dependencies && path ? path : undefined
+  if (track) registerRunningQuery(track, dependencies!)
+  try {
+    return (await execute({
       schema,
-      document: query,
+      document,
       variableValues: variables,
       contextValue: createGraphQLContext(path, dependencies),
-    }) as Promise<QueryResult>
+    })) as QueryResult
+  } finally {
+    if (track) unregisterRunningQuery(track, dependencies!)
   }
-  const { document, errors } = prepare(query, schema)
-  if (errors.length) return { errors }
-  return execute({
-    schema,
-    document,
-    variableValues: variables,
-    contextValue: createGraphQLContext(path, dependencies),
-  }) as Promise<QueryResult>
 }
 
 /** The `graphql` helper passed to createPages / onPostBuild etc. */

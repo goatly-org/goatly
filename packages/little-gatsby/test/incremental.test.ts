@@ -98,7 +98,96 @@ describe("query dependency tracking", () => {
     expect(single.nodes).toEqual(["author-1", "author-2", "post-3"])
   })
 
+  it("records the type for sorted single node queries", async () => {
+    await buildSchema()
+    const dependencies = new QueryDependencies()
+    const { nodeModel } = createGraphQLContext("/x", dependencies)
+    const latest = await nodeModel.findOne({ type: "Post", query: { sort: { title: "DESC" } } })
+    expect(latest?.id).toBe("post-3")
+    expect([...dependencies.connections]).toEqual(["Post"])
+  })
+
+  it("keeps tracking in models derived with withContext", async () => {
+    await buildSchema()
+    const dependencies = new QueryDependencies()
+    const { nodeModel } = createGraphQLContext("/x", dependencies)
+    nodeModel.withContext({ path: "/x" }).getNodeById({ id: "author-2" })
+    expect([...dependencies.nodes]).toEqual(["author-2"])
+  })
+
+  it("records getNodeAndSavePathDependency and createPageDependency of running queries", async () => {
+    const { getNodeAndSavePathDependency } = await import("../src/node/node-helpers")
+    const { publicActions: actions } = await import("../src/node/actions")
+    const { runGraphQL } = await import("../src/node/query/graphql-runner")
+    // a resolver reading data outside nodeModel (Gatsby's documented way)
+    freshState([
+      {
+        name: "site",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Post: {
+                viaHelper: {
+                  type: "String",
+                  resolve: (_source: unknown, _args: unknown, context: any) => {
+                    actions.createPageDependency({ path: context.path, connection: "Tag" })
+                    return getNodeAndSavePathDependency("author-2", context.path)?.name
+                  },
+                },
+              },
+            }),
+        },
+      },
+    ])
+    const { createNode } = actionsFor("site")
+    await createNode(node("Author", "author-2", { name: "Grace" }))
+    await createNode(node("Post", "post-1", { title: "Post 1" }))
+    await buildSchema()
+    const dependencies = new QueryDependencies()
+    const result = await runGraphQL(
+      `{ post(id: { eq: "post-1" }) { viaHelper } }`,
+      {},
+      "/page",
+      dependencies,
+    )
+    expect(result.errors).toBeUndefined()
+    expect(result.data?.post).toEqual({ viaHelper: "Grace" })
+    expect([...dependencies.nodes].sort()).toEqual(["author-2", "post-1"])
+    expect([...dependencies.connections]).toEqual(["Tag"])
+    // outside of a running query nothing is recorded (and nothing breaks)
+    expect(getNodeAndSavePathDependency("author-2", "/other")?.name).toBe("Grace")
+  })
+
+  it("finds root nodes of inline objects when filtering on @fileByRelativePath fields", async () => {
+    freshState()
+    actionsFor("site", "createSchemaCustomization").createTypes(`
+      type Doc implements Node { frontmatter: DocFrontmatter }
+      type DocFrontmatter { image: File @fileByRelativePath }
+    `)
+    const { createNode } = actionsFor("site") as any
+    const file = (id: string, absolutePath: string) =>
+      node("File", id, {
+        absolutePath,
+        dir: path.dirname(absolutePath),
+        name: path.basename(absolutePath, path.extname(absolutePath)),
+      })
+    await createNode(file("file-md", "/content/doc.md"))
+    await createNode(file("file-png", "/content/a.png"))
+    const doc = {
+      ...node("Doc", "doc-1", { frontmatter: { image: "./a.png" } }),
+      parent: "file-md",
+    }
+    await createNode(doc)
+    // a fresh query engine: no other query looked at the nodes before
+    const result = await deps(
+      `{ allDoc(filter: { frontmatter: { image: { name: { eq: "a" } } } }) { nodes { id } } }`,
+    )
+    expect(result.data.allDoc.nodes).toEqual([{ id: "doc-1" }])
+    expect(result.nodes).toEqual(expect.arrayContaining(["file-md", "doc-1"]))
+  })
+
   it("records nodeModel reads and trackPageDependencies", async () => {
+    await buildSchema()
     const dependencies = new QueryDependencies()
     const { nodeModel } = createGraphQLContext("/x", dependencies)
     nodeModel.getNodeById({ id: "missing" })
@@ -172,6 +261,15 @@ describe("incremental query running", () => {
     expect(result.reason).toBe("no cached query results")
   })
 
+  it("hashes the contents of Sets and Maps in the page context", () => {
+    const a = pageQueryHash(page("/s/", { tags: new Set(["a"]) }), query)
+    const b = pageQueryHash(page("/s/", { tags: new Set(["b"]) }), query)
+    const c = pageQueryHash(page("/s/", { m: new Map([["k", 1]]) }), query)
+    const d = pageQueryHash(page("/s/", { m: new Map([["k", 2]]) }), query)
+    expect(a).not.toBe(b)
+    expect(c).not.toBe(d)
+  })
+
   it("re-runs a query when its context changed or its page-data is missing", () => {
     expect(classify(nodesA, { pages: [page("/a/", { id: "other" }), ...pages.slice(1)] })).toEqual([
       "/a/",
@@ -193,9 +291,10 @@ describe("incremental query running", () => {
     for (let i = 0; i < 500; i++) dependencies.addNode(`n${i}`)
     dependencies.addConnection("Site")
     const types = (id: string) => (id === "n1" ? "Author" : id === "n2" ? undefined : "Post")
+    // the id of a node that does not exist stays a node dependency
     expect(serializeDependencies(dependencies, types)).toEqual({
-      n: [],
-      c: ["*", "Author", "Post", "Site"],
+      n: ["n2"],
+      c: ["Author", "Post", "Site"],
     })
     const few = new QueryDependencies()
     few.addNode("b")

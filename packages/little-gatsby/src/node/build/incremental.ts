@@ -77,11 +77,21 @@ export function computeNodeStates(nodes: Iterable<Node>): NodeStates {
   return states
 }
 
+/** JSON with the contents of Set/Map (GraphQL turns a Set variable into a list) */
+function contextJson(context: unknown): string {
+  return JSON.stringify(context ?? {}, (_key, value) => {
+    if (value instanceof Set) return { __set: [...value] }
+    if (value instanceof Map) return { __map: [...value.entries()] }
+    if (typeof value === "bigint") return `${value}n`
+    return value
+  })
+}
+
 /** Hash of everything besides data that determines a page's query result. */
 export function pageQueryHash(page: Page, query: string | undefined): string {
   return hashString(
-    `${query ?? ""}\0${page.path}\0${page.matchPath ?? ""}\0${page.componentPath}\0${JSON.stringify(
-      page.context ?? {},
+    `${query ?? ""}\0${page.path}\0${page.matchPath ?? ""}\0${page.componentPath}\0${contextJson(
+      page.context,
     )}`,
   )
 }
@@ -94,9 +104,14 @@ export function serializeDependencies(
   if (deps.nodes.size <= MAX_NODE_DEPENDENCIES)
     return { n: [...deps.nodes].sort(), c: [...deps.connections].sort() }
   const connections = new Set(deps.connections)
-  // (a node that does not exist yet could be created with any type)
-  for (const id of deps.nodes) connections.add(typeOf(id) ?? ALL_TYPES)
-  return { n: [], c: [...connections].sort() }
+  // ids of nodes that do not exist (yet) stay node dependencies: they could be created with any type
+  const missing: string[] = []
+  for (const id of deps.nodes) {
+    const type = typeOf(id)
+    if (type) connections.add(type)
+    else missing.push(id)
+  }
+  return { n: missing.sort(), c: [...connections].sort() }
 }
 
 export interface Classification {

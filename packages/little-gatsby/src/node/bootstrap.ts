@@ -3,7 +3,7 @@ import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { loadEnv } from "vite"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
-import { getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
+import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
 import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -58,9 +58,25 @@ function computeCacheKey(directory: string): string {
     const f = resolveApiFile(directory, base)
     if (f) files.push(fs.readFileSync(f, "utf8"))
   }
+  // the site's dependencies (e.g. an upgraded resolver library)
+  for (const name of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "bun.lock",
+  ]) {
+    try {
+      files.push(fs.readFileSync(path.join(directory, name), "utf8"))
+    } catch {}
+  }
+  // local plugins: all their files (like Gatsby, which hashes the directory of unversioned plugins)
   for (const p of flattenedPlugins) {
-    if (p.gatsbyNodePath && !p.gatsbyNodePath.includes("node_modules"))
-      files.push(fs.readFileSync(p.gatsbyNodePath, "utf8"))
+    if (!p.resolve || p.resolve.includes("node_modules") || !path.isAbsolute(p.resolve)) continue
+    // (the site itself: gatsby-config/gatsby-node are hashed above)
+    if (p.name === "default-site-plugin" || path.resolve(p.resolve) === path.resolve(directory))
+      continue
+    files.push(...readPluginFiles(p.resolve))
   }
   return createContentDigest({
     version: LITTLE_GATSBY_VERSION,
@@ -69,6 +85,34 @@ function computeCacheKey(directory: string): string {
     trailingSlash: config.trailingSlash,
     files,
   })
+}
+
+/** contents of a local plugin's source files (bounded: 2,000 files of up to 2 MB) */
+function readPluginFiles(dir: string): string[] {
+  const out: string[] = []
+  const walk = (current: string) => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (out.length >= 2000) return
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile()) {
+        try {
+          if (fs.statSync(full).size <= 2 * 1024 * 1024)
+            out.push(`${path.relative(dir, full)}\0${fs.readFileSync(full, "utf8")}`)
+        } catch {}
+      }
+    }
+  }
+  if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) walk(dir)
+  return out
 }
 
 function safeJson(v: unknown) {
@@ -231,7 +275,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   } catch {}
   if (previousKey && previousKey !== cacheKey) {
     reporter.info("We've detected changes to plugins, config or gatsby-node – deleting the cache")
-    for (const sub of ["data", "caches"])
+    // (the plugin cache database is open: close it before deleting it)
+    closeCaches()
+    for (const sub of ["data", "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
       fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
     setCacheRoot(cacheDir)
   }

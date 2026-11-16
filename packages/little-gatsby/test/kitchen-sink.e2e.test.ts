@@ -212,6 +212,19 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(pageData("products/product-3").product.priceLabel).toBe("$30")
   })
 
+  it("does not trust the output of a failed build", () => {
+    // the failing build writes pages before it fails (the about page has to be rendered)
+    fs.rmSync(path.join(site, "public/about/index.html"))
+    expect(() => buildSite({ KS_FAIL_ABOUT: "1", KS_PRODUCT_2_PRICE_BUMP: "3" })).toThrow()
+    const state = JSON.parse(fs.readFileSync(path.join(site, ".cache/html-state.json"), "utf8"))
+    expect(state.ssrHash).toBe("")
+    // back to the previous input: every page is rendered again, the changed query runs again
+    const out = buildSite()
+    expect(htmlUnchanged(out)).toBe(0)
+    expect(queriesRun(out)).toBeGreaterThanOrEqual(1)
+    expect(read("products/product-2/index.html")).toContain("$20")
+  })
+
   it("works the same with parallel query running", () => {
     const parallel = {
       LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",

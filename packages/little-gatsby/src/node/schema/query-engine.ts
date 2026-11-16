@@ -13,6 +13,7 @@ import {
 } from "../gql"
 import { getDataStore } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
+import { trackInlineObjects } from "./inline-objects"
 import { emitter } from "../redux"
 import type { Node } from "../types"
 
@@ -544,7 +545,10 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   const { nodes, deps } = await runQueryInternal(args, rc, type, typeNames)
   if (tracked) {
     tracked.merge(deps)
-    if (args.firstOnly && nodes[0]) tracked.addNode(nodes[0].id)
+    // a single node query depends on the node found – unless it is sorted (which node comes first
+    // depends on all nodes of the type) or nothing was found
+    if (args.firstOnly && nodes[0] && !normalizeSort(args.query?.sort).length)
+      tracked.addNode(nodes[0].id)
     else for (const t of typeNames) tracked.addConnection(t)
   }
   return nodes
@@ -607,6 +611,8 @@ async function runQueryInternal(
                   context: { ...rc.context, nodeModel: nodeModel.withDependencies(collected) },
                 }
               : rc
+          // (resolvers of nested objects, e.g. @fileByRelativePath, look up their root node)
+          trackInlineObjects(node)
           view = await materialize(node, concrete, tree, viewRc)
           if (collected.size && view !== null && typeof view === "object")
             viewDeps.set(view, collected)
@@ -669,6 +675,7 @@ export async function resolveFieldPath(
   const tree: FieldTree = new Map()
   addPath(tree, path)
   if (!treeNeedsResolve(tree, type, rc.schema)) return getValueAt(node, path)
+  trackInlineObjects(node)
   const view = await materialize(node, type, tree, rc)
   return getValueAt(view, path)
 }

@@ -3,28 +3,7 @@ import { getDataStore, getNode } from "../datastore"
 import type { Node } from "../types"
 import { getNodeTypeNames, resolveFieldPath, runQuery } from "./query-engine"
 import { ALL_TYPES, QueryDependencies } from "../query/dependencies"
-
-const inlineObjectRoots = new WeakMap<object, string>()
-const trackedNodes = new WeakSet<object>()
-
-function trackInlineObjects(node: Node) {
-  if (!node || typeof node !== "object" || trackedNodes.has(node)) return
-  trackedNodes.add(node)
-  const walk = (value: any) => {
-    if (value === null || typeof value !== "object") return
-    if (Array.isArray(value)) {
-      for (const v of value) walk(v)
-      return
-    }
-    if (inlineObjectRoots.has(value)) return
-    inlineObjectRoots.set(value, node.id)
-    for (const [k, v] of Object.entries(value)) if (k !== "internal") walk(v)
-  }
-  for (const [k, v] of Object.entries(node)) {
-    if (k === "internal" || k === "children" || k === "parent" || k === "id") continue
-    walk(v)
-  }
-}
+import { inlineObjectRoots, trackInlineObjects } from "./inline-objects"
 
 export interface NodeModelOptions {
   schema: () => GraphQLSchema
@@ -52,7 +31,11 @@ export class LocalNodeModel {
     return this.getSchema()
   }
 
-  withContext({ path, dependencies }: { path?: string; dependencies?: QueryDependencies } = {}) {
+  /** like Gatsby: the derived model keeps the context (path, dependency tracking) unless overridden */
+  withContext({
+    path = this.path,
+    dependencies = this.dependencies,
+  }: { path?: string; dependencies?: QueryDependencies } = {}) {
     return new LocalNodeModel(
       { schema: this.getSchema, customContext: this.customContext },
       path,

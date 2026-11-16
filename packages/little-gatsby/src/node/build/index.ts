@@ -243,6 +243,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         // (inlined Partytown snippet)
         JSON.stringify(config.partytownProxiedURLs ?? []) +
         partytownVersion() +
+        // render options that change the output
+        JSON.stringify({
+          inlinePageData: !!config.inlinePageData,
+          inlineCss: !!config.inlineCss,
+          base,
+          pagePrefix,
+        }) +
         GENERATOR,
     )
     const rendererOptions: RendererOptions = {
@@ -272,7 +279,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     process.env.LITTLE_GATSBY_INCREMENTAL_QUERIES === "false"
       ? null
       : readQueryState(queryStateFile)
-  const schemaHash = hashString(printSchema(getSchema()))
+  // query results also depend on the public path (pathPrefix/basePath API arguments, e.g. publicURL)
+  const schemaHash = hashString(
+    `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
+  )
   const nextQueries = createQueryState(schemaHash, computeNodeStates(ds.iterateNodes()))
   const { dirty, clean, queryHashes, reason } = classifyPages({
     pages,
@@ -329,6 +339,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   }
   const panicOnQueryErrors = () => {
     if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
+  }
+
+  // From here on pages are written. Until the build succeeds the saved state must not describe the
+  // output: a failed build would leave newer files behind that the next build trusted.
+  if (previous) fs.writeFileSync(htmlStateFile, JSON.stringify({ ...previous, ssrHash: "" }))
+  if (previousQueries && dirty.length) {
+    const pending = { ...previousQueries, pages: { ...previousQueries.pages } }
+    for (const page of dirty) delete pending.pages[page.path]
+    await writeQueryState(queryStateFile, pending)
   }
 
   if (parallel) {
@@ -512,15 +531,25 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     previous?.partytownLib,
   )
 
-  // remove output of deleted pages
+  // remove output of deleted pages – only files no current page writes (e.g. /a/ vs /a), and
+  // page-data directories only when empty (nested pages keep theirs)
   if (previous) {
+    const current = new Set<string>()
+    for (const page of pages) {
+      current.add(generateHtmlPath(publicDir, page.path))
+      current.add(generatePageDataPath(publicDir, page.path))
+    }
     for (const oldPath of Object.keys(previous.pages)) {
       if (nextState.pages[oldPath]) continue
-      fs.rmSync(generateHtmlPath(publicDir, oldPath), { force: true })
-      fs.rmSync(path.dirname(generatePageDataPath(publicDir, oldPath)), {
-        recursive: true,
-        force: true,
-      })
+      const htmlFile = generateHtmlPath(publicDir, oldPath)
+      const pageDataFile = generatePageDataPath(publicDir, oldPath)
+      if (!current.has(htmlFile)) fs.rmSync(htmlFile, { force: true })
+      if (!current.has(pageDataFile)) {
+        fs.rmSync(pageDataFile, { force: true })
+        try {
+          fs.rmdirSync(path.dirname(pageDataFile))
+        } catch {}
+      }
     }
   }
   fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))

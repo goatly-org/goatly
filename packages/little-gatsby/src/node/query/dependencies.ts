@@ -28,3 +28,28 @@ export class QueryDependencies {
 
 /** connection on every node type (e.g. `getAllNodes()` without a type) */
 export const ALL_TYPES = "*"
+
+/** dependencies of the queries running right now, by page path (Gatsby's path based APIs) */
+const running = new Map<string, QueryDependencies>()
+
+export function registerRunningQuery(path: string, dependencies: QueryDependencies) {
+  running.set(path, dependencies)
+}
+
+export function unregisterRunningQuery(path: string, dependencies: QueryDependencies) {
+  if (running.get(path) === dependencies) running.delete(path)
+}
+
+/**
+ * `getNodeAndSavePathDependency(id, path)` and `actions.createPageDependency({ path, nodeId,
+ * connection })`: record a dependency of the query running for `path`.
+ */
+export function recordPathDependency(
+  path: string | undefined,
+  dependency: { nodeId?: string; connection?: string },
+) {
+  const dependencies = path ? running.get(path) : undefined
+  if (!dependencies) return
+  if (dependency.nodeId) dependencies.addNode(dependency.nodeId)
+  if (dependency.connection) dependencies.addConnection(dependency.connection)
+}

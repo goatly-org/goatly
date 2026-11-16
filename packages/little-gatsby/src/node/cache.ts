@@ -91,7 +91,12 @@ class SqliteBackend {
     if (this.memoryOnly.has(id)) return this.memoryOnly.get(id)
     const row = this.getStmt.get(name, key)
     if (!row || row.value == null) return undefined
-    return v8.deserialize(Buffer.from(row.value))
+    try {
+      return v8.deserialize(Buffer.from(row.value))
+    } catch {
+      // written by another runtime (Node vs Bun) or version: a cache miss
+      return undefined
+    }
   }
 
   private schedule() {

@@ -69,6 +69,10 @@ export function createQueryWorkers(
         else onMessage?.(msg)
       })
       worker.on("error", reject)
+      // e.g. process.exit() in a plugin during start-up (no message, no error event)
+      worker.once("exit", (code) =>
+        reject(new Error(`query worker exited with code ${code} during start-up`)),
+      )
     })
     ready.catch(() => {})
     return {
@@ -150,9 +154,10 @@ export function createQueryWorkers(
                 } else if (msg.type === "finished") resolve()
               })
               w.worker.once("error", reject)
-              w.worker.once("exit", (code) => {
-                if (code !== 0) reject(new Error(`query worker exited with code ${code}`))
-              })
+              // any exit before "finished" is a failure (also code 0, e.g. process.exit())
+              w.worker.once("exit", (code) =>
+                reject(new Error(`query worker exited with code ${code} before it finished`)),
+              )
               void sendNext()
             }),
         ),
