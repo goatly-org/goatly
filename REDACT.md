@@ -9,7 +9,7 @@ slicing or interruptible rendering.
 Sites keep their React code. Every `react`, `react-dom`, `react/jsx-runtime`, `scheduler` and
 `use-sync-external-store` import in the site, its Gatsby plugins and their npm dependencies resolves to
 Redact: in the browser bundle, in the server-side rendering of `gatsby build`, and in `gatsby develop`.
-React itself is not installed and never loaded.
+React itself is not needed and never loaded.
 
 - [Installation](#installation)
 - [Configuration](#configuration)
@@ -266,4 +266,127 @@ hydration; dependencies such as react-redux and emotion share the one Redact ins
 
 ## Benchmarks
 
-<!-- BENCHMARKS -->
+little-gatsby with React 19 (the version before the switch, commit `398dab6`, react/react-dom 19.3.1)
+and with TanStack Redact 0.3.1 (this branch), with the same site files and content, on the same
+4-core / 15 GB Linux VM, one after the other with nothing else running: Node 22.23, Bun 1.4.4 and
+Chromium (Playwright). The site is [`examples/benchmark`](examples/benchmark): Markdown posts
+(`gatsby-source-filesystem`, `gatsby-transformer-remark`) with a page query, `Head` and a layout with
+`useStaticQuery` on every page.
+
+**In short:** Redact ships 60% less JavaScript, pages are hydrated in about half the time with a
+quarter of the script time, and the server renders a page 2.4× faster. Whole builds barely change
+(−1% to −3% on Node), because they are dominated by Markdown queries and file I/O; re-rendering all
+pages after a template change is 21% faster on Bun.
+
+### JavaScript
+
+What a page loads on its first visit (its module script and modulepreloads), and all JavaScript of
+the site:
+
+|                                | React 19 raw |    gzip |  brotli | Redact raw |    gzip |  brotli | brotli change |
+| ------------------------------ | -----------: | ------: | ------: | ---------: | ------: | ------: | ------------: |
+| First load of `/` (list page)  |     239.2 kB | 75.6 kB | 65.3 kB |    76.1 kB | 29.0 kB | 26.2 kB |      **−60%** |
+| First load of `/posts/post-1/` |     239.2 kB | 75.6 kB | 65.2 kB |    76.1 kB | 29.0 kB | 26.2 kB |      **−60%** |
+| All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    77.4 kB | 29.8 kB | 26.9 kB |      **−59%** |
+
+Most of it is the framework: the site's own code and little-gatsby's runtime are the same in both.
+`redact: { preset: "nano" }` with the features a site uses makes it smaller still (in one test site
+66 kB instead of 75.6 kB raw, for a different page mix).
+
+### Browser
+
+First load with an empty cache from `gatsby serve` on the same machine, Chromium with the CPU
+throttled 4× (Lighthouse's mobile setting), median of 15 loads per page. "Hydrated" is the time from
+the start of the navigation to `onInitialClientRender`; script and task times are Chromium's
+main-thread totals until then.
+
+|                                                | React 19 |   Redact |   change |
+| ---------------------------------------------- | -------: | -------: | -------: |
+| `/`: hydrated                                  | 280.4 ms | 147.6 ms | **−47%** |
+| `/`: main-thread script time                   | 141.4 ms |  34.3 ms | **−76%** |
+| `/`: main-thread tasks                         | 278.6 ms | 212.7 ms |     −24% |
+| `/posts/post-1/`: hydrated                     | 277.5 ms | 149.6 ms | **−46%** |
+| `/posts/post-1/`: main-thread script time      | 143.1 ms |  32.1 ms | **−78%** |
+| `/posts/post-1/`: main-thread tasks            | 276.9 ms | 196.2 ms |     −29% |
+| Client-side navigation `/` → post (prefetched) |  69.3 ms |  54.2 ms |     −22% |
+
+### Server rendering
+
+little-gatsby's `renderPage` (page body, `Head` export and `html.js` document) from the built SSR
+bundle, in one thread, without queries or file writes: 300 pages (270 posts, 15 list and 15 tag
+pages), median of 7 rounds, two runs per version.
+
+|                  | React 19 | Redact |   change |
+| ---------------- | -------: | -----: | -------: |
+| ms per page      |    0.484 |  0.198 | **−59%** |
+| pages per second |    2,066 |  5,051 |     2.4× |
+
+Redact's lead depends on the size of the page. Rendering a table of N elements with each renderer's
+`renderToPipeableStream` alone (median, Node, `NODE_ENV=production`):
+
+| elements | React 19 |   Redact |       Redact |
+| -------: | -------: | -------: | -----------: |
+|       44 | 0.089 ms | 0.060 ms | 1.48× faster |
+|      404 | 0.764 ms | 0.576 ms | 1.33× faster |
+|    4,004 |  9.02 ms |  7.53 ms | 1.20× faster |
+|   12,004 |  29.5 ms |  26.1 ms | 1.13× faster |
+|   40,004 | 101.8 ms |  98.6 ms | 1.03× faster |
+
+Typical pages are small, and little-gatsby renders each page three times (body, `Head`, document),
+so the fixed cost per render dominates – where Redact is far cheaper. For very large pages the two are
+about even.
+
+### Builds (21,022 pages)
+
+20,000 posts (21,022 pages with the list and tag pages), as in little-gatsby's
+[main benchmark](README.md#performance). Median wall time with the range of the runs (2 cold builds, 3
+to 5 of each warm build, alternating between the versions), and peak memory (PSS) of the whole
+process tree.
+
+On Node:
+
+|                                    |           React 19 |             Redact | change | React PSS | Redact PSS |
+| ---------------------------------- | -----------------: | -----------------: | -----: | --------: | ---------: |
+| Cold build (no `.cache`, `public`) | 47.0 s (46.6–47.4) | 46.4 s (45.3–47.4) |    −1% |  1,668 MB |   1,667 MB |
+| Warm build, nothing changed        |    5.9 s (5.8–6.0) |    5.7 s (5.6–5.7) |    −3% |    748 MB |     757 MB |
+| Warm build, one post edited        |    9.4 s (9.3–9.5) |    9.4 s (9.4–9.6) |    ±0% |    791 MB |     808 MB |
+| Warm build, post template edited   | 10.8 s (10.6–11.1) |  10.4 s (9.9–10.6) |    −3% |    899 MB |     910 MB |
+
+On Bun (`bun --bun gatsby build`):
+
+|                                    |           React 19 |             Redact |   change | React PSS | Redact PSS |
+| ---------------------------------- | -----------------: | -----------------: | -------: | --------: | ---------: |
+| Cold build (no `.cache`, `public`) | 45.7 s (44.2–47.2) | 44.2 s (44.0–44.4) |      −3% |  1,873 MB |   1,786 MB |
+| Warm build, nothing changed        |    4.9 s (4.7–5.0) |    4.9 s (4.8–5.1) |      −1% |    708 MB |     716 MB |
+| Warm build, one post edited        |    6.9 s (6.8–7.2) |    7.2 s (6.9–7.5) |     +4%¹ |    770 MB |     783 MB |
+| Warm build, post template edited   |    7.9 s (7.6–8.1) |    6.2 s (6.2–6.3) | **−21%** |    790 MB |     802 MB |
+
+¹ Within the noise: the first three runs of each version favoured React, the two later alternating
+runs favoured Redact (7.04 and 6.94 s against 7.24 and 7.18 s).
+
+Where the time goes: a cold build spends about 37–39 s running the 21,022 page queries, mostly
+`gatsby-transformer-remark` parsing Markdown, and the HTML of each page is rendered by the same
+workers in between. Rendering got 2.4× faster, but it was only a few seconds of CPU time spread over
+3 workers. The template edit re-renders every page from its existing page-data without queries,
+which shows the renderer best; on Bun that build is shorter overall, so rendering is a bigger share
+of it. Memory is the same within a few percent.
+
+### Reproduce
+
+The scripts are in [`examples/benchmark`](examples/benchmark); build both versions of the site with
+the same content (`node generate.mjs 20000`, or `1000` for the JavaScript, browser and SSR numbers).
+
+```bash
+cd examples/benchmark
+node generate.mjs 1000 && FAST_HASH=1 npx gatsby build
+node bundle-size.mjs public / /posts/post-1/           # JavaScript per page, raw/gzip/brotli
+node ssr-bench.mjs --rounds 7 --pages 300 .             # renderPage throughput of the SSR bundle
+npx gatsby serve -p 9401 &                              # browser timings (Playwright + Chromium)
+node browser-bench.mjs --runs 15 --cpu 4 http://localhost:9401 / /posts/post-1/
+
+node generate.mjs 20000                                 # builds, with peak memory
+FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build
+```
+
+`browser-bench.mjs` reads the `performance.mark`s that this site's `gatsby-browser.js` sets in
+`onInitialClientRender` and `onRouteUpdate`.
