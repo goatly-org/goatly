@@ -203,6 +203,11 @@ describe("e2e: Redact", () => {
     expect(html).not.toContain("lazy-fallback")
     expect(html).not.toContain('<div hidden id="S:')
     expect(html).not.toContain("$RC")
+    // the stylesheet of the suspended content goes into <head>
+    const { head, body } = split(html)
+    expect(head).toMatch(/<link rel="stylesheet" href="\/lazy.css" data-precedence="default"\/>/)
+    expect(body).not.toContain("lazy.css")
+    expect(html).not.toContain("$RL")
   })
 
   it("keeps the state of a boundary's ancestors while it suspends (a cache in useState)", () => {
@@ -364,6 +369,16 @@ describe("e2e: Redact", () => {
         ),
       ).toBe(true)
       expect(await page.isVisible("#lazy-fallback")).toBe(false)
+      expect(
+        await page.evaluate(
+          () => getComputedStyle(document.getElementById("lazy-panel")!).borderLeftColor,
+        ),
+      ).toBe("rgb(4, 5, 6)")
+      expect(
+        await page.evaluate(
+          () => document.querySelectorAll('link[rel="stylesheet"][href="/lazy.css"]').length,
+        ),
+      ).toBe(1)
       expect(errors).toEqual([])
       await page.close()
     })
