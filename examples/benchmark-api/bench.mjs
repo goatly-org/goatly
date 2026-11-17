@@ -171,9 +171,17 @@ async function build(site, scenario, runIndex) {
   delete measured.timeline
   fs.writeFileSync(jsonFile, JSON.stringify(measured, null, 2))
   const phases = {}
+  // parts of a step (indented below it, e.g. the pipelined worker step) as "step › part"
+  let step
   // eslint-disable-next-line no-control-regex
   for (const line of output.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
+    const part = step && /^ {8}(\S.*?) - ([\d.]+)s(?: - (.*))?$/.exec(line.trimEnd())
+    if (part) {
+      phases[`${step} › ${part[1]}`] = { seconds: Number(part[2]), detail: part[3] }
+      continue
+    }
     const m = /^success (.+?) - ([\d.]+)s(?: - (.*))?$/.exec(line.trim())
+    step = m?.[1]
     if (m) phases[m[1]] = { seconds: Number(m[2]), detail: m[3] }
   }
   const pages = Number(/Done building (\d+) pages/.exec(output)?.[1] ?? 0)
@@ -250,6 +258,7 @@ const table = (header, rows) =>
   ].join("\n")
 
 const pages = results[sites[0]].cold[0].pages
+const PIPELINED = "run page queries and build static HTML"
 const runtimeName = runtime === "bun" ? "Bun" : "Node"
 const out = []
 out.push(
@@ -281,6 +290,9 @@ out.push(
       ["createPages", "createPages"],
       ["build JavaScript and HTML renderer (Vite + Rolldown)", "JS + HTML renderer bundles"],
       ["run page queries and build static HTML", "Page queries + HTML (workers)"],
+      [`${PIPELINED} › start query workers`, "↳ start workers (data layer)"],
+      [`${PIPELINED} › run page queries`, "↳ page queries"],
+      [`${PIPELINED} › build static HTML for pages`, "↳ HTML (overlaps the queries)"],
       ["run page queries", "Page queries (main thread)"],
       ["build static HTML for pages", "HTML (main thread)"],
     ]

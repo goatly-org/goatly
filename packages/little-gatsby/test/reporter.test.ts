@@ -103,6 +103,56 @@ describe("reporter transports", () => {
     expect(new Set(events.map((e) => e.activity.id)).size).toBe(2)
   })
 
+  it("reports the parts of an ended activity, printed below it", () => {
+    const { events, transport } = capture()
+    const out = memoryStream()
+    reporter.silent = false
+    reporter.setTransports([
+      transport,
+      consoleTransport({ stdout: out.stream, colors: false, silent: false }),
+    ])
+    const progress = reporter.createProgress("query and render", 4)
+    progress.start()
+    progress.tick(4)
+    progress.end()
+    reporter.activityParts(progress, [
+      { text: "start workers", elapsed: 1.25, status: "2 workers" },
+      { text: "run queries", elapsed: 0.5, current: 4, total: 4, status: "0.900s worker time" },
+    ])
+    const ends = events.filter((e) => e.kind === "end").map((e) => e.activity)
+    const parentId = ends[0]!.id
+    expect(ends.slice(1)).toEqual([
+      {
+        id: expect.any(String),
+        text: "start workers",
+        type: "spinner",
+        status: "2 workers",
+        elapsed: 1.25,
+        outcome: "success",
+        parentId,
+      },
+      {
+        id: expect.any(String),
+        text: "run queries",
+        type: "progress",
+        status: "0.900s worker time",
+        current: 4,
+        total: 4,
+        elapsed: 0.5,
+        outcome: "success",
+        parentId,
+      },
+    ])
+    expect(new Set(ends.map((e) => e.id)).size).toBe(3)
+    const lines = out.text().split("\n")
+    expect(lines[0]).toMatch(/^success query and render - \d+\.\d{3}s - 4\/4/)
+    expect(lines.slice(1)).toEqual([
+      "        start workers - 1.250s - 2 workers",
+      "        run queries - 0.500s - 4/4 8.00/s - 0.900s worker time",
+      "",
+    ])
+  })
+
   it("turns activity ends into success entries for transports without activityEnd", () => {
     const entries: LogEntry[] = []
     reporter.silent = false
