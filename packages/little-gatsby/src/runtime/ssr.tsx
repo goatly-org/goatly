@@ -14,6 +14,7 @@ import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
 import { headMarkupParts } from "./head-markup"
+import { spliceSuspenseBoundaries } from "./suspense-splice"
 
 export interface RenderPageInput {
   pagePath: string
@@ -48,8 +49,15 @@ const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
  * page markup has the comments hydration needs (text separators, Suspense boundaries).
  */
 const BODY_PLACEHOLDER = "__little_gatsby_body__"
-/** renders of a page whose Suspense boundaries still suspend (each pass waits for all of them) */
+/** renders of a page whose streamed output could not be put in place (see renderToStringAsync) */
 const MAX_SUSPENSE_PASSES = 10
+/**
+ * A render that has not finished after this many seconds is aborted. With Redact, a component that
+ * suspends on a promise it creates itself (`use(new Promise(…))`, a query client created in the
+ * same component) is rendered again and again – React replays such a component with the resolved
+ * value, Redact does not – and the build would never end.
+ */
+const RENDER_TIMEOUT_S = Number(process.env.LITTLE_GATSBY_RENDER_TIMEOUT) || 30
 
 /**
  * One render of the whole tree with Redact's `renderToPipeableStream`, resolved when every Suspense
@@ -61,27 +69,36 @@ function renderOnce(element: ReactNode): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false
     let boundaryError: { error: unknown } | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     const fail = (error: unknown) => {
+      clearTimeout(timer)
       if (settled) return
       settled = true
       reject(error)
     }
+    const succeed = (html: string) => {
+      clearTimeout(timer)
+      if (settled) return
+      settled = true
+      resolve(html)
+    }
     const parts: string[] = []
-    const { pipe } = renderToPipeableStream(element as any, {
+    const { pipe, abort } = renderToPipeableStream(element as any, {
       onShellError: fail,
       onError: (error) => {
         if (!isRedirect(error) && !boundaryError) boundaryError = { error }
       },
     })
+    timer = setTimeout(() => {
+      const error = new Error(
+        `The page did not finish rendering within ${RENDER_TIMEOUT_S} s (LITTLE_GATSBY_RENDER_TIMEOUT). A component inside <Suspense> that suspends on a promise it creates itself (use() of a promise made during render, a query client created in the same component) is rendered again and again by Redact: create the promise or client at module level or in a component above the <Suspense> boundary.`,
+      )
+      abort(error)
+      fail(error)
+    }, RENDER_TIMEOUT_S * 1000)
     pipe({
       write: (chunk: string) => void parts.push(chunk),
-      end() {
-        if (boundaryError) fail(boundaryError.error)
-        else if (!settled) {
-          settled = true
-          resolve(parts.join(""))
-        }
-      },
+      end: () => (boundaryError ? fail(boundaryError.error) : succeed(parts.join(""))),
       destroy: (error?: unknown) => fail(error ?? new Error("Rendering the page failed")),
     })
   })
@@ -89,21 +106,27 @@ function renderOnce(element: ReactNode): Promise<string> {
 
 /**
  * Renders the whole tree to static markup, waiting for every Suspense boundary (React.lazy,
- * suspending data). Redact streams boundaries that suspended out of order (fallback, then the
+ * suspending data). Redact streams a boundary that suspended out of order (fallback, then the
  * content in a hidden element with a script that moves it into place), even when everything has
- * resolved before the output is read. A static page should contain its content in place, so a
- * render that suspended is repeated: the lazy components and cached promises it waited for are
- * resolved now, and the next render completes synchronously.
+ * resolved before the output is read. A static page should contain its content in place, so the
+ * boundaries are put in place here (see suspense-splice.ts), with the resource hints written after
+ * the shell for `<head>`. Redact retried only the suspended boundaries, with the state and contexts
+ * of their ancestors (e.g. a query client created in a component's state), like React.
  */
-async function renderToStringAsync(element: ReactNode): Promise<string> {
-  for (let pass = 1; ; pass++) {
-    const html = await renderOnce(element)
-    if (!html.includes(BOUNDARY_REVEAL_RUNTIME)) return html
-    if (pass === MAX_SUSPENSE_PASSES)
-      throw new Error(
-        `The page still suspends after ${MAX_SUSPENSE_PASSES} renders. Components that suspend must cache what they wait for (React.lazy, or use() with a promise created outside of render).`,
-      )
+async function renderToStringAsync(element: ReactNode): Promise<{ html: string; head: string }> {
+  const html = await renderOnce(element)
+  if (!html.includes(BOUNDARY_REVEAL_RUNTIME)) return { html, head: "" }
+  const spliced = spliceSuspenseBoundaries(html, BOUNDARY_REVEAL_RUNTIME)
+  if (spliced) return spliced
+  // output of an unknown form (another Redact version?): render again – the lazy components and
+  // cached promises it waited for are resolved now, so the next render completes synchronously
+  for (let pass = 2; pass <= MAX_SUSPENSE_PASSES; pass++) {
+    const again = await renderOnce(element)
+    if (!again.includes(BOUNDARY_REVEAL_RUNTIME)) return { html: again, head: "" }
   }
+  throw new Error(
+    `The page still suspends after ${MAX_SUSPENSE_PASSES} renders. Components that suspend must cache what they wait for (React.lazy, or use() with a promise created outside of render).`,
+  )
 }
 
 const flatten = (components: unknown): ReactNode[] =>
@@ -227,15 +250,19 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     pathPrefix: __PATH_PREFIX__,
   })
 
+  // resources Redact hoists after the shell (written with boundaries that suspended)
+  let lateResources = ""
   if (!bodyHtml) {
     try {
-      bodyHtml = await renderToStringAsync(bodyComponent)
+      ;({ html: bodyHtml, head: lateResources } = await renderToStringAsync(bodyComponent))
     } catch (e) {
       if (!isRedirect(e)) throw e
     }
   }
   // resources Redact hoists (stylesheets with a precedence, async scripts, preloads) come first
-  const { preamble, body } = splitPreamble(bodyHtml)
+  const split = splitPreamble(bodyHtml)
+  const preamble = split.preamble + lateResources
+  const body = split.body
 
   runner.apiRunner("onRenderBody", {
     setHeadComponents,

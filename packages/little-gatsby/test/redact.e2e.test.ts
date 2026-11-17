@@ -205,6 +205,13 @@ describe("e2e: Redact", () => {
     expect(html).not.toContain("$RC")
   })
 
+  it("keeps the state of a boundary's ancestors while it suspends (a cache in useState)", () => {
+    const html = read("suspense-data/index.html")
+    expect(html).toMatch(/<!--\$\d+--><p id="greeting">Hello from a suspense cache<\/p><!--\/\$-->/)
+    expect(html).not.toContain("greeting-fallback")
+    expect(html).not.toContain("$RC")
+  })
+
   it("writes complete UTF-8 markup", () => {
     const walk = (dir: string): string[] =>
       fs
@@ -357,6 +364,15 @@ describe("e2e: Redact", () => {
         ),
       ).toBe(true)
       expect(await page.isVisible("#lazy-fallback")).toBe(false)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("hydrates suspended content whose cache lives in component state", async () => {
+      const { page, errors } = await load("/suspense-data/")
+      expect(await hydrated(page)).toBe(true)
+      await expect.poll(() => page.textContent("#greeting")).toBe("Hello from a suspense cache")
+      expect(await page.isVisible("#greeting-fallback")).toBe(false)
       expect(errors).toEqual([])
       await page.close()
     })

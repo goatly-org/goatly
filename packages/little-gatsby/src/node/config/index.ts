@@ -3,6 +3,7 @@ import path from "node:path"
 import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/import-module"
 import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
+import { validateRedactConfig } from "../vite/redact"
 
 export async function loadConfigFile(
   dir: string,
@@ -69,6 +70,9 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) reporter.warn(`Unknown key "${key}" in gatsby-config. It will be ignored.`)
   }
+  const redactProblems = validateRedactConfig(raw.redact)
+  if (redactProblems.length)
+    reporter.panic(`Invalid "redact" option in gatsby-config:\n- ${redactProblems.join("\n- ")}`)
   if (raw.plugins !== undefined && !Array.isArray(raw.plugins)) {
     reporter.panic(`"plugins" in gatsby-config must be an array`)
   }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { mapReactSpecifier, redactFiles, rewriteReactImports } from "../src/node/vite/redact"
+import {
+  mapReactSpecifier,
+  redactFiles,
+  redactVitePlugins,
+  rewriteReactImports,
+  validateRedactConfig,
+} from "../src/node/vite/redact"
 
 describe("rewriteReactImports (dev SSR)", () => {
   it("rewrites React specifiers of imports, re-exports and dynamic imports", () => {
@@ -39,5 +45,39 @@ describe("mapReactSpecifier (Node module hooks)", () => {
     expect(mapReactSpecifier("react-icons")).toBeUndefined()
     expect(mapReactSpecifier("react/package.json")).toBeUndefined()
     expect(mapReactSpecifier("toString")).toBeUndefined()
+  })
+})
+
+describe("validateRedactConfig (gatsby-config `redact`)", () => {
+  it("accepts presets and boolean features", () => {
+    expect(validateRedactConfig(undefined)).toEqual([])
+    expect(validateRedactConfig({ preset: "nano", features: { lazy: true, memo: false } })).toEqual(
+      [],
+    )
+  })
+
+  it("reports wrong values instead of failing later", () => {
+    expect(validateRedactConfig("nano")).toHaveLength(1)
+    expect(validateRedactConfig({ preset: "tiny" })[0]).toMatch(/"full" or "nano", not "tiny"/)
+    expect(validateRedactConfig({ features: { foo: true, memo: "no" } })).toEqual([
+      expect.stringMatching(/unknown feature "redact.features.foo"/),
+      '"redact.features.memo" must be true or false',
+    ])
+    expect(validateRedactConfig({ presets: "full" })).toEqual(['unknown key "redact.presets"'])
+  })
+})
+
+describe("redactVitePlugins", () => {
+  it("uses Redact's browser plugin without its React 18 adapter", async () => {
+    const plugins = (
+      await redactVitePlugins({ isBuild: true, root: process.cwd() })
+    ).flat() as any[]
+    const names = plugins.map((p) => p.name)
+    expect(names).toContain("redact")
+    expect(names).toContain("little-gatsby:redact-ssr")
+    expect(names).not.toContain("redact:react18")
+    expect(names).not.toContain("little-gatsby:redact-ssr-imports")
+    const dev = (await redactVitePlugins({ isBuild: false, root: process.cwd() })).flat() as any[]
+    expect(dev.map((p) => p.name)).toContain("little-gatsby:redact-ssr-imports")
   })
 })

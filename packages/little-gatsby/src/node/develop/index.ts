@@ -235,7 +235,12 @@ export async function develop(options: DevelopOptions) {
         })
         html = rendered.html
       } catch (e) {
-        if (e instanceof Error) vite.ssrFixStacktrace(e)
+        if (e instanceof Error) {
+          // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
+          try {
+            vite.ssrFixStacktrace(e)
+          } catch {}
+        }
         reporter.error({
           context: {
             sourceMessage: `There was an error server-rendering "${page.path}" – falling back to client-side rendering`,

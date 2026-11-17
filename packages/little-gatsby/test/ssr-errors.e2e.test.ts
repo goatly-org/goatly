@@ -27,12 +27,12 @@ function siteWith(page: string): string {
   fs.writeFileSync(path.join(dir, "src/pages/extra.tsx"), page)
   return dir
 }
-const build = (dir: string) =>
+const build = (dir: string, env: Record<string, string> = {}) =>
   execFileSync(process.execPath, [bin, "build"], {
     cwd: dir,
     encoding: "utf8",
     stdio: "pipe",
-    env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1" },
+    env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
   })
 
 const sites: string[] = []
@@ -57,6 +57,30 @@ export default function Extra() {
     }
     expect(output).toMatch(/Building static HTML failed for path "\/extra\/"/)
     expect(output).toMatch(/Gatsby Slices are not supported by little-gatsby/)
+  })
+
+  it("fails a page that keeps suspending instead of hanging (Redact re-renders it forever)", () => {
+    const dir = siteWith(`import { Suspense, use, useState } from "react"
+function Owner() {
+  // the promise is created by the component that suspends: Redact renders it again and again
+  const [promise] = useState(() => new Promise((r) => setTimeout(() => r("value"), 5)))
+  return <p>{use(promise)}</p>
+}
+export default function Extra() {
+  return <main><Suspense fallback={<p>loading</p>}><Owner /></Suspense></main>
+}
+`)
+    sites.push(dir)
+    let output = ""
+    const start = performance.now()
+    try {
+      build(dir, { LITTLE_GATSBY_RENDER_TIMEOUT: "2" })
+    } catch (e: any) {
+      output = `${e.stdout}${e.stderr}`
+    }
+    expect(output).toMatch(/Building static HTML failed for path "\/extra\/"/)
+    expect(output).toMatch(/did not finish rendering within 2 s/)
+    expect(performance.now() - start).toBeLessThan(60_000)
   })
 
   it("renders <Slice allowEmpty> as nothing", () => {

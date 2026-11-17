@@ -42,6 +42,47 @@ export const REDACT_SPECIFIERS: Readonly<Record<string, string>> = {
 /** Redact's own entry points (direct imports resolve to the same files: one instance). */
 const REDACT_ENTRIES = [...new Set(Object.values(REDACT_SPECIFIERS))]
 
+/** Features of Redact's Vite plugin (`redact.features` in gatsby-config). */
+export const REDACT_FEATURES = [
+  "activity",
+  "fragmentRefs",
+  "viewTransitions",
+  "portal",
+  "context",
+  "suspense",
+  "memo",
+  "forwardRef",
+  "lazy",
+  "classComponents",
+  "hydration",
+] as const
+
+/** Problems of a `redact` option in gatsby-config (empty when it is valid). */
+export function validateRedactConfig(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return ['"redact" must be an object: { preset?: "full" | "nano", features?: { … } }']
+  const problems: string[] = []
+  const { preset, features, ...rest } = value as Record<string, unknown>
+  for (const key of Object.keys(rest)) problems.push(`unknown key "redact.${key}"`)
+  if (preset !== undefined && preset !== "full" && preset !== "nano")
+    problems.push(`"redact.preset" must be "full" or "nano", not ${JSON.stringify(preset)}`)
+  if (features !== undefined) {
+    if (!features || typeof features !== "object" || Array.isArray(features))
+      problems.push('"redact.features" must be an object of booleans')
+    else
+      for (const [key, enabled] of Object.entries(features)) {
+        if (!(REDACT_FEATURES as readonly string[]).includes(key))
+          problems.push(
+            `unknown feature "redact.features.${key}" (features: ${REDACT_FEATURES.join(", ")})`,
+          )
+        else if (typeof enabled !== "boolean")
+          problems.push(`"redact.features.${key}" must be true or false`)
+      }
+  }
+  return problems
+}
+
 /** Options of Redact's Vite plugin that sites can set (`redact` in gatsby-config). */
 export interface RedactConfig {
   /** `"full"` (default): every stable React feature. `"nano"`: opt in to features. */
@@ -161,12 +202,18 @@ export async function redactVitePlugins(options: {
   }
   const files = redactFiles(options.root)
   const { preset, features } = options.config ?? {}
-  const browser = redact({
-    environments: ["client"],
-    resolveFrom: options.root,
-    preset,
-    features: { ...features, ...REQUIRED_REDACT_FEATURES },
-  })
+  const browser = (
+    redact({
+      environments: ["client"],
+      resolveFrom: options.root,
+      preset,
+      features: { ...features, ...REQUIRED_REDACT_FEATURES },
+    }) as Plugin[]
+  )
+    // When the site also has react@18 installed, this part rewrites Redact's browser runtime to
+    // React 18's element and context protocols, for elements created by real React. Here every
+    // `react` import is Redact, and the server renders with Redact's own (React 19) protocols.
+    .filter((plugin) => plugin.name !== "redact:react18")
   const isServer = (environment: { config: { consumer: string } }) =>
     environment.config.consumer === "server"
   const resolve: Plugin = {
