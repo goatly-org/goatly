@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   mapReactSpecifier,
   redactFiles,
+  redactIncompatibilityWarning,
   redactVitePlugins,
   rewriteReactImports,
   validateRedactConfig,
@@ -79,5 +80,16 @@ describe("redactVitePlugins", () => {
     expect(names).not.toContain("little-gatsby:redact-ssr-imports")
     const dev = (await redactVitePlugins({ isBuild: false, root: process.cwd() })).flat() as any[]
     expect(dev.map((p) => p.name)).toContain("little-gatsby:redact-ssr-imports")
+  })
+})
+
+describe("redactIncompatibilityWarning", () => {
+  it("warns about react-helmet and gatsby-plugin-react-helmet", () => {
+    expect(redactIncompatibilityWarning("/nonexistent", ["gatsby-plugin-react-helmet"])).toMatch(
+      /^gatsby-plugin-react-helmet will not render anything with TanStack Redact/,
+    )
+    expect(
+      redactIncompatibilityWarning("/nonexistent", ["gatsby-source-filesystem"]),
+    ).toBeUndefined()
   })
 })

@@ -145,7 +145,8 @@ describe("e2e: Redact", () => {
     // script text is not HTML-escaped: valid JSON
     expect(JSON.parse(jsonLd![1]!).name).toBe('Redact <site> & "co"')
     // `</script` and `<!--` in script text are escaped
-    expect(head).toContain('window.__close="<\\/script>";window.__comment="<\\!-- c -->"')
+    // `</script` is escaped, `<!--` is not (Redact writes `<\!--`, which is not valid outside strings)
+    expect(head).toContain('window.__close="<\\/script>";window.__comment="<!-- c -->"')
     expect(body).not.toContain("head-counter")
     expect(head).toContain("main>h1{color:rgb(1, 2, 3)}")
     // duplicate ids: the last element wins (like Gatsby)
@@ -166,6 +167,13 @@ describe("e2e: Redact", () => {
   it("keeps gatsby-ssr components, the custom html.js and the wrappers", () => {
     const html = read("about/index.html")
     const { head, body } = split(html)
+    // html.js gets the page markup, and the comments it renders are kept
+    expect(head).toContain('<meta name="body-has-markup" content="true"/>')
+    expect(head).toContain(
+      '<noscript id="html-comments"><!--googleoff: all-->kept<!--googleon: all--></noscript>',
+    )
+    // no empty attributes from Link's active props
+    expect(read("index.html")).not.toMatch(/ (style|class)=""/)
     expect(head).toContain('<link rel="icon" href="/icon.svg"/>')
     expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
     expect(head).toContain('<noscript id="custom-html">')
@@ -295,6 +303,13 @@ describe("e2e: Redact", () => {
         }
       })
       expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 1, noReload: true })
+      // Gatsby's browser APIs run after the effects of the page
+      expect(await page.evaluate(() => (window as any).__order)).toEqual([
+        "home effect",
+        "onInitialClientRender",
+        "about effect",
+        "onRouteUpdate",
+      ])
       await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
       // back: the previous Head again, the about attributes are gone
       await page.goBack()

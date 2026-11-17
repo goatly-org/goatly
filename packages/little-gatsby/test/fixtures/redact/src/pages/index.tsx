@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore, version } from "react"
+import { useEffect, useId, useSyncExternalStore, version } from "react"
 import { version as domVersion } from "react-dom"
 import { graphql, Link, StaticQuery, useStaticQuery, type HeadFC } from "gatsby"
 import Header from "../components/header"
@@ -7,6 +7,9 @@ import { Seo } from "../components/seo"
 const subscribe = () => () => {}
 
 export default function Index() {
+  useEffect(() => {
+    ;((window as any).__order ??= []).push("home effect")
+  }, [])
   const id = useId()
   // "" while server rendering and hydrating, the browser's versions afterwards (Redact reports the
   // React version it implements)

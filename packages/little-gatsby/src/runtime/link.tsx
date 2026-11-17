@@ -173,8 +173,9 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
   }) =>
     (partiallyActive ? isPartiallyCurrent : isCurrent)
       ? {
-          className: [rest.className, activeClassName].filter(Boolean).join(" "),
-          style: { ...rest.style, ...activeStyle },
+          className: [rest.className, activeClassName].filter(Boolean).join(" ") || undefined,
+          // (no empty style object: Redact writes it as style="")
+          style: rest.style || activeStyle ? { ...rest.style, ...activeStyle } : undefined,
         }
       : null
 

@@ -16,10 +16,13 @@ export const onClientEntry: GatsbyBrowser["onClientEntry"] = () => {
 
 export const onInitialClientRender: GatsbyBrowser["onInitialClientRender"] = () => {
   ;(window as any).__initialClientRender = true
+  // after the effects of the page (like React)
+  ;((window as any).__order ??= []).push("onInitialClientRender")
 }
 
 export const onRouteUpdate: GatsbyBrowser["onRouteUpdate"] = () => {
   const w = window as any
+  ;(w.__order ??= []).push("onRouteUpdate")
   w.__routeUpdates = (w.__routeUpdates ?? 0) + 1
   // the Head of the new page is in <head> before onRouteUpdate runs
   w.__titleAtRouteUpdate = document.title

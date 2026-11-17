@@ -143,3 +143,32 @@ function parseStyles(json: string): string | undefined {
   }
   return out
 }
+
+/**
+ * Redact's `renderToString` (no streaming) leaves a boundary that suspended pending –
+ * `<!--$?N--><div id="B:N">fallback</div><!--/$-->`, whose content never arrives, so the browser
+ * would show the fallback forever. Like React's `renderToString`, make such boundaries
+ * client-rendered (`<!--$!N-->fallback<!--/$-->`): the browser renders their content.
+ */
+export function clientRenderPendingBoundaries(html: string): string {
+  let out = html
+  let from = 0
+  for (;;) {
+    const start = out.indexOf("<!--$?", from)
+    if (start === -1) return out
+    const m = /^<!--\$\?(\d+)--><div id="B:\1">/.exec(out.slice(start, start + 64))
+    if (!m) {
+      from = start + 6
+      continue
+    }
+    const contentStart = start + m[0].length
+    const end = boundaryEnd(out, contentStart)
+    if (end === -1 || !out.endsWith("</div>", end)) {
+      from = contentStart
+      continue
+    }
+    const fallback = out.slice(contentStart, end - "</div>".length)
+    out = `${out.slice(0, start)}<!--$!${m[1]}-->${fallback}${out.slice(end)}`
+    from = start
+  }
+}

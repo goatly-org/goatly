@@ -1,7 +1,11 @@
+import { useEffect } from "react"
 import { Link, type HeadFC } from "gatsby"
 import { Seo } from "../components/seo"
 
 export default function About() {
+  useEffect(() => {
+    ;((window as any).__order ??= []).push("about effect")
+  }, [])
   return (
     <main>
       <h1>About</h1>

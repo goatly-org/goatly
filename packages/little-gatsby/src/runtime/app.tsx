@@ -187,9 +187,6 @@ export function AppRoot(props: AppRootProps) {
   useIsoLayoutEffect(() => {
     onBeforePaint?.(location)
   }, [location.key, location.pathname, pageResources])
-  useEffect(() => {
-    onCommit?.(location, pageResources)
-  }, [location.key, location.pathname, pageResources])
 
   const head = <HeadRenderer location={location} pageResources={pageResources} />
   return withAppContexts(
@@ -200,8 +197,25 @@ export function AppRoot(props: AppRootProps) {
       </div>
       <RouteAnnouncer location={location} />
       <HeadPortal>{head}</HeadPortal>
+      <CommitNotifier location={location} pageResources={pageResources} onCommit={onCommit} />
     </>,
   )
+}
+
+/**
+ * Calls `onCommit` (onInitialClientRender, onRouteUpdate) after the effects of the page. Redact runs
+ * passive effects parent before child (React: child first), so an effect of `AppRoot` would run
+ * before the page's; an effect of its last child runs after those of the earlier children.
+ */
+function CommitNotifier({
+  location,
+  pageResources,
+  onCommit,
+}: Pick<AppRootProps, "location" | "pageResources" | "onCommit">) {
+  useEffect(() => {
+    onCommit?.(location, pageResources)
+  }, [location.key, location.pathname, pageResources])
+  return null
 }
 
 /** SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */

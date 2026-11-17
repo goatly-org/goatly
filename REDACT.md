@@ -146,6 +146,8 @@ Details that differ from the React version of little-gatsby:
 
 ## Differences to React
 
+### How rendering differs
+
 What behaves differently from the React 19 version of little-gatsby, and what to do about it:
 
 - **No concurrent rendering.** Redact renders synchronously: `startTransition`, `useTransition` and
@@ -155,8 +157,7 @@ What behaves differently from the React 19 version of little-gatsby, and what to
   document, which little-gatsby does not. They end up in `<body>`: `document.title` still works, but
   crawlers ignore a description or canonical link there. Use the `Head` export (Gatsby's API, which
   works as described above). react-helmet-async 3 is affected (it renders native tags when it sees
-  React 19, and Redact reports React's version, 19.2.3); react-helmet-async 2 with a context per page
-  works.
+  React 19, and Redact reports React's version, 19.2.3).
 - **Suspending outside of a `<Suspense>` boundary starts the render over.** Without a boundary, Redact
   renders the whole page again after the promise resolves (up to 50 times), so state created during
   that render is new each time: a `useSuspenseQuery` whose `QueryClient` lives in component state
@@ -169,14 +170,39 @@ What behaves differently from the React 19 version of little-gatsby, and what to
   explanation. Create the promise at module level or in a component above the boundary.
 - **`redact.features` only change the browser bundle** (see [Configuration](#configuration)): a page
   that uses a disabled feature is re-rendered in the browser.
-- **HTML comments in the document shell are dropped.** Redact's `renderToStaticMarkup` removes every
-  comment from its output. little-gatsby inserts the page markup afterwards, so the comments Redact's
-  hydration needs survive, but comments in `html.js` and in components from `onRenderBody`/
-  `onPreRenderHTML` (for example `<!-- Google Tag Manager -->` around a snippet) do not; the snippets
-  themselves stay. In `<script>` text, Redact writes `<!--` as `<\!--` (the same string in JavaScript).
-- **`useId` looks different** (`:R0` instead of React 19's `_R_0_`). Server and browser ids match, as
-  before.
-- **Bun develop with ESM React libraries** is limited, see [Notes](#notes).
+- **`useId`** looks different (`:R0` instead of React 19's `_R_0_`). Ids are counted in render order:
+  inside several Suspense boundaries whose content arrives in a different order in the browser than
+  during the build (lazy chunks, data), the ids differ and Redact re-creates those boundaries.
+- **Hydration mismatches are fixed by re-creating the DOM.** Any difference between the build's HTML
+  and the browser's first render – an attribute, a style, `dangerouslySetInnerHTML`, a text – makes
+  Redact replace the server DOM of the page with fresh DOM, silently in production. React 19 keeps the
+  server DOM for attribute differences and patches text. Text typed before hydration is lost, inline
+  scripts run again, and third-party scripts that changed the DOM (embeds) are undone.
+  `suppressHydrationWarning` only works for attributes, not for text. Render browser-only values
+  (dates, `window`) in an effect.
+
+little-gatsby works around these differences of Redact's server renderer, so they do not affect
+sites: it writes the page markup and the comments of `html.js`/`onRenderBody` content without
+Redact's `renderToStaticMarkup` (which drops every HTML comment), turns Redact's `<\!--` in inline
+scripts back into `<!--`, renders the Suspense boundaries a `replaceRenderer` plugin leaves pending
+(Redact's `renderToString`) in the browser, and calls `onInitialClientRender`/`onRouteUpdate` after
+the page's effects (Redact runs `useEffect` parent before child).
+
+### Gaps in Redact 0.3.1
+
+These were found by testing little-gatsby sites against the React version; they are in Redact's
+runtime, so little-gatsby cannot change them. Check whether your site depends on them:
+
+| Area                    | What happens with Redact 0.3.1                                                                                                                                                                                                                                              | What to do                                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Controlled inputs       | When `onChange` rejects a change (input masks, max lengths, locked fields), the input keeps what the user typed until the component renders again. React restores the controlled value.                                                                                     | Make the rejected change render (e.g. set the state to a new object), or validate on submit.                                               |
+| Legacy class lifecycles | `componentWillMount`, `componentWillReceiveProps`, `componentWillUpdate` (also `UNSAFE_`) are never called, on the server or in the browser.                                                                                                                                | react-helmet 6 / gatsby-plugin-react-helmet and other react-side-effect users render nothing (little-gatsby warns): use the `Head` export. |
+| Class components        | `PureComponent` re-renders even with equal props and state. `forceUpdate()` still asks `shouldComponentUpdate`, so a component whose check returns `false` never re-renders.                                                                                                | Use `React.memo` (works) or function components.                                                                                           |
+| SVG attributes          | Only `fill*`, `stroke*` and `clip*` props are hyphenated. `stopColor`, `stopOpacity`, `fontSize`, `fontFamily`, `textAnchor`, `dominantBaseline`, `xlinkHref`, `xmlnsXlink`, … are written in camelCase, which browsers ignore (`clipPathUnits` becomes `clip-path-units`). | Write the attribute names (`"stop-color"`, `"font-size"`), use `href` instead of `xlinkHref`. Icon libraries such as react-icons are fine. |
+| `javascript:` URLs      | Not blocked in `href`, `src`, `action`, `formAction`. React 19 replaces them with a URL that throws.                                                                                                                                                                        | Sanitize URLs that come from content (CMS, Markdown front matter) yourself.                                                                |
+| CSS custom properties   | Numbers get `px` on the server (`style={{ "--i": 1 }}` becomes `--i:1px`), and the page is re-created when it hydrates.                                                                                                                                                     | Pass strings: `{ "--i": "1" }`.                                                                                                            |
+| Inline `<script>`       | A `<script>` element that Redact creates in the browser (client navigation, re-created DOM) runs. React never runs them.                                                                                                                                                    | Use Gatsby's `<Script>` or an effect for scripts that must run once.                                                                       |
+| Events in portals       | Events inside `createPortal` content bubble along the DOM, not the React tree: an `onClick` on a parent of the portal does not see clicks inside it.                                                                                                                        | Put the handler inside the portal content. (Radix and Headless UI dialogs work.)                                                           |
 
 ## Compatibility
 
@@ -206,6 +232,22 @@ hydration, Fast Refresh).
 
 The ✅ packages also build and hydrate with `redact: { preset: "nano" }` (little-gatsby keeps
 `hydration`, `context` and `portal` on).
+
+**Gatsby APIs** (same behaviour as the React version): `Link` (active class/style, `getProps`,
+state, ref), `navigate`, prefetching on hover and in the viewport, scroll restoration and hash links
+(`shouldUpdateScroll`, `useScrollRestoration`), the order of the browser APIs, `wrapRootElement`/
+`wrapPageElement` (state kept across navigation), `replaceHydrateFunction` with `createRoot` or
+`hydrateRoot`, `replaceRenderer` with `renderToString`, `onRenderBody`/`onPreRenderHTML`,
+`StaticQuery`/`useStaticQuery`, client-only routes with `@reach/router` (`Router`, `Redirect`, hooks),
+404 pages, `<Script>` (all strategies, `onLoad`/`onError`, once per session), `pathPrefix`,
+`trailingSlash`, collection pages and browser redirects. React features: error boundaries, class
+components (`contextType`, `getDerivedStateFromError`, `getSnapshotBeforeUpdate`), StrictMode, portals,
+controlled and uncontrolled form fields with initial values, layout effect order, `memo`/`forwardRef`/
+`useImperativeHandle`, context (incl. `<Context value>` and `use(Context)`), transitions,
+`useSyncExternalStore` during hydration, `React.lazy` with or without a boundary, `use()` with cached
+promises, errors and rejected promises (the page fails, as with React), escaping of text and
+attributes, boolean/`data-`/`aria-` attributes, style objects, adjacent text nodes, and `dangerouslySetInnerHTML`
+with comments (byte-identical to React).
 
 **Gatsby plugins**: gatsby-source-filesystem 5.16, gatsby-transformer-remark 6.16,
 gatsby-plugin-sitemap 6.16, gatsby-plugin-google-gtag 5.16 (its CommonJS `gatsby-ssr` gets Redact too),

@@ -9,6 +9,7 @@ import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } 
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
 import { loadPlugins } from "./plugins/load-plugins"
+import { redactIncompatibilityWarning } from "./vite/redact"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
 import { emitter, getChangedNodeTypes, store } from "./redux"
@@ -280,6 +281,11 @@ async function loadSiteAndPlugins(
   store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config, siteMetadata } })
   store.dispatch({ type: "SET_SITE_FLATTENED_PLUGINS", payload: flattenedPlugins })
   activity.end()
+  const redactWarning = redactIncompatibilityWarning(
+    directory,
+    flattenedPlugins.map((p) => p.name),
+  )
+  if (redactWarning) reporter.warn(redactWarning)
 
   // resolvable extensions (e.g. .mdx from gatsby-plugin-mdx)
   const extraExtensions = (

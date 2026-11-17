@@ -18,6 +18,15 @@ export default function HTML(props: HtmlProps) {
         <meta httpEquiv="x-ua-compatible" content="ie=edge" />
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
         <noscript id="custom-html" />
+        {/* html.js sees the page markup, and its own comments are kept */}
+        <meta
+          name="body-has-markup"
+          content={String(props.body.includes('id="gatsby-focus-wrapper"'))}
+        />
+        <noscript
+          id="html-comments"
+          dangerouslySetInnerHTML={{ __html: "<!--googleoff: all-->kept<!--googleon: all-->" }}
+        />
         {props.headComponents}
       </head>
       <body {...(props.bodyAttributes as any)}>

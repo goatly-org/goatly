@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { escapeRawText, headMarkup } from "../src/runtime/head-markup"
+import { escapeRawText, headMarkup, unescapeScriptComments } from "../src/runtime/head-markup"
 
 /** renderToStaticMarkup output of a Head export (Redact) → markup for <head> */
 describe("headMarkup", () => {
@@ -28,12 +28,27 @@ describe("headMarkup", () => {
     )
   })
 
-  it("escapes raw text like Redact's server renderer", () => {
+  it("escapes raw text like the document has it", () => {
     expect(escapeRawText('x="</script>";y="</STYLE>";z="<!-- c -->"')).toBe(
-      'x="<\\/script>";y="<\\/STYLE>";z="<\\!-- c -->"',
+      'x="<\\/script>";y="<\\/STYLE>";z="<!-- c -->"',
     )
+    // `<!--` stays escaped next to a `<script` (it would change how the parser reads the rest)
+    expect(escapeRawText('a="<!--<script>"')).toBe('a="<\\!--<script>"')
     // idempotent: text the server already escaped stays the same
-    expect(escapeRawText(escapeRawText("</script><!--"))).toBe("<\\/script><\\!--")
+    expect(escapeRawText(escapeRawText("</script>"))).toBe("<\\/script>")
+  })
+
+  it("turns Redact's <\\!-- in scripts and styles back into <!--", () => {
+    expect(
+      unescapeScriptComments(
+        '<p>&lt;\\!--</p><script type="application/ld+json">{"a":"<\\!-- x -->"}</script><style>/*<\\!--*/</style>',
+      ),
+    ).toBe(
+      '<p>&lt;\\!--</p><script type="application/ld+json">{"a":"<!-- x -->"}</script><style>/*<!--*/</style>',
+    )
+    const risky = '<script>document.write("<\\!--<script>x<\\/script>")</script>'
+    expect(unescapeScriptComments(risky)).toBe(risky)
+    expect(unescapeScriptComments("<script>a()</script>")).toBe("<script>a()</script>")
   })
 
   it("keeps the last element of duplicate ids", () => {

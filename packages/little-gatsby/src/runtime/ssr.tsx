@@ -3,6 +3,7 @@ import {
   BOUNDARY_REVEAL_RUNTIME,
   renderToPipeableStream,
   renderToStaticMarkup,
+  renderToString,
 } from "@tanstack/redact/server"
 import { components } from "virtual:little-gatsby/async-requires"
 import ssrPlugins from "virtual:little-gatsby/ssr-plugins"
@@ -14,7 +15,8 @@ import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
 import { headMarkupParts } from "./head-markup"
-import { spliceSuspenseBoundaries } from "./suspense-splice"
+import { clientRenderPendingBoundaries, spliceSuspenseBoundaries } from "./suspense-splice"
+import { unescapeScriptComments } from "./head-markup"
 
 export interface RenderPageInput {
   pagePath: string
@@ -44,11 +46,13 @@ const PREAMBLE_PLACEHOLDER = "__little_gatsby_head__"
 /** where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
 const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
 /**
- * The page markup is put into the document after `renderToStaticMarkup`: Redact's static markup
- * drops every HTML comment of its output, including those of `dangerouslySetInnerHTML` – and the
- * page markup has the comments hydration needs (text separators, Suspense boundaries).
+ * The document (html.js) is rendered with `renderToString` without Redact's own comments (text
+ * separators, Suspense markers) – what `renderToStaticMarkup` would be, if it did not drop every
+ * HTML comment, including those of `dangerouslySetInnerHTML` (html.js and onRenderBody content).
+ * The comments of the page markup, which hydration needs, are kept out of the way as tokens.
  */
-const BODY_PLACEHOLDER = "__little_gatsby_body__"
+const REDACT_MARKERS = /<!--(?: |\/?\$[?!E]?\d*)-->/g
+const COMMENT_TOKEN = /__little_gatsby_comment_(\d+)__/g
 /** renders of a page whose streamed output could not be put in place (see renderToStringAsync) */
 const MAX_SUSPENSE_PASSES = 10
 /**
@@ -258,6 +262,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     } catch (e) {
       if (!isRedirect(e)) throw e
     }
+  } else if (bodyHtml.includes("<!--$?")) {
+    // replaceRenderer used renderToString, which leaves boundaries that suspended pending
+    bodyHtml = clientRenderPendingBoundaries(bodyHtml)
   }
   // resources Redact hoists (stylesheets with a precedence, async scripts, preloads) come first
   const split = splitPreamble(bodyHtml)
@@ -368,7 +375,13 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   })
 
   const HtmlComponent = Html?.default ?? Html
-  const markup = renderToStaticMarkup(
+  // html.js gets the page markup (with its comments as tokens, see REDACT_MARKERS)
+  const comments: string[] = []
+  const tokenizedBody = body.replace(
+    /<!--[\s\S]*?-->/g,
+    (comment) => `__little_gatsby_comment_${comments.push(comment) - 1}__`,
+  )
+  const markup = renderToString(
     createElement(HtmlComponent as any, {
       ...bodyProps,
       headComponents: withKeys(headComponents, "head"),
@@ -376,10 +389,12 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       bodyAttributes,
       preBodyComponents: withKeys(preBodyComponents, "pre"),
       postBodyComponents: withKeys(postBodyComponents, "post"),
-      body: BODY_PLACEHOLDER,
+      body: tokenizedBody,
       path: pagePath,
     }) as any,
-  ).replace(BODY_PLACEHOLDER, () => body)
+  )
+    .replace(REDACT_MARKERS, "")
+    .replace(COMMENT_TOKEN, (token, i) => comments[Number(i)] ?? token)
   const placeholder = `<meta name="${PREAMBLE_PLACEHOLDER}"/>`
   const restPlaceholder = `<noscript id="${HEAD_REST_PLACEHOLDER}"></noscript>`
   const insert = (html: string, marker: string, content: string) =>
@@ -389,7 +404,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
   // (Redact writes the doctype itself when it renders <html>)
-  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
+  const html = unescapeScriptComments(/^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`)
   return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 

@@ -1,7 +1,14 @@
 import { createContext, createElement as h, lazy, Suspense, use, useContext, useState } from "react"
-import { BOUNDARY_REVEAL_RUNTIME, renderToPipeableStream } from "@tanstack/redact/server"
+import {
+  BOUNDARY_REVEAL_RUNTIME,
+  renderToPipeableStream,
+  renderToString,
+} from "@tanstack/redact/server"
 import { describe, expect, it } from "vitest"
-import { spliceSuspenseBoundaries } from "../src/runtime/suspense-splice"
+import {
+  clientRenderPendingBoundaries,
+  spliceSuspenseBoundaries,
+} from "../src/runtime/suspense-splice"
 
 /** Redact's streamed output once every boundary is done */
 function stream(element: any): Promise<string> {
@@ -126,5 +133,24 @@ describe("spliceSuspenseBoundaries", () => {
     expect(
       splice(`<main></main>${runtime}<div hidden id="S:7">x</div><script>$RC(7)</script>`),
     ).toBeUndefined()
+  })
+})
+
+describe("clientRenderPendingBoundaries (renderToString in replaceRenderer)", () => {
+  it("makes boundaries that suspended client-rendered, like React's renderToString", () => {
+    const Pending = lazy(() => new Promise<never>(() => {}))
+    const html = renderToString(
+      h(
+        "main",
+        null,
+        h(Suspense, { fallback: h("div", null, h("i", null, "loading")) }, h(Pending)),
+        h(Suspense, { fallback: "x" }, h("b", null, "done")),
+      ) as any,
+    )
+    expect(html).toContain('<!--$?0--><div id="B:0">')
+    expect(clientRenderPendingBoundaries(html)).toBe(
+      "<main><!--$!0--><div><i>loading</i></div><!--/$--><!--$1--><b>done</b><!--/$--></main>",
+    )
+    expect(clientRenderPendingBoundaries("<p>no boundaries</p>")).toBe("<p>no boundaries</p>")
   })
 })
