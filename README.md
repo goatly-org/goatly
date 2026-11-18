@@ -408,6 +408,11 @@ export default {
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
+- With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
+  the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
+  wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
+  overlapped the queries, or how long it waited for the bundles. Transports receive these parts as
+  activity end events with `parentId` set to the step's activity.
 
 ## How it works
 

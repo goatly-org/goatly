@@ -40,6 +40,11 @@ export interface ActivityInfo {
   elapsed: number
   /** end events: how the activity ended */
   outcome?: "success" | "failed"
+  /**
+   * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   */
+  parentId?: string
 }
 
 export interface LogEntry {
@@ -89,6 +94,9 @@ export interface ConsoleTransportOptions {
 
 type Colors = ReturnType<typeof pc.createColors>
 
+/** as wide as the "success " label of the parent line */
+const PART_INDENT = " ".repeat(8)
+
 const LABELS: Record<LogLevel, (c: Colors) => string> = {
   error: (c) => c.red("error"),
   warn: (c) => c.yellow("warn"),
@@ -109,10 +117,12 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
         entry.level === "error" || entry.level === "warn"
           ? (options.stderr ?? process.stderr)
           : (options.stdout ?? process.stdout)
-      const label = LABELS[entry.level](colors)
       let text = entry.text
       if (entry.level === "error" && entry.error?.stack)
         text += `\n\n${colors.gray(entry.error.stack.split("\n").slice(1, 12).join("\n"))}`
+      // parts of an activity: below the parent's text, without a label
+      if (entry.activity?.parentId) return void out.write(`${PART_INDENT}${text}\n`)
+      const label = LABELS[entry.level](colors)
       out.write(`${label ? `${label} ` : ""}${text}\n`)
     },
   }

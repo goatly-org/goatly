@@ -33,6 +33,17 @@ export interface ProgressActivityTracker extends ActivityTracker {
   updateProgress?(value: number): void
 }
 
+/** a part of an activity, measured elsewhere (see `reporter.activityParts()`) */
+export interface ActivityPart {
+  text: string
+  /** seconds */
+  elapsed: number
+  status?: string
+  /** progress parts: done / total (with the rate per second) */
+  current?: number
+  total?: number
+}
+
 class Span {
   tags: Record<string, unknown> = {}
   setTag(key: string, value: unknown) {
@@ -123,6 +134,8 @@ class Reporter {
     ? [workerBridgeTransport()]
     : [consoleTransport()]
   private activityCounter = 0
+  /** ids of the activities behind trackers (parents of `activityParts()`) */
+  private activityIds = new WeakMap<ActivityTracker, string>()
   private bridge: BroadcastChannel | undefined
 
   // ---- transports -------------------------------------------------------------------------------
@@ -371,7 +384,7 @@ class Reporter {
     total?: number,
     startCount?: number,
   ) {
-    const id = `${isMainThread ? "" : `t${threadId}-`}${++this.activityCounter}`
+    const id = this.nextActivityId()
     let start = 0
     let status: string | undefined
     let current = startCount ?? 0
@@ -387,6 +400,7 @@ class Reporter {
       ...(outcome ? { outcome } : {}),
     })
     const state = {
+      id,
       total: total ?? 0,
       start: () => {
         start = performance.now()
@@ -421,6 +435,32 @@ class Reporter {
     return state
   }
 
+  private nextActivityId() {
+    return `${isMainThread ? "" : `t${threadId}-`}${++this.activityCounter}`
+  }
+
+  /**
+   * Reports the parts of an ended activity whose times were measured elsewhere, e.g. the phases of
+   * a pipelined step that overlap in worker threads. Each part is an activity end event with
+   * `parentId` set (the console transport prints it indented below its parent).
+   */
+  activityParts(parent: ActivityTracker, parts: ActivityPart[]) {
+    const parentId = this.activityIds.get(parent)
+    for (const part of parts) {
+      const progress = part.current !== undefined || part.total !== undefined
+      this.writeActivityEnd({
+        id: this.nextActivityId(),
+        text: part.text,
+        type: progress ? "progress" : "spinner",
+        status: part.status || undefined,
+        ...(progress ? { current: part.current ?? 0, total: part.total ?? 0 } : {}),
+        elapsed: part.elapsed,
+        outcome: "success",
+        ...(parentId ? { parentId } : {}),
+      })
+    }
+  }
+
   activityTimer(
     text: string,
     _activityArgs: ActivityArgs = {},
@@ -442,6 +482,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
+    this.activityIds.set(tracker, activity.id)
     return tracker
   }
 
@@ -480,6 +521,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
+    this.activityIds.set(tracker, activity.id)
     return tracker
   }
 
