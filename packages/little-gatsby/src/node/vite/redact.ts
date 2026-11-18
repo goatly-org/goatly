@@ -250,22 +250,3 @@ export async function redactVitePlugins(options: {
   }
   return plugins
 }
-
-/**
- * Packages known not to work with Redact 0.3: react-helmet (and gatsby-plugin-react-helmet) and
- * other react-side-effect users register in `componentWillMount`, which Redact never calls, so they
- * render no title or meta tags at all. Returns a warning, or undefined.
- */
-export function redactIncompatibilityWarning(
-  directory: string,
-  pluginNames: string[],
-): string | undefined {
-  const found = new Set<string>(pluginNames.filter((name) => name === "gatsby-plugin-react-helmet"))
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"))
-    for (const name of ["react-helmet", "react-document-title", "react-side-effect"])
-      if (pkg.dependencies?.[name] || pkg.devDependencies?.[name]) found.add(name)
-  } catch {}
-  if (!found.size) return undefined
-  return `${[...found].join(", ")} will not render anything with TanStack Redact: they rely on componentWillMount (react-side-effect), which Redact 0.3 does not call, so pages get no title or meta tags from them. Use Gatsby's Head export instead (see REDACT.md).`
-}

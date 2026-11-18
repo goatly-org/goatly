@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import {
   mapReactSpecifier,
   redactFiles,
-  redactIncompatibilityWarning,
   redactVitePlugins,
   rewriteReactImports,
   validateRedactConfig,
@@ -83,17 +82,6 @@ describe("redactVitePlugins", () => {
     // chosen by content: modules of other plugins (.mdx, svg?react) import the JSX runtime too
     expect(rewrite.transform.filter.code.test(`import { jsx } from "react/jsx-runtime"`)).toBe(true)
     expect(rewrite.transform.filter.id).toBeUndefined()
-  })
-})
-
-describe("redactIncompatibilityWarning", () => {
-  it("warns about react-helmet and gatsby-plugin-react-helmet", () => {
-    expect(redactIncompatibilityWarning("/nonexistent", ["gatsby-plugin-react-helmet"])).toMatch(
-      /^gatsby-plugin-react-helmet will not render anything with TanStack Redact/,
-    )
-    expect(
-      redactIncompatibilityWarning("/nonexistent", ["gatsby-source-filesystem"]),
-    ).toBeUndefined()
   })
 })
 
