@@ -28,6 +28,10 @@ async function createStore(name, cacheDir) {
       const { MemoryDataStore } = await import("gatsby/node")
       return new MemoryDataStore({ cacheDir })
     }
+    case "logfile": {
+      const { LogFileDataStore } = await import("gatsby/node")
+      return new LogFileDataStore({ cacheDir })
+    }
     case "sqlite":
       return new (await import("little-gatsby-datastore-sqlite")).SqliteDataStore({ cacheDir })
     case "lmdb":
@@ -36,8 +40,6 @@ async function createStore(name, cacheDir) {
       const { SharedMemoryDataStore } = await import("little-gatsby-datastore-shared-memory")
       return new SharedMemoryDataStore({ cacheDir })
     }
-    case "logfile":
-      return new (await import("little-gatsby-datastore-logfile")).LogFileDataStore({ cacheDir })
   }
   throw new Error(`unknown datastore ${name}`)
 }

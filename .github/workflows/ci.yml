@@ -53,11 +53,11 @@ jobs:
       - name: Build the React 18 fixture with Bun
         working-directory: packages/little-gatsby/test/fixtures/react18
         run: bun --bun ../../../bin/little-gatsby.js build
-      - name: Build the benchmark site with Bun and the lmdb / shared-memory / logfile datastores
+      - name: Build the benchmark site with Bun and the memory / lmdb / shared-memory datastores
         working-directory: examples/benchmark
         run: |
           node generate.mjs 600
-          for ds in lmdb shared-memory logfile; do
+          for ds in memory lmdb shared-memory; do
             rm -rf .cache public
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
