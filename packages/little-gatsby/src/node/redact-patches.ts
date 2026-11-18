@@ -277,6 +277,12 @@ const checkedEntryDirs = new Set<string>()
 
 const slashes = (p: string) => p.replace(/\\/g, "/")
 
+/**
+ * A directory as a key: on Windows Vite spells a path `C:/…` and Node's file URLs give `C:\…` (or
+ * `c:\…`), for the same package
+ */
+const pathKey = (p: string) => slashes(p).replace(/^[A-Z]:\//, (drive) => drive.toLowerCase())
+
 /** the package directory and `dist/…` for a file of a Redact package (its path or file URL) */
 function matchRedactFile(id: string): { root: string; file: string } | undefined {
   if (id.startsWith("file:"))
@@ -354,11 +360,13 @@ export function registerRedactEntry(file: string): void {
   checkedEntryDirs.add(dir)
   const root = redactPackageDirectory(dir)
   if (root) linkedRoots.set(slashes(root), root)
-  if (!matchRedactFile(file))
-    warnOnce(
-      `entry:${file}`,
-      `TanStack Redact at ${file}: little-gatsby does not recognise this file of Redact's package, so its fixes of Redact are not applied there and those differences to React are back.`,
-    )
+  if (matchRedactFile(file)) return
+  // (once per package, not per entry point: they are in several directories, dist/react, dist/dom, …)
+  const pkg = root ?? /^(.*)[\\/]dist[\\/]/.exec(file)?.[1] ?? dir
+  warnOnce(
+    `entry\0${pathKey(pkg)}`,
+    `TanStack Redact at ${pkg}: little-gatsby does not recognise the files of this package (${file}, …), so its fixes of Redact are not applied there and those differences to React are back.`,
+  )
 }
 
 function redactVersion(root: string): string {
@@ -379,6 +387,7 @@ function applyEdits(code: string, patch: RedactPatch): string {
   return out
 }
 
+/** (by `pathKey` of the package directory) */
 const applicableByRoot = new Map<string, Set<RedactPatch>>()
 
 /**
@@ -388,46 +397,68 @@ const applicableByRoot = new Map<string, Set<RedactPatch>>()
  * together. Warns once for each patch left out, and once for a group.
  */
 function applicablePatches(root: string): Set<RedactPatch> {
-  const cached = applicableByRoot.get(root)
+  const key = pathKey(root)
+  const cached = applicableByRoot.get(key)
   if (cached) return cached
-  const applicable = new Set<RedactPatch>()
-  const missingFiles = new Set<string>()
-  for (const file of new Set(REDACT_PATCHES.map((p) => p.file))) {
-    let code: string
+  const files = new Map<string, string | undefined>()
+  for (const file of new Set(REDACT_PATCHES.map((p) => p.file)))
     try {
-      code = fs.readFileSync(path.join(root, file), "utf8")
+      files.set(file, fs.readFileSync(path.join(root, file), "utf8"))
     } catch {
-      missingFiles.add(file)
-      continue
+      files.set(file, undefined)
     }
-    for (const patch of REDACT_PATCHES) {
-      if (patch.file !== file || !fits(code, patch)) continue
-      code = applyEdits(code, patch)
-      applicable.add(patch)
+  /** the patches that fit, when those of the groups `off` are left out */
+  const fitting = (off: ReadonlyMap<string, unknown>) => {
+    const fit = new Set<RedactPatch>()
+    for (const [file, original] of files) {
+      let code = original
+      if (code === undefined) continue
+      for (const patch of REDACT_PATCHES) {
+        if (patch.file !== file || (patch.group !== undefined && off.has(patch.group))) continue
+        if (!fits(code, patch)) continue
+        code = applyEdits(code, patch)
+        fit.add(patch)
+      }
     }
+    return fit
+  }
+  // A group is turned off when one of its patches does not fit. The patches after the group's in
+  // the same files are then checked again without its edits, until no other group is turned off.
+  const fitWithAll = fitting(new Map())
+  const off = new Map<string, RedactPatch[]>() // group → its patches that do not fit
+  let applicable = fitWithAll
+  for (;;) {
+    const failed = new Map<string, RedactPatch[]>()
+    for (const patch of REDACT_PATCHES)
+      if (patch.group !== undefined && !off.has(patch.group) && !applicable.has(patch))
+        failed.set(patch.group, [...(failed.get(patch.group) ?? []), patch])
+    if (!failed.size) break
+    for (const [group, patches] of failed) off.set(group, patches)
+    applicable = fitting(off)
   }
   const version = redactVersion(root)
   const failure = (p: RedactPatch) =>
-    `"${p.name}" (${p.file} ${missingFiles.has(p.file) ? "is missing" : "has changed"})`
-  const failedGroups = new Map<string, RedactPatch[]>()
-  for (const patch of REDACT_PATCHES) {
-    if (applicable.has(patch)) continue
-    if (patch.group === undefined)
+    `"${p.name}" (${
+      files.get(p.file) === undefined
+        ? `${p.file} is missing`
+        : fitWithAll.has(p)
+          ? `it builds on a fix in ${p.file} that is turned off`
+          : `${p.file} has changed`
+    })`
+  for (const patch of REDACT_PATCHES)
+    if (patch.group === undefined && !applicable.has(patch))
       warnOnce(
-        `${root}\0${patch.name}`,
+        `${key}\0${patch.name}`,
         `TanStack Redact ${version}: little-gatsby could not apply its fix ${failure(patch)}, so that difference to React is back.`,
       )
-    else failedGroups.set(patch.group, [...(failedGroups.get(patch.group) ?? []), patch])
-  }
-  for (const [group, failed] of failedGroups) {
-    const others = REDACT_PATCHES.filter((p) => p.group === group && applicable.has(p))
-    for (const patch of others) applicable.delete(patch)
+  for (const [group, failed] of off) {
+    const others = REDACT_PATCHES.filter((p) => p.group === group && !failed.includes(p))
     warnOnce(
-      `${root}\0group\0${group}`,
+      `${key}\0group\0${group}`,
       `TanStack Redact ${version}: little-gatsby could not apply its ${failed.length > 1 ? "fixes" : "fix"} ${failed.map(failure).join(", ")}. Its fixes "${group}" only work together, so their server and browser halves are turned off together${others.length ? ` (also ${others.map((p) => `"${p.name}"`).join(", ")})` : ""}, and that difference to React is back.`,
     )
   }
-  applicableByRoot.set(root, applicable)
+  applicableByRoot.set(key, applicable)
   return applicable
 }
 
@@ -457,7 +488,7 @@ export function applyRedactPatches(
       edits.push(...patch.edits)
     } else
       warnOnce(
-        `${match.root}\0${patch.name}`,
+        `${pathKey(match.root)}\0${patch.name}`,
         `TanStack Redact ${redactVersion(match.root)}: little-gatsby could not apply its fix "${patch.name}" (${match.file} has changed), so that difference to React is back.`,
       )
   }

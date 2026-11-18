@@ -191,6 +191,87 @@ describe("little-gatsby's patches of Redact", () => {
     })
   })
 
+  it("decide once per package, however Windows spells its path (C:/…, C:\\…, c:\\…)", () => {
+    // (Vite's ids use /, Node's file URLs give \\; on Windows both are the same package)
+    const root = redactCopy(path.join(tmp, "spelled/node_modules/@tanstack/redact"))
+    const abs = path.join(root, "dist/server/escape.js")
+    const code = fs
+      .readFileSync(abs, "utf8")
+      .replace("function escapeScript(value) {", "function escapeScript(value, other) {")
+    fs.writeFileSync(abs, code)
+    withWarnings((warn) => {
+      const out = patchRedactFile(abs, code)
+      expect(warn).toHaveBeenCalledTimes(1)
+      // (on Linux the \\ path is not readable: checked again, every file would be missing)
+      expect(patchRedactFile(abs.replace(/\//g, "\\"), code)).toBe(out)
+      expect(warn).toHaveBeenCalledTimes(1)
+      // a drive letter in either case (both unreadable here, so every patch warns, once)
+      const drive = "C:/lg-unreadable/node_modules/@tanstack/redact/dist/server/escape.js"
+      patchRedactFile(drive, code)
+      const once = warn.mock.calls.length
+      expect(once).toBeGreaterThan(1)
+      patchRedactFile(drive.replace("C:/", "c:\\").replace(/\//g, "\\"), code)
+      expect(warn).toHaveBeenCalledTimes(once)
+    })
+  })
+
+  it("check a group's later patches again without the edits of a group that is turned off", () => {
+    // (no patch of today's builds on another's edits; a group that does must not be half applied)
+    const root = redactCopy(path.join(tmp, "builds-on/node_modules/@tanstack/redact"))
+    for (const [file, marker] of [
+      ["dist/server/escape.js", "//lg-a\n"],
+      ["dist/core/attributes.js", "//lg-b\n"],
+    ] as const) {
+      const abs = path.join(root, file)
+      fs.writeFileSync(abs, marker + fs.readFileSync(abs, "utf8"))
+    }
+    const testPatches = [
+      {
+        name: "one",
+        group: "lg-1",
+        file: "dist/server/escape.js",
+        edits: [["//lg-a\n", "//lg-a\n//lg-1\n"]],
+      },
+      {
+        name: "two",
+        group: "lg-1",
+        file: "dist/core/attributes.js",
+        edits: [["//lg-nowhere\n", "//lg-two\n"]],
+      },
+      // builds on the edit of "one"
+      {
+        name: "three",
+        group: "lg-2",
+        file: "dist/server/escape.js",
+        edits: [["//lg-1\n", "//lg-1\n//lg-2\n"]],
+      },
+      {
+        name: "four",
+        group: "lg-2",
+        file: "dist/core/attributes.js",
+        edits: [["//lg-b\n", "//lg-b\n//lg-2\n"]],
+      },
+    ] satisfies (typeof REDACT_PATCHES)[number][]
+    REDACT_PATCHES.push(...testPatches)
+    try {
+      withWarnings((warn) => {
+        const out = patchAll(root)
+        for (const patch of REDACT_PATCHES)
+          expect(isApplied(out, patch), patch.name).toBe(!testPatches.includes(patch as any))
+        expect(out["dist/core/attributes.js"]).not.toContain("//lg-2")
+        expect(warn).toHaveBeenCalledTimes(2)
+        expect(String(warn.mock.calls[0]![0])).toContain(
+          `"two" (dist/core/attributes.js has changed). Its fixes "lg-1" only work together`,
+        )
+        expect(String(warn.mock.calls[1]![0])).toContain(
+          `"three" (it builds on a fix in dist/server/escape.js that is turned off). Its fixes "lg-2" only work together`,
+        )
+      })
+    } finally {
+      REDACT_PATCHES.splice(REDACT_PATCHES.length - testPatches.length)
+    }
+  })
+
   it("recognize Redact's files", () => {
     expect(redactPackageFile("/x/node_modules/@tanstack/redact/dist/dom/dom.js?v=1a2b")).toBe(
       "dist/dom/dom.js",
@@ -269,7 +350,35 @@ describe("little-gatsby's patches of Redact", () => {
       registerRedactEntry(file)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toContain(
-        `TanStack Redact at ${file}: little-gatsby does not recognise this file`,
+        `TanStack Redact at ${path.dirname(file)}: little-gatsby does not recognise the files of this package (${file}, …)`,
+      )
+    })
+  })
+
+  it("warn once for a Redact package that is not recognised, not once per entry point", () => {
+    // a linked fork under another name: its entry points are in dist/react, dist/dom, …
+    const fork = path.join(tmp, "fork/redact-fork")
+    const site = path.join(tmp, "fork/site")
+    redactCopy(fork, { all: true })
+    const pkg = JSON.parse(fs.readFileSync(path.join(fork, "package.json"), "utf8"))
+    fs.writeFileSync(
+      path.join(fork, "package.json"),
+      JSON.stringify({ ...pkg, name: "redact-fork" }),
+    )
+    fs.mkdirSync(path.join(site, "node_modules/@tanstack"), { recursive: true })
+    fs.writeFileSync(path.join(site, "package.json"), JSON.stringify({ private: true }))
+    fs.symlinkSync(
+      path.relative(path.join(site, "node_modules/@tanstack"), fork),
+      path.join(site, "node_modules/@tanstack/redact"),
+      "junction",
+    )
+    const real = fs.realpathSync(fork)
+    withWarnings((warn) => {
+      const files = redactFiles(site)
+      expect(new Set([...files.values()].map((f) => path.dirname(f))).size).toBeGreaterThan(1)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]![0])).toContain(
+        `TanStack Redact at ${real}: little-gatsby does not recognise the files of this package (${path.join(real, "dist")}`,
       )
     })
   })
