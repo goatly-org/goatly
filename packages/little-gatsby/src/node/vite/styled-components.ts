@@ -50,8 +50,7 @@ function langFor(file: string): "ts" | "tsx" | "jsx" {
 /**
  * Replaces `babel-plugin-styled-components` (little-gatsby runs no Babel): adds `displayName` and a
  * stable `componentId` to every styled component, like Gatsby did. Applies to the files Gatsby ran
- * the site's Babel config on: everything outside node_modules (incl. linked workspace packages) and
- * gatsby themes.
+ * the site's Babel config on: everything outside node_modules (incl. linked workspace packages).
  */
 export function styledComponentsPlugin(babelOptions: Record<string, any>): Plugin {
   const options = toOxcStyledComponentsOptions(babelOptions)
@@ -63,8 +62,7 @@ export function styledComponentsPlugin(babelOptions: Record<string, any>): Plugi
       filter: { id: /\.(m?[jt]sx?|[mc]ts|cjs)(\?|$)/ },
       async handler(code, id) {
         const file = id.split("?")[0]!
-        if (file.includes("/node_modules/") && !/\/node_modules\/gatsby-theme-/.test(file))
-          return null
+        if (file.includes("/node_modules/")) return null
         if (!importPaths.some((p) => code.includes(p))) return null
         const out = await transformWithOxc(code, file, {
           lang: langFor(file),

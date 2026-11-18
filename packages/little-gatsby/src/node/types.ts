@@ -27,7 +27,6 @@ export interface Node {
 export interface PluginRefObject {
   resolve: string
   options?: Record<string, unknown>
-  parentDir?: string
   __key?: string
 }
 export type PluginRef = string | PluginRefObject
@@ -52,7 +51,6 @@ export interface FlattenedPlugin {
   /** loaded gatsby-node module (not serialized) */
   module?: Record<string, any>
   isSubPlugin?: boolean
-  isTheme?: boolean
 }
 
 export interface Page {

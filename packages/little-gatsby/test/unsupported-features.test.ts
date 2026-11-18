@@ -17,7 +17,6 @@ const loadSitePlugins = (rootDir: string, plugins: any[]) =>
   loadPlugins({
     rootDir,
     plugins,
-    siteMetadata: {},
     internalPluginsBefore: [],
     createPageCreator: (options) => ({
       name: "page-creator",
@@ -115,5 +114,35 @@ describe("unsupported Gatsby features", () => {
     await expect(
       loadSitePlugins(dir, [{ resolve: "gatsby-plugin-offline", options: {} }]),
     ).rejects.toThrow(/"gatsby-plugin-offline" is not supported/)
+  })
+
+  it("fails with migration steps for Gatsby themes (plugins with their own gatsby-config)", async () => {
+    freshState()
+    const dir = tmp()
+    const write = (file: string, content: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+      fs.writeFileSync(path.join(dir, file), content)
+    }
+    write("plugins/local-theme/package.json", `{ "name": "local-theme" }`)
+    write("plugins/local-theme/gatsby-config.js", `module.exports = { plugins: [] }`)
+    write(
+      "node_modules/@scope/gatsby-theme-x/package.json",
+      `{ "name": "@scope/gatsby-theme-x", "version": "1.0.0" }`,
+    )
+    write("node_modules/@scope/gatsby-theme-x/gatsby-config.mjs", `export default () => ({})`)
+    write("plugins/plain/package.json", `{ "name": "plain" }`)
+    write("plugins/plain/gatsby-node.js", `exports.onPreInit = () => {}`)
+
+    await expect(loadSitePlugins(dir, ["plain", "local-theme"])).rejects.toThrow(
+      /"local-theme" is a Gatsby theme \(it has its own gatsby-config\), and little-gatsby doesn't support themes\.[\s\S]*plugins\/local-theme\/[\s\S]*"plugins" and "siteMetadata"[\s\S]*gatsby-plugin-page-creator.*plugins\/local-theme\/src\/pages[\s\S]*src\/local-theme\//,
+    )
+    await expect(
+      loadSitePlugins(dir, [{ resolve: "@scope/gatsby-theme-x", options: { a: 1 } }]),
+    ).rejects.toThrow(/"@scope\/gatsby-theme-x" is a Gatsby theme/)
+
+    // plugins without a gatsby-config load as before
+    const plugins = await loadSitePlugins(dir, ["plain", "plain"])
+    expect(plugins.filter((p) => p.name === "plain")).toHaveLength(1)
+    expect(plugins.find((p) => p.name === "plain")!.nodeAPIs).toEqual(["onPreInit"])
   })
 })

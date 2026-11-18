@@ -48,7 +48,6 @@ export interface State {
   statefulSourcePlugins: Set<string>
   /** node ids touched during the current sourcing run (stale node GC) */
   nodesTouched: Set<string>
-  themes: Record<string, unknown>
   nodeManifests: unknown[]
   remoteFileAllowedUrls: Set<string>
   /** Kept for plugins poking at legacy state */
@@ -113,7 +112,6 @@ function initialState(): State {
     requestHeaders: new Map(),
     statefulSourcePlugins: new Set(),
     nodesTouched: new Set(),
-    themes: {},
     nodeManifests: [],
     remoteFileAllowedUrls: new Set(),
   }
@@ -352,9 +350,6 @@ function reduce(s: State, action: Action) {
       break
     case "CREATE_NODE_MANIFEST":
       s.nodeManifests.push(action.payload)
-      break
-    case "SET_SITE_THEMES":
-      s.themes = action.payload
       break
   }
 }

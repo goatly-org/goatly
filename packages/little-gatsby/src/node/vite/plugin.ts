@@ -80,8 +80,7 @@ function pluginEntries(kind: "browser" | "ssr") {
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
-  const isUserFile = (id: string) =>
-    !id.includes("/node_modules/") || /\/node_modules\/gatsby-theme-/.test(id)
+  const isUserFile = (id: string) => !id.includes("/node_modules/")
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
   let isServe = false

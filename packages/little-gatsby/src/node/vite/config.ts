@@ -165,7 +165,7 @@ export async function createViteConfig({
     oxc: {
       // .js/.mjs files with JSX are compiled by the little-gatsby plugin
       include: /\.(m?ts|[jt]sx)$/,
-      exclude: [/\/node_modules\/(?!gatsby-theme-)/, runtimeRe],
+      exclude: [/\/node_modules\//, runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,

@@ -316,9 +316,9 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
-**Pages**: `src/pages` (including themes), `[param]`/`[...]` client-only routes, `{Type.field}` collection
+**Pages**: `src/pages`, `[param]`/`[...]` client-only routes, `{Type.field}` collection
 routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefix` with
-`--prefix-paths`, `matchPath`, browser redirects, and themes (gatsby-config in plugins).
+`--prefix-paths`, `matchPath` and browser redirects.
 
 **gatsby-config**: `siteMetadata`, `plugins`, `pathPrefix`, `assetPrefix`, `trailingSlash`, `mapping`,
 `jsxRuntime`/`jsxImportSource`, and in develop `proxy` (through Vite's `server.proxy`) and
@@ -347,6 +347,9 @@ are ignored with a warning.
 - Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
   move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
 - Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Themes: a plugin with its own `gatsby-config` stops the build. The error lists the steps to make the theme a
+  local plugin: copy it to `plugins/<name>/`, move its `plugins` and `siteMetadata` into your gatsby-config,
+  add `gatsby-plugin-page-creator` for its `src/pages`, and apply the files you shadowed to the copy.
 - `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
   remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
   `sw.js` and `registerServiceWorker`.
@@ -427,7 +430,7 @@ export default {
 ## How it works
 
 ```
-bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPluginInit/onPreInit → cache/datastore
+bootstrap: config → plugins (sub-plugins, Joi validation) → onPluginInit/onPreInit → cache/datastore
          → onPreBootstrap → sourceNodes (+ cascading onCreateNode) → stale node GC
          → createSchemaCustomization → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
          → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap

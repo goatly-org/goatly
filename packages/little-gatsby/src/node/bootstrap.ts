@@ -270,15 +270,13 @@ async function loadSiteAndPlugins(
 
   activity = reporter.activityTimer("load plugins")
   activity.start()
-  const siteMetadata = config.siteMetadata
   const flattenedPlugins = await loadPlugins({
     rootDir: directory,
     plugins: config.plugins,
-    siteMetadata,
     internalPluginsBefore: [createDataBridgePlugin(), createProd404Plugin()],
     createPageCreator: (opts) => createPageCreatorPlugin(opts),
   })
-  store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config, siteMetadata } })
+  store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config } })
   store.dispatch({ type: "SET_SITE_FLATTENED_PLUGINS", payload: flattenedPlugins })
   activity.end()
 
