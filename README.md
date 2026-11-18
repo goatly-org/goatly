@@ -443,7 +443,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 pnpm install
 pnpm build          # build packages/little-gatsby (tsdown)
 pnpm test           # vitest (unit + e2e build of examples/blog)
-pnpm typecheck      # TypeScript 7
+pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop

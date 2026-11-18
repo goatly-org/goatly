@@ -1,4 +1,6 @@
+import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -13,10 +15,16 @@ import { camelCase } from "../src/node/schema/naming"
 import { parseVmStatAvailableMb, planQueryWorkers } from "../src/node/utils/memory"
 
 // real Gatsby packages installed for the example sites
+// resolve the symlink so its own dependencies (gatsby-core-utils) are found next to
+// it in the package store, instead of relying on a NODE_PATH set by the runner
 const require = createRequire(
-  new URL(
-    "../../../examples/blog/node_modules/gatsby-source-filesystem/package.json",
-    import.meta.url,
+  realpathSync(
+    fileURLToPath(
+      new URL(
+        "../../../examples/blog/node_modules/gatsby-source-filesystem/package.json",
+        import.meta.url,
+      ),
+    ),
   ),
 )
 const coreUtils = require("gatsby-core-utils")
