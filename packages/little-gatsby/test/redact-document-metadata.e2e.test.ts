@@ -323,6 +323,57 @@ export default function MetaPartsFewer() {
   )
 }
 `,
+  // a <title> with suppressHydrationWarning whose text differs: the browser's is used, no error
+  "src/pages/meta-shw-empty.tsx": `import { Link } from "gatsby"
+
+export default function MetaShwEmpty() {
+  return (
+    <main>
+      <title suppressHydrationWarning>{typeof window === "undefined" ? "" : "Client only"}</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  "src/pages/meta-shw-prefix.tsx": `import { Link } from "gatsby"
+
+export default function MetaShwPrefix() {
+  return (
+    <main>
+      <title suppressHydrationWarning>{typeof window === "undefined" ? "Shorter text" : "Shorter"}</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // React.lazy outside any Suspense boundary: hydration suspends at the root and is retried
+  "src/components/meta-retry-panel.tsx": `export default function MetaRetryPanel() {
+  return <section id="meta-retry-panel">panel</section>
+}
+`,
+  "src/pages/meta-retry.tsx": `import { lazy } from "react"
+import { Link } from "gatsby"
+
+const MetaRetryPanel = lazy(() => import("../components/meta-retry-panel"))
+
+export default function MetaRetry() {
+  return (
+    <main>
+      <title>{"Retry"} | Site</title>
+      <meta name="description" content="Retry description" />
+      <link rel="canonical" href="https://example.com/meta-retry/" />
+      <script
+        id="meta-probe"
+        dangerouslySetInnerHTML={{
+          __html: 'window.__ssrMeta=[...document.head.querySelectorAll("title,meta[name=description],link[rel=canonical]")]',
+        }}
+      />
+      <MetaRetryPanel />
+      ${LINKS}
+    </main>
+  )
+}
+`,
   // metas named like html.js's viewport and a plugin's (onRenderBody), with other content
   "src/pages/meta-viewport.tsx": `import { Link } from "gatsby"
 
@@ -653,6 +704,33 @@ describe("e2e: document metadata with Redact", () => {
       await page.close()
     })
 
+    it("adopts the server's elements when hydration suspends at the root and is retried", async () => {
+      const { page, errors } = await load("/meta-retry/")
+      await page.waitForSelector("#meta-retry-panel")
+      expect(await hydrated(page)).toBe(true)
+      const META = [
+        "<title>Retry | Site</title>",
+        '<meta name="description" content="Retry description">',
+        '<link rel="canonical" href="https://example.com/meta-retry/">',
+      ]
+      expect(await metadata(page)).toMatchObject({ title: "Retry | Site", head: META, body: [] })
+      // the elements the HTML parser created, no copies next to them
+      expect(
+        await page.evaluate(() => {
+          const w = window as any
+          return (
+            w.__ssrMeta.length === 3 &&
+            w.__ssrMeta.every((e: Element) => e.isConnected && e.parentNode === document.head)
+          )
+        }),
+      ).toBe(true)
+      // the component unmounts: none of them stay behind
+      await navigate(page, "#to-b", "Meta B")
+      expect((await metadata(page)).head).toEqual(META_B)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("hydrates a <title> with several children", async () => {
       const { page, errors } = await load("/meta-parts/")
       expect(await hydrated(page)).toBe(true)
@@ -677,6 +755,9 @@ describe("e2e: document metadata with Redact", () => {
       for (const [p, title] of [
         ["/meta-parts-differ/", "Browser | Site"],
         ["/meta-parts-fewer/", "Fewer"],
+        // suppressHydrationWarning: the browser's text too (React sets a hoisted title's text)
+        ["/meta-shw-empty/", "Client only"],
+        ["/meta-shw-prefix/", "Shorter"],
       ]) {
         const { page } = await load(p)
         expect(await hydrated(page), p).toBe(true)
@@ -813,19 +894,29 @@ describe("e2e: document metadata with Redact", () => {
     })
 
     it.skipIf(!chromium)(
-      "hydrates a <title> with several children and a <meta> named like html.js's without errors",
+      "hydrates a <title> with several children, one with suppressHydrationWarning, a retried hydration and a <meta> named like html.js's without errors",
       async () => {
         const browser = await chromium.launch()
         try {
           for (const [p, title] of [
             ["/meta-parts/", "Parts | Site"],
+            // suppressHydrationWarning: the browser's text, without a hydration error
+            ["/meta-shw-empty/", "Client only"],
+            ["/meta-shw-prefix/", "Shorter"],
+            ["/meta-retry/", "Retry | Site"],
             ["/meta-viewport/", ""],
           ] as const) {
             const { page, errors } = await newPage(browser, { warnings: true })
             await page.goto(`${base}${p}`)
             await page.waitForFunction(() => (window as any).__initialClientRender === true)
+            if (p === "/meta-retry/") await page.waitForSelector("#meta-retry-panel")
             expect(await hydrated(page), p).toBe(true)
-            expect((await metadata(page)).title, p).toBe(title)
+            const state = await metadata(page)
+            expect(state.title, p).toBe(title)
+            expect(
+              state.head.filter((e: string) => e.startsWith("<title")),
+              p,
+            ).toEqual(title ? [`<title>${title}</title>`] : [])
             expect(errors, p).toEqual([])
             await page.close()
           }

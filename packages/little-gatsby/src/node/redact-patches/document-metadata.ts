@@ -249,10 +249,25 @@ function findMetadata(parent, tag, props, fallback, lgHoisted) {
         "  const candidate = metadataParent ? findMetadata(metadataParent, tag, props, documentHeadParent ? cursor.p : void 0) : cursor.take();\n",
         "  const candidate = metadataParent ? findMetadata(metadataParent, tag, props, documentHeadParent ? cursor.p : void 0, fiber.r.c.nodeType !== 9 && !!documentHeadParent) : cursor.take();\n",
       ],
+      // A hydration attempt that suspends at the root is retried (so is one that root.render()
+      // replaces before it commits): the claims on the page are released, and for a root that is
+      // not the document those on <head> too (only hoisted metadata claims elements there), so the
+      // retry adopts the server's elements again instead of adding copies next to them that stay
+      // after the component unmounts. An element a component already owns is never adopted
+      // (__lgHoisted, see lgHoistedMatch).
+      [
+        "function releaseClaims(container) {\n",
+        `function releaseClaims(container) {
+  if (container.nodeType !== 9)
+    for (const node of container.ownerDocument?.head?.children ?? [])
+      CLAIMED.delete(node);
+`,
+      ],
       // The server writes the text of a hoisted <title> as one text node (see the walk.js patch),
       // the browser has one per child: it is split again. A text the server did not write is
       // added, one it wrote that the browser does not render is removed (fixed in place and
-      // reported, like other differences in <head>) instead of re-creating the page.
+      // reported, like other differences in <head>, unless the <title> has
+      // suppressHydrationWarning) instead of re-creating the page.
       [
         "  const candidate = cursor.take();\n",
         `  const candidate = cursor.take();
@@ -262,7 +277,8 @@ function findMetadata(parent, tag, props, fallback, lgHoisted) {
       candidate.splitText(text.length);
       cursor.n = candidate.nextSibling;
     } else if (!candidate) {
-      failHydration(fiber, process.env.NODE_ENV !== "production" ? new Error(\`Hydration text mismatch: expected "\${text}" but found nothing.\`) : void 0, true);
+      if ((lgTitle.v ?? lgTitle.m)?.suppressHydrationWarning !== true)
+        failHydration(fiber, process.env.NODE_ENV !== "production" ? new Error(\`Hydration text mismatch: expected "\${text}" but found nothing.\`) : void 0, true);
       return false;
     }
   }
@@ -271,7 +287,8 @@ function findMetadata(parent, tag, props, fallback, lgHoisted) {
       [
         "  if (!DOCUMENT_SHELL_TAGS.test(tag) && fiber.hc?.has()) {\n",
         `  if (tag === "title" && fiber.hc?.has() && documentMetadataParent(fiber)) {
-    failHydration(fiber, process.env.NODE_ENV !== "production" ? new Error("Hydration mismatch: server rendered extra text inside <title>.") : void 0, true);
+    if ((fiber.v ?? fiber.m)?.suppressHydrationWarning !== true)
+      failHydration(fiber, process.env.NODE_ENV !== "production" ? new Error("Hydration mismatch: server rendered extra text inside <title>.") : void 0, true);
     const lgExtra = [];
     for (let node; node = fiber.hc.take(); )
       lgExtra.push(node);
