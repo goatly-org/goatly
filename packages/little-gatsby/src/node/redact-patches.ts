@@ -1,6 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
 import { reporter } from "./reporter"
+import { patches as classComponents } from "./redact-patches/class-components"
+import { patches as controlledInputs } from "./redact-patches/controlled-inputs"
+import { patches as documentMetadata } from "./redact-patches/document-metadata"
+import { patches as effectsOrder } from "./redact-patches/effects-order"
+import { patches as hydration } from "./redact-patches/hydration"
+import { patches as portalEvents } from "./redact-patches/portal-events"
 
 /**
  * Fixes for gaps of TanStack Redact (0.3) compared to React, applied to Redact's published files
@@ -121,7 +127,7 @@ const NAMED_ATTRIBUTES: Record<string, string> = {
   xmlnsXlink: "xmlns:xlink",
 }
 
-export const REDACT_PATCHES: RedactPatch[] = [
+const BASE_PATCHES: RedactPatch[] = [
   {
     name: "block javascript: URLs (browser and hydration)",
     file: "dist/core/attributes.js",
@@ -230,6 +236,17 @@ function attributeName(name, isSvg) {
       ],
     ],
   },
+]
+
+/** applied in this order (a file's patches must not edit the same code) */
+export const REDACT_PATCHES: RedactPatch[] = [
+  ...BASE_PATCHES,
+  ...controlledInputs,
+  ...classComponents,
+  ...hydration,
+  ...portalEvents,
+  ...effectsOrder,
+  ...documentMetadata,
 ]
 
 /** `dist/core/attributes.js` for a file of the @tanstack/redact package, else undefined */

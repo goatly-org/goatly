@@ -1,3 +1,6 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { createRequire } from "node:module"
 import type { ChildProcess } from "node:child_process"
 
@@ -51,4 +54,28 @@ export async function newPage(browser: any, options: { warnings?: boolean } = {}
   })
   page.on("pageerror", (e: Error) => errors.push(String(e)))
   return { page, errors }
+}
+
+/**
+ * A copy of test/fixtures/redact in a temporary directory (sharing its node_modules) with extra or
+ * replaced files, e.g. `{ "src/pages/x.tsx": "…" }`, so a test can build and serve its own site
+ * while other test files use the fixture. Remove it with fs.rmSync(dir, { recursive: true }).
+ */
+export function redactFixtureCopy(files: Record<string, string> = {}): string {
+  const fixture = path.join(import.meta.dirname, "fixtures/redact")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-redact-site-"))
+  for (const entry of fs.readdirSync(fixture)) {
+    if (entry === "node_modules" || entry === ".cache" || entry === "public") continue
+    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
+  }
+  fs.symlinkSync(
+    fs.realpathSync(path.join(fixture, "node_modules")),
+    path.join(dir, "node_modules"),
+    "dir",
+  )
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    fs.writeFileSync(path.join(dir, file), content)
+  }
+  return dir
 }
