@@ -2,7 +2,7 @@
 // Micro-benchmark of the node datastores with this site's real nodes.
 //
 //   node generate.mjs 2000 && gatsby build      # once: a build with the memory store (the node samples)
-//   node datastores.mjs [--posts 100000] [memory sqlite lmdb shared-memory logfile]
+//   node datastores.mjs [--posts 100000] [memory logfile lmdb sqlite]
 //
 // Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/nodes.v8
 // and measures, each phase in a fresh process:
@@ -36,10 +36,6 @@ async function createStore(name, cacheDir) {
       return new (await import("little-gatsby-datastore-sqlite")).SqliteDataStore({ cacheDir })
     case "lmdb":
       return new (await import("little-gatsby-datastore-lmdb")).LmdbDataStore({ cacheDir })
-    case "shared-memory": {
-      const { SharedMemoryDataStore } = await import("little-gatsby-datastore-shared-memory")
-      return new SharedMemoryDataStore({ cacheDir })
-    }
   }
   throw new Error(`unknown datastore ${name}`)
 }
@@ -211,7 +207,7 @@ if (!isMainThread) {
   const args = process.argv.slice(2)
   const postsAt = args.indexOf("--posts")
   const posts = postsAt === -1 ? 100_000 : Number(args.splice(postsAt, 2)[1])
-  const stores = args.length ? args : ["memory", "sqlite", "lmdb", "shared-memory", "logfile"]
+  const stores = args.length ? args : ["memory", "logfile", "lmdb", "sqlite"]
   const runtime = isBun ? ["bun"] : [process.execPath, "--expose-gc", "--max-old-space-size=8000"]
   const results = {}
   for (const store of stores) {

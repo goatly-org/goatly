@@ -38,9 +38,6 @@ importers:
       little-gatsby-datastore-lmdb:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-lmdb
-      little-gatsby-datastore-shared-memory:
-        specifier: workspace:*
-        version: link:../../packages/little-gatsby-datastore-shared-memory
       little-gatsby-datastore-sqlite:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-sqlite
@@ -163,19 +160,6 @@ importers:
       lmdb:
         specifier: ^3.5.10
         version: 3.5.10
-    devDependencies:
-      little-gatsby:
-        specifier: workspace:*
-        version: link:../little-gatsby
-      tsdown:
-        specifier: ^0.23.7
-        version: 0.23.7(typescript@7.0.2)
-
-  packages/little-gatsby-datastore-shared-memory:
-    dependencies:
-      msgpackr:
-        specifier: ^2.1.4
-        version: 2.1.4
     devDependencies:
       little-gatsby:
         specifier: workspace:*
