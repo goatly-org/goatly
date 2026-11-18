@@ -3,14 +3,16 @@ import { parseSync } from "oxc-parser"
 
 /**
  * Statically detects the exported names of an ESM or CommonJS module without running it.
- * Used for gatsby-browser / gatsby-ssr files which import React, CSS etc.
+ * Used for gatsby-browser / gatsby-ssr files which import React, CSS etc., and for the
+ * exports of page components. `code` is the module's source when the caller already read it.
  */
-export function getStaticExports(file: string): string[] {
-  let code: string
-  try {
-    code = fs.readFileSync(file, "utf8")
-  } catch {
-    return []
+export function getStaticExports(file: string, code?: string): string[] {
+  if (code === undefined) {
+    try {
+      code = fs.readFileSync(file, "utf8")
+    } catch {
+      return []
+    }
   }
   const names = new Set<string>()
   let result

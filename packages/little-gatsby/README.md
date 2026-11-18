@@ -267,6 +267,11 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefix` with
 `--prefix-paths`, `matchPath`, browser redirects, and themes (gatsby-config in plugins).
 
+**gatsby-config**: `siteMetadata`, `plugins`, `pathPrefix`, `assetPrefix`, `trailingSlash`, `mapping`,
+`jsxRuntime`/`jsxImportSource`, and in develop `proxy` (through Vite's `server.proxy`) and
+`developMiddleware`. `flags` and `polyfill` have no effect. `headers`, `adapter` and `graphqlTypegen`
+are ignored with a warning.
+
 ### Compatibility shims
 
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
@@ -291,8 +296,12 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 
 ### Not supported (yet)
 
-- Rendering modes other than SSG: `getServerData` (SSR), `defer: true` (DSG). Deferred pages are built statically.
-- Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
+- Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
+  move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
+  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
+  `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
@@ -303,7 +312,8 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   fallback instead).
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
-- `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.
+- `graphqlTypegen`: no types are generated (a warning points to GraphQL Code Generator). GraphiQL loads
+  its UI from a CDN.
 
 ## little-gatsby specific configuration
 

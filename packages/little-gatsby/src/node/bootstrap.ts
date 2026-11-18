@@ -4,7 +4,7 @@ import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
-import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
+import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
@@ -245,6 +245,7 @@ async function loadSiteAndPlugins(
   // custom reporter transports (worker threads forward their output to the main thread instead)
   if (config.reporter && isMainThread && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")
+  reportIgnoredConfig(config)
   const sitePackageJson = readSitePackageJson(directory)
   store.dispatch({
     type: "SET_PROGRAM",

@@ -16,6 +16,7 @@ import { reporter } from "../reporter"
 import { getSchema } from "../schema"
 import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
+import { getStaticExports } from "../plugins/static-exports"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
 
 /** files warned about an exported query outside a page component (once per process) */
@@ -107,6 +108,18 @@ export async function compileFiles(
   )
   for (const { file, code } of sources) {
     if (code === undefined) continue
+    if (
+      components.has(slash(file)) &&
+      code.includes("getServerData") &&
+      getStaticExports(file, code).includes("getServerData")
+    ) {
+      reporter.panicOnBuild({
+        context: {
+          sourceMessage: `"${file}" exports getServerData, but little-gatsby only builds static pages: server-side rendering (SSR) is not supported, and the page would render without its serverData.\n\nTo migrate, remove the getServerData export and either:\n  - source the data at build time (sourceNodes) and read it with the page query, or\n  - fetch it in the browser, e.g. in a useEffect.`,
+        },
+      })
+      result.errors++
+    }
     const extraction = extractFromSource(file, code)
     if (extraction.error) {
       if (components.has(slash(file))) {

@@ -8,6 +8,7 @@ import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { proxyToVite } from "../config"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -187,6 +188,8 @@ export async function createViteConfig({
       middlewareMode: true,
       hmr: true,
       watch: { ignored: ["**/.cache/**", "**/public/**", "**/*.lg-*.mjs"] },
+      // Gatsby's `proxy` option (develop only, like Gatsby)
+      proxy: stage === "develop" ? proxyToVite(config.proxy) : undefined,
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
