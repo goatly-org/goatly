@@ -298,6 +298,133 @@ describe("LogFileDataStore", () => {
     last.close()
   })
 
+  it("appends small changes to the index log and replays them in the same order", async () => {
+    const dir = tmpDir()
+    const state = (ds: LogFileDataStore) => ({
+      T: ds.getNodeIdsByType("T"),
+      U: ds.getNodeIdsByType("U"),
+      all: ds.getNodes().map((x) => [x.id, x.v]),
+      parents: ["a", "b", "c", "n", "m"].map((id) => ds.getNodeParent(id)),
+      digests: ["a", "b", "c", "n", "m"].map((id) => ds.getNodeDigest(id)),
+      counter: ds.getMaxNodeCounter(),
+    })
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (const id of ["a", "b", "c", "d", "e"]) ds.setNode(node(id, "T", { v: 0 }))
+    await ds.persist()
+    const index = path.join(dir, "index")
+    const snapshot = fs.statSync(index).mtimeMs
+    // build 2: an update in place, a new node, a delete, a recreated node, a type change
+    ds.setNode({ ...node("c", "T", { v: 2 }), parent: "a" })
+    ds.setNode(node("n", "T", { v: 2 }))
+    ds.deleteNode(node("d", "T"))
+    ds.deleteNode(node("b", "T"))
+    ds.setNode(node("b", "T", { v: 2 }))
+    ds.setNode(node("a", "U", { v: 2 }), node("a", "T"))
+    await ds.persist()
+    // build 3: more of the same, including a node appended in build 2 and changed again
+    ds.setNode({ ...node("n", "T", { v: 3 }), parent: "c" })
+    ds.setNode({
+      ...node("m", "U", { v: 3 }),
+      internal: { type: "U", contentDigest: "m!", counter: 42 },
+    })
+    ds.deleteNode(node("e", "T"))
+    ds.setNode(node("e", "T", { v: 3 }))
+    await ds.persist()
+    expect(fs.statSync(index).mtimeMs).toBe(snapshot)
+    expect(fs.existsSync(path.join(dir, "index-log"))).toBe(true)
+    const expected = state(ds)
+    expect(expected.T).toEqual(["c", "n", "b", "e"])
+    expect(expected.U).toEqual(["a", "m"])
+    ds.close()
+    const restored = new LogFileDataStore({ dir })
+    expect(await restored.load()).toBe(true)
+    expect(state(restored)).toEqual(expected)
+    // query workers replay the log too
+    const result = await inWorker(
+      `parentPort.postMessage({ T: ds.getNodeIdsByType("T"), U: ds.getNodeIdsByType("U"), n: ds.getNode("n"), parent: ds.getNodeParent("n") })`,
+      { dir },
+    )
+    expect(result).toMatchObject({ T: expected.T, U: expected.U, n: { v: 3 }, parent: "c" })
+    restored.close()
+  })
+
+  it("writes a new index snapshot when the index log gets long", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 1000; i++) ds.setNode(node(`n${i}`, "T", { i, r: 0 }))
+    await ds.persist()
+    const logFile = path.join(dir, "index-log")
+    for (let r = 1; r <= 3; r++) {
+      for (let k = 0; k < 4000; k++) ds.setNode(node(`x${k}`, "T", { i: k, r }))
+      await ds.persist()
+      // 4,000 and 8,000 entries are logged, the third persist would make 12,000: a new snapshot
+      expect(fs.existsSync(logFile)).toBe(r < 3)
+    }
+    ds.close()
+    const restored = new LogFileDataStore({ dir })
+    await restored.load()
+    expect(restored.countNodes("T")).toBe(5000)
+    expect(restored.getNode("x3999")).toMatchObject({ r: 3 })
+    restored.close()
+  })
+
+  it("ignores an index log frame that was not completely written", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 10; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.persist()
+    ds.setNode(node("n1", "T", { i: -1 }))
+    await ds.persist()
+    const logFile = path.join(dir, "index-log")
+    const complete = fs.statSync(logFile).size
+    // the next run is killed in the middle of appending its frame
+    ds.setNode(node("n2", "T", { i: -2 }))
+    await ds.persist()
+    fs.truncateSync(logFile, complete + 7)
+    ds.close()
+    const next = new LogFileDataStore({ dir })
+    expect(await next.load()).toBe(true)
+    expect(next.getNode("n1")!.i).toBe(-1)
+    expect(next.getNode("n2")!.i).toBe(2)
+    // … and continues from that state
+    next.setNode(node("n3", "T", { i: -3 }))
+    await next.persist()
+    next.close()
+    const last = new LogFileDataStore({ dir })
+    await last.load()
+    expect([1, 2, 3].map((i) => last.getNode(`n${i}`)!.i)).toEqual([-1, 2, -3])
+    last.close()
+  })
+
+  it("never appends to the index log of another snapshot", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 10; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.persist()
+    ds.setNode(node("n1", "T", { i: -1 }))
+    await ds.persist()
+    const logFile = path.join(dir, "index-log")
+    const stale = fs.readFileSync(logFile)
+    ds.close()
+    // a fresh run (not restored) writes a new snapshot; its old log could not be removed
+    const fresh = new LogFileDataStore({ dir })
+    for (let i = 0; i < 10; i++) fresh.setNode(node(`n${i}`, "T", { i: i * 10 }))
+    await fresh.persist()
+    fs.writeFileSync(logFile, stale)
+    fresh.setNode(node("n5", "T", { i: -5 }))
+    await fresh.persist()
+    fresh.close()
+    const restored = new LogFileDataStore({ dir })
+    await restored.load()
+    expect(restored.getNode("n5")!.i).toBe(-5)
+    expect(restored.getNode("n1")!.i).toBe(10)
+    restored.close()
+  })
+
   it("persists only the index when nothing was written", async () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir })

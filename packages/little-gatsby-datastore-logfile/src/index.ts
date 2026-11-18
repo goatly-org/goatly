@@ -51,8 +51,13 @@ export interface LogFileDataStoreOptions {
 type Structure = {}
 
 /** format version of the files (another version is not restored) */
-const FORMAT_VERSION = 2
+const FORMAT_VERSION = 3
 const MAGIC = "LGLOG"
+const LOG_MAGIC = "LGLOGD"
+/** persist() rewrites the index snapshot when the index log holds this many entries … */
+const LOG_MIN_ENTRIES = 10_000
+/** … and this share of the nodes (otherwise it appends the changes to the log) */
+const LOG_SHARE = 0.25
 const FLUSH_EVERY = 1000
 /** an address packs the record's file offset and the node's type index */
 const TYPE_SLOTS = 65536
@@ -69,6 +74,8 @@ const SCAN_WINDOW = 256 * 1024
 /** the index file: what every thread needs */
 interface IndexMain {
   version: number
+  /** index log frames belong to the snapshot with this id */
+  snapshotId: string
   dataId: string
   /** bytes of the data file that belong to this index */
   length: number
@@ -86,6 +93,22 @@ interface IndexMain {
 interface IndexWriter {
   digests: Array<string | null>
 }
+/** an index log entry: delete, update in place, or (re)append at the end of the insertion order */
+const enum Op {
+  Delete = 0,
+  Update = 1,
+  Append = 2,
+}
+type LogEntry = [op: Op, id: string, address: number, parent: string | null, digest: string | null]
+/** a frame of the index log: the changes of one persist() (and the state after it) */
+interface LogFrame {
+  length: number
+  liveBytes: number
+  maxCounter: number
+  types: string[]
+  structures: Structure[]
+  entries: LogEntry[]
+}
 
 const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
 const digestOf = (node: Node) =>
@@ -98,6 +121,26 @@ const digestOf = (node: Node) =>
  */
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
+/** the file starts with these bytes */
+function logHeaderIs(file: string, header: Buffer) {
+  let fd: number
+  try {
+    fd = fs.openSync(file, "r")
+  } catch {
+    return false
+  }
+  try {
+    const head = Buffer.alloc(header.length)
+    return fs.readSync(fd, head, 0, head.length, 0) === head.length && head.equals(header)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+const u32 = (n: number) => {
+  const b = Buffer.alloc(4)
+  b.writeUInt32LE(n)
+  return b
+}
 const offsetOf = (address: number) => Math.floor(address / TYPE_SLOTS)
 
 export class LogFileDataStore {
@@ -133,6 +176,12 @@ export class LogFileDataStore {
   private fileEnd = 0
   /** changed since the last persist() / load() */
   private dirty = true
+  /** the index snapshot the index log continues, and the entries the log holds */
+  private snapshotId: string | undefined
+  private logEntries = 0
+  /** writer: ids set or deleted since the last persist(); ids (re)appended, in insertion order */
+  private readonly changed = new Set<string>()
+  private readonly appended = new Set<string>()
   private readBuffer = Buffer.allocUnsafe(64 * 1024)
   /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
@@ -493,7 +542,12 @@ export class LogFileDataStore {
     const previousType = this.getNodeType(id)
     // a new type: written as a new node (the end of the insertion order, like after a delete)
     if (previousType !== undefined && previousType !== type) this.deleteNode(node)
-    if (!this.addresses.has(id)) this.addresses.set(id, PENDING)
+    if (!this.addresses.has(id)) {
+      this.addresses.set(id, PENDING)
+      // (mirrors the order in which ids are appended to `addresses`)
+      this.appended.add(id)
+    }
+    this.changed.add(id)
     this.idsOf(type).add(id)
     const parent = parentOf(node)
     if (parent) this.parents.set(id, parent)
@@ -517,6 +571,8 @@ export class LogFileDataStore {
     if (type !== undefined) this.byType.get(type)?.delete(id)
     if (address !== PENDING) this.garbage += this.sizeAt(address)
     this.addresses.delete(id)
+    this.appended.delete(id)
+    this.changed.add(id)
     this.pending.delete(id)
     this.parents.delete(id)
     this.digests.delete(id)
@@ -542,6 +598,10 @@ export class LogFileDataStore {
     this.maxCounter = 0
     this.closeFile()
     this.dataId = undefined
+    this.snapshotId = undefined
+    this.logEntries = 0
+    this.changed.clear()
+    this.appended.clear()
     this.dirty = true
   }
 
@@ -558,26 +618,37 @@ export class LogFileDataStore {
     const index = this.readIndex()
     if (!index) return false
     const { main, writer } = index
+    const { frames, end } = this.readLog(main.snapshotId)
+    // (bytes of a frame that was not completely written: later frames are appended after the last
+    // complete one)
+    if (!this.readonly && end !== undefined) {
+      const logFile = path.join(this.dir, "index-log")
+      if (fs.statSync(logFile).size > end) fs.truncateSync(logFile, end)
+    }
+    const last = frames.at(-1)
+    const length = last ? last.length : main.length
     let fd: number
     try {
       fd = fs.openSync(this.dataFile(main.dataId), this.readonly ? "r" : "r+")
     } catch {
       return false
     }
-    if (fs.fstatSync(fd).size < main.length) {
+    if (fs.fstatSync(fd).size < length) {
       fs.closeSync(fd)
       return false
     }
     // (bytes of a run that wrote and did not persist)
-    if (!this.readonly) fs.ftruncateSync(fd, main.length)
+    if (!this.readonly) fs.ftruncateSync(fd, length)
     this.fd = fd
     this.dataId = main.dataId
-    this.fileEnd = main.length
-    this.types = main.types.slice()
+    this.snapshotId = main.snapshotId
+    this.fileEnd = length
+    const meta = last ?? main
+    this.types = meta.types.slice()
     this.types.forEach((type, i) => this.typeIndexes.set(type, i))
-    this.codec = this.createCodec(main.structures.slice())
-    this.maxCounter = main.maxCounter
-    this.garbage = main.length - main.liveBytes
+    this.codec = this.createCodec(meta.structures.slice())
+    this.maxCounter = meta.maxCounter
+    this.garbage = length - meta.liveBytes
     const { ids, addresses, parents } = main
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i]!
@@ -589,8 +660,35 @@ export class LogFileDataStore {
       const digest = writer?.digests[i]
       if (digest) this.digests.set(id, digest)
     }
+    for (const frame of frames) for (const entry of frame.entries) this.replay(entry)
+    this.logEntries = frames.reduce((n, f) => n + f.entries.length, 0)
     this.dirty = this.readonly
     return this.addresses.size > 0
+  }
+
+  /** applies an index log entry (load) */
+  private replay([op, id, address, parent, digest]: LogEntry) {
+    const current = this.addresses.get(id)
+    const typeIndex = address % TYPE_SLOTS
+    const moved =
+      op === Op.Append ||
+      (op === Op.Update && (current === undefined || current % TYPE_SLOTS !== typeIndex))
+    if (op === Op.Delete || moved) {
+      if (current !== undefined) {
+        this.byType.get(this.types[current % TYPE_SLOTS]!)?.delete(id)
+        this.addresses.delete(id)
+      }
+      this.parents.delete(id)
+      this.digests.delete(id)
+      if (op === Op.Delete) return
+    }
+    this.addresses.set(id, address)
+    this.idsOf(this.types[typeIndex]!).add(id)
+    if (parent) this.parents.set(id, parent)
+    else this.parents.delete(id)
+    if (this.readonly) return
+    if (digest) this.digests.set(id, digest)
+    else this.digests.delete(id)
   }
 
   /** the index file: MAGIC, version, the main section, the writer section (each length-prefixed) */
@@ -620,20 +718,82 @@ export class LogFileDataStore {
   }
 
   /**
-   * Writes the index of the nodes (the records were appended to the data file while writing), so
-   * query workers started from now on and the next build see them. Compacts the data file first
-   * when superseded records take too much of it.
+   * The index log: LOG_MAGIC, version, the snapshot id, then length-prefixed frames. Frames of
+   * another snapshot are ignored, and so is a frame that was not completely written.
+   */
+  private readLog(snapshotId: string): { frames: LogFrame[]; end?: number } {
+    let raw: Buffer
+    try {
+      raw = fs.readFileSync(path.join(this.dir, "index-log"))
+    } catch {
+      return { frames: [] }
+    }
+    const frames: LogFrame[] = []
+    if (raw.length < LOG_MAGIC.length + 8) return { frames }
+    if (raw.toString("latin1", 0, LOG_MAGIC.length) !== LOG_MAGIC) return { frames }
+    let at = LOG_MAGIC.length
+    if (raw.readUInt32LE(at) !== FORMAT_VERSION) return { frames }
+    const idLength = raw.readUInt32LE(at + 4)
+    at += 8
+    if (raw.toString("utf8", at, at + idLength) !== snapshotId) return { frames }
+    at += idLength
+    // `end`: after the last complete frame
+    const codec = indexCodec()
+    while (at + 4 <= raw.length) {
+      const length = raw.readUInt32LE(at)
+      if (at + 4 + length > raw.length) break
+      try {
+        frames.push(codec.unpack(raw.subarray(at + 4, at + 4 + length)) as LogFrame)
+      } catch {
+        break
+      }
+      at += 4 + length
+    }
+    return { frames, end: at }
+  }
+
+  /**
+   * Makes the written nodes the persisted state, so query workers started from now on and the next
+   * build see them: appends the changes since the last persist() to the index log (the records are
+   * on disk already), or writes a new index snapshot when the log got long. Compacts the data file
+   * first when superseded records take too much of it.
    */
   async persist(): Promise<void> {
     if (this.readonly) return
     this.flush()
     if (!this.dirty && this.dataId) return
     this.openForAppend()
-    if (this.garbage > COMPACT_MIN_BYTES && this.garbage > this.fileEnd * COMPACT_SHARE)
+    let snapshot = this.snapshotId === undefined
+    if (this.garbage > COMPACT_MIN_BYTES && this.garbage > this.fileEnd * COMPACT_SHARE) {
+      // (every record moved)
       this.compact()
+      snapshot = true
+    }
+    if (
+      this.logEntries + this.changed.size >
+      Math.max(LOG_MIN_ENTRIES, this.addresses.size * LOG_SHARE)
+    )
+      snapshot = true
+    if (snapshot) await this.writeSnapshot()
+    else await this.appendLog()
+    this.changed.clear()
+    this.appended.clear()
+    this.dirty = false
+    // data files of earlier runs or compactions, temporary files of runs that did not finish
+    for (const name of await fs.promises.readdir(this.dir))
+      if (
+        (name.startsWith("data-") && name !== `data-${this.dataId}`) ||
+        (name.startsWith("index.") && name.endsWith(".tmp"))
+      )
+        await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+  }
+
+  private async writeSnapshot() {
     const ids = [...this.addresses.keys()]
+    const snapshotId = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
     const main: IndexMain = {
       version: FORMAT_VERSION,
+      snapshotId,
       dataId: this.dataId!,
       length: this.fileEnd,
       liveBytes: this.fileEnd - this.garbage,
@@ -651,32 +811,57 @@ export class LogFileDataStore {
     const head = Buffer.alloc(MAGIC.length + 4)
     head.write(MAGIC, 0, "latin1")
     head.writeUInt32LE(FORMAT_VERSION, MAGIC.length)
-    const length = (n: number) => {
-      const b = Buffer.alloc(4)
-      b.writeUInt32LE(n)
-      return b
-    }
     const indexFile = path.join(this.dir, "index")
     const tmp = `${indexFile}.${process.pid}.tmp`
     await fs.promises.writeFile(
       tmp,
-      Buffer.concat([
-        head,
-        length(mainBytes.length),
-        mainBytes,
-        length(writerBytes.length),
-        writerBytes,
-      ]),
+      Buffer.concat([head, u32(mainBytes.length), mainBytes, u32(writerBytes.length), writerBytes]),
     )
     await fs.promises.rename(tmp, indexFile)
-    this.dirty = false
-    // data files of earlier runs or compactions, temporary files of runs that did not finish
-    for (const name of await fs.promises.readdir(this.dir))
-      if (
-        (name.startsWith("data-") && name !== `data-${this.dataId}`) ||
-        (name.startsWith("index.") && name.endsWith(".tmp") && path.join(this.dir, name) !== tmp)
-      )
-        await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+    // (a log of an earlier snapshot is ignored anyway: removed to keep the directory small)
+    await fs.promises.rm(path.join(this.dir, "index-log"), { force: true })
+    this.snapshotId = snapshotId
+    this.logEntries = 0
+  }
+
+  private async appendLog() {
+    const entries: LogEntry[] = []
+    const entry = (op: Op, id: string): LogEntry => [
+      op,
+      id,
+      this.addresses.get(id)!,
+      this.parents.get(id) ?? null,
+      this.digests.get(id) ?? null,
+    ]
+    // deletes, updates in place, then (re)appends in insertion order: replaying them gives the same
+    // order of ids as now
+    for (const id of this.changed) {
+      if (!this.addresses.has(id)) entries.push([Op.Delete, id, 0, null, null])
+      else if (!this.appended.has(id)) entries.push(entry(Op.Update, id))
+    }
+    for (const id of this.appended) entries.push(entry(Op.Append, id))
+    const frame: LogFrame = {
+      length: this.fileEnd,
+      liveBytes: this.fileEnd - this.garbage,
+      maxCounter: this.maxCounter,
+      types: this.types.slice(),
+      structures: this.structures.map((s) => (Array.isArray(s) ? [...s] : s)),
+      entries,
+    }
+    const bytes = Buffer.from(indexCodec().pack(frame))
+    const logFile = path.join(this.dir, "index-log")
+    const id = Buffer.from(this.snapshotId!, "utf8")
+    const head = Buffer.alloc(LOG_MAGIC.length + 8)
+    head.write(LOG_MAGIC, 0, "latin1")
+    head.writeUInt32LE(FORMAT_VERSION, LOG_MAGIC.length)
+    head.writeUInt32LE(id.length, LOG_MAGIC.length + 4)
+    const header = Buffer.concat([head, id])
+    // append only to the log of this snapshot (a log that could not be removed belongs to another
+    // one: its frames would be ignored)
+    if (logHeaderIs(logFile, header))
+      await fs.promises.appendFile(logFile, Buffer.concat([u32(bytes.length), bytes]))
+    else await fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes]))
+    this.logEntries += entries.length
   }
 
   /** flushes buffered writes and closes the data file */
