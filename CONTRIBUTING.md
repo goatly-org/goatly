@@ -57,4 +57,4 @@ feat(datastore)!: rename the datastore option
 ```
 
 Since pull requests may be squash-merged, the PR title should describe the change as a whole and
-follow the same format.
+follow the same format. A CI check (`.github/workflows/pr-title.yml`) validates PR titles.
