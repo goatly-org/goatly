@@ -32,6 +32,21 @@ export interface RenderBatchResult {
 
 const cssCache = new Map<string, string>()
 
+/**
+ * Pages are rendered one at a time (reading page data and writing files still overlap): plugins
+ * keep per-page state in module scope between rendering and `onRenderBody` – react-helmet's
+ * `Helmet.renderStatic()` in gatsby-plugin-react-helmet, a react-helmet-async context created in
+ * `wrapRootElement` – and would read another page's state if pages interleaved (Gatsby renders
+ * one at a time, too). Rendering is mostly synchronous work in this thread anyway: it costs about
+ * 10% of the render step (5,000 pages), and a page that waits (Suspense) holds up the next ones.
+ */
+let renderQueue: Promise<unknown> = Promise.resolve()
+function oneAtATime<T>(render: () => Promise<T>): Promise<T> {
+  const run = renderQueue.then(render, render)
+  renderQueue = run.catch(() => {})
+  return run
+}
+
 /** Creates the page renderer (used in worker threads and in-process for small sites). */
 export async function createRenderer(options: RendererOptions) {
   const mod = await import(pathToFileURL(options.ssrBundle).href)
@@ -81,18 +96,21 @@ export async function createRenderer(options: RendererOptions) {
       staticQueryHashes: [] as string[],
       slicesMap: {},
     }
-    const { html, staticQueryHashes } = await renderPage({
-      pagePath: task.pagePath,
-      pageData,
-      scripts: task.assets.scripts,
-      modulePreloads: task.assets.modulePreloads,
-      stylesheets: options.inlineCss ? [] : task.assets.stylesheets,
-      inlineStyles: options.inlineCss ? await inlineStyles(task.assets.stylesheets) : undefined,
-      pageDataUrl: task.pageDataUrl,
-      inlinePageData: options.inlinePageData,
-      buildHash: options.buildHash,
-      generator: options.generator,
-    })
+    const styles = options.inlineCss ? await inlineStyles(task.assets.stylesheets) : undefined
+    const { html, staticQueryHashes } = await oneAtATime(() =>
+      renderPage({
+        pagePath: task.pagePath,
+        pageData,
+        scripts: task.assets.scripts,
+        modulePreloads: task.assets.modulePreloads,
+        stylesheets: options.inlineCss ? [] : task.assets.stylesheets,
+        inlineStyles: styles,
+        pageDataUrl: task.pageDataUrl,
+        inlinePageData: options.inlinePageData,
+        buildHash: options.buildHash,
+        generator: options.generator,
+      }),
+    )
     const pageDataJson =
       `{"componentChunkName":${JSON.stringify(task.componentChunkName)},"path":${JSON.stringify(task.pagePath)},` +
       (task.matchPath ? `"matchPath":${JSON.stringify(task.matchPath)},` : "") +
