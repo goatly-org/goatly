@@ -519,6 +519,17 @@ const babelAction = (type: string) => (payload: any, plugin?: ActionPlugin | nul
   store.dispatch({ type, plugin, payload })
 }
 
+const jobsV1Reported = new Set<string>()
+/** Gatsby's Jobs API v1 (deprecated since Gatsby 2 for createJobV2) only reported progress: a no-op here */
+const jobV1Action = (name: string) => (_job: unknown, plugin?: ActionPlugin | null) => {
+  const key = plugin?.name ?? ""
+  if (jobsV1Reported.has(key)) return
+  jobsV1Reported.add(key)
+  reporter.verbose(
+    `${pluginDisplayName(plugin)} called ${name}: the deprecated Jobs API v1 has no effect in little-gatsby (createJobV2 runs jobs).`,
+  )
+}
+
 export const publicActions = {
   createNode,
   deleteNode,
@@ -529,9 +540,9 @@ export const publicActions = {
   deletePage,
   createRedirect,
   createJobV2,
-  createJob: simple("CREATE_JOB"),
-  setJob: simple("SET_JOB"),
-  endJob: simple("END_JOB"),
+  createJob: jobV1Action("createJob"),
+  setJob: jobV1Action("setJob"),
+  endJob: jobV1Action("endJob"),
   setPluginStatus: simple("SET_PLUGIN_STATUS"),
   setWebpackConfig: simple("SET_WEBPACK_CONFIG"),
   replaceWebpackConfig: simple("REPLACE_WEBPACK_CONFIG"),
@@ -546,7 +557,8 @@ export const publicActions = {
   createServerVisitedPage: (_chunkName: string) => {},
   createPageDependency: (args: { path?: string; nodeId?: string; connection?: string }) =>
     recordPathDependency(args?.path, { nodeId: args?.nodeId, connection: args?.connection }),
-  unstable_createNodeManifest: simple("CREATE_NODE_MANIFEST"),
+  // node manifests were read by Gatsby Cloud's Content Sync previews: nothing to do for a static build
+  unstable_createNodeManifest: (_manifest: unknown) => {},
   enableStatefulSourceNodes: (plugin?: ActionPlugin | null) =>
     store.dispatch({ type: "ENABLE_STATEFUL_SOURCE_PLUGIN", plugin }),
 }
@@ -578,8 +590,8 @@ export const restrictedActions = {
   createResolverContext: (context: Record<string, unknown>, plugin?: ActionPlugin | null) =>
     store.dispatch({ type: "CREATE_RESOLVER_CONTEXT", plugin, payload: context }),
   createSlice,
-  addRemoteFileAllowedUrl: (url: string | string[], plugin?: ActionPlugin | null) =>
-    store.dispatch({ type: "ADD_REMOTE_FILE_ALLOWED_URL", plugin, payload: url }),
+  // the allow-list of Image CDN URLs (Image CDN is not supported)
+  addRemoteFileAllowedUrl: (_url: string | string[]) => {},
 }
 
 const restrictions: Record<

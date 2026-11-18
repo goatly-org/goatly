@@ -2,12 +2,13 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { freshState } from "./helpers"
+import { actionsFor, freshState } from "./helpers"
 import { normalizeConfig, proxyToVite, reportIgnoredConfig } from "../src/node/config"
 import { loadPlugins } from "../src/node/plugins/load-plugins"
 import { compileFiles } from "../src/node/query/compile"
 import { buildSchema } from "../src/node/schema"
 import { reporter } from "../src/node/reporter"
+import { store } from "../src/node/redux"
 
 function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "lg-unsupported-"))
@@ -144,5 +145,31 @@ describe("unsupported Gatsby features", () => {
     const plugins = await loadSitePlugins(dir, ["plain", "plain"])
     expect(plugins.filter((p) => p.name === "plain")).toHaveLength(1)
     expect(plugins.find((p) => p.name === "plain")!.nodeAPIs).toEqual(["onPreInit"])
+  })
+
+  it("accepts Jobs API v1, node manifests and Image CDN URLs without keeping them", () => {
+    freshState()
+    const verbose = vi.spyOn(reporter, "verbose").mockImplementation(() => {})
+    const dispatch = vi.spyOn(store, "dispatch")
+    const { createJob, setJob, endJob, unstable_createNodeManifest } = actionsFor("old-plugin")
+    createJob({ id: "j1" })
+    setJob({ id: "j1", progress: 50 })
+    endJob({ id: "j1" })
+    unstable_createNodeManifest({ manifestId: "m", node: { id: "n" } })
+    const { addRemoteFileAllowedUrl } = actionsFor("cdn-plugin", "onPluginInit")
+    addRemoteFileAllowedUrl("https://images.example.com/*")
+    expect(dispatch).not.toHaveBeenCalled()
+    // the deprecation note is logged once per plugin, and only with --verbose
+    expect(verbose).toHaveBeenCalledTimes(1)
+    expect(String(verbose.mock.calls[0]![0])).toMatch(
+      /"old-plugin" called createJob: the deprecated Jobs API v1 has no effect/,
+    )
+    const state = store.getState()
+    for (const key of ["jobs", "nodeManifests", "remoteFileAllowedUrls", "themes"])
+      expect(key in state).toBe(false)
+    // still restricted to the APIs Gatsby allows it in
+    expect(() => actionsFor("cdn-plugin", "createPages").addRemoteFileAllowedUrl("x")).toThrow(
+      /"addRemoteFileAllowedUrl" is only available in the following APIs/,
+    )
   })
 })

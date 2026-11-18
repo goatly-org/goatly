@@ -288,11 +288,12 @@ With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
 `addThirdPartySchema`, `printTypeDefinitions`, `createResolverContext`, `createJobV2` (runs
-`gatsby-worker` jobs), `createJob`/`setJob`/`endJob`, `setPluginStatus`, `setRequestHeaders`,
-`enableStatefulSourceNodes`, `unstable_createNodeManifest`, `addRemoteFileAllowedUrl`,
+`gatsby-worker` jobs), `setPluginStatus`, `setRequestHeaders`, `enableStatefulSourceNodes`,
 `setWebpackConfig`/`replaceWebpackConfig`, `setBabel*`. These follow Gatsby's semantics and
 restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, cascading
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
+The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
+Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/

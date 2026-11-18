@@ -42,14 +42,11 @@ export interface State {
   babelrc: {
     stages: Record<string, { plugins: any[]; presets: any[]; options: Record<string, unknown> }>
   }
-  jobs: { active: any[]; done: any[] }
   jobsV2: { incomplete: Map<string, { job: Job }>; complete: Map<string, { result: unknown }> }
   requestHeaders: Map<string, Record<string, string>>
   statefulSourcePlugins: Set<string>
   /** node ids touched during the current sourcing run (stale node GC) */
   nodesTouched: Set<string>
-  nodeManifests: unknown[]
-  remoteFileAllowedUrls: Set<string>
   /** Kept for plugins poking at legacy state */
   nodes?: Map<string, Node>
   [key: string]: unknown
@@ -107,13 +104,10 @@ function initialState(): State {
     inferenceMetadata: { step: "initialBuild", typeMap: {} },
     webpack: {},
     babelrc: { stages: {} },
-    jobs: { active: [], done: [] },
     jobsV2: { incomplete: new Map(), complete: new Map() },
     requestHeaders: new Map(),
     statefulSourcePlugins: new Set(),
     nodesTouched: new Set(),
-    nodeManifests: [],
-    remoteFileAllowedUrls: new Set(),
   }
 }
 
@@ -324,14 +318,6 @@ function reduce(s: State, action: Action) {
       if (action.type === "SET_BABEL_PRESET") entry.presets.push(action.payload)
       break
     }
-    case "CREATE_JOB":
-    case "SET_JOB":
-      s.jobs.active = s.jobs.active.filter((j) => j.id !== action.payload.id).concat(action.payload)
-      break
-    case "END_JOB":
-      s.jobs.active = s.jobs.active.filter((j) => j.id !== action.payload.id)
-      s.jobs.done.push(action.payload)
-      break
     case "CREATE_JOB_V2":
       s.jobsV2.incomplete.set(action.payload.job.contentDigest, { job: action.payload.job })
       break
@@ -344,12 +330,6 @@ function reduce(s: State, action: Action) {
       break
     case "ENABLE_STATEFUL_SOURCE_PLUGIN":
       if (action.plugin?.name) s.statefulSourcePlugins.add(action.plugin.name)
-      break
-    case "ADD_REMOTE_FILE_ALLOWED_URL":
-      for (const url of [].concat(action.payload)) s.remoteFileAllowedUrls.add(url)
-      break
-    case "CREATE_NODE_MANIFEST":
-      s.nodeManifests.push(action.payload)
       break
   }
 }
