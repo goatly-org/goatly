@@ -15,12 +15,26 @@ describe("splitPreamble", () => {
       expect(preamble).toContain(part)
   })
 
+  it("moves the <title>, <meta> and <link> elements Redact hoists (little-gatsby's patch)", () => {
+    const html =
+      '<link rel="preload" href="/f.woff2" as="font"/><title>T &amp; <!-- -->x</title><meta name="d" content="x"/>' +
+      '<link rel="canonical" href="/a"/><div><title>in place</title></div>'
+    expect(splitPreamble(html)).toEqual({
+      preamble:
+        '<link rel="preload" href="/f.woff2" as="font"/><title>T &amp; <!-- -->x</title><meta name="d" content="x"/><link rel="canonical" href="/a"/>',
+      body: "<div><title>in place</title></div>",
+    })
+  })
+
   it("keeps everything Redact renders in place in the body", () => {
-    // <title>/<meta>/<link> are only hoisted when Redact renders the whole document
-    const titled = '<title>T</title><meta name="d" content="x"/><div>body</div>'
-    expect(splitPreamble(titled)).toEqual({ preamble: "", body: titled })
-    const canonical = '<link rel="canonical" href="/a"/><div>body</div>'
-    expect(splitPreamble(canonical).preamble).toBe("")
+    // not hoisted (like React): with itemProp, a <link> without rel or href
+    for (const markup of [
+      '<meta itemprop="name" content="x"/>',
+      '<title itemprop="name">T</title>',
+      '<link rel="author" href=""/>',
+      '<link href="/a"/>',
+    ])
+      expect(splitPreamble(`${markup}<p>x</p>`).preamble, markup).toBe("")
     // a stylesheet without a precedence is not a resource
     expect(splitPreamble('<link rel="stylesheet" href="/a.css"/><p>x</p>').preamble).toBe("")
     // e.g. an inline <script> rendered first in wrapRootElement

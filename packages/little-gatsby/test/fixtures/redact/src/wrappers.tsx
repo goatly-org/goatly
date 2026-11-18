@@ -6,7 +6,7 @@ export const RootContext = createContext("missing")
 export function RootWrapper({ children }: { children: ReactNode }) {
   return (
     <RootContext.Provider value="root-ctx">
-      {/* the first markup of the page: not a resource Redact hoists, so it stays in the body */}
+      {/* the first markup of the page: hoisted into <head> (like React 19, little-gatsby's patch) */}
       <link rel="preconnect" href="https://fonts.example.com" />
       <div className="theme">{children}</div>
       <AfterPage />

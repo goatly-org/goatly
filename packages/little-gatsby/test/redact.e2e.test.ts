@@ -176,10 +176,12 @@ describe("e2e: Redact", () => {
     )
     // no empty attributes from Link's active props
     expect(read("index.html")).not.toMatch(/ (style|class)=""/)
-    // markup at the start of the page that Redact does not hoist stays in the body
-    expect(read("index.html")).toContain(
-      '<div id="___gatsby"><link rel="preconnect" href="https://fonts.example.com"/>',
+    // a <link> rendered at the start of the page goes into <head>, like React 19 hoists it
+    // (little-gatsby's patch; the page markup starts after it)
+    expect(split(read("index.html")).head).toContain(
+      '<link rel="preconnect" href="https://fonts.example.com"/>',
     )
+    expect(read("index.html")).toContain('<div id="___gatsby"><div class="theme">')
     expect(head).toContain('<link rel="icon" href="/icon.svg"/>')
     expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
     expect(head).toContain('<noscript id="custom-html">')

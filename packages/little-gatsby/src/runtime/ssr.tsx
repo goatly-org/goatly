@@ -319,23 +319,29 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   let head = { meta: "", rest: "" }
   if (typeof pageResources.head === "function") {
     // (renderToString without Redact's markers: renderToStaticMarkup would also drop `<!--` in scripts)
+    // Rendered in a <head>, so its <title>/<meta>/<link> stay in the Head markup (they are only
+    // hoisted from outside of <head>); the resources Redact hoists are written right after `<head>`.
     const { hoisted, markup } = splitAtBodyStart(
       renderToString(
-        withBodyStart(
-          createElement(HeadRoot as any, {
-            location,
-            pageResources,
-            runner,
-            staticQueryUsage,
-            htmlAttributes: htmlAttributeCollector,
-          }),
+        createElement(
+          "head",
+          null,
+          withBodyStart(
+            createElement(HeadRoot as any, {
+              location,
+              pageResources,
+              runner,
+              staticQueryUsage,
+              htmlAttributes: htmlAttributeCollector,
+            }),
+          ),
         ) as any,
       ).replace(REDACT_MARKERS, ""),
     )
     head = headMarkupParts(markup)
     // resources of the Head export: Redact adopts them in the browser like the page's (they are
     // not the Head sync's elements)
-    preamble += hoisted
+    preamble += hoisted.replace(/^<head>/, "")
   }
 
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones

@@ -1,11 +1,13 @@
 /**
  * How the `Head` export gets into `<head>` with TanStack Redact.
  *
- * Redact only hoists `<title>`/`<meta>`/`<link>` into `<head>` when it renders the whole document
- * (the root container is `document`). little-gatsby renders into `<div id="___gatsby">`, so the
- * `Head` export works like in Gatsby 5: on the server it is rendered on its own (with the same
- * contexts as the page) into `<head>`, with `data-gatsby-head` markers, and in the browser it is
- * rendered into a detached element and synced into `document.head` (see head-sync.tsx).
+ * The `Head` export works like in Gatsby 5: on the server it is rendered on its own (with the same
+ * contexts as the page, inside a `<head>`, so its `<title>`/`<meta>`/`<link>` stay in its markup)
+ * into `<head>`, with `data-gatsby-head` markers, and in the browser it is rendered into a detached
+ * element through a portal and synced into `document.head` (see head-sync.tsx). `<title>`,
+ * `<meta>` and `<link>` rendered by components elsewhere go into `<head>` like with React 19
+ * (little-gatsby's patch of Redact, see node/redact-patches/document-metadata.ts) – except inside
+ * a portal, so the Head export's elements stay in its container.
  */
 
 /** Gatsby 5's marker of elements owned by the `Head` export. */
