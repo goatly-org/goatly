@@ -24,7 +24,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Bundler                         | webpack (+ Babel)                                                                                       | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                     |
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                             | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                        |
 | Runtime                         | Node.js (Bun only by running Node)                                                                      | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                               |
-| Node storage                    | LMDB (hard-coded)                                                                                       | **Pluggable `datastore`**: in memory by default; shared-memory, LMDB and SQLite stores for large sites                                                                                          |
+| Node storage                    | LMDB (hard-coded)                                                                                       | **Pluggable `datastore`**: in memory by default; logfile, shared-memory, LMDB and SQLite stores for large sites                                                                                 |
 | Plugin cache                    | LMDB                                                                                                    | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                      |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                        | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                             |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                          |
@@ -98,24 +98,32 @@ Notes:
 
 ### Large sites (100k+ pages)
 
-The same benchmark site with 100,000 and 200,000 posts: 105,022 / 210,022 pages, 200k / 400k nodes.
-Each row is a cold build followed by a warm build with nothing changed, on the 4-core / 15 GB
-machine, with 3 query workers where they fit into memory (the build uses fewer otherwise, and says so):
+The same benchmark site with 100,000 posts (105,022 pages, 300k nodes) and each datastore: a cold
+build, a warm build with nothing changed and a build with one post edited, on the 4-core / 15 GB
+machine with Node 22.23 and 3 query workers. Two rounds in opposite store order; mean wall time and
+peak PSS of the process tree:
+
+| 100k posts       | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
+| ---------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
+| memory (default) |  **190 s** |     5.2 GB | **19.5 s** |     2.0 GB |      **34.6 s** |     5.2 GB |
+| logfile          |      205 s | **2.3 GB** | **19.5 s** | **1.4 GB** |          37.2 s | **2.0 GB** |
+| LMDB             |      204 s |     3.0 GB |     20.2 s |     2.1 GB |          39.8 s |     2.8 GB |
+| shared-memory    |      207 s |     2.6 GB |     20.6 s |     1.7 GB |          39.2 s |     2.4 GB |
+| SQLite           |      209 s |     2.4 GB |     24.5 s |     1.6 GB |          42.4 s |     2.3 GB |
+
+An earlier run with 200,000 posts (210,022 pages, 400k nodes) and on Bun, without the logfile store
+(the same machine type, slower that day: compare within this table):
 
 | Posts | Datastore        | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
 | ----: | ---------------- | ------- | ---------: | -------: | ---------: | -------: |
-|  100k | memory (default) | Node    |      231 s |   5.3 GB |     22.3 s |   1.9 GB |
-|  100k | shared-memory    | Node    |      232 s |   2.6 GB |     22.8 s |   1.8 GB |
-|  100k | LMDB             | Node    |      244 s |   3.1 GB |     23.4 s |   2.1 GB |
-|  100k | SQLite           | Node    |      242 s |   2.5 GB |     30.7 s |   1.6 GB |
-|  100k | memory (default) | Bun     |      214 s |   5.1 GB |     18.9 s |   1.9 GB |
-|  100k | shared-memory    | Bun     |      235 s |   6.5 GB |     18.3 s |   2.5 GB |
-|  100k | LMDB             | Bun     |      220 s |   4.2 GB |     16.7 s |   2.3 GB |
-|  100k | SQLite           | Bun     |      221 s |   3.3 GB |     19.9 s |   1.8 GB |
 |  200k | memory (default) | Node    |      570 s |   9.6 GB |     73.0 s |   3.5 GB |
 |  200k | shared-memory    | Node    |      482 s |   4.4 GB |     48.6 s |   3.4 GB |
 |  200k | LMDB             | Node    |      552 s |   5.4 GB |     52.8 s |   3.7 GB |
 |  200k | SQLite           | Node    |      546 s |   3.5 GB |     64.2 s |   2.4 GB |
+|  100k | memory (default) | Bun     |      214 s |   5.1 GB |     18.9 s |   1.9 GB |
+|  100k | shared-memory    | Bun     |      235 s |   6.5 GB |     18.3 s |   2.5 GB |
+|  100k | LMDB             | Bun     |      220 s |   4.2 GB |     16.7 s |   2.3 GB |
+|  100k | SQLite           | Bun     |      221 s |   3.3 GB |     19.9 s |   1.8 GB |
 
 The **memory store** (default) keeps every node in memory, and so does each query worker, which
 rebuilds the data layer from a node snapshot. It handles these sizes:
@@ -130,56 +138,89 @@ rebuilds the data layer from a node snapshot. It handles these sizes:
   and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default). Without that, V8 lets each heap grow to about 4× its live size before collecting.
 
-Three packages keep nodes elsewhere. Query workers read those nodes instead of copying all of them,
+Four packages keep nodes elsewhere. Query workers read those nodes instead of copying all of them,
 so all workers fit and start without rebuilding the data layer, and plugins in workers get node lists
 that load nodes only when read:
 
-|                   | [shared-memory](../little-gatsby-datastore-shared-memory)      | [LMDB](../little-gatsby-datastore-lmdb) | [SQLite](../little-gatsby-datastore-sqlite) |
-| ----------------- | -------------------------------------------------------------- | --------------------------------------- | ------------------------------------------- |
-| Nodes live in     | RAM, msgpack-encoded, shared by all threads                    | a memory-mapped file                    | a SQLite file                               |
-| Query workers     | attach to the main thread's memory (no copy)                   | read the same file                      | read the same file                          |
-| Warm build start  | reads one file, decodes nothing                                | reads a small index                     | reads a small index                         |
-| Memory            | grows with the nodes (about 1.5 KB each), once for all threads | bounded (OS page cache)                 | bounded (OS page cache)                     |
-| Native dependency | –                                                              | `lmdb` (prebuilt binaries)              | – (built-in SQLite)                         |
+|                   | [logfile](../little-gatsby-datastore-logfile)       | [shared-memory](../little-gatsby-datastore-shared-memory)      | [LMDB](../little-gatsby-datastore-lmdb) | [SQLite](../little-gatsby-datastore-sqlite) |
+| ----------------- | --------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------- | ------------------------------------------- |
+| Nodes live in     | an append-only file, read through the OS page cache | RAM, msgpack-encoded, shared by all threads                    | a memory-mapped file                    | a SQLite file                               |
+| Query workers     | load the index, read the same file                  | attach to the main thread's memory (no copy)                   | read the same file                      | read the same file                          |
+| Warm build start  | reads the index                                     | reads one file, decodes nothing                                | reads a small index                     | reads a small index                         |
+| Memory            | bounded (OS page cache)                             | grows with the nodes (about 1.5 KB each), once for all threads | bounded (OS page cache)                 | bounded (OS page cache)                     |
+| Native dependency | –                                                   | –                                                              | `lmdb` (prebuilt binaries)              | – (built-in SQLite)                         |
 
-- **shared-memory** is the fastest store on Node: with 100k posts as fast as the memory store with
-  half its memory, with 200k posts the fastest cold (482 s) and warm (48.6 s) builds. Use it when
-  the encoded nodes (about the size of `.cache/data`) fit comfortably into RAM. **Not on Bun for
-  large sites:** JavaScriptCore counts the shared memory towards every thread's heap size, which
-  paces its garbage collection, so each thread collects much later; with 100k posts the cold build
-  peaked higher than with the memory store.
-- **LMDB** builds as fast as SQLite cold and 18–24% faster warm (16% on Bun), with 4–22% more heap.
-  Its peak PSS also counts the database pages mapped into the process, which the kernel can drop.
-  Use it for the largest sites, when a native dependency is fine.
-- **SQLite** needs the least memory and no native dependency; warm builds are slower.
+- **logfile** is the one to use for large sites: the fastest of the four and the lowest peak memory
+  of all five stores. Its warm builds are as fast as the memory store's, its cold builds as fast as
+  LMDB's, with 2.3–2.6× less peak memory than the memory store. No native dependency, and Bun is
+  fine (see below).
+- **LMDB** is about as fast on cold builds and a bit slower on incremental ones. Its peak PSS also
+  counts the database pages mapped into the process, which the kernel can drop (its heap is about
+  logfile's).
+- **shared-memory** has the fastest random reads and worker start (store operations below), but in
+  builds it is no faster than logfile and needs more memory. **Not on Bun for large sites:**
+  JavaScriptCore counts the shared memory towards every thread's heap size, which paces its garbage
+  collection, so each thread collects much later; with 100k posts the cold build peaked higher than
+  with the memory store.
+- **SQLite** has about the same heap as logfile and no native dependency; warm builds are the
+  slowest.
 
-The trade-off of all three is CPU when queries read every node of a type, which makes `createPages`
-slower when it lists every post.
+The memory store stays the fastest for cold builds and for builds that re-run many queries, if the
+machine has the memory. The trade-off of the other four is CPU when queries read every node of a
+type, which makes `createPages` slower when it lists every post. The differences are small because
+the datastore itself takes about 2% of a build's CPU time: Markdown takes about half, and the plugin
+cache (remark's ASTs in `.cache/caches.sqlite`) 7–9%.
 
 ```ts
 // gatsby-config.ts
-import { sharedMemoryDataStore } from "little-gatsby-datastore-shared-memory"
+import { logFileDataStore } from "little-gatsby-datastore-logfile"
 // or: import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
+// or: import { sharedMemoryDataStore } from "little-gatsby-datastore-shared-memory"
 // or: import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
-export default { datastore: sharedMemoryDataStore() }
+export default { datastore: logFileDataStore() }
 ```
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`):
 
-|                                  | memory | shared-memory |   LMDB | SQLite |
-| -------------------------------- | -----: | ------------: | -----: | -----: |
-| Write all nodes + persist        |  1.6 s |         3.2 s |  3.0 s |  6.1 s |
-| Load (warm build start)          |  1.9 s |         0.6 s |  0.6 s |  1.7 s |
-| 100k random `getNode`            | 0.09 s |         0.6 s |  0.9 s |  2.5 s |
-| Scan 100k `MarkdownRemark` nodes | 0.02 s |         0.7 s |  0.8 s |  1.3 s |
-| 3 query workers loaded           |  4.7 s |         0.9 s |  1.4 s |  2.7 s |
-| Memory added by 3 workers (RSS)  | 2.4 GB |        0.3 GB | 0.6 GB | 1.6 GB |
+|                                  | memory | logfile | shared-memory |    LMDB | SQLite |
+| -------------------------------- | -----: | ------: | ------------: | ------: | -----: |
+| Write all nodes + persist        |  1.0 s |   2.4 s |         2.2 s |   2.4 s |  4.5 s |
+| Load (warm build start)          |  1.6 s |  0.36 s |        0.49 s |  0.51 s |  1.4 s |
+| 100k random `getNode`            | 0.09 s |  0.62 s |        0.50 s |  0.78 s |  2.1 s |
+| Scan 100k `MarkdownRemark` nodes | 0.02 s |  0.60 s |        0.56 s |  0.53 s |  1.1 s |
+| 3 query workers loaded           |  4.4 s |  0.89 s |        0.73 s |   1.1 s |  2.1 s |
+| Memory added by 3 workers (RSS)  | 2.4 GB | 0.54 GB |       0.38 GB | 0.56 GB | 1.5 GB |
 
-shared-memory and LMDB encode nodes with msgpackr and shared record structures, which decodes 2–4×
-faster than `v8.deserialize` (the memory and SQLite stores) and does not depend on the runtime: a
-cache written by Node.js is restored by Bun. They keep recently used nodes in a two-generation cache;
-a Map-based LRU, which the SQLite store uses, spends most of its time skipping deleted entries in V8.
+logfile, shared-memory and LMDB encode nodes with msgpackr and shared record structures, which
+decodes 2–4× faster than `v8.deserialize` (the memory and SQLite stores) and does not depend on the
+runtime: a cache written by Node.js is restored by Bun. They keep recently used nodes in a
+two-generation cache; a Map-based LRU, which the SQLite store uses, spends most of its time skipping
+deleted entries in V8.
+
+Engines that were measured and not packaged, with the same harness and nodes:
+
+|                                  | RocksDB ([rocksdb-js](https://github.com/HarperFast/rocksdb-js)) | SQLite store on [Turso Database](https://github.com/tursodatabase/turso) | SQLite store on [libSQL](https://github.com/tursodatabase/libsql) |
+| -------------------------------- | ---------------------------------------------------------------: | -----------------------------------------------------------------------: | ----------------------------------------------------------------: |
+| Write all nodes + persist        |                                                            4.1 s |                                                                    143 s |                                                             5.3 s |
+| Load (warm build start)          |                                                           0.51 s |                                                                    1.1 s |                                                             1.0 s |
+| 100k random `getNode`            |                                                            1.1 s |                                                                    2.4 s |                                                             2.2 s |
+| Scan 100k `MarkdownRemark` nodes |                                                            1.1 s |                                                                    1.1 s |                                                             1.0 s |
+| 3 query workers loaded           |                                                            1.3 s |                                                                    2.0 s |                                                             2.0 s |
+| Memory added by 3 workers (RSS)  |                                                          0.47 GB |                                                                  0.86 GB |                                                            1.5 GB |
+
+- **RocksDB**: Harper's rocksdb-js is the only RocksDB binding with synchronous reads (the others
+  are callback or Promise only, unmaintained, or crash on Node 22); it is slower than LMDB at every
+  operation.
+- **Turso Database** and **libSQL** as engines of the SQLite store: both slower than the built-in
+  `node:sqlite`. Turso writes 16× slower in a plain insert test (106 µs instead of 6.6 µs per row),
+  and its MVCC mode only helps concurrent writers while making reads slower.
+- **LevelDB** (classic-level) and **fjall** read synchronously but only write asynchronously and
+  keep no insertion order; **libmdbx** bindings refuse a second open in the same process, so query
+  workers can't share them.
+- **DuckDB** takes about 1 ms per point lookup (LMDB: a few µs) and 1.4 GB for the nodes. As an
+  index next to a key-value store it would only speed up filtered sorts, which are part of the query
+  engine's 4% of build CPU time.
 
 Other limits that large sites hit, and what little-gatsby does about them:
 
@@ -193,8 +234,8 @@ Other limits that large sites hit, and what little-gatsby does about them:
   pages are only touched (the lazy stores answer from their digest indexes), and stale nodes are found
   through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 DATASTORE=sqlite node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (`DATASTORE=shared-memory|lmdb|sqlite`, without it for the memory store). For the store operations,
+  `FAST_HASH=1 DATASTORE=logfile node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  (`DATASTORE=logfile|shared-memory|lmdb|sqlite`, without it for the memory store). For the store operations,
   build the site once with the memory store (e.g. 2,000 posts) and run `node datastores.mjs [--posts N]`.
 
 ### Incremental builds in Docker (buildx)
@@ -374,7 +415,7 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   // ... all Gatsby options ...
-  datastore: sharedMemoryDataStore(), // pluggable node storage (see "Large sites"), default: in memory
+  datastore: logFileDataStore(), // pluggable node storage (see "Large sites"), default: in memory
   reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
@@ -442,7 +483,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   the bundle.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
-  runtime), the datastores [`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory),
+  runtime), the datastores [`little-gatsby-datastore-logfile`](../little-gatsby-datastore-logfile),
+  [`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory),
   [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) and
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins), and

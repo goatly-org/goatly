@@ -34,10 +34,11 @@ page cache per connection, default 64).
 At 200k posts (400k nodes) the benchmark site builds with 3.5 GB peak memory instead of 9.6 GB with
 the memory store, and faster (see "Large sites" in the main README).
 
-See also [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) (the same approach on
-LMDB, faster warm builds, with a native dependency) and
-[`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory) (nodes in RAM,
-shared by all threads, no native dependency), compared in the
+See also [`little-gatsby-datastore-logfile`](../little-gatsby-datastore-logfile) (nodes in an
+append-only file read through the page cache: faster builds, less memory, no native dependency),
+[`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) (the same approach on LMDB, with a
+native dependency) and [`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory)
+(nodes in RAM, shared by all threads), compared in the
 [root README](../../README.md#large-sites-100k-pages).
 
 ## Things to know

@@ -35,19 +35,19 @@ Options: `dir` (directory of the persisted files, default `<cacheDir>/data/share
 
 ## Which datastore?
 
-|                                     | memory (default)          | shared-memory                       | [lmdb](../little-gatsby-datastore-lmdb) | [sqlite](../little-gatsby-datastore-sqlite) |
-| ----------------------------------- | ------------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------- |
-| Nodes live in                       | JS heap (objects)         | RAM, encoded (shared by threads)    | disk, memory-mapped                     | disk                                        |
-| Each query worker                   | loads a copy of all nodes | attaches to the main thread's nodes | maps the same file                      | opens the same file                         |
-| Warm build start                    | decodes all nodes         | reads one file, decodes nothing     | reads a small index                     | reads a small index                         |
-| Native dependency                   | –                         | –                                   | `lmdb` (prebuilt binaries)              | – (built-in SQLite)                         |
-| Memory bounded independent of nodes | no                        | no (~1.5 KB of RAM per node)        | yes (page cache)                        | yes (page cache)                            |
+|                                     | memory (default)          | shared-memory                       | [logfile](../little-gatsby-datastore-logfile) | [lmdb](../little-gatsby-datastore-lmdb) | [sqlite](../little-gatsby-datastore-sqlite) |
+| ----------------------------------- | ------------------------- | ----------------------------------- | --------------------------------------------- | --------------------------------------- | ------------------------------------------- |
+| Nodes live in                       | JS heap (objects)         | RAM, encoded (shared by threads)    | disk, read through the page cache             | disk, memory-mapped                     | disk                                        |
+| Each query worker                   | loads a copy of all nodes | attaches to the main thread's nodes | reads the same file                           | maps the same file                      | opens the same file                         |
+| Warm build start                    | decodes all nodes         | reads one file, decodes nothing     | reads a small index                           | reads a small index                     | reads a small index                         |
+| Native dependency                   | –                         | –                                   | –                                             | `lmdb` (prebuilt binaries)              | – (built-in SQLite)                         |
+| Memory bounded independent of nodes | no                        | no (~1.5 KB of RAM per node)        | yes (page cache)                              | yes (page cache)                        | yes (page cache)                            |
 
-Pick shared-memory when the nodes (encoded, roughly the size of the `.cache/data` folder) fit
-comfortably into RAM, lmdb when they don't. On Node.js, the benchmark site with 100k posts builds as
-fast as with the memory store with half its memory (2.6 instead of 5.3 GB peak for a cold build),
-and with 200k posts shared-memory has the fastest cold and warm builds of all stores. Three query
-workers start in 0.9 s and add 0.3 GB (memory store: 4.7 s and 2.4 GB). See the
+shared-memory has the fastest random reads and query worker start of the stores (three workers start
+in 0.7 s and add 0.4 GB; memory store: 4.4 s and 2.4 GB). In builds of the benchmark site with 100k
+posts on Node.js, though, the [logfile store](../little-gatsby-datastore-logfile) is as fast or
+faster with less memory (cold: 205 s and 2.3 GB peak, shared-memory 207 s and 2.6 GB, memory store
+190 s and 5.2 GB), so prefer logfile unless you have measured otherwise. See the
 [root README](../../README.md#large-sites-100k-pages) for all numbers.
 
 ## Things to know
