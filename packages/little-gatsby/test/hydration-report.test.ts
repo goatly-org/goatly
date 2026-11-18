@@ -115,6 +115,18 @@ describe("hydration mismatch reporting", () => {
       expect(sent).toHaveLength(1)
     })
 
+    it("reports differences where Redact (with little-gatsby's patch) keeps the server DOM as warnings", () => {
+      const onRecoverableError = installHydrationReporter(hot)
+      onRecoverableError(
+        new Error(
+          `Hydration mismatch on <p> for "title": the server's value is kept, like React does (it is not patched up).`,
+        ),
+      )
+      onRecoverableError(new Error("Hydration mismatch on <p> for text."))
+      vi.advanceTimersByTime(600)
+      expect(sent[0].data.issues.map((i: any) => i.kind)).toEqual(["warning", "error"])
+    })
+
     it("sends nothing when hydration matched", () => {
       installHydrationReporter(hot)
       vi.advanceTimersByTime(20_000)

@@ -74,6 +74,9 @@ export function shortenComponentStack(stack: string | undefined, origin = ""): s
   return frames.length ? frames.join("\n") : undefined
 }
 
+/** see redact-patches/hydration.ts */
+const SERVER_VALUE_KEPT = /the server's value is kept/
+
 /** How long after start mismatches are collected (Suspense boundaries can hydrate late). */
 const COLLECT_MS = 15_000
 /** Mismatches arriving within this window are sent together. */
@@ -132,9 +135,12 @@ export function installHydrationReporter(hot: { send(event: string, data: unknow
 
   return function onRecoverableError(error: any, info?: { componentStack?: string }) {
     const cause = error?.cause instanceof Error ? ` (${error.cause.message})` : ""
+    const message = `${error?.message ?? String(error)}${cause}`
     add({
-      kind: "error",
-      message: `${error?.message ?? String(error)}${cause}`,
+      // Redact with little-gatsby's hydration patch keeps the server DOM for attribute differences
+      // (like React 19) and still reports them here
+      kind: SERVER_VALUE_KEPT.test(message) ? "warning" : "error",
+      message,
       componentStack: info?.componentStack,
     })
   }
