@@ -210,11 +210,11 @@ which is what a new image layer (overlayfs copy-up) carries.
 | SQLite           |  795 MB |                 530 MB |                        < 1 MB |                     795 MB |
 | LMDB             |  547 MB | lazily (memory-mapped) |                        < 1 MB |                     547 MB |
 | shared-memory    |  433 MB |                 433 MB |                          2 MB |                     433 MB |
-| logfile          |  439 MB |                   8 MB |                          8 MB |                     439 MB |
+| logfile          |  439 MB |                   8 MB |                        < 1 MB |                     431 MB |
 
 With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a builder
-that keeps it, use the logfile store: an incremental build reads and writes only its 8 MB index and
-the changed records, needs no native dependency and keeps build memory lowest. LMDB comes close (it
+that keeps it, use the logfile store: an incremental build reads only its 8 MB index and writes only
+the changed records and an index log entry, needs no native dependency and keeps build memory lowest. LMDB comes close (it
 reads lazily through the memory map), while the memory store reads and rewrites its whole snapshot on
 every build. When the cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount
 exported as an archive), each store's single data file changes on every build, so the whole store is

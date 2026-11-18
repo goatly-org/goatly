@@ -23,8 +23,10 @@ export default {
 - Every thread keeps a compact index: node id → record position and type (one number per node),
   parent ids, and the ids of each type in insertion order. The writing thread also keeps content
   digests, so warm builds find unchanged nodes without reading them.
-- `persist()` only writes the small index file: the records are on disk already. Query workers
-  load that index and read the same data file, so they start in a fraction of a second.
+- `persist()` writes no node data, the records are on disk already: it appends the index entries
+  that changed since the last persist to an index log (a few KB when a few nodes changed), and
+  rewrites the index snapshot only when the log gets long. Query workers load the index and read the
+  same data file, so they start in a fraction of a second.
 - No large `SharedArrayBuffer`s: on Bun, those make every thread collect garbage much later (see
   the shared-memory store), this store is not affected.
 - The format does not depend on the runtime, so a cache written by Node.js is restored by Bun and
@@ -54,7 +56,8 @@ datastores.
 - An updated node gets a new record; the old one stays in the file until it is compacted. When
   superseded records take more than 64 MB and a quarter of the file, `persist()` copies the live
   records into a new data file.
-- The files are a cache. The index is replaced atomically by `persist()` (at the end of a build,
-  when develop is idle): a run that did not persist leaves the nodes of the last one that did, and
-  the records it appended are dropped when the store is loaded again. The cache is rebuilt when
-  little-gatsby's cache is invalidated and when the format version changes.
+- The files are a cache. Only `persist()` (at the end of a build, when develop is idle) changes the
+  persisted state: a run that did not persist leaves the nodes of the last one that did, and the
+  records it appended are dropped when the store is loaded again, like an index log entry that was
+  not completely written. The cache is rebuilt when little-gatsby's cache is invalidated and when
+  the format version changes.
