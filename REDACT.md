@@ -75,13 +75,10 @@ and the automatic JSX runtime keep working.
   and `gatsby develop`, so all of them use the version the site chose.
 - pnpm works with its default strict `node_modules`; npm Gatsby plugins that `import "react"` get
   Redact too.
-- Bun: `bun --bun gatsby build` works like on Node. `bun --bun gatsby develop` works too, except for
-  pages that use **ESM** packages that import `react` (react-redux, zustand, swr, jotai, …): Bun has
-  no way for little-gatsby to redirect those imports, so such a page is not server-rendered in
-  develop (it falls back to client rendering, with the error in the terminal). Run `gatsby develop`
-  with Node for those sites; their Bun builds are not affected (the pages are bundled). The same
-  applies to ESM files Bun loads itself – `gatsby-config`/`gatsby-node` and local plugins that
-  `import "react"`, in builds too (`require("react")` works).
+- Bun: `bun --bun gatsby build` and `bun --bun gatsby develop` work like on Node. ESM files Bun loads
+  itself (dependencies Vite leaves to the runtime in develop, `gatsby-node` files) get Redact for
+  `import "react"` through Bun's virtual modules (`Bun.plugin` with `build.module()`), also when
+  real React is installed.
 
 ## Configuration
 
@@ -190,28 +187,41 @@ What behaves differently from the React 19 version of little-gatsby, and what to
 little-gatsby works around these differences of Redact's server renderer, so they do not affect
 sites: it writes the page markup and the comments of `html.js`/`onRenderBody` content without
 Redact's `renderToStaticMarkup` (which drops every HTML comment; only comments that look exactly
-like Redact's own markers, such as `<!-- -->`, are dropped from that content), turns Redact's
-`<\!--` in inline scripts back into `<!--` (a `<\!--` that was in the script itself becomes `<!--`
-too; it is left alone in scripts that also contain `<script`), renders the Suspense boundaries a
-`replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the browser, and calls
-`onInitialClientRender`/`onRouteUpdate` after the page's effects (Redact runs `useEffect` parent
-before child).
+like Redact's own markers, such as `<!-- -->`, are dropped from that content), renders the Suspense
+boundaries a `replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the browser, and
+calls `onInitialClientRender`/`onRouteUpdate` after the page's effects (Redact runs `useEffect`
+parent before child).
+
+### Fixed by little-gatsby
+
+little-gatsby patches Redact where Redact differs from React in ways sites would hit. The patches
+are exact edits of Redact's published files, applied wherever Redact is loaded – by Vite (browser
+bundle, SSR bundle, develop), by Node's module hooks (develop's server rendering, Node code) and by
+Bun's loader – like Redact's own Vite plugin rewrites its runtime for React 18. Each patch checks
+that the code it changes is exactly what it expects; with a Redact version where that code has
+changed, it is skipped and the build warns which fix is missing (`TanStack Redact <version>:
+little-gatsby could not apply its fix "…"`). They are in
+[`src/node/redact-patches.ts`](packages/little-gatsby/src/node/redact-patches.ts).
+
+| Area                  | Redact 0.3.1 alone                                                                                                                                  | With little-gatsby's patch (like React)                                                                                     |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `javascript:` URLs    | Written as they are in `href`, `src`, `action`, `formAction`, `xlinkHref`.                                                                          | Replaced with a URL that throws, on the server, in the browser and in hydration.                                            |
+| SVG attributes        | Only `fill*`/`stroke*`/`clip*` props hyphenated; `stopColor`, `fontSize`, `textAnchor`, `xlinkHref`, … written in camelCase, which browsers ignore. | React's names (`stop-color`, `font-size`, `text-anchor`, `xlink:href` with its namespace; `clipPathUnits` stays camelCase). |
+| CSS custom properties | Numbers get `px` on the server (`--i:1px`), and the page is re-created when it hydrates; empty values are written as `prop:;`.                      | `--i:1`; empty and boolean values left out.                                                                                 |
+| `<!--` in `<script>`  | Written as `<\!--`, which breaks inline scripts and JSON-LD, and makes page scripts re-create the page when they hydrate.                           | Written as it is (escaped only in text that also contains `<script`, where the HTML parser needs it).                       |
+| Inline `<script>`     | A `<script>` element Redact creates in the browser (client navigation, re-created DOM) runs.                                                        | It does not run.                                                                                                            |
 
 ### Gaps in Redact 0.3.1
 
-These were found by testing little-gatsby sites against the React version; they are in Redact's
-runtime, so little-gatsby cannot change them. Check whether your site depends on them:
+These were found by testing little-gatsby sites against the React version and are not patched (yet).
+Check whether your site depends on them:
 
-| Area                    | What happens with Redact 0.3.1                                                                                                                                                                                                                                              | What to do                                                                                                                                 |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Controlled inputs       | When `onChange` rejects a change (input masks, max lengths, locked fields), the input keeps what the user typed until the component renders again. React restores the controlled value.                                                                                     | Make the rejected change render (e.g. set the state to a new object), or validate on submit.                                               |
-| Legacy class lifecycles | `componentWillMount`, `componentWillReceiveProps`, `componentWillUpdate` (also `UNSAFE_`) are never called, on the server or in the browser.                                                                                                                                | react-helmet 6 / gatsby-plugin-react-helmet and other react-side-effect users render nothing (little-gatsby warns): use the `Head` export. |
-| Class components        | `PureComponent` re-renders even with equal props and state. `forceUpdate()` still asks `shouldComponentUpdate`, so a component whose check returns `false` never re-renders.                                                                                                | Use `React.memo` (works) or function components.                                                                                           |
-| SVG attributes          | Only `fill*`, `stroke*` and `clip*` props are hyphenated. `stopColor`, `stopOpacity`, `fontSize`, `fontFamily`, `textAnchor`, `dominantBaseline`, `xlinkHref`, `xmlnsXlink`, … are written in camelCase, which browsers ignore (`clipPathUnits` becomes `clip-path-units`). | Write the attribute names (`"stop-color"`, `"font-size"`), use `href` instead of `xlinkHref`. Icon libraries such as react-icons are fine. |
-| `javascript:` URLs      | Not blocked in `href`, `src`, `action`, `formAction`. React 19 replaces them with a URL that throws.                                                                                                                                                                        | Sanitize URLs that come from content (CMS, Markdown front matter) yourself.                                                                |
-| CSS custom properties   | Numbers get `px` on the server (`style={{ "--i": 1 }}` becomes `--i:1px`), and the page is re-created when it hydrates.                                                                                                                                                     | Pass strings: `{ "--i": "1" }`.                                                                                                            |
-| Inline `<script>`       | A `<script>` element that Redact creates in the browser (client navigation, re-created DOM) runs. React never runs them.                                                                                                                                                    | Use Gatsby's `<Script>` or an effect for scripts that must run once.                                                                       |
-| Events in portals       | Events inside `createPortal` content bubble along the DOM, not the React tree: an `onClick` on a parent of the portal does not see clicks inside it.                                                                                                                        | Put the handler inside the portal content. (Radix and Headless UI dialogs work.)                                                           |
+| Area                    | What happens with Redact 0.3.1                                                                                                                                                          | What to do                                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Controlled inputs       | When `onChange` rejects a change (input masks, max lengths, locked fields), the input keeps what the user typed until the component renders again. React restores the controlled value. | Make the rejected change render (e.g. set the state to a new object), or validate on submit.                                               |
+| Legacy class lifecycles | `componentWillMount`, `componentWillReceiveProps`, `componentWillUpdate` (also `UNSAFE_`) are never called, on the server or in the browser.                                            | react-helmet 6 / gatsby-plugin-react-helmet and other react-side-effect users render nothing (little-gatsby warns): use the `Head` export. |
+| Class components        | `PureComponent` re-renders even with equal props and state. `forceUpdate()` still asks `shouldComponentUpdate`, so a component whose check returns `false` never re-renders.            | Use `React.memo` (works) or function components.                                                                                           |
+| Events in portals       | Events inside `createPortal` content bubble along the DOM, not the React tree: an `onClick` on a parent of the portal does not see clicks inside it.                                    | Put the handler inside the portal content. (Radix and Headless UI dialogs work.)                                                           |
 
 ## Compatibility
 
