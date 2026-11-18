@@ -213,10 +213,11 @@ export function AppRoot(props: AppRootProps) {
 }
 
 /**
- * Calls `onCommit` (onInitialClientRender, onRouteUpdate) after the effects of the page. Redact runs
- * passive effects parent before child (React: child first), so an effect of `AppRoot` would run
- * before the page's; an effect of its last child runs after those of the earlier children – the
- * whole tree of wrapRootElement, wrapPageElement and the page.
+ * Calls `onCommit` (onInitialClientRender, onRouteUpdate) after the effects of the page: an effect
+ * of `AppRoot`'s last child runs after those of the earlier children – the whole tree of
+ * wrapRootElement, wrapPageElement and the page – in React's order (child first; little-gatsby's
+ * patch gives Redact that order) and in Redact 0.3's own order (parent first, where an effect of
+ * `AppRoot` itself would run before the page's), should that patch not apply.
  */
 function CommitNotifier({
   location,
