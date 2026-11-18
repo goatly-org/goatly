@@ -94,6 +94,13 @@ class LateSetState extends Component {
 }
 run("late", h(LateSetState))
 late()
+// a function updater is called with this = the instance
+class UpdaterThis extends Component {
+  state = { a: 1 }
+  UNSAFE_componentWillMount() { this.setState(function (s) { return { a: this.props.n + s.a } }) }
+  render() { return h("p", null, String(this.state.a)) }
+}
+run("updaterThis", h(UpdaterThis, { n: 7 }))
 console.log(JSON.stringify(out))
 `
 
@@ -106,6 +113,8 @@ const SERVER_EXPECTED = {
   // a no-op on the server, like React (Redact threw)
   setStateInRender: ["<em>0</em>"],
   late: ["<em>0</em>"],
+  // (Redact called it without this)
+  updaterThis: ["<p>8</p>"],
 }
 
 /** the browser scenarios: each logs what its class components do */
@@ -367,6 +376,24 @@ scenarios.suspendedUpdate = async (root, el) => {
   log(el.textContent)
 }
 
+// function updaters are called with this = the instance (in componentWillMount,
+// componentWillReceiveProps, a setState of its own and one in a transition)
+scenarios.updaterThis = async (root, el) => {
+  let c, setV
+  class C extends Component {
+    constructor(p) { super(p); c = this; this.state = { log: [] } }
+    UNSAFE_componentWillMount() { this.setState(function (s) { return { log: [...s.log, "cWM " + this.props.v] } }) }
+    UNSAFE_componentWillReceiveProps(np) { this.setState(function (s) { return { log: [...s.log, "cWRP " + this.props.v + "->" + np.v] } }) }
+    render() { return h("q", null, this.state.log.join(",")) }
+  }
+  function Parent() { const [v, s] = useState(1); setV = s; return h(C, { v }) }
+  root.render(h(Parent)); await wait()
+  setV(2); await wait()
+  c.setState(function (s) { return { log: [...s.log, "own " + this.props.v] } }); await wait()
+  React.startTransition(() => c.setState(function (s) { return { log: [...s.log, "transition " + this.props.v] } })); await wait()
+  log(el.innerHTML)
+}
+
 window.__run = async () => {
   const results = {}
   for (const [name, fn] of Object.entries(scenarios)) {
@@ -500,6 +527,7 @@ const BROWSER_EXPECTED: Record<string, string[]> = {
     "S render want=true data=ok",
     "ok",
   ],
+  updaterThis: ["<q>cWM 1,cWRP 1-&gt;2,own 2,transition 2</q>"],
 }
 
 describe("Redact class components (patched)", () => {

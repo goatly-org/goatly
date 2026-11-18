@@ -3,13 +3,15 @@ import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { chromium, newPage, redactFixtureCopy, stopProcess, waitForOutput } from "./e2e-helpers"
+import { patchRedactFile } from "../src/node/redact-patches"
+import { redactFiles } from "../src/node/vite/redact"
 
 /**
  * Hydration mismatches with Redact, like React 19 (see src/node/redact-patches/hydration.ts):
  * attribute, className, style and dangerouslySetInnerHTML differences keep the server's DOM and
  * values, as does text inside an element with suppressHydrationWarning; other text differences and
- * structural differences re-create the DOM. (Checked against the React 19 version of little-gatsby
- * with the same pages.)
+ * structural differences re-create the DOM, and so do differences in a value with a useId id.
+ * (Checked against the React 19 version of little-gatsby with the same pages.)
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -25,6 +27,7 @@ const remember = (ids: string[]) =>
 
 const KEPT_IDS = [
   "typed",
+  "mail",
   "attr",
   "cls",
   "sty",
@@ -54,6 +57,8 @@ export default function HydrationKept() {
     <main>
       <input id="typed" />
       <script dangerouslySetInnerHTML={{ __html: 'document.getElementById("typed").value="typed"' }} />
+      {/* ":R" in a value that is not a useId id */}
+      <a id="mail" href={"mailto:Robin@example.com?subject=" + value}>mail</a>
       <p id="attr" title={value} data-side={side} hidden={!server}>attribute</p>
       <p id="cls" className={value}>className</p>
       <p id="sty" style={{ color }}>style</p>
@@ -164,6 +169,7 @@ const state = (page: any) =>
 
 /** the server's markup, as the browser serializes it */
 const SERVER_MARKUP = {
+  mail: '<a id="mail" href="mailto:Robin@example.com?subject=server">mail</a>',
   attr: '<p id="attr" title="server" data-side="server">attribute</p>',
   cls: '<p id="cls" class="server">className</p>',
   html: '<div id="html"><b>server</b></div>',
@@ -188,6 +194,7 @@ async function expectServerDomKept(page: any) {
   s = await state(page)
   for (const id of KEPT_IDS) expect(s[id].kept, id).toBe(true)
   expect(s).toMatchObject({
+    mail: { html: '<a id="mail" href="mailto:Robin@example.com?subject=clicked 1">mail</a>' },
     attr: { html: '<p id="attr" title="clicked 1" data-side="server">attribute</p>' },
     cls: { html: '<p id="cls" class="clicked 1">className</p>' },
     sty: { color: "rgb(0, 128, 0)" },
@@ -208,6 +215,32 @@ async function expectRecreated(page: any, id: string, html: string) {
   await page.click("#btn")
   await expect.poll(() => page.textContent("#btn")).toBe("clicks: 1")
 }
+
+describe("the hydration patch", () => {
+  it("recognises values with a useId id (which still re-create the DOM), not other ':R'", () => {
+    const abs = path.join(
+      path.resolve(redactFiles().get("@tanstack/redact")!, "../../.."),
+      "dist/dom/features/hydration/full.js",
+    )
+    const patched = patchRedactFile(abs, fs.readFileSync(abs, "utf8"))!
+    const definition = /^const lgHasHydrationId = .*;$/m.exec(patched)![0]
+    const hasId = new Function(`${definition}\nreturn lgHasHydrationId`)() as (
+      v: unknown,
+    ) => boolean
+    for (const value of [":R0", ":R0-label", "field-:R3", ":R1a :R2", ":Rz"])
+      expect(hasId(value), value).toBe(true)
+    for (const value of [
+      "mailto:Robin@example.com",
+      "Note:Read more",
+      "Time:Remaining",
+      ":r0",
+      "R0",
+      7,
+      null,
+    ])
+      expect(hasId(value), String(value)).toBe(false)
+  })
+})
 
 describe("e2e: Redact hydration mismatches (like React 19)", () => {
   let dir: string
@@ -303,6 +336,7 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
       expect(html).not.toMatch(/suppresshydrationwarning/i)
       const s = await state(page)
       expect(s).toMatchObject({
+        mail: { html: '<a id="mail" href="mailto:Robin@example.com?subject=client">mail</a>' },
         attr: { html: '<p id="attr" title="client" data-side="client" hidden="">attribute</p>' },
         cls: { html: '<p id="cls" class="client">className</p>' },
         sty: { color: "rgb(0, 0, 255)" },
@@ -354,6 +388,7 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
               )?.[1],
           )
           expect(reported).toEqual([
+            '<a> for "href"',
             '<p> for "title"',
             '<p> for "data-side"',
             '<p> for "hidden"',

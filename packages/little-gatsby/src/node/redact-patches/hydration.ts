@@ -26,10 +26,11 @@ export const patches: RedactPatch[] = [
     edits: [
       // Redact's useId counts in render order (React's ids follow the tree), so an id that differs
       // is a different render order: those differences still re-create the DOM, else the client's
-      // ids would point to nothing
+      // ids would point to nothing. An id (`:R` and base 36) on its own or in a value derived from
+      // it (`:R1-label`, `field-:R3`, `:R1 :R2`), not inside a word (`mailto:Robin@…`).
       [
         "let hydrationProbeDocument;\n",
-        'let hydrationProbeDocument;\nconst lgHasHydrationId = (value) => typeof value === "string" && /:R[0-9a-z]+/.test(value);\n',
+        'let hydrationProbeDocument;\nconst lgHasHydrationId = (value) => typeof value === "string" && /(?:^|[^0-9A-Za-z]):R[0-9a-z]+/.test(value);\n',
       ],
       // like React, production builds do not compare the other attributes (nothing would change)
       [

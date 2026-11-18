@@ -5,7 +5,12 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isBun } from "../utils/runtime"
 import { mapReactSpecifier, REDACT_SPECIFIERS, redactFiles } from "../vite/redact"
-import { patchRedactFile, REDACT_FILE_FILTER } from "../redact-patches"
+import {
+  isRedactFile,
+  patchRedactFile,
+  REDACT_FILE_FILTER,
+  redactFileFilter,
+} from "../redact-patches"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -64,6 +69,23 @@ export function mapGatsbySpecifier(specifier: string): string | undefined {
 
 let registered = false
 
+let redactResolved = false
+
+/**
+ * Whether a module Node loads is one of Redact's files. A linked Redact checkout is recognised once
+ * its entry points are resolved (redactFiles), so that happens before the first other file.
+ */
+function isRedactUrl(url: string): boolean {
+  if (REDACT_FILE_FILTER.test(url)) return true
+  if (!redactResolved) {
+    redactResolved = true
+    try {
+      redactFiles()
+    } catch {}
+  }
+  return isRedactFile(url)
+}
+
 /**
  * Redirects `require("gatsby/...")` / `import "gatsby/..."` coming from Gatsby plugins
  * to little-gatsby equivalents, so unmodified npm plugins work even when the real
@@ -102,7 +124,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
       // little-gatsby's fixes of Redact (see redact-patches.ts) for the Redact Node loads
       load(url, context, nextLoad) {
         const result = nextLoad(url, context)
-        if (!url.startsWith("file:") || !REDACT_FILE_FILTER.test(url)) return result
+        if (!url.startsWith("file:") || !isRedactUrl(url)) return result
         const source = result.source
         if (source == null) return result
         const code =
@@ -152,7 +174,8 @@ function registerBunPlugin() {
   Bun.plugin({
     name: "little-gatsby:redact",
     setup(build: any) {
-      build.onLoad({ filter: REDACT_FILE_FILTER }, (args: { path: string }) => {
+      // (after redactFiles: also covers a linked Redact checkout)
+      build.onLoad({ filter: redactFileFilter() }, (args: { path: string }) => {
         const code = fs.readFileSync(args.path, "utf8")
         return { contents: patchRedactFile(args.path, code) ?? code, loader: "js" }
       })
