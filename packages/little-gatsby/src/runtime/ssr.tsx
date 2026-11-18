@@ -2,7 +2,6 @@ import { cloneElement, createElement, Fragment, isValidElement, type ReactNode }
 import {
   BOUNDARY_REVEAL_RUNTIME,
   renderToPipeableStream,
-  renderToStaticMarkup,
   renderToString,
 } from "@tanstack/redact/server"
 import { components } from "virtual:little-gatsby/async-requires"
@@ -16,7 +15,6 @@ import type { HtmlAttributeCollector } from "./head-tags"
 import { splitPreamble } from "./preamble"
 import { headMarkupParts } from "./head-markup"
 import { clientRenderPendingBoundaries, spliceSuspenseBoundaries } from "./suspense-splice"
-import { unescapeScriptComments } from "./head-markup"
 
 export interface RenderPageInput {
   pagePath: string
@@ -320,8 +318,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   // contexts as the page, so <html>/<body> attributes and static query hashes are collected too
   let head = { meta: "", rest: "" }
   if (typeof pageResources.head === "function") {
+    // (renderToString without Redact's markers: renderToStaticMarkup would also drop `<!--` in scripts)
     const { hoisted, markup } = splitAtBodyStart(
-      renderToStaticMarkup(
+      renderToString(
         withBodyStart(
           createElement(HeadRoot as any, {
             location,
@@ -331,7 +330,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
             htmlAttributes: htmlAttributeCollector,
           }),
         ) as any,
-      ),
+      ).replace(REDACT_MARKERS, ""),
     )
     head = headMarkupParts(markup)
     // resources of the Head export: Redact adopts them in the browser like the page's (they are
@@ -440,7 +439,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
   // (Redact writes the doctype itself when it renders <html>)
-  const html = unescapeScriptComments(/^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`)
+  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
   return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 

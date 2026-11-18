@@ -231,6 +231,30 @@ describe("e2e: Redact", () => {
     expect(html).not.toContain("$RC")
   })
 
+  it("writes what React writes where Redact 0.3 differs (little-gatsby's patches)", () => {
+    const html = read("redact-fixes/index.html")
+    // javascript: URLs are blocked
+    expect(html).toContain(
+      `href="javascript:throw new Error('React has blocked a javascript: URL as a security precaution.')"`,
+    )
+    expect(html).not.toContain("__jsUrlRan")
+    // SVG attribute names
+    for (const attr of [
+      'stop-color="rgb(255, 0, 0)"',
+      'stop-opacity="0.5"',
+      'clipPathUnits="objectBoundingBox"',
+      'font-size="12"',
+      'text-anchor="middle"',
+      'xlink:href="#dot"',
+      'xmlns:xlink="http://www.w3.org/1999/xlink"',
+    ])
+      expect(html).toContain(attr)
+    // CSS custom properties keep their numbers; empty values are left out
+    expect(html).toMatch(/id="css-var" style="--lg-n:2;opacity:1;?"/)
+    // <!-- in inline scripts as written, and a literal <\!-- too
+    expect(html).toContain('window.__comment="<!-- c -->";window.__literal="<\\!--"')
+  })
+
   it("writes complete UTF-8 markup", () => {
     const walk = (dir: string): string[] =>
       fs
@@ -414,6 +438,54 @@ describe("e2e: Redact", () => {
       await page.close()
     })
 
+    it("hydrates and client-renders the patched attributes and scripts", async () => {
+      const XLINK = "http://www.w3.org/1999/xlink"
+      const state = (page: any) =>
+        page.evaluate((xlink: string) => {
+          const w = window as any
+          return {
+            href: document.getElementById("js-url")!.getAttribute("href"),
+            stop: getComputedStyle(document.getElementById("stop")!).stopColor,
+            fontSize: getComputedStyle(document.getElementById("svg-text")!).fontSize,
+            use: document.getElementById("use")!.getAttributeNS(xlink, "href"),
+            cssVar: document.getElementById("css-var")!.style.getPropertyValue("--lg-n"),
+            comment: w.__comment,
+            runs: w.__fixRuns,
+          }
+        }, XLINK)
+      const blocked =
+        "javascript:throw new Error('React has blocked a javascript: URL as a security precaution.')"
+      // a full load: hydrated, the script ran once (it is parsed with the page)
+      let { page, errors } = await load("/redact-fixes/")
+      expect(await hydrated(page)).toBe(true)
+      expect(await state(page)).toEqual({
+        href: blocked,
+        stop: "rgb(255, 0, 0)",
+        fontSize: "12px",
+        use: "#dot",
+        cssVar: "2",
+        comment: "<!-- c -->",
+        runs: 1,
+      })
+      expect(errors).toEqual([])
+      await page.close()
+      // rendered by Redact in the browser (client-side navigation): the same, and the script does not run
+      ;({ page, errors } = await load("/"))
+      await page.click("#to-fixes")
+      await page.waitForSelector("#css-var")
+      expect(await state(page)).toEqual({
+        href: blocked,
+        stop: "rgb(255, 0, 0)",
+        fontSize: "12px",
+        use: "#dot",
+        cssVar: "2",
+        comment: undefined,
+        runs: undefined,
+      })
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("runs Script components once per session", async () => {
       const { page, errors } = await load("/scripts/")
       await expect.poll(() => page.textContent("#post-hydrate-target")).toBe("post-hydrate ran")
@@ -494,6 +566,15 @@ describe("e2e: Redact", () => {
       const unicode = Buffer.from(await (await fetch(`${base}/unicode/`)).arrayBuffer())
       expect(unicode.includes(0)).toBe(false)
       expect(unicode.toString("utf8")).toMatch(UNICODE_TAIL)
+    })
+
+    it("server-renders with little-gatsby's patches of Redact (Node's module hooks)", async () => {
+      const html = await (await fetch(`${base}/redact-fixes/`)).text()
+      expect(html).toContain("React has blocked a javascript: URL")
+      expect(html).toContain('stop-color="rgb(255, 0, 0)"')
+      expect(html).toContain('xlink:href="#dot"')
+      expect(html).toMatch(/id="css-var" style="--lg-n:2;opacity:1;?"/)
+      expect(html).toContain('window.__comment="<!-- c -->"')
     })
 
     it.skipIf(!chromium)("hydrates and updates the Head without warnings", async () => {

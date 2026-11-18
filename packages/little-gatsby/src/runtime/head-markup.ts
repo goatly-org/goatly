@@ -5,30 +5,14 @@ const RAW_TEXT = new Set(["script", "style"])
 
 /**
  * The text of a `<script>`/`<style>` as it ends up in the document: `</script` and `</style`
- * escaped (`<\/script`), so the element is not closed early. Redact's server renderer also writes
- * every `<!--` as `<\!--`, which breaks scripts (`<!--` lines, JSON-LD); little-gatsby turns it back
- * (see `unescapeScriptComments`) unless the text also has a `<script`, where `<!--` would change
- * how the HTML parser reads the rest. The browser head sync compares server elements with this form
- * of the client text.
+ * escaped (`<\/script`), so the element is not closed early, and `<!--` escaped (`<\!--`) only in
+ * text that also has a `<script`, where it would change how the HTML parser reads the rest – what
+ * Redact's server renderer writes with little-gatsby's patch (see node/redact-patches.ts). The
+ * browser head sync compares server elements with this form of the client text.
  */
 export function escapeRawText(text: string): string {
   const escaped = text.replace(/<\/(script|style)/gi, "<\\/$1")
   return /<script/i.test(escaped) ? escaped.replace(/<!--/g, "<\\!--") : escaped
-}
-
-/**
- * Turns Redact's `<\!--` in the text of `<script>`/`<style>` elements back into `<!--` (see
- * `escapeRawText`), so inline scripts, JSON-LD and the hydration of page scripts work as with React.
- */
-export function unescapeScriptComments(html: string): string {
-  if (!html.includes("<\\!--")) return html
-  return html.replace(
-    /(<(script|style)\b[^>]*>)([\s\S]*?)(<\/\2>)/gi,
-    (element, open: string, _tag: string, text: string, close: string) =>
-      text.includes("<\\!--") && !/<script/i.test(text)
-        ? open + text.replaceAll("<\\!--", "<!--") + close
-        : element,
-  )
 }
 
 export interface HeadElementMarkup {

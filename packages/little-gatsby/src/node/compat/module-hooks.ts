@@ -1,9 +1,11 @@
 import Module, { createRequire } from "node:module"
 import * as nodeModule from "node:module"
+import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isBun } from "../utils/runtime"
-import { mapReactSpecifier } from "../vite/redact"
+import { mapReactSpecifier, REDACT_SPECIFIERS, redactFiles } from "../vite/redact"
+import { patchRedactFile, REDACT_FILE_FILTER } from "../redact-patches"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -70,7 +72,7 @@ let registered = false
  * - Node.js: `module.registerHooks` (sync resolve hook, covers import and require)
  * - Bun: patches `Module._resolveFilename` (covers require, which all npm Gatsby
  *   plugins use). For ESM `import "gatsby/..."` under Bun, alias the package:
- *   `"gatsby": "npm:little-gatsby"`.
+ *   `"gatsby": "npm:little-gatsby"`. React specifiers are virtual modules (registerBunPlugin).
  */
 export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
   if (options.build && process.env.LITTLE_GATSBY_BUILD_FILE_WATCHERS !== "true")
@@ -97,6 +99,17 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
         }
         return nextResolve(specifier, context)
       },
+      // little-gatsby's fixes of Redact (see redact-patches.ts) for the Redact Node loads
+      load(url, context, nextLoad) {
+        const result = nextLoad(url, context)
+        if (!url.startsWith("file:") || !REDACT_FILE_FILTER.test(url)) return result
+        const source = result.source
+        if (source == null) return result
+        const code =
+          typeof source === "string" ? source : Buffer.from(source as any).toString("utf8")
+        const patched = patchRedactFile(fileURLToPath(url), code)
+        return patched === undefined ? result : { ...result, source: patched }
+      },
     })
     // require.resolve("react") does not go through the resolve hook
     const M = Module as any
@@ -107,6 +120,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
       }
     return
   }
+  if (isBun) registerBunPlugin()
   const M = Module as any
   const original = M._resolveFilename
   if (typeof original !== "function") return
@@ -120,6 +134,36 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
     if (mapped) return mapped
     return original.call(this, request, ...rest)
   }
+}
+
+/**
+ * Bun: `import "react"` of ESM files Bun loads itself (dependencies Vite leaves to the runtime in
+ * develop, gatsby-node files) gets Redact through virtual modules – Bun's resolver has no hook for
+ * bare specifiers, but `build.module()` takes precedence over them. Redact's files get
+ * little-gatsby's patches (they are all ESM).
+ */
+function registerBunPlugin() {
+  const Bun = (globalThis as any).Bun
+  if (!Bun?.plugin) return
+  let files: Map<string, string> | undefined
+  try {
+    files = redactFiles()
+  } catch {}
+  Bun.plugin({
+    name: "little-gatsby:redact",
+    setup(build: any) {
+      build.onLoad({ filter: REDACT_FILE_FILTER }, (args: { path: string }) => {
+        const code = fs.readFileSync(args.path, "utf8")
+        return { contents: patchRedactFile(args.path, code) ?? code, loader: "js" }
+      })
+      if (!files) return
+      for (const specifier of Object.keys(REDACT_SPECIFIERS)) {
+        const file = files.get(specifier)
+        if (file)
+          build.module(specifier, () => ({ exports: packageRequire(file), loader: "object" }))
+      }
+    },
+  })
 }
 
 export const packageRequire = createRequire(import.meta.url)

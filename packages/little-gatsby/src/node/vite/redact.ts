@@ -5,6 +5,7 @@ import MagicString from "magic-string"
 import { parseSync } from "oxc-parser"
 import type { Plugin, PluginOption } from "vite"
 import type { RedactFeatures, RedactPreset } from "@tanstack/redact/vite"
+import { patchRedactFile, REDACT_FILE_FILTER } from "../redact-patches"
 
 /**
  * React specifiers and the `@tanstack/redact` entry points that replace them. The same table as
@@ -222,7 +223,19 @@ export async function redactVitePlugins(options: {
     applyToEnvironment: isServer,
     resolveId: (id) => files.get(id) ?? null,
   }
-  const plugins: PluginOption[] = [browser, resolve]
+  // little-gatsby's fixes of Redact (see ../redact-patches.ts), in every environment
+  const patches: Plugin = {
+    name: "little-gatsby:redact-patches",
+    enforce: "pre",
+    transform: {
+      filter: { id: REDACT_FILE_FILTER },
+      handler(code, id) {
+        const patched = patchRedactFile(id, code)
+        return patched === undefined ? null : { code: patched, map: null }
+      },
+    },
+  }
+  const plugins: PluginOption[] = [patches, browser, resolve]
   if (!options.isBuild) {
     plugins.push({
       name: "little-gatsby:redact-ssr-imports",

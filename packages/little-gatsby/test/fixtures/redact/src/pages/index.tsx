@@ -60,6 +60,9 @@ export default function Index() {
         </Link>{" "}
         <Link id="to-scripts" to="/scripts/">
           Scripts
+        </Link>{" "}
+        <Link id="to-fixes" to="/redact-fixes/">
+          Redact fixes
         </Link>
       </nav>
     </main>
