@@ -1,0 +1,57 @@
+import type { ReactElement, ReactNode } from "react"
+
+/**
+ * The runtime half of a renderer: three modules that little-gatsby's runtime imports as
+ * `virtual:little-gatsby/renderer` (both bundles), `virtual:little-gatsby/renderer-server` (SSR
+ * bundle and dev SSR) and `virtual:little-gatsby/renderer-client` (browser). The built-in ones
+ * (./react, ./react-server, ./react-client) render with react-dom 18 or 19; the `renderer` option
+ * in gatsby-config replaces them (see node/renderer.ts).
+ */
+
+/**
+ * How the page's `Head` export gets into `<head>`:
+ * - `"hoist"`: it is rendered inside the app tree and the renderer moves `<title>`, `<meta>` and
+ *   `<link>` into `<head>` itself, on the server (see `RendererServer.renderBody`) and in the
+ *   browser (react-dom 19).
+ * - `"portal"`: like Gatsby 5. On the server it is rendered on its own (`renderHead`) and put into
+ *   `<head>` with `data-gatsby-head` markers; in the browser it is rendered into a detached element
+ *   and synced into `document.head` (react-dom 18).
+ */
+export type HeadMode = "hoist" | "portal"
+
+export interface RendererShared {
+  headMode: HeadMode
+}
+
+/** Markup with the elements the renderer hoisted out of it (they go into `<head>`). */
+export interface RenderedMarkup {
+  html: string
+  /** hoisted `<title>`/`<meta>`/`<link>`… markup, `""` when the renderer does not hoist */
+  head: string
+}
+
+export interface RendererServer {
+  /**
+   * Renders the app to markup, waiting for every Suspense boundary. An error in a boundary fails
+   * the render, except errors `ignoreError` accepts (router redirects).
+   */
+  renderBody(
+    element: ReactNode,
+    options: { ignoreError(error: unknown): boolean },
+  ): Promise<RenderedMarkup>
+  /** Body markup a `replaceRenderer` plugin rendered itself: splits off what it hoisted. */
+  splitBody(html: string): RenderedMarkup
+  /** `"portal"` head mode: renders the `Head` export (static markup, no hydration markers). */
+  renderHead(element: ReactElement): RenderedMarkup
+  /** Renders the document (`html.js`) to static markup. */
+  renderDocument(element: ReactElement): string
+}
+
+export interface RendererClient {
+  /** Hydrates the server markup in `container`, or renders into it when it is empty. */
+  mount(
+    element: ReactElement,
+    container: Element,
+    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+  ): void
+}

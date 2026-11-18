@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import Module, { createRequire } from "node:module"
 import * as nodeModule from "node:module"
 import path from "node:path"
@@ -109,6 +110,74 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
       mapWatcherSpecifier(request, parent?.filename)
     if (mapped) return mapped
     return original.call(this, request, ...rest)
+  }
+}
+
+/** What a renderer changes for modules the runtime loads itself (see node/renderer.ts). */
+interface RendererNodeHooks {
+  resolve?(specifier: string): string | undefined
+  load?: { filter: RegExp; transform(file: string, code: string): string | undefined }
+}
+
+let rendererHooksRegistered = false
+
+/**
+ * Hooks of the site's renderer (gatsby-config `renderer`), on top of the ones above: its `resolve`
+ * maps bare specifiers to files, its `load` rewrites the source of matching files. Only registered
+ * for renderers that have hooks, once per thread.
+ *
+ * - Node.js: `module.registerHooks` (import and require), plus `Module._resolveFilename` for
+ *   `require.resolve`, which does not go through the resolve hook.
+ * - Bun: `Module._resolveFilename` (require) and a `Bun.plugin` `onLoad`. Bun has no hook for bare
+ *   specifiers of ESM imports.
+ */
+export function registerRendererNodeHooks(hooks: RendererNodeHooks) {
+  if (rendererHooksRegistered) return
+  rendererHooksRegistered = true
+  const { resolve, load } = hooks
+  const registerHooks = (nodeModule as any).registerHooks as
+    | typeof import("node:module").registerHooks
+    | undefined
+  if (!isBun && typeof registerHooks === "function") {
+    registerHooks({
+      ...(resolve && {
+        resolve(specifier, context, nextResolve) {
+          const mapped = resolve(specifier)
+          return mapped
+            ? { url: pathToFileURL(mapped).href, shortCircuit: true }
+            : nextResolve(specifier, context)
+        },
+      }),
+      ...(load && {
+        load(url, context, nextLoad) {
+          const result = nextLoad(url, context)
+          if (!url.startsWith("file:") || !load.filter.test(url) || result.source == null)
+            return result
+          const source = result.source
+          const code =
+            typeof source === "string" ? source : Buffer.from(source as any).toString("utf8")
+          const transformed = load.transform(fileURLToPath(url), code)
+          return transformed === undefined ? result : { ...result, source: transformed }
+        },
+      }),
+    })
+  } else if (load) {
+    ;(globalThis as any).Bun?.plugin?.({
+      name: "little-gatsby:renderer",
+      setup(build: any) {
+        build.onLoad({ filter: load.filter }, (args: { path: string }) => {
+          const code = fs.readFileSync(args.path, "utf8")
+          return { contents: load.transform(args.path, code) ?? code, loader: "js" }
+        })
+      },
+    })
+  }
+  if (!resolve) return
+  const M = Module as any
+  const original = M._resolveFilename
+  if (typeof original !== "function") return
+  M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
+    return resolve(request) ?? original.call(this, request, ...rest)
   }
 }
 

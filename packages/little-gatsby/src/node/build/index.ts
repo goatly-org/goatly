@@ -26,6 +26,7 @@ import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
+import { getRendererDescriptor } from "../renderer"
 import {
   applyNodeChanges,
   classifyPages,
@@ -280,6 +281,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         }) +
         GENERATOR,
     )
+    const rendererDescriptor = getRendererDescriptor()
     const rendererOptions: RendererOptions = {
       ssrBundle,
       buildHash,
@@ -287,6 +289,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlineCss: !!config.inlineCss,
       publicDir,
       generator: GENERATOR,
+      renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
   }

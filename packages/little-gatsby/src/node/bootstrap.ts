@@ -22,6 +22,7 @@ import {
 import type { TypeMetadata } from "./schema/infer"
 import { deleteNode } from "./actions"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { useRenderer } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { resolveApiFile } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
@@ -242,6 +243,12 @@ async function loadSiteAndPlugins(
   activity.start()
   const { config: rawConfig } = await loadConfigFile(directory)
   const config = normalizeConfig(typeof rawConfig === "function" ? await rawConfig({}) : rawConfig)
+  // before any plugin code is loaded: the renderer's Node hooks apply to it
+  try {
+    await useRenderer(config.renderer, directory)
+  } catch (e) {
+    reporter.panic((e as Error).message, e as Error)
+  }
   // custom reporter transports (worker threads forward their output to the main thread instead)
   if (config.reporter && isMainThread && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")

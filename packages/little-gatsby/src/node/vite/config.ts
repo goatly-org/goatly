@@ -8,6 +8,7 @@ import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { getRenderer } from "../renderer"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -145,6 +146,9 @@ export async function createViteConfig({
     exclude: [/\/node_modules\//, runtimeRe],
   }) as PluginOption
 
+  const renderer = getRenderer()
+  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
+
   let viteConfig: InlineConfig = {
     configFile: false,
     root: directory,
@@ -159,7 +163,7 @@ export async function createViteConfig({
     define: { ...getDefines(stage), ...webpackCompat.define },
     resolve: {
       alias,
-      dedupe: ["react", "react-dom"],
+      dedupe: rendererConfig.dedupe,
     },
     oxc: {
       // .js/.mjs files with JSX are compiled by the little-gatsby plugin
@@ -178,6 +182,7 @@ export async function createViteConfig({
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
       exclude: ["little-gatsby", "gatsby"],
@@ -190,9 +195,7 @@ export async function createViteConfig({
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
-      external: isBuild
-        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
-        : undefined,
+      external: rendererConfig.ssrExternal,
     },
     build: isSSR
       ? {
