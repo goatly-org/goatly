@@ -12,7 +12,7 @@ import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
 import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
 import { SharedMemoryDataStore } from "../../little-gatsby-datastore-shared-memory/src/index"
-import { LogFileDataStore } from "../../little-gatsby-datastore-logfile/src/index"
+import { LogFileDataStore } from "../src/node/datastore/logfile"
 
 /**
  * The query engine's lazy path (node ids instead of node objects, used by the sqlite, lmdb,

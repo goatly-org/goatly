@@ -1,7 +1,7 @@
 {
   "name": "little-gatsby",
   "version": "0.1.0",
-  "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 18/19 – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
+  "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 18/19 \u2013 drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
   "license": "MIT",
   "bin": {
     "gatsby": "./bin/little-gatsby.js",
@@ -56,6 +56,7 @@
     "graphql-compose": "^9.3.0",
     "joi": "^18.0.0",
     "magic-string": "^0.30.21",
+    "msgpackr": "^2.1.4",
     "node-object-hash": "^2.3.10",
     "oxc-parser": "^0.158.0",
     "picocolors": "^1.1.1",

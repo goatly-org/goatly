@@ -154,3 +154,11 @@ export class MemoryDataStore implements DataStore {
 export function createMemoryDataStore(options?: MemoryDataStoreOptions): DataStore {
   return new MemoryDataStore(options)
 }
+
+/**
+ * The in-memory datastore for gatsby-config, persisted in `.cache` (the default is the logfile
+ * store): `export default { datastore: memoryDataStore() }`
+ */
+export function memoryDataStore() {
+  return ({ cacheDir }: { cacheDir: string }) => new MemoryDataStore({ cacheDir })
+}
