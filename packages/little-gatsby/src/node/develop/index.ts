@@ -11,7 +11,12 @@ import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
-import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
+import {
+  getPageComponents,
+  invalidateVirtualModule,
+  scanJsxInJsPlugin,
+  VIRTUAL,
+} from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
 import { slash, trailingSlashRedirect } from "../utils/paths"
@@ -168,8 +173,20 @@ export async function develop(options: DevelopOptions) {
     .getState()
     .flattenedPlugins.map((p) => p.gatsbyBrowserPath)
     .filter(Boolean) as string[]
+  const { config: siteConfig } = store.getState()
+  const scanOptions = viteConfig.optimizeDeps?.rolldownOptions
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
+    rolldownOptions: {
+      ...scanOptions,
+      plugins: [
+        ...[scanOptions?.plugins ?? []].flat(),
+        scanJsxInJsPlugin({
+          jsxRuntime: siteConfig.jsxRuntime,
+          jsxImportSource: siteConfig.jsxImportSource,
+        }),
+      ],
+    },
     entries: [
       ...new Set([
         ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),

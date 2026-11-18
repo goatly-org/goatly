@@ -1,0 +1,9 @@
+{
+  "name": "gatsby-plugin-ts-only",
+  "version": "1.0.0",
+  "description": "A plugin published with TypeScript sources only",
+  "peerDependencies": {
+    "gatsby": "*",
+    "react": "*"
+  }
+}
