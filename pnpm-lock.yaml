@@ -108,6 +108,9 @@ importers:
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21
+      msgpackr:
+        specifier: ^2.1.4
+        version: 2.1.4
       node-object-hash:
         specifier: ^2.3.10
         version: 2.3.10
