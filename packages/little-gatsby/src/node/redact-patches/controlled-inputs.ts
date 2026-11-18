@@ -6,19 +6,21 @@ import type { RedactPatch } from "../redact-patches"
  * rejects is undone. Redact only syncs a field when it renders it again.
  *
  * reconcile.js remembers the props a controlled `<input>`, `<textarea>` or `<select>` was last
- * committed with (also when it was hydrated) and gives the element a function (`__lgr`) that
- * queues the restore in a microtask. It is called by a listener on the element's document, so
- * after every handler of the event ran (like React's root listener: an outer `onChange` and native
- * listeners still see what the user did). The element is tracked once the commit placed it, so the
- * listener goes to the document it ends up in (a portal into an iframe, like react-frame-component;
- * React listens on each portal container), and a field moved to another document later gets one
- * when it is rendered again. Redact renders the updates of a handler in a microtask queued
- * during the handler, so the restore runs after that render and compares with the new props
+ * committed with (also when it was hydrated) and gives the element a function (`__lgr`) that queues
+ * the restore in a microtask. It is called by a listener on the element's document, so after every
+ * handler of the event ran (like React's root listener: an outer `onChange` and native listeners
+ * still see what the user did). The element is tracked once the commit placed it, so the listener
+ * goes to the document it ends up in (a portal into an iframe, like react-frame-component; React
+ * listens on each portal container). Once a field is tracked, commitPlacements also gives one to
+ * the document of every parent it places elements in, so a field that a commit moves to another
+ * document without rendering it again (a portal whose container moves into an iframe, around a
+ * memoized field) is restored there too. Redact renders the updates of a handler in a microtask
+ * queued during the handler, so the restore runs after that render and compares with the new props
  * (accepted typing is left alone and keeps its caret). The restore is what Redact does when it
  * renders the field (syncInputValue & co.), plus React's radio group handling (the other radios of
  * the group are restored too). Text fields are restored after `input` and `change`; selects,
- * checkboxes and radios after `change` (they fire `input` first, and Redact calls their onChange
- * on `change`). While a field whose only handler is a form's `onChange` is typed into, it is left
+ * checkboxes and radios after `change` (they fire `input` first, and Redact calls their onChange on
+ * `change`). While a field whose only handler is a form's `onChange` is typed into, it is left
  * alone: Redact calls that handler on `change` (when the field loses focus), React on every input.
  * The handlers looked at are those of the field's React ancestors: through a portal, the path that
  * the portal patch gives (`document.__lgPortalPath`, see portal-events.ts), else the DOM path.
@@ -82,14 +84,19 @@ function lgControlledEvent(e) {
   if (el && el.__lgr)
     el.__lgr(e);
 }
-function lgTrackControlled(el, props) {
-  el.__lgp = props;
-  const doc = el.ownerDocument;
-  if (doc && !LG_CONTROLLED_DOCUMENTS.has(doc)) {
+let lgControlledTracked = false;
+function lgListenControlled(node) {
+  const doc = node && (node.ownerDocument || node);
+  if (doc && doc.nodeType === 9 && !LG_CONTROLLED_DOCUMENTS.has(doc)) {
     LG_CONTROLLED_DOCUMENTS.add(doc);
     doc.addEventListener("input", lgControlledEvent);
     doc.addEventListener("change", lgControlledEvent);
   }
+}
+function lgTrackControlled(el, props) {
+  el.__lgp = props;
+  lgControlledTracked = true;
+  lgListenControlled(el);
   if (el.__lgr)
     return;
   el.__lgr = (e) => {
@@ -112,6 +119,13 @@ function renderHost(fiber) {
         `  const deferValue = isSelect || isInput || isTextarea;
   if (deferValue && prev !== props)
     queueCommitEffects(() => fiber.n && lgTrackControlled(fiber.n, props));
+`,
+      ],
+      [
+        "    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;\n",
+        `    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;
+    if (lgControlledTracked)
+      lgListenControlled(domParent);
 `,
       ],
     ],

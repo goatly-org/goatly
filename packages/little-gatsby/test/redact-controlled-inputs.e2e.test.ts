@@ -16,7 +16,7 @@ const bin = path.join(pkgDir, "bin/little-gatsby.js")
 const serve = 8801
 const develop = 8802
 
-const PAGE = `import { useEffect, useRef, useState, type ReactNode } from "react"
+const PAGE = `import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "gatsby"
 
@@ -52,6 +52,30 @@ function Moving() {
         }} />,
         container,
       )}
+    </>
+  )
+}
+
+const MemoDigits = memo(function MemoDigits() {
+  const [value, setValue] = useState("3")
+  return <input id="moving-memo" value={value} onChange={(e) => {
+    if (/^[0-9]*$/.test(e.target.value)) setValue(e.target.value)
+  }} />
+})
+
+/** the same, around a memoized field: moving the container does not render the field again */
+function MovingMemo() {
+  const slot = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  const field = useMemo(() => <MemoDigits />, [])
+  useEffect(() => setContainer(slot.current), [])
+  return (
+    <>
+      <div id="moving-memo-slot" ref={slot} />
+      <iframe id="moving-memo-frame" ref={frame} />
+      <button id="move-memo" onClick={() => setContainer(frame.current!.contentDocument!.body)}>move</button>
+      {container && createPortal(field, container)}
     </>
   )
 }
@@ -175,6 +199,7 @@ export default function Controlled() {
         }} />
       </Frame>
       <Moving />
+      <MovingMemo />
       <NativeDriven />
       <input id="free" defaultValue="free" onChange={count} />
       <textarea id="free-area" defaultValue="free" onChange={count} />
@@ -322,6 +347,17 @@ const scenarios: Record<string, (page: any) => Promise<void>> = {
     expect(await field(moved, "#moving")).toEqual(["7", 1, 1])
     await page.keyboard.type("8")
     expect(await field(moved, "#moving")).toEqual(["78", 2, 2])
+    // the same, but the field is not rendered again when it moves (React mounts it again, Redact
+    // moves the element): the first keystroke typed in the iframe is a rejected one
+    await typeAt(page, "#moving-memo", 1, "x")
+    expect(await field(page, "#moving-memo")).toEqual(["3", 1, 1])
+    await page.click("#move-memo")
+    const movedMemo = await (await page.$("#moving-memo-frame")).contentFrame()
+    await movedMemo.waitForSelector("#moving-memo")
+    await typeAt(page, "#moving-memo", 1, "b", movedMemo)
+    expect(await field(movedMemo, "#moving-memo")).toEqual(["3", 1, 1])
+    await page.keyboard.type("4")
+    expect(await field(movedMemo, "#moving-memo")).toEqual(["34", 2, 2])
     // only the form's onChange sets the field, and the form is its React ancestor through a portal
     await page.waitForSelector("#dialog-name")
     await typeAt(page, "#dialog-name", 1, "yz")
