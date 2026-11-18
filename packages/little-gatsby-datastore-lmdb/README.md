@@ -34,9 +34,9 @@ export default {
   Bun and vice versa.
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
-and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency,
-[`little-gatsby-datastore-logfile`](../little-gatsby-datastore-logfile) is as fast and needs less
-memory; the sqlite and shared-memory stores are the other options.
+and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
+logfile store (the default) is as fast and needs less memory;
+[`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
 

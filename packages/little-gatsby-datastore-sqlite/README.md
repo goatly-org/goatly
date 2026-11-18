@@ -1,7 +1,8 @@
 # little-gatsby-datastore-sqlite
 
-A disk-backed, lazy node datastore for [little-gatsby](../little-gatsby). It is meant for sites with
-100k+ pages, where keeping every node in memory (the default) gets expensive.
+A disk-backed, lazy node datastore for [little-gatsby](../little-gatsby) on the runtime's built-in
+SQLite. Like the built-in logfile store (the default), it keeps nodes out of the build's memory and
+reads them on demand, which matters for sites with 100k+ pages.
 
 ```ts
 // gatsby-config.ts
@@ -31,14 +32,12 @@ export default {
 Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `sqliteCacheMb` (SQLite
 page cache per connection, default 64).
 
-At 200k posts (400k nodes) the benchmark site builds with 3.5 GB peak memory instead of 9.6 GB with
-the memory store, and faster (see "Large sites" in the main README).
+At 200k posts (about 600k nodes) the benchmark site built with 3.4 GB peak memory instead of 9.4 GB
+with the memory store, and faster (see "Large sites" in the main README).
 
-See also [`little-gatsby-datastore-logfile`](../little-gatsby-datastore-logfile) (nodes in an
-append-only file read through the page cache: faster builds, less memory, no native dependency),
-[`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) (the same approach on LMDB, with a
-native dependency) and [`little-gatsby-datastore-shared-memory`](../little-gatsby-datastore-shared-memory)
-(nodes in RAM, shared by all threads), compared in the
+The built-in logfile store does the same with nodes in an append-only file read through the page
+cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)
+is the same approach on LMDB. The stores are compared in the
 [root README](../../README.md#large-sites-100k-pages).
 
 ## Things to know
