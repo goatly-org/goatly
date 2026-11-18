@@ -1,13 +1,29 @@
+import fs from "node:fs"
 import { store } from "../redux"
+import { slash } from "../utils/paths"
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** Directories of the site's plugins that are installed in node_modules (slashed, real paths). */
+function realDir(dir: string): string {
+  try {
+    return slash(fs.realpathSync(dir))
+  } catch {
+    return dir // e.g. built-in plugins without a directory
+  }
+}
+
+/**
+ * Directories of the site's plugins that are installed in node_modules: slashed real paths, like the
+ * module ids Vite uses (a plugin configured by path, or a `plugins/` entry, can be a symlink into
+ * node_modules/.pnpm).
+ */
 export function nodeModulesPluginDirs(): string[] {
   return store
     .getState()
     .flattenedPlugins.map((p) => p.resolve)
-    .filter((dir) => typeof dir === "string" && dir.includes("/node_modules/"))
+    .filter((dir): dir is string => typeof dir === "string")
+    .map(realDir)
+    .filter((dir) => dir.includes("/node_modules/"))
 }
 
 /**
@@ -34,5 +50,6 @@ export function nonSourceNodeModulesRe(pluginDirs = nodeModulesPluginDirs()): Re
   const plugins = pluginDirs.length
     ? `(?!(?:${pluginDirs.map(escapeRe).join("|")})/(?!(?:.*/)?node_modules/))`
     : ""
-  return new RegExp(`^${plugins}.*/node_modules/(?!gatsby-theme-)`)
+  // the last node_modules segment decides (a theme's files, but not its dependencies)
+  return new RegExp(`^${plugins}.*/node_modules/(?!gatsby-theme-|.*/node_modules/)`)
 }
