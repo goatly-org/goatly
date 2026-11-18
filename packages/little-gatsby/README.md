@@ -16,7 +16,7 @@ through Vite and hydrated.
 
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
-npm install gatsby@npm:little-gatsby @tanstack/redact   # instead of react + react-dom
+npm install --legacy-peer-deps gatsby@npm:little-gatsby @tanstack/redact   # instead of react + react-dom
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
 

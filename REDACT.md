@@ -7,9 +7,9 @@ Suspense, portals, class components, …) with a smaller, synchronous renderer. 
 slicing or interruptible rendering.
 
 Sites keep their React code. Every `react`, `react-dom`, `react/jsx-runtime`, `scheduler` and
-`use-sync-external-store` import in the site, its Gatsby plugins and their npm dependencies resolves to
-Redact: in the browser bundle, in the server-side rendering of `gatsby build`, and in `gatsby develop`.
-React itself is not needed and never loaded.
+`use-sync-external-store` import in the site, its Gatsby plugins and their npm dependencies resolves
+to Redact: in the browser bundle, in the server-side rendering of `gatsby build`, and in `gatsby
+develop`. React itself is not needed and never loaded.
 
 - [Installation](#installation)
 - [Configuration](#configuration)
@@ -27,15 +27,16 @@ Requirements: Node.js ≥ 22.18 or Bun 1.4, and `@tanstack/redact` 0.3 (tested w
 Install little-gatsby **as `gatsby`** together with Redact, instead of `react` and `react-dom`:
 
 ```bash
-npm install gatsby@npm:little-gatsby @tanstack/redact
-npm install --save-dev @types/react @types/react-dom   # TypeScript only: Redact implements React's API
+npm install --legacy-peer-deps gatsby@npm:little-gatsby @tanstack/redact
+npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # TypeScript only
 ```
 
-Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which little-gatsby's version
-(0.1.0) does not satisfy, so with plugins in the site npm stops with `ERESOLVE`. Install with
-`--legacy-peer-deps` (or put `legacy-peer-deps=true` into the site's `.npmrc`): npm then installs no
-peers, so no `react` either. `--force` works too, but adds `react`/`react-dom` as peers of the
-plugins (unused: every `react` import is Redact). pnpm only warns about the unmet peer.
+`--legacy-peer-deps`: official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
+little-gatsby's version (0.1.0) does not satisfy, so with plugins in the site npm stops with
+`ERESOLVE` (this is the same with the React version). Put `legacy-peer-deps=true` into the site's
+`.npmrc` to make it the default; npm then installs no peers, so no `react` either. `--force` works
+too, but adds `react`/`react-dom` as peers of the plugins (unused: every `react` import is Redact).
+pnpm only warns about the unmet peer.
 
 ```json
 {
@@ -59,9 +60,9 @@ Without the alias, install `little-gatsby` and `@tanstack/redact` and run the `l
 
 ### Moving a React site to Redact
 
-1. `npm install @tanstack/redact`
-2. `npm uninstall react react-dom` (optional: little-gatsby resolves `react` to Redact even when React
-   is installed, for example because another package depends on it)
+1. `npm install --legacy-peer-deps @tanstack/redact` (see above for the flag)
+2. `npm uninstall --legacy-peer-deps react react-dom` (optional: little-gatsby resolves `react` to
+   Redact even when React is installed, for example because another package depends on it)
 3. Keep `@types/react`/`@types/react-dom` for TypeScript.
 
 No code changes: `import React, { useState } from "react"`, `import { createPortal } from "react-dom"`
@@ -78,7 +79,9 @@ and the automatic JSX runtime keep working.
   pages that use **ESM** packages that import `react` (react-redux, zustand, swr, jotai, …): Bun has
   no way for little-gatsby to redirect those imports, so such a page is not server-rendered in
   develop (it falls back to client rendering, with the error in the terminal). Run `gatsby develop`
-  with Node for those sites; Bun builds are not affected.
+  with Node for those sites; their Bun builds are not affected (the pages are bundled). The same
+  applies to ESM files Bun loads itself – `gatsby-config`/`gatsby-node` and local plugins that
+  `import "react"`, in builds too (`require("react")` works).
 
 ## Configuration
 
@@ -101,9 +104,10 @@ export default config
 ```
 
 Features: `activity`, `fragmentRefs`, `viewTransitions` (off in `full`), `suspense`, `memo`,
-`forwardRef`, `lazy`, `classComponents`, plus `hydration`, `context` and `portal`, which little-gatsby
-always turns on (it hydrates every page, and its router, static queries and `Head` sync use context and
-a portal). An unknown preset or feature fails the build with a list of the valid ones.
+`forwardRef`, `lazy`, `classComponents`, plus `hydration`, `context` and `portal`, which
+little-gatsby always turns on (it hydrates every page, and its router, static queries and `Head`
+sync use context and a portal). An unknown preset or feature fails the build with a list of the
+valid ones.
 
 A disabled feature degrades instead of failing: without `classComponents`, class components still
 render but their lifecycle methods, `getDerivedStateFromProps`, `contextType` and error boundaries are
@@ -126,21 +130,21 @@ and Redact re-renders the page in the browser. With `lazy: false` (or `"nano"` w
 
 Details that differ from the React version of little-gatsby:
 
-- **`Head` works like in Gatsby 5.** Redact only moves `<title>`/`<meta>`/`<link>` into `<head>` when it
-  renders the whole document, and little-gatsby renders into `<div id="___gatsby">`. So on the server
-  the `Head` export is rendered on its own, with the same wrappers and contexts as the page, into
-  `<head>` with `data-gatsby-head="true"` markers. In the browser it renders into a detached element
-  inside the app tree and is synced into `document.head` in the same commit as the page (before
-  `onRouteUpdate`). Scripts and styles of a `Head` export end up in `<head>` too.
+- **`Head` works like in Gatsby 5.** Redact only moves `<title>`/`<meta>`/`<link>` into `<head>`
+  when it renders the whole document, and little-gatsby renders into `<div id="___gatsby">`. So on
+  the server the `Head` export is rendered on its own, with the same wrappers and contexts as the
+  page, into `<head>` with `data-gatsby-head="true"` markers. In the browser it renders into a
+  detached element inside the app tree and is synced into `document.head` in the same commit as the
+  page (before `onRouteUpdate`). Scripts and styles of a `Head` export end up in `<head>` too.
 - **Resources that Redact hoists** (stylesheets and styles with a `precedence`, `async` scripts,
   `preload()`/`preinit()` hints) are moved into `<head>`, where Redact's browser runtime adopts them.
-- **Suspense in static HTML.** Redact streams a Suspense boundary that suspended out of order (fallback
-  first, then the content in a hidden element with a script that moves it into place), even when
-  everything resolved before the output is read. A static page should have its content in place, so
-  little-gatsby does on the server what that script does in the browser: the HTML contains the resolved
-  content with Redact's boundary markers, like React's `onAllReady` output, and hydrates in place.
-  Redact retries only the boundary that suspended, with the state and contexts of its ancestors, so a
-  cache or query client created in a component above the boundary (for example
+- **Suspense in static HTML.** Redact streams a Suspense boundary that suspended out of order
+  (fallback first, then the content in a hidden element with a script that moves it into place),
+  even when everything resolved before the output is read. A static page should have its content in
+  place, so little-gatsby does on the server what that script does in the browser: the HTML contains
+  the resolved content with Redact's boundary markers, like React's `onAllReady` output, and
+  hydrates in place. Redact retries only the boundary that suspended, with the state and contexts of
+  its ancestors, so a cache or query client created in a component above the boundary (for example
   `useState(() => new QueryClient())`) is kept, as with React.
 - An error inside a `<Suspense>` boundary fails the page, as in Gatsby.
 
@@ -158,16 +162,17 @@ What behaves differently from the React 19 version of little-gatsby, and what to
   crawlers ignore a description or canonical link there. Use the `Head` export (Gatsby's API, which
   works as described above). react-helmet-async 3 is affected (it renders native tags when it sees
   React 19, and Redact reports React's version, 19.2.3).
-- **Suspending outside of a `<Suspense>` boundary starts the render over.** Without a boundary, Redact
-  renders the whole page again after the promise resolves (up to 50 times), so state created during
-  that render is new each time: a `useSuspenseQuery` whose `QueryClient` lives in component state
-  never finishes, and the page fails with "renderToReadableStream exceeded 50 root suspension retries".
-  Put a `<Suspense>` boundary between the component that owns the cache and the one that suspends, or
-  create the client at module level. (React retries just the component that suspended.)
+- **Suspending outside of a `<Suspense>` boundary starts the render over.** Without a boundary,
+  Redact renders the whole page again after the promise resolves (up to 50 times), so state created
+  during that render is new each time: a `useSuspenseQuery` whose `QueryClient` lives in component
+  state never finishes, and the page fails with "renderToReadableStream exceeded 50 root suspension
+  retries". Put a `<Suspense>` boundary between the component that owns the cache and the one that
+  suspends, or create the client at module level. (React retries just the component that suspended.)
 - **A component that suspends on a promise it creates itself is rendered forever.** React replays
-  such a component with the resolved value; Redact renders it again, which creates a new promise. The
-  render is aborted after 30 s (`LITTLE_GATSBY_RENDER_TIMEOUT=<seconds>`) and the page fails with an
-  explanation. Create the promise at module level or in a component above the boundary.
+  such a component with the resolved value; Redact renders it again, which creates a new promise.
+  The render is aborted after 30 s (`LITTLE_GATSBY_RENDER_TIMEOUT=<seconds>`, `0` turns it off) and
+  the page fails with an explanation. Create the promise at module level or in a component above the
+  boundary.
 - **`redact.features` only change the browser bundle** (see [Configuration](#configuration)): a page
   that uses a disabled feature is re-rendered in the browser.
 - **`useId`** looks different (`:R0` instead of React 19's `_R_0_`). Ids are counted in render order:
@@ -176,17 +181,21 @@ What behaves differently from the React 19 version of little-gatsby, and what to
 - **Hydration mismatches are fixed by re-creating the DOM.** Any difference between the build's HTML
   and the browser's first render – an attribute, a style, `dangerouslySetInnerHTML`, a text – makes
   Redact replace the server DOM of the page with fresh DOM, silently in production. React 19 keeps the
-  server DOM for attribute differences and patches text. Text typed before hydration is lost, inline
-  scripts run again, and third-party scripts that changed the DOM (embeds) are undone.
-  `suppressHydrationWarning` only works for attributes, not for text. Render browser-only values
-  (dates, `window`) in an effect.
+  server DOM (with the server's values) for attribute differences, and for text inside an element
+  with `suppressHydrationWarning`; other text differences make React re-create the DOM too. Redact
+  re-creates it for attribute differences as well, and its `suppressHydrationWarning` only helps for
+  attributes. Text typed before hydration is lost, inline scripts run again, and third-party scripts
+  that changed the DOM (embeds) are undone. Render browser-only values (dates, `window`) in an effect.
 
 little-gatsby works around these differences of Redact's server renderer, so they do not affect
 sites: it writes the page markup and the comments of `html.js`/`onRenderBody` content without
-Redact's `renderToStaticMarkup` (which drops every HTML comment), turns Redact's `<\!--` in inline
-scripts back into `<!--`, renders the Suspense boundaries a `replaceRenderer` plugin leaves pending
-(Redact's `renderToString`) in the browser, and calls `onInitialClientRender`/`onRouteUpdate` after
-the page's effects (Redact runs `useEffect` parent before child).
+Redact's `renderToStaticMarkup` (which drops every HTML comment; only comments that look exactly
+like Redact's own markers, such as `<!-- -->`, are dropped from that content), turns Redact's
+`<\!--` in inline scripts back into `<!--` (a `<\!--` that was in the script itself becomes `<!--`
+too; it is left alone in scripts that also contain `<script`), renders the Suspense boundaries a
+`replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the browser, and calls
+`onInitialClientRender`/`onRouteUpdate` after the page's effects (Redact runs `useEffect` parent
+before child).
 
 ### Gaps in Redact 0.3.1
 
@@ -238,26 +247,26 @@ state, ref), `navigate`, prefetching on hover and in the viewport, scroll restor
 (`shouldUpdateScroll`, `useScrollRestoration`), the order of the browser APIs, `wrapRootElement`/
 `wrapPageElement` (state kept across navigation), `replaceHydrateFunction` with `createRoot` or
 `hydrateRoot`, `replaceRenderer` with `renderToString`, `onRenderBody`/`onPreRenderHTML`,
-`StaticQuery`/`useStaticQuery`, client-only routes with `@reach/router` (`Router`, `Redirect`, hooks),
-404 pages, `<Script>` (all strategies, `onLoad`/`onError`, once per session), `pathPrefix`,
+`StaticQuery`/`useStaticQuery`, client-only routes with `@reach/router` (`Router`, `Redirect`,
+hooks), 404 pages, `<Script>` (all strategies, `onLoad`/`onError`, once per session), `pathPrefix`,
 `trailingSlash`, collection pages and browser redirects. React features: error boundaries, class
-components (`contextType`, `getDerivedStateFromError`, `getSnapshotBeforeUpdate`), StrictMode, portals,
-controlled and uncontrolled form fields with initial values, layout effect order, `memo`/`forwardRef`/
-`useImperativeHandle`, context (incl. `<Context value>` and `use(Context)`), transitions,
-`useSyncExternalStore` during hydration, `React.lazy` with or without a boundary, `use()` with cached
-promises, errors and rejected promises (the page fails, as with React), escaping of text and
-attributes, boolean/`data-`/`aria-` attributes, style objects, adjacent text nodes, and `dangerouslySetInnerHTML`
-with comments (byte-identical to React).
+components (`contextType`, `getDerivedStateFromError`, `getSnapshotBeforeUpdate`), StrictMode,
+portals, controlled and uncontrolled form fields with initial values, layout effect order,
+`memo`/`forwardRef`/ `useImperativeHandle`, context (incl. `<Context value>` and `use(Context)`),
+transitions, `useSyncExternalStore` during hydration, `React.lazy` with or without a boundary,
+`use()` with cached promises, errors and rejected promises (the page fails, as with React), escaping
+of text and attributes, boolean/`data-`/`aria-` attributes, style objects, adjacent text nodes, and
+`dangerouslySetInnerHTML` with comments (byte-identical to React).
 
 **Gatsby plugins**: gatsby-source-filesystem 5.16, gatsby-transformer-remark 6.16,
-gatsby-plugin-sitemap 6.16, gatsby-plugin-google-gtag 5.16 (its CommonJS `gatsby-ssr` gets Redact too),
-gatsby-plugin-styled-components 6.16, local plugins with `gatsby-ssr`/`gatsby-browser` files.
+gatsby-plugin-sitemap 6.16, gatsby-plugin-google-gtag 5.16 (its CommonJS `gatsby-ssr` gets Redact
+too), gatsby-plugin-styled-components 6.16, local plugins with `gatsby-ssr`/`gatsby-browser` files.
 
 **Installs**: npm (alias and `little-gatsby`), pnpm 10 with strict `node_modules` (also when
-`@tanstack/redact` is only little-gatsby's auto-installed peer), bun install, existing CommonJS Gatsby
-sites, sites that also have `react` 18 or 19 installed (never loaded). Without `@tanstack/redact`,
-`build` and `develop` stop with "little-gatsby renders with TanStack Redact instead of React. Install it
-in the site: npm install @tanstack/redact".
+`@tanstack/redact` is only little-gatsby's auto-installed peer), bun install, existing CommonJS
+Gatsby sites, sites that also have `react` 18 or 19 installed (never loaded). Without
+`@tanstack/redact`, `build` and `develop` stop with "little-gatsby renders with TanStack Redact
+instead of React. Install it in the site: npm install @tanstack/redact".
 
 **develop**: Fast Refresh keeps state for function components, `memo`, `forwardRef`, `React.lazy`,
 portals, custom hooks and context providers; syntax and render errors recover after the fix without a
@@ -268,15 +277,15 @@ hydration; dependencies such as react-redux and emotion share the one Redact ins
 
 little-gatsby with React 19 (the version before the switch, commit `398dab6`, react/react-dom 19.3.1)
 and with TanStack Redact 0.3.1 (this branch), with the same site files and content, on the same
-4-core / 15 GB Linux VM, one after the other with nothing else running: Node 22.23, Bun 1.4.4 and
-Chromium (Playwright). The site is [`examples/benchmark`](examples/benchmark): Markdown posts
-(`gatsby-source-filesystem`, `gatsby-transformer-remark`) with a page query, `Head` and a layout with
-`useStaticQuery` on every page.
+4-core / 15 GB Linux VM with nothing else running: Node 22.23, Bun 1.4.4 and Chromium (Playwright).
+The site is [`examples/benchmark`](examples/benchmark): Markdown posts (`gatsby-source-filesystem`,
+`gatsby-transformer-remark`) with a page query, `Head` and a layout with `useStaticQuery` on every
+page.
 
-**In short:** Redact ships 60% less JavaScript, pages are hydrated in about half the time with a
-quarter of the script time, and the server renders a page 2.4× faster. Whole builds barely change
-(−1% to −3% on Node), because they are dominated by Markdown queries and file I/O; re-rendering all
-pages after a template change is 21% faster on Bun.
+**In short:** Redact ships 60% less JavaScript, and pages are hydrated in about half the time with a
+quarter of the script time. On the server, Redact renders a page 13% faster on Node and 2.6× faster on
+Bun. Whole builds barely change on Node (±0% to −3%), because they are dominated by Markdown queries
+and file I/O; re-rendering all pages after a template change is 21% faster on Bun.
 
 ### JavaScript
 
@@ -290,15 +299,17 @@ the site:
 | All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    77.4 kB | 29.8 kB | 26.9 kB |      **−59%** |
 
 Most of it is the framework: the site's own code and little-gatsby's runtime are the same in both.
-`redact: { preset: "nano" }` with the features a site uses makes it smaller still (in one test site
-66 kB instead of 75.6 kB raw, for a different page mix).
+`redact: { preset: "nano", features: { forwardRef: true } }` (Gatsby's `Link` forwards refs) makes it
+smaller still: the first load of `/` is then 60.8 kB raw, 23.8 kB gzip, 21.5 kB brotli (−67% against
+React), and the pages hydrate and navigate without errors.
 
 ### Browser
 
 First load with an empty cache from `gatsby serve` on the same machine, Chromium with the CPU
 throttled 4× (Lighthouse's mobile setting), median of 15 loads per page. "Hydrated" is the time from
-the start of the navigation to `onInitialClientRender`; script and task times are Chromium's
-main-thread totals until then.
+the start of the navigation to `onInitialClientRender`. Script and task times are Chromium's
+main-thread totals (`ScriptDuration`, `TaskDuration`), read once the page is loaded and hydrated, so
+they include a little work after hydration.
 
 |                                                | React 19 |   Redact |   change |
 | ---------------------------------------------- | -------: | -------: | -------: |
@@ -313,35 +324,38 @@ main-thread totals until then.
 ### Server rendering
 
 little-gatsby's `renderPage` (page body, `Head` export and `html.js` document) from the built SSR
-bundle, in one thread, without queries or file writes: 300 pages (270 posts, 15 list and 15 tag
-pages), median of 7 rounds, two runs per version.
+bundle, in one thread, without queries or file writes, with `NODE_ENV=production` like a build: 300
+pages (270 posts, 15 list and 15 tag pages), median of 7 rounds, median of three alternating runs per
+version.
 
-|                  | React 19 | Redact |   change |
-| ---------------- | -------: | -----: | -------: |
-| ms per page      |    0.484 |  0.198 | **−59%** |
-| pages per second |    2,066 |  5,051 |     2.4× |
+|                        | React 19 | Redact |   change |
+| ---------------------- | -------: | -----: | -------: |
+| Node: ms per page      |    0.192 |  0.167 |     −13% |
+| Node: pages per second |    5,208 |  5,988 |    1.15× |
+| Bun: ms per page       |    0.224 |  0.087 | **−61%** |
+| Bun: pages per second  |    4,464 | 11,494 | **2.6×** |
 
-Redact's lead depends on the size of the page. Rendering a table of N elements with each renderer's
-`renderToPipeableStream` alone (median, Node, `NODE_ENV=production`):
+The renderers alone (`renderer-bench.mjs`: a table of N elements rendered with each renderer's
+`renderToPipeableStream`, median):
 
-| elements | React 19 |   Redact |       Redact |
-| -------: | -------: | -------: | -----------: |
-|       44 | 0.089 ms | 0.060 ms | 1.48× faster |
-|      404 | 0.764 ms | 0.576 ms | 1.33× faster |
-|    4,004 |  9.02 ms |  7.53 ms | 1.20× faster |
-|   12,004 |  29.5 ms |  26.1 ms | 1.13× faster |
-|   40,004 | 101.8 ms |  98.6 ms | 1.03× faster |
+| elements | Node: React 19 | Node: Redact |  Node | Bun: React 19 | Bun: Redact |   Bun |
+| -------: | -------------: | -----------: | ----: | ------------: | ----------: | ----: |
+|       44 |       0.061 ms |     0.041 ms | 1.48× |      0.159 ms |    0.024 ms | 6.70× |
+|      404 |       0.593 ms |     0.401 ms | 1.48× |      1.715 ms |    0.307 ms | 5.58× |
+|    4,004 |        7.21 ms |      6.38 ms | 1.13× |       17.1 ms |      8.3 ms | 2.07× |
+|   12,004 |        22.4 ms |      20.0 ms | 1.12× |       50.3 ms |     10.3 ms | 4.89× |
+|   40,004 |        78.2 ms |      79.7 ms | 0.98× |      238.9 ms |     31.2 ms | 7.66× |
 
-Typical pages are small, and little-gatsby renders each page three times (body, `Head`, document),
-so the fixed cost per render dominates – where Redact is far cheaper. For very large pages the two are
-about even.
+(× = how many times faster Redact is.) On Node, Redact's lead shrinks with the size of the page and is
+gone for very large pages. On Bun, React's server renderer is two to three times slower than on Node,
+and Redact is several times faster than React at every size.
 
 ### Builds (21,022 pages)
 
 20,000 posts (21,022 pages with the list and tag pages), as in little-gatsby's
-[main benchmark](README.md#performance). Median wall time with the range of the runs (2 cold builds, 3
-to 5 of each warm build, alternating between the versions), and peak memory (PSS) of the whole
-process tree.
+[main benchmark](README.md#performance). Median wall time with the range of the runs, and peak memory
+(PSS) of the whole process tree. Each version's first cold build and its warm builds ran back to back;
+the second cold builds and the 4th and 5th one-post builds on Bun alternated between the versions.
 
 On Node:
 
@@ -366,27 +380,36 @@ runs favoured Redact (7.04 and 6.94 s against 7.24 and 7.18 s).
 
 Where the time goes: a cold build spends about 37–39 s running the 21,022 page queries, mostly
 `gatsby-transformer-remark` parsing Markdown, and the HTML of each page is rendered by the same
-workers in between. Rendering got 2.4× faster, but it was only a few seconds of CPU time spread over
-3 workers. The template edit re-renders every page from its existing page-data without queries,
-which shows the renderer best; on Bun that build is shorter overall, so rendering is a bigger share
-of it. Memory is the same within a few percent.
+workers in between; reading page-data and writing 21,022 HTML files is a large part of the rest.
+Rendering is 13% faster on Node, which is a few percent of a build at most. The template edit
+re-renders every page from its existing page-data without queries: on Bun, where Redact renders 2.6×
+faster, that build is 21% faster. Memory is the same within a few percent.
 
 ### Reproduce
 
-The scripts are in [`examples/benchmark`](examples/benchmark); build both versions of the site with
-the same content (`node generate.mjs 20000`, or `1000` for the JavaScript, browser and SSR numbers).
+The scripts are in [`examples/benchmark`](examples/benchmark). For the React numbers, build the same
+site with the React version of little-gatsby, with the same content and these scripts:
 
 ```bash
-cd examples/benchmark
-node generate.mjs 1000 && FAST_HASH=1 npx gatsby build
-node bundle-size.mjs public / /posts/post-1/           # JavaScript per page, raw/gzip/brotli
-node ssr-bench.mjs --rounds 7 --pages 300 .             # renderPage throughput of the SSR bundle
-npx gatsby serve -p 9401 &                              # browser timings (Playwright + Chromium)
-node browser-bench.mjs --runs 15 --cpu 4 http://localhost:9401 / /posts/post-1/
+git worktree add ../lg-react 398dab6 && cd ../lg-react && pnpm install && pnpm build
+cp ../little-gatsby/examples/benchmark/{gatsby-browser.js,bundle-size.mjs,ssr-bench.mjs,browser-bench.mjs} examples/benchmark/
+```
 
-node generate.mjs 20000                                 # builds, with peak memory
+Then, in `examples/benchmark` of each version:
+
+```bash
+node generate.mjs 1000 && FAST_HASH=1 npx gatsby build
+node bundle-size.mjs public / /posts/post-1/            # JavaScript per page, raw/gzip/brotli
+node ssr-bench.mjs --rounds 7 --pages 300 .              # renderPage of the SSR bundle (also: bun ssr-bench.mjs …)
+npx gatsby serve -p 9401 &                               # browser timings: needs playwright and
+node browser-bench.mjs --runs 15 --cpu 4 http://localhost:9401 / /posts/post-1/   # its Chromium
+
+node generate.mjs 20000                                  # builds, with peak memory (Linux)
 FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build
 ```
 
-`browser-bench.mjs` reads the `performance.mark`s that this site's `gatsby-browser.js` sets in
-`onInitialClientRender` and `onRouteUpdate`.
+`browser-bench.mjs` loads Playwright with `require("playwright")`: install it where Node finds it
+(`npm install -g playwright` with `NODE_PATH` set to the global modules, or into the site) and run
+`npx playwright install chromium`. It reads the `performance.mark`s that this site's
+`gatsby-browser.js` sets in `onInitialClientRender` and `onRouteUpdate`. The renderer table:
+`NODE_ENV=production node renderer-bench.mjs ../../../lg-react/examples/benchmark .` (and with `bun`).
