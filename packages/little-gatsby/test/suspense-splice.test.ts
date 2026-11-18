@@ -109,6 +109,42 @@ describe("spliceSuspenseBoundaries", () => {
     expect(out.head).not.toContain("$RL")
   })
 
+  it('applies styles found late (no media="not all") and writes stylesheets once', async () => {
+    const Late = lazy(() =>
+      later({
+        default: () =>
+          h(
+            "div",
+            null,
+            h("style", { href: "late", precedence: "default" }, ".late{color:red}"),
+            h("link", { rel: "stylesheet", href: "/a.css", precedence: "default" }),
+            "late",
+          ),
+      }),
+    )
+    const html = await stream(
+      h(
+        "main",
+        null,
+        h("link", { rel: "stylesheet", href: "/a.css", precedence: "default" }),
+        h(Suspense, { fallback: "…" }, h(Late)),
+      ),
+    )
+    const out = splice(html)!
+    expect(out.head).toContain(".late{color:red}")
+    expect(out.head).not.toContain('media="not all"')
+    // /a.css is in the shell already
+    expect((out.html + out.head).match(/rel="stylesheet" href="\/a.css"/g)).toHaveLength(1)
+  })
+
+  it("skips a boundary of a fallback that was replaced before it resolved (like $RC)", async () => {
+    const Spinner = lazy(() => later({ default: () => h("i", null, "spinning") }, 30))
+    const Content = lazy(() => later({ default: () => h("p", null, "content") }, 5))
+    const fallback = h("div", null, h(Suspense, { fallback: null }, h(Spinner)))
+    const out = splice(await stream(h("main", null, h(Suspense, { fallback }, h(Content)))))!
+    expect(out.html).toBe("<main><!--$0--><p>content</p><!--/$--></main>")
+  })
+
   it("marks boundaries that failed like Redact's runtime ($RB)", async () => {
     const Broken = lazy(() => later(null as any).then(() => Promise.reject(new Error("nope"))))
     const html = await new Promise<string>((resolve, reject) => {
@@ -130,9 +166,10 @@ describe("spliceSuspenseBoundaries", () => {
     expect(splice("<main>no boundaries</main>")).toBeUndefined()
     const runtime = `<script>${BOUNDARY_REVEAL_RUNTIME}</script>`
     expect(splice(`<main></main>${runtime}<div hidden id="S:0">x</div>`)).toBeUndefined()
+    // content of a boundary that is not in the document (any more) is skipped, like $RC does
     expect(
       splice(`<main></main>${runtime}<div hidden id="S:7">x</div><script>$RC(7)</script>`),
-    ).toBeUndefined()
+    ).toEqual({ html: "<main></main>", head: "" })
   })
 })
 

@@ -135,7 +135,11 @@ export async function createRenderer(options: RendererOptions) {
 
 if (!isMainThread && parentPort && workerData?.__littleGatsbyRenderWorker) {
   const port = parentPort
-  const rendererPromise = createRenderer(workerData.options as RendererOptions)
+  // dependencies the SSR bundle leaves to Node (vite.ssr.external) import react: Redact
+  const rendererPromise = import("../compat/module-hooks").then(({ registerGatsbyModuleHooks }) => {
+    registerGatsbyModuleHooks({ build: true })
+    return createRenderer(workerData.options as RendererOptions)
+  })
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise

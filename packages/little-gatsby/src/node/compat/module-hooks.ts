@@ -98,6 +98,13 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
         return nextResolve(specifier, context)
       },
     })
+    // require.resolve("react") does not go through the resolve hook
+    const M = Module as any
+    const original = M._resolveFilename
+    if (typeof original === "function")
+      M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
+        return mapReactSpecifier(request) ?? original.call(this, request, ...rest)
+      }
     return
   }
   const M = Module as any

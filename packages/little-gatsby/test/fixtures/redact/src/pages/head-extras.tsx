@@ -20,6 +20,8 @@ export const Head: HeadFC = () => (
       {JSON.stringify({ "@type": "WebSite", name: 'Redact <site> & "co"' })}
     </script>
     <style>{"main>h1{color:rgb(1, 2, 3)}"}</style>
+    {/* a resource: Redact adopts it in the browser, the Head sync leaves it alone */}
+    <link rel="stylesheet" href="/head.css" precedence="default" />
     <script id="head-counter">{"window.__headRuns=(window.__headRuns||0)+1"}</script>
     {/* text the server has to write differently: still the same element, it runs once */}
     <script id="head-close">

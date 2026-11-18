@@ -79,7 +79,10 @@ describe("redactVitePlugins", () => {
     expect(names).not.toContain("redact:react18")
     expect(names).not.toContain("little-gatsby:redact-ssr-imports")
     const dev = (await redactVitePlugins({ isBuild: false, root: process.cwd() })).flat() as any[]
-    expect(dev.map((p) => p.name)).toContain("little-gatsby:redact-ssr-imports")
+    const rewrite = dev.find((p) => p.name === "little-gatsby:redact-ssr-imports")
+    // chosen by content: modules of other plugins (.mdx, svg?react) import the JSX runtime too
+    expect(rewrite.transform.filter.code.test(`import { jsx } from "react/jsx-runtime"`)).toBe(true)
+    expect(rewrite.transform.filter.id).toBeUndefined()
   })
 })
 
@@ -91,5 +94,17 @@ describe("redactIncompatibilityWarning", () => {
     expect(
       redactIncompatibilityWarning("/nonexistent", ["gatsby-source-filesystem"]),
     ).toBeUndefined()
+  })
+})
+
+describe("module hooks", () => {
+  it("map require() and require.resolve() of React specifiers to Redact", async () => {
+    const { registerGatsbyModuleHooks } = await import("../src/node/compat/module-hooks")
+    registerGatsbyModuleHooks()
+    const { createRequire } = await import("node:module")
+    const req = createRequire(import.meta.url)
+    expect(req.resolve("react")).toBe(redactFiles().get("react"))
+    expect(req.resolve("react-dom/server")).toBe(redactFiles().get("react-dom/server"))
+    expect(typeof req("react").useState).toBe("function")
   })
 })

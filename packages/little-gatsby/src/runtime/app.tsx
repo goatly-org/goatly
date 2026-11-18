@@ -189,23 +189,34 @@ export function AppRoot(props: AppRootProps) {
   }, [location.key, location.pathname, pageResources])
 
   const head = <HeadRenderer location={location} pageResources={pageResources} />
-  return withAppContexts(
-    props,
+  return (
     <>
-      <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
-        <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
-      </div>
-      <RouteAnnouncer location={location} />
-      <HeadPortal>{head}</HeadPortal>
+      {withAppContexts(
+        props,
+        <>
+          <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
+            <PageRenderer
+              location={location}
+              pageResources={pageResources}
+              runner={runner}
+              nav={nav}
+            />
+          </div>
+          <RouteAnnouncer location={location} />
+          <HeadPortal>{head}</HeadPortal>
+        </>,
+      )}
+      {/* after everything wrapRootElement renders */}
       <CommitNotifier location={location} pageResources={pageResources} onCommit={onCommit} />
-    </>,
+    </>
   )
 }
 
 /**
  * Calls `onCommit` (onInitialClientRender, onRouteUpdate) after the effects of the page. Redact runs
  * passive effects parent before child (React: child first), so an effect of `AppRoot` would run
- * before the page's; an effect of its last child runs after those of the earlier children.
+ * before the page's; an effect of its last child runs after those of the earlier children – the
+ * whole tree of wrapRootElement, wrapPageElement and the page.
  */
 function CommitNotifier({
   location,

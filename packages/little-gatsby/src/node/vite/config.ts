@@ -7,7 +7,7 @@ import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
-import { redactVitePlugins } from "./redact"
+import { REDACT_SPECIFIERS, redactVitePlugins } from "./redact"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -102,6 +102,17 @@ async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<I
   return merged
 }
 
+/** Aliases from onCreateWebpackConfig, except for React specifiers: those are always Redact. */
+function webpackAliases(aliases: Record<string, string>) {
+  return Object.entries(aliases)
+    .filter(([find]) => {
+      if (!Object.hasOwn(REDACT_SPECIFIERS, find)) return true
+      reporter.verbose(`onCreateWebpackConfig: ignoring the alias for "${find}" (React is Redact)`)
+      return false
+    })
+    .map(([find, replacement]) => ({ find, replacement }))
+}
+
 export interface CreateViteConfigOptions {
   stage: ViteStage
   ctx: LittleGatsbyPluginContext
@@ -127,7 +138,7 @@ export async function createViteConfig({
     { find: /^@reach\/router$/, replacement: routerIndex },
     { find: /^@gatsbyjs\/reach-router$/, replacement: routerIndex },
     { find: /^little-gatsby\/router$/, replacement: routerIndex },
-    ...Object.entries(webpackCompat.alias).map(([find, replacement]) => ({ find, replacement })),
+    ...webpackAliases(webpackCompat.alias),
   ]
 
   // little-gatsby's own (pre-compiled) runtime must never get Fast Refresh instrumentation,

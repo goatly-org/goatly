@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from "react"
+import { createContext, useEffect, type ReactNode } from "react"
 
 export const RootContext = createContext("missing")
 
@@ -6,9 +6,20 @@ export const RootContext = createContext("missing")
 export function RootWrapper({ children }: { children: ReactNode }) {
   return (
     <RootContext.Provider value="root-ctx">
+      {/* the first markup of the page: not a resource Redact hoists, so it stays in the body */}
+      <link rel="preconnect" href="https://fonts.example.com" />
       <div className="theme">{children}</div>
+      <AfterPage />
     </RootContext.Provider>
   )
+}
+
+/** rendered after the page by wrapRootElement: its effect runs before onInitialClientRender */
+function AfterPage() {
+  useEffect(() => {
+    ;((window as any).__order ??= []).push("after page effect")
+  }, [])
+  return null
 }
 
 /** wrapPageElement – the marker paragraph is the hydration probe (it must survive hydration) */

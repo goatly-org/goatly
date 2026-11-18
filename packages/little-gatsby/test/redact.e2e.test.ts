@@ -148,6 +148,8 @@ describe("e2e: Redact", () => {
     // `</script` is escaped, `<!--` is not (Redact writes `<\!--`, which is not valid outside strings)
     expect(head).toContain('window.__close="<\\/script>";window.__comment="<!-- c -->"')
     expect(body).not.toContain("head-counter")
+    // resources of the Head export are written like the page's (Redact adopts them)
+    expect(head).toContain('<link rel="stylesheet" href="/head.css" data-precedence="default"/>')
     expect(head).toContain("main>h1{color:rgb(1, 2, 3)}")
     // duplicate ids: the last element wins (like Gatsby)
     expect(head.match(/<meta id="dup"[^>]*>/g)).toEqual([
@@ -174,6 +176,10 @@ describe("e2e: Redact", () => {
     )
     // no empty attributes from Link's active props
     expect(read("index.html")).not.toMatch(/ (style|class)=""/)
+    // markup at the start of the page that Redact does not hoist stays in the body
+    expect(read("index.html")).toContain(
+      '<div id="___gatsby"><link rel="preconnect" href="https://fonts.example.com"/>',
+    )
     expect(head).toContain('<link rel="icon" href="/icon.svg"/>')
     expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
     expect(head).toContain('<noscript id="custom-html">')
@@ -306,6 +312,7 @@ describe("e2e: Redact", () => {
       // Gatsby's browser APIs run after the effects of the page
       expect(await page.evaluate(() => (window as any).__order)).toEqual([
         "home effect",
+        "after page effect",
         "onInitialClientRender",
         "about effect",
         "onRouteUpdate",
@@ -439,6 +446,13 @@ describe("e2e: Redact", () => {
         () => document.querySelector('script[type="application/ld+json"]')!.textContent,
       )
       expect(JSON.parse(jsonLd!).name).toBe('Redact <site> & "co"')
+      // the Head export's resource is kept and applies
+      expect(
+        await page.evaluate(() => getComputedStyle(document.querySelector("h1")!).letterSpacing),
+      ).toBe("3px")
+      expect(
+        await page.evaluate(() => document.head.querySelectorAll('link[href="/head.css"]').length),
+      ).toBe(1)
       // (after the global stylesheet with the same specificity, like Gatsby 5)
       expect(await page.evaluate(() => getComputedStyle(document.querySelector("h1")!).color)).toBe(
         "rgb(1, 2, 3)",

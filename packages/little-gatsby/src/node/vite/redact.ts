@@ -229,7 +229,8 @@ export async function redactVitePlugins(options: {
       enforce: "post",
       applyToEnvironment: isServer,
       transform: {
-        filter: { id: /\.(m|c)?[jt]sx?(\?.*)?$/ },
+        // by content: modules of other plugins (.mdx, svg?react, …) import the JSX runtime too
+        filter: { code: REACT_IMPORT_HINT },
         handler: (code, id) => (id.startsWith("\0") ? null : rewriteReactImports(code, id)),
       },
     } satisfies Plugin)

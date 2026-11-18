@@ -57,6 +57,8 @@ const inputs = selected.map((file) => {
   }
 })
 
+// like builds: React's server renderer loads its production build only with NODE_ENV=production
+process.env.NODE_ENV ??= "production"
 const { renderPage } = await import(
   pathToFileURL(path.join(siteDir, ".cache/page-ssr/render-page.mjs")).href
 )

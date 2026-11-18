@@ -40,29 +40,36 @@ export function spliceSuspenseBoundaries(
       const scriptStart = end + "</div>".length
       const scriptEnd = tail.indexOf("</script>", scriptStart)
       if (scriptEnd === -1) return undefined
+      pos = scriptEnd + "</script>".length
+      const replaced = replaceFallback(doc, id, content)
+      // (a boundary inside a fallback that was replaced already: `$RC` skips it too)
+      if (replaced === undefined) continue
+      doc = replaced
       if (end === rl) {
-        const styles = parseStyles(tail.slice(scriptStart + `<script>$RL(${id},`.length, scriptEnd))
-        if (!styles) return undefined
+        const styles = parseStyles(
+          tail.slice(scriptStart + `<script>$RL(${id},`.length, scriptEnd),
+          (href) => hasStylesheet(doc, href) || hasStylesheet(head, href),
+        )
+        if (styles === undefined) return undefined
         head += styles
       }
-      const replaced = replaceFallback(doc, id, content)
-      if (replaced === undefined) return undefined
-      doc = replaced
-      pos = scriptEnd + "</script>".length
     } else if (tail.startsWith("<script>$RB(", pos)) {
       // client rendering requested for the boundary (or an error, which fails the page anyway):
       // what `$RB` does – the fallback stays, the boundary is marked
       const end = tail.indexOf(")</script>", pos)
       if (end === -1) return undefined
       const [id, error] = tail.slice(pos + "<script>$RB(".length, end).split(",")
-      const marked = markFallback(doc, id!, error ? "$E" : "$!")
-      if (marked === undefined) return undefined
-      doc = marked
       pos = end + ")</script>".length
+      const marked = markFallback(doc, id!, error ? "$E" : "$!")
+      if (marked !== undefined) doc = marked
     } else {
-      // resource hints written between boundaries (`<link …>`, `<script async …></script>`, `<style …>`)
+      // resource hints written between boundaries (`<link …>`, `<script async …></script>`, `<style …>`).
+      // Stylesheets found late are written with media="not all", which `$RC` removes when it
+      // moves them into <head>.
       const next = nextChunk(tail, pos)
-      head += tail.slice(pos, next)
+      head += tail
+        .slice(pos, next)
+        .replace(/(<(?:style|link)\b[^>]*?) media="not all"(?=[^>]*\sdata-precedence=)/g, "$1")
       pos = next
     }
   }
@@ -123,8 +130,14 @@ function markFallback(doc: string, id: string, marker: string): string | undefin
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
-/** `$RL`'s stylesheets (`[[href, precedence, name, value, …]]`) as `<link rel="stylesheet">` */
-function parseStyles(json: string): string | undefined {
+const hasStylesheet = (html: string, href: string) =>
+  html.includes(`<link rel="stylesheet" href="${escapeAttribute(href)}"`)
+
+/**
+ * `$RL`'s stylesheets (`[[href, precedence, name, value, …]]`) as `<link rel="stylesheet">`, except
+ * those that are in the document already (`$RL` reuses them too).
+ */
+function parseStyles(json: string, exists: (href: string) => boolean): string | undefined {
   let list: unknown
   try {
     list = JSON.parse(json.replace(/\)$/, ""))
@@ -136,6 +149,7 @@ function parseStyles(json: string): string | undefined {
   for (const entry of list) {
     if (!Array.isArray(entry) || entry.some((v) => typeof v !== "string")) return undefined
     const [href, precedence, ...attributes] = entry as string[]
+    if (exists(href!)) continue
     let tag = `<link rel="stylesheet" href="${escapeAttribute(href!)}" data-precedence="${escapeAttribute(precedence!)}"`
     for (let i = 0; i + 1 < attributes.length; i += 2)
       tag += ` ${attributes[i]}="${escapeAttribute(attributes[i + 1]!)}"`
