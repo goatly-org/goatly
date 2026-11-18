@@ -1,0 +1,19 @@
+{
+  "name": "example-benchmark-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "api": "node api-server.mjs",
+    "bench": "node bench.mjs",
+    "build": "gatsby build",
+    "develop": "gatsby develop",
+    "serve": "gatsby serve"
+  },
+  "dependencies": {
+    "gatsby": "workspace:little-gatsby@*",
+    "little-gatsby-datastore-sqlite": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

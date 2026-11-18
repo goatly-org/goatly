@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
 import type { Manifest } from "./assets"
@@ -32,6 +33,21 @@ export interface WorkerRenderResult {
   errors: Array<{ pagePath: string; message: string; stack?: string }>
 }
 
+/** time a worker spent on one kind of work */
+export interface WorkSpan {
+  /** busy time (ms) */
+  ms: number
+  /** first start and last end in ms since the epoch (comparable across threads), ±Infinity: none */
+  start: number
+  end: number
+}
+
+/** where a worker's time went: page queries and rendering (incl. loading the renderer) */
+export interface WorkerTimings {
+  query: WorkSpan
+  render: WorkSpan
+}
+
 /** a page whose query has to run (`resultHash` unset) or whose cached result is still valid */
 export interface WorkItem {
   page: Page
@@ -63,7 +79,7 @@ export type FromWorker =
       queryErrors: QueryError[]
       render: WorkerRenderResult
     }
-  | { type: "finished" }
+  | { type: "finished"; timings: WorkerTimings }
 
 /**
  * Query worker (parallel query running): rebuilds the data layer from the node snapshot, runs
@@ -99,6 +115,16 @@ async function main(data: QueryWorkerData) {
     /** results waiting for the renderer bundle (`resultJson` unset: cached result) */
     let buffered: Item[] = []
 
+    // (milliseconds since the epoch: the main thread merges the spans of all workers)
+    const clock = () => performance.timeOrigin + performance.now()
+    const emptySpan = (): WorkSpan => ({ ms: 0, start: Infinity, end: -Infinity })
+    const timings: WorkerTimings = { query: emptySpan(), render: emptySpan() }
+    const track = (span: WorkSpan, start: number, end = clock(), ms = end - start) => {
+      span.ms += ms
+      span.start = Math.min(span.start, start)
+      span.end = Math.max(span.end, end)
+    }
+
     const emptyResult = (): WorkerRenderResult => ({
       rendered: 0,
       skipped: 0,
@@ -133,7 +159,10 @@ async function main(data: QueryWorkerData) {
       errors: QueryError[],
     ): Promise<WorkerRenderResult> {
       const out = emptyResult()
-      if (!job || !renderer || !assets) return out
+      if (!job || !renderer || !assets || !items.length) return out
+      const start = clock()
+      /** queries that ran after all (missing cached results) count as query time */
+      let queryMs = 0
       const tasks: RenderTask[] = []
       for (let item of items) {
         const { page } = item
@@ -153,7 +182,11 @@ async function main(data: QueryWorkerData) {
         let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
         if (resultJson === undefined) {
           // the cached result is gone: run the query after all
+          const t = clock()
           item = await runQuery(page, queries, errors)
+          const tEnd = clock()
+          track(timings.query, t, tEnd)
+          queryMs += tEnd - t
           resultJson = item.resultJson!
           digest = htmlDigest(page, item.resultHash)
         }
@@ -175,6 +208,8 @@ async function main(data: QueryWorkerData) {
         out.rendered += res.rendered
         out.errors.push(...res.errors)
       }
+      const end = clock()
+      track(timings.render, start, end, end - start - queryMs)
       return out
     }
 
@@ -182,6 +217,7 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "query") {
         const errors: QueryError[] = []
         const queries: QueryRecord[] = []
+        const tQuery = clock()
         const items: Item[] = await Promise.all(
           msg.items.map((item) =>
             item.resultHash !== undefined
@@ -189,6 +225,7 @@ async function main(data: QueryWorkerData) {
               : runQuery(item.page, queries, errors),
           ),
         )
+        if (queries.length) track(timings.query, tQuery)
         let result = emptyResult()
         if (job) result = await render(items, queries, errors)
         else buffered.push(...items)
@@ -203,9 +240,11 @@ async function main(data: QueryWorkerData) {
         return
       }
       if (msg.type === "render") {
+        const tSetup = clock()
         job = msg.job
         assets = new AssetResolver(job.manifest, job.root, job.base)
         renderer = await createRenderer(job.renderer)
+        track(timings.render, tSetup)
         const pending = buffered
         buffered = []
         const errors: QueryError[] = []
@@ -223,7 +262,7 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
-        port.postMessage({ type: "finished" } satisfies FromWorker)
+        port.postMessage({ type: "finished", timings } satisfies FromWorker)
       }
     }
 
@@ -245,7 +284,8 @@ async function main(data: QueryWorkerData) {
             queryErrors: [],
             render: { ...emptyResult(), errors: [error] },
           } satisfies FromWorker)
-          if (msg.type === "finish") port.postMessage({ type: "finished" } satisfies FromWorker)
+          if (msg.type === "finish")
+            port.postMessage({ type: "finished", timings } satisfies FromWorker)
         }),
       )
     })

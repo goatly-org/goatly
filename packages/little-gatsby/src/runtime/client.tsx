@@ -14,6 +14,7 @@ import {
 } from "./router"
 import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
+import { installHydrationReporter } from "./hydration-report"
 
 declare global {
   interface Window {
@@ -230,12 +231,17 @@ function normalizeNotFound(pathname: string) {
   return pathname.replace(/\/$/, "")
 }
 
+/** develop: forwards hydration mismatches to the dev server's terminal (set before rendering) */
+let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
+
 function defaultRenderer(element: ReactElement, container: Element) {
   if (container.hasChildNodes()) {
     hydrateRoot(container, element, {
-      onRecoverableError(error: any) {
-        if (process.env.NODE_ENV !== "production")
+      onRecoverableError(error: any, info?: any) {
+        if (process.env.NODE_ENV !== "production") {
           console.error("[little-gatsby] hydration error", error)
+          reportRecoverableError?.(error, info)
+        }
       },
     })
   } else createRoot(container).render(element)
@@ -367,6 +373,9 @@ export async function startClient() {
   })
 
   const container = document.getElementById("___gatsby")!
+  const hot = (import.meta as any).hot
+  if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
+    reportRecoverableError = installHydrationReporter(hot)
   const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
   const renderer =
     (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??
@@ -374,7 +383,6 @@ export async function startClient() {
   renderer(element, container)
   registerServiceWorker()
 
-  const hot = (import.meta as any).hot
   if (hot) {
     hot.on("little-gatsby:data-update", async () => {
       loader.invalidate()

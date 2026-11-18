@@ -277,16 +277,16 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect.
+- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
+  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
+  component ids always on so dev SSR and the browser generate the same class names.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby.
-- **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes` (a `Head` cannot
-  render real `<html>`/`<body>` elements).
-- **`Head`** works like Gatsby 5: on the server the `Head` export is rendered on its own (with the same
-  wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in the browser it
-  renders into a detached element and is synced into `<head>` in the same commit as the page. Scripts
-  and styles of a `Head` export end up in `<head>` too.
+- The same `Root`/`AppRoot` component tree is used for SSR (build and develop) and hydration.
+- Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, browser
+  and SSR runtime), [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
+  [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 
 ### Not supported (yet)
@@ -361,6 +361,11 @@ export default {
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
+- With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
+  the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
+  wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
+  overlapped the queries, or how long it waited for the bundles. Transports receive these parts as
+  activity end events with `parentId` set to the step's activity.
 
 ## How it works
 
