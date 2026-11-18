@@ -197,6 +197,30 @@ Other limits that large sites hit, and what little-gatsby does about them:
   (`DATASTORE=shared-memory|lmdb|sqlite`, without it for the memory store). For the store operations,
   build the site once with the memory store (e.g. 2,000 posts) and run `node datastores.mjs [--posts N]`.
 
+### Incremental builds in Docker (buildx)
+
+What an incremental build reads and rewrites of the node datastore, with 300k nodes (100k posts of the
+benchmark site) and one changed node: the store is written once, then loaded in a new process, one
+node is changed and the store is persisted. "Changed files" is the size of the files that changed,
+which is what a new image layer (overlayfs copy-up) carries.
+
+| Datastore        | On disk |           Read at load | Written per incremental build | Changed files (layer diff) |
+| ---------------- | ------: | ---------------------: | ----------------------------: | -------------------------: |
+| memory (default) |  505 MB |                 505 MB |                        505 MB |                     505 MB |
+| SQLite           |  795 MB |                 530 MB |                        < 1 MB |                     795 MB |
+| LMDB             |  547 MB | lazily (memory-mapped) |                        < 1 MB |                     547 MB |
+| shared-memory    |  433 MB |                 433 MB |                          2 MB |                     433 MB |
+| logfile          |  439 MB |                   8 MB |                          8 MB |                     439 MB |
+
+With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a builder
+that keeps it, use the logfile store: an incremental build reads and writes only its 8 MB index and
+the changed records, needs no native dependency and keeps build memory lowest. LMDB comes close (it
+reads lazily through the memory map), while the memory store reads and rewrites its whole snapshot on
+every build. When the cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount
+exported as an archive), each store's single data file changes on every build, so the whole store is
+transferred and the compact msgpack stores (shared-memory, logfile) are smallest. Either way, the
+plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
+
 ### Why it is faster
 
 - Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
