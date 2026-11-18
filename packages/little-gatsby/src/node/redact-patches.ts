@@ -25,6 +25,11 @@ export interface RedactPatch {
   /** file in the @tanstack/redact package */
   file: string
   edits: Array<[from: string, to: string]>
+  /**
+   * Patches that only work together (e.g. a server half and the browser half that hydrates its
+   * output) share a group: they are applied all or none.
+   */
+  group?: string
 }
 
 /** React's check for `javascript:` URLs (react-dom-bindings sanitizeURL), as a JS source snippet */
