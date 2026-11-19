@@ -42,9 +42,13 @@ export interface ActivityInfo {
   outcome?: "success" | "failed"
   /**
    * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
-   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step)
    */
   parentId?: string
+  /** parts: the fraction of the parent's time (0–1) */
+  share?: number
+  /** parts: the last part of the parent */
+  lastPart?: boolean
 }
 
 export interface LogEntry {
@@ -106,6 +110,9 @@ type Colors = ReturnType<typeof pc.createColors>
 
 /** as wide as the "success " label of the parent line */
 const PART_INDENT = " ".repeat(8)
+/** tree connectors of the parts below their parent line */
+const PART_BRANCH = "├─ "
+const PART_LAST = "└─ "
 
 const LABELS: Record<LogLevel, (c: Colors) => string> = {
   error: (c) => c.red("error"),
@@ -131,7 +138,10 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
       if (entry.level === "error" && entry.error?.stack)
         text += `\n\n${colors.gray(entry.error.stack.split("\n").slice(1, 12).join("\n"))}`
       // parts of an activity: below the parent's text, without a label
-      if (entry.activity?.parentId) return void out.write(`${PART_INDENT}${text}\n`)
+      if (entry.activity?.parentId) {
+        const branch = colors.gray(entry.activity.lastPart ? PART_LAST : PART_BRANCH)
+        return void out.write(`${PART_INDENT}${branch}${text}\n`)
+      }
       if (entry.breakdown)
         text = formatTimingBreakdown(entry.breakdown.segments, {
           colors,
@@ -353,6 +363,7 @@ export function loggerTransport(
 /** "build schema - 0.123s - 12 nodes" */
 export function activityEndText(activity: ActivityInfo): string {
   let text = `${activity.text} - ${activity.elapsed.toFixed(3)}s`
+  if (activity.share !== undefined) text += ` (${Math.round(activity.share * 100)}%)`
   if (activity.type === "progress") {
     const rate =
       activity.elapsed > 0 ? ` ${((activity.current ?? 0) / activity.elapsed).toFixed(2)}/s` : ""

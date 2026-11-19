@@ -7,6 +7,7 @@ import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
 import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/timing-breakdown"
 import {
+  activityEndText,
   consoleTransport,
   formatTimingBreakdown,
   jsonTransport,
@@ -132,6 +133,7 @@ describe("reporter transports", () => {
         elapsed: 1.25,
         outcome: "success",
         parentId,
+        share: expect.any(Number),
       },
       {
         id: expect.any(String),
@@ -143,16 +145,24 @@ describe("reporter transports", () => {
         elapsed: 0.5,
         outcome: "success",
         parentId,
+        share: expect.any(Number),
+        lastPart: true,
       },
     ])
     expect(new Set(ends.map((e) => e.id)).size).toBe(3)
     const lines = out.text().split("\n")
     expect(lines[0]).toMatch(/^success query and render - \d+\.\d{3}s - 4\/4/)
+    // a tree below the parent, with the share of its time
     expect(lines.slice(1)).toEqual([
-      "        start workers - 1.250s - 2 workers",
-      "        run queries - 0.500s - 4/4 8.00/s - 0.900s worker time",
+      expect.stringMatching(/^ {8}├─ start workers - 1\.250s \(100%\) - 2 workers$/),
+      expect.stringMatching(
+        /^ {8}└─ run queries - 0\.500s \(100%\) - 4\/4 8\.00\/s - 0\.900s worker time$/,
+      ),
       "",
     ])
+    expect(activityEndText({ ...ends[1]!, share: 0.25 })).toBe(
+      "start workers - 1.250s (25%) - 2 workers",
+    )
   })
 
   it("turns activity ends into success entries for transports without activityEnd", () => {

@@ -80,9 +80,13 @@ export interface ActivityInfo {
   outcome?: "success" | "failed"
   /**
    * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
-   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step)
    */
   parentId?: string
+  /** parts: the fraction of the parent's time (0–1) */
+  share?: number
+  /** parts: the last part of the parent */
+  lastPart?: boolean
 }
 
 export interface LogEntry {
