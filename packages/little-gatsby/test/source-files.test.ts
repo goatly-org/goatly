@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import {
   isSourceFile,
   nodeModulesPluginDirs,
+  nodeModulesPluginNames,
   nonSourceNodeModulesRe,
 } from "../src/node/vite/source-files"
 import { slash } from "../src/node/utils/paths"
@@ -64,6 +65,8 @@ describe("nodeModulesPluginDirs", () => {
         { name: "internal", resolve: "internal-data-bridge" },
       ])
       expect(nodeModulesPluginDirs()).toEqual([slash(store), slash(store)])
+      // develop renders them through Vite and doesn't pre-bundle them
+      expect(nodeModulesPluginNames()).toEqual(["a", "local-link"])
     } finally {
       freshState()
       fs.rmSync(tmp, { recursive: true, force: true })

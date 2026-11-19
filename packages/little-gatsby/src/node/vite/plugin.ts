@@ -199,7 +199,7 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
           !file.includes("/.cache/vite/") &&
           isCommonJsSource(code)
         ) {
-          code = transformCommonJsApiFile(code)
+          code = transformCommonJsApiFile(code, file)
           result = { code }
         }
         if (code.includes("graphql")) {

@@ -8,8 +8,9 @@ import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from 
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
-import { nonSourceNodeModulesRe } from "./source-files"
+import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -217,12 +218,15 @@ export async function createViteConfig({
     ],
     optimizeDeps: {
       // (the renderer's modules are scanned as entries instead, see develop/index.ts)
+      // plugin packages are served like site code: gatsby-browser files import their modules by path,
+      // so a pre-bundled copy for the site's imports of the package would duplicate them (e.g. contexts)
       exclude: [
         "little-gatsby",
         "gatsby",
         VIRTUAL.renderer,
         VIRTUAL.rendererServer,
         VIRTUAL.rendererClient,
+        ...nodeModulesPluginNames(),
       ],
       entries: [],
     },
@@ -230,9 +234,11 @@ export async function createViteConfig({
       middlewareMode: true,
       hmr: true,
       watch: { ignored: ["**/.cache/**", "**/public/**", "**/*.lg-*.mjs"] },
+      // Gatsby's `proxy` option (develop only, like Gatsby)
+      proxy: stage === "develop" ? proxyToVite(config.proxy) : undefined,
     },
     ssr: {
-      noExternal: isBuild ? true : undefined,
+      noExternal: isBuild ? true : nodeModulesPluginNames(),
       external: rendererConfig.ssrExternal,
     },
     build: isSSR
