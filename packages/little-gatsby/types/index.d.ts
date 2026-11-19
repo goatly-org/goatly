@@ -465,7 +465,10 @@ export interface GatsbyConfig {
 
   // ---- little-gatsby extensions -------------------------------------------------------------
 
-  /** Pluggable node storage (default: in-memory with disk persistence). */
+  /**
+   * Pluggable node storage. Default: the logfile store (nodes in an append-only file in `.cache`, read
+   * through the OS page cache); `memoryDataStore()` from `gatsby/node` keeps all nodes in memory.
+   */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /**
    * little-gatsby: where reporter output goes (default: the console), e.g.
@@ -508,8 +511,9 @@ export interface RendererDescriptor {
 }
 
 /**
- * Pluggable node storage used by little-gatsby. Gatsby hard-codes LMDB; little-gatsby defaults to an
- * in-memory store and accepts any implementation of this interface via `datastore` in gatsby-config.
+ * Pluggable node storage used by little-gatsby. Gatsby hard-codes LMDB; little-gatsby defaults to a
+ * log-structured file store and accepts any implementation of this interface via `datastore` in
+ * gatsby-config.
  */
 export interface DataStore {
   readonly name: string

@@ -12,6 +12,7 @@
     "gatsby": "workspace:little-gatsby@*",
     "gatsby-source-filesystem": "^5.16.0",
     "gatsby-transformer-remark": "^6.16.0",
+    "little-gatsby-datastore-lmdb": "workspace:*",
     "little-gatsby-datastore-sqlite": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

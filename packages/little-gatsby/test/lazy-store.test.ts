@@ -10,10 +10,12 @@ import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
+import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
+import { LogFileDataStore } from "../src/node/datastore/logfile"
 
 /**
- * The query engine's lazy path (node ids instead of node objects, used by disk-backed stores like
- * little-gatsby-datastore-sqlite) has to return exactly what the in-memory path returns.
+ * The query engine's lazy path (node ids instead of node objects, used by the logfile store – the
+ * default – and the sqlite and lmdb stores) has to return exactly what the in-memory path returns.
  */
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-lazy-"))
@@ -30,14 +32,23 @@ function node(type: string, id: string, data: Record<string, unknown>) {
   }
 }
 
-async function setup(store: "memory" | "sqlite") {
+type LazyStore = "sqlite" | "lmdb" | "logfile"
+type Store = SqliteDataStore | LmdbDataStore | LogFileDataStore
+
+function createLazyStore(store: LazyStore): Store {
+  const name = `nodes-${Math.random()}`
+  if (store === "lmdb")
+    return new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 200 })
+  if (store === "logfile")
+    return new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 200 })
+  return new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 200 })
+}
+
+async function setup(store: "memory" | LazyStore) {
   freshState()
-  let ds: SqliteDataStore | undefined
-  if (store === "sqlite") {
-    ds = new SqliteDataStore({
-      file: path.join(dir, `nodes-${Math.random()}.sqlite`),
-      cacheSize: 200,
-    })
+  let ds: Store | undefined
+  if (store !== "memory") {
+    ds = createLazyStore(store)
     await ds.load()
     setDataStore(ds as any)
     clearQueryEngineCaches()
@@ -116,89 +127,92 @@ async function runAll(schema: any) {
   return out
 }
 
-describe("lazy datastores in the query engine", () => {
-  it("return the same results and dependencies as the memory store", async () => {
-    const memory = await setup("memory")
-    const expected = await runAll(memory.schema)
-    const sqlite = await setup("sqlite")
-    const calls = { ids: 0, batch: 0 }
-    const ds = sqlite.ds as any
-    const idsByType = ds.getNodeIdsByType.bind(ds)
-    const byIds = ds.getNodesByIds.bind(ds)
-    ds.getNodeIdsByType = (t: string) => (calls.ids++, idsByType(t))
-    ds.getNodesByIds = (ids: string[]) => (calls.batch++, byIds(ids))
-    const actual = await runAll(sqlite.schema)
-    expect(actual).toEqual(expected)
-    // the lazy path ran (ids, batched lookups)
-    expect(calls.ids).toBeGreaterThan(0)
-    expect(calls.batch).toBeGreaterThan(0)
-    expect(ds.countNodes()).toBe(POSTS + 2)
-    // ... with bounded memory: the store never cached more than its limit
-    expect((sqlite.ds as any).cache.size).toBeLessThanOrEqual(200)
-    sqlite.ds!.close()
-    setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
-  })
+describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
+  "lazy datastore %s in the query engine",
+  (lazyStore) => {
+    it("returns the same results and dependencies as the memory store", async () => {
+      const memory = await setup("memory")
+      const expected = await runAll(memory.schema)
+      const lazy = await setup(lazyStore)
+      const calls = { ids: 0, batch: 0 }
+      const ds = lazy.ds as any
+      const idsByType = ds.getNodeIdsByType.bind(ds)
+      const byIds = ds.getNodesByIds.bind(ds)
+      ds.getNodeIdsByType = (t: string) => (calls.ids++, idsByType(t))
+      ds.getNodesByIds = (ids: string[]) => (calls.batch++, byIds(ids))
+      const actual = await runAll(lazy.schema)
+      expect(actual).toEqual(expected)
+      // the lazy path ran (ids, batched lookups)
+      expect(calls.ids).toBeGreaterThan(0)
+      expect(calls.batch).toBeGreaterThan(0)
+      expect(ds.countNodes()).toBe(POSTS + 2)
+      // ... with bounded memory: the store never cached more than its limit
+      expect((lazy.ds as any).cache.size).toBeLessThanOrEqual(200)
+      await lazy.ds!.close()
+      setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
+    })
 
-  it("gives plugins in workers lazy node lists that load nodes only when read", async () => {
-    const { ds } = await setup("sqlite")
-    const store = ds as any
-    store.cache.clear()
-    const datastore = await import("../src/node/datastore")
-    // the main thread gets plain arrays (nodes are deleted there, lists end up in page context)
-    const plain = datastore.getNodesByType("Post")
-    expect(plain).toHaveLength(POSTS)
-    expect(() => structuredClone(plain.slice(0, 1))).not.toThrow()
-    store.cache.clear()
-    // what query workers get
-    const posts = datastore.lazyNodeList(store.getNodeIdsByType("Post"))
-    expect(Array.isArray(posts)).toBe(true)
-    expect(posts).toHaveLength(POSTS)
-    // nothing loaded until an element is read, and reading does not fill the store's cache
-    expect(posts[1234]!.title).toBe("Post 1234")
-    expect(posts.find((p) => p.slug === "/post-7/")!.id).toBe("p7")
-    expect(posts.filter((p) => (p.views as number) === 0).length).toBeGreaterThan(0)
-    expect([...posts].map((p) => p.id).slice(0, 3)).toEqual(["p0", "p1", "p2"])
-    expect(JSON.parse(JSON.stringify(posts.slice(0, 2))).map((p: any) => p.id)).toEqual([
-      "p0",
-      "p1",
-    ])
-    expect(store.cache.size).toBe(0)
-    // console.log shows the nodes (not empty slots of the proxy's target)
-    const { inspect } = await import("node:util")
-    expect(inspect(datastore.lazyNodeList(["p0", "p1"]), { depth: 0 })).toMatch(
-      /\[ \[Object\], \[Object\] \]/,
-    )
-    ds!.close()
-    setDataStore(new datastore.MemoryDataStore())
-  })
-
-  it("touches unchanged nodes and pages without loading them", async () => {
-    const { ds } = await setup("sqlite")
-    const store = ds as any
-    let loads = 0
-    const getNode = store.getNode.bind(store)
-    store.getNode = (id: string) => (loads++, getNode(id))
-    const component = path.join(dir, "page.tsx")
-    fs.writeFileSync(component, "export default () => null")
-    const { createPage } = actionsFor("pages", "createPages")
-    createPage({ path: "/a/", component, context: { x: 1 } })
-    loads = 0
-    // the same nodes and pages again (a warm build sourcing unchanged data)
-    const { createNode } = actionsFor()
-    await createNode(node("Author", "a1", { name: "Ada" }))
-    for (let i = 0; i < 50; i++)
-      await createNode(
-        node("Author", `a${i % 2 ? 2 : 1}`, i % 2 ? { name: "Grace" } : { name: "Ada" }),
+    it("gives plugins in workers lazy node lists that load nodes only when read", async () => {
+      const { ds } = await setup(lazyStore)
+      const store = ds as any
+      store.cache.clear()
+      const datastore = await import("../src/node/datastore")
+      // the main thread gets plain arrays (nodes are deleted there, lists end up in page context)
+      const plain = datastore.getNodesByType("Post")
+      expect(plain).toHaveLength(POSTS)
+      expect(() => structuredClone(plain.slice(0, 1))).not.toThrow()
+      store.cache.clear()
+      // what query workers get
+      const posts = datastore.lazyNodeList(store.getNodeIdsByType("Post"))
+      expect(Array.isArray(posts)).toBe(true)
+      expect(posts).toHaveLength(POSTS)
+      // nothing loaded until an element is read, and reading does not fill the store's cache
+      expect(posts[1234]!.title).toBe("Post 1234")
+      expect(posts.find((p) => p.slug === "/post-7/")!.id).toBe("p7")
+      expect(posts.filter((p) => (p.views as number) === 0).length).toBeGreaterThan(0)
+      expect([...posts].map((p) => p.id).slice(0, 3)).toEqual(["p0", "p1", "p2"])
+      expect(JSON.parse(JSON.stringify(posts.slice(0, 2))).map((p: any) => p.id)).toEqual([
+        "p0",
+        "p1",
+      ])
+      expect(store.cache.size).toBe(0)
+      // console.log shows the nodes (not empty slots of the proxy's target)
+      const { inspect } = await import("node:util")
+      expect(inspect(datastore.lazyNodeList(["p0", "p1"]), { depth: 0 })).toMatch(
+        /\[ \[Object\], \[Object\] \]/,
       )
-    createPage({ path: "/a/", component, context: { x: 1 } })
-    expect(loads).toBe(0)
-    // changed: loaded and replaced
-    await createNode(node("Author", "a1", { name: "Ada Lovelace" }))
-    createPage({ path: "/a/", component, context: { x: 2 } })
-    expect(loads).toBeGreaterThan(0)
-    expect(getNode("a1").name).toBe("Ada Lovelace")
-    expect(getNode("SitePage /a/").pageContext).toEqual({ x: 2 })
-    ds!.close()
-    setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
-  })
-})
+      await ds!.close()
+      setDataStore(new datastore.MemoryDataStore())
+    })
+
+    it("touches unchanged nodes and pages without loading them", async () => {
+      const { ds } = await setup(lazyStore)
+      const store = ds as any
+      let loads = 0
+      const getNode = store.getNode.bind(store)
+      store.getNode = (id: string) => (loads++, getNode(id))
+      const component = path.join(dir, "page.tsx")
+      fs.writeFileSync(component, "export default () => null")
+      const { createPage } = actionsFor("pages", "createPages")
+      createPage({ path: "/a/", component, context: { x: 1 } })
+      loads = 0
+      // the same nodes and pages again (a warm build sourcing unchanged data)
+      const { createNode } = actionsFor()
+      await createNode(node("Author", "a1", { name: "Ada" }))
+      for (let i = 0; i < 50; i++)
+        await createNode(
+          node("Author", `a${i % 2 ? 2 : 1}`, i % 2 ? { name: "Grace" } : { name: "Ada" }),
+        )
+      createPage({ path: "/a/", component, context: { x: 1 } })
+      expect(loads).toBe(0)
+      // changed: loaded and replaced
+      await createNode(node("Author", "a1", { name: "Ada Lovelace" }))
+      createPage({ path: "/a/", component, context: { x: 2 } })
+      expect(loads).toBeGreaterThan(0)
+      expect(getNode("a1").name).toBe("Ada Lovelace")
+      expect(getNode("SitePage /a/").pageContext).toEqual({ x: 2 })
+      await ds!.close()
+      setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
+    })
+  },
+)

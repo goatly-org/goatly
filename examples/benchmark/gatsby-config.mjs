@@ -1,12 +1,20 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
+import { memoryDataStore } from "gatsby/node"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// DATASTORE=memory|lmdb|sqlite (default: the logfile store)
+const datastores = {
+  sqlite: sqliteDataStore,
+  lmdb: lmdbDataStore,
+  memory: memoryDataStore,
+}
+
 const config = {
-  // DATASTORE=sqlite: the disk-backed datastore for large sites
-  datastore: process.env.DATASTORE === "sqlite" ? sqliteDataStore() : undefined,
+  datastore: datastores[process.env.DATASTORE]?.(),
   siteMetadata: {
     title: "Benchmark",
     description: "Markdown benchmark site",

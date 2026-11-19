@@ -3,7 +3,15 @@ export { build, type BuildOptions, type BuildResult } from "./build/index"
 export { develop, type DevelopOptions } from "./develop/index"
 export { serve } from "./serve"
 export { bootstrap } from "./bootstrap"
-export { MemoryDataStore, createMemoryDataStore, type DataStore } from "./datastore"
+export {
+  LogFileDataStore,
+  logFileDataStore,
+  MemoryDataStore,
+  createMemoryDataStore,
+  memoryDataStore,
+  type DataStore,
+  type LogFileDataStoreOptions,
+} from "./datastore"
 export { reporter } from "./reporter"
 export { createContentDigest } from "./utils/content-digest"
 export { createNodeId } from "./utils/create-node-id"

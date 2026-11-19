@@ -5,7 +5,7 @@ import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson } from "./config"
-import { getDataStore, getNode, MemoryDataStore, setDataStore, type DataStore } from "./datastore"
+import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
 import { loadPlugins } from "./plugins/load-plugins"
@@ -228,7 +228,7 @@ async function initDataStore(
   let ds: DataStore
   if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir })
   else if (config.datastore) ds = config.datastore
-  else ds = new MemoryDataStore({ cacheDir })
+  else ds = new LogFileDataStore({ cacheDir })
   setDataStore(ds)
   return ds
 }

@@ -85,8 +85,8 @@ export type FromWorker =
   | { type: "finished"; timings: WorkerTimings }
 
 /**
- * Query worker (parallel query running): rebuilds the data layer from the node snapshot, runs
- * page queries (recording their data dependencies) and – as soon as the main thread sent the
+ * Query worker (parallel query running): loads the datastore (the logfile store's index, or the
+ * memory store's node snapshot), runs page queries (recording their data dependencies) and – as soon as the main thread sent the
  * renderer config – renders each batch right after querying it. Query results therefore never
  * accumulate for the whole site. Pages with a still valid query result (incremental builds) are
  * rendered from their existing page-data.json when their HTML is outdated.
