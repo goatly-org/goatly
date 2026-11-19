@@ -86,15 +86,60 @@ function saveScroll(location: HistoryLocation | undefined) {
     sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
 }
 
+function findHashTarget(hash: string): HTMLElement | undefined {
+  if (!hash) return undefined
+  let id = hash.slice(1)
+  try {
+    id = decodeURIComponent(id)
+  } catch {}
+  return document.getElementById(id) ?? document.getElementsByName(id)[0]
+}
+
 function scrollToHash(hash: string): boolean {
-  if (!hash) return false
-  const id = decodeURIComponent(hash.slice(1))
-  const el = document.getElementById(id) ?? document.getElementsByName(id)[0]
-  if (el) {
-    el.scrollIntoView()
-    return true
+  const el = findHashTarget(hash)
+  el?.scrollIntoView()
+  return !!el
+}
+
+/**
+ * Runs `shouldUpdateScroll` and applies a position or element id it returned. Returns whether the
+ * caller should go on with the default scroll behaviour (no plugin answered, or one returned `true`).
+ */
+function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation | null): boolean {
+  const results = runner.apiRunner("shouldUpdateScroll", {
+    prevRouterProps: prev ? { location: prev } : undefined,
+    routerProps: { location },
+    pathname: location.pathname,
+    getSavedScrollPosition: (loc: HistoryLocation, key?: string) =>
+      sessionStorageScroll.read(loc.pathname, key ?? loc.key),
+  })
+  const decision = results.length ? results[results.length - 1] : true
+  if (decision === false) return false
+  if (Array.isArray(decision)) {
+    window.scrollTo(decision[0], decision[1])
+    return false
   }
-  return false
+  if (typeof decision === "string") {
+    document.getElementById(decision)?.scrollIntoView()
+    return false
+  }
+  return true
+}
+
+/**
+ * The first render (e.g. after a reload): scrolls to the hash target or restores the saved position,
+ * if `shouldUpdateScroll` agrees. Like Gatsby's ScrollHandler on mount, plugins are only asked when
+ * there is something to scroll to, without `prevRouterProps`.
+ */
+function initialScroll(location: HistoryLocation) {
+  const target = findHashTarget(location.hash)
+  const saved = location.hash
+    ? undefined
+    : sessionStorageScroll.read(location.pathname, location.key)
+  if (!target && !Array.isArray(saved)) return
+  if (!askShouldUpdateScroll(location, null)) return
+  if (target) target.scrollIntoView()
+  else if (Array.isArray(saved)) window.scrollTo(saved[0], saved[1])
 }
 
 function updateScroll(location: HistoryLocation) {
@@ -102,23 +147,7 @@ function updateScroll(location: HistoryLocation) {
   const id = `${location.key}|${location.pathname}|${location.hash}`
   if (id === lastScrolledLocation) return
   lastScrolledLocation = id
-  const results = runner.apiRunner("shouldUpdateScroll", {
-    prevRouterProps: prevLocation ? { location: prevLocation } : undefined,
-    routerProps: { location },
-    pathname: location.pathname,
-    getSavedScrollPosition: (loc: HistoryLocation, key?: string) =>
-      sessionStorageScroll.read(loc.pathname, key ?? loc.key),
-  })
-  const decision = results.length ? results[results.length - 1] : true
-  if (decision === false) return
-  if (Array.isArray(decision)) {
-    window.scrollTo(decision[0], decision[1])
-    return
-  }
-  if (typeof decision === "string") {
-    document.getElementById(decision)?.scrollIntoView()
-    return
-  }
+  if (!askShouldUpdateScroll(location, prevLocation)) return
   if (pendingAction === "POP") {
     const saved = sessionStorageScroll.read(location.pathname, location.key)
     if (Array.isArray(saved)) {
@@ -360,8 +389,7 @@ export async function startClient() {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         runner.apiRunner("onInitialClientRender")
-        const saved = sessionStorageScroll.read(loc.pathname, loc.key)
-        if (Array.isArray(saved) && !loc.hash) window.scrollTo(saved[0], saved[1])
+        initialScroll(loc)
         return
       }
       runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
