@@ -1,0 +1,4 @@
+/* same specificity as the style of the head-extras page's Head: the Head style has to come later */
+main > h1 {
+  color: rgb(0, 0, 0);
+}
