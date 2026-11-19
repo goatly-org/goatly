@@ -118,7 +118,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     flags: raw.flags ?? {},
     mapping: raw.mapping ?? {},
     headers: raw.headers ?? [],
-    notFoundPages: notFound.scopes,
+    notFoundPages: raw.notFoundPages == null ? undefined : notFound.scopes,
   }
 }
 

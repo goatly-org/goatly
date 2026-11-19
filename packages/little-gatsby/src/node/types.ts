@@ -169,8 +169,8 @@ export interface NotFoundScope {
 }
 
 export interface NormalizedConfig extends Omit<LittleGatsbyExtras, "notFoundPages"> {
-  /** normalized sections, longest prefix first; [] without the option */
-  notFoundPages: NotFoundScope[]
+  /** normalized sections, longest prefix first; undefined without the option */
+  notFoundPages?: NotFoundScope[]
   siteMetadata: Record<string, unknown>
   plugins: PluginRef[]
   pathPrefix: string

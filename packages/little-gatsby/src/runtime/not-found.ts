@@ -83,3 +83,22 @@ export function isNotFoundPageFor(
   const entry = matchNotFoundEntries(entries, pathname)[0]
   return entry ? isEntryPage(entry, pagePath) : pagePath === ROOT_NOT_FOUND_PAGE
 }
+
+/**
+ * whether `urlPath` names the 404 page `pagePath` itself (a visit of the page, not an unknown URL):
+ * its path, "…/404/" of "…/404.html" (Gatsby's /404/ ↔ /404.html), a section's configured page
+ */
+export function isNotFoundPageUrl(
+  entries: readonly NotFoundEntry[],
+  pagePath: string,
+  urlPath: string,
+): boolean {
+  if (samePagePath(pagePath, urlPath)) return true
+  if (pagePath.endsWith("/404.html") && samePagePath(pagePath.slice(0, -".html".length), urlPath))
+    return true
+  return entries.some(
+    (e) =>
+      (samePagePath(e.path, pagePath) && samePagePath(e.source, urlPath)) ||
+      (samePagePath(e.source, pagePath) && samePagePath(e.path, urlPath)),
+  )
+}

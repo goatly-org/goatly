@@ -9,6 +9,7 @@ import {
   findPath,
   hasNotFoundSections,
   isNotFoundPageForUrl,
+  isNotFoundPageOwnUrl,
   isNotFoundPagePath,
   loader,
   normalizePagePath,
@@ -278,8 +279,8 @@ export async function startClient() {
   // the page of the URL: a client-only route's (production), else the URL's path
   const urlPage = normalizePagePath(findPath(browserLoc.pathname))
   const urlPath = normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
-  // the server answered the URL with a 404 page (not a visit of the 404 page's own URL)
-  const servedNotFound = isNotFoundPagePath(pagePath) && urlPage !== normalizePagePath(pagePath!)
+  // the server answered the URL with a 404 page (not a visit of one of the 404 page's own URLs)
+  const servedNotFound = isNotFoundPagePath(pagePath) && !isNotFoundPageOwnUrl(pagePath!, urlPage)
   // what the URL shows instead: a client-only route the server didn't know (a 404.html served for
   // a matchPath), or its section's 404 page (a host that serves another one, e.g. only /404.html)
   const toRoute = servedNotFound && urlPage !== urlPath

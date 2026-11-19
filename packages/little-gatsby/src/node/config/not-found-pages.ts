@@ -31,7 +31,7 @@ export function normalizeNotFoundPagesOption(
   let entries: Array<[unknown, unknown]>
   const explicit = !Array.isArray(raw)
   if (Array.isArray(raw)) entries = raw.map((key) => [key, undefined])
-  else if (typeof raw === "object" && Object.getPrototypeOf(raw) === Object.prototype)
+  else if (typeof raw === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(raw)))
     entries = Object.entries(raw)
   else {
     problems.push(

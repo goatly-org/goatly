@@ -30,9 +30,10 @@ import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
 import {
+  isKeptNotFoundMirror,
   isNotFoundPage,
-  notFoundMirrorSources,
   notFoundPagePaths,
+  resolveNotFoundEntries,
   resolveNotFoundPages,
   runtimeNotFoundPages,
 } from "../not-found-pages"
@@ -89,7 +90,7 @@ function findPageForPath(rawPath: string): Page | undefined {
 function notFoundPage(rawPath: string): Page | undefined {
   const { pages } = store.getState()
   const pathname = notFoundLookupPath(rawPath)
-  for (const p of notFoundCandidates(resolveNotFoundPages().entries, pathname)) {
+  for (const p of notFoundCandidates(resolveNotFoundEntries(), pathname)) {
     const page = pages.get(p)
     if (page) return page
   }
@@ -476,8 +477,9 @@ export async function develop(options: DevelopOptions) {
       if (touched.has(p)) continue
       // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
       // existing mirror again: it stays while its page does (Gatsby exempts /404.html here). The
-      // same for the copies of sections' 404 pages (`<section>/404.html`)
-      if (notFoundMirrorSources(p).some(kept)) continue
+      // same for its copies of sections' 404 pages (`<section>/404.html`)
+      const page = store.getState().pages.get(p)
+      if (page && isKeptNotFoundMirror(page, kept)) continue
       deletePage({ path: p })
     }
     const componentsChanged =

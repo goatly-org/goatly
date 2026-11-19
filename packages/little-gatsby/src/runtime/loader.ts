@@ -5,6 +5,7 @@ import { pick } from "./router/utils"
 import {
   isNotFoundPageFor,
   isNotFoundPageIn,
+  isNotFoundPageUrl,
   notFoundCandidates,
   notFoundLookupPath,
 } from "./not-found"
@@ -145,6 +146,11 @@ export function isNotFoundPagePath(pagePath: string | undefined): boolean {
 /** whether the page is the 404 page unknown URLs like `rawPath` get */
 export function isNotFoundPageForUrl(pagePath: string, rawPath: string): boolean {
   return isNotFoundPageFor(notFoundEntries, pagePath, lookupPath(rawPath))
+}
+
+/** whether the URL's page `urlPage` is the 404 page `pagePath` itself (e.g. "/404/" of "/404.html") */
+export function isNotFoundPageOwnUrl(pagePath: string, urlPage: string): boolean {
+  return isNotFoundPageUrl(notFoundEntries, pagePath, urlPage)
 }
 
 /** whether site sections have their own 404 pages (`notFoundPages`) */

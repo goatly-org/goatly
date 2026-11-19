@@ -140,6 +140,19 @@ function serializable(value: unknown): unknown {
 }
 
 /**
+ * The context of a section's copy of its 404 page: `path` / `matchPath` in the context (allowed
+ * when they equal the page's) follow the copy's, or createPage would reject the copy.
+ */
+function mirrorContext(page: any, htmlPath: string) {
+  const context = page.context
+  if (!context || typeof context !== "object" || !("path" in context || "matchPath" in context))
+    return context
+  // (the page passed createPage: they equal its path and matchPath)
+  const { matchPath: _matchPath, ...rest } = context
+  return "path" in context ? { ...rest, path: htmlPath } : rest
+}
+
+/**
  * Gatsby's `prod-404-500` internal plugin: mirrors /404/ to /404.html and /500/ to /500.html. With
  * `notFoundPages`, also the 404 page of each site section to `<section>/404.html`.
  */
@@ -155,8 +168,10 @@ export function createProd404Plugin(): InternalPluginDefinition {
           actions.createPage({ ...page, path: `/${m[1]}.html`, context: page.context })
         const scopes = config.notFoundPages ?? []
         if (!scopes.length) return
+        const targets = scopedMirrorTargets(page.path, scopes)
+        if (!targets.length) return
         const own = flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
-        for (const htmlPath of scopedMirrorTargets(page.path, scopes)) {
+        for (const htmlPath of targets) {
           // a page of the site or another plugin (i18n plugins copy /404.html) stays; an own copy
           // follows its page. Not a client-only route: unknown URLs of the section get it anyway
           const existing = store.getState().pages.get(htmlPath)
@@ -165,7 +180,7 @@ export function createProd404Plugin(): InternalPluginDefinition {
             ...page,
             path: htmlPath,
             matchPath: undefined,
-            context: page.context,
+            context: mirrorContext(page, htmlPath),
           })
         }
       },

@@ -536,8 +536,10 @@ const config: GatsbyConfig = {
 - **i18n plugins.** gatsby-plugin-react-i18next, gatsby-plugin-intl and gatsby-theme-i18n create
   `/de/404/` (with a catch-all `matchPath` such as `/de/*`) and `/de/404.html`: with them,
   `notFoundPages: ["/de", "/fr"]` is all it takes. The catch-all `matchPath` of a section's 404 page
-  is no client-only route then, so unknown URLs get status 404 instead of 200. (Without the option,
-  the build lists the sections that have a 404 page.)
+  (also of `/de/404/` when the section is set to `/de/404.html`) is no client-only route then, so
+  unknown URLs get status 404 instead of 200; the build warns about a `matchPath` that also matches
+  URLs outside the page's sections. (Without the option, the build lists the sections that have a
+  404 page; `notFoundPages: []` turns that off.)
 - **Static hosts** serve `/404.html` for unknown URLs. For the sections' pages:
   - Cloudflare Pages and Workers static assets (`not_found_handling: "404-page"`) serve the nearest
     `404.html` up the path: nothing to do.
