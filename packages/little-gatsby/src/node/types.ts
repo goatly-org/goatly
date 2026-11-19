@@ -53,6 +53,8 @@ export interface FlattenedPlugin {
   /** loaded gatsby-node module (not serialized) */
   module?: Record<string, any>
   isSubPlugin?: boolean
+  /** a Gatsby theme: the plugin has its own gatsby-config */
+  isTheme?: boolean
 }
 
 export interface Page {

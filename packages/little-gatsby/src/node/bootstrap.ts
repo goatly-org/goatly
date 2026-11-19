@@ -273,6 +273,8 @@ async function loadSiteAndPlugins(
   const flattenedPlugins = await loadPlugins({
     rootDir: directory,
     plugins: config.plugins,
+    // themes add their siteMetadata to it
+    siteMetadata: config.siteMetadata,
     internalPluginsBefore: [createDataBridgePlugin(), createProd404Plugin()],
     createPageCreator: (opts) => createPageCreatorPlugin(opts),
   })

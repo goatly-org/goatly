@@ -14,10 +14,11 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "lg-unsupported-"))
 }
 
-const loadSitePlugins = (rootDir: string, plugins: any[]) =>
+const loadSitePlugins = (rootDir: string, plugins: any[], siteMetadata = {}) =>
   loadPlugins({
     rootDir,
     plugins,
+    siteMetadata,
     internalPluginsBefore: [],
     createPageCreator: (options) => ({
       name: "page-creator",
@@ -133,23 +134,67 @@ describe("unsupported Gatsby features", () => {
     ).rejects.toThrow(/"gatsby-plugin-offline" is not supported/)
   })
 
-  it("fails with migration steps for Gatsby themes (plugins with their own gatsby-config)", async () => {
-    freshState()
+  function siteDir() {
     const dir = tmp()
-    const write = (file: string, content: string) => {
+    const write = (file: string, content = "") => {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
       fs.writeFileSync(path.join(dir, file), content)
     }
+    return { dir, write }
+  }
+
+  it("runs themes: their plugins and siteMetadata, and their pages", async () => {
+    freshState()
+    const { dir, write } = siteDir()
+    const theme = "node_modules/@scope/gatsby-theme-x"
+    write(`${theme}/package.json`, `{ "name": "@scope/gatsby-theme-x", "version": "1.0.0" }`)
+    write(
+      `${theme}/gatsby-config.js`,
+      `module.exports = (options) => ({ siteMetadata: { title: "theme", lang: options.lang }, plugins: ["helper"], pathPrefix: "/theme" })`,
+    )
+    write(`${theme}/src/pages/from-theme.js`, `export default () => null`)
+    // a dependency of the theme, only installed for it (as with pnpm)
+    write(`${theme}/node_modules/helper/package.json`, `{ "name": "helper" }`)
+    write(`${theme}/node_modules/helper/gatsby-node.js`, `exports.onPreInit = () => {}`)
+
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const siteMetadata: Record<string, unknown> = { title: "site" }
+    const plugins = await loadSitePlugins(
+      dir,
+      [{ resolve: "@scope/gatsby-theme-x", options: { lang: "de" } }],
+      siteMetadata,
+    )
+    const names = plugins.map((p) => p.name)
+    // the theme's plugins run before the theme
+    expect(names.indexOf("helper")).toBeLessThan(names.indexOf("@scope/gatsby-theme-x"))
+    expect(plugins.find((p) => p.name === "helper")!.resolve).toBe(
+      fs.realpathSync(path.join(dir, theme, "node_modules/helper")),
+    )
+    expect(plugins.find((p) => p.name === "@scope/gatsby-theme-x")!.isTheme).toBe(true)
+    expect(siteMetadata).toEqual({ title: "site", lang: "de" })
+    expect(String(warn.mock.calls[0]![0])).toMatch(
+      /theme "@scope\/gatsby-theme-x" sets "pathPrefix", which little-gatsby ignores/,
+    )
+    // page creators for the theme's src/pages, then the site's
+    expect(
+      plugins.filter((p) => p.name === "page-creator").map((p) => p.pluginOptions.path),
+    ).toEqual([
+      path.join(fs.realpathSync(path.join(dir, theme)), "src/pages"),
+      path.join(dir, "src/pages"),
+    ])
+  })
+
+  it("fails with migration steps when files shadow a theme (component shadowing)", async () => {
+    freshState()
+    const { dir, write } = siteDir()
+    write("node_modules/@scope/gatsby-theme-x/package.json", `{ "name": "@scope/gatsby-theme-x" }`)
+    write("node_modules/@scope/gatsby-theme-x/gatsby-config.mjs", `export default () => ({})`)
     write("plugins/local-theme/package.json", `{ "name": "local-theme" }`)
     write("plugins/local-theme/gatsby-config.js", `module.exports = { plugins: [] }`)
-    write(
-      "node_modules/@scope/gatsby-theme-x/package.json",
-      `{ "name": "@scope/gatsby-theme-x", "version": "1.0.0" }`,
-    )
-    write("node_modules/@scope/gatsby-theme-x/gatsby-config.mjs", `export default () => ({})`)
+    write("plugins/other-theme/package.json", `{ "name": "other-theme" }`)
+    write("plugins/other-theme/gatsby-config.js", `module.exports = {}`)
     write("plugins/plain/package.json", `{ "name": "plain" }`)
     write("plugins/plain/gatsby-node.js", `exports.onPreInit = () => {}`)
-
     const failure = async (plugins: any[]) => {
       try {
         await loadSitePlugins(dir, plugins)
@@ -158,10 +203,12 @@ describe("unsupported Gatsby features", () => {
       }
       throw new Error("expected loadPlugins to fail")
     }
+
     // a theme in node_modules: copy it to plugins/ and point imports of the package to the copy
+    write("src/@scope/gatsby-theme-x/components/header.js", `export default () => null`)
     const installed = await failure([{ resolve: "@scope/gatsby-theme-x", options: { a: 1 } }])
     expect(installed).toMatch(
-      /^"@scope\/gatsby-theme-x" is a Gatsby theme \(it has its own gatsby-config\), and little-gatsby doesn't support themes\./,
+      /^"@scope\/gatsby-theme-x" is a Gatsby theme, and src\/@scope\/gatsby-theme-x\/ shadows its files: little-gatsby doesn't support component shadowing\./,
     )
     expect(installed).toContain(`1. Copy the theme's package to plugins/@scope/gatsby-theme-x/`)
     expect(installed).toContain(`2. Move the "plugins" and "siteMetadata" of its gatsby-config`)
@@ -175,11 +222,15 @@ describe("unsupported Gatsby features", () => {
       `4. Point the imports of "@scope/gatsby-theme-x" and "@scope/gatsby-theme-x/..." in your site to the copy, e.g. with vite: { resolve: { alias: { "@scope/gatsby-theme-x": path.resolve("plugins/@scope/gatsby-theme-x") } } }`,
     )
     expect(installed).toContain(
-      `5. Apply the files you shadowed in src/@scope/gatsby-theme-x/ to the copy`,
+      `5. Apply the files you shadowed in src/@scope/gatsby-theme-x/ to the copy, then delete src/@scope/gatsby-theme-x/.`,
     )
+
     // a theme that is already local is converted where it is
+    write("src/local-theme/x.js")
     const local = await failure(["plain", "local-theme"])
-    expect(local).toMatch(/^"local-theme" is a Gatsby theme/)
+    expect(local).toMatch(
+      /^"local-theme" is a Gatsby theme, and src\/local-theme\/ shadows its files/,
+    )
     expect(local).not.toContain("Copy the theme's package")
     expect(local).not.toContain("Point the imports")
     expect(local).toContain(`1. Move the "plugins" and "siteMetadata"`)
@@ -188,10 +239,19 @@ describe("unsupported Gatsby features", () => {
       `3. Apply the files you shadowed in src/local-theme/ to plugins/local-theme/`,
     )
 
-    // plugins without a gatsby-config load as before
-    const plugins = await loadSitePlugins(dir, ["plain", "plain"])
+    // themes can shadow other themes
+    fs.rmSync(path.join(dir, "src/local-theme"), { recursive: true })
+    write("plugins/other-theme/src/local-theme/x.js")
+    expect(await failure(["local-theme", "other-theme"])).toMatch(
+      /^"local-theme" is a Gatsby theme, and plugins\/other-theme\/src\/local-theme\/ shadows its files/,
+    )
+
+    // without shadowing, themes and plugins load
+    fs.rmSync(path.join(dir, "plugins/other-theme/src"), { recursive: true })
+    const plugins = await loadSitePlugins(dir, ["plain", "plain", "local-theme"])
     expect(plugins.filter((p) => p.name === "plain")).toHaveLength(1)
     expect(plugins.find((p) => p.name === "plain")!.nodeAPIs).toEqual(["onPreInit"])
+    expect(plugins.find((p) => p.name === "local-theme")!.isTheme).toBe(true)
 
     // a plugin installed elsewhere (e.g. a shared package of a monorepo) is resolved from parentDir
     write("shared/node_modules/shared-plugin/package.json", `{ "name": "shared-plugin" }`)
@@ -221,7 +281,7 @@ describe("unsupported Gatsby features", () => {
       /"old-plugin" called createJob: the deprecated Jobs API v1 has no effect/,
     )
     const state = store.getState()
-    for (const key of ["jobs", "nodeManifests", "remoteFileAllowedUrls", "themes"])
+    for (const key of ["jobs", "nodeManifests", "remoteFileAllowedUrls"])
       expect(key in state).toBe(false)
     // still restricted to the APIs Gatsby allows it in
     expect(() => actionsFor("cdn-plugin", "createPages").addRemoteFileAllowedUrl("x")).toThrow(
