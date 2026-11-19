@@ -4,7 +4,7 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import v8 from "node:v8"
 import type { PluginOption } from "vite"
-import { registerRendererNodeHooks } from "./compat/module-hooks"
+import { setRendererNodeHooks } from "./compat/module-hooks"
 import { importModule } from "./loader/import-module"
 import { runtimeDir } from "./vite/paths"
 
@@ -110,9 +110,9 @@ export function validateRendererConfig(value: unknown): string[] {
   const problems: string[] = []
   if (typeof name !== "string" || !name) problems.push('"renderer.name" must be a string')
   if (typeof module !== "string" || !module) problems.push('"renderer.module" must be a string')
-  // worker threads get a copy of the descriptor
+  // worker threads get a copy of the descriptor, and the HTML cache key serializes it
   try {
-    structuredClone(options)
+    v8.serialize(options)
   } catch (e) {
     problems.push(
       `"renderer.options" must be plain data that worker threads can receive (no functions or class instances): ${(e as Error).message}`,
@@ -168,6 +168,8 @@ async function resolveFromSite(specifier: string, root: string): Promise<string>
 
 let current: Renderer = reactRenderer
 let currentDescriptor: RendererDescriptor | undefined
+/** identity of the loaded renderer: resolved descriptor and site root */
+let currentKey: string | undefined
 
 /** The renderer of this thread (the built-in one until `useRenderer` loaded another). */
 export function getRenderer(): Renderer {
@@ -203,10 +205,16 @@ export async function useRenderer(
   if (!descriptor) {
     current = reactRenderer
     currentDescriptor = undefined
+    currentKey = undefined
+    setRendererNodeHooks(undefined)
     return current
   }
   const resolved = await resolveRendererDescriptor(descriptor, root)
-  if (currentDescriptor?.module === resolved.module) return current
+  const key = crypto
+    .createHash("sha256")
+    .update(v8.serialize({ ...resolved, root }))
+    .digest("hex")
+  if (key === currentKey) return current
   // like gatsby-node files: TypeScript and extensionless imports work on Node too
   const mod = await importModule(resolved.module)
   const factory: unknown = mod.default?.default ?? mod.default
@@ -214,14 +222,17 @@ export async function useRenderer(
     throw new Error(
       `The renderer "${descriptor.name}" (${resolved.module}) has no default export that is a function`,
     )
-  const renderer = await (factory as RendererFactory)(resolved.options, { root })
+  // a copy, as in worker threads (which get the descriptor as worker data): the same options
+  // everywhere, e.g. class instances without their prototype
+  const renderer = await (factory as RendererFactory)(structuredClone(resolved.options), { root })
   for (const key of ["shared", "server", "client"] as const)
     if (typeof renderer?.runtime?.[key] !== "string")
       throw new Error(
         `The renderer "${descriptor.name}" (${resolved.module}) must return runtime.${key}: the path of a module`,
       )
-  if (renderer.nodeHooks) registerRendererNodeHooks(renderer.nodeHooks)
+  setRendererNodeHooks(renderer.nodeHooks)
   current = renderer
   currentDescriptor = resolved
+  currentKey = key
   return renderer
 }

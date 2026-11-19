@@ -4,6 +4,7 @@ import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
+import { esmOnly } from "../src/node/compat/module-hooks"
 
 /**
  * The `renderer` option of gatsby-config: a site with a renderer of its own that wraps the
@@ -49,11 +50,13 @@ const files: Record<string, string> = {
 import path from "node:path"
 // resolved and rewritten by the renderer's Node hooks, in the main thread
 import label from "marked-renderer/label"
+// mapped to a CommonJS file (on Bun through a module that re-exports it)
+import cjsValue from "marked-renderer/cjs-value"
 export const createPages = ({ actions }) => {
   for (let i = 1; i <= ${PAGES}; i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
 }
-export const onPostBuild = () => fs.writeFileSync("public/node-label.txt", label)
+export const onPostBuild = () => fs.writeFileSync("public/node-label.txt", label + " | " + cjsValue.value)
 `,
   "src/templates/page.jsx": `import label from "marked-renderer/label"
 export default function Page({ pageContext }) {
@@ -113,8 +116,12 @@ export default (options: Options, { root }: { root: string }) => ({
     ],
   }),
   nodeHooks: {
-    resolve: (specifier) => (specifier === "marked-renderer/label" ? nodeLabel : undefined),
-    specifiers: ["marked-renderer/label"],
+    // a method that uses its object
+    files: { "marked-renderer/label": nodeLabel, "marked-renderer/cjs-value": path.join(here, "cjs-value.cjs") },
+    resolve(specifier: string) {
+      return this.specifiers.includes(specifier) ? this.files[specifier] : undefined
+    },
+    specifiers: ["marked-renderer/label", "marked-renderer/cjs-value"],
     load: {
       // anchored to the absolute path (with forward slashes)
       // (anchored to the absolute path with forward slashes; it also matches a CommonJS file the
@@ -128,6 +135,7 @@ export default (options: Options, { root }: { root: string }) => ({
 `,
   "marked-renderer/label-node.mjs": `import helper from "./helper.cjs"\nexport default "LABEL" + helper.suffix\n`,
   "marked-renderer/helper.cjs": `module.exports = { suffix: "!" }\n`,
+  "marked-renderer/cjs-value.cjs": `module.exports = { value: "cjs" }\n`,
   "marked-renderer/shared.js": `export const headMode = "portal"\n`,
   "marked-renderer/server.js": `import * as react from "gatsby/runtime/renderers/react-server"
 export const renderBody = async (element, options) => {
@@ -189,9 +197,10 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
       expect(html).toContain("<!--marked:body--></div>")
       expect(html).not.toContain("marked:split")
       // "portal" head mode (set by the shared module, although the site has React 19): the Head
-      // export is rendered on its own, and what renderHead hoisted goes into <head> too
+      // export is rendered on its own, and what renderHead hoisted goes into <head> too, marked as
+      // the Head export's (the browser head sync replaces marked elements on navigation)
       const head = html.slice(0, html.indexOf("</head>"))
-      expect(head).toContain('<meta name="marked-head" content="1"/>')
+      expect(head).toContain('<meta name="marked-head" content="1" data-gatsby-head="true"/>')
       expect(head).toContain(`<title data-gatsby-head="true">Page ${i}</title>`)
     }
   })
@@ -216,7 +225,7 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
     expect(read("p7/index.html")).toContain(
       '<p id="label">7<!-- -->: <!-- -->from-options (node)!</p>',
     )
-    expect(read("node-label.txt")).toBe("from-options (node)!")
+    expect(read("node-label.txt")).toBe("from-options (node)! | cjs")
   })
 
   it("renders the pages again when only an option of the Node hooks changed", () => {
@@ -255,5 +264,23 @@ describe("renderer option validation", () => {
     expect(validateRendererConfig({ name: "x", module: "y", options: { f() {} } })).toEqual([
       expect.stringMatching(/^"renderer.options" must be plain data/),
     ])
+    // (structuredClone takes it, but the HTML cache key cannot serialize it)
+    const bytes = new SharedArrayBuffer(4)
+    expect(validateRendererConfig({ name: "x", module: "y", options: { bytes } })).toHaveLength(1)
+  })
+})
+
+describe("Bun load filter", () => {
+  it("leaves out .cjs/.cts files and keeps matching anywhere or at the filter's own anchor", () => {
+    const anywhere = esmOnly(/marked\/(a\.js|b\.cjs|c\.cts|d\.ts)$/g)
+    expect(anywhere.flags).toBe("")
+    expect(anywhere.test("/site/marked/a.js")).toBe(true)
+    expect(anywhere.test("/site/marked/d.ts")).toBe(true)
+    expect(anywhere.test("/site/marked/b.cjs")).toBe(false)
+    expect(anywhere.test("/site/marked/c.cts")).toBe(false)
+    expect(anywhere.test("/site/other/a.js")).toBe(false)
+    const anchored = esmOnly(/^\/site\/marked\/a\.js$/i)
+    expect(anchored.test("/SITE/marked/a.js")).toBe(true)
+    expect(anchored.test("/x/site/marked/a.js")).toBe(false)
   })
 })
