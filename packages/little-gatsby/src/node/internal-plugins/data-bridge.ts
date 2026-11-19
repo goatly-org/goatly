@@ -1,6 +1,7 @@
 import { createContentDigest } from "../utils/content-digest"
 import { store } from "../redux"
 import type { InternalPluginDefinition } from "../plugins/load-plugins"
+import { PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
 
 /**
  * `internal-data-bridge`: creates Site, SiteBuildMetadata and SitePlugin nodes
@@ -138,18 +139,35 @@ function serializable(value: unknown): unknown {
   )
 }
 
-/** Gatsby's `prod-404-500` internal plugin: mirrors /404/ to /404.html and /500/ to /500.html */
+/**
+ * Gatsby's `prod-404-500` internal plugin: mirrors /404/ to /404.html and /500/ to /500.html. With
+ * `notFoundPages`, also the 404 page of each site section to `<section>/404.html`.
+ */
 export function createProd404Plugin(): InternalPluginDefinition {
   return {
-    name: "prod-404-500",
-    resolve: "prod-404-500",
+    name: PROD_404_PLUGIN,
+    resolve: PROD_404_PLUGIN,
     module: {
       onCreatePage({ page, actions }: any) {
+        const { pages, config, flattenedPlugins } = store.getState()
         const m = /^\/?(404|500)\/?$/.exec(page.path)
-        if (!m) return
-        const htmlPath = `/${m[1]}.html`
-        if (store.getState().pages.has(htmlPath)) return
-        actions.createPage({ ...page, path: htmlPath, context: page.context })
+        if (m && !pages.has(`/${m[1]}.html`))
+          actions.createPage({ ...page, path: `/${m[1]}.html`, context: page.context })
+        const scopes = config.notFoundPages ?? []
+        if (!scopes.length) return
+        const own = flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
+        for (const htmlPath of scopedMirrorTargets(page.path, scopes)) {
+          // a page of the site or another plugin (i18n plugins copy /404.html) stays; an own copy
+          // follows its page. Not a client-only route: unknown URLs of the section get it anyway
+          const existing = store.getState().pages.get(htmlPath)
+          if (existing && existing.pluginCreatorId !== own) continue
+          actions.createPage({
+            ...page,
+            path: htmlPath,
+            matchPath: undefined,
+            context: page.context,
+          })
+        }
       },
     },
   }

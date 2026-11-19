@@ -5,7 +5,18 @@ import redirects from "virtual:little-gatsby/redirects"
 import runtimeConfig from "virtual:little-gatsby/runtime-config"
 import { createApiRunner } from "./api-runner"
 import { Root, type RootState } from "./app"
-import { findPath, loader, type PageData, type PageResources } from "./loader"
+import {
+  findPath,
+  hasNotFoundSections,
+  isNotFoundPageForUrl,
+  isNotFoundPagePath,
+  loader,
+  normalizePagePath,
+  onNotFoundPagesChange,
+  type PageData,
+  type PageResources,
+} from "./loader"
+import { notFoundLookupPath } from "./not-found"
 import {
   globalHistory,
   setNavigateImplementation,
@@ -227,10 +238,6 @@ function registerServiceWorker() {
   })
 }
 
-function normalizeNotFound(pathname: string) {
-  return pathname.replace(/\/$/, "")
-}
-
 /** develop: forwards hydration mismatches to the dev server's terminal (set before rendering) */
 let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
 
@@ -266,25 +273,48 @@ export async function startClient() {
   }
 
   const browserLoc = globalHistory.location
+  const here = browserLoc.pathname + browserLoc.search
   const pagePath = window.pagePath
-  let resources: PageResources | null = null
-  // a 404.html served for a client-only route (matchPath) – resolve by browser location instead
-  const servedNotFound =
-    pagePath === "/404.html" &&
-    findPath(browserLoc.pathname) !== "/404.html" &&
-    findPath(browserLoc.pathname) !== normalizeNotFound(browserLoc.pathname)
-  if (servedNotFound) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
-  else if (window.___pageData)
-    resources = await loader.resourcesFromPageData(window.___pageData, pagePath === "/404.html")
-  else if (pagePath) resources = await loader.loadPage(pagePath)
-  if (!resources) resources = await loader.loadPage(browserLoc.pathname + browserLoc.search)
+  // the page of the URL: a client-only route's (production), else the URL's path
+  const urlPage = normalizePagePath(findPath(browserLoc.pathname))
+  const urlPath = normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
+  // the server answered the URL with a 404 page (not a visit of the 404 page's own URL)
+  const servedNotFound = isNotFoundPagePath(pagePath) && urlPage !== normalizePagePath(pagePath!)
+  // what the URL shows instead: a client-only route the server didn't know (a 404.html served for
+  // a matchPath), or its section's 404 page (a host that serves another one, e.g. only /404.html)
+  const toRoute = servedNotFound && urlPage !== urlPath
+  const toSection = servedNotFound && !toRoute && !isNotFoundPageForUrl(pagePath!, here)
+  const loadServed = async () => {
+    const served = window.___pageData
+      ? await loader.resourcesFromPageData(window.___pageData, servedNotFound)
+      : pagePath
+        ? await loader.loadPage(pagePath)
+        : null
+    // (a copy: the loader keeps the page's own resources under its path)
+    return served && servedNotFound && !served.notFound ? { ...served, notFound: true } : served
+  }
+  // with notFoundPages, the server's markup is hydrated with the page it shows, then replaced
+  let served: PageResources | null = null
+  let resources: PageResources | null
+  if (toRoute || toSection) {
+    const [shown, resolved] = await Promise.all([
+      hasNotFoundSections() ? loadServed().catch(() => null) : null,
+      toRoute ? loader.loadPage(here) : loader.loadNotFoundPage(here),
+    ])
+    served = shown
+    resources = resolved ?? shown
+  } else resources = await loadServed()
+  if (!resources) resources = await loader.loadPage(here)
   if (!resources) {
     console.error(`[little-gatsby] page resources for ${browserLoc.pathname} not found`)
     return
   }
   // normalize trailing slashes in the URL (e.g. /about -> /about/) like Gatsby does
   const isSpecial =
-    !!resources.page.matchPath || /^\/(404|500)(\/?|\.html)$/.test(resources.page.path)
+    !!resources.page.matchPath ||
+    !!resources.notFound ||
+    isNotFoundPagePath(resources.page.path) ||
+    /^\/(404|500)(\/?|\.html)$/.test(resources.page.path)
   if (pagePath && !isSpecial && __BASE_PATH__ + pagePath !== browserLoc.pathname) {
     window.history.replaceState(
       window.history.state,
@@ -295,16 +325,17 @@ export async function startClient() {
   const location = globalHistory.location
   loader.setPageResources(location.pathname + location.search, resources)
   currentState = { location, pageResources: resources }
-  // The HTML of e.g. 404.html was rendered for another location: hydrate with that location first
-  // (matching markup, no hydration errors), then switch to the real location.
+  // The HTML of e.g. 404.html was rendered for another location (or page): hydrate with that
+  // location (and page) first – matching markup, no hydration errors –, then switch to the real ones.
   const renderedPath = window.___renderedPath
+  const renderedElsewhere = !!renderedPath && renderedPath !== location.pathname
   const hydrateState =
-    renderedPath &&
-    renderedPath !== location.pathname &&
-    document.getElementById("___gatsby")?.hasChildNodes()
+    (renderedElsewhere || served) && document.getElementById("___gatsby")?.hasChildNodes()
       ? {
-          location: { ...location, pathname: renderedPath, search: "", hash: "" },
-          pageResources: resources,
+          location: renderedElsewhere
+            ? { ...location, pathname: renderedPath!, search: "", hash: "" }
+            : location,
+          pageResources: served ?? resources,
         }
       : currentState
   let hydratingWithRenderedPath = hydrateState !== currentState
@@ -382,7 +413,7 @@ export async function startClient() {
   registerServiceWorker()
 
   if (hot) {
-    hot.on("little-gatsby:data-update", async () => {
+    const refresh = async () => {
       loader.invalidate()
       const loc = currentState!.location
       const fresh = await loader.loadPage(loc.pathname + loc.search)
@@ -390,6 +421,12 @@ export async function startClient() {
         currentState = { location: loc, pageResources: fresh }
         setRootState?.(currentState)
       }
+    }
+    hot.on("little-gatsby:data-update", refresh)
+    // a 404 page on screen: unknown URLs may get another one now
+    onNotFoundPagesChange(() => {
+      const shown = currentState?.pageResources
+      if (shown && (shown.notFound || isNotFoundPagePath(shown.page.path))) void refresh()
     })
   }
 }

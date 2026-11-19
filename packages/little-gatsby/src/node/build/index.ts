@@ -12,6 +12,7 @@ import { reporter, type ActivityPart } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
+import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, readManifest } from "./assets"
 import {
@@ -648,6 +649,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   fs.writeFileSync(
     path.join(program.cacheDir, "redirects.json"),
     JSON.stringify(store.getState().redirects),
+  )
+  fs.writeFileSync(
+    path.join(program.cacheDir, "not-found-pages.json"),
+    JSON.stringify(notFoundPagesManifest()),
   )
   await writeJson(path.join(publicDir, "page-data", "app-data.json"), {
     webpackCompilationHash: setup.buildHash,

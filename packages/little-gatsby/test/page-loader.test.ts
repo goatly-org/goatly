@@ -4,6 +4,7 @@ vi.mock("virtual:little-gatsby/async-requires", () => ({
   components: { "component---page": () => Promise.resolve({ default: () => null }) },
 }))
 vi.mock("virtual:little-gatsby/match-paths", () => ({ default: [] }))
+vi.mock("virtual:little-gatsby/not-found-pages", () => ({ default: [] }))
 
 const pageData = (path: string) => ({
   componentChunkName: "component---page",

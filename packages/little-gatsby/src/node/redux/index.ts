@@ -85,6 +85,7 @@ function initialState(): State {
       flags: {},
       mapping: {},
       headers: [],
+      notFoundPages: [],
     },
     flattenedPlugins: [],
     pages: new Map(),
