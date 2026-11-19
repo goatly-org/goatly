@@ -1,6 +1,6 @@
 import path from "node:path"
 import MagicString from "magic-string"
-import { parseSync } from "oxc-parser"
+import { parseSync, Visitor } from "oxc-parser"
 import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
 
@@ -83,33 +83,149 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 
+/** What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules). */
+const REQUIRE_INTEROP = `function __lg_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
+
 /**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
  * `require("./global.css")`) into ESM so Vite can serve it unbundled in development. Export names
  * found statically (`exports.a = `, `module.exports = { a, b }`) also become named exports, so
  * ESM modules can `import { a } from` it, as with bundlers.
  */
-export function transformCommonJsApiFile(code: string, file?: string) {
+export function transformCommonJsApiFile(code: string, file?: string): string | null {
   const named = file
     ? getStaticExports(file, code).filter(
         (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" && name !== "__esModule",
       )
     : []
+  const calls = findStaticRequires(code, file ?? "module.cjs", "commonjs")
+  if (!calls) return null // a syntax error: left to Vite's transform, which reports it
   const imports: string[] = []
-  let i = 0
-  const body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) => {
-    const local = `__lg_req_${i++}`
-    imports.push(`import * as ${local}__ns from ${JSON.stringify(spec)};`)
+  const s = new MagicString(code)
+  calls.forEach((call, i) => {
+    const local = `__lg_req_${i}`
+    imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
     imports.push(`const ${local} = __lg_interop(${local}__ns);`)
-    return local
+    s.overwrite(call.start, call.end, local)
   })
+  // a function body, as Node.js runs CommonJS: top-level `return` works and `this` is `exports`
   return `${imports.join("\n")}
-function __lg_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }
+${REQUIRE_INTEROP}
 const module = { exports: {} };
-const exports = module.exports;
-${body}
+(function (exports, module) {
+${s.toString()}
+}).call(module.exports, module.exports, module);
 export default module.exports;
 ${named.map((name, i) => `const __lg_export_${i} = module.exports[${JSON.stringify(name)}];`).join("\n")}
 ${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}`).join(", ")} };` : ""}
 `
+}
+
+/**
+ * Rewrites `require("x")` calls in an ES module (e.g. `import React from "react"` next to
+ * `require("./global.css")` or `const logo = require("./logo.png")`, which webpack accepted) to
+ * imports, so the module also runs unbundled in development, where `require` is not defined (in
+ * the browser and in Vite's SSR module runner). Only calls with a static string are rewritten; the
+ * imports are hoisted, so the required modules are evaluated before the module, not at the call.
+ * Scopes that bind `require` themselves are left alone.
+ */
+export function transformRequireInEsm(code: string, id: string) {
+  if (!/\brequire\s*\(/.test(code)) return null
+  const file = id.split("?")[0]!
+  const calls = findStaticRequires(code, file, "module")
+  if (!calls?.length) return null
+  const s = new MagicString(code)
+  const locals = new Map<string, string>()
+  const imports: string[] = []
+  for (const call of calls) {
+    let local = locals.get(call.spec)
+    if (!local) {
+      local = `__lg_esm_req_${locals.size}`
+      locals.set(call.spec, local)
+      imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
+      imports.push(`const ${local} = __lg_interop(${local}__ns);`)
+    }
+    s.overwrite(call.start, call.end, local)
+  }
+  s.prepend(`${imports.join("\n")}\n${REQUIRE_INTEROP}\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
+
+/**
+ * The `require("x")` calls with a static string (or a template literal without expressions) that
+ * refer to the global `require`, not to one a surrounding scope binds (a parameter, or a declaration
+ * in the function or file outside nested functions; block scoping is not distinguished). `null` if
+ * the code does not parse, or (for `"module"`) has no import/export statements.
+ */
+function findStaticRequires(
+  code: string,
+  file: string,
+  sourceType: "module" | "commonjs",
+): { start: number; end: number; spec: string }[] | null {
+  let parsed: any
+  try {
+    // "commonjs" accepts top-level `return`
+    parsed = parseSync(file, code, { lang: langFor(file), sourceType } as any)
+  } catch {
+    return null
+  }
+  if (parsed.errors?.length) return null
+  if (sourceType === "module" && !parsed.module?.hasModuleSyntax) return null
+  const program = parsed.program
+
+  // 1. the scopes (the program and functions) that bind `require`
+  const binding = new Set<any>()
+  const scopes: any[] = [program]
+  const bind = (n: any) => isRequireId(n) && binding.add(scopes[scopes.length - 1])
+  const enterFn = (fn: any) => {
+    scopes.push(fn)
+    if (fn.params.some(isRequireId)) binding.add(fn)
+  }
+  const exitFn = () => scopes.pop()
+  new Visitor({
+    FunctionDeclaration(fn) {
+      bind(fn.id) // in the enclosing scope
+      enterFn(fn)
+    },
+    "FunctionDeclaration:exit": exitFn,
+    FunctionExpression: enterFn,
+    "FunctionExpression:exit": exitFn,
+    ArrowFunctionExpression: enterFn,
+    "ArrowFunctionExpression:exit": exitFn,
+    VariableDeclarator: (n) => bind(n.id),
+    ClassDeclaration: (n) => bind(n.id),
+    CatchClause: (n) => bind(n.param),
+    ImportSpecifier: (n) => bind(n.local),
+    ImportDefaultSpecifier: (n) => bind(n.local),
+    ImportNamespaceSpecifier: (n) => bind(n.local),
+  }).visit(program)
+  if (binding.has(program)) return []
+
+  // 2. calls outside those scopes
+  const calls: { start: number; end: number; spec: string }[] = []
+  let shadowed = 0
+  const enter = (fn: any) => binding.has(fn) && shadowed++
+  const exit = (fn: any) => binding.has(fn) && shadowed--
+  new Visitor({
+    FunctionDeclaration: enter,
+    "FunctionDeclaration:exit": exit,
+    FunctionExpression: enter,
+    "FunctionExpression:exit": exit,
+    ArrowFunctionExpression: enter,
+    "ArrowFunctionExpression:exit": exit,
+    CallExpression(node) {
+      if (shadowed || !isRequireId(node.callee) || node.arguments.length !== 1) return
+      const arg: any = node.arguments[0]
+      const spec =
+        arg.type === "Literal" && typeof arg.value === "string"
+          ? arg.value
+          : arg.type === "TemplateLiteral" && arg.expressions.length === 0
+            ? arg.quasis[0].value.cooked
+            : null
+      if (spec != null) calls.push({ start: node.start, end: node.end, spec })
+    },
+  }).visit(program)
+  return calls
 }
