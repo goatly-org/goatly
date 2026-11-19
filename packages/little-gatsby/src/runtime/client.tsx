@@ -15,6 +15,7 @@ import {
 import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
+import { rootErrorHandlers } from "./root-error-handlers"
 
 declare global {
   interface Window {
@@ -242,6 +243,7 @@ function defaultRenderer(element: ReactElement, container: Element) {
         reportRecoverableError?.(error, info)
       }
     },
+    ...rootErrorHandlers(runner),
   })
 }
 

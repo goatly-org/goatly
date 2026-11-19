@@ -3,11 +3,17 @@ import type { RendererClient } from "little-gatsby/node"
 import { createRoot, hydrateRoot } from "react-dom/client"
 import { hydrationIssueKind } from "./hydration-kind"
 
-export const mount: RendererClient["mount"] = (element, container, { onRecoverableError }) => {
+export const mount: RendererClient["mount"] = (
+  element,
+  container,
+  { onRecoverableError, onCaughtError, onUncaughtError },
+) => {
   if (container.hasChildNodes())
     hydrateRoot(container, element as any, {
       onRecoverableError: (error: unknown, info?: { componentStack?: string }) =>
         onRecoverableError(error, { ...info, kind: hydrationIssueKind(error) }),
+      onCaughtError,
+      onUncaughtError,
     })
-  else createRoot(container).render(element as any)
+  else createRoot(container, { onCaughtError, onUncaughtError }).render(element as any)
 }

@@ -200,6 +200,12 @@ export interface RendererServer {
   renderDocument(element: import("react").ReactElement): string
 }
 
+/** React 19's `onCaughtError` / `onUncaughtError` root option (`errorBoundary`: caught errors only). */
+export type RootErrorHandler = (
+  error: unknown,
+  errorInfo: { componentStack?: string | null; errorBoundary?: unknown },
+) => void
+
 /** Exports of `runtime.client`. */
 export interface RendererClient {
   mount(
@@ -211,6 +217,12 @@ export interface RendererClient {
         error: unknown,
         info?: { componentStack?: string; kind?: "error" | "warning" },
       ): void
+      /**
+       * Root options for the `onCaughtError` / `onUncaughtError` browser APIs (hydration and an
+       * empty container). `undefined` when no plugin implements the API: keep the default reporting.
+       */
+      onCaughtError?: RootErrorHandler
+      onUncaughtError?: RootErrorHandler
     },
   ): void
 }
