@@ -32,10 +32,11 @@ export default {
 Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `sqliteCacheMb` (SQLite
 page cache per connection, default 64).
 
-At 200k posts (about 600k nodes) the benchmark site built with 3.4 GB peak memory instead of 9.4 GB
-with the memory store, with a similar cold build (546 s vs 570 s) and a faster warm build
-(64 s vs 73 s, one run each); with 100k posts on Node its builds were 8–26% slower than the memory
-store's (3–5% on Bun in the earlier run; see "Large sites" in the main README).
+At 200k posts (about 600k nodes, in an earlier run with older code) the benchmark site built with
+3.4 GB peak memory instead of 9.4 GB with the memory store, with a similar cold build (546 s vs
+570 s) and a faster warm build (64 s vs 73 s, one run each). With 100k posts on Node its builds
+were 8–26% slower than the memory store's; on Bun, in the earlier run, cold and warm builds were
+3–5% and the build with one post edited 42% slower (see "Large sites" in the main README).
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
 cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)

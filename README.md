@@ -161,12 +161,11 @@ store existed (older code, on the same machine type: compare within this table):
 |  100k | LMDB      | Bun     |      220 s |   4.1 GB |     16.7 s |   2.2 GB |
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
-The differences between the stores are small because the datastore itself takes about 2–3% of a
-build's CPU time (2.7% in a profile of a cold build with the logfile store and 100k posts): Markdown
-takes about half, and the plugin cache (remark's ASTs in `.cache/caches.sqlite`) 7–9%. The stores
-that keep nodes out of memory pay with CPU when a query reads every node of a type (e.g.
-`createPages` listing every post), because they decode those nodes; the memory store pays with a
-copy of all nodes in every query worker.
+The datastore itself takes little of a build's CPU time: 2.7% in a profile of a cold build with the
+logfile store and 100k posts, while Markdown takes about half and the plugin cache (remark's ASTs in
+`.cache/caches.sqlite`) 7–9%. The stores that keep nodes out of memory pay with CPU when a query
+reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes;
+the memory store pays with a copy of all nodes in every query worker.
 
 How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
@@ -227,10 +226,11 @@ nodes (older store code: compare within this table):
   (the others are callback or Promise only, unmaintained, or crash on Node 22); it is slower than
   LMDB at writes, random reads, scans and starting query workers, and about as fast to load.
 - **Turso Database** and **libSQL** as engines of the SQLite store: both write nodes more slowly
-  than the built-in `node:sqlite`, and Turso also reads random nodes more slowly (libSQL reads
-  random nodes and scans about as fast; both load 21–27% faster and start query workers slightly
-  faster). Turso writes 16× slower in a plain insert test (106 µs instead of 6.6 µs per row), and
-  its MVCC mode only helps concurrent writers while making reads slower.
+  than the built-in `node:sqlite`, and Turso also reads random nodes more slowly (libSQL scans about
+  as fast and reads random nodes at most 14% more slowly; both load 14–27% faster and start query
+  workers slightly faster; ranges against the two `node:sqlite` variants of that run). Turso writes
+  16× slower in a plain insert test (106 µs instead of 6.6 µs per row), and its MVCC mode only helps
+  concurrent writers while making reads slower.
 - **LevelDB** (classic-level) and **fjall** read synchronously but only write asynchronously, and
   iterate only asynchronously (classic-level) or not at all (fjall). **libmdbx**: the maintained
   binding (mdbxmou) refuses a second open in the same process, so query workers can't share it
@@ -272,13 +272,14 @@ which is what a new image layer (overlayfs copy-up) carries.
 
 With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
 builder that keeps it, the default logfile store fits best: an incremental build loads only its 8 MB
-index (then reads the records it needs) and writes only the changed records and an index log entry,
-with no required native dependency and the lowest peak PSS. LMDB comes close (it reads lazily
-through the memory map), while the memory store reads and rewrites its whole snapshot on every
-build. When the cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount
-exported as an archive), each store's single data file changes on every build, so the whole store is
-transferred and the logfile store is smallest. Either way, the plugin cache (`.cache/caches.sqlite`,
-about 1.9 GB with 100k posts) is the larger part of `.cache`.
+index (then reads the records it needs) and usually writes only the changed records and an index log
+entry (all live records when it compacts the file), with no required native dependency and the
+lowest peak PSS. LMDB comes close (it reads lazily through the memory map), while the memory store
+reads and rewrites its whole snapshot on every build. When the cache travels with the layers
+(`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
+file changes on every build, so the whole store is transferred and the logfile store is smallest.
+Either way, the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger
+part of `.cache`.
 
 ### Why it is faster
 
@@ -485,9 +486,9 @@ export default {
 - `persist()` (before query workers start, at the end of a build, and when develop stops) writes
   little node data unless it compacts the file (below): the last buffered batch (fewer than 1,000
   nodes), the other records are on disk already. It appends the index entries that changed to an
-  index log (a few KB when a few nodes changed) and rewrites the index snapshot only when the log
-  gets long. Query workers load the index and read the same file, so they start in a fraction of a
-  second.
+  index log (under 0.5 MB with one node changed out of 300k) and rewrites the index snapshot only
+  when the log gets long or after a compaction. Query workers load the index and read the same file,
+  so they start in a fraction of a second.
 - An updated node gets a new record. When superseded records take more than 64 MB and a quarter of
   the file, `persist()` copies the live records into a new file.
 - The format does not depend on the runtime. (little-gatsby's cache key does: a build on Bun after
