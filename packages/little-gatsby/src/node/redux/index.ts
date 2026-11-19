@@ -133,11 +133,13 @@ const redirectIndex = new Map<string, Set<string>>()
 let nodeChanges = new Map<string, [string, string] | null>()
 
 export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  resolveDeferredDigests(0)
   return nodeChanges
 }
 
 /** the changes recorded so far; later changes are recorded from scratch (frees the entries) */
 export function takeNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  resolveDeferredDigests(0)
   const taken = nodeChanges
   nodeChanges = new Map()
   return taken
@@ -193,9 +195,31 @@ export function getTypesTick(typeNames: readonly string[]): number {
   return tick
 }
 
-function recordNodeChange(node: Node | undefined) {
+/**
+ * Nodes whose digest is computed later: the datastore's working copies that actions change in place
+ * (`getNodeForUpdate`), which nothing else changes – a node that gets many links or fields is
+ * digested once. The most recently changed come last; at most MAX_DEFERRED are kept.
+ */
+const deferredDigests = new Map<string, Node>()
+const MAX_DEFERRED = 1000
+function resolveDeferredDigests(keep: number) {
+  for (const [id, node] of deferredDigests) {
+    if (deferredDigests.size <= keep) break
+    deferredDigests.delete(id)
+    nodeChanges.set(id, [nodeDigest(node), node.internal.type])
+  }
+}
+
+function recordNodeChange(node: Node | undefined, deferDigest = false) {
   if (node?.id && node.internal?.type) {
-    nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+    if (deferDigest) {
+      deferredDigests.delete(node.id)
+      deferredDigests.set(node.id, node)
+      if (deferredDigests.size > MAX_DEFERRED) resolveDeferredDigests(MAX_DEFERRED)
+    } else {
+      deferredDigests.delete(node.id)
+      nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+    }
     changedTypes.add(node.internal.type)
     nodeChangeCount++
     bumpType(node.internal.type)
@@ -236,7 +260,8 @@ function reduce(s: State, action: Action) {
       const node = action.payload as Node
       const previousType = ds.getNodeType?.(node?.id)
       ds.setNode(node)
-      recordNodeChange(node)
+      // (deferDigest: the payload is the store's working copy)
+      recordNodeChange(node, action.deferDigest === true)
       if (previousType !== undefined && previousType !== node?.internal?.type)
         bumpType(previousType)
       break
@@ -246,6 +271,7 @@ function reduce(s: State, action: Action) {
         // the stored type counts (the payload may be a copy), read before the delete
         const storedType = ds.getNodeType?.((action.payload as Node).id)
         ds.deleteNode(action.payload as Node)
+        deferredDigests.delete((action.payload as Node).id)
         nodeChanges.set((action.payload as Node).id, null)
         nodeChangeCount++
         const type = (action.payload as Node).internal?.type
@@ -442,6 +468,7 @@ export function resetStore() {
   state = initialState()
   redirectIndex.clear()
   nodeChanges.clear()
+  deferredDigests.clear()
   changedTypes.clear()
   typeTicks.clear()
   bumpAllTypes()

@@ -313,12 +313,65 @@ export function createNodeField(
   })
 }
 
+/**
+ * Whether createParentChildLink should add the child to the datastore's working copy of the parent
+ * (`DataStore.getNodeForUpdate`) instead of writing a changed copy of it: for parents linked again
+ * recently (e.g. a JSON or CSV file getting a child per record: each link copied and encoded the
+ * whole parent, quadratic in its children) and not read since (a node read since its last write is
+ * written as a copy of the object read, with any changes made to it, as before).
+ */
+function wantsWorkingCopy(node: { id: string }): boolean {
+  const ds = getDataStore()
+  if (typeof ds.getNodeForUpdate !== "function" || typeof ds.peekNode !== "function") return false
+  if (!recentlyChanged.has(node.id)) {
+    if (recentlyChanged.size >= 10_000) recentlyChanged.clear()
+    recentlyChanged.add(node.id)
+    return false
+  }
+  return ds.peekNode(node.id) === undefined
+}
+/** ids of parents linked to a child recently */
+const recentlyChanged = new Set<string>()
+
+/** child id indexes of `children` arrays (a parent linked to many children, e.g. a JSON file's rows) */
+const childIndexes = new WeakMap<string[], { ids: Set<string>; length: number; last: string }>()
+const INDEX_CHILDREN = 32
+/**
+ * `children.includes(id)`, for long arrays with an index of the ids: arrays only grow by
+ * `push()` here, so the index adds the ids pushed since the last call (rebuilt when the array
+ * shrank or its last indexed id changed: a plugin changed it).
+ */
+function hasChild(children: string[], id: string): boolean {
+  if (children.length < INDEX_CHILDREN) return children.includes(id)
+  let index = childIndexes.get(children)
+  if (!index || index.length > children.length || children[index.length - 1] !== index.last) {
+    index = { ids: new Set(), length: 0, last: "" }
+    childIndexes.set(children, index)
+  }
+  for (let i = index.length; i < children.length; i++) index.ids.add(children[i]!)
+  index.length = children.length
+  index.last = children[children.length - 1]!
+  return index.ids.has(id)
+}
+
 export function createParentChildLink(
   { parent, child }: { parent: Node; child: { id: string } },
   plugin?: ActionPlugin | null,
 ) {
   if (!parent || !child) throw new Error(`createParentChildLink requires "parent" and "child"`)
-  if (!parent.children.includes(child.id)) parent.children.push(child.id)
+  if (!hasChild(parent.children, child.id)) parent.children.push(child.id)
+  const work = wantsWorkingCopy(parent) ? getDataStore().getNodeForUpdate!(parent.id) : undefined
+  if (work) {
+    // changed in place: a parent of many children is not copied and encoded for each link
+    if (!hasChild(work.children, child.id)) work.children.push(child.id)
+    store.dispatch({
+      type: "ADD_CHILD_NODE_TO_PARENT_NODE",
+      plugin,
+      payload: work,
+      deferDigest: true,
+    })
+    return
+  }
   const stored = getNode(parent.id)
   // (the stored node with the child, as a copy, like createNodeField)
   const payload =

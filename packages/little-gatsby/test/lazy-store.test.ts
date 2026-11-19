@@ -7,6 +7,8 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { getDataStore, setDataStore } from "../src/node/datastore"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
+import { getNodeChanges } from "../src/node/redux"
+import { nodeDigest } from "../src/node/build/incremental"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
@@ -513,4 +515,115 @@ describe("result cache keys", () => {
       await ds.close()
     })
   }
+})
+
+describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many children (%s)", (kind) => {
+  const storeIn = (name: string): Store =>
+    kind === "lmdb"
+      ? new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 50 })
+      : kind === "logfile"
+        ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 50 })
+        : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 50 })
+  /** the store without working copies: every link writes a changed copy of the parent */
+  const copyPerLink = (target: Store): Store =>
+    new Proxy(target, {
+      get: (t, key) => {
+        if (key === "getNodeForUpdate" || key === "peekNode") return undefined
+        const value = Reflect.get(t, key, t)
+        return typeof value === "function" ? value.bind(t) : value
+      },
+    })
+
+  /** links rows to two parents (like a transformer on data files), with reads and changes between */
+  async function links(workingCopies: boolean) {
+    freshState()
+    const name = `links-${Math.random()}`
+    const raw = storeIn(name)
+    await raw.load()
+    let updates = 0
+    const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
+    ;(raw as any).getNodeForUpdate = (id: string) => (updates++, forUpdate(id))
+    setDataStore((workingCopies ? raw : copyPerLink(raw)) as any)
+    clearQueryEngineCaches()
+    const { createNode, createParentChildLink, deleteNode } = actionsFor("transformer")
+    const ds = getDataStore()
+    const file = (id: string, v = 1) => node("File", id, { v })
+    const p = file("p")
+    const q = file("q")
+    await createNode(p)
+    await createNode(q)
+    const reads: unknown[] = []
+    for (let i = 0; i < 400; i++) {
+      // bursts of links to one parent, the plugin's parent object (like onCreateNode's node)
+      const parent = Math.floor(i / 40) % 2 ? q : p
+      const child = { ...node("Row", `r${i}`, { i }), parent: parent.id }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+      if (i % 25 === 0) createParentChildLink({ parent, child })
+      // a read between links: later links write a copy of what was read, as before
+      if (i % 60 === 30) reads.push(structuredClone(ds.getNode(parent.id)!.children))
+      if (i % 90 === 45) deleteNode(ds.getNode(`r${i - 3}`))
+    }
+    // unchanged (touched), changed (its rows are deleted) and retyped parents
+    await createNode(file("p"))
+    await createNode(file("q", 2))
+    for (let i = 0; i < 50; i++) {
+      const child = { ...node("Row", `s${i}`, { i }), parent: "q" }
+      await createNode(child)
+      createParentChildLink({ parent: ds.getNode("q")!, child })
+    }
+    await createNode(node("Folder", "p", { v: 1 }))
+    const ids = ["p", "q", ...Array.from({ length: 400 }, (_, i) => `r${i}`)]
+    const state = (store: Store) =>
+      JSON.parse(
+        JSON.stringify({
+          nodes: ids.map((id) => store.getNode(id) ?? null),
+          types: store.getTypes().map((t) => [t, store.getNodeIdsByType!(t)]),
+        }),
+      )
+    const changes = [...getNodeChanges()].sort(([a], [b]) => (a < b ? -1 : 1))
+    const live = state(raw)
+    await ds.persist!()
+    await raw.close()
+    const reloaded = storeIn(name)
+    expect(await reloaded.load()).toBe(true)
+    setDataStore(reloaded as any)
+    const restored = state(reloaded)
+    await reloaded.close()
+    return { result: { reads, changes, live, restored }, updates }
+  }
+
+  it("stores the same nodes and node changes as writing a copy of the parent per link", async () => {
+    const copies = await links(false)
+    const working = await links(true)
+    expect(copies.updates).toBe(0)
+    // (the parents linked again took the working copy)
+    expect(working.updates).toBeGreaterThan(300)
+    expect(working.result).toEqual(copies.result)
+    expect(copies.result.live.nodes[1].children).toHaveLength(50)
+    expect(copies.result.restored).toEqual(copies.result.live)
+  })
+
+  it("links thousands of children to one parent in linear time", async () => {
+    freshState()
+    const ds = storeIn(`many-${Math.random()}`)
+    await ds.load()
+    setDataStore(ds as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    const parent = node("File", "data.json", { rows: 20_000 })
+    await createNode(parent)
+    const ids = Array.from({ length: 20_000 }, (_, i) => `row-${i}`)
+    const start = performance.now()
+    for (const id of ids) {
+      const child = { ...node("Row", id, { id }), parent: parent.id }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+    }
+    // (a copy of the parent per link: about 20 s, quadratic)
+    expect(performance.now() - start).toBeLessThan(5000)
+    const stored = ds.getNode(parent.id)!
+    expect(stored.children).toEqual(ids)
+    expect(getNodeChanges().get(parent.id)).toEqual([nodeDigest(stored), "File"])
+    await ds.close()
+  })
 })
