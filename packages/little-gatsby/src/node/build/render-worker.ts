@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
+import type { RendererDescriptor } from "../renderer"
 
 export interface RenderTask {
   pagePath: string
@@ -22,6 +23,8 @@ export interface RendererOptions {
   inlineCss: boolean
   publicDir: string
   generator: string
+  /** gatsby-config `renderer` (resolved) and the site directory, for the Node hooks render workers need */
+  renderer?: { descriptor: RendererDescriptor; root: string }
 }
 
 export interface RenderBatchResult {
@@ -153,7 +156,15 @@ export async function createRenderer(options: RendererOptions) {
 
 if (!isMainThread && parentPort && workerData?.__littleGatsbyRenderWorker) {
   const port = parentPort
-  const rendererPromise = createRenderer(workerData.options as RendererOptions)
+  const options = workerData.options as RendererOptions
+  // externals of the SSR bundle are loaded by this thread: they get the renderer's Node hooks
+  const rendererPromise = options.renderer
+    ? import("../renderer")
+        .then(({ useRenderer }) =>
+          useRenderer(options.renderer!.descriptor, options.renderer!.root),
+        )
+        .then(() => createRenderer(options))
+    : createRenderer(options)
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise

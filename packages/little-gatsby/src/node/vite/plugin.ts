@@ -9,6 +9,7 @@ import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
 import { runtimeDir } from "./paths"
+import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 
 export const VIRTUAL = {
@@ -20,6 +21,9 @@ export const VIRTUAL = {
   redirects: "virtual:little-gatsby/redirects",
   runtimeConfig: "virtual:little-gatsby/runtime-config",
   staticQueryPrefix: "virtual:little-gatsby/static-query/",
+  renderer: "virtual:little-gatsby/renderer",
+  rendererServer: "virtual:little-gatsby/renderer-server",
+  rendererClient: "virtual:little-gatsby/renderer-client",
 } as const
 
 export interface LittleGatsbyPluginContext {
@@ -130,6 +134,10 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
       isServe = config.command === "serve"
     },
     resolveId(id) {
+      // the renderer's runtime modules are real files (see node/renderer.ts)
+      if (id === VIRTUAL.renderer) return slash(getRenderer().runtime.shared)
+      if (id === VIRTUAL.rendererServer) return slash(getRenderer().runtime.server)
+      if (id === VIRTUAL.rendererClient) return slash(getRenderer().runtime.client)
       if (id.startsWith("virtual:little-gatsby/")) return `\0${id}`
       return null
     },

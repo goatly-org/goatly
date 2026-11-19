@@ -4,6 +4,7 @@ import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
+import type { RendererDescriptor } from "../renderer"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -13,6 +14,8 @@ export interface QueryWorkerData {
   componentQueries: Record<string, string>
   /** inference results of the main thread (workers skip scanning all nodes) */
   inferenceFile?: string
+  /** the main thread's resolved renderer (`null`: the built-in one) */
+  renderer: RendererDescriptor | null
 }
 
 export interface WorkerRenderJob {
@@ -106,6 +109,7 @@ async function main(data: QueryWorkerData) {
       prefixPaths: data.prefixPaths,
       workerId: data.workerId,
       inferenceFile: data.inferenceFile,
+      renderer: data.renderer,
     })
 
     type Item = { page: Page; resultHash: string; resultJson?: string }

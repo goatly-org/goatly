@@ -18,7 +18,7 @@ import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
-import { LEGACY_REACT } from "./react-compat"
+import { headMode } from "virtual:little-gatsby/renderer"
 import { HeadPortal } from "./head-sync"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
@@ -209,7 +209,7 @@ export function AppRoot(props: AppRootProps) {
       </div>
       <RouteAnnouncer location={location} />
       {/* one child in both branches: the tree shape (and useId) does not depend on the branch */}
-      {LEGACY_REACT ? <HeadPortal>{head}</HeadPortal> : head}
+      {headMode === "portal" ? <HeadPortal>{head}</HeadPortal> : head}
     </>,
   )
 }
