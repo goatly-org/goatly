@@ -22,6 +22,7 @@ import {
 import type { TypeMetadata } from "./schema/infer"
 import { deleteNode } from "./actions"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { resolveApiFile } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
@@ -236,12 +237,20 @@ async function loadSiteAndPlugins(
   directory: string,
   options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
   dirs: { cacheDir: string; publicDir: string },
+  /** query workers: the main thread's resolved renderer (`null`: the built-in one) */
+  renderer?: RendererDescriptor | null,
 ) {
   const { cacheDir, publicDir } = dirs
   let activity = reporter.activityTimer("load gatsby config")
   activity.start()
   const { config: rawConfig } = await loadConfigFile(directory)
   const config = normalizeConfig(typeof rawConfig === "function" ? await rawConfig({}) : rawConfig)
+  // before any plugin code is loaded: the renderer's Node hooks apply to it
+  try {
+    await useRenderer(renderer === undefined ? config.renderer : (renderer ?? undefined), directory)
+  } catch (e) {
+    reporter.panic((e as Error).message, e as Error)
+  }
   // custom reporter transports (worker threads forward their output to the main thread instead)
   if (config.reporter && isMainThread && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")
@@ -440,6 +449,11 @@ export async function bootstrapWorker(options: {
   workerId: number
   /** inference results of the main thread (v8 serialized) */
   inferenceFile?: string
+  /**
+   * The main thread's resolved renderer (`null`: the built-in one): a gatsby-config evaluated again
+   * here could give other options (e.g. a random id), and the HTML cache key uses the main thread's
+   */
+  renderer?: RendererDescriptor | null
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -455,6 +469,7 @@ export async function bootstrapWorker(options: {
       directory,
       { command: "build", prefixPaths: options.prefixPaths },
       { cacheDir, publicDir },
+      options.renderer,
     )
     await apiRunnerNode("onPluginInit", {})
     const ds = await initDataStore(config, cacheDir)

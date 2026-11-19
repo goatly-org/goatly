@@ -1,5 +1,5 @@
 import { createElement, type ReactElement } from "react"
-import { createRoot, hydrateRoot } from "react-dom/client"
+import { mount } from "virtual:little-gatsby/renderer-client"
 import browserPlugins from "virtual:little-gatsby/browser-plugins"
 import redirects from "virtual:little-gatsby/redirects"
 import runtimeConfig from "virtual:little-gatsby/runtime-config"
@@ -235,16 +235,14 @@ function normalizeNotFound(pathname: string) {
 let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
 
 function defaultRenderer(element: ReactElement, container: Element) {
-  if (container.hasChildNodes()) {
-    hydrateRoot(container, element, {
-      onRecoverableError(error: any, info?: any) {
-        if (process.env.NODE_ENV !== "production") {
-          console.error("[little-gatsby] hydration error", error)
-          reportRecoverableError?.(error, info)
-        }
-      },
-    })
-  } else createRoot(container).render(element)
+  mount(element, container, {
+    onRecoverableError(error: any, info?: any) {
+      if (process.env.NODE_ENV !== "production") {
+        console.error("[little-gatsby] hydration error", error)
+        reportRecoverableError?.(error, info)
+      }
+    },
+  })
 }
 
 /** Starts the Gatsby compatible client runtime. */

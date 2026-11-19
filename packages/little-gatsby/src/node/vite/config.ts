@@ -4,10 +4,11 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
+import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { getRenderer } from "../renderer"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -145,6 +146,9 @@ export async function createViteConfig({
     exclude: [/\/node_modules\//, runtimeRe],
   }) as PluginOption
 
+  const renderer = getRenderer()
+  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
+
   let viteConfig: InlineConfig = {
     configFile: false,
     root: directory,
@@ -159,7 +163,7 @@ export async function createViteConfig({
     define: { ...getDefines(stage), ...webpackCompat.define },
     resolve: {
       alias,
-      dedupe: ["react", "react-dom"],
+      dedupe: rendererConfig.dedupe,
     },
     oxc: {
       // .js/.mjs files with JSX are compiled by the little-gatsby plugin
@@ -178,9 +182,17 @@ export async function createViteConfig({
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
-      exclude: ["little-gatsby", "gatsby"],
+      // (the renderer's modules are scanned as entries instead, see develop/index.ts)
+      exclude: [
+        "little-gatsby",
+        "gatsby",
+        VIRTUAL.renderer,
+        VIRTUAL.rendererServer,
+        VIRTUAL.rendererClient,
+      ],
       entries: [],
     },
     server: {
@@ -190,9 +202,7 @@ export async function createViteConfig({
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
-      external: isBuild
-        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
-        : undefined,
+      external: rendererConfig.ssrExternal,
     },
     build: isSSR
       ? {

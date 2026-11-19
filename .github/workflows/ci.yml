@@ -53,3 +53,6 @@ jobs:
       - name: Build the React 18 fixture with Bun
         working-directory: packages/little-gatsby/test/fixtures/react18
         run: bun --bun ../../../bin/little-gatsby.js build
+      # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
+      - name: Renderer test with Bun
+        run: pnpm vitest run packages/little-gatsby/test/renderer.e2e.test.ts

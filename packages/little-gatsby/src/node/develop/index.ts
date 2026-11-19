@@ -11,6 +11,7 @@ import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
+import { getRenderer } from "../renderer"
 import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
@@ -175,6 +176,11 @@ export async function develop(options: DevelopOptions) {
         ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),
         ...browserFiles,
         clientEntry,
+        // Vite's dependency scan treats the renderer's virtual ids like packages and does not look
+        // into them when little-gatsby is installed in node_modules: so it would not find what they
+        // import (react-dom/client is CommonJS and must be pre-bundled)
+        getRenderer().runtime.shared,
+        getRenderer().runtime.client,
       ]),
     ].map(slash),
   }
