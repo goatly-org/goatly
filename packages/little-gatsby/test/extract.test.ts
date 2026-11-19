@@ -107,13 +107,51 @@ try {} catch (graphql) { graphql(\`{ d }\`) }
 export const query = graphql(\`{ e }\`)`
       expect(extractFromSource("/a.ts", shadowed).tags.map((t) => t.text)).toEqual(["{ e }"])
     })
-    it("requires a string literal as the first argument", () => {
-      const code = `import { graphql } from "gatsby"\nconst q = graphql(\`query { \${field} }\`)`
-      expect(extractFromSource("/a.ts", code).error?.message).toMatch(
-        /first argument of graphql\(\) must be a string literal/,
+    it("requires a string literal as the first argument, and extracts the other documents", () => {
+      const code = `import { graphql, useStaticQuery } from "gatsby"
+const a = graphql(\`query { \${field} }\`)
+const b = graphql(text)
+export const C = () => useStaticQuery(graphql(\`{ site { id } }\`))`
+      const result = extractFromSource("/s/src/c.ts", code)
+      expect(result.error).toBeUndefined()
+      expect(result.callErrors).toHaveLength(2)
+      expect(result.callErrors![0]).toMatch(
+        /^\/s\/src\/c\.ts:2:11: the first argument of graphql\(\) must be a string literal/,
       )
-      const variable = `import { graphql } from "gatsby"\nconst q = graphql(text)`
-      expect(extractFromSource("/a.ts", variable).error).toBeDefined()
+      expect(result.tags.map((t) => [t.kind, t.text])).toEqual([["static", "{ site { id } }"]])
+    })
+    it("finds static queries in variables declared after their use", () => {
+      const code = `import { graphql, useStaticQuery, StaticQuery } from "gatsby"
+export const Seo = () => useStaticQuery(SeoQuery)
+export const Title = () => <StaticQuery query={TitleQuery} render={(d) => d} />
+const SeoQuery = graphql(\`query Seo { site { id } }\`)
+const TitleQuery = graphql\`query Title { site { id } }\`
+function A() { const q = graphql(\`query A { a }\`); return useStaticQuery(q) }
+function B() { const q = graphql(\`query B { b }\`); return q }`
+      expect(extractFromSource("/s/src/c.tsx", code).tags.map((t) => [t.text, t.kind])).toEqual([
+        ["query Seo { site { id } }", "static"],
+        ["query Title { site { id } }", "static"],
+        ["query A { a }", "static"],
+        ["query B { b }", "page"],
+      ])
+    })
+    it("recognizes static queries through optional chains", () => {
+      const code = `import * as Gatsby from "gatsby"
+export const C = () => Gatsby.useStaticQuery(Gatsby?.graphql(\`{ a }\`))`
+      const out = transformGraphQLTags(code, "/s/src/c.ts", { virtualPrefix: "v:" })!
+      expect(out.code).toMatch(/useStaticQuery\(__lg_sq_\d+\)/)
+    })
+    it("shadows by lexical scope", () => {
+      const code = `import { graphql, useStaticQuery } from "gatsby"
+export function C(flag) {
+  if (flag) { const graphql = (q) => q; graphql(\`{ local }\`) }
+  for (const graphql of []) graphql(\`{ loop }\`)
+  class K { static { var graphql = 1; graphql(\`{ staticBlock }\`) } }
+  const E = class graphql { m() { return graphql(\`{ classExpression }\`) } }
+  return useStaticQuery(graphql(\`{ gatsby }\`))
+}
+{ function graphql() {} graphql(\`{ block }\`) }`
+      expect(extractFromSource("/s/src/c.ts", code).tags.map((t) => t.text)).toEqual(["{ gatsby }"])
     })
   })
   it("keeps <html>/<body> inside react-helmet's <Helmet>, which reads them as props", () => {

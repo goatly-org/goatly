@@ -17,6 +17,8 @@ export interface ExtractedTag {
   end: number
   /** for page queries: exported variable name */
   exportName?: string
+  /** a `graphql()` call (gql.tada's form) rather than a tag */
+  call?: boolean
   /** names of operations/fragments in the text */
   operationNames: string[]
   fragmentNames: string[]
@@ -25,7 +27,10 @@ export interface ExtractedTag {
 export interface FileExtractionResult {
   file: string
   tags: ExtractedTag[]
+  /** the file could not be extracted */
   error?: Error
+  /** `graphql()` calls that could not be extracted (the other documents of the file are) */
+  callErrors?: string[]
 }
 
 const GATSBY_MODULES = new Set(["gatsby", "little-gatsby"])
@@ -79,6 +84,8 @@ const EXPRESSION_WRAPPERS = new Set([
   "TSTypeAssertion",
   "TSInstantiationExpression",
   "ParenthesizedExpression",
+  // optional chains: `Gatsby?.graphql(...)`
+  "ChainExpression",
 ])
 
 function unwrapExpression(node: any): any {
@@ -118,46 +125,77 @@ const FUNCTION_TYPES = new Set([
   "FunctionExpression",
   "ArrowFunctionExpression",
 ])
+/** nodes with a scope of their own for `let`, `const`, `class` and (in modules) functions */
+const BLOCK_SCOPES = new Set([
+  "BlockStatement",
+  "StaticBlock",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "SwitchStatement",
+  "CatchClause",
+  "ClassBody",
+  "TSModuleBlock",
+])
 
 /**
- * Source ranges of the functions (and catch clauses) that declare one of `names` themselves – as a
- * parameter or a declaration in their body outside nested functions (block scoping is not
- * distinguished). A `graphql(...)` call inside such a range calls that binding, not the import.
+ * Source ranges of the scopes that declare one of `names` themselves (lexical scopes: functions,
+ * blocks, `for` heads, catch clauses, …; `var` belongs to the function). A `graphql(...)` call inside
+ * such a range calls that binding, not the import.
  */
 function shadowingRanges(program: any, names: Set<string>): Array<[number, number]> {
   const ranges: Array<[number, number]> = []
-  const scopes: any[] = []
-  const bindsInScope = (declared: string[]) => {
-    const scope = scopes[scopes.length - 1]
-    if (scope && declared.some((n) => names.has(n))) ranges.push([scope.start, scope.end])
+  /** the scopes around the visited node; `fn` marks function scopes (and the program) */
+  const scopes: Array<{ node: any; fn: boolean }> = [{ node: program, fn: true }]
+  const declare = (declared: string[], functionScope = false) => {
+    if (!declared.some((n) => names.has(n))) return
+    let i = scopes.length - 1
+    if (functionScope) while (!scopes[i]!.fn) i--
+    // a binding of the program itself is the import (another one would be a redeclaration)
+    if (i > 0) ranges.push([scopes[i]!.node.start, scopes[i]!.node.end])
   }
-  const visit = (node: any) => {
+  const visit = (node: any, parent: any) => {
     if (!node || typeof node !== "object") return
     if (Array.isArray(node)) {
-      for (const child of node) visit(child)
+      for (const child of node) visit(child, parent)
       return
     }
     if (typeof node.type !== "string") return
+    // declarations bind in the enclosing scope
+    if (node.type === "VariableDeclaration")
+      for (const d of node.declarations ?? []) declare(patternNames(d.id), node.kind === "var")
+    if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id)
+      declare([node.id.name])
     const isFunction = FUNCTION_TYPES.has(node.type)
-    if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration")
-      bindsInScope(node.id ? [node.id.name] : [])
-    if (node.type === "VariableDeclarator") bindsInScope(patternNames(node.id))
-    if (isFunction || node.type === "CatchClause") {
-      scopes.push(node)
-      const params = isFunction ? (node.params ?? []) : node.param ? [node.param] : []
-      bindsInScope(params.flatMap((param: any) => patternNames(param)))
-      // a function expression's own name is visible inside it
-      if (node.type === "FunctionExpression" && node.id) bindsInScope([node.id.name])
+    // a function's body block is the function's scope
+    const isScope =
+      isFunction ||
+      node.type === "ClassExpression" ||
+      (BLOCK_SCOPES.has(node.type) && !(FUNCTION_TYPES.has(parent?.type) && parent.body === node))
+    if (isScope) {
+      // (`var` in a static block or namespace belongs to it)
+      scopes.push({
+        node,
+        fn: isFunction || node.type === "StaticBlock" || node.type === "TSModuleBlock",
+      })
+      if (isFunction) {
+        declare((node.params ?? []).flatMap((param: any) => patternNames(param)))
+        // a function expression's own name is visible inside it
+        if (node.type === "FunctionExpression" && node.id) declare([node.id.name])
+      }
+      if (node.type === "CatchClause" && node.param) declare(patternNames(node.param))
+      // a class expression's own name is visible inside it
+      if (node.type === "ClassExpression" && node.id) declare([node.id.name])
     }
     for (const key in node) {
       if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range")
         continue
       const value = node[key]
-      if (value && typeof value === "object") visit(value)
+      if (value && typeof value === "object") visit(value, node)
     }
-    if (isFunction || node.type === "CatchClause") scopes.pop()
+    if (isScope) scopes.pop()
   }
-  visit(program)
+  visit(program, null)
   return ranges
 }
 
@@ -248,13 +286,20 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   }
 
   const staticTagStarts = new Set<number>()
-  const variableInits = new Map<string, any>()
+  /** documents assigned to variables, by name (all of them, in source order) */
+  const variableInits = new Map<string, any[]>()
+  /** variables passed to useStaticQuery / <StaticQuery> before their declaration */
+  const laterStatic = new Set<string>()
   const exportedTags = new Map<number, string>()
 
   walk(program, (node) => {
     if (node.type === "VariableDeclarator" && node.id?.type === "Identifier") {
       const doc = documentNode(node.init)
-      if (doc) variableInits.set(node.id.name, doc)
+      if (doc) {
+        const inits = variableInits.get(node.id.name) ?? []
+        inits.push(doc)
+        variableInits.set(node.id.name, inits)
+      }
     }
     if (
       node.type === "ExportNamedDeclaration" &&
@@ -288,12 +333,21 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     const doc = documentNode(arg)
     if (doc) staticTagStarts.add(doc.start)
     else if (unwrapExpression(arg)?.type === "Identifier") {
-      const init = variableInits.get(unwrapExpression(arg).name)
+      // the latest declaration so far, or the first one after (`const Query = graphql(...)` below
+      // the component that uses it)
+      const name = unwrapExpression(arg).name
+      const init = variableInits.get(name)?.at(-1)
       if (init) staticTagStarts.add(init.start)
+      else laterStatic.add(name)
     }
+  }
+  for (const name of laterStatic) {
+    const init = variableInits.get(name)?.[0]
+    if (init) staticTagStarts.add(init.start)
   }
 
   const tags: ExtractedTag[] = []
+  const callErrors: string[] = []
   let error: Error | undefined
   walk(program, (node) => {
     let text: string
@@ -312,8 +366,9 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
       else if (arg?.type === "TemplateLiteral" && !arg.expressions?.length)
         text = arg.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
       else {
-        error = new Error(
-          `${file}: the first argument of graphql() must be a string literal or a template literal without interpolations ("\${...}"), so that the query can be extracted at build time. Use GraphQL fragments to share query parts.`,
+        const { line, column } = lineColumn(code, node.start)
+        callErrors.push(
+          `${file}:${line}:${column}: the first argument of graphql() must be a string literal or a template literal without interpolations ("\${...}"), so that the query can be extracted at build time. Use GraphQL fragments to share query parts.`,
         )
         return
       }
@@ -328,6 +383,7 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     tags.push({
       kind,
       text,
+      ...(node.type === "CallExpression" ? { call: true } : {}),
       hash: hashQuery(text),
       start: node.start,
       end: node.end,
@@ -336,7 +392,13 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
       fragmentNames,
     })
   })
-  return { file, tags, error }
+  return callErrors.length ? { file, tags, error, callErrors } : { file, tags, error }
+}
+
+function lineColumn(code: string, offset: number) {
+  const before = code.slice(0, offset)
+  const line = before.split("\n").length
+  return { line, column: offset - before.lastIndexOf("\n") }
 }
 
 export const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]

@@ -105,9 +105,6 @@ importers:
 
   packages/little-gatsby:
     dependencies:
-      '@gql.tada/internal':
-        specifier: 1.3.0
-        version: 1.3.0(graphql@16.15.0)(typescript@6.0.3)
       '@sindresorhus/slugify':
         specifier: ^2.2.1
         version: 2.2.1
@@ -117,9 +114,6 @@ importers:
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
-      gql.tada:
-        specifier: ^1.11.5
-        version: 1.11.5(graphql@16.15.0)(typescript@6.0.3)
       graphql:
         specifier: ^16.15.0
         version: 16.15.0
@@ -163,6 +157,9 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@24.19.2)
     devDependencies:
+      '@gql.tada/internal':
+        specifier: 1.3.0
+        version: 1.3.0(graphql@16.15.0)(typescript@6.0.3)
       '@types/picomatch':
         specifier: ^4.0.2
         version: 4.0.3
@@ -184,6 +181,12 @@ importers:
       tsdown:
         specifier: ^0.23.7
         version: 0.23.7(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      typescript-4.9:
+        specifier: npm:typescript@4.9.5
+        version: typescript@4.9.5
       winston:
         specifier: ^3.19.0
         version: 3.19.0
@@ -317,12 +320,6 @@ packages:
       graphql:
         optional: true
 
-  '@0no-co/graphqlsp@1.18.0':
-    resolution: {integrity: sha512-A6ZId4J6l4KxN5ZtTFZaPtZcU0ikx9mB3kTzEVP3ui5c8srtPA1cGXqjhHFBsKt1ZP839RIHy//LrZMmbE4VAw==}
-    peerDependencies:
-      graphql: ^15.5.0 || ^16.0.0 || ^17.0.0
-      typescript: ^5.0.0 || ^6.0.0
-
   '@babel/runtime@7.29.14':
     resolution: {integrity: sha512-Y5tqevQaUAZhhj82BpYMNC1ssvLQTVAfwKdm8iy8qwmhvC2/CpcAu8OC+QEtjM7pMk7knx83u1Qj8gzkicyelw==}
     engines: {node: '>=6.9.0'}
@@ -346,20 +343,6 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
-
-  '@gql.tada/cli-utils@1.9.5':
-    resolution: {integrity: sha512-v/bp+YtSrN9SqekDIGYwvbUQjeh0OQcVcVQVdQ2+uT22ljlyfOP0I/Atl1l1S/CtQtkbMQblQ0c7xtnwWZnG1w==}
-    peerDependencies:
-      '@0no-co/graphqlsp': ^1.16.0
-      '@gql.tada/svelte-support': 1.0.3
-      '@gql.tada/vue-support': 1.0.3
-      graphql: ^15.5.0 || ^16.0.0 || ^17.0.0
-      typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-    peerDependenciesMeta:
-      '@gql.tada/svelte-support':
-        optional: true
-      '@gql.tada/vue-support':
-        optional: true
 
   '@gql.tada/internal@1.3.0':
     resolution: {integrity: sha512-PDxUsI+EVBZlD1orBYuyQ9aDDOB0InQSskATFTfloVID4+BMTvk1HLOW/X12sOftR3rw+0XSdt3uVT7A756Jvg==}
@@ -1604,12 +1587,6 @@ packages:
     resolution: {integrity: sha512-6tfZ91bOr7bOXnK7PRDCGBLa1H4U080YHNaAQ2KsMGlLEzRbk44nsZF2E1IeRc3vtJHPVbKCYgdFbaGO2ljd8g==}
     engines: {node: '>=10.19.0'}
 
-  gql.tada@1.11.5:
-    resolution: {integrity: sha512-O9Wa+tvXnuocp5P/m/1RvPPV71weLq2KgmoYP4GzBwxxHB8QsrTdz9fWyBey89Phpzbi9hmy8AqyV9dO36sq/A==}
-    hasBin: true
-    peerDependencies:
-      typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
@@ -2461,6 +2438,11 @@ packages:
   typedarray-to-buffer@3.1.5:
     resolution: {integrity: sha512-zdu8XMNEDepKKR+XYOXAVPtWui0ly0NtohUscw+UmaHiAWT8hrV1rr//H6V+0DvJ3OQ19S979M0laLfX8rm82Q==}
 
+  typescript@4.9.5:
+    resolution: {integrity: sha512-1FXk9E2Hm+QzZQ7z+McJiHL4NW1F2EzMu9Nq9i3zAaGqibafqYwCVU6WyWAuyQRRzOlxou8xZSyXLEN8oKj24g==}
+    engines: {node: '>=4.2.0'}
+    hasBin: true
+
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
@@ -2679,12 +2661,6 @@ snapshots:
     optionalDependencies:
       graphql: 16.15.0
 
-  '@0no-co/graphqlsp@1.18.0(graphql@16.15.0)(typescript@6.0.3)':
-    dependencies:
-      '@gql.tada/internal': 1.3.0(graphql@16.15.0)(typescript@6.0.3)
-      graphql: 16.15.0
-      typescript: 6.0.3
-
   '@babel/runtime@7.29.14': {}
 
   '@colors/colors@1.6.0': {}
@@ -2712,13 +2688,6 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
-
-  '@gql.tada/cli-utils@1.9.5(@0no-co/graphqlsp@1.18.0(graphql@16.15.0)(typescript@6.0.3))(graphql@16.15.0)(typescript@6.0.3)':
-    dependencies:
-      '@0no-co/graphqlsp': 1.18.0(graphql@16.15.0)(typescript@6.0.3)
-      '@gql.tada/internal': 1.3.0(graphql@16.15.0)(typescript@6.0.3)
-      graphql: 16.15.0
-      typescript: 6.0.3
 
   '@gql.tada/internal@1.3.0(graphql@16.15.0)(typescript@6.0.3)':
     dependencies:
@@ -3614,18 +3583,6 @@ snapshots:
       lowercase-keys: 2.0.0
       p-cancelable: 2.1.1
       responselike: 2.0.1
-
-  gql.tada@1.11.5(graphql@16.15.0)(typescript@6.0.3):
-    dependencies:
-      '@0no-co/graphql.web': 1.3.4(graphql@16.15.0)
-      '@0no-co/graphqlsp': 1.18.0(graphql@16.15.0)(typescript@6.0.3)
-      '@gql.tada/cli-utils': 1.9.5(@0no-co/graphqlsp@1.18.0(graphql@16.15.0)(typescript@6.0.3))(graphql@16.15.0)(typescript@6.0.3)
-      '@gql.tada/internal': 1.3.0(graphql@16.15.0)(typescript@6.0.3)
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - '@gql.tada/svelte-support'
-      - '@gql.tada/vue-support'
-      - graphql
 
   graceful-fs@4.2.12: {}
 
@@ -4640,6 +4597,8 @@ snapshots:
   typedarray-to-buffer@3.1.5:
     dependencies:
       is-typedarray: 1.0.0
+
+  typescript@4.9.5: {}
 
   typescript@6.0.3: {}
 

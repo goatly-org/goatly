@@ -1,7 +1,7 @@
-import { Link, graphql, type HeadProps, type PageProps } from "gatsby"
+import { Link, graphql, type HeadProps, type PageProps, type ResultOf } from "gatsby"
 import { Seo } from "../components/seo"
 
-export default function BlogPost({ data }: PageProps<typeof pageQuery>) {
+export default function BlogPost({ data }: PageProps<ResultOf<typeof pageQuery>>) {
   const post = data.markdownRemark!
   return (
     <article>
@@ -23,7 +23,7 @@ export default function BlogPost({ data }: PageProps<typeof pageQuery>) {
   )
 }
 
-export function Head({ data }: HeadProps<typeof pageQuery>) {
+export function Head({ data }: HeadProps<ResultOf<typeof pageQuery>>) {
   return (
     <Seo
       title={data.markdownRemark!.frontmatter!.title}

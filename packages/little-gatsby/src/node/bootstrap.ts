@@ -406,6 +406,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     staticQueries: new Map(),
     staticQueriesByFile: new Map(),
     fragments: new Map(),
+    usesGraphqlCalls: false,
     errors: 0,
   }
   if (!options.skipPages) {

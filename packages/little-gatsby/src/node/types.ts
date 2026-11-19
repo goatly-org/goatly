@@ -154,9 +154,9 @@ export interface LittleGatsbyExtras {
   gatsbyModuleAlias?: boolean
   /**
    * Generates the declaration file that types `graphql()` documents with gql.tada (default: for
-   * sites with a tsconfig.json, at `src/graphql-env.d.ts`). `false` disables it.
+   * sites with a tsconfig.json, at `src/gatsby-graphql-env.d.ts`). `false` disables it.
    */
-  gqlTada?: boolean | { outputPath?: string }
+  gqlTada?: boolean | { typesOutputPath?: string }
 }
 
 export interface NormalizedConfig extends LittleGatsbyExtras {

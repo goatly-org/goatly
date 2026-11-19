@@ -1,68 +1,68 @@
-// gql.tada typing of `graphql()` documents (see `graphql` in ./index.d.ts and the README).
+// gql.tada typing of `graphql()` documents (see `graphql` in ./index.d.ts and the README), for
+// TypeScript >= 5.0. TypeScript < 5.0 gets ./graphql-tada.ts4.d.ts instead (see package.json).
+import type { StaticQueryDocument } from "./index.js"
 import type {
+  DefinitionDecoration,
   DocumentDecoration,
+  FragmentOf,
   ResultOf,
   TadaDocumentNode,
-  initGraphQLTada,
+  VariablesOf,
+  getDocumentNode,
+  getFragmentsOfDocuments,
   parseDocument,
-} from "gql.tada"
+  schemaOfSetup,
+} from "./vendor/gql-tada.js"
+
+export type { FragmentOf, ResultOf, VariablesOf }
 
 declare global {
   /**
    * The site's GraphQL schema and fragments for `graphql()` documents. little-gatsby generates the
-   * declaration file that fills it (by default `src/graphql-env.d.ts` in TypeScript sites) when
-   * it extracts the queries, in `build` and `develop`.
+   * declaration file that fills it (by default `src/gatsby-graphql-env.d.ts` in TypeScript sites)
+   * when it extracts the queries, in `build` and `develop`.
    */
   interface GatsbyGraphQLTypes {}
   /**
    * TypeScript types of custom GraphQL scalars in `graphql()` results, merged over the defaults
-   * (`Date: string`, `JSON: any`; other custom scalars are `unknown`), e.g.
-   * `interface GatsbyGraphQLScalars { GatsbyImageData: IGatsbyImageData }`.
+   * (`Date: string`, `JSON: any`, `GatsbyImageData` from gatsby-plugin-image if it is installed;
+   * other custom scalars are `unknown`), e.g. `interface GatsbyGraphQLScalars { Upload: File }`.
    */
   interface GatsbyGraphQLScalars {}
 }
 
 type Introspection = GatsbyGraphQLTypes extends { introspection: infer I } ? I : never
 type FragmentSources = GatsbyGraphQLTypes extends { fragments: infer F } ? F : {}
-type Scalars = Omit<{ Date: string; JSON: any }, keyof GatsbyGraphQLScalars> & GatsbyGraphQLScalars
-
-/**
- * Whether `T` is `any`. (Not `0 extends 1 & T`: for a type parameter constrained to `string`,
- * TypeScript reduces `1 & T` to `never` before `any` is substituted.)
- */
-type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false
+type GeneratedScalars = GatsbyGraphQLTypes extends { scalars: infer S } ? S : {}
+type Scalars = Omit<{ Date: string; JSON: any } & GeneratedScalars, keyof GatsbyGraphQLScalars> &
+  GatsbyGraphQLScalars
 
 /** `true` once the declaration file has been generated */
 export type HasGraphQLTypes = [Introspection] extends [never] ? false : true
 
-declare const tada: initGraphQLTada<{
-  introspection: Introspection
-  scalars: Scalars
-  // like Gatsby, results contain the fields of spread fragments
-  disableMasking: true
-}>
+type Schema = schemaOfSetup<{ introspection: Introspection; scalars: Scalars }>
 
 /**
- * gql.tada's document of `Source`, with the fragment documents `Fragments`. (`Fragments` must satisfy
- * the constraint of gql.tada's document overload, `readonly FragmentShape[]`, which is not exported:
- * otherwise the instantiation expression resolves to its cache overload instead.)
+ * gql.tada's document of `Source` with the fragment documents `Fragments`. Fragments are not masked:
+ * like in Gatsby, results contain the fields of the fragments they spread.
  */
-type Document<Source extends string, Fragments extends readonly any[]> = ReturnType<
-  // (the type arguments don't satisfy the constraint of the cache overload, which is skipped)
-  // @ts-ignore
-  typeof tada<Source, Fragments>
+type TadaDocument<Source extends string, Fragments extends readonly unknown[]> = getDocumentNode<
+  parseDocument<Source>,
+  Schema,
+  getFragmentsOfDocuments<Fragments>,
+  true
 >
 
 /** The document of a fragment of the site, with the fragments it spreads */
 type FragmentDocument<Name> = Name extends keyof FragmentSources
   ? FragmentSources[Name] extends readonly [infer Source extends string, ...infer Spreads]
-    ? Document<Source, FragmentDocument<Spreads[number]>[]>
+    ? TadaDocument<Source, FragmentDocument<Spreads[number]>[]>
     : never
   : never
 
 /**
- * The names of the fragments spread in nodes of a document parsed by gql.tada. (Its `kind`s are
- * graphql-js' `Kind` enum members when graphql is installed, string literals otherwise.)
+ * The names of the fragments spread in nodes of a document parsed by gql.tada (its `kind`s are
+ * graphql-js' `Kind` enum members).
  */
 type Spreads<Node> = Node extends readonly unknown[]
   ? Spreads<Node[number]>
@@ -76,52 +76,92 @@ type Spreads<Node> = Node extends readonly unknown[]
         : never
     : never
 
+/** The names of fragment documents */
+type FragmentNames<Fragments extends readonly unknown[]> =
+  Fragments[number] extends DefinitionDecoration<infer Definition>
+    ? Definition extends { fragment: infer Name }
+      ? Name
+      : never
+    : never
+
 /**
- * The typed document of a `graphql()` call: the fragments of the site are available by name (like
- * in Gatsby), fragment documents passed as the second argument too (like in gql.tada). Only the
- * site's fragments that the document spreads are passed to gql.tada (with the ones they spread),
- * so that the cost of a document does not grow with the number of fragments of the site.
+ * A typed `graphql()` document: its result type is `ResultOf<typeof document>`, its variables type
+ * `VariablesOf<typeof document>`. A `StaticQueryDocument`, so it goes wherever a tag's document goes.
  */
-export type GraphQLDocument<
+export interface GraphQLDocument<Result = any, Variables = any, Decoration = void>
+  extends
+    StaticQueryDocument,
+    DocumentDecoration<Result, Variables>,
+    DefinitionDecoration<Decoration> {}
+
+type AsGraphQLDocument<Document> =
+  Document extends TadaDocumentNode<infer Result, infer Variables, infer Decoration>
+    ? GraphQLDocument<Result, Variables, Decoration>
+    : never
+
+/**
+ * The typed document of a `graphql()` call. The fragments of the site can be spread by name (like
+ * in Gatsby), fragment documents passed as the second argument too (like in gql.tada; they take
+ * precedence over site fragments of the same name). Only the site fragments the document spreads
+ * are passed to gql.tada, so that its cost does not grow with the number of fragments of the site.
+ * Until the declaration file exists, the document is typed `any`.
+ */
+export type GraphQLDocumentOf<
   Source extends string,
-  Fragments extends readonly any[] = [],
+  Fragments extends readonly unknown[],
 > = HasGraphQLTypes extends true
-  ? Document<
-      Source,
-      [...FragmentDocument<Spreads<parseDocument<Source>["definitions"]>>[], ...Fragments]
+  ? AsGraphQLDocument<
+      TadaDocument<
+        Source,
+        [
+          ...FragmentDocument<
+            Exclude<Spreads<parseDocument<Source>["definitions"]>, FragmentNames<Fragments>>
+          >[],
+          ...Fragments,
+        ]
+      >
     >
-  : TadaDocumentNode<any, any>
+  : GraphQLDocument<any, any>
 
-/**
- * The result type of a query string, for the `graphql` function of Node APIs (`createPages`):
- * `any` until the declaration file is generated, `unknown` for a string that is not a literal.
- */
-export type GraphQLResultOf<Query> =
-  IsAny<Query> extends true
-    ? any
-    : HasGraphQLTypes extends false
+/** Makes the `source` argument an error when gql.tada can't type the document. */
+export type GraphQLDocumentCheck<
+  Source extends string,
+  Fragments extends readonly unknown[],
+> = HasGraphQLTypes extends true
+  ? [GraphQLDocumentOf<Source, Fragments>] extends [never]
+    ? {
+        "Invalid GraphQL document (a syntax error, or a fragment on a type that does not exist)": never
+      }
+    : unknown
+  : unknown
+
+/** The data of `useStaticQuery(query)`: the result of a typed document, `any` otherwise */
+export type DataOfQuery<Query> = unknown extends Query
+  ? any
+  : Query extends DocumentDecoration<infer Result, any>
+    ? unknown extends Result
       ? any
-      : string extends Query
-        ? unknown
-        : Query extends string
-          ? ResultOf<GraphQLDocument<Query>>
-          : unknown
+      : Result
+    : any
 
 /**
- * The result type of a typed document (`typeof query`), any other type as it is (also types with an
- * index signature, e.g. `Record<string, unknown>`, which has every key).
+ * The data of the `graphql` function of Node APIs (`createPages`) for a query string literal,
+ * without the site's fragments (they aren't available there). `unknown` (as with Gatsby's types)
+ * until the declaration file exists, for strings that aren't literals, and for queries gql.tada
+ * can't type; `any` for `graphql<any>(…)`.
  */
-export type GraphQLData<T> =
-  IsAny<T> extends true
-    ? T
-    : string extends keyof T
-      ? T
-      : "__apiType" extends keyof T
-        ? T extends DocumentDecoration<infer Result, any>
-          ? Result
-          : T
-        : T
+export type NodeQueryData<Query> = unknown extends Query
+  ? any
+  : HasGraphQLTypes extends false
+    ? unknown
+    : string extends Query
+      ? unknown
+      : Query extends string
+        ? [TadaDocument<Query, []>] extends [never]
+          ? unknown
+          : ResultOf<TadaDocument<Query, []>>
+        : unknown
 
-// only the declarations marked `export` are exported (not `tada`, `Document`, …)
+// only the declarations marked `export` are exported (not `Schema`, `TadaDocument`, …)
 // oxlint-disable-next-line unicorn/require-module-specifiers
 export {}

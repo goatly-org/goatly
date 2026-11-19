@@ -7,7 +7,7 @@ import { stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * `graphql()` documents (gql.tada's form) in a TypeScript site: compiled away in develop and build,
- * and src/graphql-env.d.ts regenerated when the fragments or the schema change in develop.
+ * and src/gatsby-graphql-env.d.ts regenerated when the fragments or the schema change in develop.
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -47,12 +47,12 @@ export const sourceNodes = ({ actions, createNodeId, createContentDigest }) => {
   "src/fragments.ts": `import { graphql } from "gatsby"
 export const BookFields = graphql(\`fragment BookFields on Book { title pages }\`)
 `,
-  "src/pages/index.tsx": `import { graphql, useStaticQuery, type PageProps } from "gatsby"
+  "src/pages/index.tsx": `import { graphql, useStaticQuery, type PageProps, type ResultOf } from "gatsby"
 function Title() {
   const data = useStaticQuery(graphql(\`query SiteTitle { site { siteMetadata { title } } }\`))
   return <h1>{data.site!.siteMetadata!.title}</h1>
 }
-export default function Index({ data }: PageProps<typeof query>) {
+export default function Index({ data }: PageProps<ResultOf<typeof query>>) {
   return (
     <main>
       <Title />
@@ -85,7 +85,7 @@ describe("e2e: graphql() documents and their generated types", () => {
   let child: ChildProcess | undefined
   const env = () => {
     try {
-      return fs.readFileSync(path.join(dir, "src/graphql-env.d.ts"), "utf8")
+      return fs.readFileSync(path.join(dir, "src/gatsby-graphql-env.d.ts"), "utf8")
     } catch {
       return ""
     }
@@ -115,7 +115,7 @@ describe("e2e: graphql() documents and their generated types", () => {
     expect(page).toContain("Dune<!-- -->: <!-- -->412<!-- --> pages")
   })
 
-  it("generates src/graphql-env.d.ts with the schema and the fragments", () => {
+  it("generates src/gatsby-graphql-env.d.ts with the schema and the fragments", () => {
     expect(env()).toContain("'Book': { kind: 'OBJECT'; name: 'Book';")
     expect(env()).toContain(`"BookFields": readonly ["fragment BookFields on Book {`)
   })

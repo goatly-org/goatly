@@ -80,6 +80,20 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
   if (raw.plugins !== undefined && !Array.isArray(raw.plugins)) {
     reporter.panic(`"plugins" in gatsby-config must be an array`)
   }
+  const gqlTada = raw.gqlTada ?? undefined
+  if (
+    gqlTada !== undefined &&
+    typeof gqlTada !== "boolean" &&
+    !(
+      typeof gqlTada === "object" &&
+      (gqlTada.typesOutputPath === undefined ||
+        (typeof gqlTada.typesOutputPath === "string" && gqlTada.typesOutputPath.endsWith(".d.ts")))
+    )
+  ) {
+    reporter.panic(
+      `"gqlTada" in gatsby-config must be true, false or { typesOutputPath: "<path>.d.ts" } (the declaration file with the GraphQL types of graphql() queries), got ${JSON.stringify(gqlTada)}`,
+    )
+  }
   const trailingSlash = raw.trailingSlash ?? "always"
   if (!["always", "never", "ignore"].includes(trailingSlash)) {
     reporter.panic(`"trailingSlash" must be one of "always", "never" or "ignore"`)
@@ -107,6 +121,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     jsxRuntime: raw.jsxRuntime ?? "automatic",
     jsxImportSource: raw.jsxImportSource,
     graphqlTypegen,
+    gqlTada,
     flags: raw.flags ?? {},
     mapping: raw.mapping ?? {},
     headers: raw.headers ?? [],
@@ -154,7 +169,7 @@ export function reportIgnoredConfig(config: NormalizedConfig) {
   }
   if (config.graphqlTypegen) {
     reporter.warn(
-      `The "graphqlTypegen" option in gatsby-config is ignored: little-gatsby does not generate Gatsby's \`Queries\` types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. Queries written as \`graphql(\`...\`)\` instead of graphql\`...\` are typed from the site's schema with gql.tada (see "Typed GraphQL" in the little-gatsby README). For \`Queries\` types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
+      `The "graphqlTypegen" option in gatsby-config is ignored: little-gatsby does not generate Gatsby's \`Queries\` types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. Queries written as graphql("...") calls instead of graphql\`...\` tags are typed from the site's schema with gql.tada, in src/gatsby-graphql-env.d.ts (see "Typed GraphQL" in the little-gatsby README). For \`Queries\` types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
     )
   }
 }

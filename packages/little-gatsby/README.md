@@ -525,9 +525,9 @@ function, in [gql.tada](https://gql-tada.0no.co)'s form, and TypeScript infers t
 query from the query and the site's schema:
 
 ```tsx
-import { graphql, useStaticQuery, type PageProps } from "gatsby"
+import { graphql, useStaticQuery, type PageProps, type ResultOf } from "gatsby"
 
-export default function BlogPost({ data }: PageProps<typeof query>) {
+export default function BlogPost({ data }: PageProps<ResultOf<typeof query>>) {
   return <h1>{data.markdownRemark?.frontmatter?.title}</h1> // string (`title: String!`)
 }
 
@@ -561,37 +561,47 @@ function Seo() {
 - `graphql()` calls are extracted and compiled away like the tags: page queries, static queries
   (`useStaticQuery`, `<StaticQuery>`) and fragments, with the same hashes. Only `graphql` imported
   from `"gatsby"` is compiled – not gql.tada's own `graphql`, e.g. for a client of another API. The
-  query must be a string literal (no `${...}`).
+  query must be a string literal (no `${...}`); anything else is a build error.
 - Fragments are global, as in Gatsby: every fragment of the site, its plugins and `.cache/fragments`
   can be spread by name. Fragment documents can also be passed as the second argument, as in gql.tada
-  (`graphql(query, [PostLink])`). Fragments are not masked: results contain their fields, like the data.
-- `PageProps<typeof query>` and `HeadProps<typeof query>` type `data`; `ResultOf<typeof query>` and
-  `VariablesOf<typeof query>` are exported by `"gatsby"`; `useStaticQuery` and `<StaticQuery>` infer
-  their data. In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string
-  literal. Explicit types (`useStaticQuery<Data>(…)`, `PageProps<Data>`, `graphql<Data>(…)`) still
-  win, and tagged templates keep their untyped results.
-- The types come from `src/graphql-env.d.ts`, which little-gatsby writes after extracting the queries
-  in `build` and `develop` (and again in develop when the schema or the fragments change). It is
-  generated for sites with a `tsconfig.json`. Commit it, so that type checks work before the first build:
-  until it exists, documents are typed `any`. `gqlTada: false` in gatsby-config turns it off,
-  `gqlTada: { outputPath: "types/graphql-env.d.ts" }` moves it (your tsconfig must include it), and
-  `gqlTada: true` generates it without a `tsconfig.json`.
-- Custom scalars: `Date` is a `string`, `JSON` is `any`, others are `unknown`. Declare their types in
-  the global `GatsbyGraphQLScalars` interface:
+  (`graphql(query, [PostLink])`); they win over site fragments of the same name. The build still finds
+  fragments by name, so they must be in files it scans (`src/` of the site and its plugins). Fragments
+  are not masked: results contain their fields, like the data.
+- `ResultOf<typeof query>` and `VariablesOf<typeof query>` (exported by `"gatsby"`) give the types of
+  a query's data and variables: `PageProps<ResultOf<typeof query>>`,
+  `HeadProps<ResultOf<typeof query>>`. `useStaticQuery` and `<StaticQuery>` infer their data, and
+  documents are `StaticQueryDocument`s. Explicit types (`useStaticQuery<Data>(…)`, `PageProps<Data>`)
+  still win, and tagged templates keep their untyped results.
+- In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string literal
+  (without the site's fragments, which aren't available there). `graphql<Data>(…)` still sets the type;
+  a result annotated with a type of its own (`const result: { data?: Data } = await graphql(…)`) needs
+  `graphql<Data>(…)` once the types exist. Strings that aren't literals keep `data: unknown`.
+- The types come from `src/gatsby-graphql-env.d.ts`, which little-gatsby writes after extracting the
+  queries in `build` and `develop` (and again in develop when the schema or the fragments change). It
+  is generated for sites with a `tsconfig.json`, and never over a file little-gatsby did not write.
+  Commit it, so that type checks work before the first build: until it exists, documents are typed
+  `any` (and the Node API helper's `data` is `unknown`). `gqlTada: false` in gatsby-config turns it
+  off, `gqlTada: { typesOutputPath: "types/gatsby-graphql-env.d.ts" }` moves it (your tsconfig must include
+  it), and `gqlTada: true` generates it without a `tsconfig.json`.
+- Custom scalars: `Date` is a `string`, `JSON` is `any`, `GatsbyImageData` is gatsby-plugin-image's
+  `IGatsbyImageData` when the plugin is installed, and others are `unknown`. Declare or override types
+  in the global `GatsbyGraphQLScalars` interface:
 
   ```ts
   // src/graphql-scalars.d.ts
-  import type { IGatsbyImageData } from "gatsby-plugin-image"
   declare global {
     interface GatsbyGraphQLScalars {
-      GatsbyImageData: IGatsbyImageData
+      JSON: Record<string, unknown>
     }
   }
+  export {}
   ```
 
-- gql.tada types fields that don't exist as `unknown` (the build reports the invalid query). For
-  diagnostics in the editor, point [GraphQLSP](https://gql-tada.0no.co/get-started/installation) at the
-  GraphiQL endpoint of `gatsby develop` (`/___graphql`).
+- gql.tada types fields that don't exist as `unknown` (the build reports the invalid query); a
+  document it can't parse is a type error at the `graphql()` call.
+- The types need TypeScript ≥ 5.0. With older versions, `graphql()` documents are typed `any` (the
+  rest of the types are as before). gql.tada is not a dependency: its type definitions are included
+  (MIT, `types/vendor/`).
 - Gatsby's `graphqlTypegen` (`Queries.*` types) is not generated.
 
 ### Node datastore

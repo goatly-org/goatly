@@ -6,16 +6,29 @@ import { beforeAll, describe, expect, it } from "vitest"
 const site = path.resolve(import.meta.dirname, "../../../examples/blog")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
-const envFile = path.join(site, "src/graphql-env.d.ts")
+const envFile = path.join(site, "src/gatsby-graphql-env.d.ts")
 const tsrs = path.resolve(import.meta.dirname, "../../../node_modules/.bin/tsrs")
-/** the committed GraphQL types of the blog, before the build */
+/** the committed GraphQL types of the blog */
 let committedEnv: string | undefined
 
 describe("e2e: building the example blog with real Gatsby plugins", () => {
   beforeAll(() => {
+    // the committed file (the one on disk, where git is not available)
     try {
-      committedEnv = fs.readFileSync(envFile, "utf8")
-    } catch {}
+      committedEnv = execFileSync(
+        "git",
+        ["show", "HEAD:examples/blog/src/gatsby-graphql-env.d.ts"],
+        {
+          cwd: site,
+          encoding: "utf8",
+          stdio: "pipe",
+        },
+      )
+    } catch {
+      try {
+        committedEnv = fs.readFileSync(envFile, "utf8")
+      } catch {}
+    }
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
     execFileSync(process.execPath, [bin, "build"], {
@@ -76,7 +89,7 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toContain('window.pagePath="/"')
   })
 
-  it("generates the GraphQL types of graphql() documents (gql.tada) into src/graphql-env.d.ts", () => {
+  it("generates the GraphQL types of graphql() documents (gql.tada) into src/gatsby-graphql-env.d.ts", () => {
     const env = fs.readFileSync(envFile, "utf8")
     expect(env).toContain("interface GatsbyGraphQLTypes {")
     expect(env).toContain("'MarkdownRemarkFrontmatter': { kind: 'OBJECT';")
