@@ -203,7 +203,7 @@ files point to the right lines of Redact's sources. They are in
 [`src/node/redact-patches.ts`](packages/little-gatsby/src/node/redact-patches.ts) and
 [`src/node/redact-patches/`](packages/little-gatsby/src/node/redact-patches), and each was tested
 against the same pages built with the React 19 version (static HTML, hydration, client navigation,
-`develop`). Together they add 3.4 kB (brotli) to the browser bundle, most of it for events in
+`develop`). Together they add 3.9 kB (brotli) to the browser bundle, most of it for events in
 portals (see [JavaScript](#javascript)).
 
 | Area                   | Redact 0.3.1 alone                                                                                                                                                                                                                                                                                                                                                       | With little-gatsby's patch (like React)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -306,10 +306,12 @@ The site is [`examples/benchmark`](examples/benchmark): Markdown posts (`gatsby-
 `gatsby-transformer-remark`) with a page query, `Head` and a layout with `useStaticQuery` on every
 page.
 
-**In short:** Redact ships 55% less JavaScript (little-gatsby's patches included), and pages are hydrated in about half the time with a
-quarter of the script time. On the server, Redact renders a page 13% faster on Node and 2.6× faster on
-Bun. Whole builds barely change on Node (±0% to −3%), because they are dominated by Markdown queries
-and file I/O; re-rendering all pages after a template change is 21% faster on Bun.
+**In short:** Redact ships 54% less JavaScript (little-gatsby's patches included), and pages hydrate
+about a quarter faster with a quarter of the script time. On the server, Redact renders a page 19%
+faster on Node and 2.5× faster on Bun. Whole builds change little (−5% to +4% on Node), because they
+are dominated by Markdown queries and file I/O; re-rendering all pages after a template change is 19%
+faster on Bun. Both versions render a worker's pages one at a time (see
+[render-worker.ts](packages/little-gatsby/src/node/build/render-worker.ts)).
 
 ### JavaScript
 
@@ -318,36 +320,40 @@ the site:
 
 |                                | React 19 raw |    gzip |  brotli | Redact raw |    gzip |  brotli | brotli change |
 | ------------------------------ | -----------: | ------: | ------: | ---------: | ------: | ------: | ------------: |
-| First load of `/` (list page)  |     239.2 kB | 75.6 kB | 65.3 kB |    87.5 kB | 33.0 kB | 29.6 kB |      **−55%** |
-| First load of `/posts/post-1/` |     239.2 kB | 75.6 kB | 65.2 kB |    87.5 kB | 33.0 kB | 29.6 kB |      **−55%** |
-| All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    88.7 kB | 33.8 kB | 30.4 kB |      **−54%** |
+| First load of `/` (list page)  |     239.2 kB | 75.6 kB | 65.3 kB |    89.5 kB | 33.5 kB | 30.2 kB |      **−54%** |
+| First load of `/posts/post-1/` |     239.2 kB | 75.6 kB | 65.2 kB |    89.5 kB | 33.5 kB | 30.2 kB |      **−54%** |
+| All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    90.8 kB | 34.4 kB | 30.9 kB |      **−53%** |
 
 Most of it is the framework: the site's own code and little-gatsby's runtime are the same in both.
-3.4 kB (brotli) of Redact's share are little-gatsby's [patches](#fixed-by-little-gatsby) (without
-them: 76.1 kB raw, 29.0 kB gzip, 26.2 kB brotli, −60%). The largest ones, measured per file
-(minified, brotli): events in portals 1.7 kB, `reconcile.js` (controlled fields, effect order,
-metadata) 0.8 kB, attribute names and `javascript:` URLs 0.7 kB, class components 0.5 kB.
-`redact: { preset: "nano", features: { forwardRef: true } }` (Gatsby's `Link` forwards refs) makes it
-smaller: the first load of `/` is then 70.5 kB raw, 27.3 kB gzip, 24.6 kB brotli (−62% against
-React), and the pages hydrate and navigate without errors.
+3.9 kB (brotli) of Redact's share are little-gatsby's [patches](#fixed-by-little-gatsby) (without
+them: 76.3 kB raw, 29.0 kB gzip, 26.3 kB brotli, −60%). The largest ones, measured per file
+(minified, brotli): events in portals 1.8 kB, `reconcile.js` (controlled fields, effect order,
+metadata) 0.9 kB, hydration 0.7 kB, attribute names and `javascript:` URLs 0.7 kB, class components
+0.5 kB. `redact: { preset: "nano", features: { forwardRef: true } }` (Gatsby's `Link` forwards refs)
+makes it smaller: the first load of `/` is then 72.3 kB raw, 27.8 kB gzip, 25.1 kB brotli (−62%
+against React), and the pages hydrate and navigate without errors.
 
 ### Browser
 
 First load with an empty cache from `gatsby serve` on the same machine, Chromium with the CPU
-throttled 4× (Lighthouse's mobile setting), median of 15 loads per page. "Hydrated" is the time from
-the start of the navigation to `onInitialClientRender`. Script and task times are Chromium's
-main-thread totals (`ScriptDuration`, `TaskDuration`), read once the page is loaded and hydrated, so
-they include a little work after hydration.
+throttled 4× (Lighthouse's mobile setting), median of 15 loads per page, median of three runs per
+version that alternated. "Hydrated" is the time from the start of the navigation to
+`onInitialClientRender`. Script and task times are Chromium's main-thread totals (`ScriptDuration`,
+`TaskDuration`), read once the page is loaded and hydrated, so they include a little work after
+hydration.
 
 |                                                | React 19 |   Redact |   change |
 | ---------------------------------------------- | -------: | -------: | -------: |
-| `/`: hydrated                                  | 280.4 ms | 147.6 ms | **−47%** |
-| `/`: main-thread script time                   | 141.4 ms |  34.3 ms | **−76%** |
-| `/`: main-thread tasks                         | 278.6 ms | 212.7 ms |     −24% |
-| `/posts/post-1/`: hydrated                     | 277.5 ms | 149.6 ms | **−46%** |
-| `/posts/post-1/`: main-thread script time      | 143.1 ms |  32.1 ms | **−78%** |
-| `/posts/post-1/`: main-thread tasks            | 276.9 ms | 196.2 ms |     −29% |
-| Client-side navigation `/` → post (prefetched) |  69.3 ms |  54.2 ms |     −22% |
+| `/`: hydrated                                  | 209.4 ms | 161.2 ms | **−23%** |
+| `/`: main-thread script time                   | 100.6 ms |  28.4 ms | **−72%** |
+| `/`: main-thread tasks                         | 204.8 ms | 173.6 ms |     −15% |
+| `/posts/post-1/`: hydrated                     | 217.8 ms | 158.4 ms | **−27%** |
+| `/posts/post-1/`: main-thread script time      | 102.9 ms |  25.9 ms | **−75%** |
+| `/posts/post-1/`: main-thread tasks            | 216.9 ms | 158.3 ms |     −27% |
+| Client-side navigation `/` → post (prefetched) |  56.9 ms |  52.5 ms |      −8% |
+
+The patches cost little of this: in the same alternating runs, Redact without them hydrated `/` in
+154.5 ms (script 25.0 ms) and `/posts/post-1/` in 153.8 ms (script 24.0 ms), about 4% faster.
 
 ### Server rendering
 
@@ -358,13 +364,14 @@ version.
 
 |                        | React 19 | Redact |   change |
 | ---------------------- | -------: | -----: | -------: |
-| Node: ms per page      |    0.192 |  0.167 |     −13% |
-| Node: pages per second |    5,208 |  5,988 |    1.15× |
-| Bun: ms per page       |    0.224 |  0.087 | **−61%** |
-| Bun: pages per second  |    4,464 | 11,494 | **2.6×** |
+| Node: ms per page      |    0.146 |  0.118 |     −19% |
+| Node: pages per second |    6,849 |  8,475 |    1.24× |
+| Bun: ms per page       |    0.190 |  0.077 | **−59%** |
+| Bun: pages per second  |    5,263 | 12,987 | **2.5×** |
 
 The renderers alone (`renderer-bench.mjs`: a table of N elements rendered with each renderer's
-`renderToPipeableStream`, median):
+`renderToPipeableStream`, median; Redact's published files, without little-gatsby's patches, which
+the page numbers above include):
 
 | elements | Node: React 19 | Node: Redact |  Node | Bun: React 19 | Bun: Redact |   Bun |
 | -------: | -------------: | -----------: | ----: | ------------: | ----------: | ----: |
@@ -389,29 +396,34 @@ On Node:
 
 |                                    |           React 19 |             Redact | change | React PSS | Redact PSS |
 | ---------------------------------- | -----------------: | -----------------: | -----: | --------: | ---------: |
-| Cold build (no `.cache`, `public`) | 47.0 s (46.6–47.4) | 46.4 s (45.3–47.4) |    −1% |  1,668 MB |   1,667 MB |
-| Warm build, nothing changed        |    5.9 s (5.8–6.0) |    5.7 s (5.6–5.7) |    −3% |    748 MB |     757 MB |
-| Warm build, one post edited        |    9.4 s (9.3–9.5) |    9.4 s (9.4–9.6) |    ±0% |    791 MB |     808 MB |
-| Warm build, post template edited   | 10.8 s (10.6–11.1) |  10.4 s (9.9–10.6) |    −3% |    899 MB |     910 MB |
+| Cold build (no `.cache`, `public`) | 37.1 s (36.8–37.4) | 35.1 s (34.8–35.4) |    −5% |  1,727 MB |   1,704 MB |
+| Warm build, nothing changed        |    4.8 s (4.7–4.9) |    4.3 s (4.3–4.5) |   −10% |    750 MB |     780 MB |
+| Warm build, one post edited        |    7.2 s (6.9–7.7) |    7.5 s (6.9–7.8) |   +4%¹ |    798 MB |     833 MB |
+| Warm build, post template edited   |    8.9 s (8.8–9.0) |    9.2 s (9.2–9.3) |   +3%² |    896 MB |     950 MB |
 
 On Bun (`bun --bun gatsby build`):
 
 |                                    |           React 19 |             Redact |   change | React PSS | Redact PSS |
 | ---------------------------------- | -----------------: | -----------------: | -------: | --------: | ---------: |
-| Cold build (no `.cache`, `public`) | 45.7 s (44.2–47.2) | 44.2 s (44.0–44.4) |      −3% |  1,873 MB |   1,786 MB |
-| Warm build, nothing changed        |    4.9 s (4.7–5.0) |    4.9 s (4.8–5.1) |      −1% |    708 MB |     716 MB |
-| Warm build, one post edited        |    6.9 s (6.8–7.2) |    7.2 s (6.9–7.5) |     +4%¹ |    770 MB |     783 MB |
-| Warm build, post template edited   |    7.9 s (7.6–8.1) |    6.2 s (6.2–6.3) | **−21%** |    790 MB |     802 MB |
+| Cold build (no `.cache`, `public`) | 34.2 s (33.8–34.7) | 32.1 s (30.9–33.2) |      −6% |  1,808 MB |   1,812 MB |
+| Warm build, nothing changed        |    3.5 s (3.4–3.6) |    3.5 s (3.4–3.5) |      ±0% |    697 MB |     734 MB |
+| Warm build, one post edited        |    5.2 s (4.8–6.1) |    5.4 s (4.7–5.8) |     +5%³ |    756 MB |     871 MB |
+| Warm build, post template edited   |    6.3 s (6.1–6.4) |    5.1 s (4.8–5.2) | **−19%** |    819 MB |     841 MB |
 
-¹ Within the noise: the first three runs of each version favoured React, the two later alternating
-runs favoured Redact (7.04 and 6.94 s against 7.24 and 7.18 s).
+¹ Within the noise: the runs of both versions span 6.9 to 7.8 s.
+² The Redact runs followed the React runs. Three more runs that alternated between React, Redact and
+Redact without little-gatsby's patches (after another cold build of each) gave medians of 9.5, 9.1
+and 9.1 s: within the noise, and the patches do not slow builds.
+³ Within the noise: the first three runs of each version favoured React, the two later alternating
+runs favoured Redact (4.71 and 5.80 s against 6.11 and 5.97 s).
 
-Where the time goes: a cold build spends about 37–39 s running the 21,022 page queries, mostly
+Where the time goes: a cold build spends about 27–30 s running the 21,022 page queries, mostly
 `gatsby-transformer-remark` parsing Markdown, and the HTML of each page is rendered by the same
-workers in between; reading page-data and writing 21,022 HTML files is a large part of the rest.
-Rendering is 13% faster on Node, which is a few percent of a build at most. The template edit
-re-renders every page from its existing page-data without queries: on Bun, where Redact renders 2.6×
-faster, that build is 21% faster. Memory is the same within a few percent.
+workers in between (9–10 s of worker time with Redact); reading page-data and writing 21,022 HTML
+files is a large part of the rest. Rendering is 19% faster on Node, a few percent of a build at most.
+The template edit re-renders every page from its existing page-data without queries: on Bun, where
+Redact renders 2.5× faster, that build is 19% faster. Peak memory is within −1% and +6% of React's,
+except one-post builds on Bun (+15%).
 
 ### Reproduce
 
