@@ -41,8 +41,16 @@ export interface CompiledQueries {
   staticQueriesByFile: Map<string, string[]>
   /** all fragments by name (global, like in Gatsby), from tags and `graphql()` calls */
   fragments: Map<string, { def: FragmentDefinitionNode; file: string }>
-  /** whether the site has `graphql()` calls (gql.tada's form), not just tags */
-  usesGraphqlCalls: boolean
+  /**
+   * the named queries by name (printed), for `QueryResult<"Name">`; `null` for a name used by
+   * different queries
+   */
+  queries: Map<string, string | null>
+  /**
+   * whether the site uses the typed forms: `graphql()` calls (gql.tada's form) or the name-keyed
+   * types (`QueryResult<"Name">`, …), not just tags
+   */
+  usesGraphqlTypes: boolean
   errors: number
 }
 
@@ -106,7 +114,8 @@ export async function compileFiles(
     staticQueries: new Map(),
     staticQueriesByFile: new Map(),
     fragments,
-    usesGraphqlCalls: false,
+    queries: new Map(),
+    usesGraphqlTypes: false,
     errors: 0,
   }
   const parsed: ParsedTag[] = []
@@ -146,8 +155,9 @@ export async function compileFiles(
       reporter.panicOnBuild({ id: "85911", context: { sourceMessage: message } })
       result.errors++
     }
+    if (extraction.usesRegistry) result.usesGraphqlTypes = true
     for (const tag of extraction.tags) {
-      if (tag.call) result.usesGraphqlCalls = true
+      if (tag.call) result.usesGraphqlTypes = true
       const entry: ParsedTag = { ...tag, file }
       try {
         entry.document = parse(tag.text)
@@ -160,6 +170,14 @@ export async function compileFiles(
         continue
       }
       for (const def of entry.document.definitions) {
+        if (def.kind === Kind.OPERATION_DEFINITION && def.operation === "query" && def.name) {
+          const printed = print(def)
+          const existing = result.queries.get(def.name.value)
+          result.queries.set(
+            def.name.value,
+            existing === undefined || existing === printed ? printed : null,
+          )
+        }
         if (def.kind === Kind.FRAGMENT_DEFINITION) {
           const existing = fragments.get(def.name.value)
           if (existing && print(existing.def) !== print(def)) {

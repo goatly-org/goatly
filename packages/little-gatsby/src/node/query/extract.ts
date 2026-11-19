@@ -31,7 +31,13 @@ export interface FileExtractionResult {
   error?: Error
   /** `graphql()` calls that could not be extracted (the other documents of the file are) */
   callErrors?: string[]
+  /** the file imports the types of the name-keyed registry (`QueryResult<"Name">`, …) */
+  usesRegistry?: boolean
 }
+
+/** the types of "gatsby" that read the queries and fragments of the generated declaration file */
+const REGISTRY_TYPES = new Set(["QueryResult", "QueryVariables", "FragmentResult"])
+const REGISTRY_PATTERN = /\b(QueryResult|QueryVariables|FragmentResult)\b/
 
 const GATSBY_MODULES = new Set(["gatsby", "little-gatsby"])
 
@@ -212,7 +218,7 @@ function shadowingRanges(program: any, names: Set<string>): Array<[number, numbe
  * of another GraphQL API) stays untouched.
  */
 export function extractFromSource(file: string, code: string): FileExtractionResult {
-  if (!code.includes("graphql")) return { file, tags: [] }
+  if (!code.includes("graphql") && !REGISTRY_PATTERN.test(code)) return { file, tags: [] }
   let program: any
   try {
     const result = parseSync(file, code, { lang: sourceLang(file) } as any)
@@ -233,11 +239,20 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   const tagNames = new Set<string>()
   const callNames = new Set<string>()
   const moduleNames = new Set<string>()
+  /** local names of gatsby's useStaticQuery and StaticQuery (they may be aliased) */
+  const hookNames = new Set(["useStaticQuery"])
+  const componentNames = new Set(["StaticQuery"])
+  let usesRegistry = false
   for (const stmt of program.body) {
-    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue
+    if (stmt.type !== "ImportDeclaration") continue
     const fromGatsby = GATSBY_MODULES.has(stmt.source.value)
     for (const spec of stmt.specifiers ?? []) {
-      if (spec.importKind === "type") continue
+      const importedName = spec.imported?.name ?? spec.imported?.value
+      // (type imports included)
+      if (fromGatsby && REGISTRY_TYPES.has(importedName)) usesRegistry = true
+      if (stmt.importKind === "type" || spec.importKind === "type") continue
+      if (fromGatsby && importedName === "useStaticQuery") hookNames.add(spec.local.name)
+      if (fromGatsby && importedName === "StaticQuery") componentNames.add(spec.local.name)
       if (
         fromGatsby &&
         (spec.type === "ImportNamespaceSpecifier" || spec.type === "ImportDefaultSpecifier")
@@ -314,9 +329,9 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     if (node.type === "CallExpression") {
       const callee = node.callee
       const name = callee?.type === "Identifier" ? callee.name : callee?.property?.name
-      if (name === "useStaticQuery" && node.arguments?.[0]) markStatic(node.arguments[0])
+      if (hookNames.has(name) && node.arguments?.[0]) markStatic(node.arguments[0])
     }
-    if (node.type === "JSXOpeningElement" && node.name?.name === "StaticQuery") {
+    if (node.type === "JSXOpeningElement" && componentNames.has(node.name?.name)) {
       for (const attr of node.attributes ?? []) {
         if (
           attr.type === "JSXAttribute" &&
@@ -392,7 +407,13 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
       fragmentNames,
     })
   })
-  return callErrors.length ? { file, tags, error, callErrors } : { file, tags, error }
+  return {
+    file,
+    tags,
+    error,
+    ...(callErrors.length ? { callErrors } : {}),
+    ...(usesRegistry ? { usesRegistry } : {}),
+  }
 }
 
 function lineColumn(code: string, offset: number) {

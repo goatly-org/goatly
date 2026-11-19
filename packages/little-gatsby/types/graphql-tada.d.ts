@@ -26,7 +26,7 @@ declare global {
   /**
    * TypeScript types of custom GraphQL scalars in `graphql()` results, merged over the defaults
    * (`Date: string`, `JSON: any`, `GatsbyImageData` from gatsby-plugin-image if it is installed;
-   * other custom scalars are `unknown`), e.g. `interface GatsbyGraphQLScalars { Upload: File }`.
+   * other custom scalars are `any`), e.g. `interface GatsbyGraphQLScalars { Upload: File }`.
    */
   interface GatsbyGraphQLScalars {}
 }
@@ -134,6 +134,36 @@ export type GraphQLDocumentCheck<
       }
     : unknown
   : unknown
+
+type QueryTable = GatsbyGraphQLTypes extends { queries: infer Q } ? Q : {}
+
+/** The names of the site's named queries (any string until the declaration file exists) */
+export type QueryName = HasGraphQLTypes extends true ? keyof QueryTable & string : string
+/** The names of the site's fragments (any string until the declaration file exists) */
+export type FragmentName = HasGraphQLTypes extends true ? keyof FragmentSources & string : string
+
+type QueryDocument<Name> = Name extends keyof QueryTable
+  ? QueryTable[Name] extends infer Source extends string
+    ? GraphQLDocumentOf<Source, []>
+    : never
+  : never
+
+/**
+ * The data of the site's query named `Name`, in a tag (`graphql\`query Name { ... }\``) or a
+ * `graphql()` call: `PageProps<QueryResult<"Name">>`, `useStaticQuery<QueryResult<"Name">>(...)`.
+ * `any` until the declaration file exists.
+ */
+export type QueryResult<Name extends QueryName> = HasGraphQLTypes extends true
+  ? ResultOf<QueryDocument<Name>>
+  : any
+/** The variables of the site's query named `Name` */
+export type QueryVariables<Name extends QueryName> = HasGraphQLTypes extends true
+  ? VariablesOf<QueryDocument<Name>>
+  : any
+/** The data of the site's fragment named `Name` */
+export type FragmentResult<Name extends FragmentName> = HasGraphQLTypes extends true
+  ? ResultOf<FragmentDocument<Name>>
+  : any
 
 /** The data of `useStaticQuery(query)`: the result of a typed document, `any` otherwise */
 export type DataOfQuery<Query> = unknown extends Query

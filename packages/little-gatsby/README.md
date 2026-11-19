@@ -38,7 +38,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Browsers                        | browserslist + polyfills                                                                                     | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                                                                 |
 | Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                            |
 | `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                  |
-| GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)` queries from the site's schema (generated for TypeScript sites); tagged templates work as before                                                             |
+| GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                             |
 
 ## Performance
 
@@ -505,7 +505,7 @@ const config: GatsbyConfig = {
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
-  gqlTada: true, // GraphQL types of graphql() queries, default: for sites with a tsconfig.json (see below)
+  gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
 }
 export default config
 ```
@@ -572,19 +572,26 @@ function Seo() {
   `HeadProps<ResultOf<typeof query>>`. `useStaticQuery` and `<StaticQuery>` infer their data, and
   documents are `StaticQueryDocument`s. Explicit types (`useStaticQuery<Data>(…)`, `PageProps<Data>`)
   still win, and tagged templates keep their untyped results.
+- Gatsby's tags get types by the names of their queries and fragments: `QueryResult<"Name">`,
+  `QueryVariables<"Name">` and `FragmentResult<"Name">` (exported by `"gatsby"`), e.g.
+  `PageProps<QueryResult<"BlogPostBySlug">>` for `graphql\`query BlogPostBySlug { ... }\``. The tags stay
+  as they are, so the code still runs with Gatsby (whose types don't have these names). A name used by
+  different queries is left out, with a warning.
 - In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string literal
   (without the site's fragments, which aren't available there). `graphql<Data>(…)` still sets the type;
   a result annotated with a type of its own (`const result: { data?: Data } = await graphql(…)`) needs
   `graphql<Data>(…)` once the types exist. Strings that aren't literals keep `data: unknown`.
 - The types come from `src/gatsby-graphql-env.d.ts`, which little-gatsby writes after extracting the
-  queries in `build` and `develop` (and again in develop when the schema or the fragments change). It
-  is generated for sites with a `tsconfig.json`, and never over a file little-gatsby did not write.
+  queries in `build` and `develop` (and again in develop when the schema, the fragments or the queries
+  change). It is generated for sites with a `tsconfig.json` once they use `graphql()` calls or the types
+  above (sites with only tags get no new file), and never over a file little-gatsby did not write.
   Commit it, so that type checks work before the first build: until it exists, documents are typed
   `any` (and the Node API helper's `data` is `unknown`). `gqlTada: false` in gatsby-config turns it
-  off, `gqlTada: { typesOutputPath: "types/gatsby-graphql-env.d.ts" }` moves it (your tsconfig must include
-  it), and `gqlTada: true` generates it without a `tsconfig.json`.
+  off, `gqlTada: { typesOutputPath: "types/gatsby-graphql-env.d.ts" }` moves it (your tsconfig must
+  include it), and `gqlTada: true` generates it in any case. Its header turns off ESLint, oxlint,
+  Biome, Prettier and oxfmt for it. A TypeScript program can only include the file of one site.
 - Custom scalars: `Date` is a `string`, `JSON` is `any`, `GatsbyImageData` is gatsby-plugin-image's
-  `IGatsbyImageData` when the plugin is installed, and others are `unknown`. Declare or override types
+  `IGatsbyImageData` when the plugin is installed, and others are `any` (as in Gatsby's typegen). Declare or override types
   in the global `GatsbyGraphQLScalars` interface:
 
   ```ts

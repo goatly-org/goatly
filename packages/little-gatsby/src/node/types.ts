@@ -153,8 +153,9 @@ export interface LittleGatsbyExtras {
   /** Enable Gatsby module aliasing for Node plugins (`require("gatsby/graphql")` etc). Default true */
   gatsbyModuleAlias?: boolean
   /**
-   * Generates the declaration file that types `graphql()` documents with gql.tada (default: for
-   * sites with a tsconfig.json, at `src/gatsby-graphql-env.d.ts`). `false` disables it.
+   * Generates the declaration file that types `graphql()` documents and `QueryResult<"Name">` with
+   * gql.tada (default: for sites with a tsconfig.json that use them, at
+   * `src/gatsby-graphql-env.d.ts`). `true` generates it in any case, `false` never.
    */
   gqlTada?: boolean | { typesOutputPath?: string }
 }

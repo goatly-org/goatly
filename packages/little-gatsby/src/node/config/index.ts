@@ -169,7 +169,7 @@ export function reportIgnoredConfig(config: NormalizedConfig) {
   }
   if (config.graphqlTypegen) {
     reporter.warn(
-      `The "graphqlTypegen" option in gatsby-config is ignored: little-gatsby does not generate Gatsby's \`Queries\` types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. Queries written as graphql("...") calls instead of graphql\`...\` tags are typed from the site's schema with gql.tada, in src/gatsby-graphql-env.d.ts (see "Typed GraphQL" in the little-gatsby README). For \`Queries\` types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
+      `The "graphqlTypegen" option in gatsby-config is ignored: little-gatsby does not generate Gatsby's \`Queries\` types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. Instead, queries written as graphql("...") calls are typed from the site's schema with gql.tada, and tags with QueryResult<"QueryName"> from "gatsby" (types in src/gatsby-graphql-env.d.ts) (see "Typed GraphQL" in the little-gatsby README). For \`Queries\` types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
     )
   }
 }

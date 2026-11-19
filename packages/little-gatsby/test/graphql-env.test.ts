@@ -81,10 +81,23 @@ describe("GraphQL types for graphql() (gql.tada)", () => {
     expect(out).not.toMatch(/Cycle|Dangling/)
     // a global script: no imports or exports, whatever name little-gatsby is installed under
     expect(out).not.toMatch(/^\s*(import|export)\b/m)
-    expect(out).not.toContain("scalars:")
+    expect(out).toContain("  scalars: {};\n")
+    expect(out).toContain("  queries: {};\n}")
     expect(await renderGraphQLEnv(schema, new Map())).toContain("fragments: {};")
-    expect(await renderGraphQLEnv(schema, new Map(), { GatsbyImageData: "Img" })).toContain(
-      `  scalars: {\n    "GatsbyImageData": Img;\n  };\n}`,
+    const withAll = await renderGraphQLEnv(
+      schema,
+      new Map(),
+      { GatsbyImageData: "Img", Upload: "any" },
+      new Map<string, string | null>([
+        ["Seo", "query Seo {\n  site {\n    id\n  }\n}"],
+        ["Dup", null],
+        ["Index", "query Index {\n  site {\n    id\n  }\n}"],
+      ]),
+    )
+    expect(withAll).toContain(`  scalars: {\n    "GatsbyImageData": Img;\n    "Upload": any;\n  };`)
+    // sorted, printed; a name used by different queries is left out
+    expect(withAll).toContain(
+      `  queries: {\n    "Index": "query Index {\\n  site {\\n    id\\n  }\\n}";\n    "Seo": "query Seo {\\n  site {\\n    id\\n  }\\n}";\n  };\n}`,
     )
   })
 
@@ -234,7 +247,16 @@ import { graphql, useStaticQuery, StaticQuery, type PageProps, type HeadProps, t
 type IsAny<T> = 0 extends 1 & T ? true : false
 export function expectType<T>(_value: T) {}
 `
-    const env = () => renderGraphQLEnv(schema, siteFragments, { GatsbyImageData: "{ images: 1 }" })
+    const queries = new Map<string, string | null>([
+      ["TaggedSeo", "query TaggedSeo { site { siteMetadata { title description } } }"],
+      [
+        "TaggedPost",
+        "query TaggedPost($id: String) { markdownRemark(id: { eq: $id }) { ...PostLink } }",
+      ],
+      ["Duplicate", null],
+    ])
+    const env = () =>
+      renderGraphQLEnv(schema, siteFragments, { GatsbyImageData: "{ images: 1 }" }, queries)
 
     it("types graphql() documents with the site's schema and fragments", async () => {
       const errors = typecheck({
@@ -306,6 +328,28 @@ expectType<{ doesNotExist: unknown } | null>(useStaticQuery(graphql(\`{ site { d
 // a document gql.tada can't type is an error at the call
 // @ts-expect-error a syntax error
 graphql(\`{ site { \`)
+// an annotation doesn't override the query's data
+// @ts-expect-error description is a string
+const annotated: { site: { siteMetadata: { description: number } } } = useStaticQuery(seo)
+`,
+        "src/tagged.tsx": `${common}
+import type { QueryResult, QueryVariables, FragmentResult } from "gatsby"
+// Gatsby's tags get types by the names of their queries and fragments
+export const query = graphql\`query TaggedPost($id: String) { markdownRemark(id: { eq: $id }) { ...PostLink } }\`
+export default function Page({ data }: PageProps<QueryResult<"TaggedPost">>) {
+  expectType<string>(data.markdownRemark!.fields!.slug)
+  expectType<string>(data.markdownRemark!.frontmatter!.title)
+  const notAny: IsAny<typeof data> = false
+  return null
+}
+const seo = useStaticQuery<QueryResult<"TaggedSeo">>(graphql\`query TaggedSeo { site { siteMetadata { title description } } }\`)
+expectType<string>(seo.site!.siteMetadata!.description)
+const variables: QueryVariables<"TaggedPost"> = { id: "1" }
+const link: FragmentResult<"PostLink"> = { fields: { slug: "/" }, frontmatter: { title: "t" } }
+// @ts-expect-error a query that doesn't exist (or whose name is used by different queries)
+type Missing = QueryResult<"Duplicate">
+// @ts-expect-error a fragment that doesn't exist
+type MissingFragment = FragmentResult<"Nope">
 `,
         "src/gatsby-node.ts": `${common}
 interface Variables { id: string }

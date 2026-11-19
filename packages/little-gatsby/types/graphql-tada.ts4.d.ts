@@ -32,3 +32,8 @@ export type GraphQLDocumentCheck<
 > = unknown
 export type DataOfQuery<Query> = any
 export type NodeQueryData<Query> = unknown extends Query ? any : unknown
+export type QueryName = string
+export type FragmentName = string
+export type QueryResult<Name extends string> = any
+export type QueryVariables<Name extends string> = any
+export type FragmentResult<Name extends string> = any

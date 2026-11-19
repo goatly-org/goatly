@@ -17,11 +17,16 @@ import type { IncomingMessage, ServerResponse } from "http"
 import type { Reporter } from "./reporter.js"
 import type {
   DataOfQuery,
+  FragmentName,
   FragmentOf,
+  FragmentResult,
   GraphQLDocument,
   GraphQLDocumentCheck,
   GraphQLDocumentOf,
   NodeQueryData,
+  QueryName,
+  QueryResult,
+  QueryVariables,
   ResultOf,
   VariablesOf,
 } from "./graphql-tada.js"
@@ -33,6 +38,8 @@ export type { VariablesOf }
 /** The result type of a `graphql()` fragment document (fragments are not masked) */
 export type { FragmentOf }
 export type { GraphQLDocument }
+/** The data of the site's query named `Name` (tag or `graphql()` call): `QueryResult<"Name">` */
+export type { QueryResult, QueryVariables, FragmentResult, QueryName, FragmentName }
 
 /** Minimal OpenTracing span (tracing is a no-op in little-gatsby) */
 export interface Span {
@@ -166,7 +173,13 @@ export const useStaticQuery: <
   TQuery extends StaticQueryDocument = StaticQueryDocument,
 >(
   query: TQuery,
-) => [TData] extends [never] ? DataOfQuery<TQuery> : TData
+) => [TData] extends [never] ? DataOfQuery<TQuery> : NoInferData<TData>
+
+/**
+ * `T`, not inferred from the contextual type (so that `const data: Wrong = useStaticQuery(query)`
+ * doesn't override a typed query's data). TypeScript 5.4's `NoInfer`, for older versions.
+ */
+type NoInferData<T> = [T][T extends any ? 0 : never]
 
 export const parsePath: (path: string) => WindowLocation
 
@@ -540,9 +553,10 @@ export interface GatsbyConfig {
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
   /**
-   * The declaration file that types `graphql()` queries with gql.tada, written when the queries are
-   * extracted (default: for sites with a tsconfig.json, at `src/gatsby-graphql-env.d.ts`). `false`
-   * turns it off, `true` generates it without a tsconfig.json, `typesOutputPath` moves it.
+   * The declaration file that types `graphql()` queries and `QueryResult<"Name">` with gql.tada,
+   * written when the queries are extracted, at `src/gatsby-graphql-env.d.ts`. By default for sites
+   * with a tsconfig.json that use `graphql()` calls or `QueryResult`/`QueryVariables`/
+   * `FragmentResult`; `true` generates it in any case, `false` never, `typesOutputPath` moves it.
    */
   gqlTada?: boolean | { typesOutputPath?: string }
 }

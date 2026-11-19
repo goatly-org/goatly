@@ -141,6 +141,29 @@ export const C = () => Gatsby.useStaticQuery(Gatsby?.graphql(\`{ a }\`))`
       const out = transformGraphQLTags(code, "/s/src/c.ts", { virtualPrefix: "v:" })!
       expect(out.code).toMatch(/useStaticQuery\(__lg_sq_\d+\)/)
     })
+    it("notes imports of the name-keyed types, and aliased useStaticQuery", () => {
+      expect(
+        extractFromSource(
+          "/s/src/a.ts",
+          `import type { QueryResult } from "gatsby"\nexport type D = QueryResult<"A">`,
+        ).usesRegistry,
+      ).toBe(true)
+      expect(
+        extractFromSource("/s/src/a.ts", `import { type FragmentResult, Link } from "gatsby"`)
+          .usesRegistry,
+      ).toBe(true)
+      expect(
+        extractFromSource("/s/src/a.ts", `import type { QueryResult } from "./elsewhere"`)
+          .usesRegistry,
+      ).toBeUndefined()
+      const aliased = `import { graphql, useStaticQuery as useQuery, StaticQuery as SQ } from "gatsby"
+export const A = () => useQuery(graphql\`{ a }\`)
+export const B = () => <SQ query={graphql\`{ b }\`} render={(d) => d} />`
+      expect(extractFromSource("/s/src/a.tsx", aliased).tags.map((t) => t.kind)).toEqual([
+        "static",
+        "static",
+      ])
+    })
     it("shadows by lexical scope", () => {
       const code = `import { graphql, useStaticQuery } from "gatsby"
 export function C(flag) {
