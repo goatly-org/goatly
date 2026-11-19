@@ -38,7 +38,7 @@ function createSelector(by: string, value: unknown): Record<string, any> {
   return filter
 }
 
-export function linkResolver(
+function linkResolver(
   options: { by?: string; from?: string; fromNode?: boolean; type?: any },
   fieldConfig: any,
 ) {
@@ -83,10 +83,7 @@ export function linkResolver(
   }
 }
 
-export function fileByPathResolver(
-  options: { from?: string; fromNode?: boolean },
-  fieldConfig: any,
-) {
+function fileByPathResolver(options: { from?: string; fromNode?: boolean }, fieldConfig: any) {
   return async function resolveFileByPath(source: any, args: any, context: any, info: any) {
     const resolver = fieldConfig.resolve || defaultFieldResolver
     const fieldValue = await resolver(source, args, context, withFrom(info, options))
@@ -202,7 +199,7 @@ export const builtInFieldExtensions: Record<string, FieldExtension> = {
 }
 
 /** Type-level directives (no extend function). */
-export const typeExtensionDirectiveSDL = `
+const typeExtensionDirectiveSDL = `
 directive @infer on OBJECT
 directive @dontInfer on OBJECT
 directive @mimeTypes(types: [String!]! = []) on OBJECT

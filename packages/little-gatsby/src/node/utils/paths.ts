@@ -35,14 +35,6 @@ export function trailingSlashRedirect(pathname: string, option?: TrailingSlash):
   return canonical !== pathname ? canonical : null
 }
 
-/** Normalizes a page path for lookups: ensures a leading slash and strips pathPrefix. */
-export function stripPrefix(p: string, prefix = ""): string {
-  if (!prefix) return p
-  if (p === prefix) return "/"
-  if (p.startsWith(`${prefix}/`)) return p.slice(prefix.length)
-  return p
-}
-
 /** `/blog/hello/` → `blog/hello/index.html`, `/404.html` → `404.html` */
 export function generateHtmlPath(dir: string, pagePath: string): string {
   let outputFileName = pagePath.replace(/^(\/|\\)/, "")
@@ -53,7 +45,7 @@ export function generateHtmlPath(dir: string, pagePath: string): string {
 }
 
 /** `/` → `index`, `/blog/` → `blog`, used for page-data paths. */
-export function fixedPagePath(pagePath: string): string {
+function fixedPagePath(pagePath: string): string {
   return pagePath === "/" ? "index" : pagePath
 }
 
@@ -103,8 +95,4 @@ function simpleHash(s: string): string {
   let h = 0
   for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0
   return (h >>> 0).toString(36)
-}
-
-export function isRelativeOrAbsolute(p: string): boolean {
-  return p.startsWith(".") || path.isAbsolute(p)
 }

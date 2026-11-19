@@ -147,14 +147,14 @@ export function collectTypeMetadata(typeName: string): TypeMetadata {
 }
 
 const VALID_NAME = /^[_a-zA-Z][_a-zA-Z0-9]*$/
-export function createFieldName(key: string): string {
+function createFieldName(key: string): string {
   if (VALID_NAME.test(key)) return key
   let name = key.replace(/[^_a-zA-Z0-9]/g, "_")
   if (/^[0-9]/.test(name)) name = `_${name}`
   return name
 }
 
-export function createTypeName(selector: string): string {
+function createTypeName(selector: string): string {
   const keys = selector.split(".")
   const suffix = keys
     .slice(1)
@@ -325,7 +325,7 @@ function fieldConfigFor(
   return { type: scalarFor(kind) }
 }
 
-export function addInferredFieldsToTC(
+function addInferredFieldsToTC(
   tc: ObjectTypeComposer<any, any>,
   fields: Record<string, Descriptor>,
   selectorPrefix: string,

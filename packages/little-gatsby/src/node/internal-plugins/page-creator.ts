@@ -301,6 +301,3 @@ export function createPageCreatorPlugin(
     },
   }
 }
-
-/** exported for the dev server (page file watching) */
-export { findPageFiles }

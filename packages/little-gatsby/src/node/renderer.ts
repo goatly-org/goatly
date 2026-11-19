@@ -26,12 +26,9 @@ export interface RendererDescriptor {
   options?: unknown
 }
 
-export type RendererFactory = (
-  options: unknown,
-  context: RendererContext,
-) => Renderer | Promise<Renderer>
+type RendererFactory = (options: unknown, context: RendererContext) => Renderer | Promise<Renderer>
 
-export interface RendererContext {
+interface RendererContext {
   /** the site directory */
   root: string
   /**
@@ -41,7 +38,7 @@ export interface RendererContext {
   reporter: RendererReporter
 }
 
-export interface RendererReporter {
+interface RendererReporter {
   info(message: string): void
   warn(message: string): void
   error(message: string, error?: unknown): void
@@ -79,13 +76,13 @@ export interface Renderer {
   cacheKey?: string
 }
 
-export interface RendererViteContext {
+interface RendererViteContext {
   stage: "develop" | "develop-html" | "build-javascript" | "build-html"
   isBuild: boolean
   root: string
 }
 
-export interface RendererViteConfig {
+interface RendererViteConfig {
   /** Added after little-gatsby's own plugins. */
   plugins?: PluginOption[]
   /** Packages that must resolve to one copy (`resolve.dedupe`). */
@@ -100,7 +97,7 @@ export interface RendererViteConfig {
   ownedSpecifiers?: string[]
 }
 
-export interface RendererNodeHooks {
+interface RendererNodeHooks {
   /** Maps a bare specifier to an absolute file, or returns undefined to leave it alone. */
   resolve?(specifier: string): string | undefined
   /**
@@ -116,7 +113,7 @@ export interface RendererNodeHooks {
 }
 
 /** The built-in renderer: react-dom 18 or 19. */
-export const reactRenderer: Renderer = {
+const reactRenderer: Renderer = {
   name: "react",
   runtime: {
     shared: path.join(runtimeDir, "renderers", "react.js"),
@@ -154,7 +151,7 @@ export function validateRendererConfig(value: unknown): string[] {
 }
 
 /** The descriptor with `module` as an absolute path, so that any thread can import it. */
-export async function resolveRendererDescriptor(
+async function resolveRendererDescriptor(
   descriptor: RendererDescriptor,
   root: string,
 ): Promise<RendererDescriptor> {

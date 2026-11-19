@@ -67,7 +67,7 @@ function collectHeadNodes(root: Element, out: Element[], ids: Map<string, number
 }
 
 /** Makes the `[data-gatsby-head]` elements of `document.head` equal to what the Head export rendered. */
-export function syncHeadElements(container: Element) {
+function syncHeadElements(container: Element) {
   const next = collectHeadNodes(container, [], new Map())
   for (const existing of Array.from(document.head.querySelectorAll(`[${HEAD_ATTRIBUTE}]`))) {
     const index = next.findIndex((node) => isEqualHeadNode(existing, node))

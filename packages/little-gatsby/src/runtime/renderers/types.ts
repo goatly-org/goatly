@@ -32,7 +32,7 @@ export interface RendererShared {
 }
 
 /** Markup with the elements the renderer hoisted out of it (they go into `<head>`). */
-export interface RenderedMarkup {
+interface RenderedMarkup {
   html: string
   /**
    * Markup the renderer hoisted out of `html`, for `<head>` (`""` when it does not hoist). Core

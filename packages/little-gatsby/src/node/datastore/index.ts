@@ -108,6 +108,3 @@ export function lazyNodeList(ids: string[]): Node[] {
     },
   })
 }
-export const getTypes = (): string[] => current.getTypes()
-export const countNodes = (type?: string) => current.countNodes(type)
-export const iterateNodesByType = (type: string) => current.iterateNodesByType(type)

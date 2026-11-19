@@ -35,7 +35,7 @@ const ISO_WEEK = /^\d{4}-?W\d{2}(-?\d)?$/
 const ISO_ORDINAL = /^\d{4}-?\d{3}$/
 
 /** Gatsby's `isDate` – only ISO 8601 strings are inferred as dates. */
-export function looksLikeADate(value: unknown): boolean {
+function looksLikeADate(value: unknown): boolean {
   if (typeof value !== "string" || value.length < 4 || value.length > 40) return false
   const c = value.charCodeAt(0)
   if (!(c === 43 || c === 45 || (c >= 48 && c <= 57))) return false

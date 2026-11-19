@@ -42,7 +42,7 @@ export interface NodeChanges {
   types: Set<string>
 }
 
-export interface PageQueryState {
+interface PageQueryState {
   /** query, variables and component */
   q: string
   /** hash of the result JSON */
@@ -139,7 +139,7 @@ export function computeNodeStates(nodes: Iterable<Node>): NodeStates {
 }
 
 /** adds the nodes (and their types before and after) whose state differs to `changed` */
-export function diffNodeStates(nodes: NodeStates, previous: NodeStates, changed: NodeChanges) {
+function diffNodeStates(nodes: NodeStates, previous: NodeStates, changed: NodeChanges) {
   for (const id in nodes) {
     const [digest, type] = nodes[id]!
     const before = previous[id]

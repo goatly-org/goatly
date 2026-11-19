@@ -222,7 +222,7 @@ function createNodeActions(
   return { actions, created: node }
 }
 
-export function createNode(
+function createNode(
   node: any,
   plugin?: ActionPlugin | null,
   actionOptions: ActionOptions = {},
@@ -261,14 +261,14 @@ export function deleteNode(nodeOrId: any, plugin?: ActionPlugin | null) {
   store.dispatch(actions)
 }
 
-export function touchNode(nodeOrId: any, plugin?: ActionPlugin | null) {
+function touchNode(nodeOrId: any, plugin?: ActionPlugin | null) {
   // Gatsby < 3 signature: touchNode({ nodeId })
   const id = typeof nodeOrId === "string" ? nodeOrId : (nodeOrId?.id ?? nodeOrId?.nodeId)
   if (!id) return
   store.dispatch({ type: "TOUCH_NODE", plugin, payload: id, typeName: nodeOrId?.internal?.type })
 }
 
-export function createNodeField(
+function createNodeField(
   { node, name, value }: { node: Node; name?: string; value: unknown },
   plugin?: ActionPlugin | null,
   actionOptions: ActionOptions = {},
@@ -313,7 +313,7 @@ export function createNodeField(
   })
 }
 
-export function createParentChildLink(
+function createParentChildLink(
   { parent, child }: { parent: Node; child: { id: string } },
   plugin?: ActionPlugin | null,
 ) {
@@ -343,11 +343,7 @@ function componentExists(file: string): boolean {
   return exists
 }
 
-export function createPage(
-  page: any,
-  plugin?: ActionPlugin | null,
-  actionOptions: ActionOptions = {},
-) {
+function createPage(page: any, plugin?: ActionPlugin | null, actionOptions: ActionOptions = {}) {
   const name = pluginDisplayName(plugin)
   if (!page?.path) {
     reporter.panic({
@@ -499,7 +495,7 @@ export function deletePage(page: { path: string; component?: string }) {
 
 let warnedSlices = false
 /** Gatsby's `createSlice` – Slices are not supported by little-gatsby (`<Slice>` fails the build). */
-export function createSlice(
+function createSlice(
   input: { id: string; component: string; context?: Record<string, unknown> },
   plugin?: ActionPlugin | null,
 ) {
@@ -510,7 +506,7 @@ export function createSlice(
   )
 }
 
-export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlugin | null) {
+function createRedirect(redirect: Record<string, any>, plugin?: ActionPlugin | null) {
   const { fromPath, toPath, isPermanent = false, redirectInBrowser = false, ...rest } = redirect
   if (!fromPath || !toPath) reporter.panic(`createRedirect requires "fromPath" and "toPath"`)
   const { program, config } = store.getState()
@@ -593,7 +589,7 @@ export const publicActions = {
     store.dispatch({ type: "ENABLE_STATEFUL_SOURCE_PLUGIN", plugin }),
 }
 
-export const restrictedActions = {
+const restrictedActions = {
   createTypes: (types: unknown, plugin?: ActionPlugin | null) =>
     store.dispatch({ type: "CREATE_TYPES", plugin, payload: types }),
   createFieldExtension: (extension: any, plugin?: ActionPlugin | null) => {

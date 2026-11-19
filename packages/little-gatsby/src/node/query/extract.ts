@@ -6,7 +6,7 @@ import { murmurhash } from "../utils/murmurhash"
 import { slash } from "../utils/paths"
 import { sourceLang } from "../plugins/static-exports"
 
-export type GraphQLTagKind = "page" | "static" | "fragment"
+type GraphQLTagKind = "page" | "static" | "fragment"
 
 export interface ExtractedTag {
   kind: GraphQLTagKind
@@ -31,7 +31,7 @@ export interface FileExtractionResult {
 const GATSBY_MODULES = new Set(["gatsby", "little-gatsby"])
 
 /** Gatsby-compatible static query hash */
-export function hashQuery(text: string): string {
+function hashQuery(text: string): string {
   return String(murmurhash(text, 0))
 }
 
@@ -194,7 +194,7 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   return { file, tags, error }
 }
 
-export const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
+const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
 
 /**
  * Files scanned for queries & fragments: site src/, plugin src/, page components

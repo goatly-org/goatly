@@ -5,7 +5,7 @@ export interface RuntimePlugin {
 }
 
 /** Merges CommonJS default exports into the namespace so `exports.foo` APIs are found. */
-export function normalizePluginModule(mod: Record<string, any>): Record<string, any> {
+function normalizePluginModule(mod: Record<string, any>): Record<string, any> {
   if (!mod) return {}
   const out: Record<string, any> = { ...mod }
   const def = mod.default

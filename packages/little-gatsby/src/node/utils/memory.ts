@@ -29,7 +29,7 @@ export function parseVmStatAvailableMb(vmStat: string, totalBytes: number): numb
  * on Linux, Activity Monitor's "available" on macOS, os.freemem() elsewhere – bounded by a
  * cgroup / container limit.
  */
-export function availableMemoryMb(): number {
+function availableMemoryMb(): number {
   let available = os.freemem() / MB
   try {
     const meminfo = fs.readFileSync("/proc/meminfo", "utf8")

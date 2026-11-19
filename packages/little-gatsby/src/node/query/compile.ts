@@ -22,7 +22,7 @@ import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
 /** files warned about an exported query outside a page component (once per process) */
 const warnedNonPageQueries = new Set<string>()
 
-export interface StaticQueryInfo {
+interface StaticQueryInfo {
   id: string
   hash: string
   name: string

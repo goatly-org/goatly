@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react"
 
-export interface StaticQueryDataModule {
+interface StaticQueryDataModule {
   /** hash of the query (Gatsby compatible) */
   hash: string
   data: any
@@ -48,7 +48,7 @@ export function useStaticQuery<TData = any>(query: unknown): TData {
   )
 }
 
-export interface StaticQueryProps<T = any> {
+interface StaticQueryProps<T = any> {
   query: unknown
   render?: (data: T) => ReactNode
   children?: (data: T) => ReactNode

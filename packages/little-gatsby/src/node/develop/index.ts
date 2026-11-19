@@ -46,7 +46,7 @@ export interface DevelopOptions {
   onReady?: (server: DevServer) => void
 }
 
-export interface DevServer {
+interface DevServer {
   server: http.Server
   vite: ViteDevServer
   port: number

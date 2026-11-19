@@ -66,7 +66,7 @@ function applyTrailingSlashOptionOnPathnameOnly(path: string, option: string) {
 
 const isAbsolutePath = (path?: string) => path?.startsWith("/")
 
-export function rewriteLinkPath(path: string | number, relativeTo: string): string | number {
+function rewriteLinkPath(path: string | number, relativeTo: string): string | number {
   if (typeof path === "number") return path
   if (!isLocalLink(path)) return path
   const option = getGlobalTrailingSlash()

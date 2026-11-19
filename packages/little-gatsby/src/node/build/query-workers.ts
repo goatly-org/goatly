@@ -28,7 +28,7 @@ export interface QueryWorkersTimings extends WorkerTimings {
   renderJob: number
 }
 
-export interface QueryWorkersRunResult {
+interface QueryWorkersRunResult {
   queryErrors: QueryError[]
   /** the queries that ran, with their data dependencies */
   queries: QueryRecord[]

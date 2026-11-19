@@ -6,7 +6,6 @@
     // each package exports its factory both named and as the default export
     "packages/*/src/index.ts": ["duplicates"],
     "packages/*/types/*.d.ts": ["duplicates"],
-    "packages/little-gatsby/src/node/reporter.ts": ["duplicates"],
     // withAssetPrefix: Gatsby's alias of withPrefix
     "packages/little-gatsby/src/compat/gatsby-node-entry.ts": ["duplicates"],
   },
@@ -55,9 +54,9 @@
       "ignoreUnresolved": ["local-products"],
     },
     "packages/little-gatsby-redact": {
-      // the renderer factory loads its runtime modules and vite.js by path
+      // package.json exports; the renderer factory loads its runtime modules by path
       "entry": [
-        "src/{index,renderer,vite}.ts",
+        "src/{index,renderer}.ts",
         "src/runtime/{shared,server,client}.ts",
         "tsdown.config.ts",
       ],

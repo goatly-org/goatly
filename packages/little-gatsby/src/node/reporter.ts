@@ -11,13 +11,13 @@ import {
   type ReporterTransport,
 } from "./reporter-transports"
 
-export interface ActivityArgs {
+interface ActivityArgs {
   parentSpan?: unknown
   id?: string
   tags?: Record<string, unknown>
 }
 
-export interface ActivityTracker {
+interface ActivityTracker {
   start(): void
   end(): void
   done(): void
@@ -27,7 +27,7 @@ export interface ActivityTracker {
   panicOnBuild(errorMeta: unknown, error?: unknown): void
 }
 
-export interface ProgressActivityTracker extends ActivityTracker {
+interface ProgressActivityTracker extends ActivityTracker {
   tick(increment?: number): void
   total: number
   updateProgress?(value: number): void
@@ -82,7 +82,7 @@ function stripIndent(strings: TemplateStringsArray | string, ...values: unknown[
     .trimEnd()
 }
 
-export class PanicError extends Error {
+class PanicError extends Error {
   isPanic = true
 }
 
@@ -530,6 +530,4 @@ class Reporter {
 }
 
 export type { Reporter }
-export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport }
 export const reporter: Reporter = new Reporter()
-export default reporter

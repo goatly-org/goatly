@@ -77,12 +77,6 @@ export function reattachQueryEngineListeners() {
   emitter.off("SET_SCHEMA", bumpAll)
   emitter.on("SET_SCHEMA", bumpAll)
 }
-export function invalidateQueryCaches() {
-  bumpAll()
-}
-export function getDataVersion() {
-  return dataVersion
-}
 
 /** stamp of caches computed by resolvers (any node change, schema or store) */
 function dataStamp(): string {
@@ -353,7 +347,7 @@ function treeKey(tree: FieldTree): string {
   return parts.join(",")
 }
 
-export function hasCustomResolver(def: GraphQLField<any, any> | undefined): boolean {
+function hasCustomResolver(def: GraphQLField<any, any> | undefined): boolean {
   const resolve: any = def?.resolve
   if (!resolve) return false
   if (resolve.__lgPassthrough) return false
@@ -925,7 +919,7 @@ const lazyResultCache = new Map<
 >()
 const MAX_LAZY_VIEW_SETS = 32
 
-export function clearLazyQueryCaches() {
+function clearLazyQueryCaches() {
   lazyIdsCache.clear()
   lazyIndexCache.clear()
   lazyViewCache.clear()

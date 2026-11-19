@@ -13,7 +13,7 @@ import type {
   StaticQueryState,
 } from "../types"
 
-export interface SchemaCustomizationState {
+interface SchemaCustomizationState {
   types: Array<{ typeOrTypeDef: unknown; plugin?: { name: string } }>
   fieldExtensions: Record<string, any>
   thirdPartySchemas: unknown[]
@@ -131,10 +131,6 @@ const redirectIndex = new Map<string, Set<string>>()
  * reading every node again (for lazy datastores that means not deserializing all nodes).
  */
 let nodeChanges = new Map<string, [string, string] | null>()
-
-export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
-  return nodeChanges
-}
 
 /** the changes recorded so far; later changes are recorded from scratch (frees the entries) */
 export function takeNodeChanges(): ReadonlyMap<string, [string, string] | null> {
@@ -383,7 +379,7 @@ function reduce(s: State, action: Action) {
   }
 }
 
-export function deepMerge(target: any, source: any): any {
+function deepMerge(target: any, source: any): any {
   if (Array.isArray(target) && Array.isArray(source)) return [...target, ...source]
   if (isPlainObject(target) && isPlainObject(source)) {
     const out: any = { ...target }

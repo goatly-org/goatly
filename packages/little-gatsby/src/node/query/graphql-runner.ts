@@ -4,7 +4,6 @@ import {
   specifiedRules,
   validate,
   NoUnusedFragmentsRule,
-  KnownFragmentNamesRule,
   type DocumentNode,
   type GraphQLError,
   type GraphQLSchema,
@@ -92,5 +91,3 @@ export async function runGraphQL(
 export function graphqlForApis(query: string, variables?: Record<string, unknown>) {
   return runGraphQL(query, variables ?? {}, undefined)
 }
-
-export { KnownFragmentNamesRule }

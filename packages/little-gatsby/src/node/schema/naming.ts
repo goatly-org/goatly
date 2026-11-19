@@ -5,7 +5,7 @@ const UNICODE_WORDS =
 // oxlint-disable-next-line no-control-regex
 const ASCII_WORDS = /[^\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]+/g
 
-export function words(input: string): string[] {
+function words(input: string): string[] {
   return (
     (HAS_UNICODE_WORD.test(input) ? input.match(UNICODE_WORDS) : input.match(ASCII_WORDS)) ?? []
   )

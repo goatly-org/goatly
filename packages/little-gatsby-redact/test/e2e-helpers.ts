@@ -15,9 +15,9 @@ export const coreBin = path.join(coreDir, "bin/little-gatsby.js")
 export const fixture = path.join(import.meta.dirname, "fixtures/redact")
 
 /** A file URL of a module of little-gatsby's build output, e.g. `coreDist("node/renderer.js")`. */
-export const coreDist = (file: string) => pathToFileURL(path.join(coreDir, "dist", file)).href
+const coreDist = (file: string) => pathToFileURL(path.join(coreDir, "dist", file)).href
 /** A file URL of a module of this package's build output, e.g. `pkgDist("index.js")`. */
-export const pkgDist = (file: string) => pathToFileURL(path.join(pkgDir, "dist", file)).href
+const pkgDist = (file: string) => pathToFileURL(path.join(pkgDir, "dist", file)).href
 
 /**
  * Module code that loads the Redact renderer for a site, as little-gatsby does at bootstrap: its

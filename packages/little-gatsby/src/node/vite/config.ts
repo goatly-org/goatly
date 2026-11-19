@@ -12,10 +12,10 @@ import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
 import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
 
-export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
+type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
 /** Values exposed to the bundle like Gatsby's DefinePlugin globals. */
-export function getDefines(stage: ViteStage): Record<string, string> {
+function getDefines(stage: ViteStage): Record<string, string> {
   const { config, program } = store.getState()
   const prefixPaths = program.prefixPaths
   const basePath = (prefixPaths && config.pathPrefix) || ""
@@ -280,8 +280,4 @@ export async function createViteConfig({
   }
   viteConfig = await runViteConfigApi(stage, viteConfig)
   return viteConfig
-}
-
-export function pageComponentEntries(): string[] {
-  return [...store.getState().components.keys()].map((c) => slash(c.split("?")[0]!))
 }

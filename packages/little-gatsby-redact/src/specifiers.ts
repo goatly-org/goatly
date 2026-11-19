@@ -37,7 +37,7 @@ export const REDACT_SPECIFIERS: Readonly<Record<string, string>> = {
 }
 
 /** Redact's own entry points (direct imports resolve to the same files: one instance). */
-export const REDACT_ENTRIES = [...new Set(Object.values(REDACT_SPECIFIERS))]
+const REDACT_ENTRIES = [...new Set(Object.values(REDACT_SPECIFIERS))]
 
 export const REDACT_INSTALL_HINT =
   "The renderer little-gatsby-redact renders with TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)"

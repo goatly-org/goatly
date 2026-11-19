@@ -29,7 +29,7 @@ function compilePath(path: string | RegExp): (pathname: string) => Record<string
   }
 }
 
-export interface SendFileOptions {
+interface SendFileOptions {
   root?: string
   headers?: Record<string, string>
   /** "allow" serves dotfiles, "deny" answers 403, "ignore" (default) answers 404 */

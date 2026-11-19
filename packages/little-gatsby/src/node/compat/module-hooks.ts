@@ -30,10 +30,7 @@ const MAP: Record<string, string> = {
 }
 
 /** Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file) */
-export function mapInternalSpecifier(
-  specifier: string,
-  parent: string | undefined,
-): string | undefined {
+function mapInternalSpecifier(specifier: string, parent: string | undefined): string | undefined {
   if (!parent || !parent.includes("/gatsby-core-utils/")) return undefined
   if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
     return distFile("compat/md5-file.js")
@@ -56,7 +53,7 @@ export function mapWatcherSpecifier(
   return distFile("node/compat/chokidar-shim.js")
 }
 
-export function mapGatsbySpecifier(specifier: string): string | undefined {
+function mapGatsbySpecifier(specifier: string): string | undefined {
   if (specifier !== "gatsby" && !specifier.startsWith("gatsby/")) return undefined
   const target = MAP[specifier]
   return target ? distFile(target) : undefined
@@ -274,5 +271,4 @@ function looksLikeCommonJs(file: string, code: string): boolean {
   return /\bmodule\.exports\b|\bexports\.[\w$]+\s*=|\brequire\s*\(/.test(code)
 }
 
-export const packageRequire = createRequire(import.meta.url)
-export { packageRoot }
+const packageRequire = createRequire(import.meta.url)

@@ -51,7 +51,7 @@ export function stripPrefix(str: string, prefix = ""): string {
 }
 
 /** Gatsby's normalizePagePath: removes the trailing slash (except for `/`) */
-export function normalizePagePath(path: string): string {
+function normalizePagePath(path: string): string {
   if (path === "/") return path
   return path.endsWith("/") ? path.slice(0, -1) : path
 }
@@ -85,15 +85,6 @@ export function findPath(rawPathname: string): string {
   return resolved
 }
 
-export function findMatchPath(rawPathname: string): string | null {
-  const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
-  const result = pick(
-    rankedMatchPaths.map((m) => ({ path: m.matchPath })),
-    pathname,
-  )
-  return result ? result.route.path : null
-}
-
 /** Params of the current matchPath (Gatsby's grabMatchParams) */
 export function grabMatchParams(rawPathname: string, matchPath?: string): Record<string, string> {
   if (!matchPath) return {}
@@ -102,7 +93,7 @@ export function grabMatchParams(rawPathname: string, matchPath?: string): Record
   return result ? result.params : {}
 }
 
-export function createPageDataUrl(pagePath: string): string {
+function createPageDataUrl(pagePath: string): string {
   const fixed = pagePath === "/" ? "index" : normalizePagePath(pagePath).replace(/^\//, "")
   return `${__PATH_PREFIX__}/page-data/${fixed}/page-data.json`
 }

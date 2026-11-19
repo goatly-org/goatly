@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { slash } from "../utils/paths"
 
-export interface ManifestChunk {
+interface ManifestChunk {
   file: string
   src?: string
   name?: string

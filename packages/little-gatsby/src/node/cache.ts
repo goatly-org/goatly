@@ -325,15 +325,6 @@ export function persistCaches() {
   backend?.flush()
 }
 
-/** Releases the in-memory cache data (after persisting) – used by workers before rendering */
-export function releaseCaches() {
-  for (const cache of caches.values()) cache.release()
-  backend?.flush()
-}
-
-/** With the SQLite backend there is nothing to merge (kept for the snapshot fallback). */
-export function mergeWorkerCaches(_rootDir: string) {}
-
 export function closeCaches() {
   persistCaches()
   backend?.close()

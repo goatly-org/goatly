@@ -26,7 +26,7 @@ export type ApiRunner = ReturnType<typeof createApiRunner>
 /** The browser/SSR plugin API runner of the current render (used by the public PageRenderer). */
 export const ApiRunnerContext = createContext<ApiRunner | null>(null)
 
-export const RouteAnnouncerProps = {
+const RouteAnnouncerProps = {
   id: "gatsby-announcer",
   style: {
     position: "absolute",
@@ -192,7 +192,7 @@ function withAppContexts(props: AppRootProps, children: ReactNode) {
  * The application tree. Used *identically* for SSR (build & develop) and for hydration,
  * so `React.useId()` and any other tree-position based logic produce matching results.
  */
-export function AppRoot(props: AppRootProps) {
+function AppRoot(props: AppRootProps) {
   const { location, pageResources, runner, onCommit, onBeforePaint } = props
   const nav = props.navigate ?? routerNavigate
   useIsoLayoutEffect(() => {

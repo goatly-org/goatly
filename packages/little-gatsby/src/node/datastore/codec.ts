@@ -12,7 +12,7 @@ import { Packr, RESET_BUFFER_MODE } from "msgpackr"
  * nodes with msgpackr too). Decoded `Buffer`s are copies,
  * not views of a (reused) read buffer.
  */
-export const NODE_CODEC = {
+const NODE_CODEC = {
   structuredClone: true,
   maxSharedStructures: 8160,
   copyBuffers: true,
@@ -51,7 +51,7 @@ export function createStoredNodeCodec(options: {
  * them continues with a plain Uint8Array copy of its input, and would return that node's Buffers as
  * Uint8Arrays.
  */
-export function loadStructures(codec: Packr) {
+function loadStructures(codec: Packr) {
   codec.pack(null)
 }
 
@@ -117,12 +117,4 @@ export class PendingBytes {
 /** a codec with record structures kept in memory (they are not persisted) */
 export function createMemoryNodeCodec() {
   return new Packr({ ...NODE_CODEC, structures: [], saveStructures: () => true })
-}
-
-/**
- * A codec whose messages carry their own record structures (one `pack()` call can be decoded by any
- * codec with these options): for files that are written and read in one piece.
- */
-export function createSelfContainedNodeCodec() {
-  return new Packr({ structuredClone: true, copyBuffers: true })
 }

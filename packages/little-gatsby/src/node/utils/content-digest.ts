@@ -37,8 +37,3 @@ export function createNodeContentDigest(node: any): string {
     fields: undefined,
   })
 }
-
-/** Fast non-cryptographic hash for cache keys (not user-facing). */
-export function quickHash(input: string | Buffer): string {
-  return createHash("sha1").update(input).digest("base64url").slice(0, 20)
-}

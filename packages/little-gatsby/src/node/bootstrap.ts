@@ -3,7 +3,7 @@ import path from "node:path"
 import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
-import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
+import { closeCaches, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -11,7 +11,7 @@ import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
 import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
-import { emitter, getChangedNodeTypes, store } from "./redux"
+import { getChangedNodeTypes, store } from "./redux"
 import { reporter } from "./reporter"
 import {
   buildSchema,
@@ -543,5 +543,3 @@ function writeInferenceState(cacheDir: string, generation: string) {
     v8.serialize({ version: INFERENCE_STATE_VERSION, generation, metadata: valid }),
   )
 }
-
-export { emitter, getCache }

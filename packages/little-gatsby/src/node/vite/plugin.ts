@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import path from "node:path"
 import { transformWithOxc, type Plugin, type ViteDevServer } from "vite"
 import type { Plugin as RolldownPlugin } from "rolldown"
@@ -269,8 +268,4 @@ export async function invalidateVirtualModule(server: ViteDevServer, name: strin
       if (env.name === "client") await env.reloadModule(mod)
     }
   }
-}
-
-export function fileExists(p: string) {
-  return fs.existsSync(p)
 }

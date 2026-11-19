@@ -15,7 +15,7 @@ export function escapeRawText(text: string, tag: "script" | "style"): string {
 
 export type EscapeRawText = (text: string, tag: "script" | "style") => string
 
-export interface HeadElementMarkup {
+interface HeadElementMarkup {
   tag: string
   markup: string
 }
