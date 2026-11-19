@@ -20,8 +20,9 @@ export default {
 - Nodes live in a memory-mapped LMDB database at `.cache/data/nodes.mdb`. Reads come from the OS
   page cache through the memory map: no SQL, only a copy into lmdb-js's reusable read buffer. Writes
   are batched into transactions of 1,000 nodes.
-- Nodes are encoded with msgpackr and shared record structures (lmdb-js keeps them in the
-  database). Decoding is 2–4× faster than `v8.deserialize`, which the memory and sqlite stores use.
+- Nodes are encoded by the store, when they are set, with the same msgpackr codec as
+  little-gatsby's own stores and shared record structures (kept in the database). Decoding is 2–4×
+  faster than `v8.deserialize`.
 - Only recently used nodes stay decoded in memory (a cache of `cacheSize` nodes, default 10,000;
   2,000 in query workers). A small in-memory index of every node's type, parent and `contentDigest`
   (restored from an index table, without reading nodes) answers `countNodes()`, `getTypes()`, node
@@ -43,18 +44,18 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
 
 ## Things to know
 
-- **Nodes are immutable.** Writes are buffered and encoded in batches of 1,000. After that, reads
-  return the stored node, so mutating a node object without an action (`createNode`,
-  `createNodeField`, …) is not kept. Gatsby documents nodes as immutable too. The memory store keeps
-  such mutations, because it holds the objects themselves.
+- **Nodes are immutable.** A node's values are taken when it is set (`createNode`,
+  `createNodeField`, …): changing the node object afterwards is not kept, in this store as in every
+  other little-gatsby store. Don't change an object that `getNode()` returns either: the change may
+  be kept while the node is cached and is lost after that. Gatsby documents nodes as immutable too.
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
-- **Values are stored with msgpackr's structured clone extension**: plain data, `Date`, `Map`,
-  `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and cyclic references are kept. Class instances
-  lose their prototype, functions are dropped (stored as `undefined`), and `-0` and holes in sparse
-  arrays come back as `0` and `undefined`. Unlike `v8.serialize` (the memory and SQLite stores), an
-  object with a `toJSON()` method is stored as what that method returns, e.g. a `URL` as its `href`;
-  Gatsby's LMDB store encodes nodes with msgpackr too.
+- **Values are encoded with the same msgpackr codec as in every little-gatsby store** (structured
+  clone): plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s
+  (decoded as copies) and cyclic references are kept. Class instances lose their prototype,
+  functions are dropped (stored as `undefined`), and `-0` and holes in sparse arrays come back as
+  `0` and `undefined`. An object with a `toJSON()` method is stored as what that method returns,
+  e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing 100k posts) take longer than with the memory store.
   Page queries that read a few nodes each are about as fast.
