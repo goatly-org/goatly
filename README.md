@@ -515,8 +515,9 @@ same way:
   little-gatsby's cache is invalidated and when the format version changes.
 
 The **memory store** keeps every node in memory, and so does each query worker, which rebuilds the
-data layer from a node snapshot. It is the fastest for cold builds and for builds that read every
-node, if the machine has the memory. See [Large sites](#large-sites-100k-pages) for numbers.
+data layer from a node snapshot. On smaller sites it is faster when many queries read every node
+(20,000 posts, one post edited: 1.4 s faster on Node); with 100,000 posts the logfile store was as
+fast or faster, with 1.4–2.5× less peak memory. See [Large sites](#large-sites-100k-pages).
 
 ### Logging (pluggable reporter)
 
