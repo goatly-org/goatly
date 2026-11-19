@@ -94,7 +94,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(out.code).not.toContain('in-a-comment";')
     expect(out.code).toContain("require.resolve")
   })
-  it("leaves CommonJS files and files that bind require alone", () => {
+  it("leaves CommonJS files and scopes that bind require alone", () => {
     const esm = (decl: string) =>
       transformRequireInEsm(`${decl}\nexport const a = require("./a")`, "/site/src/x.js")
     expect(transformRequireInEsm(`const a = require("./a")\nmodule.exports = a`, "/x.js")).toBe(
@@ -106,8 +106,38 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       ),
     ).toBe(null)
     expect(esm(`import require from "./req"`)).toBe(null)
-    expect(esm(`function wrap(require) { return require }`)).toBe(null)
     expect(esm("")).not.toBe(null)
+    // only the function that binds it
+    const wrapped = esm(`export function wrap(require) { return require("./inner") }`)!.code
+    expect(wrapped).toContain(`from "./a"`)
+    expect(wrapped).not.toContain(`from "./inner"`)
+    expect(wrapped).toContain(`return require("./inner")`)
+  })
+  it("converts only real require() calls of CommonJS modules", () => {
+    const out = transformCommonJsApiFile(
+      [
+        `// require("./in-a-comment")`,
+        `const s = 'require("./in-a-string")'`,
+        `const a = require("./a")`,
+        `const w = function (require, module, exports) { require("./bundled") }`,
+        `exports.a = a`,
+      ].join("\n"),
+      "/x/node_modules/p/index.js",
+    )
+    expect(out).toContain(`import * as __lg_req_0__ns from "./a";`)
+    expect(out).toContain("const a = __lg_req_0")
+    expect(out.match(/^import /gm)).toHaveLength(1)
+    expect(out).toContain(`// require("./in-a-comment")`)
+    expect(out).toContain(`'require("./in-a-string")'`)
+    expect(out).toContain(`{ require("./bundled") }`)
+    // a top-level binding: nothing is a call of the global require
+    expect(
+      transformCommonJsApiFile(`var require = window.req\nexports.a = require("./a")`, "/x.js"),
+    ).not.toContain("import ")
+    // falls back to matching textually when the file does not parse
+    expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toContain(
+      `from "./a"`,
+    )
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(

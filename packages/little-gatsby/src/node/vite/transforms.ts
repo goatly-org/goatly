@@ -100,12 +100,24 @@ export function transformCommonJsApiFile(code: string, file?: string) {
     : []
   const imports: string[] = []
   let i = 0
-  const body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) => {
+  const requireImport = (spec: string) => {
     const local = `__lg_req_${i++}`
     imports.push(`import * as ${local}__ns from ${JSON.stringify(spec)};`)
     imports.push(`const ${local} = __lg_interop(${local}__ns);`)
     return local
-  })
+  }
+  const calls = findStaticRequires(code, file ?? "module.cjs")
+  let body: string
+  if (calls) {
+    const s = new MagicString(code)
+    for (const call of calls) s.overwrite(call.start, call.end, requireImport(call.spec))
+    body = s.toString()
+  } else {
+    // does not parse (e.g. sloppy-mode-only syntax): match the calls textually
+    body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) =>
+      requireImport(spec),
+    )
+  }
   return `${imports.join("\n")}
 ${REQUIRE_INTEROP}
 const module = { exports: {} };
@@ -123,24 +135,45 @@ ${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}
  * imports, so the module also runs unbundled in development, where `require` is not defined (in
  * the browser and in Vite's SSR module runner). Only calls with a static string are rewritten; the
  * imports are hoisted, so the required modules are evaluated before the module, not at the call.
- * Files that bind `require` themselves are left alone.
+ * Scopes that bind `require` themselves are left alone.
  */
 export function transformRequireInEsm(code: string, id: string) {
   if (!/\brequire\s*\(/.test(code)) return null
   const file = id.split("?")[0]!
-  let program: any
-  try {
-    const parsed: any = parseSync(file, code, { lang: langFor(file) } as any)
-    if (parsed.errors?.length || !parsed.module?.hasModuleSyntax) return null // CommonJS (or broken)
-    program = parsed.program
-  } catch {
-    return null
+  const calls = findStaticRequires(code, file, { requireModuleSyntax: true })
+  if (!calls?.length) return null
+  const s = new MagicString(code)
+  const locals = new Map<string, string>()
+  const imports: string[] = []
+  for (const call of calls) {
+    let local = locals.get(call.spec)
+    if (!local) {
+      local = `__lg_esm_req_${locals.size}`
+      locals.set(call.spec, local)
+      imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
+      imports.push(`const ${local} = __lg_interop(${local}__ns);`)
+    }
+    s.overwrite(call.start, call.end, local)
   }
-  const calls: { start: number; end: number; spec: string }[] = []
-  let shadowed = false
-  const isRequire = (n: any) => n?.type === "Identifier" && n.name === "require"
+  s.prepend(`${imports.join("\n")}\n${REQUIRE_INTEROP}\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
+const isFunction = (n: any) =>
+  n?.type === "FunctionDeclaration" ||
+  n?.type === "FunctionExpression" ||
+  n?.type === "ArrowFunctionExpression"
+
+/**
+ * Whether a scope (the program or a function) binds `require` itself: a parameter, or a
+ * declaration in its body outside nested functions (block scoping is not distinguished).
+ */
+function bindsRequire(scope: any): boolean {
+  if (isFunction(scope) && scope.params?.some(isRequireId)) return true
+  let found = false
   const visit = (node: any) => {
-    if (shadowed || !node || typeof node !== "object") return
+    if (found || !node || typeof node !== "object") return
     if (Array.isArray(node)) {
       node.forEach(visit)
       return
@@ -149,19 +182,53 @@ export function transformRequireInEsm(code: string, id: string) {
       ((node.type === "VariableDeclarator" ||
         node.type === "FunctionDeclaration" ||
         node.type === "ClassDeclaration") &&
-        isRequire(node.id)) ||
+        isRequireId(node.id)) ||
       (node.type?.startsWith("Import") &&
         node.type.endsWith("Specifier") &&
-        isRequire(node.local)) ||
-      ((node.type === "FunctionDeclaration" ||
-        node.type === "FunctionExpression" ||
-        node.type === "ArrowFunctionExpression") &&
-        node.params?.some(isRequire))
+        isRequireId(node.local)) ||
+      (node.type === "CatchClause" && isRequireId(node.param))
     ) {
-      shadowed = true
+      found = true
       return
     }
-    if (node.type === "CallExpression" && isRequire(node.callee) && node.arguments.length === 1) {
+    if (isFunction(node)) return // its own scope (its name, if any, was checked above)
+    for (const key in node) {
+      if (key === "start" || key === "end" || key === "type") continue
+      const v = node[key]
+      if (v && typeof v === "object") visit(v)
+    }
+  }
+  visit(scope.body)
+  return found
+}
+
+/**
+ * The `require("x")` calls with a static string (or a template literal without expressions) that
+ * refer to the global `require`, i.e. not in a scope that binds `require` itself. `null` if the
+ * code does not parse, or (with `requireModuleSyntax`) has no import/export statements.
+ */
+function findStaticRequires(
+  code: string,
+  file: string,
+  opts: { requireModuleSyntax?: boolean } = {},
+): { start: number; end: number; spec: string }[] | null {
+  let parsed: any
+  try {
+    parsed = parseSync(file, code, { lang: langFor(file) } as any)
+  } catch {
+    return null
+  }
+  if (parsed.errors?.length) return null
+  if (opts.requireModuleSyntax && !parsed.module?.hasModuleSyntax) return null
+  const calls: { start: number; end: number; spec: string }[] = []
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return
+    if (Array.isArray(node)) {
+      node.forEach(visit)
+      return
+    }
+    if (isFunction(node) && bindsRequire(node)) return
+    if (node.type === "CallExpression" && isRequireId(node.callee) && node.arguments.length === 1) {
       const arg = node.arguments[0]
       const spec =
         arg.type === "Literal" && typeof arg.value === "string"
@@ -180,21 +247,8 @@ export function transformRequireInEsm(code: string, id: string) {
       if (v && typeof v === "object") visit(v)
     }
   }
+  const program = parsed.program
+  if (bindsRequire(program)) return []
   visit(program)
-  if (shadowed || calls.length === 0) return null
-  const s = new MagicString(code)
-  const locals = new Map<string, string>()
-  const imports: string[] = []
-  for (const call of calls) {
-    let local = locals.get(call.spec)
-    if (!local) {
-      local = `__lg_esm_req_${locals.size}`
-      locals.set(call.spec, local)
-      imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
-      imports.push(`const ${local} = __lg_interop(${local}__ns);`)
-    }
-    s.overwrite(call.start, call.end, local)
-  }
-  s.prepend(`${imports.join("\n")}\n${REQUIRE_INTEROP}\n`)
-  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+  return calls
 }
