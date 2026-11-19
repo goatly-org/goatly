@@ -451,7 +451,17 @@ function listenerAction(action: Action): Action {
   let node: Node | undefined
   return Object.defineProperty(rest, "payload", {
     enumerable: true,
+    configurable: true,
     get: () => (node ??= snapshotOf(work, linked)),
+    // (a listener may replace or delete it, like any action's payload)
+    set: (value: unknown) => {
+      Object.defineProperty(rest, "payload", {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    },
   })
 }
 const snapshotCodec = createSelfContainedNodeCodec()

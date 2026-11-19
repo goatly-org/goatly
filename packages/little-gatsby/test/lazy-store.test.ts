@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -610,16 +611,17 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many childre
     await ds.load()
     setDataStore(ds as any)
     const { createNode, createParentChildLink } = actionsFor("transformer")
-    const parent = node("File", "data.json", { rows: 20_000 })
+    const parent = node("File", "data.json", { rows: 40_000 })
     await createNode(parent)
-    const ids = Array.from({ length: 20_000 }, (_, i) => `row-${i}`)
+    // (node ids like createNodeId's: includes() on every link takes 11-30 s for these)
+    const ids = Array.from({ length: 40_000 }, () => randomUUID())
     const start = performance.now()
     for (const id of ids) {
       const child = { ...node("Row", id, { id }), parent: parent.id }
       await createNode(child)
       createParentChildLink({ parent, child })
     }
-    // (a copy of the parent per link: about 20 s, quadratic)
+    // (a copy of the parent per link: minutes, quadratic)
     expect(performance.now() - start).toBeLessThan(5000)
     const stored = ds.getNode(parent.id)!
     expect(stored.children).toEqual(ids)
@@ -675,6 +677,32 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many childre
     await raw.close()
   })
 
+  it("lets listeners replace or delete the payload, like any action's", async () => {
+    const type = "ADD_CHILD_NODE_TO_PARENT_NODE"
+    const seen: unknown[] = []
+    const replace = (a: any) => {
+      a.payload = { ...a.payload, seen: true }
+    }
+    const remove = (a: any) => {
+      seen.push(a.payload.seen)
+      delete a.payload
+      seen.push("payload" in a)
+    }
+    const { raw, link } = await linking("assign")
+    emitter.on(type, replace)
+    emitter.on(type, remove)
+    const ids = Array.from({ length: 5 }, (_, i) => `c${i}`)
+    try {
+      for (const id of ids) await link(id)
+    } finally {
+      emitter.off(type, replace)
+      emitter.off(type, remove)
+    }
+    expect(seen).toEqual(ids.flatMap(() => [true, false]))
+    expect(raw.getNode("p")!.children).toEqual(ids)
+    await raw.close()
+  })
+
   it("throws at the link when the store can't encode it, and stores nothing", async () => {
     const { raw, parent, link, createParentChildLink } = await linking("bad")
     await link("r1")
@@ -701,7 +729,106 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many childre
     ;[own[1], own[2]] = [own[2]!, own[1]!]
     await link("c1")
     expect(own.filter((id) => id === "c1")).toHaveLength(1)
-    expect(raw.getNode("p")!.children).toEqual(ids)
+    // the newest id moved to the front, and to the middle
+    await link("c40")
+    ;[own[0], own[own.length - 1]] = [own.at(-1)!, own[0]!]
+    await link("c40")
+    await link("c41")
+    own.splice(3, 1, own.pop()!)
+    await link("c41")
+    expect([
+      own.filter((id) => id === "c40").length,
+      own.filter((id) => id === "c41").length,
+    ]).toEqual([1, 1])
+    // emptied and filled again up to the same length and last id
+    const last = own[31]!
+    own.length = 0
+    for (let i = 0; i < 31; i++) await link(`d${i}`)
+    await link(last)
+    await link("d0")
+    expect(own.filter((id) => id === "d0")).toHaveLength(1)
+    expect(raw.getNode("p")!.children).toEqual([
+      ...ids,
+      "c40",
+      "c41",
+      ...Array.from({ length: 31 }, (_, i) => `d${i}`),
+    ])
+    await raw.close()
+  })
+
+  it("changes the plugin's own children array like includes() (random changes between links)", async () => {
+    freshState()
+    const raw = storeIn(`random-${Math.random()}`)
+    await raw.load()
+    setDataStore(raw as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    let seed = 7
+    const random = (n: number) => {
+      // (mulberry32)
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n)
+    }
+    let fresh = 0
+    // (the plugin's array: about 50 ids, sometimes shrunk below the indexed length and grown again)
+    for (let run = 0; run < 20; run++) {
+      const parent = node("File", `p${run}`, { run })
+      await createNode(parent)
+      const own = parent.children as string[]
+      // what includes() would make of the plugin's array, and the stored children
+      const expected: string[] = []
+      const stored: string[] = []
+      for (let step = 0; step < 600; step++) {
+        const op = random(100)
+        const at = random(own.length || 1)
+        if (op < 50 || op >= 85 || !own.length) {
+          const id = !own.length
+            ? `c${fresh++}`
+            : op < 20
+              ? own[at]!
+              : op < 50
+                ? `c${fresh++}`
+                : own[Math.max(0, own.length - 1 - random(3))]!
+          if (!expected.includes(id)) expected.push(id)
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 60) {
+          // one of two ids the plugin swapped (often with the newest), linked again
+          const to = random(3) ? own.length - 1 : random(own.length)
+          ;[own[at], own[to]] = [own[to]!, own[at]!]
+          ;[expected[at], expected[to]] = [expected[to]!, expected[at]!]
+          const id = own[random(2) ? at : to]!
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 65) {
+          own.splice(at, 1, own.pop()!)
+          expected.splice(at, 1, expected.pop()!)
+        } else if (op < 70) {
+          own.splice(at, 1)
+          expected.splice(at, 1)
+        } else if (op < 75) {
+          // the plugin adds an id itself, then links a child (an id it added and wrote over
+          // another before a link is not seen: see hasChild)
+          own.push(`c${fresh}`)
+          expected.push(`c${fresh++}`)
+          const id = own[random(own.length)]!
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 80) {
+          own[at] = own[random(own.length)]!
+          expected.splice(0, expected.length, ...own)
+        } else if (op < 81) {
+          own.length = expected.length = random(own.length)
+        } else {
+          own.reverse()
+          expected.reverse()
+        }
+        if (!own.every((id, i) => id === expected[i]) || own.length !== expected.length)
+          expect({ run, step, own }).toEqual({ run, step, own: expected })
+      }
+      expect(raw.getNode(parent.id)!.children).toEqual(stored)
+    }
     await raw.close()
   })
 })
