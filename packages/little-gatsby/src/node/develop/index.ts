@@ -448,7 +448,8 @@ export async function develop(options: DevelopOptions) {
       emitter.off("CREATE_PAGE", onCreate)
     }
     const unflagged = new Set(createdBefore)
-    const kept = (p: string) => touched.has(p) || (!unflagged.has(p) && store.getState().pages.has(p))
+    const kept = (p: string) =>
+      touched.has(p) || (!unflagged.has(p) && store.getState().pages.has(p))
     for (const p of createdBefore) {
       if (touched.has(p)) continue
       // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
