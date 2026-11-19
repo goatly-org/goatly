@@ -76,20 +76,25 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
   Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
   HTML); little-gatsby is still faster.
 
-These builds used the memory store. The default [logfile store](#node-datastore) compared with it,
-alternating on the slower machine of the [100k builds](#large-sites-100k-pages) (Node: mean of two
-rounds, Bun: one round):
+These builds used an earlier version of the memory store, which kept the objects it was given.
+This version decodes every node it is given (see [Node datastore](#node-datastore)): on the slower
+machine of the [100k builds](#large-sites-100k-pages), its builds of this site were no slower than
+the earlier version's, with up to 12% more peak memory on Node and 18–34% more on Bun.
+
+The default logfile store compared with this memory store, alternating on that machine (Node: mean
+of two rounds, Bun: one round):
 
 | 21,022 pages, logfile vs memory store | Node wall time | Node peak PSS | Bun wall time | Bun peak PSS |
 | ------------------------------------- | -------------: | ------------: | ------------: | -----------: |
-| Cold build                            |          +11 % |         −37 % |          +3 % |        −42 % |
-| Warm build, nothing changed           |           −3 % |         −14 % |         +16 % |        −32 % |
-| Warm build, one post edited           |           +1 % |         −15 % |         +17 % |        −14 % |
+| Cold build                            |           +2 % |         −38 % |         +12 % |        −38 % |
+| Warm build, nothing changed           |          +15 % |         −18 % |         +21 % |        −32 % |
+| Warm build, one post edited           |           +9 % |         −14 % |         +37 % |        −25 % |
 
-On Node, warm builds of the same store varied by up to 23% between rounds and builds with one post
-edited by up to 31%, so those time differences are within noise (Bun's too, as far as one round
-shows). The clear differences are the lower peak memory and Node's cold build, 6 s (11%) slower in
-both rounds.
+On Node the logfile store's warm builds took 9–15% longer in both rounds: schema inference,
+`createPages` and the list and tag queries read all 20,000 `MarkdownRemark` nodes, which the logfile
+store decodes from its file. Cold builds of the same store varied by up to 27% between rounds, so
+their difference is within noise. Bun's builds (one round) differ in the same direction. The logfile
+store's peak memory was 14–38% lower.
 
 Where the time goes (cold build, memory store):
 
@@ -127,37 +132,36 @@ process tree:
 
 | 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
-| logfile (default) |  **295 s** | **2.2 GB** |     29.5 s | **1.3 GB** |      **47.1 s** | **2.0 GB** |
-| memory            |      317 s |     5.7 GB |     34.1 s |     2.0 GB |          67.2 s |     5.6 GB |
-| LMDB              |  **295 s** |     3.0 GB | **29.4 s** |     2.0 GB |          50.1 s |     2.8 GB |
-| SQLite            |      322 s |     2.7 GB |     33.5 s |     1.6 GB |          56.8 s |     2.5 GB |
+| logfile (default) |  **318 s** | **2.3 GB** | **34.6 s** | **1.3 GB** |      **52.0 s** | **2.0 GB** |
+| memory            |      377 s |     5.8 GB |     38.7 s |     2.1 GB |          72.5 s |     5.6 GB |
+| LMDB              |      344 s |     3.0 GB |     35.9 s |     2.0 GB |          52.5 s |     2.8 GB |
+| SQLite            |      335 s |     2.7 GB |     35.5 s |     1.5 GB |          63.2 s |     2.7 GB |
 
-- **logfile** (the default) has the lowest peak memory in every build and the fastest build with
-  one post edited; LMDB was as fast on cold and warm builds. Compared with the memory store, its
-  builds took 7% (cold, within the spread between rounds), 13% (nothing changed) and 30% (one post
-  edited) less time, with 2.6× lower peak memory on cold builds, 2.8× with one post edited and 1.5×
-  with nothing changed.
-- **memory** is no faster at this size: each query worker loads a copy of all nodes first, which
-  takes seconds and as much memory as the main thread's nodes (store operations below). With 20,000
-  posts on Node its cold build was 11% faster than the logfile store's (both rounds); its incremental
-  builds were within the spread between rounds (see Performance), and with 2,000 posts there was no
-  difference. With 200,000 posts its warm build was the slowest by 14–38% (the earlier run below).
-- **LMDB** was as fast as logfile on cold and warm builds (within 0.5%) and 6% slower with one post
-  edited (on average; logfile's two rounds of that build differed by 8%). Its peak PSS also counts
-  the database pages mapped into the process, which the kernel can drop; its anonymous memory is
-  within 5% of logfile's.
-- **SQLite** peaks at 20–23% more PSS than logfile (2–11% more anonymous memory), with builds 9%
-  (cold), 13% (nothing changed) and 21% (one post edited) slower; its two rounds of the build with
-  one post edited differed by 33%.
+- **logfile** (the default) has the best numbers in every column. Compared with the memory store,
+  its builds took 16% (cold), 11% (nothing changed) and 28% (one post edited) less time, in both
+  rounds, with 2.5× lower peak memory on cold builds, 2.8× with one post edited and 1.6× with
+  nothing changed.
+- **memory** is the slowest store at this size: each query worker loads a copy of all nodes first,
+  which takes seconds and as much memory as the main thread's nodes (store operations below), and
+  it decodes every node it is given ([Node datastore](#node-datastore)). With 20,000 posts on Node
+  it was faster: the logfile store's warm builds (nothing changed, one post edited) took 9–15%
+  longer in both rounds, its cold builds about as long (see Performance). With 200,000 posts its
+  warm build was the slowest by 14–38% (the earlier run below).
+- **LMDB** was 1–8% slower than logfile, within the spread between its two rounds (up to 29%). Its
+  peak PSS also counts the database pages mapped into the process, which the kernel can drop; its
+  anonymous memory is within 5% of logfile's.
+- **SQLite** peaks at 17–32% more PSS than logfile (up to 11% more anonymous memory). Its cold and
+  warm builds were 3–5% slower (within the spread between rounds), its build with one post edited
+  22% slower.
 
 On Bun 1.4.4 (the same machine, one round per store) the logfile store's cold and warm builds were
-13% and 9% faster than the memory store's and the build with one post edited as fast (+1%), with
-49–64% less peak memory:
+28% and 13% faster than the memory store's, its build with one post edited 11% slower, with 48–62%
+less peak memory:
 
 | 100k posts, Bun 1.4.4 | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | --------------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
-| logfile (default)     |  **224 s** | **2.7 GB** | **17.2 s** | **1.4 GB** |          32.5 s | **2.6 GB** |
-| memory                |      256 s |     7.4 GB |     18.8 s |     2.8 GB |      **32.2 s** |     6.2 GB |
+| logfile (default)     |  **241 s** | **2.8 GB** | **21.9 s** | **1.5 GB** |          40.9 s | **2.5 GB** |
+| memory                |      336 s |     7.2 GB |     25.2 s |     2.8 GB |      **37.0 s** |     6.0 GB |
 
 An earlier run with 200,000 posts (210,022 pages, about 600k nodes) and on Bun, before the logfile
 store existed (older code, on the same machine type: compare within this table):
@@ -206,13 +210,13 @@ The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 
 |                                  |  memory | logfile |    LMDB |  SQLite |
 | -------------------------------- | ------: | ------: | ------: | ------: |
-| Write all nodes + persist        |   5.6 s |   4.5 s |   4.8 s |   6.1 s |
-| Load (warm build start)          |   2.1 s |  0.58 s |  0.69 s |   1.7 s |
-| 100k random `getNode`            |  0.11 s |  0.83 s |  0.84 s |   2.3 s |
-| Scan 100k `MarkdownRemark` nodes |  0.02 s |  0.87 s |  0.74 s |   1.4 s |
-| 3 query workers loaded           |   4.4 s |   1.0 s |   1.4 s |   2.5 s |
+| Write all nodes + persist        |   6.1 s |   4.4 s |   3.9 s |   5.5 s |
+| Load (warm build start)          |   2.3 s |  0.66 s |  0.75 s |   2.0 s |
+| 100k random `getNode`            |  0.16 s |  0.96 s |  0.95 s |   2.5 s |
+| Scan 100k `MarkdownRemark` nodes |  0.02 s |   1.1 s |  0.92 s |   1.6 s |
+| 3 query workers loaded           |   4.9 s |   1.1 s |   1.5 s |   2.9 s |
 | Heap after load                  | 0.74 GB | 0.09 GB | 0.10 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  |  2.5 GB | 0.43 GB | 0.61 GB |  1.5 GB |
+| Memory added by 3 workers (RSS)  |  2.5 GB | 0.40 GB | 0.50 GB |  1.5 GB |
 
 All four stores encode nodes with the same msgpackr codec (the logfile, LMDB and SQLite stores with
 shared record structures; the memory store's writes include encoding and decoding every node, since
@@ -605,11 +609,13 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
   little-gatsby's cache is invalidated and when the format version changes.
 
-The **memory store** keeps every node in memory, decoded (the same values as in the other stores),
-and so does each query worker, which rebuilds the data layer from a node snapshot. With 20,000
-posts on Node its cold build was 11% faster than the logfile store's (incremental builds: within
-noise; no difference with 2,000 posts); with 100,000 posts the logfile store was as fast or faster,
-with 1.5–2.8× less peak memory. See [Large
+The **memory store** keeps every node in memory, decoded (it decodes every node it is given, so
+that its nodes have the same values as in the other stores), and so does each query worker, which
+rebuilds the data layer from a node snapshot. With 20,000 posts on Node its warm builds were 8–13%
+faster than the logfile store's; with 100,000 posts the logfile store's builds took 11–28% less
+time, with 1.6–2.8× less peak memory. Decoding every node made its builds with 100,000 posts 9–19%
+slower on Node and 9–34% slower on Bun than when it kept the objects it was given, with 3–13% (Node)
+and 31–43% (Bun) more peak memory (two measurements against one of the earlier version). See [Large
 sites](#large-sites-100k-pages).
 
 ### Logging (pluggable reporter)
