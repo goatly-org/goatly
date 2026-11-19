@@ -13,6 +13,10 @@ export default function About() {
       <Link to="/scripts" id="to-scripts">
         Scripts
       </Link>
+      {/* tall enough to scroll (scroll restoration tests) */}
+      <div style={{ height: 3000 }} />
+      <p id="about-bottom">Bottom</p>
+      <div style={{ height: 1000 }} />
     </>
   )
 }

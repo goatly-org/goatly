@@ -547,6 +547,29 @@ describe("e2e: Redact", () => {
       expect(errors).toEqual([])
       await page.close()
     })
+
+    it("passes errors to onCaughtError / onUncaughtError (Redact's root options)", async () => {
+      const { page, errors } = await load("/errors/")
+      await page.click("#throw-caught")
+      expect(await page.textContent("#caught")).toBe("caught: caught render error")
+      await page.click("#throw-uncaught")
+      // an error outside of any boundary unmounts the app
+      await page.waitForSelector("main", { state: "detached" })
+      expect(
+        await page.evaluate(() => {
+          const w = window as any
+          return { caught: w.__caughtErrors, uncaught: w.__uncaughtErrors }
+        }),
+      ).toEqual({
+        caught: [{ message: "caught render error", componentStack: true, errorBoundary: true }],
+        uncaught: [
+          { message: "uncaught render error", componentStack: true, errorBoundary: false },
+        ],
+      })
+      // like Gatsby: the uncaught error is logged, the caught one is left to the API
+      expect(errors).toEqual([expect.stringMatching(/^error: Uncaught error: /)])
+      await page.close()
+    })
   })
 
   describe("in develop", () => {

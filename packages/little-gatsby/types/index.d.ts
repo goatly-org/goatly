@@ -953,6 +953,11 @@ export interface GatsbyBrowser<
   LocationState = WindowLocation["state"],
 > {
   disableCorePrefetching?(args: BrowserPluginArgs, options: PluginOptions): boolean
+  /**
+   * An error boundary caught an error (Gatsby 5.16, React 19's `onCaughtError` root option; not
+   * called with React 18). React does not log the error itself once a plugin implements this.
+   */
+  onCaughtError?(args: RootErrorArgs, options: PluginOptions): void
   onClientEntry?(args: BrowserPluginArgs, options: PluginOptions): void
   onInitialClientRender?(args: BrowserPluginArgs, options: PluginOptions): void
   onPostPrefetchPathname?(args: PrefetchPathnameArgs, options: PluginOptions): void
@@ -965,6 +970,12 @@ export interface GatsbyBrowser<
   onServiceWorkerRedundant?(args: ServiceWorkerArgs, options: PluginOptions): void
   onServiceWorkerUpdateFound?(args: ServiceWorkerArgs, options: PluginOptions): void
   onServiceWorkerUpdateReady?(args: ServiceWorkerArgs, options: PluginOptions): void
+  /**
+   * No error boundary caught an error and React unmounted the app (Gatsby 5.16, React 19's
+   * `onUncaughtError` root option; not called with React 18). The error is logged with
+   * `console.error` instead of being reported to `window.onerror` once a plugin implements this.
+   */
+  onUncaughtError?(args: RootErrorArgs, options: PluginOptions): void
   registerServiceWorker?(args: BrowserPluginArgs, options: PluginOptions): boolean
   replaceHydrateFunction?(args: BrowserPluginArgs, options: PluginOptions): Renderer
   shouldUpdateScroll?(
@@ -1913,6 +1924,12 @@ export interface RouteUpdateDelayedArgs extends BrowserPluginArgs {
 
 export interface ServiceWorkerArgs extends BrowserPluginArgs {
   serviceWorker: ServiceWorkerRegistration
+}
+
+export interface RootErrorArgs extends BrowserPluginArgs {
+  error: unknown
+  /** React's error info: the component stack, and for `onCaughtError` the boundary that caught it */
+  errorInfo: { componentStack?: string | null; errorBoundary?: React.Component<any, any> | null }
 }
 
 export interface NodeInput {
