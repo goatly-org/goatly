@@ -467,7 +467,7 @@ export interface GatsbyConfig {
 
   /**
    * Pluggable node storage. Default: the logfile store (nodes in an append-only file in `.cache`, read
-   * through the OS page cache); `memoryDataStore()` from `gatsby/node` keeps all nodes in memory.
+   * through the OS page cache); see also the LMDB and SQLite datastore packages.
    */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /**

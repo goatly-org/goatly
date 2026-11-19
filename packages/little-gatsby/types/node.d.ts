@@ -40,32 +40,6 @@ export declare function serve(options: {
   open?: boolean
 }): Promise<unknown>
 
-/**
- * All nodes in memory, persisted in `.cache`. A node is stored as the nodes' msgpackr codec returns it
- * (the same values as in the other datastores); changing the object passed to `setNode()` afterwards
- * does not change the stored node.
- */
-export declare class MemoryDataStore implements DataStore {
-  constructor(options?: { cacheDir?: string })
-  readonly name: string
-  getNode(id: string): Node | undefined
-  getTypes(): string[]
-  countNodes(typeName?: string): number
-  getNodes(): Node[]
-  getNodesByType(typeName: string): Node[]
-  iterateNodes(): Iterable<Node>
-  iterateNodesByType(typeName: string): Iterable<Node>
-  setNode(node: Node, oldNode?: Node): void
-  deleteNode(node: Node): void
-  ready(): Promise<void>
-  clear(): void
-  load(): Promise<boolean>
-  persist(): Promise<void>
-}
-export declare function createMemoryDataStore(options?: { cacheDir?: string }): DataStore
-/** The in-memory datastore for gatsby-config, persisted in `.cache`: `datastore: memoryDataStore()` */
-export declare function memoryDataStore(): (ctx: { cacheDir: string }) => MemoryDataStore
-
 export interface LogFileDataStoreOptions {
   /** directory of the data and index files (default: `<cacheDir>/data/logfile`) */
   dir?: string

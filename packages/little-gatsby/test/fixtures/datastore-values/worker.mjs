@@ -7,11 +7,6 @@ import { shapeNodes, valueNode } from "./nodes.mjs"
 
 const { store, location, packages, shapes, withValueNode = true } = workerData
 const modules = {
-  memory: [
-    "little-gatsby/dist/node/datastore/memory.js",
-    "MemoryDataStore",
-    { cacheDir: location },
-  ],
   logfile: [
     "little-gatsby/dist/node/datastore/logfile/index.js",
     "LogFileDataStore",

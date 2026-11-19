@@ -107,7 +107,7 @@ const LOOKUP_CHUNK = 500
  * A write that is not in the database yet: the node as it was encoded when it was set (changing
  * the object passed to `setNode()` afterwards does not change it, as in every datastore), `null`
  * for a deleted node. `node` is decoded on the first read. `recreate`: deleted or retyped before:
- * written as a new row (insertion order like the memory store).
+ * written as a new row (insertion order like the other datastores).
  */
 type Pending = {
   /** (a view of the store's `PendingBytes`, valid until the batch is written) */
@@ -208,7 +208,7 @@ export class SqliteDataStore {
         "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
       )
       db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
-      // only load() restores nodes – a store opened without it starts empty (like the memory store)
+      // only load() restores nodes – a store opened without it starts empty (like every datastore)
       if (compatible && !this.restoring) db.exec("DELETE FROM nodes")
       setMeta(db, "version", String(SCHEMA_VERSION))
     } else {

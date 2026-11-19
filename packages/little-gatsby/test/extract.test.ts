@@ -4,6 +4,7 @@ import {
   transformCommonJsApiFile,
   transformGraphQLTags,
   transformHtmlBodyJsx,
+  transformRequireInEsm,
 } from "../src/node/vite/transforms"
 
 const source = `
@@ -51,7 +52,8 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     ).toBeNull()
   })
   it("converts CommonJS modules to ESM with named exports for the names found statically", () => {
-    const convert = (code: string) => transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")
+    const convert = (code: string) =>
+      transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")!
     const listed = convert(
       `function localizedPath() { return "/de/" }\nconst lang = "de"\nmodule.exports = { localizedPath, lang, "not-an-identifier": 1 }`,
     )
@@ -65,6 +67,91 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(assigned).toContain("export { __lg_export_0 as onRouteUpdate, __lg_export_1 as a };")
     expect(assigned.match(/export default/g)).toHaveLength(1)
     expect(transformCommonJsApiFile(`module.exports = function () {}`)).not.toContain("export {")
+  })
+  it("rewrites static require() calls in ES modules to imports", () => {
+    const out = transformRequireInEsm(
+      [
+        `import React from "react"`,
+        `require("./global.css")`,
+        "const logo = require(`./logo.png`)",
+        `const { a } = require('./helpers')`,
+        `export const f = () => require("./helpers").b + require(dynamic)`,
+        `// require("./in-a-comment")`,
+        `const s = 'require("./in-a-string")'`,
+        `export const r = require.resolve`,
+      ].join("\n"),
+      "/site/src/components/x.tsx",
+    )!
+    expect(out.code).toContain(`import * as __lg_esm_req_0__ns from "./global.css";`)
+    expect(out.code).toContain(`import * as __lg_esm_req_1__ns from "./logo.png";`)
+    expect(out.code).toContain(`const __lg_esm_req_1 = __lg_interop(__lg_esm_req_1__ns);`)
+    expect(out.code).toContain("const logo = __lg_esm_req_1")
+    // one import per specifier
+    expect(out.code.match(/from "\.\/helpers"/g)).toHaveLength(1)
+    expect(out.code).toContain("const { a } = __lg_esm_req_2")
+    expect(out.code).toContain("() => __lg_esm_req_2.b + require(dynamic)")
+    expect(out.code).toContain(`// require("./in-a-comment")`)
+    expect(out.code).toContain(`'require("./in-a-string")'`)
+    expect(out.code).not.toContain('in-a-comment";')
+    expect(out.code).toContain("require.resolve")
+  })
+  it("leaves CommonJS files and scopes that bind require alone", () => {
+    const esm = (decl: string) =>
+      transformRequireInEsm(`${decl}\nexport const a = require("./a")`, "/site/src/x.js")
+    expect(transformRequireInEsm(`const a = require("./a")\nmodule.exports = a`, "/x.js")).toBe(
+      null,
+    )
+    expect(
+      esm(
+        `import { createRequire } from "node:module"\nconst require = createRequire(import.meta.url)`,
+      ),
+    ).toBe(null)
+    expect(esm(`import require from "./req"`)).toBe(null)
+    expect(esm("")).not.toBe(null)
+    // only the function that binds it
+    const wrapped = esm(`export function wrap(require) { return require("./inner") }`)!.code
+    expect(wrapped).toContain(`from "./a"`)
+    expect(wrapped).not.toContain(`from "./inner"`)
+    expect(wrapped).toContain(`return require("./inner")`)
+  })
+  it("converts only real require() calls of CommonJS modules", () => {
+    const out = transformCommonJsApiFile(
+      [
+        `// require("./in-a-comment")`,
+        `const s = 'require("./in-a-string")'`,
+        `const a = require("./a")`,
+        `const w = function (require, module, exports) { require("./bundled") }`,
+        `exports.a = a`,
+      ].join("\n"),
+      "/x/node_modules/p/index.js",
+    )!
+    expect(out).toContain(`import * as __lg_req_0__ns from "./a";`)
+    expect(out).toContain("const a = __lg_req_0")
+    expect(out.match(/^import /gm)).toHaveLength(1)
+    expect(out).toContain(`// require("./in-a-comment")`)
+    expect(out).toContain(`'require("./in-a-string")'`)
+    expect(out).toContain(`{ require("./bundled") }`)
+    // a top-level binding: nothing is a call of the global require
+    expect(
+      transformCommonJsApiFile(`var require = window.req\nexports.a = require("./a")`, "/x.js"),
+    ).not.toContain("import ")
+    // a syntax error is left to Vite's transform, which reports it
+    expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toBe(null)
+  })
+  it("runs converted CommonJS code like Node.js does (top-level return, this === exports)", async () => {
+    const out = transformCommonJsApiFile(
+      [
+        `exports.self = this === exports`,
+        `exports.a = 1`,
+        `if (typeof window === "undefined") return`,
+        `exports.b = 2`,
+      ].join("\n"),
+      "/x/node_modules/p/index.js",
+    )!
+    const url = `data:text/javascript,${encodeURIComponent(out)}`
+    const mod = await import(/* @vite-ignore */ url)
+    expect(mod.default).toEqual({ self: true, a: 1 })
+    expect(mod.a).toBe(1)
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(

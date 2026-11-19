@@ -62,8 +62,8 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
   returns, e.g. a `URL` as its `href` (a plain object keeps its fields); Gatsby's LMDB store encodes
   nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
-  read every node (e.g. `createPages` listing 100k posts) take longer than with the memory store.
-  Page queries that read a few nodes each are about as fast.
+  read every node (e.g. `createPages` listing 100k posts) take longer than queries
+  that read a few nodes each.
 - In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
   when an element is read, in chunks and without filling the cache. The main thread, where nodes are
   created and deleted, gets plain arrays, which load all those nodes at once.
