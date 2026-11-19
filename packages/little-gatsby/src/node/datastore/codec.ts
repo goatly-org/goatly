@@ -113,62 +113,6 @@ export class PendingBytes {
   }
 }
 
-const POOLED_LENGTH = 64
-const POOLED_STRINGS = 100_000
-const isPlain = (value: unknown): value is Record<string, unknown> | unknown[] =>
-  value !== null &&
-  typeof value === "object" &&
-  (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype)
-
-/**
- * Shares equal strings of up to 64 characters between the decoded nodes a store keeps (types,
- * owners, ids in `children` and `parent`, field values). msgpackr decodes every string anew, and its
- * native decoder returns slices of one string per message: 300k nodes of the benchmark site took 26%
- * less heap with one copy of each string, on Node.js and Bun. Values don't change (strings are
- * immutable).
- */
-export class StringPool {
-  private readonly strings = new Map<string, string>()
-
-  /** shares the strings of a decoded node's plain objects and arrays, in place */
-  intern<T extends object>(node: T): T {
-    this.walk(node as Record<string, unknown>, new Set())
-    return node
-  }
-
-  private walk(value: Record<string, unknown> | unknown[], seen: Set<object>) {
-    // (decoded nodes can have cycles)
-    if (seen.has(value)) return
-    seen.add(value)
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        const item = value[i]
-        if (typeof item === "string") {
-          if (item.length <= POOLED_LENGTH) value[i] = this.share(item)
-        } else if (isPlain(item)) this.walk(item, seen)
-      }
-      return
-    }
-    for (const key in value) {
-      const item = value[key]
-      if (typeof item === "string") {
-        if (item.length <= POOLED_LENGTH) value[key] = this.share(item)
-      } else if (isPlain(item)) this.walk(item, seen)
-    }
-  }
-
-  private share(string: string): string {
-    const shared = this.strings.get(string)
-    if (shared !== undefined) return shared
-    // (bounded: strings that don't repeat come and go)
-    if (this.strings.size >= POOLED_STRINGS) this.strings.clear()
-    // (a copy of its own: a decoded string can be a slice that keeps all strings of its message)
-    const own = JSON.parse(JSON.stringify(string)) as string
-    this.strings.set(own, own)
-    return own
-  }
-}
-
 /** a codec with record structures kept in memory (they are not persisted) */
 export function createMemoryNodeCodec() {
   return new Packr({ ...NODE_CODEC, structures: [], saveStructures: () => true })
