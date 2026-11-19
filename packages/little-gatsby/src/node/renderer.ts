@@ -1,8 +1,11 @@
-import { createRequire } from "node:module"
+import crypto from "node:crypto"
+import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import v8 from "node:v8"
 import type { PluginOption } from "vite"
 import { registerRendererNodeHooks } from "./compat/module-hooks"
+import { importModule } from "./loader/import-module"
 import { runtimeDir } from "./vite/paths"
 
 /**
@@ -42,6 +45,12 @@ export interface Renderer {
   vite?(context: RendererViteContext): RendererViteConfig | Promise<RendererViteConfig>
   /** For modules Node (or Bun) loads itself: gatsby-node files, externals of the SSR bundle. */
   nodeHooks?: RendererNodeHooks
+  /**
+   * Changes whenever the renderer's HTML can change while the bundles stay the same: its version,
+   * the version of what its Node hooks load, the patches they apply. Part of the HTML cache key
+   * (with the descriptor), so that pages are rendered again.
+   */
+  cacheKey?: string
 }
 
 export interface RendererViteContext {
@@ -62,7 +71,15 @@ export interface RendererViteConfig {
 export interface RendererNodeHooks {
   /** Maps a bare specifier to an absolute file, or returns undefined to leave it alone. */
   resolve?(specifier: string): string | undefined
-  /** Rewrites the source of the files matching `filter` (absolute paths with forward slashes). */
+  /**
+   * The bare specifiers `resolve` maps. Needed on Bun, which has no resolve hook for ESM imports:
+   * there each of them becomes a module with the exports of the file `resolve` returns.
+   */
+  specifiers?: string[]
+  /**
+   * Rewrites the source of the files matching `filter`. On Node the filter is tested against the
+   * absolute path with forward slashes; on Bun it is Bun's `onLoad` filter (the absolute path).
+   */
   load?: { filter: RegExp; transform(file: string, code: string): string | undefined }
 }
 
@@ -89,25 +106,33 @@ export function validateRendererConfig(value: unknown): string[] {
     return [
       '"renderer" must be an object: { name, module, options? } (what a renderer package\'s function returns)',
     ]
-  const { name, module } = value as Record<string, unknown>
+  const { name, module, options } = value as Record<string, unknown>
   const problems: string[] = []
   if (typeof name !== "string" || !name) problems.push('"renderer.name" must be a string')
   if (typeof module !== "string" || !module) problems.push('"renderer.module" must be a string')
+  // worker threads get a copy of the descriptor
+  try {
+    structuredClone(options)
+  } catch (e) {
+    problems.push(
+      `"renderer.options" must be plain data that worker threads can receive (no functions or class instances): ${(e as Error).message}`,
+    )
+  }
   return problems
 }
 
 /** The descriptor with `module` as an absolute path, so that any thread can import it. */
-export function resolveRendererDescriptor(
+export async function resolveRendererDescriptor(
   descriptor: RendererDescriptor,
   root: string,
-): RendererDescriptor {
+): Promise<RendererDescriptor> {
   let file: string
   if (descriptor.module.startsWith("file:")) file = fileURLToPath(descriptor.module)
   else if (path.isAbsolute(descriptor.module)) file = descriptor.module
   else if (descriptor.module.startsWith(".")) file = path.resolve(root, descriptor.module)
   else {
     try {
-      file = createRequire(path.join(root, "package.json")).resolve(descriptor.module)
+      file = await resolveFromSite(descriptor.module, root)
     } catch (e) {
       throw new Error(
         `The renderer "${descriptor.name}" (gatsby-config "renderer") was not found: cannot resolve "${descriptor.module}" from ${root}`,
@@ -118,12 +143,48 @@ export function resolveRendererDescriptor(
   return { ...descriptor, module: file }
 }
 
+const RESOLVE_HELPER = "export default (specifier) => import.meta.resolve(specifier)\n"
+
+/**
+ * Resolves a bare specifier from the site like `import` does (the "import" condition, package
+ * "imports" of the site), which `require.resolve` cannot: through a module in the site's `.cache`
+ * that calls `import.meta.resolve` (it takes no parent URL without a Node flag).
+ */
+async function resolveFromSite(specifier: string, root: string): Promise<string> {
+  const helper = path.join(root, ".cache", "little-gatsby-resolve.mjs")
+  let current: string | undefined
+  try {
+    current = fs.readFileSync(helper, "utf8")
+  } catch {}
+  if (current !== RESOLVE_HELPER) {
+    fs.mkdirSync(path.dirname(helper), { recursive: true })
+    fs.writeFileSync(helper, RESOLVE_HELPER)
+  }
+  const { default: resolve } = await import(pathToFileURL(helper).href)
+  const url: string = await resolve(specifier)
+  if (!url.startsWith("file:")) throw new Error(`"${specifier}" resolves to ${url}, not a file`)
+  return fileURLToPath(url)
+}
+
 let current: Renderer = reactRenderer
 let currentDescriptor: RendererDescriptor | undefined
 
 /** The renderer of this thread (the built-in one until `useRenderer` loaded another). */
 export function getRenderer(): Renderer {
   return current
+}
+
+/**
+ * Identifies what renders the HTML, for the HTML cache key: the resolved descriptor (module and
+ * options) and the renderer's own `cacheKey`.
+ */
+export function getRendererFingerprint(): string {
+  if (!currentDescriptor) return current.name
+  return crypto
+    .createHash("sha256")
+    .update(v8.serialize(currentDescriptor))
+    .update(String(current.cacheKey ?? ""))
+    .digest("hex")
 }
 
 /** The resolved `renderer` option, for worker threads (undefined with the built-in renderer). */
@@ -144,9 +205,10 @@ export async function useRenderer(
     currentDescriptor = undefined
     return current
   }
-  const resolved = resolveRendererDescriptor(descriptor, root)
+  const resolved = await resolveRendererDescriptor(descriptor, root)
   if (currentDescriptor?.module === resolved.module) return current
-  const mod = await import(pathToFileURL(resolved.module).href)
+  // like gatsby-node files: TypeScript and extensionless imports work on Node too
+  const mod = await importModule(resolved.module)
   const factory: unknown = mod.default?.default ?? mod.default
   if (typeof factory !== "function")
     throw new Error(

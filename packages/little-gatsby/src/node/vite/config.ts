@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
+import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
@@ -185,7 +185,14 @@ export async function createViteConfig({
       ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
-      exclude: ["little-gatsby", "gatsby"],
+      // (the renderer's modules are scanned as entries instead, see develop/index.ts)
+      exclude: [
+        "little-gatsby",
+        "gatsby",
+        VIRTUAL.renderer,
+        VIRTUAL.rendererServer,
+        VIRTUAL.rendererClient,
+      ],
       entries: [],
     },
     server: {

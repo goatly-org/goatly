@@ -26,7 +26,7 @@ import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
-import { getRendererDescriptor } from "../renderer"
+import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
   applyNodeChanges,
   classifyPages,
@@ -279,6 +279,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           base,
           pagePrefix,
         }) +
+        // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
+        getRendererFingerprint() +
         GENERATOR,
     )
     const rendererDescriptor = getRendererDescriptor()

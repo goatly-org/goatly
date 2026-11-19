@@ -3,7 +3,9 @@ import Module, { createRequire } from "node:module"
 import * as nodeModule from "node:module"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { parseSync } from "oxc-parser"
 import { isBun } from "../utils/runtime"
+import { slash } from "../utils/paths"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -116,6 +118,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
 /** What a renderer changes for modules the runtime loads itself (see node/renderer.ts). */
 interface RendererNodeHooks {
   resolve?(specifier: string): string | undefined
+  specifiers?: string[]
   load?: { filter: RegExp; transform(file: string, code: string): string | undefined }
 }
 
@@ -128,13 +131,15 @@ let rendererHooksRegistered = false
  *
  * - Node.js: `module.registerHooks` (import and require), plus `Module._resolveFilename` for
  *   `require.resolve`, which does not go through the resolve hook.
- * - Bun: `Module._resolveFilename` (require) and a `Bun.plugin` `onLoad`. Bun has no hook for bare
- *   specifiers of ESM imports.
+ * - Bun: `Module._resolveFilename` (require) and a `Bun.plugin`. Bun has no hook for bare specifiers
+ *   of ESM imports, so each of the renderer's `specifiers` becomes a module with the exports of the
+ *   file `resolve` maps it to (`build.module`, which takes precedence over node_modules). `onLoad`
+ *   cannot pass a file on unchanged, so CommonJS files it matches are evaluated here.
  */
 export function registerRendererNodeHooks(hooks: RendererNodeHooks) {
   if (rendererHooksRegistered) return
   rendererHooksRegistered = true
-  const { resolve, load } = hooks
+  const { resolve, load, specifiers } = hooks
   const registerHooks = (nodeModule as any).registerHooks as
     | typeof import("node:module").registerHooks
     | undefined
@@ -151,24 +156,35 @@ export function registerRendererNodeHooks(hooks: RendererNodeHooks) {
       ...(load && {
         load(url, context, nextLoad) {
           const result = nextLoad(url, context)
-          if (!url.startsWith("file:") || !load.filter.test(url) || result.source == null)
-            return result
+          if (!url.startsWith("file:") || result.source == null) return result
+          const file = fileURLToPath(url)
+          if (!load.filter.test(slash(file))) return result
           const source = result.source
           const code =
             typeof source === "string" ? source : Buffer.from(source as any).toString("utf8")
-          const transformed = load.transform(fileURLToPath(url), code)
+          const transformed = load.transform(file, code)
           return transformed === undefined ? result : { ...result, source: transformed }
         },
       }),
     })
-  } else if (load) {
+  } else if (isBun && (load || (resolve && specifiers?.length))) {
     ;(globalThis as any).Bun?.plugin?.({
       name: "little-gatsby:renderer",
       setup(build: any) {
-        build.onLoad({ filter: load.filter }, (args: { path: string }) => {
-          const code = fs.readFileSync(args.path, "utf8")
-          return { contents: load.transform(args.path, code) ?? code, loader: "js" }
-        })
+        if (load)
+          build.onLoad({ filter: load.filter }, (args: { path: string }) => {
+            const code = fs.readFileSync(args.path, "utf8")
+            const transformed = load.transform(args.path, code) ?? code
+            if (isCommonJs(args.path, transformed))
+              return { exports: evaluateCommonJs(args.path, transformed), loader: "object" }
+            return { contents: transformed, loader: bunLoader(args.path) }
+          })
+        if (resolve)
+          for (const specifier of specifiers ?? []) {
+            const file = resolve(specifier)
+            if (file)
+              build.module(specifier, () => ({ exports: packageRequire(file), loader: "object" }))
+          }
       },
     })
   }
@@ -179,6 +195,40 @@ export function registerRendererNodeHooks(hooks: RendererNodeHooks) {
   M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
     return resolve(request) ?? original.call(this, request, ...rest)
   }
+}
+
+function bunLoader(file: string): string {
+  const ext = /\.([cm]?[jt]sx?)$/.exec(file)?.[1] ?? "js"
+  return ext.endsWith("tsx")
+    ? "tsx"
+    : ext.endsWith("ts")
+      ? "ts"
+      : ext.endsWith("jsx")
+        ? "jsx"
+        : "js"
+}
+
+/** `.cjs`, or a `.js` file without import/export statements. */
+function isCommonJs(file: string, code: string): boolean {
+  if (/\.c[jt]s$/.test(file)) return true
+  if (/\.m[jt]s$/.test(file)) return false
+  return !parseSync(file, code, { lang: bunLoader(file) } as any).module.hasModuleSyntax
+}
+
+/**
+ * Runs a CommonJS module and returns what Bun's "object" loader needs: its keys become the named
+ * exports, and `default` (the whole `module.exports`, as when Node imports CommonJS) is added for
+ * ESM importers. (`require` of the file then sees that extra key too.)
+ */
+function evaluateCommonJs(file: string, code: string): Record<string, unknown> {
+  const module = { exports: {} as any }
+  const run = new Function("exports", "require", "module", "__filename", "__dirname", code)
+  run(module.exports, createRequire(file), module, file, path.dirname(file))
+  const exports = module.exports
+  if (exports === null || (typeof exports !== "object" && typeof exports !== "function"))
+    return { default: exports }
+  if (exports.__esModule || Object.hasOwn(exports, "default")) return exports
+  return Object.assign({}, exports, { default: exports })
 }
 
 export const packageRequire = createRequire(import.meta.url)

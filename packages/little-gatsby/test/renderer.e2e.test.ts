@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
 
@@ -14,17 +14,37 @@ import { validateRendererConfig } from "../src/node/renderer"
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/little-gatsby.js")
+/** The site is built with Node, and with Bun as well when it is installed (CI's Bun job). */
+const bunInstalled = spawnSync("bun", ["--version"]).status === 0
+const RUNTIMES = bunInstalled ? ["node", "bun"] : ["node"]
+const build = (runtime: string, cwd: string) =>
+  runtime === "bun"
+    ? execFileSync("bun", ["--bun", bin, "build"], { cwd, stdio: "pipe", encoding: "utf8" })
+    : execFileSync(process.execPath, [bin, "build"], { cwd, stdio: "pipe", encoding: "utf8" })
+
 /** more pages than the build renders in-process, so render worker threads start */
 const PAGES = 160
 
-const files: Record<string, string> = {
-  "package.json": JSON.stringify({ name: "renderer-site", private: true, type: "module" }),
-  "gatsby-config.mjs": `export default {
+const config = (nodeSuffix: string) => `export default {
   trailingSlash: "always",
   renderWorkers: 2,
-  renderer: { name: "marked", module: "./marked-renderer/index.mjs", options: { label: "from-options" } },
+  renderer: {
+    name: "marked",
+    // a package "imports" entry with only the "import" condition: resolved like import does
+    module: "#marked-renderer",
+    options: { label: "from-options", nodeSuffix: ${JSON.stringify(nodeSuffix)} },
+  },
 }
-`,
+`
+
+const files: Record<string, string> = {
+  "package.json": JSON.stringify({
+    name: "renderer-site",
+    private: true,
+    type: "module",
+    imports: { "#marked-renderer": { import: "./marked-renderer/index.ts" } },
+  }),
+  "gatsby-config.mjs": config("(node)"),
   "gatsby-node.mjs": `import fs from "node:fs"
 import path from "node:path"
 // resolved and rewritten by the renderer's Node hooks, in the main thread
@@ -41,16 +61,27 @@ export default function Page({ pageContext }) {
 }
 export const Head = ({ pageContext }) => <title>{"Page " + pageContext.i}</title>
 `,
+  // a plugin that renders one page itself: the renderer's splitBody gets its markup
+  "gatsby-ssr.js": `import { renderToString } from "react-dom/server"
+export const replaceRenderer = ({ pathname, bodyComponent, replaceBodyHTMLString }) => {
+  if (pathname === "/p2/") replaceBodyHTMLString(renderToString(bodyComponent))
+}
+`,
   "src/pages/index.jsx": `export default function Index() {
   return <h1>Index</h1>
 }
 `,
 
   // ---- the renderer ---------------------------------------------------------------------------
-  "marked-renderer/index.mjs": `import path from "node:path"
-const here = import.meta.dirname
-const nodeLabel = path.join(here, "label-node.mjs")
-export default (options, { root }) => ({
+  // TypeScript with an extensionless import, loaded like gatsby-node files
+  "marked-renderer/paths.ts": `import path from "node:path"
+export const here: string = import.meta.dirname
+export const nodeLabel: string = path.join(here, "label-node.mjs")
+`,
+  "marked-renderer/index.ts": `import path from "node:path"
+import { here, nodeLabel } from "./paths"
+interface Options { label: string; nodeSuffix: string }
+export default (options: Options, { root }: { root: string }) => ({
   name: "marked",
   runtime: {
     shared: path.join(here, "shared.js"),
@@ -83,21 +114,30 @@ export default (options, { root }) => ({
   }),
   nodeHooks: {
     resolve: (specifier) => (specifier === "marked-renderer/label" ? nodeLabel : undefined),
+    specifiers: ["marked-renderer/label"],
     load: {
-      filter: /\\/marked-renderer\\/label-node\\.mjs$/,
-      transform: (file, code) => code.replace("LABEL", options.label + " (node)"),
+      // anchored to the absolute path (with forward slashes)
+      // (anchored to the absolute path with forward slashes; it also matches a CommonJS file the
+      // transform leaves alone)
+      filter: new RegExp("^" + here.replace(/\\\\/g, "/").replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&") + "/(label-node\\\\.mjs|helper\\\\.cjs)$"),
+      transform: (file, code) =>
+        file === nodeLabel ? code.replace("LABEL", options.label + " " + options.nodeSuffix) : undefined,
     },
   },
 })
 `,
-  "marked-renderer/label-node.mjs": `export default "LABEL"\n`,
+  "marked-renderer/label-node.mjs": `import helper from "./helper.cjs"\nexport default "LABEL" + helper.suffix\n`,
+  "marked-renderer/helper.cjs": `module.exports = { suffix: "!" }\n`,
   "marked-renderer/shared.js": `export const headMode = "portal"\n`,
   "marked-renderer/server.js": `import * as react from "gatsby/runtime/renderers/react-server"
 export const renderBody = async (element, options) => {
   const { html, head } = await react.renderBody(element, options)
   return { html: html + "<!--marked:body-->", head }
 }
-export const splitBody = react.splitBody
+export const splitBody = (html) => {
+  const { html: body, head } = react.splitBody(html)
+  return { html: body + "<!--marked:split-->", head }
+}
 export const renderHead = (element) => {
   const { html, head } = react.renderHead(element)
   return { html, head: head + '<meta name="marked-head" content="1"/>' }
@@ -128,17 +168,13 @@ function createSite(): string {
   return dir
 }
 
-describe("e2e: a renderer from gatsby-config", () => {
+describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => {
   let dir: string
   let log: string
   const read = (file: string) => fs.readFileSync(path.join(dir, "public", file), "utf8")
   beforeAll(() => {
     dir = createSite()
-    log = execFileSync(process.execPath, [bin, "build"], {
-      cwd: dir,
-      stdio: "pipe",
-      encoding: "utf8",
-    })
+    log = build(runtime, dir)
   })
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
@@ -151,18 +187,46 @@ describe("e2e: a renderer from gatsby-config", () => {
       const html = read(`p${i}/index.html`)
       expect(html).toContain('<html data-renderer="marked"')
       expect(html).toContain("<!--marked:body--></div>")
+      expect(html).not.toContain("marked:split")
       // "portal" head mode (set by the shared module, although the site has React 19): the Head
       // export is rendered on its own, and what renderHead hoisted goes into <head> too
-      expect(html).toContain('<meta name="marked-head" content="1"/>')
-      expect(html).toContain(`<title data-gatsby-head="true">Page ${i}</title>`)
+      const head = html.slice(0, html.indexOf("</head>"))
+      expect(head).toContain('<meta name="marked-head" content="1"/>')
+      expect(head).toContain(`<title data-gatsby-head="true">Page ${i}</title>`)
     }
+  })
+
+  it("gives the markup of a replaceRenderer plugin to the renderer's splitBody", () => {
+    const html = read("p2/index.html")
+    expect(html).toContain("<!--marked:split--></div>")
+    expect(html).not.toContain("marked:body")
+  })
+
+  it("leaves the renderer's SSR externals to the runtime", () => {
+    const ssrDir = path.join(dir, ".cache/page-ssr")
+    const ssr = fs
+      .readdirSync(ssrDir, { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".mjs"))
+      .map((f) => fs.readFileSync(path.join(ssrDir, f), "utf8"))
+      .join("\n")
+    expect(ssr).toMatch(/from ["']react-dom\/server["']/)
   })
 
   it("applies the Node hooks in render workers and in the main thread", () => {
     expect(read("p7/index.html")).toContain(
-      '<p id="label">7<!-- -->: <!-- -->from-options (node)</p>',
+      '<p id="label">7<!-- -->: <!-- -->from-options (node)!</p>',
     )
-    expect(read("node-label.txt")).toBe("from-options (node)")
+    expect(read("node-label.txt")).toBe("from-options (node)!")
+  })
+
+  it("renders the pages again when only an option of the Node hooks changed", () => {
+    // the bundles are the same, so only the renderer's part of the HTML cache key notices
+    fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node, changed)"))
+    build(runtime, dir)
+    expect(read("p7/index.html")).toContain("from-options (node, changed)!</p>")
+    fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node)"))
+    build(runtime, dir)
+    expect(read("p7/index.html")).toContain("from-options (node)!</p>")
   })
 
   it("bundles the renderer's client module and Vite plugins into the browser bundle", () => {
@@ -187,5 +251,9 @@ describe("renderer option validation", () => {
     expect(validateRendererConfig(() => {})).toHaveLength(1)
     expect(validateRendererConfig({ name: "x" })).toEqual(['"renderer.module" must be a string'])
     expect(validateRendererConfig({ module: 1 })).toHaveLength(2)
+    // worker threads get a structured clone of it
+    expect(validateRendererConfig({ name: "x", module: "y", options: { f() {} } })).toEqual([
+      expect.stringMatching(/^"renderer.options" must be plain data/),
+    ])
   })
 })
