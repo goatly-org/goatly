@@ -94,6 +94,39 @@ describe("schema", () => {
     }
   })
 
+  it("concurrent single-node and list queries with the same filter get their own results", async () => {
+    // both start before either has resolved the filter values: they must not share one result
+    freshState([
+      {
+        name: "my-plugin",
+        module: {
+          setFieldsOnGraphQLNodeType: ({ type }: any) =>
+            type.name === "Item"
+              ? {
+                  score: {
+                    type: "Int",
+                    resolve: async (s: any) => {
+                      await new Promise((resolve) => setTimeout(resolve, 5))
+                      return s.n
+                    },
+                  },
+                }
+              : {},
+        },
+      },
+    ])
+    const { createNode } = actionsFor("my-plugin")
+    for (const n of [1, 2, 3]) await createNode(node("Item", `i${n}`, { n }))
+    const data = await q(`{
+      first: item(score: { gte: 0 }) { id }
+      all: allItem(filter: { score: { gte: 0 } }) { nodes { id } }
+      again: item(score: { gte: 0 }) { id }
+    }`)
+    expect(data.first.id).toBe("i1")
+    expect(data.all.nodes.map((n: any) => n.id)).toEqual(["i1", "i2", "i3"])
+    expect(data.again.id).toBe("i1")
+  })
+
   it("filters `id` as String and other ID fields as ID, like Gatsby", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Post", "p1", { remoteId: "r1" }))

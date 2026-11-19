@@ -5,7 +5,8 @@ import type { DataStore } from "./types"
 import { MemoryDataStore } from "./memory"
 
 export type { DataStore }
-export { MemoryDataStore, createMemoryDataStore } from "./memory"
+export { MemoryDataStore, createMemoryDataStore, memoryDataStore } from "./memory"
+export { LogFileDataStore, logFileDataStore, type LogFileDataStoreOptions } from "./logfile"
 
 let current: DataStore = new MemoryDataStore()
 

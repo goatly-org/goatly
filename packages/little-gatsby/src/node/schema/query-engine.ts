@@ -458,6 +458,21 @@ interface CacheEntry {
 const indexCache = new Map<string, { version: number; index: Map<unknown, Node[]> }>()
 const resultCache = new Map<string, CacheEntry>()
 const viewCache = new WeakMap<object, Map<string, any>>()
+
+/**
+ * Concurrent queries with the same key share one computation: page queries run concurrently, and
+ * between a cache miss and the cache write a query may wait (views with resolvers, lazy stores), so
+ * every list page starting meanwhile would sort all nodes again (65 times with 20k posts).
+ */
+const inflight = new Map<string, Promise<any>>()
+function shared<T>(key: string, compute: () => Promise<T>): Promise<T> {
+  let pending = inflight.get(key) as Promise<T> | undefined
+  if (!pending) {
+    pending = compute().finally(() => inflight.delete(key))
+    inflight.set(key, pending)
+  }
+  return pending
+}
 /** dependencies collected while materializing a (cached) view */
 const viewDeps = new WeakMap<object, QueryDependencies>()
 const MAX_RESULT_CACHE = 1000
@@ -602,20 +617,36 @@ async function runQueryInternal(
     return { nodes: nodesByIds(args.firstOnly ? ids.slice(0, 1) : ids), deps }
   }
 
-  let cacheKey: string | undefined
   if (!hasFilter && !sorts.length) return { nodes: getNodesForTypes(typeNames) }
   const indexable = hasFilter ? findIndexableEq(filter, type, [], schema) : undefined
-  let nodes: Node[]
   if (indexable) {
     const index = getIndex(typeNames, indexable.path)
-    nodes = index.get(indexable.value) ?? []
-  } else {
-    // a cached result first: building the candidate list is O(nodes)
-    cacheKey = `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
-    const cached = resultCache.get(cacheKey)
-    if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
-    nodes = getNodesForTypes(typeNames)
+    return sortAndFilter(args, rc, type, index.get(indexable.value) ?? [], undefined, version)
   }
+  // a cached result first: building the candidate list is O(nodes)
+  const cacheKey = `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
+  const cached = resultCache.get(cacheKey)
+  if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
+  // (a single-node query without a sort stops at the first match: its result is not the list's)
+  const first = args.firstOnly && !sorts.length ? "first:" : ""
+  return shared(`eager:${version}:${first}${cacheKey}`, () =>
+    sortAndFilter(args, rc, type, getNodesForTypes(typeNames), cacheKey, version),
+  )
+}
+
+/** filters and sorts candidate nodes (and caches the result under `cacheKey`) */
+async function sortAndFilter(
+  args: RunQueryArgs,
+  rc: ResolveContext,
+  type: GraphQLNamedType,
+  nodes: Node[],
+  cacheKey: string | undefined,
+  version: number,
+): Promise<{ nodes: Node[]; deps?: QueryDependencies }> {
+  const { schema } = rc
+  const filter = args.query?.filter
+  const sorts = normalizeSort(args.query?.sort)
+  const hasFilter = !!filter && Object.keys(filter).length > 0
 
   // field tree for materialization (filter + sort)
   const tree: FieldTree = new Map()
@@ -913,7 +944,22 @@ async function runLazyQueryIds(
   const version = dataVersion
   const cached = lazyResultCache.get(cacheKey)
   if (cached && cached.version === dataVersion) return { ids: cached.ids, deps: cached.deps }
+  return shared(`lazy:${version}:${cacheKey}`, () =>
+    computeLazyQueryIds(args, rc, type, typeNames, cacheKey, version),
+  )
+}
 
+async function computeLazyQueryIds(
+  args: RunQueryArgs,
+  rc: ResolveContext,
+  type: GraphQLNamedType,
+  typeNames: string[],
+  cacheKey: string,
+  version: number,
+): Promise<{ ids: string[]; deps?: QueryDependencies }> {
+  const filter = args.query?.filter
+  const sorts = normalizeSort(args.query?.sort)
+  const hasFilter = !!filter && Object.keys(filter).length > 0
   const indexable = hasFilter ? findIndexableEq(filter, type, [], rc.schema) : undefined
   const candidates = indexable
     ? (lazyIndex(typeNames, indexable.path).get(indexable.value) ?? [])

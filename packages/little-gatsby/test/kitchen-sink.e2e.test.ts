@@ -179,7 +179,7 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(queriesRun(out)).toBe(2)
     expect(htmlUnchanged(out)).toBe(4)
     // the pipelined step's timing breakdown, below its line
-    expect(out).toMatch(/^ {8}start query workers - [\d.]+s - 2 workers, node snapshot [\d.]+s$/m)
+    expect(out).toMatch(/^ {8}start query workers - [\d.]+s - 2 workers, persist [\d.]+s$/m)
     expect(out).toMatch(/^ {8}run page queries - [\d.]+s - 2\/2 [\d.]+\/s - [\d.]+s worker time$/m)
     expect(out).toMatch(
       /^ {8}build static HTML for pages - [\d.]+s - 6\/6 [\d.]+\/s - [\d.]+s worker time.*, 4 unchanged$/m,
