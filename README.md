@@ -418,7 +418,7 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 **Browser APIs** (`gatsby-browser`): `onClientEntry`, `onInitialClientRender`, `onPreRouteUpdate`,
 `onRouteUpdate`, `onRouteUpdateDelayed`, `shouldUpdateScroll`, `wrapRootElement`, `wrapPageElement`,
 `replaceHydrateFunction`, `onPrefetchPathname`, `onPostPrefetchPathname`, `disableCorePrefetching`,
-`registerServiceWorker` + `onServiceWorker*`.
+`registerServiceWorker` + `onServiceWorker*`, `onCaughtError` + `onUncaughtError` (Gatsby 5.16, React 19).
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
@@ -452,6 +452,12 @@ are ignored with a warning.
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not
   match`), which React does not repair: the DOM keeps the server value.
+- **`onCaughtError`/`onUncaughtError`** become React 19's root options of the same name only when a plugin
+  or the site implements them, and then behave as in Gatsby: an uncaught error is logged with
+  `console.error` before the API runs, a caught one only goes to the API. Gatsby always sets both, so on
+  Gatsby with React 19, errors an error boundary caught are never logged and uncaught ones never reach
+  `window.onerror`, on every site. Here, sites that don't use the APIs keep React's own error reporting.
+  React 18 has no such options and never calls them.
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
   as document singletons (and React 18 can't render them inside a `Head` either).
 - **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
