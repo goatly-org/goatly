@@ -21,7 +21,8 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "lmdb": "^3.5.10"
+    "lmdb": "^3.5.10",
+    "msgpackr": "^2.1.4"
   },
   "devDependencies": {
     "little-gatsby": "workspace:*",

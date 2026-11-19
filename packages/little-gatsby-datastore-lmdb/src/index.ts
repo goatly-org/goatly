@@ -3,15 +3,17 @@ import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { open, type Database, type RootDatabase } from "lmdb"
+import { Packr } from "msgpackr"
 import { NodeCache } from "./cache"
 
 /**
  * A disk-backed, lazy node datastore for little-gatsby (`datastore` in gatsby-config) on LMDB.
  *
- * Nodes live in a memory-mapped LMDB database (lmdb-js), encoded with msgpackr and shared record
- * structures – several times faster to decode than `v8.deserialize`. Only recently used nodes stay
+ * Nodes live in a memory-mapped LMDB database (lmdb-js), encoded by the store with the same
+ * msgpackr codec as little-gatsby's own datastores (shared record structures, kept in the meta
+ * database) – several times faster to decode than `v8.deserialize`. Only recently used nodes stay
  * decoded in memory. Query workers read the same database (LMDB is shared by all threads and
- * processes; reads come from the OS page cache without a copy into each thread).
+ * processes; reads come from the OS page cache through the memory map).
  */
 
 /** Gatsby node (structural – no dependency on little-gatsby's types at runtime) */
@@ -37,8 +39,18 @@ export interface LmdbDataStoreOptions {
 }
 
 /** database format version (a database of another version is started over) */
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 const FLUSH_EVERY = 1000
+/**
+ * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
+ * (`src/node/datastore/codec.ts` there), so a node has the same values whichever store holds it.
+ * Structured clone keeps plain data, Map, Set, Date, RegExp, Error, BigInt, typed arrays and
+ * cycles; an object with a `toJSON()` method is stored as what it returns; decoded Buffers are
+ * copies.
+ */
+const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
+/** msgpackr's record structures */
+type Structures = {}[]
 /** ids longer than this (UTF-8 bytes) are stored under a hash: LMDB keys are at most ~2 KB */
 const MAX_KEY_BYTES = 1024
 
@@ -52,9 +64,15 @@ interface Entry {
   seq: number
 }
 
-/** a buffered write. `stored`: the seq of the node's index row in the database */
+/**
+ * A buffered write: the node as it was encoded when it was set (changing the object passed to
+ * `setNode()` afterwards does not change it, as in every datastore), `null` for a deleted node.
+ * `node` is decoded on the first read. `stored`: the seq of the node's index row in the database.
+ */
 interface Pending {
-  node: Node | null
+  data: Buffer | null
+  row?: IndexRow
+  node?: Node
   stored: number | undefined
 }
 
@@ -90,9 +108,9 @@ export class LmdbDataStore {
   private readonly file: string
   private readonly readonly: boolean
   private env: RootDatabase | undefined
-  private nodes!: Database<Node, string>
+  private nodes!: Database<Buffer, string>
   private index!: Database<IndexRow, number>
-  private meta!: Database<number, string>
+  private meta!: Database<number | Structures, string>
   private readonly cache: NodeCache<Node>
   /** id → entry, in insertion order */
   private readonly entries = new Map<string, Entry>()
@@ -100,6 +118,10 @@ export class LmdbDataStore {
   private readonly byType = new Map<string, Set<string>>()
   /** writes not in the database yet */
   private readonly pending = new Map<string, Pending>()
+  /** msgpackr's shared record structures (kept in the meta database) */
+  private structures: Structures = []
+  private structuresChanged = false
+  private codec = this.createCodec([])
   private seq = 0
   private maxCounter = 0
   /** set while load() opens the database (the nodes are kept) */
@@ -130,26 +152,58 @@ export class LmdbDataStore {
       maxDbs: 4,
     })
     this.env = env
-    // (lmdb-js passes `encoder` on to msgpackr – its typings only declare it for the root database)
-    const nodeOptions = {
-      sharedStructuresKey: Symbol.for("structures"),
-      // structured clone keeps what v8.serialize keeps: Map, Set, Date, cycles, …
-      encoder: { structuredClone: true, maxSharedStructures: 1024 },
-      cache: false,
-    }
-    this.nodes = env.openDB<Node, string>("nodes", nodeOptions)
+    // (nodes are encoded by the store: the same codec as little-gatsby's own datastores)
+    this.nodes = env.openDB<Buffer, string>("nodes", { encoding: "binary", cache: false })
     const indexOptions = { encoder: { useRecords: false }, cache: false }
     this.index = env.openDB<IndexRow, number>("index", indexOptions)
-    this.meta = env.openDB<number, string>("meta", {})
+    this.meta = env.openDB<number | Structures, string>("meta", {})
+    this.codec = this.createCodec(this.storedStructures())
     if (this.readonly) return
     // another format version: start over
     if (this.meta.get("version") !== SCHEMA_VERSION) {
       this.clearDatabases()
+      this.meta.removeSync("structures")
+      this.codec = this.createCodec([])
       this.meta.putSync("version", SCHEMA_VERSION)
     } else if (!this.restoring) {
       // only load() restores nodes – a store opened without it starts empty (like the memory store)
       this.clearDatabases()
     }
+  }
+
+  private createCodec(structures: Structures) {
+    this.structures = structures
+    return new Packr({
+      ...NODE_CODEC,
+      structures,
+      // (a query worker reads structures again that were added after it opened the database)
+      getStructures: () => (this.readonly ? this.storedStructures() : this.structures),
+      saveStructures: (s: Structures) => {
+        if (this.readonly) return false
+        this.structures = s
+        this.structuresChanged = true
+        return true
+      },
+    })
+  }
+
+  private storedStructures(): Structures {
+    const stored = this.meta?.get("structures")
+    return Array.isArray(stored) ? stored : []
+  }
+
+  private decode(data: Uint8Array): Node {
+    // (a Buffer view: the codec decodes binary values as copies of its input's type, Buffers like
+    // in the other stores)
+    const buffer = Buffer.isBuffer(data)
+      ? data
+      : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+    return this.codec.unpack(buffer) as Node
+  }
+
+  private pendingNode(pending: Pending): Node | undefined {
+    if (!pending.data) return undefined
+    return (pending.node ??= this.decode(pending.data))
   }
 
   private clearDatabases() {
@@ -166,19 +220,21 @@ export class LmdbDataStore {
     this.markDirty()
     try {
       this.env!.transactionSync(() => {
-        for (const [id, { node, stored }] of this.pending) {
+        // the record structures the nodes use, in the same transaction
+        if (this.structuresChanged) {
+          this.meta.putSync(
+            "structures",
+            this.structures.map((s) => (Array.isArray(s) ? [...s] : s)),
+          )
+          this.structuresChanged = false
+        }
+        for (const [id, { data, row, stored }] of this.pending) {
           const key = keyOf(id)
-          if (node) {
+          if (data && row) {
             const { seq } = this.entries.get(id)!
             if (stored !== undefined && stored !== seq) this.index.removeSync(stored)
-            this.nodes.putSync(key, node)
-            this.index.putSync(seq, [
-              id,
-              node.internal.type,
-              parentOf(node),
-              digestOf(node),
-              counterOf(node),
-            ])
+            this.nodes.putSync(key, data)
+            this.index.putSync(seq, row)
           } else {
             this.nodes.removeSync(key)
             if (stored !== undefined) this.index.removeSync(stored)
@@ -215,7 +271,8 @@ export class LmdbDataStore {
 
   private read(id: string): Node | undefined {
     this.open()
-    return this.nodes.get(keyOf(id))
+    const data = this.nodes.get(keyOf(id))
+    return data ? this.decode(data) : undefined
   }
 
   // ---- DataStore ---------------------------------------------------------------------------------
@@ -223,7 +280,7 @@ export class LmdbDataStore {
   getNode(id: string): Node | undefined {
     if (id == null) return undefined
     const pending = this.pending.get(id)
-    if (pending) return pending.node ?? undefined
+    if (pending) return this.pendingNode(pending)
     const cached = this.cache.get(id)
     if (cached) return cached
     if (!this.entries.has(id)) return undefined
@@ -241,7 +298,7 @@ export class LmdbDataStore {
     // without filling the cache (e.g. a lazy node list a plugin keeps)
     return ids.map((id) => {
       const pending = this.pending.get(id)
-      if (pending) return pending.node ?? undefined
+      if (pending) return this.pendingNode(pending)
       return this.entries.has(id) ? (this.cache.peek(id) ?? this.read(id)) : undefined
     })
   }
@@ -293,7 +350,8 @@ export class LmdbDataStore {
       // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
       const pending = this.pending.get(id)
       if (pending) {
-        if (pending.node) yield pending.node
+        const node = this.pendingNode(pending)
+        if (node) yield node
         continue
       }
       const node = this.cache.peek(id) ?? this.read(id)
@@ -316,6 +374,18 @@ export class LmdbDataStore {
 
   setNode(node: Node, oldNode?: Node): void {
     if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
+    // (opening the database restores the record structures the codec encodes with)
+    this.open()
+    let data: Buffer
+    try {
+      // (a copy: the codec reuses its buffer)
+      data = Buffer.from(this.codec.pack(node))
+    } catch (e) {
+      throw new Error(
+        `The lmdb datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
     if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const { id } = node
     const type = node.internal.type
@@ -336,7 +406,8 @@ export class LmdbDataStore {
     }
     const counter = counterOf(node)
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
-    this.pending.set(id, { node, stored })
+    const row: IndexRow = [id, type, entry.parent, entry.digest, counter]
+    this.pending.set(id, { data, row, stored })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
@@ -351,7 +422,7 @@ export class LmdbDataStore {
     const stored = this.pending.has(id) ? this.pending.get(id)!.stored : entry.seq
     // (a node that never reached the database has nothing to delete)
     if (stored === undefined) this.pending.delete(id)
-    else this.pending.set(id, { node: null, stored })
+    else this.pending.set(id, { data: null, stored })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 

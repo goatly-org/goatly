@@ -4,6 +4,7 @@ import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import type { Node } from "../../types"
+import { NODE_CODEC } from "../codec"
 import type { DataStore } from "../types"
 import { NodeCache } from "./cache"
 import {
@@ -102,12 +103,20 @@ const digestOf = (node: Node) =>
   typeof node.internal.contentDigest === "string" && node.internal.contentDigest
     ? node.internal.contentDigest
     : null
-/**
- * msgpackr options of node data: structured clone keeps what v8.serialize keeps (Map, Set, Date,
- * cycles, …); decoded Buffers are copies, not views of the (reused) read buffer
- */
-const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
+/**
+ * A write that is not in the data file yet: the node as it was encoded when it was set (changing
+ * the object passed to `setNode()` afterwards does not change it, as in every datastore).
+ */
+interface PendingWrite {
+  /** the encoded node (a copy: the codec reuses its buffer) */
+  data: Buffer
+  type: string
+  parent: string | null
+  digest: string | null
+  /** decoded on the first read: later reads get the same object, like reads from the cache */
+  node?: Node
+}
 /** the file starts with these bytes */
 function logHeaderIs(file: string, header: Buffer) {
   let fd: number
@@ -151,7 +160,7 @@ export class LogFileDataStore implements DataStore {
   /** writer only (warm builds compare digests) */
   private readonly digests = new Map<string, string>()
   /** node writes not encoded yet (the file has the previous version, if any) */
-  private readonly pending = new Map<string, Node>()
+  private readonly pending = new Map<string, PendingWrite>()
   private structures: Structure[] = []
   private codec: Packr
   private maxCounter = 0
@@ -327,25 +336,14 @@ export class LogFileDataStore implements DataStore {
     this.openForAppend()
     const written: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
-    for (const [id, node] of this.pending) {
-      let data: Uint8Array
-      try {
-        data = this.codec.pack(node)
-      } catch (e) {
-        throw new Error(
-          `The logfile datastore could not serialize node "${id}" (${node.internal.type}): ${(e as Error).message}`,
-          { cause: e },
-        )
-      }
-      const parent = parentOf(node)
-      const digest = digestOf(node)
+    for (const [id, { data, type, parent, digest }] of this.pending) {
       const size = encodedSize(id, parent, digest, data)
       if (used + size > this.writeBuffer.length) {
         const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
         this.writeBuffer.copy(grown, 0, 0, used)
         this.writeBuffer = grown
       }
-      const typeIndex = this.typeIndex(node.internal.type)
+      const typeIndex = this.typeIndex(type)
       written.push([id, used, typeIndex])
       used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
     }
@@ -404,12 +402,16 @@ export class LogFileDataStore implements DataStore {
     this.garbage = 0
   }
 
+  private pendingNode(pending: PendingWrite): Node {
+    return (pending.node ??= this.codec.unpack(pending.data) as Node)
+  }
+
   // ---- DataStore ---------------------------------------------------------------------------------
 
   getNode(id: string): Node | undefined {
     if (id == null) return undefined
     const pending = this.pending.get(id)
-    if (pending) return pending
+    if (pending) return this.pendingNode(pending)
     const cached = this.cache.get(id)
     if (cached) return cached
     const address = this.addresses.get(id)
@@ -428,7 +430,7 @@ export class LogFileDataStore implements DataStore {
     // without filling the cache (e.g. a lazy node list a plugin keeps)
     return ids.map((id) => {
       const pending = this.pending.get(id)
-      if (pending) return pending
+      if (pending) return this.pendingNode(pending)
       const cached = this.cache.peek(id)
       if (cached) return cached
       const address = this.addresses.get(id)
@@ -448,7 +450,7 @@ export class LogFileDataStore implements DataStore {
   /** type of a node without reading it */
   getNodeType(id: string): string | undefined {
     const pending = this.pending.get(id)
-    if (pending) return pending.internal.type
+    if (pending) return pending.type
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
     return this.types[address % TYPE_SLOTS]
@@ -457,7 +459,7 @@ export class LogFileDataStore implements DataStore {
   /** parent id of a node without decoding it */
   getNodeParent(id: string): string | null | undefined {
     const pending = this.pending.get(id)
-    if (pending) return parentOf(pending)
+    if (pending) return pending.parent
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
     return this.parents.get(id) ?? null
@@ -466,7 +468,7 @@ export class LogFileDataStore implements DataStore {
   /** `internal.contentDigest` of a node without decoding it */
   getNodeDigest(id: string): string | undefined {
     const pending = this.pending.get(id)
-    if (pending) return digestOf(pending) ?? undefined
+    if (pending) return pending.digest ?? undefined
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
     if (!this.readonly) return this.digests.get(id)
@@ -499,7 +501,7 @@ export class LogFileDataStore implements DataStore {
       // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
       const pending = this.pending.get(id)
       if (pending) {
-        yield pending
+        yield this.pendingNode(pending)
         continue
       }
       const address = this.addresses.get(id)
@@ -523,9 +525,18 @@ export class LogFileDataStore implements DataStore {
 
   setNode(node: Node, oldNode?: Node): void {
     if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
-    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const { id } = node
     const type = node.internal.type
+    let data: Buffer
+    try {
+      data = Buffer.from(this.codec.pack(node))
+    } catch (e) {
+      throw new Error(
+        `The logfile datastore could not serialize node "${id}" (${type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const previousType = this.getNodeType(id)
     // a new type: written as a new node (the end of the insertion order, like after a delete)
     if (previousType !== undefined && previousType !== type) this.deleteNode(node)
@@ -544,7 +555,7 @@ export class LogFileDataStore implements DataStore {
     else this.digests.delete(id)
     const counter = node.internal.counter
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
-    this.pending.set(id, node)
+    this.pending.set(id, { data, type, parent, digest })
     this.dirty = true
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }

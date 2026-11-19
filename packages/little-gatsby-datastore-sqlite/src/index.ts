@@ -1,9 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
-import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
+import { Packr } from "msgpackr"
 import { LruCache } from "./lru"
-import { isBun, openDatabase, type Database, type Statement } from "./sqlite"
+import { openDatabase, type Database, type Statement } from "./sqlite"
 
 /**
  * A disk-backed, lazy node datastore for little-gatsby (`datastore` in gatsby-config).
@@ -37,13 +37,38 @@ export interface SqliteDataStoreOptions {
   sqliteCacheMb?: number
 }
 
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
 const FLUSH_EVERY = 1000
+/**
+ * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
+ * (`src/node/datastore/codec.ts` there), so a node has the same values whichever store holds it.
+ * Structured clone keeps plain data, Map, Set, Date, RegExp, Error, BigInt, typed arrays and
+ * cycles; an object with a `toJSON()` method is stored as what it returns; decoded Buffers are
+ * copies. The format does not depend on the runtime.
+ */
+const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
+/** encodes the record structures for the meta table */
+const structuresCodec = new Packr({ useRecords: false })
+/** msgpackr's record structures */
+type Structures = {}[]
 /** bound parameters per `IN (...)` lookup */
 const LOOKUP_CHUNK = 500
 
-/** `recreate`: deleted or retyped before: written as a new row (insertion order like the memory store) */
-type Pending = { node: Node | null; type: string; parent: string | null; recreate?: boolean }
+/**
+ * A write that is not in the database yet: the node as it was encoded when it was set (changing
+ * the object passed to `setNode()` afterwards does not change it, as in every datastore), `null`
+ * for a deleted node. `node` is decoded on the first read. `recreate`: deleted or retyped before:
+ * written as a new row (insertion order like the memory store).
+ */
+type Pending = {
+  data: Buffer | null
+  type: string
+  parent: string | null
+  counter: number | null
+  digest: string | null
+  recreate?: boolean
+  node?: Node
+}
 
 const counterOf = (node: Node) =>
   typeof node.internal.counter === "number" ? node.internal.counter : null
@@ -86,6 +111,10 @@ export class SqliteDataStore {
   private maxCounter = 0
   /** the database was changed since the last persist() (it is not marked clean) */
   private dirty = false
+  /** msgpackr's shared record structures (kept in the meta table) */
+  private structures: Structures = []
+  private structuresChanged = false
+  private codec = this.createCodec([])
 
   constructor(options: SqliteDataStoreOptions & { cacheDir?: string } = {}) {
     this.options = options
@@ -113,9 +142,14 @@ export class SqliteDataStore {
       db.exec(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
       )
-      // another schema version or runtime (v8 serialization differs between Node and Bun): start over
-      const compatible = isCompatible(readMeta(db)) && hasColumns(db)
-      if (!compatible) db.exec("DROP TABLE IF EXISTS nodes")
+      // another schema version: start over
+      const meta = readMeta(db)
+      const compatible = isCompatible(meta) && hasColumns(db)
+      if (!compatible) {
+        db.exec("DROP TABLE IF EXISTS nodes")
+        db.exec("DELETE FROM meta WHERE key = 'structures'")
+      }
+      this.codec = this.createCodec(compatible ? decodeStructures(meta.structures) : [])
       db.exec(
         "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
       )
@@ -123,8 +157,10 @@ export class SqliteDataStore {
       // only load() restores nodes – a store opened without it starts empty (like the memory store)
       if (compatible && !this.restoring) db.exec("DELETE FROM nodes")
       setMeta(db, "version", String(SCHEMA_VERSION))
-      setMeta(db, "runtime", runtime())
-    } else db.exec("PRAGMA query_only = ON")
+    } else {
+      db.exec("PRAGMA query_only = ON")
+      this.codec = this.createCodec(decodeStructures(readMeta(db).structures))
+    }
     this.db = db
     this.statements = {
       get: db.prepare("SELECT data FROM nodes WHERE id = ?"),
@@ -150,35 +186,60 @@ export class SqliteDataStore {
     return this.statements!
   }
 
+  private createCodec(structures: Structures) {
+    this.structures = structures
+    return new Packr({
+      ...NODE_CODEC,
+      structures,
+      // (a query worker reads structures again that were added after it opened the database)
+      getStructures: () =>
+        this.readonly && this.db ? decodeStructures(readMeta(this.db).structures) : this.structures,
+      saveStructures: (s: Structures) => {
+        if (this.readonly) return false
+        this.structures = s
+        this.structuresChanged = true
+        return true
+      },
+    })
+  }
+
   private decode(data: Uint8Array): Node {
-    return v8.deserialize(data) as Node
+    // (a Buffer view: the codec decodes binary values as copies of its input's type, Buffers like
+    // in the other stores)
+    const buffer = Buffer.isBuffer(data)
+      ? data
+      : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+    return this.codec.unpack(buffer) as Node
   }
 
   /** writes buffered changes in one transaction */
   private flush() {
     if (!this.pending.size || this.readonly) return
-    // serialize before taking the write lock
+    const db = this.open()
+    // (the nodes were encoded by setNode())
     const rows: Array<
       [string, string, string | null, number | null, string | null, Buffer | null]
     > = []
     const recreated: string[] = []
-    for (const [id, { node, type, parent, recreate }] of this.pending) {
-      if (node && recreate) recreated.push(id)
+    for (const [id, { data, type, parent, counter, digest, recreate }] of this.pending) {
+      if (data && recreate) recreated.push(id)
       rows.push(
-        node
-          ? [id, type, parent, counterOf(node), digestOf(node), v8.serialize(node)]
-          : [id, type, parent, null, null, null],
+        data ? [id, type, parent, counter, digest, data] : [id, type, parent, null, null, null],
       )
       // later reads get what was written, like a query worker would (mutating a node without
       // setting it again does not change the stored node)
       this.cache.delete(id)
     }
     this.pending.clear()
-    const db = this.open()
     this.markDirty()
     const { upsert, delete: del } = this.stmt
     db.exec("BEGIN")
     try {
+      // the record structures the rows use, in the same transaction
+      if (this.structuresChanged) {
+        setMeta(db, "structures", encodeStructures(this.structures))
+        this.structuresChanged = false
+      }
       // a new row (seq) for recreated nodes: scans keep the order of the type index
       for (const id of recreated) del.run(id)
       for (const [id, type, parent, counter, digest, data] of rows) {
@@ -209,12 +270,17 @@ export class SqliteDataStore {
     ids.add(id)
   }
 
+  private pendingNode(pending: Pending): Node | undefined {
+    if (!pending.data) return undefined
+    return (pending.node ??= this.decode(pending.data))
+  }
+
   // ---- DataStore ---------------------------------------------------------------------------------
 
   getNode(id: string): Node | undefined {
     if (id == null) return undefined
     const pending = this.pending.get(id)
-    if (pending) return pending.node ?? undefined
+    if (pending) return this.pendingNode(pending)
     const cached = this.cache.get(id)
     if (cached) return cached
     if (!this.typeOf.has(id)) return undefined
@@ -235,7 +301,7 @@ export class SqliteDataStore {
     const missing: number[] = []
     ids.forEach((id, i) => {
       const pending = this.pending.get(id)
-      if (pending) result[i] = pending.node ?? undefined
+      if (pending) result[i] = this.pendingNode(pending)
       else {
         const cached = this.cache.get(id)
         if (cached) result[i] = cached
@@ -335,14 +401,26 @@ export class SqliteDataStore {
 
   setNode(node: Node, oldNode?: Node): void {
     if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
-    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const type = node.internal.type
+    // (opening the database restores the record structures the codec encodes with)
+    this.open()
+    let data: Buffer
+    try {
+      // (a copy: the codec reuses its buffer)
+      data = Buffer.from(this.codec.pack(node))
+    } catch (e) {
+      throw new Error(
+        `The sqlite datastore could not serialize node "${node.id}" (${type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
     const parent = typeof node.parent === "string" && node.parent ? node.parent : null
     const previous = this.pending.get(node.id)
     const previousType = this.typeOf.get(node.id)
     const recreate =
       previous?.recreate ||
-      previous?.node === null ||
+      previous?.data === null ||
       (previousType !== undefined && previousType !== type)
     this.index(node.id, type, parent)
     const counter = counterOf(node)
@@ -350,8 +428,15 @@ export class SqliteDataStore {
     const digest = digestOf(node)
     if (digest === null) this.digestOf.delete(node.id)
     else this.digestOf.set(node.id, digest)
-    this.pending.set(node.id, recreate ? { node, type, parent, recreate } : { node, type, parent })
-    this.cache.set(node.id, node)
+    this.pending.set(node.id, {
+      data,
+      type,
+      parent,
+      counter,
+      digest,
+      ...(recreate && { recreate }),
+    })
+    this.cache.delete(node.id)
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
@@ -364,7 +449,7 @@ export class SqliteDataStore {
     this.parentOf.delete(node.id)
     this.digestOf.delete(node.id)
     this.cache.delete(node.id)
-    this.pending.set(node.id, { node: null, type, parent: null })
+    this.pending.set(node.id, { data: null, type, parent: null, counter: null, digest: null })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
@@ -404,7 +489,7 @@ export class SqliteDataStore {
         this.restoring = false
       }
     }
-    // worker threads: only a database written by the same version and runtime
+    // worker threads: only a database written by the same version
     if (this.readonly && !isCompatible(readMeta(this.db!))) return false
     // a run that did not finish (crash, Ctrl+C while sourcing) left a partial state: restoring it
     // would only touch nodes whose derived nodes were never created
@@ -450,10 +535,6 @@ export class SqliteDataStore {
   }
 }
 
-function runtime() {
-  return isBun ? "bun" : "node"
-}
-
 function setMeta(db: Database, key: string, value: string) {
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value)
 }
@@ -485,7 +566,16 @@ function readMeta(db: Database): Record<string, string> {
 }
 
 function isCompatible(meta: Record<string, string>) {
-  return meta.version === String(SCHEMA_VERSION) && meta.runtime === runtime()
+  return meta.version === String(SCHEMA_VERSION)
+}
+
+function encodeStructures(structures: Structures) {
+  return Buffer.from(structuresCodec.pack(structures)).toString("base64")
+}
+
+function decodeStructures(value: string | undefined): Structures {
+  if (!value) return []
+  return structuresCodec.unpack(Buffer.from(value, "base64")) as Structures
 }
 
 /**

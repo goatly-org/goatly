@@ -47,7 +47,7 @@ describe("LmdbDataStore", () => {
     await ds.close()
   })
 
-  it("keeps values that v8.serialize keeps", async () => {
+  it("keeps the structured clone values of the nodes' codec", async () => {
     const file = tmpFile()
     const ds = new LmdbDataStore({ file })
     await ds.load()

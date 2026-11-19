@@ -4,18 +4,17 @@
 //   node generate.mjs 2000 && DATASTORE=memory gatsby build   # once: the memory store's snapshot (the node samples)
 //   node datastores.mjs [--posts 100000] [memory logfile lmdb sqlite]
 //
-// Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/nodes.v8
+// Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/nodes.msgpack
 // and measures, each phase in a fresh process:
 //   - write:   setNode for every node + persist (cold sourcing)
 //   - read:    load (warm build start), 100k random getNode, 100k getNodesByIds, a scan of all
 //              MarkdownRemark nodes, hot reads
 //   - workers: three worker threads load the store and read 30k random nodes each (query workers)
-// Run it with Bun the same way (`bun datastores.mjs`), after a build with Bun (v8 snapshots differ).
+// Run it with Bun the same way (`bun datastores.mjs`).
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import v8 from "node:v8"
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
 
 const isBun = typeof Bun !== "undefined"
@@ -44,14 +43,15 @@ async function createStore(name, cacheDir) {
   throw new Error(`unknown datastore ${name}`)
 }
 
-/** one sample node per type from a memory store snapshot (`MAGIC` + version, chunks of node arrays) */
-function readSamples() {
-  const file = path.join(here, ".cache", "data", "nodes.v8")
+/** the nodes of a memory store snapshot (`MAGIC` + version, chunks of encoded node arrays) */
+async function readSamples() {
+  const file = path.join(here, ".cache", "data", "nodes.msgpack")
   const buf = fs.readFileSync(file)
+  const codec = (await core("codec.js")).createSelfContainedNodeCodec()
   const nodes = []
   for (let pos = 11; pos < buf.length;) {
     const length = buf.readUInt32LE(pos)
-    nodes.push(...v8.deserialize(buf.subarray(pos + 4, pos + 4 + length)))
+    nodes.push(...codec.unpack(buf.subarray(pos + 4, pos + 4 + length)))
     pos += 4 + length
   }
   return nodes
@@ -112,7 +112,7 @@ async function phase(store, name, posts, cacheDir) {
     fs.rmSync(cacheDir, { recursive: true, force: true })
     const ds = await createStore(store, cacheDir)
     await ds.load?.()
-    const nodes = [...generate(readSamples(), posts)]
+    const nodes = [...generate(await readSamples(), posts)]
     const [write] = await time(() => {
       for (const node of nodes) {
         ds.getNodeDigest?.(node.id)

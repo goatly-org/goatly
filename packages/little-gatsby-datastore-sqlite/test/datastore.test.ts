@@ -264,13 +264,13 @@ describe("SqliteDataStore", () => {
     next.close()
   })
 
-  it("starts over when the database was written by another version or runtime", async () => {
+  it("starts over when the database was written by another version", async () => {
     const file = tmpFile()
     const ds = new SqliteDataStore({ file })
     await ds.load()
     ds.setNode(node("a", "T"))
     await ds.persist()
-    ;(ds as any).open().exec("UPDATE meta SET value = 'other' WHERE key = 'runtime'")
+    ;(ds as any).open().exec("UPDATE meta SET value = 'other' WHERE key = 'version'")
     ds.close()
     const next = new SqliteDataStore({ file })
     expect(await next.load()).toBe(false)

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
-import v8 from "node:v8"
 import type { Node } from "../types"
+import { createMemoryNodeCodec, createSelfContainedNodeCodec } from "./codec"
 import type { DataStore } from "./types"
 
 export interface MemoryDataStoreOptions {
@@ -10,22 +10,31 @@ export interface MemoryDataStoreOptions {
 }
 
 /**
- * File format: a header and length-prefixed chunks of v8-serialized node arrays. Persisting and
- * loading never hold more than one chunk in a buffer (a single buffer for 400k nodes needs
- * gigabytes of extra memory).
+ * File format: a header and length-prefixed chunks of node arrays, each encoded by itself with the
+ * nodes' codec (see `./codec`). Persisting and loading never hold more than one chunk in a buffer
+ * (a single buffer for 400k nodes needs gigabytes of extra memory).
  */
-const CACHE_VERSION = 2
+const CACHE_VERSION = 3
 const MAGIC = "LGNODES"
 const CHUNK_NODES = 2000
+const FILE = "nodes.msgpack"
+/** the file of earlier versions (v8-serialized chunks) */
+const OLD_FILE = "nodes.v8"
 
+/**
+ * All nodes in memory. A node is stored as it comes back from the nodes' codec (encoded and decoded
+ * again), so its values are the same as in the other datastores, and changing the object passed
+ * to `setNode()` afterwards does not change the stored node.
+ */
 export class MemoryDataStore implements DataStore {
   readonly name = "memory"
   private nodes = new Map<string, Node>()
   private byType = new Map<string, Map<string, Node>>()
   private readonly file?: string
+  private readonly codec = createMemoryNodeCodec()
 
   constructor(options: MemoryDataStoreOptions = {}) {
-    if (options.cacheDir) this.file = path.join(options.cacheDir, "data", "nodes.v8")
+    if (options.cacheDir) this.file = path.join(options.cacheDir, "data", FILE)
   }
 
   getNode(id: string) {
@@ -63,6 +72,10 @@ export class MemoryDataStore implements DataStore {
     return node ? node.parent || null : undefined
   }
   setNode(node: Node, oldNode?: Node) {
+    this.store(this.codec.unpack(this.codec.pack(node)) as Node, oldNode)
+  }
+  /** a node as the codec returns it */
+  private store(node: Node, oldNode?: Node) {
     if (oldNode && oldNode.internal.type !== node.internal.type) {
       this.byType.get(oldNode.internal.type)?.delete(oldNode.id)
     }
@@ -97,6 +110,7 @@ export class MemoryDataStore implements DataStore {
         return false
       if (header.readUInt32LE(MAGIC.length) !== CACHE_VERSION) return false
       this.clear()
+      const codec = createSelfContainedNodeCodec()
       let position = header.length
       const lengthBuf = Buffer.alloc(4)
       for (;;) {
@@ -108,7 +122,8 @@ export class MemoryDataStore implements DataStore {
         const c = await handle.read(chunk, 0, length, position + 4)
         if (c.bytesRead < length) throw new Error("truncated node cache")
         position += 4 + length
-        for (const node of v8.deserialize(chunk) as Node[]) this.setNode(node)
+        // (decoded nodes are stored as they are: the codec's values already)
+        for (const node of codec.unpack(chunk) as Node[]) this.store(node)
       }
       return true
     } catch {
@@ -130,10 +145,11 @@ export class MemoryDataStore implements DataStore {
       header.write(MAGIC, 0, "latin1")
       header.writeUInt32LE(CACHE_VERSION, MAGIC.length)
       await handle.write(header)
+      const codec = createSelfContainedNodeCodec()
       let chunk: Node[] = []
       const flush = async () => {
         if (!chunk.length) return
-        const data = v8.serialize(chunk)
+        const data = codec.pack(chunk)
         const length = Buffer.alloc(4)
         length.writeUInt32LE(data.length, 0)
         await handle.writev([length, data])
@@ -148,6 +164,7 @@ export class MemoryDataStore implements DataStore {
       await handle.close()
     }
     await fs.promises.rename(tmp, this.file)
+    await fs.promises.rm(path.join(path.dirname(this.file), OLD_FILE), { force: true })
   }
 }
 
