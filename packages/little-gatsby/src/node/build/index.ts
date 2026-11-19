@@ -103,8 +103,8 @@ async function mapLimit<T, R>(
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
 
 /**
- * The parts of the pipelined worker step: the workers start (each loads the datastore: the logfile
- * store's index, or the memory store's node snapshot), query their pages and render them as soon as
+ * The parts of the pipelined worker step: the workers start (each loads the datastore, e.g. the
+ * logfile store's index), query their pages and render them as soon as
  * the bundles are built. Queries and
  * rendering overlap, so each part shows its wall-clock span and the busy time of all workers.
  */
@@ -180,8 +180,8 @@ async function writeJson(file: string, value: unknown) {
  * `gatsby build`: bootstrap → static queries → (Vite client + SSR builds ‖ page queries) →
  * HTML + page-data rendering in worker threads → onPostBuild.
  *
- * Large sites use parallel query running: worker threads load the datastore (the logfile store's
- * file, or the memory store's node snapshot), run the page queries while the main thread bundles
+ * Large sites use parallel query running: worker threads load the datastore (e.g. the logfile store's
+ * file), run the page queries while the main thread bundles
  * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {

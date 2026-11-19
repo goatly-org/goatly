@@ -6,7 +6,6 @@ import { Worker } from "node:worker_threads"
 import { afterAll, describe, expect, it } from "vitest"
 import { createMemoryNodeCodec } from "../src/node/datastore/codec"
 import { LogFileDataStore } from "../src/node/datastore/logfile"
-import { MemoryDataStore } from "../src/node/datastore/memory"
 import { getNode, setDataStore } from "../src/node/datastore"
 import { actionsFor, freshState } from "./helpers"
 import type { Node } from "../src/node/types"
@@ -33,14 +32,14 @@ function expected(node: Node) {
   return codec.unpack(codec.pack(node)) as Node
 }
 
-type StoreName = "memory" | "logfile" | "sqlite" | "lmdb"
+type StoreName = "logfile" | "sqlite" | "lmdb"
 /** the stores' common methods, and the optional ones the test uses */
-type Store = (MemoryDataStore | LogFileDataStore | SqliteDataStore | LmdbDataStore) & {
+type Store = (LogFileDataStore | SqliteDataStore | LmdbDataStore) & {
   getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   close?(): void | Promise<void>
 }
 
-/** the cacheDir, directory or file of a store */
+/** the directory or file of a store */
 function location(store: StoreName, name: string) {
   const base = path.join(dir, `${store}-${name}`)
   return store === "sqlite" ? `${base}.sqlite` : store === "lmdb" ? `${base}.mdb` : base
@@ -48,7 +47,6 @@ function location(store: StoreName, name: string) {
 
 function create(store: StoreName, name: string): Store {
   const at = location(store, name)
-  if (store === "memory") return new MemoryDataStore({ cacheDir: at })
   if (store === "logfile") return new LogFileDataStore({ dir: at })
   if (store === "sqlite") return new SqliteDataStore({ file: at })
   return new LmdbDataStore({ file: at })
@@ -108,7 +106,7 @@ describe("the codec's values", () => {
   })
 })
 
-describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (store) => {
+describe.each<StoreName>(["logfile", "sqlite", "lmdb"])("%s store", (store) => {
   it("keeps the codec's values, taken when the node is set", async () => {
     const ds = create(store, "values")
     await ds.load()

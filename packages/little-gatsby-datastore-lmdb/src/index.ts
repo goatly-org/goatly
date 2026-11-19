@@ -172,7 +172,7 @@ export class LmdbDataStore {
       this.codec = this.createCodec([])
       this.meta.putSync("version", SCHEMA_VERSION)
     } else if (!this.restoring) {
-      // only load() restores nodes – a store opened without it starts empty (like the memory store)
+      // only load() restores nodes – a store opened without it starts empty (like every datastore)
       this.clearDatabases()
     }
   }

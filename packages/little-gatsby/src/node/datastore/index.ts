@@ -2,13 +2,13 @@ import { inspect } from "node:util"
 import { isMainThread } from "node:worker_threads"
 import type { Node } from "../types"
 import type { DataStore } from "./types"
-import { MemoryDataStore } from "./memory"
+import { LogFileDataStore } from "./logfile"
 
 export type { DataStore }
-export { MemoryDataStore, createMemoryDataStore, memoryDataStore } from "./memory"
 export { LogFileDataStore, logFileDataStore, type LogFileDataStoreOptions } from "./logfile"
 
-let current: DataStore = new MemoryDataStore()
+// (replaced by the configured store during bootstrap; the constructor touches no files)
+let current: DataStore = new LogFileDataStore()
 
 export function setDataStore(store: DataStore) {
   current = store
