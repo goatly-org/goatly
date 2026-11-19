@@ -18,8 +18,8 @@ export default {
 ```
 
 - Nodes live in a memory-mapped LMDB database at `.cache/data/nodes.mdb`. Reads come from the OS
-  page cache through the memory map: no SQL, only a copy into lmdb-js's reusable read buffer. Writes are batched into transactions of
-  1,000 nodes.
+  page cache through the memory map: no SQL, only a copy into lmdb-js's reusable read buffer. Writes
+  are batched into transactions of 1,000 nodes.
 - Nodes are encoded with msgpackr and shared record structures (lmdb-js keeps them in the
   database). Decoding is 2–4× faster than `v8.deserialize`, which the memory and sqlite stores use.
 - Only recently used nodes stay decoded in memory (a cache of `cacheSize` nodes, default 10,000;
@@ -35,8 +35,8 @@ export default {
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
 and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
-logfile store (the default) is as fast or faster, with a lower peak PSS (its anonymous memory is
-about the same);
+logfile store (the default) was as fast or faster in the 100k-post builds on Node, with a lower peak
+PSS (its anonymous memory was within about 10% of LMDB's);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
@@ -45,8 +45,8 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
 
 - **Nodes are immutable.** Writes are buffered and encoded in batches of 1,000. After that, reads
   return the stored node, so mutating a node object without an action (`createNode`,
-  `createNodeField`, …) is not kept. Gatsby's LMDB store behaves the same way, and Gatsby documents
-  nodes as immutable. The memory store keeps such mutations, because it holds the objects themselves.
+  `createNodeField`, …) is not kept. Gatsby documents nodes as immutable too. The memory store keeps
+  such mutations, because it holds the objects themselves.
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
 - **Values are stored like `v8.serialize` stores them** (msgpackr's structured clone extension):
