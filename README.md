@@ -92,7 +92,7 @@ Notes:
   With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
   one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
   sourcing after 15 minutes with 125 TB of reserved virtual memory). little-gatsby replaces that module
-  with native `node:crypto` (identical digests) and builds the default config cold in about 65 s.
+  with native `node:crypto` (identical digests) and builds the default config cold in about 54 s.
 - Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
   little-gatsby's query engine plus graphql-js account for about 3%.
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
