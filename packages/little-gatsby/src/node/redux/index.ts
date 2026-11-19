@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { getDataStore } from "../datastore"
+import { createSelfContainedNodeCodec } from "../datastore/codec"
 import { nodeDigest } from "../build/incremental"
 import type {
   ComponentState,
@@ -434,8 +435,43 @@ const listeners = new Set<Listener>()
 function dispatchOne(action: Action) {
   if (!action || typeof action !== "object") return
   reduce(state, action)
-  emitter.emit(action.type, action)
+  emitter.emit(action.type, action.deferDigest === true ? listenerAction(action) : action)
   if (listeners.size) for (const l of listeners) l()
+}
+
+/**
+ * The action listeners get for an action whose payload is the datastore's working copy
+ * (`deferDigest`, from createParentChildLink): its payload is the node as of this action, a separate
+ * object made when it is first read, never the working copy itself (that one changes with later
+ * links, and changing it would change the stored node).
+ */
+function listenerAction(action: Action): Action {
+  const { payload: work, deferDigest: _, ...rest } = action as Action & { payload: Node }
+  const linked = work.children.length
+  let node: Node | undefined
+  return Object.defineProperty(rest, "payload", {
+    enumerable: true,
+    get: () => (node ??= snapshotOf(work, linked)),
+  })
+}
+const snapshotCodec = createSelfContainedNodeCodec()
+/**
+ * A copy of a working copy as of an action, decoded like a read. Its children are the first
+ * `linked` ids of the working copy's (they only grow, by push), copied when they are read: listeners
+ * that look at other fields (e.g. `internal.type`) don't copy a long array on every link.
+ */
+function snapshotOf(work: Node, linked: number): Node {
+  const node = snapshotCodec.unpack(snapshotCodec.pack({ ...work, children: null })) as Node
+  let children: string[] | undefined
+  Object.defineProperty(node, "children", {
+    enumerable: true,
+    configurable: true,
+    get: () => (children ??= work.children.slice(0, linked)),
+    set: (value: string[]) => {
+      children = value
+    },
+  })
+  return node
 }
 
 /**

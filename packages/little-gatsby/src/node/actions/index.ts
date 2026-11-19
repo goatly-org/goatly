@@ -333,25 +333,40 @@ function wantsWorkingCopy(node: { id: string }): boolean {
 /** ids of parents linked to a child recently */
 const recentlyChanged = new Set<string>()
 
-/** child id indexes of `children` arrays (a parent linked to many children, e.g. a JSON file's rows) */
-const childIndexes = new WeakMap<string[], { ids: Set<string>; length: number; last: string }>()
+/** positions of the ids in long `children` arrays (a parent of many children, e.g. a JSON file's rows) */
+const childIndexes = new WeakMap<
+  string[],
+  { at: Map<string, number>; length: number; last: string }
+>()
 const INDEX_CHILDREN = 32
 /**
- * `children.includes(id)`, for long arrays with an index of the ids: arrays only grow by
- * `push()` here, so the index adds the ids pushed since the last call (rebuilt when the array
- * shrank or its last indexed id changed: a plugin changed it).
+ * `children.includes(id)` for long arrays, with an index of the positions of the ids (includes() on
+ * every link was quadratic: 5 s for 20,000 children). Arrays grow by `push()` here, so the index
+ * adds the ids pushed since the last call. It is built again when the array shrank or its last
+ * indexed id changed, and when an indexed id is no longer at its position (a plugin removed, moved
+ * or replaced ids in its own array). An id a plugin wrote into its array in place of another, the
+ * length and the last id unchanged, is not seen: linking it pushes it again.
  */
 function hasChild(children: string[], id: string): boolean {
   if (children.length < INDEX_CHILDREN) return children.includes(id)
   let index = childIndexes.get(children)
-  if (!index || index.length > children.length || children[index.length - 1] !== index.last) {
-    index = { ids: new Set(), length: 0, last: "" }
-    childIndexes.set(children, index)
-  }
-  for (let i = index.length; i < children.length; i++) index.ids.add(children[i]!)
+  if (index && (index.length > children.length || children[index.length - 1] !== index.last))
+    index = undefined
+  let at = indexChildren(children, index).get(id)
+  if (at !== undefined && children[at] !== id) at = indexChildren(children, undefined).get(id)
+  return at !== undefined
+}
+/** the index of `children` (from scratch without `index`), updated with the ids pushed since */
+function indexChildren(
+  children: string[],
+  index: { at: Map<string, number>; length: number; last: string } | undefined,
+) {
+  if (!index) childIndexes.set(children, (index = { at: new Map(), length: 0, last: "" }))
+  for (let i = index.length; i < children.length; i++)
+    if (!index.at.has(children[i]!)) index.at.set(children[i]!, i)
   index.length = children.length
   index.last = children[children.length - 1]!
-  return index.ids.has(id)
+  return index.at
 }
 
 export function createParentChildLink(
@@ -360,7 +375,12 @@ export function createParentChildLink(
 ) {
   if (!parent || !child) throw new Error(`createParentChildLink requires "parent" and "child"`)
   if (!hasChild(parent.children, child.id)) parent.children.push(child.id)
-  const work = wantsWorkingCopy(parent) ? getDataStore().getNodeForUpdate!(parent.id) : undefined
+  // (a string id only: the working copy is encoded later, and a link that can't be encoded must
+  // throw here, storing nothing, like a copy of the parent does)
+  const work =
+    typeof child.id === "string" && wantsWorkingCopy(parent)
+      ? getDataStore().getNodeForUpdate!(parent.id)
+      : undefined
   if (work) {
     // changed in place: a parent of many children is not copied and encoded for each link
     if (!hasChild(work.children, child.id)) work.children.push(child.id)

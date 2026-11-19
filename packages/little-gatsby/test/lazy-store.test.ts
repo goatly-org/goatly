@@ -7,7 +7,7 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { getDataStore, setDataStore } from "../src/node/datastore"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
-import { getNodeChanges } from "../src/node/redux"
+import { emitter, getNodeChanges } from "../src/node/redux"
 import { nodeDigest } from "../src/node/build/incremental"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -625,5 +625,83 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many childre
     expect(stored.children).toEqual(ids)
     expect(getNodeChanges().get(parent.id)).toEqual([nodeDigest(stored), "File"])
     await ds.close()
+  })
+
+  /** a store whose working copies are counted, with a File node "p" to link rows to */
+  async function linking(name: string) {
+    freshState()
+    const raw = storeIn(`${name}-${Math.random()}`)
+    await raw.load()
+    const counted = { updates: 0 }
+    const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
+    ;(raw as any).getNodeForUpdate = (id: string) => (counted.updates++, forUpdate(id))
+    setDataStore(raw as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    const parent = node("File", "p", { v: 1 })
+    await createNode(parent)
+    const link = async (id: string) => {
+      const child = { ...node("Row", id, { id }), parent: "p" }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+    }
+    return { raw, counted, parent, link, createParentChildLink }
+  }
+
+  it("gives listeners the parent as of each link, never the store's working copy", async () => {
+    const actions: any[] = []
+    const listener = (action: any) => actions.push(action)
+    const { raw, counted, link } = await linking("emit")
+    emitter.on("ADD_CHILD_NODE_TO_PARENT_NODE", listener)
+    const ids = Array.from({ length: 40 }, (_, i) => `c${i}`)
+    try {
+      for (const id of ids) await link(id)
+    } finally {
+      emitter.off("ADD_CHILD_NODE_TO_PARENT_NODE", listener)
+    }
+    expect(counted.updates).toBeGreaterThanOrEqual(ids.length - 1)
+    const payloads = actions.map((a) => a.payload)
+    expect(new Set(payloads).size).toBe(ids.length)
+    expect(payloads.map((p) => p.children.length)).toEqual(ids.map((_, i) => i + 1))
+    expect(payloads.every((p) => p.internal.type === "File" && p.v === 1)).toBe(true)
+    expect(actions.some((a) => "deferDigest" in a)).toBe(false)
+    // changing what a listener got changes nothing stored
+    const last = payloads.at(-1)
+    last.children.push("from-listener")
+    last.internal.type = "Changed"
+    last.extra = "from-listener"
+    expect(JSON.parse(JSON.stringify(last)).children).toHaveLength(ids.length + 1)
+    const stored = raw.getNode("p")! as any
+    expect([stored.children, stored.internal.type, stored.extra]).toEqual([ids, "File", undefined])
+    await raw.close()
+  })
+
+  it("throws at the link when the store can't encode it, and stores nothing", async () => {
+    const { raw, parent, link, createParentChildLink } = await linking("bad")
+    await link("r1")
+    await link("r2")
+    const bad = { id: Symbol("bad") as unknown as string }
+    expect(() => createParentChildLink({ parent, child: bad })).toThrow()
+    await raw.persist()
+    await link("r3")
+    await raw.persist()
+    expect(raw.getNode("p")!.children).toEqual(["r1", "r2", "r3"])
+    await raw.close()
+  })
+
+  it("checks the plugin's own children array like includes() after the plugin changed it", async () => {
+    const { raw, parent, link } = await linking("own")
+    const ids = Array.from({ length: 40 }, (_, i) => `c${i}`)
+    for (const id of ids) await link(id)
+    const own = parent.children as string[]
+    // replaced in place (the length and the last id unchanged): linked again, it is pushed again
+    own[5] = "x"
+    await link("c5")
+    expect([own.filter((id) => id === "c5").length, own.at(-1)]).toEqual([1, "c5"])
+    // moved: still found
+    ;[own[1], own[2]] = [own[2]!, own[1]!]
+    await link("c1")
+    expect(own.filter((id) => id === "c1")).toHaveLength(1)
+    expect(raw.getNode("p")!.children).toEqual(ids)
+    await raw.close()
   })
 })
