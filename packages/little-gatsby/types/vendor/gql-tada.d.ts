@@ -21,7 +21,7 @@
 //
 // Changes: the AST types come from graphql-js (a dependency of little-gatsby) instead of
 // @0no-co/graphql.web, which maps them to graphql-js' when it is installed, and the export list
-// at the end includes the internal types little-gatsby uses (getDocumentNode, …), and
+// at the end includes the internal types little-gatsby uses (getDocumentNode, DocumentNodeLike, …), and
 // getFragmentsOfDocuments accepts any array (its elements that aren't fragments map to nothing, as
 // before), so that little-gatsby can pass fragment documents it builds recursively. The types of
 // the preprocessed schema must match the generator in src/node/query/gql-tada-introspection.ts:
@@ -2515,6 +2515,7 @@ export type {
   $tada,
   AbstractSetupSchema,
   DefinitionDecoration,
+  DocumentNodeLike,
   DocumentDecoration,
   FragmentOf,
   FragmentShape,

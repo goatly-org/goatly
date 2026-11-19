@@ -23,6 +23,7 @@ import type {
   GraphQLDocument,
   GraphQLDocumentCheck,
   GraphQLDocumentOf,
+  HasGraphQLTypes,
   NodeQueryData,
   QueryName,
   QueryResult,
@@ -425,8 +426,6 @@ export class StaticQuery<T = any> extends React.Component<StaticQueryProps<T>> {
  * @see https://www.gatsbyjs.com/docs/page-query#how-does-the-graphql-tag-work
  */
 export interface GraphQLFunction {
-  /** Gatsby's tagged template: `graphql\`query { ... }\`` (its result type is not known). */
-  (query: TemplateStringsArray): StaticQueryDocument
   /**
    * gql.tada's form: `graphql(\`query { ... }\`)`, typed with the site's schema and fragments (from
    * the declaration file little-gatsby generates, `src/gatsby-graphql-env.d.ts` in TypeScript
@@ -437,6 +436,9 @@ export interface GraphQLFunction {
     source: Source & GraphQLDocumentCheck<Source, Fragments>,
     fragments?: Fragments,
   ): GraphQLDocumentOf<Source, Fragments>
+  /** Gatsby's tagged template: `graphql\`query { ... }\`` (its result type is not known; the last
+   * signature, so that `ReturnType<typeof graphql>` is `StaticQueryDocument` as in Gatsby). */
+  (query: TemplateStringsArray): StaticQueryDocument
 }
 export const graphql: GraphQLFunction
 
@@ -1145,13 +1147,19 @@ export interface PluginOptions {
 export type PluginCallback<R = any> = (err: Error | null, result?: R) => void
 
 export interface CreatePagesArgs extends ParentSpanPluginArgs {
-  /** The type of `data` follows from a query string literal, or is given as `TData`. */
-  graphql<Query extends `${string}{${string}`>(
+  /**
+   * The type of `data` follows from a query string literal (once the GraphQL types are generated),
+   * or is given as `TData` (or by the type the result is assigned to, as in Gatsby).
+   */
+  graphql<
+    Query extends (HasGraphQLTypes extends true ? `${string}{${string}` : never),
+    TData = NodeQueryData<Query>,
+  >(
     query: Query,
     variables?: object,
   ): Promise<{
     errors?: any
-    data?: NodeQueryData<Query>
+    data?: TData
   }>
   graphql<TData, TVariables = any>(
     query: string,
@@ -1506,13 +1514,19 @@ interface ActionOptions {
 }
 
 export interface BuildArgs extends ParentSpanPluginArgs {
-  /** The type of `data` follows from a query string literal, or is given as `TData`. */
-  graphql<Query extends `${string}{${string}`>(
+  /**
+   * The type of `data` follows from a query string literal (once the GraphQL types are generated),
+   * or is given as `TData` (or by the type the result is assigned to, as in Gatsby).
+   */
+  graphql<
+    Query extends (HasGraphQLTypes extends true ? `${string}{${string}` : never),
+    TData = NodeQueryData<Query>,
+  >(
     query: Query,
     variables?: object,
   ): Promise<{
     errors?: any
-    data?: NodeQueryData<Query>
+    data?: TData
   }>
   graphql<TData, TVariables = any>(
     query: string,

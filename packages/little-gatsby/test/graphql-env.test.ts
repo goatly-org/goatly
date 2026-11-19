@@ -177,9 +177,13 @@ describe("GraphQL types for graphql() (gql.tada)", () => {
     expect(normalizeConfig({ gqlTada: { typesOutputPath: "types/env.d.ts" } }).gqlTada).toEqual({
       typesOutputPath: "types/env.d.ts",
     })
-    for (const gqlTada of ["src/env.d.ts", { typesOutputPath: "src/env.ts" }, 1])
+    for (const gqlTada of ["src/env.d.ts", { typesOutputPath: "src/env.ts" }, 1, ["x.d.ts"]])
       expect(() => normalizeConfig({ gqlTada })).toThrow(/"gqlTada" in gatsby-config must be/)
-    expect(panic).toHaveBeenCalledTimes(3)
+    expect(panic).toHaveBeenCalledTimes(4)
+    // e.g. gql.tada's own option name
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    normalizeConfig({ gqlTada: { tadaOutputLocation: "src/graphql-env.d.ts" } })
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Unknown key "tadaOutputLocation"/))
   })
 
   describe("type checking", () => {
@@ -261,14 +265,16 @@ export function expectType<T>(_value: T) {}
     it("types graphql() documents with the site's schema and fragments", async () => {
       const errors = typecheck({
         "src/gatsby-graphql-env.d.ts": await env(),
-        "src/scalars.d.ts": `interface GatsbyGraphQLScalars { JSON: Record<string, unknown> }`,
+        "src/scalars.d.ts": `interface GatsbyGraphQLScalars { Date: number }`,
         "src/pages/index.tsx": `${common}
 // static queries
 const seo = graphql(\`query Seo { site { siteMetadata { title description } buildTime } }\`)
 const data = useStaticQuery(seo)
 expectType<string | null>(data.site!.siteMetadata!.title)
 expectType<string>(data.site!.siteMetadata!.description)
-expectType<string | null>(data.site!.buildTime) // Date: string
+expectType<number | null>(data.site!.buildTime) // Date: number (GatsbyGraphQLScalars)
+// @ts-expect-error not a string
+expectType<string | null>(data.site!.buildTime)
 // @ts-expect-error description is a string
 expectType<number>(data.site!.siteMetadata!.description)
 const notAny: IsAny<typeof data> = false
@@ -280,7 +286,8 @@ type Data = ResultOf<typeof query>
 declare const page: Data
 expectType<string>(page.markdownRemark!.fields!.slug)
 expectType<string>(page.markdownRemark!.frontmatter!.title)
-expectType<Record<string, unknown> | null>(page.markdownRemark!.data) // GatsbyGraphQLScalars
+const json: IsAny<typeof page.markdownRemark> = false
+const jsonIsAny: IsAny<NonNullable<typeof page.markdownRemark>["data"]> = true // JSON: any
 expectType<{ images: 1 } | null>(page.markdownRemark!.image) // scalars of the generated file
 const variables: VariablesOf<typeof query> = { id: "1" }
 // @ts-expect-error id is a string
@@ -298,14 +305,22 @@ export function Head({ data }: HeadProps<ResultOf<typeof query>, { id: string }>
   return null
 }
 
-// fragment documents passed as the second argument (gql.tada's way) work too, and win over site
-// fragments of the same name
+// fragment documents passed as the second argument (gql.tada's way) work too
 const Tags = graphql(\`fragment Tags on MarkdownRemark { frontmatter { tags } }\`)
 const withLocal = graphql(\`{ allMarkdownRemark { nodes { ...Tags ...PostTitle } } }\`, [Tags])
 expectType<string[] | null>(useStaticQuery(withLocal).allMarkdownRemark.nodes[0]!.frontmatter!.tags)
-const PostTitle = graphql(\`fragment PostTitle on MarkdownRemark { html }\`)
-const overridden = useStaticQuery(graphql(\`{ markdownRemark { ...PostTitle } }\`, [PostTitle]))
-expectType<string | null>(overridden.markdownRemark!.html)
+expectType<string>(useStaticQuery(withLocal).allMarkdownRemark.nodes[0]!.frontmatter!.title)
+
+// fragments defined in the document itself, before or after the operation
+const after = useStaticQuery(graphql(\`query After { site { ...SiteFields } } fragment SiteFields on Site { id }\`))
+expectType<string>(after.site!.id)
+const before = useStaticQuery(graphql(\`fragment SiteFields2 on Site { id } query Before { site { ...SiteFields2 } }\`))
+expectType<string>(before.site!.id)
+const notAnyBefore: IsAny<typeof before> = false
+
+// ReturnType and Parameters of graphql are those of Gatsby's tag
+const tagDocument: ReturnType<typeof graphql> = graphql\`{ site { id } }\`
+const tagParameters: Parameters<typeof graphql> = [Object.assign(["x"], { raw: ["x"] })]
 
 // interfaces & inline fragments, aliases
 const node = useStaticQuery(graphql(\`{ node(id: "1") { id ... on Site { siteTitle: siteMetadata { title } } } }\`))
@@ -360,6 +375,11 @@ export const createPages: GatsbyNode["createPages"] = async ({ graphql }) => {
   expectType<string>(result.data!.allMarkdownRemark.nodes[0]!.id)
   expectType<string>(result.data!.allMarkdownRemark.nodes[0]!.fields!.slug)
   const notAnyNode: IsAny<typeof result.data> = false
+  // fragments of the query string itself
+  const own = await graphql(\`query { allMarkdownRemark { nodes { ...Own } } } fragment Own on MarkdownRemark { id }\`)
+  expectType<string>(own.data!.allMarkdownRemark.nodes[0]!.id)
+  // an annotated result sets the type of data, as in Gatsby
+  const annotated: { errors?: any; data?: { custom: 1 } } = await graphql(\`{ whatever }\`)
   // site fragments aren't available in Node APIs (the query would fail): not in the type either
   const spread = await graphql(\`{ markdownRemark { ...PostTitle } }\`)
   // @ts-expect-error no fields of PostTitle
@@ -421,6 +441,9 @@ export const T = () => <StaticQuery<Data> query={tagged} render={(d) => d.site.s
 export const createPages: GatsbyNode["createPages"] = async ({ graphql }) => {
   const result = await graphql<{ allX: { nodes: { id: string }[] } }, { id: string }>(\`{ allX { nodes { id } } }\`, { id: "1" })
   expectType<string>(result.data!.allX.nodes[0]!.id)
+  // an annotated result sets the type of data, as in Gatsby
+  const annotated: { errors?: any; data?: { custom: 1 } } = await graphql(\`{ whatever }\`)
+  const { data }: { data?: { other: 2 } } = await graphql(\`{ site { id } }\`)
 }
 `,
       })
@@ -438,7 +461,8 @@ export default function Page({ data }: PageProps<ResultOf<typeof query>>) {
   return null
 }
 export const createPages: GatsbyNode["createPages"] = async ({ graphql }) => {
-  // unknown, as with Gatsby's types
+  // as with Gatsby's types: unknown, or the type of an annotation
+  const annotated: { errors?: any; data?: { custom: 1 } } = await graphql(\`{ x }\`)
   const result = await graphql(\`{ x }\`)
   expectType<unknown>(result.data)
   // @ts-expect-error unknown
@@ -494,6 +518,7 @@ export const page = (props: PageProps<ResultOf<typeof query>>) => null
 export const createPages: GatsbyNode["createPages"] = async ({ graphql }) => {
   const result = await graphql<{ a: string }>(\`{ a }\`)
   const a: string = result.data!.a
+  const annotated: { errors?: any; data?: { b: number } } = await graphql(\`{ b }\`)
 }
 export const s = GraphQLString
 `,

@@ -248,6 +248,16 @@ export async function updateGraphQLEnv({
   const siteDir = state.program.directory
   const option = state.config.gqlTada
   const file = graphqlEnvFile(siteDir, option)
+  if (option === false) {
+    // a file generated before it was turned off would still type the documents (with old data)
+    const previous = path.resolve(siteDir, DEFAULT_GRAPHQL_ENV_PATH)
+    if (fs.existsSync(previous) && isGeneratedFile(previous) && !warned.has(previous)) {
+      warned.add(previous)
+      reporter.warn(
+        `Delete "${DEFAULT_GRAPHQL_ENV_PATH}": the GraphQL types are turned off (gqlTada: false), but the file little-gatsby generated before still types graphql() documents.`,
+      )
+    }
+  }
   if (!file || !shouldGenerate(file, option, usesGraphqlTypes)) return
   const relative = slash(path.relative(siteDir, file))
   try {

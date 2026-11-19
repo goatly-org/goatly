@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 const site = path.resolve(import.meta.dirname, "../../../examples/blog")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
@@ -12,6 +12,11 @@ const tsrs = path.resolve(import.meta.dirname, "../../../node_modules/.bin/tsrs"
 let committedEnv: string | undefined
 
 describe("e2e: building the example blog with real Gatsby plugins", () => {
+  afterAll(() => {
+    // (a build that didn't write it again would leave the committed file deleted)
+    if (committedEnv !== undefined && !fs.existsSync(envFile))
+      fs.writeFileSync(envFile, committedEnv)
+  })
   beforeAll(() => {
     // the committed file (the one on disk, where git is not available)
     try {
@@ -29,6 +34,8 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
         committedEnv = fs.readFileSync(envFile, "utf8")
       } catch {}
     }
+    // the build writes it again (the test compares it with the committed one)
+    fs.rmSync(envFile, { force: true })
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
     execFileSync(process.execPath, [bin, "build"], {
@@ -90,6 +97,8 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
   })
 
   it("generates the GraphQL types of graphql() documents (gql.tada) into src/gatsby-graphql-env.d.ts", () => {
+    // (written by the build: removed before it)
+    expect(fs.existsSync(envFile)).toBe(true)
     const env = fs.readFileSync(envFile, "utf8")
     expect(env).toContain("interface GatsbyGraphQLTypes {")
     expect(env).toContain("'MarkdownRemarkFrontmatter': { kind: 'OBJECT';")

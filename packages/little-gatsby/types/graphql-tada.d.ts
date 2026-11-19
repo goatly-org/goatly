@@ -4,6 +4,7 @@ import type { StaticQueryDocument } from "./index.js"
 import type {
   DefinitionDecoration,
   DocumentDecoration,
+  DocumentNodeLike,
   FragmentOf,
   ResultOf,
   TadaDocumentNode,
@@ -42,16 +43,41 @@ export type HasGraphQLTypes = [Introspection] extends [never] ? false : true
 
 type Schema = schemaOfSetup<{ introspection: Introspection; scalars: Scalars }>
 
-/**
- * gql.tada's document of `Source` with the fragment documents `Fragments`. Fragments are not masked:
- * like in Gatsby, results contain the fields of the fragments they spread.
- */
-type TadaDocument<Source extends string, Fragments extends readonly unknown[]> = getDocumentNode<
-  parseDocument<Source>,
-  Schema,
+/** The definitions of a document with its operations first (gql.tada types the first definition) */
+type OperationsFirst<
+  Definitions extends readonly unknown[],
+  Operations extends unknown[] = [],
+  Fragments extends unknown[] = [],
+> = Definitions extends readonly [infer Head, ...infer Rest]
+  ? Head extends { readonly kind: infer Kind }
+    ? `${Kind & string}` extends "OperationDefinition"
+      ? OperationsFirst<Rest, [...Operations, Head], Fragments>
+      : OperationsFirst<Rest, Operations, [...Fragments, Head]>
+    : OperationsFirst<Rest, Operations, [...Fragments, Head]>
+  : [...Operations, ...Fragments]
+
+/** The fragment map of fragment documents for gql.tada (`{}`, not `never`, without any) */
+type FragmentMap<Fragments extends readonly unknown[]> = [
   getFragmentsOfDocuments<Fragments>,
-  true
->
+] extends [never]
+  ? {}
+  : getFragmentsOfDocuments<Fragments>
+
+/**
+ * gql.tada's document of `Source` with the fragment documents `Fragments`. The operation of a
+ * document comes first, so that fragments defined before it in the same string work (as in Gatsby).
+ * Fragments are not masked: like in Gatsby, results contain the fields of the fragments they spread.
+ */
+type TadaDocument<Source extends string, Fragments extends readonly unknown[]> =
+  parseDocument<Source> extends {
+    readonly kind: infer Kind
+    readonly definitions: infer Definitions extends readonly unknown[]
+  }
+    ? { kind: Kind; definitions: OperationsFirst<Definitions> } extends infer Document extends
+        DocumentNodeLike
+      ? getDocumentNode<Document, Schema, FragmentMap<Fragments>, true>
+      : never
+    : never
 
 /** The document of a fragment of the site, with the fragments it spreads */
 type FragmentDocument<Name> = Name extends keyof FragmentSources
@@ -101,10 +127,10 @@ type AsGraphQLDocument<Document> =
 
 /**
  * The typed document of a `graphql()` call. The fragments of the site can be spread by name (like
- * in Gatsby), fragment documents passed as the second argument too (like in gql.tada; they take
- * precedence over site fragments of the same name). Only the site fragments the document spreads
- * are passed to gql.tada, so that its cost does not grow with the number of fragments of the site.
- * Until the declaration file exists, the document is typed `any`.
+ * in Gatsby), fragment documents passed as the second argument too (like in gql.tada; for the types
+ * only: the build finds fragments by their names, which are global). Only the site fragments the
+ * document spreads are passed to gql.tada, so that its cost does not grow with the number of
+ * fragments of the site. Until the declaration file exists, the document is typed `any`.
  */
 export type GraphQLDocumentOf<
   Source extends string,

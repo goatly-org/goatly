@@ -86,6 +86,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     typeof gqlTada !== "boolean" &&
     !(
       typeof gqlTada === "object" &&
+      !Array.isArray(gqlTada) &&
       (gqlTada.typesOutputPath === undefined ||
         (typeof gqlTada.typesOutputPath === "string" && gqlTada.typesOutputPath.endsWith(".d.ts")))
     )
@@ -93,6 +94,13 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     reporter.panic(
       `"gqlTada" in gatsby-config must be true, false or { typesOutputPath: "<path>.d.ts" } (the declaration file with the GraphQL types of graphql() queries), got ${JSON.stringify(gqlTada)}`,
     )
+  }
+  if (typeof gqlTada === "object") {
+    for (const key of Object.keys(gqlTada))
+      if (key !== "typesOutputPath")
+        reporter.warn(
+          `Unknown key "${key}" in the gqlTada option of gatsby-config. It will be ignored.`,
+        )
   }
   const trailingSlash = raw.trailingSlash ?? "always"
   if (!["always", "never", "ignore"].includes(trailingSlash)) {

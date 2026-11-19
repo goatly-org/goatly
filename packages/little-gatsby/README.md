@@ -564,9 +564,9 @@ function Seo() {
   query must be a string literal (no `${...}`); anything else is a build error.
 - Fragments are global, as in Gatsby: every fragment of the site, its plugins and `.cache/fragments`
   can be spread by name. Fragment documents can also be passed as the second argument, as in gql.tada
-  (`graphql(query, [PostLink])`); they win over site fragments of the same name. The build still finds
-  fragments by name, so they must be in files it scans (`src/` of the site and its plugins). Fragments
-  are not masked: results contain their fields, like the data.
+  (`graphql(query, [PostLink])`), for the types: the build finds fragments by their names, which are
+  global and unique, in the files it scans (`src/` of the site and its plugins). Fragments are not
+  masked: results contain their fields, like the data.
 - `ResultOf<typeof query>` and `VariablesOf<typeof query>` (exported by `"gatsby"`) give the types of
   a query's data and variables: `PageProps<ResultOf<typeof query>>`,
   `HeadProps<ResultOf<typeof query>>`. `useStaticQuery` and `<StaticQuery>` infer their data, and
@@ -577,10 +577,12 @@ function Seo() {
   `PageProps<QueryResult<"BlogPostBySlug">>` for `graphql\`query BlogPostBySlug { ... }\``. The tags stay
   as they are, so the code still runs with Gatsby (whose types don't have these names). A name used by
   different queries is left out, with a warning.
-- In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string literal
-  (without the site's fragments, which aren't available there). `graphql<Data>(…)` still sets the type;
-  a result annotated with a type of its own (`const result: { data?: Data } = await graphql(…)`) needs
-  `graphql<Data>(…)` once the types exist. Strings that aren't literals keep `data: unknown`.
+- In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string literal once
+  the types exist (without the site's fragments, which aren't available there). As in Gatsby,
+  `graphql<Data>(…)` or the type the result is assigned to set the type instead, and strings that aren't
+  literals give `data: unknown`. Since the helper has two signatures, a typed stand-in for it
+  (`const fake: CreatePagesArgs["graphql"] = async (query: string, variables?: object) => …`) needs
+  types for its parameters.
 - The types come from `src/gatsby-graphql-env.d.ts`, which little-gatsby writes after extracting the
   queries in `build` and `develop` (and again in develop when the schema, the fragments or the queries
   change). It is generated for sites with a `tsconfig.json` once they use `graphql()` calls or the types
