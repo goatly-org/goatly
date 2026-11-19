@@ -26,6 +26,9 @@ importers:
 
   examples/benchmark:
     dependencies:
+      '@tanstack/redact':
+        specifier: 0.3.1
+        version: 0.3.1(vite@8.3.8(@types/node@24.19.2))
       gatsby:
         specifier: workspace:little-gatsby@*
         version: link:../../packages/little-gatsby
@@ -41,6 +44,9 @@ importers:
       little-gatsby-datastore-sqlite:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-sqlite
+      little-gatsby-redact:
+        specifier: workspace:*
+        version: link:../../packages/little-gatsby-redact
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -198,6 +204,59 @@ importers:
         specifier: ^0.23.7
         version: 0.23.7(tsrs@7.1.0-beta.tsrs3)
 
+  packages/little-gatsby-redact:
+    dependencies:
+      magic-string:
+        specifier: ^0.30.21
+        version: 0.30.21
+      oxc-parser:
+        specifier: ^0.158.0
+        version: 0.158.0
+    devDependencies:
+      '@tanstack/redact':
+        specifier: 0.3.1
+        version: 0.3.1(vite@8.3.8(@types/node@24.19.2))
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.0)
+      little-gatsby:
+        specifier: workspace:*
+        version: link:../little-gatsby
+      rolldown:
+        specifier: ^1.3.2
+        version: 1.3.2
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(tsrs@7.1.0-beta.tsrs3)
+      vite:
+        specifier: ^8.3.8
+        version: 8.3.8(@types/node@24.19.2)
+
+  packages/little-gatsby-redact/test/fixtures/redact:
+    dependencies:
+      '@tanstack/redact':
+        specifier: 0.3.1
+        version: 0.3.1(vite@8.3.8(@types/node@24.19.2))
+      gatsby:
+        specifier: workspace:little-gatsby@*
+        version: link:../../../../little-gatsby
+      little-gatsby-redact:
+        specifier: workspace:*
+        version: link:../../..
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.19.2
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.0)
+
   packages/little-gatsby/test/fixtures/kitchen-sink:
     dependencies:
       gatsby:
@@ -283,6 +342,12 @@ packages:
 
   '@harperfast/extended-iterable@1.0.5':
     resolution: {integrity: sha512-4ScXlphaKEa49RpHmqwATq9QI9aUTdWVYDlJkzxhsD7ShJP+pHCYLznMO9n/wREY8jPjRZ59wLJY6HM5yB5Gkw==}
+
+  '@jridgewell/gen-mapping@0.3.13':
+    resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
+
+  '@jridgewell/remapping@2.3.5':
+    resolution: {integrity: sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -968,6 +1033,23 @@ packages:
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
 
+  '@tanstack/redact@0.3.1':
+    resolution: {integrity: sha512-8A4SWi2RluvHj5j3/mifSPkUrhvmBLvvVXzM2DU7eTafvcWRXFLA/8cMe7ivZAbL7W1FMKZjitnIoP0sYIAWJA==}
+    peerDependencies:
+      '@cloudflare/vite-plugin': 1.65.0
+      next: ~15.5.0 || ~16.0.0 || ~16.1.0 || ~16.2.0 || ~16.3.0 || ~16.4.0
+      vinext: ~1.3.0
+      vite: '>=5'
+    peerDependenciesMeta:
+      '@cloudflare/vite-plugin':
+        optional: true
+      next:
+        optional: true
+      vinext:
+        optional: true
+      vite:
+        optional: true
+
   '@tokenizer/token@0.3.0':
     resolution: {integrity: sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==}
 
@@ -1152,6 +1234,11 @@ packages:
   abort-controller@3.0.0:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
     engines: {node: '>=6.5'}
+
+  acorn@8.19.0:
+    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
 
   anymatch@3.1.3:
     resolution: {integrity: sha512-KMReFUr0B4t+D+OBkjR3KYqvocp2XaSzO55UcB6mgQMd3KbcE+mWTyvVV7D/zsdEbNnV6acZUutkiHQXvTr1Rw==}
@@ -2573,6 +2660,16 @@ snapshots:
 
   '@harperfast/extended-iterable@1.0.5': {}
 
+  '@jridgewell/gen-mapping@0.3.13':
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.6.0
+      '@jridgewell/trace-mapping': 0.3.31
+
+  '@jridgewell/remapping@2.3.5':
+    dependencies:
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/trace-mapping': 0.3.31
+
   '@jridgewell/resolve-uri@3.1.3': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
@@ -2957,6 +3054,14 @@ snapshots:
     dependencies:
       defer-to-connect: 2.0.1
 
+  '@tanstack/redact@0.3.1(vite@8.3.8(@types/node@24.19.2))':
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      acorn: 8.19.0
+      magic-string: 0.30.21
+    optionalDependencies:
+      vite: 8.3.8(@types/node@24.19.2)
+
   '@tokenizer/token@0.3.0': {}
 
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs3':
@@ -3096,6 +3201,8 @@ snapshots:
   abort-controller@3.0.0:
     dependencies:
       event-target-shim: 5.0.1
+
+  acorn@8.19.0: {}
 
   anymatch@3.1.3:
     dependencies:

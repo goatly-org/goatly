@@ -22,6 +22,13 @@ export type HeadMode = "hoist" | "portal"
 
 export interface RendererShared {
   headMode: HeadMode
+  /**
+   * `"portal"` head mode: the text of a `<script>`/`<style>` of the `Head` export as the renderer's
+   * server writes it (`renderHead`); core writes the Head markup's script/style text in this form,
+   * and the browser head sync compares the client's text in this form with the server's elements.
+   * Default: `</script` / `</style` escaped (`escapeRawText` in head-markup.ts).
+   */
+  escapeRawText?: (text: string, tag: "script" | "style") => string
 }
 
 /** Markup with the elements the renderer hoisted out of it (they go into `<head>`). */
@@ -54,7 +61,12 @@ export interface RendererServer {
    * renderer keeps in `<head>` itself, e.g. stylesheets with a precedence.
    */
   renderHead(element: ReactElement): RenderedMarkup
-  /** Renders the document (`html.js`) to static markup. */
+  /**
+   * Renders the document (`html.js`) to static markup. `element.props.body` is the page markup and
+   * must appear in the output unchanged (a renderer may clone the element, e.g. to protect the
+   * body's comments, if the original comes back byte for byte); the head placeholders core puts into
+   * `headComponents` must keep their exact markup. The result may start with a doctype.
+   */
   renderDocument(element: ReactElement): string
 }
 
@@ -63,6 +75,15 @@ export interface RendererClient {
   mount(
     element: ReactElement,
     container: Element,
-    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+    options: {
+      /**
+       * For hydration issues the renderer recovered from. `kind: "warning"` shows the issue as a
+       * warning in the develop hydration report (default: error).
+       */
+      onRecoverableError(
+        error: unknown,
+        info?: { componentStack?: string; kind?: "error" | "warning" },
+      ): void
+    },
   ): void
 }

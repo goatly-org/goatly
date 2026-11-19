@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
 import { memoryDataStore } from "gatsby/node"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
+import { redact } from "little-gatsby-redact"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -15,6 +16,16 @@ const datastores = {
 
 const config = {
   datastore: datastores[process.env.DATASTORE]?.(),
+  // RENDERER=redact: render with TanStack Redact instead of react-dom (REDACT_PRESET=nano: the nano
+  // preset, with forwardRef for the site's components)
+  renderer:
+    process.env.RENDERER === "redact"
+      ? redact(
+          process.env.REDACT_PRESET === "nano"
+            ? { preset: "nano", features: { forwardRef: true } }
+            : undefined,
+        )
+      : undefined,
   siteMetadata: {
     title: "Benchmark",
     description: "Markdown benchmark site",

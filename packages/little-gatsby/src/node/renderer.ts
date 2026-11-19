@@ -7,6 +7,7 @@ import type { PluginOption } from "vite"
 import { setRendererNodeHooks } from "./compat/module-hooks"
 import { importModule } from "./loader/import-module"
 import { runtimeDir } from "./vite/paths"
+import { reporter } from "./reporter"
 
 /**
  * A renderer is what turns React elements into HTML on the server and into DOM in the browser.
@@ -27,8 +28,33 @@ export interface RendererDescriptor {
 
 export type RendererFactory = (
   options: unknown,
-  context: { root: string },
+  context: RendererContext,
 ) => Renderer | Promise<Renderer>
+
+export interface RendererContext {
+  /** the site directory */
+  root: string
+  /**
+   * little-gatsby's reporter (in worker threads its output goes to the main thread). The methods
+   * can be called detached, e.g. `const { warn } = reporter`.
+   */
+  reporter: RendererReporter
+}
+
+export interface RendererReporter {
+  info(message: string): void
+  warn(message: string): void
+  error(message: string, error?: unknown): void
+  verbose(message: string): void
+}
+
+/** The reporter for renderers: bound methods, so they work detached. */
+const rendererReporter: RendererReporter = {
+  info: (message) => reporter.info(message),
+  warn: (message) => reporter.warn(message),
+  error: (message, error) => reporter.error(message, error),
+  verbose: (message) => reporter.verbose(message),
+}
 
 export interface Renderer {
   name: string
@@ -66,6 +92,12 @@ export interface RendererViteConfig {
   dedupe?: string[]
   /** Specifiers the SSR bundle of a build leaves to the runtime (`ssr.external`). */
   ssrExternal?: string[]
+  /**
+   * Bare specifiers the renderer provides (e.g. `react`, `react-dom/server`): aliases a plugin sets
+   * for them in `onCreateWebpackConfig` are ignored, so they cannot take precedence over the
+   * renderer's own resolution. Aliases from gatsby-config `vite` and `onCreateViteConfig` still apply.
+   */
+  ownedSpecifiers?: string[]
 }
 
 export interface RendererNodeHooks {
@@ -224,7 +256,10 @@ export async function useRenderer(
     )
   // a copy, as in worker threads (which get the descriptor as worker data): the same options
   // everywhere, e.g. class instances without their prototype
-  const renderer = await (factory as RendererFactory)(structuredClone(resolved.options), { root })
+  const renderer = await (factory as RendererFactory)(structuredClone(resolved.options), {
+    root,
+    reporter: rendererReporter,
+  })
   for (const key of ["shared", "server", "client"] as const)
     if (typeof renderer?.runtime?.[key] !== "string")
       throw new Error(

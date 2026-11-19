@@ -50,6 +50,7 @@ declare module "virtual:little-gatsby/runtime-config" {
 }
 declare module "virtual:little-gatsby/renderer" {
   export const headMode: import("./renderers/types").HeadMode
+  export const escapeRawText: import("./renderers/types").RendererShared["escapeRawText"]
 }
 declare module "virtual:little-gatsby/renderer-server" {
   type Server = import("./renderers/types").RendererServer

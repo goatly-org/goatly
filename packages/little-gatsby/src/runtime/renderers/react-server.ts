@@ -1,5 +1,6 @@
 import { Writable } from "node:stream"
 import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server"
+import { escapeRawText } from "../head-markup"
 import { splitPreamble } from "../preamble"
 import { LEGACY_REACT } from "./react"
 import type { RendererServer } from "./types"
@@ -67,10 +68,35 @@ export const splitBody: RendererServer["splitBody"] = (html) => {
   return { html: body, head: preamble }
 }
 
-export const renderHead: RendererServer["renderHead"] = (element) => ({
-  html: renderToStaticMarkup(element),
-  head: "",
-})
+export const renderHead: RendererServer["renderHead"] = (element) => {
+  const html = renderToStaticMarkup(element)
+  return { html: LEGACY_REACT ? unescapeLegacyRawText(html) : html, head: "" }
+}
+
+// exactly what React 18's escapeTextForBrowser produces
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#x27;": "'",
+}
+const decode = (text: string) => text.replace(/&(?:amp|lt|gt|quot|#x27);/g, (e) => ENTITIES[e]!)
+
+/**
+ * react-dom 18 HTML-escapes text children of `<script>`/`<style>` (`{&quot;@type&quot;…}` would be
+ * invalid JSON-LD), but writes `dangerouslySetInnerHTML` as it is; escaped text never contains a
+ * raw `<`, `>`, `"` or `'`. Gives each script and style its source text in `escapeRawText`'s form
+ * (renderHead's contract). The text is decoded only after its end was found: a decoded
+ * `&lt;/script&gt;` would close the element early.
+ */
+export function unescapeLegacyRawText(html: string): string {
+  return html.replace(
+    /(<(script|style)(?:\s[^>]*)?>)([\s\S]*?)(<\/\2>)/g,
+    (_, open: string, tag: "script" | "style", inner: string, close: string) =>
+      open + escapeRawText(/[<>"']/.test(inner) ? inner : decode(inner), tag) + close,
+  )
+}
 
 export const renderDocument: RendererServer["renderDocument"] = (element) =>
   renderToStaticMarkup(element)

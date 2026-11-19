@@ -1,0 +1,461 @@
+# little-gatsby-redact
+
+Renders a [little-gatsby](../little-gatsby) site with **[TanStack Redact](https://github.com/TanStack/redact)**
+instead of react-dom. Redact is an alternative runtime for React apps: it implements React's API
+(`react`, `react-dom`, `react-dom/client`, `react-dom/server`, the JSX runtime, hooks, context,
+Suspense, portals, class components, …) with a smaller, synchronous renderer. There is no time
+slicing or interruptible rendering.
+
+It is opt-in and experimental: little-gatsby renders with react-dom 18 or 19 unless gatsby-config
+names this renderer. Sites keep their React code. With the renderer on, every `react`, `react-dom`,
+`react/jsx-runtime`, `scheduler` and `use-sync-external-store` import in the site, its Gatsby plugins
+and their npm dependencies resolves to Redact: in the browser bundle, in the server-side rendering of
+`gatsby build`, and in `gatsby develop`. React is not loaded.
+
+```ts
+// gatsby-config.ts
+import { redact } from "little-gatsby-redact"
+
+export default {
+  renderer: redact(),
+}
+```
+
+Remove the `renderer` option to render with react-dom again (`react` and `react-dom` must then be
+installed).
+
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [Differences to React](#differences-to-react)
+- [Compatibility](#compatibility)
+- [Benchmarks](#benchmarks)
+
+## Installation
+
+Requirements: little-gatsby with the `renderer` option, Node.js ≥ 22.18 or Bun 1.4, and
+`@tanstack/redact` **0.3.1** exactly. This package patches Redact's published files (see
+[Fixed by little-gatsby-redact](#fixed-by-little-gatsby-redact)), and the patches are exact edits of
+that version: with another version, a patch that no longer applies is skipped with a warning.
+
+```bash
+npm install --legacy-peer-deps gatsby@npm:little-gatsby little-gatsby-redact @tanstack/redact@0.3.1
+npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # TypeScript only
+```
+
+`--legacy-peer-deps`: official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
+little-gatsby's version (0.1.0) does not satisfy, so with plugins in the site npm stops with
+`ERESOLVE` (with react-dom too). little-gatsby and many plugins also declare `react` and `react-dom`
+as peers; with the flag npm installs no peers, so no `react` either. Put `legacy-peer-deps=true` into
+the site's `.npmrc` to make it the default. `--force` works too, but adds `react`/`react-dom`
+(unused: every `react` import is Redact). pnpm only warns about unmet peers.
+
+```json
+{
+  "dependencies": {
+    "gatsby": "npm:little-gatsby@^0.1.0",
+    "little-gatsby-redact": "^0.1.0",
+    "@tanstack/redact": "0.3.1"
+  }
+}
+```
+
+Then add `renderer: redact()` to gatsby-config (see above) and use the Gatsby CLI as usual:
+
+```bash
+npx gatsby develop   # dev server with SSR, HMR and Fast Refresh
+npx gatsby build     # static site in public/
+npx gatsby serve
+```
+
+### Moving a React site to Redact
+
+1. `npm install --legacy-peer-deps little-gatsby-redact @tanstack/redact@0.3.1`
+2. Add `renderer: redact()` to gatsby-config.
+3. `npm uninstall --legacy-peer-deps react react-dom` (optional: with the renderer on, `react`
+   resolves to Redact even when React is installed, for example because another package depends on
+   it).
+4. Keep `@types/react`/`@types/react-dom` for TypeScript.
+
+No code changes: `import React, { useState } from "react"`, `import { createPortal } from "react-dom"`
+and the automatic JSX runtime keep working.
+
+### Notes
+
+- Install `@tanstack/redact` as a direct dependency of the site. The renderer resolves Redact from
+  the site first (falling back to its own peer dependency), for the browser bundle, the SSR bundle
+  and `gatsby develop`, so all of them use the version the site chose.
+- pnpm works with its default strict `node_modules`; npm Gatsby plugins that `import "react"` get
+  Redact too.
+- Bun: `bun --bun gatsby build` and `bun --bun gatsby develop` work like on Node. ESM files Bun loads
+  itself (dependencies Vite leaves to the runtime in develop, `gatsby-node` files) get Redact for
+  `import "react"` through Bun's virtual modules (`Bun.plugin` with `build.module()`), also when
+  real React is installed.
+
+## Configuration
+
+Redact can leave out features a site does not use, which makes the browser bundle smaller. The
+options of `redact()` are passed to Redact's Vite plugin (browser bundle only):
+
+```ts
+// gatsby-config.ts
+import { redact } from "little-gatsby-redact"
+
+export default {
+  renderer: redact({
+    // "full" (default): every stable React feature. "nano": everything off, opt in with `features`.
+    preset: "full",
+    // e.g. a site without class components, React.lazy and <Activity>:
+    features: { classComponents: false, lazy: false, activity: false },
+  }),
+}
+```
+
+Features: `activity`, `fragmentRefs`, `viewTransitions` (off in `full`), `suspense`, `memo`,
+`forwardRef`, `lazy`, `classComponents`, plus `hydration`, `context` and `portal`, which are always
+on (little-gatsby hydrates every page, and its router, static queries and `Head` sync use context
+and a portal). An unknown preset or feature fails the build with a list of the valid ones.
+
+A disabled feature degrades instead of failing: without `classComponents`, class components still
+render but their lifecycle methods, `getDerivedStateFromProps`, `contextType` and error boundaries are
+ignored; without `memo`, `React.memo` components re-render with their parent. **The server always
+renders with every feature**, so only turn off features that no page uses, including your
+dependencies. If a page uses a disabled feature, its server HTML and the browser's first render differ
+and Redact re-renders the page in the browser. With `lazy: false` (or `"nano"` without `lazy`) a
+`React.lazy` component that is not loaded yet throws while hydrating, and with `suspense: false` a
+`<Suspense>` boundary leaves its server markers behind. `memo`, `forwardRef`, `fragmentRefs` and
+`viewTransitions` do not change the markup.
+
+## How it works
+
+| Where                               | What happens                                                                                                                                                                                                                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser bundle (`build`, `develop`) | Redact's own Vite plugin (`@tanstack/redact/vite`): React specifiers are aliased to Redact, real React is kept out of dependency pre-bundling, and the `redact` feature selection applies.                                                                                                           |
+| SSR bundle (`gatsby build`)         | React specifiers resolve to Redact's files, which are bundled into `.cache/page-ssr/render-page.mjs`. Pages are rendered with Redact's `renderToPipeableStream`.                                                                                                                                     |
+| Dev SSR (`gatsby develop`)          | React imports in the modules Vite runs are rewritten to `@tanstack/redact`, which Vite leaves to Node. Dependencies that Node loads itself get Redact through the renderer's Node hooks. So the server-rendered page and its dependencies share one Redact instance (one set of hooks and contexts). |
+| Node (`gatsby-node`, plugins)       | `require("react")`/`import "react"` resolve to Redact through the same module hooks.                                                                                                                                                                                                                 |
+
+Details that differ from rendering with react-dom:
+
+- **`Head` works like in Gatsby 5.** On the server the `Head` export is rendered on its own, with
+  the same wrappers and contexts as the page, into `<head>` with `data-gatsby-head="true"` markers.
+  In the browser it renders into a detached element inside the app tree (through a portal) and is
+  synced into `document.head` in the same commit as the page (before `onRouteUpdate`). Scripts and
+  styles of a `Head` export end up in `<head>` too. `<title>`, `<meta>` and `<link>` that components
+  render anywhere else go into `<head>` as with React 19 (see [Fixed by little-gatsby-redact](#fixed-by-little-gatsby-redact)).
+- **Resources that Redact hoists** (stylesheets and styles with a `precedence`, `async` scripts,
+  `preload()`/`preinit()` hints) are moved into `<head>`, where Redact's browser runtime adopts them.
+- **Suspense in static HTML.** Redact streams a Suspense boundary that suspended out of order
+  (fallback first, then the content in a hidden element with a script that moves it into place),
+  even when everything resolved before the output is read. A static page should have its content in
+  place, so the renderer does on the server what that script does in the browser: the HTML contains
+  the resolved content with Redact's boundary markers, like React's `onAllReady` output, and
+  hydrates in place. Redact retries only the boundary that suspended, with the state and contexts of
+  its ancestors, so a cache or query client created in a component above the boundary (for example
+  `useState(() => new QueryClient())`) is kept, as with React.
+- An error inside a `<Suspense>` boundary fails the page, as in Gatsby.
+
+## Differences to React
+
+### How rendering differs
+
+What behaves differently from rendering with react-dom 19, and what to do about it:
+
+- **No concurrent rendering.** Redact renders synchronously: `startTransition`, `useTransition` and
+  `useDeferredValue` work, but there is no time slicing or interruptible rendering.
+- **Suspending outside of a `<Suspense>` boundary starts the render over.** Without a boundary,
+  Redact renders the whole page again after the promise resolves (up to 50 times), so state created
+  during that render is new each time: a `useSuspenseQuery` whose `QueryClient` lives in component
+  state never finishes, and the page fails with "renderToReadableStream exceeded 50 root suspension
+  retries". Put a `<Suspense>` boundary between the component that owns the cache and the one that
+  suspends, or create the client at module level. (React retries just the component that suspended.)
+- **A component that suspends on a promise it creates itself is rendered forever.** React replays
+  such a component with the resolved value; Redact renders it again, which creates a new promise.
+  The render is aborted after 30 s (`LITTLE_GATSBY_RENDER_TIMEOUT=<seconds>`, `0` turns it off) and
+  the page fails with an explanation. Create the promise at module level or in a component above the
+  boundary.
+- **`redact.features` only change the browser bundle** (see [Configuration](#configuration)): a page
+  that uses a disabled feature is re-rendered in the browser.
+- **`useId`** looks different (`:R0` instead of React 19's `_R_0_`). Ids are counted in render order:
+  inside several Suspense boundaries whose content arrives in a different order in the browser than
+  during the build (lazy chunks, data), the ids differ and Redact re-creates those boundaries.
+- **Hydration mismatches** behave like React 19 with little-gatsby-redact's patch (see below), with two
+  exceptions. A value that contains one of Redact's `useId` ids re-creates the DOM, because those ids
+  can differ where React's do not (see `useId`). And an element whose only child is text is not
+  matched by its text content: server content made of elements inside it (`<b>x</b>`) re-creates the
+  DOM, with or without `suppressHydrationWarning`. Re-created DOM loses text typed before hydration
+  and undoes third-party changes such as embeds, so render browser-only values (dates, `window`) in
+  an effect, as with React.
+- **`<title>` with several children** (`<title>{page} | {site}</title>`) is not supported, as with
+  React 19, which writes an empty title and logs an error: the static HTML has the joined text, but
+  the page is re-created when it hydrates. Use a template string:
+  ``<title>{`${page} | ${site}`}</title>``. (The `Head` export supports several children.)
+
+The renderer works around these differences of Redact's server renderer, so they do not affect
+sites: it writes the page markup and the comments of `html.js`/`onRenderBody` content without
+Redact's `renderToStaticMarkup` (which drops every HTML comment; only comments that look exactly
+like Redact's own markers, such as `<!-- -->`, are dropped from that content), and renders the
+Suspense boundaries a `replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the
+browser.
+
+### Fixed by little-gatsby-redact
+
+little-gatsby-redact patches Redact where Redact differs from React in ways sites would hit. The patches
+are exact edits of Redact's published files, applied wherever Redact is loaded – by Vite (browser
+bundle, SSR bundle, develop), by Node's module hooks (develop's server rendering, Node code) and by
+Bun's loader – like Redact's own Vite plugin rewrites its runtime for React 18. Each patch checks
+that the code it changes is exactly what it expects; with a Redact version where that code has
+changed, it is skipped and the build warns which fix is missing (`TanStack Redact <version>:
+little-gatsby-redact could not apply its fix "…"`). They are in
+[`src/redact-patches.ts`](src/redact-patches.ts) and
+[`src/redact-patches/`](src/redact-patches), and each was tested
+against the same pages built with the React 19 version (static HTML, hydration, client navigation,
+`develop`). Together they add 3.4 kB (brotli) to the browser bundle, most of it for events in
+portals (see [JavaScript](#javascript)).
+
+| Area                   | Redact 0.3.1 alone                                                                                                                                                                                                                                                                                                                                                       | With little-gatsby-redact's patch (like React)                                                                                                                                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `javascript:` URLs     | Written as they are in `href`, `src`, `action`, `formAction`, `xlinkHref`.                                                                                                                                                                                                                                                                                               | Replaced with a URL that throws, on the server, in the browser and in hydration.                                                                                                                                                                                                                            |
+| SVG attributes         | Only `fill*`/`stroke*`/`clip*` props hyphenated; `stopColor`, `fontSize`, `textAnchor`, `xlinkHref`, … written in camelCase, which browsers ignore.                                                                                                                                                                                                                      | React's names (`stop-color`, `font-size`, `text-anchor`, `xlink:href` with its namespace; `clipPathUnits` stays camelCase).                                                                                                                                                                                 |
+| CSS custom properties  | Numbers get `px` on the server (`--i:1px`), and the page is re-created when it hydrates; empty values are written as `prop:;`.                                                                                                                                                                                                                                           | `--i:1`; empty and boolean values left out.                                                                                                                                                                                                                                                                 |
+| `<!--` in `<script>`   | Written as `<\!--`, which breaks inline scripts and JSON-LD, and makes page scripts re-create the page when they hydrate.                                                                                                                                                                                                                                                | Written as it is (escaped only in text that also contains `<script`, where the HTML parser needs it).                                                                                                                                                                                                       |
+| Inline `<script>`      | A `<script>` element Redact creates in the browser (client navigation, re-created DOM) runs.                                                                                                                                                                                                                                                                             | It does not run.                                                                                                                                                                                                                                                                                            |
+| Controlled form fields | When `onChange` rejects a change (an input mask, a maximum length, a locked field), the field keeps what the user typed until the component renders again.                                                                                                                                                                                                               | Put back to its `value`/`checked` after the event, for inputs, textareas, selects (also `multiple`) and whole radio groups. Accepted typing keeps its caret.                                                                                                                                                |
+| Class components       | `componentWillMount`, `componentWillReceiveProps` and `componentWillUpdate` (also `UNSAFE_`) are never called, so react-helmet 6 renders nothing. `shouldComponentUpdate` gets the next state as `this.state`, so a typical check never lets an update through. `PureComponent` re-renders with equal props and state, and `forceUpdate()` asks `shouldComponentUpdate`. | The legacy lifecycles run on the server and in the browser, and `setState` in them goes into the next render. `this.props`/`this.state` are the current ones. `PureComponent` skips equal props and state, and `forceUpdate()` skips the check.                                                             |
+| Hydration mismatches   | Any difference in an attribute, `style`, `dangerouslySetInnerHTML` or text re-creates the page's DOM. `suppressHydrationWarning` only covers attributes, and is written as an attribute on elements created in the browser.                                                                                                                                              | Attribute, `className`, `style` and `dangerouslySetInnerHTML` differences keep the server's DOM and values (reported in development). `suppressHydrationWarning` also keeps the server's text, and text that differs only in line endings matches. Other text and structural differences re-create the DOM. |
+| Events in portals      | Events inside `createPortal` content follow the DOM. A parent's `onClick` never sees clicks inside the portal, so a click in a Radix popover inside a Radix dialog closes the dialog.                                                                                                                                                                                    | They go through the React tree in React's order: capture and bubbling, nested portals, focus, keyboard and pointer events, enter/leave. `stopPropagation` works across the portal.                                                                                                                          |
+| Effect order           | `useEffect` and `useInsertionEffect` run parent before child. Components updated in the same event run their effects in the order they re-rendered.                                                                                                                                                                                                                      | Child before parent. Siblings, and components updated together, run in tree order.                                                                                                                                                                                                                          |
+| Document metadata      | `<title>`, `<meta>` and `<link>` rendered by components (also react-helmet-async 3's) stay in `<body>`, where crawlers ignore a description or canonical link.                                                                                                                                                                                                           | Moved into `<head>`: in the static HTML (also from Suspense boundaries and `replaceRenderer`), adopted on hydration, added and removed on navigation and with Fast Refresh. Left in place like React with `itemProp`, inside `<svg>` or `<noscript>`, and for stylesheets.                                  |
+
+### Gaps in Redact 0.3.1
+
+These remain. They were found by testing little-gatsby sites against react-dom:
+
+| Area                        | What happens with Redact 0.3.1                                                                                                                                                                                                                          | What to do                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `onChange` on a form        | An `onChange` on an element that is not a field (a `<form>`, a `<fieldset>`) is called on the native `change` event, which text fields fire when they lose focus. React calls it on every keystroke.                                                    | Put `onChange` on the fields.                                            |
+| `<noscript>` with elements  | Makes Redact re-create the page when it hydrates: the browser parses its content as text, and React does not hydrate it.                                                                                                                                | Use `dangerouslySetInnerHTML`, or render it in `html.js`/`onRenderBody`. |
+| Class that skips rendering  | When `shouldComponentUpdate` returns `false`, or a `PureComponent` gets equal props, Redact still calls the function components below it with the same props. The DOM and effects do not change, but their render code runs. React skips the subtree.   | Wrap expensive children in `React.memo`.                                 |
+| `setState` in a constructor | Throws. React warns and ignores it.                                                                                                                                                                                                                     | Assign `this.state`.                                                     |
+| Metadata in portals         | `<title>`, `<meta>` and `<link>` inside `createPortal` content stay in the portal; React 19 hoists them. little-gatsby's `Head` sync relies on this.                                                                                                    | Render them outside the portal, or in `Head`.                            |
+| Non-bubbling events         | `onLoad`, `onError`, `onToggle` and media events of an ancestor are not called for its descendants' events (React calls them, its tree bubbles them); only capture handlers are, also across portals. Custom event names follow the DOM across portals. | Put the handler on the element.                                          |
+| Cleanup order               | When one update removes components and changes the effect dependencies of others, the removed ones clean up first. React cleans up in tree order.                                                                                                       | Rarely matters.                                                          |
+
+## Compatibility
+
+Tested with little-gatsby on Redact 0.3.1: production build, `gatsby serve` in Chromium (server HTML,
+hydration without re-rendering, no console errors, interaction) and `gatsby develop` (dev SSR,
+hydration, Fast Refresh).
+
+**React libraries**
+
+| Package                                                 | Result                                                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| react-icons 5.7                                         | ✅                                                                                                                       |
+| @emotion/react 11.14, @emotion/styled 11.14             | ✅ styled, `css` prop (`@jsxImportSource` and `@jsx jsx` pragmas), `Global`, `ClassNames`; styles in the SSR HTML        |
+| styled-components 6.6 + gatsby-plugin-styled-components | ✅ styles in `<head>`, in builds and in develop's server rendering                                                       |
+| @mui/material 9.5                                       | ✅ Button ripple, TextField, Switch, Select, Tooltip, Dialog with transitions                                            |
+| @radix-ui/react-dialog 1.3, react-tabs 1.2              | ✅ portals, ids stable across hydration; a `@radix-ui/react-popover` inside a dialog keeps it open                       |
+| @headlessui/react 2.2                                   | ✅ Dialog with transitions, Menu, Listbox, Combobox, Switch                                                              |
+| motion / framer-motion 14.14                            | ✅ initial/animate, gestures, `AnimatePresence`, layout animations                                                       |
+| react-hook-form 7.92                                    | ✅ `register`, `Controller`, validation, submit                                                                          |
+| zustand 5.1                                             | ✅                                                                                                                       |
+| react-redux 9.3 + redux 5                               | ✅ (`Provider` in `wrapRootElement`)                                                                                     |
+| @tanstack/react-query 5.107                             | ✅ `useQuery` (with `initialData` on the server), `useSuspenseQuery` with a `<Suspense>` boundary                        |
+| @mdx-js/react 3.1, @mdx-js/rollup 3.1                   | ✅ `MDXProvider`; `.mdx` pages through the Vite plugin, with Fast Refresh                                                |
+| react-intersection-observer 11                          | ✅                                                                                                                       |
+| react-helmet-async 3.1                                  | ✅ its tags go into `<head>` (static HTML, hydration, client navigation), like with React 19                             |
+| react-helmet-async 2.0                                  | ✅ with a context per page (keyed by pathname) in `gatsby-ssr`                                                           |
+| react-helmet 6.1 + gatsby-plugin-react-helmet 6.16      | ✅ each page's title and meta tags in `<head>` (a 40-page build checked), `document.title` on client navigation, dev SSR |
+| react-number-format 5.4                                 | ✅ `NumericFormat`, `PatternFormat`                                                                                      |
+
+The ✅ packages also build and hydrate with `redact({ preset: "nano" })` (the renderer keeps
+`hydration`, `context` and `portal` on).
+
+**Gatsby APIs** (same behaviour as the React version): `Link` (active class/style, `getProps`,
+state, ref), `navigate`, prefetching on hover and in the viewport, scroll restoration and hash links
+(`shouldUpdateScroll`, `useScrollRestoration`), the order of the browser APIs, `wrapRootElement`/
+`wrapPageElement` (state kept across navigation), `replaceHydrateFunction` with `createRoot` or
+`hydrateRoot`, `replaceRenderer` with `renderToString`, `onRenderBody`/`onPreRenderHTML`,
+`StaticQuery`/`useStaticQuery`, client-only routes with `@reach/router` (`Router`, `Redirect`,
+hooks), 404 pages, `<Script>` (all strategies, `onLoad`/`onError`, once per session), `pathPrefix`,
+`trailingSlash`, collection pages and browser redirects. React features: error boundaries, class
+components (`contextType`, `getDerivedStateFromError`, `getSnapshotBeforeUpdate`, legacy
+`componentWill*` lifecycles, `PureComponent`, `forceUpdate`), StrictMode, portals (events through the
+React tree), controlled and uncontrolled form fields, the order of effects and layout effects,
+`memo`/`forwardRef`/ `useImperativeHandle`, context (incl. `<Context value>` and `use(Context)`),
+transitions, `useSyncExternalStore` during hydration, `React.lazy` with or without a boundary,
+`use()` with cached promises, errors and rejected promises (the page fails, as with React), escaping
+of text and attributes, boolean/`data-`/`aria-` attributes, style objects, adjacent text nodes, and
+`dangerouslySetInnerHTML` with comments (byte-identical to React).
+
+**Gatsby plugins**: gatsby-source-filesystem 5.16, gatsby-transformer-remark 6.16,
+gatsby-plugin-sitemap 6.16, gatsby-plugin-google-gtag 5.16 (its CommonJS `gatsby-ssr` gets Redact
+too), gatsby-plugin-styled-components 6.16, local plugins with `gatsby-ssr`/`gatsby-browser` files.
+
+**Installs**: npm (alias and `little-gatsby`), pnpm 10 with strict `node_modules` (also when
+`@tanstack/redact` is only the renderer's auto-installed peer), bun install, existing CommonJS
+Gatsby sites, sites that also have `react` 18 or 19 installed (never loaded). Without
+`@tanstack/redact`, `build` and `develop` stop with "The renderer little-gatsby-redact renders with
+TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)".
+
+**develop**: Fast Refresh keeps state for function components, `memo`, `forwardRef`, `React.lazy`,
+portals, custom hooks and context providers; syntax and render errors recover after the fix without a
+reload; markdown edits update pages and their `Head` in place; useId matches between dev SSR and
+hydration; dependencies such as react-redux and emotion share the one Redact instance in dev SSR.
+
+## Benchmarks
+
+little-gatsby with React 19 (commit `398dab6`, react/react-dom 19.3.1) and with TanStack Redact 0.3.1,
+with the same site files and content, on the same 4-core / 15 GB Linux VM with nothing else running:
+Node 22.23, Bun 1.4.4 and Chromium (Playwright). The site is
+[`examples/benchmark`](../../examples/benchmark): Markdown posts (`gatsby-source-filesystem`,
+`gatsby-transformer-remark`) with a page query, `Head` and a layout with `useStaticQuery` on every
+page.
+
+Where the numbers come from: they were measured before Redact became this package, on the branch
+that rendered with Redact inside little-gatsby.
+
+- The [JavaScript](#javascript) table includes little-gatsby-redact's patches (commit `76035f0`). A
+  re-check with this package (`RENDERER=redact`, 1,000 posts) gives the same picture: the first load
+  of a page is 87.7 kB raw, 33.1 kB gzip, 29.8 kB brotli, against 239.5 kB, 75.7 kB and 65.3 kB with
+  react-dom (−54% brotli).
+- The [Browser](#browser), [Server rendering](#server-rendering) and [Builds](#builds-21022-pages)
+  tables were measured before the patches existed (commits `1291efe` and `8a71327`), so they show
+  Redact 0.3.1 without them. The patches add some work in the browser (events in portals, controlled
+  fields, effect order) and on the server (attribute names, URLs, metadata): take these tables as
+  indicative until they are measured again with the [Reproduce](#reproduce) steps, which measure
+  both renderers with one checkout.
+
+**In short:** Redact ships 55% less JavaScript (little-gatsby-redact's patches included), and pages
+were hydrated in about half the time with a quarter of the script time (without the patches). On the
+server, Redact rendered a page 13% faster on Node and 2.6× faster on Bun. Whole builds barely change on
+Node (±0% to −3%), because they are dominated by Markdown queries and file I/O; re-rendering all pages
+after a template change was 21% faster on Bun.
+
+### JavaScript
+
+What a page loads on its first visit (its module script and modulepreloads), and all JavaScript of
+the site:
+
+|                                | React 19 raw |    gzip |  brotli | Redact raw |    gzip |  brotli | brotli change |
+| ------------------------------ | -----------: | ------: | ------: | ---------: | ------: | ------: | ------------: |
+| First load of `/` (list page)  |     239.2 kB | 75.6 kB | 65.3 kB |    87.5 kB | 33.0 kB | 29.6 kB |      **−55%** |
+| First load of `/posts/post-1/` |     239.2 kB | 75.6 kB | 65.2 kB |    87.5 kB | 33.0 kB | 29.6 kB |      **−55%** |
+| All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    88.7 kB | 33.8 kB | 30.4 kB |      **−54%** |
+
+Most of it is the framework: the site's own code and little-gatsby's runtime are the same in both.
+3.4 kB (brotli) of Redact's share are little-gatsby-redact's [patches](#fixed-by-little-gatsby-redact) (without
+them: 76.1 kB raw, 29.0 kB gzip, 26.2 kB brotli, −60%). The largest ones, measured per file
+(minified, brotli): events in portals 1.7 kB, `reconcile.js` (controlled fields, effect order,
+metadata) 0.8 kB, attribute names and `javascript:` URLs 0.7 kB, class components 0.5 kB.
+`redact({ preset: "nano", features: { forwardRef: true } })` (Gatsby's `Link` forwards refs) makes it
+smaller: the first load of `/` is then 70.5 kB raw, 27.3 kB gzip, 24.6 kB brotli (−62% against
+React), and the pages hydrate and navigate without errors.
+
+### Browser
+
+First load with an empty cache from `gatsby serve` on the same machine, Chromium with the CPU
+throttled 4× (Lighthouse's mobile setting), median of 15 loads per page. "Hydrated" is the time from
+the start of the navigation to `onInitialClientRender`. Script and task times are Chromium's
+main-thread totals (`ScriptDuration`, `TaskDuration`), read once the page is loaded and hydrated, so
+they include a little work after hydration.
+
+|                                                | React 19 |   Redact |   change |
+| ---------------------------------------------- | -------: | -------: | -------: |
+| `/`: hydrated                                  | 280.4 ms | 147.6 ms | **−47%** |
+| `/`: main-thread script time                   | 141.4 ms |  34.3 ms | **−76%** |
+| `/`: main-thread tasks                         | 278.6 ms | 212.7 ms |     −24% |
+| `/posts/post-1/`: hydrated                     | 277.5 ms | 149.6 ms | **−46%** |
+| `/posts/post-1/`: main-thread script time      | 143.1 ms |  32.1 ms | **−78%** |
+| `/posts/post-1/`: main-thread tasks            | 276.9 ms | 196.2 ms |     −29% |
+| Client-side navigation `/` → post (prefetched) |  69.3 ms |  54.2 ms |     −22% |
+
+### Server rendering
+
+little-gatsby's `renderPage` (page body, `Head` export and `html.js` document) from the built SSR
+bundle, in one thread, without queries or file writes, with `NODE_ENV=production` like a build: 300
+pages (270 posts, 15 list and 15 tag pages), median of 7 rounds, median of three alternating runs per
+version.
+
+|                        | React 19 | Redact |   change |
+| ---------------------- | -------: | -----: | -------: |
+| Node: ms per page      |    0.192 |  0.167 |     −13% |
+| Node: pages per second |    5,208 |  5,988 |    1.15× |
+| Bun: ms per page       |    0.224 |  0.087 | **−61%** |
+| Bun: pages per second  |    4,464 | 11,494 | **2.6×** |
+
+The renderers alone (`renderer-bench.mjs`: a table of N elements rendered with each renderer's
+`renderToPipeableStream`, median):
+
+| elements | Node: React 19 | Node: Redact |  Node | Bun: React 19 | Bun: Redact |   Bun |
+| -------: | -------------: | -----------: | ----: | ------------: | ----------: | ----: |
+|       44 |       0.061 ms |     0.041 ms | 1.48× |      0.159 ms |    0.024 ms | 6.70× |
+|      404 |       0.593 ms |     0.401 ms | 1.48× |      1.715 ms |    0.307 ms | 5.58× |
+|    4,004 |        7.21 ms |      6.38 ms | 1.13× |       17.1 ms |      8.3 ms | 2.07× |
+|   12,004 |        22.4 ms |      20.0 ms | 1.12× |       50.3 ms |     10.3 ms | 4.89× |
+|   40,004 |        78.2 ms |      79.7 ms | 0.98× |      238.9 ms |     31.2 ms | 7.66× |
+
+(× = how many times faster Redact is.) On Node, Redact's lead shrinks with the size of the page and is
+gone for very large pages. On Bun, React's server renderer is two to three times slower than on Node,
+and Redact is several times faster than React at every size.
+
+### Builds (21,022 pages)
+
+20,000 posts (21,022 pages with the list and tag pages), as in little-gatsby's
+[main benchmark](../little-gatsby/README.md#performance). Median wall time with the range of the runs, and peak memory
+(PSS) of the whole process tree. Each version's first cold build and its warm builds ran back to back;
+the second cold builds and the 4th and 5th one-post builds on Bun alternated between the versions.
+
+On Node:
+
+|                                    |           React 19 |             Redact | change | React PSS | Redact PSS |
+| ---------------------------------- | -----------------: | -----------------: | -----: | --------: | ---------: |
+| Cold build (no `.cache`, `public`) | 47.0 s (46.6–47.4) | 46.4 s (45.3–47.4) |    −1% |  1,668 MB |   1,667 MB |
+| Warm build, nothing changed        |    5.9 s (5.8–6.0) |    5.7 s (5.6–5.7) |    −3% |    748 MB |     757 MB |
+| Warm build, one post edited        |    9.4 s (9.3–9.5) |    9.4 s (9.4–9.6) |    ±0% |    791 MB |     808 MB |
+| Warm build, post template edited   | 10.8 s (10.6–11.1) |  10.4 s (9.9–10.6) |    −3% |    899 MB |     910 MB |
+
+On Bun (`bun --bun gatsby build`):
+
+|                                    |           React 19 |             Redact |   change | React PSS | Redact PSS |
+| ---------------------------------- | -----------------: | -----------------: | -------: | --------: | ---------: |
+| Cold build (no `.cache`, `public`) | 45.7 s (44.2–47.2) | 44.2 s (44.0–44.4) |      −3% |  1,873 MB |   1,786 MB |
+| Warm build, nothing changed        |    4.9 s (4.7–5.0) |    4.9 s (4.8–5.1) |      −1% |    708 MB |     716 MB |
+| Warm build, one post edited        |    6.9 s (6.8–7.2) |    7.2 s (6.9–7.5) |     +4%¹ |    770 MB |     783 MB |
+| Warm build, post template edited   |    7.9 s (7.6–8.1) |    6.2 s (6.2–6.3) | **−21%** |    790 MB |     802 MB |
+
+¹ Within the noise: the first three runs of each version favoured React, the two later alternating
+runs favoured Redact (7.04 and 6.94 s against 7.24 and 7.18 s).
+
+Where the time goes: a cold build spends about 37–39 s running the 21,022 page queries, mostly
+`gatsby-transformer-remark` parsing Markdown, and the HTML of each page is rendered by the same
+workers in between; reading page-data and writing 21,022 HTML files is a large part of the rest.
+Rendering is 13% faster on Node, which is a few percent of a build at most. The template edit
+re-renders every page from its existing page-data without queries: on Bun, where Redact renders 2.6×
+faster, that build is 21% faster. Memory is the same within a few percent.
+
+### Reproduce
+
+The scripts are in [`examples/benchmark`](../../examples/benchmark). Its gatsby-config renders with
+react-dom, and with this package when `RENDERER=redact` is set (`REDACT_PRESET=nano` for the nano
+preset). In `examples/benchmark`, once with and once without `RENDERER=redact` (both write `public/`,
+so restart `gatsby serve` in between):
+
+```bash
+node generate.mjs 1000 && FAST_HASH=1 RENDERER=redact npx gatsby build
+node bundle-size.mjs public / /posts/post-1/            # JavaScript per page, raw/gzip/brotli
+node ssr-bench.mjs --rounds 7 --pages 300 .              # renderPage of the SSR bundle (also: bun ssr-bench.mjs …)
+npx gatsby serve -p 9401 &                               # browser timings: needs playwright and
+node browser-bench.mjs --runs 15 --cpu 4 http://localhost:9401 / /posts/post-1/   # its Chromium
+
+node generate.mjs 20000                                  # builds, with peak memory (Linux)
+FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build
+```
+
+`browser-bench.mjs` loads Playwright with `require("playwright")`: install it where Node finds it
+(`npm install -g playwright` with `NODE_PATH` set to the global modules, or into the site) and run
+`npx playwright install chromium`. It reads the `performance.mark`s that this site's
+`gatsby-browser.js` sets in `onInitialClientRender` and `onRouteUpdate`. The renderer table:
+`NODE_ENV=production node renderer-bench.mjs` (and with `bun`): it renders the same elements with
+react-dom/server and with Redact's server renderer, both resolved from the site.

@@ -18,7 +18,7 @@ import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
-import { headMode } from "virtual:little-gatsby/renderer"
+import { headMode } from "./renderer-shared"
 import { HeadPortal } from "./head-sync"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
@@ -106,11 +106,13 @@ function PageRenderer({
 }
 
 /**
- * Renders the page's `Head` export.
- * - React 19: inside the app tree. React hoists `<title>`, `<meta>` and `<link>` into `<head>` itself
- *   (SSR: the hoisted preamble is moved into the document head; hydration adopts it).
- * - React 18: inside the app tree too, but through `HeadPortal` (a detached element synced into
- *   `document.head`) on the client, and separately through `HeadRoot` + `headMarkup` on the server.
+ * Renders the page's `Head` export, by the renderer's head mode:
+ * - "hoist" (react-dom 19): inside the app tree. The renderer hoists `<title>`, `<meta>` and
+ *   `<link>` into `<head>` itself (SSR: the hoisted preamble is moved into the document head;
+ *   hydration adopts it).
+ * - "portal" (react-dom 18): inside the app tree too, but through `HeadPortal` (a detached element
+ *   synced into `document.head`) on the client, and separately through `HeadRoot` + `headMarkup` on
+ *   the server.
  */
 function HeadRenderer({
   location,
@@ -157,7 +159,7 @@ export interface AppRootProps {
 /**
  * Everything around the page: plugin/static query contexts, then wrapRootElement around the
  * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
- * on the server (React 18: separate render) as in the browser.
+ * on the server (portal head mode: separate render) as in the browser.
  */
 function withAppContexts(props: AppRootProps, children: ReactNode) {
   const { location, runner } = props
@@ -214,7 +216,7 @@ export function AppRoot(props: AppRootProps) {
   )
 }
 
-/** React 18 SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
+/** Portal head mode SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
 export function HeadRoot(props: AppRootProps) {
   return withAppContexts(
     props,

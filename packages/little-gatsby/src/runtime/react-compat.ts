@@ -1,4 +1,4 @@
-/** Gatsby 5's marker of elements owned by the `Head` export (React 18 path only). */
+/** Gatsby 5's marker of elements owned by the `Head` export (portal head mode). */
 export const HEAD_ATTRIBUTE = "data-gatsby-head"
 
 /** Elements a `Head` export may render (Gatsby 5 `VALID_NODE_NAMES` without html/body). */

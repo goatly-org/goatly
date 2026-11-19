@@ -1,5 +1,5 @@
 import { cloneElement, createElement, isValidElement, type ReactNode } from "react"
-import { headMode } from "virtual:little-gatsby/renderer"
+import * as rendererShared from "./renderer-shared"
 import {
   renderBody,
   renderDocument,
@@ -199,7 +199,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   // with the same contexts as the page, so <html>/<body> attributes and static query hashes are
   // collected too
   let head = { meta: "", rest: "" }
-  if (headMode === "portal" && typeof pageResources.head === "function") {
+  if (rendererShared.headMode === "portal" && typeof pageResources.head === "function") {
     const rendered = renderHead(
       createElement(HeadRoot, {
         location,
@@ -212,7 +212,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     )
     // the Head export's markup is the head sync's (marked); what the renderer hoisted (resources
     // such as stylesheets with a precedence) it manages itself in the browser: unmarked
-    head = headMarkupParts(rendered.html)
+    head = headMarkupParts(rendered.html, rendererShared.escapeRawText)
     preamble += rendered.head
   }
 
@@ -308,7 +308,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       : html.replace("</head>", () => `${content}</head>`)
   let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
-  return { html: `<!DOCTYPE html>${out}`, staticQueryHashes: [...staticQueryUsage].sort() }
+  // (a renderer may write the doctype itself when it renders <html>)
+  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
+  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }

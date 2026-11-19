@@ -2,32 +2,18 @@ import { HEAD_ATTRIBUTE, VALID_HEAD_TAGS } from "./react-compat"
 
 const VOID = new Set(["link", "meta", "base"])
 const RAW_TEXT = new Set(["script", "style"])
-// exactly what React 18's escapeTextForBrowser produces
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#x27;": "'",
-}
-const decode = (text: string) => text.replace(/&(?:amp|lt|gt|quot|#x27);/g, (e) => ENTITIES[e]!)
 
 /**
  * The text of a `<script>`/`<style>` as it is written into the document: `</script` / `</style`
  * escaped, so the element is not closed early. The browser head sync compares server elements
- * with this form of the client text.
+ * with this form of the client text. A renderer whose server writes another form exports its own
+ * (`RendererShared.escapeRawText`). Idempotent: already escaped text stays the same.
  */
-export function escapeRawText(tag: string, text: string): string {
+export function escapeRawText(text: string, tag: "script" | "style"): string {
   return text.replace(new RegExp(`</(?=${tag})`, "gi"), "<\\/")
 }
 
-/**
- * React 18 HTML-escapes text children of `<script>`/`<style>`, but writes
- * `dangerouslySetInnerHTML` as it is. Escaped text never contains a raw `<`, `>`, `"` or `'`.
- */
-function rawTextOf(tag: string, inner: string): string {
-  return escapeRawText(tag, /[<>"']/.test(inner) ? inner : decode(inner))
-}
+export type EscapeRawText = (text: string, tag: "script" | "style") => string
 
 export interface HeadElementMarkup {
   tag: string
@@ -35,19 +21,20 @@ export interface HeadElementMarkup {
 }
 
 /**
- * React 18: turns the `renderToStaticMarkup` output of a `Head` export into the markup that goes
- * into `<head>` – the equivalent of Gatsby 5's `getValidHeadNodesAndAttributesSSR`:
+ * Portal head mode: turns the static markup of a `Head` export (`RendererServer.renderHead`) into
+ * the markup that goes into `<head>` – the equivalent of Gatsby 5's
+ * `getValidHeadNodesAndAttributesSSR`:
  * - keeps only valid head elements, at any depth (DOM wrappers – e.g. rendered by
  *   `wrapRootElement`, which also wraps the Head – are dropped, their head elements kept)
  * - marks each kept element with `data-gatsby-head="true"` (the browser head sync removes and
  *   diffs exactly these, and compares them with `isEqualNode`, so the value must be "true")
- * - un-escapes `<script>`/`<style>` text, which React 18 HTML-escapes (`{&quot;@type&quot;…}`
- *   would be invalid JSON-LD); `</script` / `</style` are escaped as `<\/script` / `<\/style`
+ * - writes `<script>`/`<style>` text in the form `escape` gives (the renderer's, by default
+ *   `escapeRawText`; renderers hand it over as source text, not HTML-escaped, so JSON-LD stays valid)
  * - keeps the last element of duplicate ids (Gatsby 5)
- * Input is React output: attribute values and text never contain a raw `<` or `>`.
+ * Attribute values and text in the input never contain a raw `<` or `>` (renderer output).
  */
-export function headMarkup(html: string): string {
-  return parseHeadMarkup(html)
+export function headMarkup(html: string, escape: EscapeRawText = escapeRawText): string {
+  return parseHeadMarkup(html, escape)
     .map((e) => e.markup)
     .join("")
 }
@@ -56,17 +43,20 @@ export function headMarkup(html: string): string {
  * `headMarkup` in two parts, for Gatsby 5's order of the document head: `<meta>` elements come
  * first (with the other metas), everything else after the stylesheets and onRenderBody components.
  */
-export function headMarkupParts(html: string): { meta: string; rest: string } {
+export function headMarkupParts(
+  html: string,
+  escape: EscapeRawText = escapeRawText,
+): { meta: string; rest: string } {
   let meta = ""
   let rest = ""
-  for (const e of parseHeadMarkup(html)) {
+  for (const e of parseHeadMarkup(html, escape)) {
     if (e.tag === "meta") meta += e.markup
     else rest += e.markup
   }
   return { meta, rest }
 }
 
-function parseHeadMarkup(html: string): HeadElementMarkup[] {
+function parseHeadMarkup(html: string, escape: EscapeRawText): HeadElementMarkup[] {
   const out: HeadElementMarkup[] = []
   const ids = new Map<string, number>()
   let pos = 0
@@ -99,7 +89,7 @@ function parseHeadMarkup(html: string): HeadElementMarkup[] {
       const close = `</${tag}>`
       const closeAt = html.indexOf(close, end)
       let inner = closeAt === -1 ? html.slice(end) : html.slice(end, closeAt)
-      if (RAW_TEXT.has(tag)) inner = rawTextOf(tag, inner)
+      if (RAW_TEXT.has(tag)) inner = escape(inner, tag as "script" | "style")
       markup += inner + close
       end = closeAt === -1 ? html.length : closeAt + close.length
     }
