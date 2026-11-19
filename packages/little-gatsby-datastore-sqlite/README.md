@@ -52,7 +52,8 @@ is the same approach on LMDB. The stores are compared in the
   such mutations, because it holds the objects themselves.
 - **`getNode()` returns a new object** once the node has left the LRU. Do not compare nodes by identity.
 - **Values must survive `v8.serialize`.** Class instances lose their prototype, and some values
-  (e.g. `URL`) can't be stored. Plain JSON-like data, `Date`, `Map`, `Set` and typed arrays are fine.
+  (e.g. `URL`) come back as empty objects on Node.js and can't be stored on Bun. Plain JSON-like data,
+  `Date`, `Map`, `Set` and typed arrays are fine.
 - **CPU for memory.** A query that touches every node of a type deserializes those nodes, so queries
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than with the memory store. Page queries that read a few nodes each are about as fast.

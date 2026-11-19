@@ -196,13 +196,13 @@ The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 
 |                                  |  memory | logfile |    LMDB |  SQLite |
 | -------------------------------- | ------: | ------: | ------: | ------: |
-| Write all nodes + persist        |   1.3 s |   2.8 s |   2.5 s |   5.0 s |
-| Load (warm build start)          |   1.7 s |  0.47 s |  0.56 s |   1.4 s |
-| 100k random `getNode`            |  0.09 s |  0.73 s |  0.71 s |   2.1 s |
-| Scan 100k `MarkdownRemark` nodes |  0.01 s |  0.72 s |  0.60 s |   1.2 s |
-| 3 query workers loaded           |   3.7 s |  0.86 s |   1.2 s |   2.3 s |
+| Write all nodes + persist        |   1.6 s |   3.4 s |   3.1 s |   5.9 s |
+| Load (warm build start)          |   2.1 s |  0.57 s |  0.69 s |   1.8 s |
+| 100k random `getNode`            |  0.10 s |  0.84 s |  0.86 s |   2.6 s |
+| Scan 100k `MarkdownRemark` nodes |  0.02 s |  0.94 s |  0.82 s |   1.4 s |
+| 3 query workers loaded           |   4.2 s |   1.1 s |   1.4 s |   2.7 s |
 | Heap after load                  | 0.68 GB | 0.09 GB | 0.10 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  |  2.4 GB | 0.44 GB | 0.56 GB |  1.5 GB |
+| Memory added by 3 workers (RSS)  |  2.3 GB | 0.42 GB | 0.54 GB |  1.5 GB |
 
 logfile and LMDB encode nodes with msgpackr and shared record structures, which decodes 2–4× faster
 than `v8.deserialize` (the memory and SQLite stores) and does not depend on the runtime. (The
@@ -210,8 +210,8 @@ cache does: little-gatsby's cache key includes the runtime and its major version
 Bun after Node.js, or on another Node.js major version, deletes the node store and the plugin
 cache.) Both keep recently used nodes decoded in a two-generation cache.
 
-Engines that were measured and not packaged, in an earlier run of the same harness with the same
-nodes (older store code: compare within this table):
+Engines that were measured and not packaged, in an earlier run with an earlier version of the same
+harness and the same nodes (older store code: compare within this table):
 
 |                                  | RocksDB ([rocksdb-js](https://github.com/HarperFast/rocksdb-js)) | SQLite store on [Turso Database](https://github.com/tursodatabase/turso) | SQLite store on [libSQL](https://github.com/tursodatabase/libsql) |
 | -------------------------------- | ---------------------------------------------------------------: | -----------------------------------------------------------------------: | ----------------------------------------------------------------: |
@@ -507,10 +507,13 @@ treats nodes as immutable:
   mutations, because it holds the objects themselves.
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
-- **Values are stored like `v8.serialize` stores them** (msgpackr's structured clone extension):
-  plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s (decoded as
-  copies) and cyclic references are kept. Class instances lose their prototype, functions can't be
-  stored, and `-0` and holes in sparse arrays come back as `0` and `undefined`.
+- **Values are stored with msgpackr's structured clone extension**: plain data, `Date`, `Map`,
+  `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s (decoded as copies) and cyclic
+  references are kept. Class instances lose their prototype, functions are dropped (stored as
+  `undefined`), and `-0` and holes in sparse arrays come back as `0` and `undefined`. Unlike
+  `v8.serialize` (the memory and SQLite stores), an object with a `toJSON()` method is stored as what
+  that method returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr
+  too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing every post) take longer than with the memory store.
   Page queries that read a few nodes each are about as fast.

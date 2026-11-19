@@ -49,10 +49,12 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
   such mutations, because it holds the objects themselves.
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
-- **Values are stored like `v8.serialize` stores them** (msgpackr's structured clone extension):
-  plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and cyclic
-  references are kept. Class instances lose their prototype, functions can't be stored, and `-0`
-  and holes in sparse arrays come back as `0` and `undefined`.
+- **Values are stored with msgpackr's structured clone extension**: plain data, `Date`, `Map`,
+  `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and cyclic references are kept. Class instances
+  lose their prototype, functions are dropped (stored as `undefined`), and `-0` and holes in sparse
+  arrays come back as `0` and `undefined`. Unlike `v8.serialize` (the memory and SQLite stores), an
+  object with a `toJSON()` method is stored as what that method returns, e.g. a `URL` as its `href`;
+  Gatsby's LMDB store encodes nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing 100k posts) take longer than with the memory store.
   Page queries that read a few nodes each are about as fast.

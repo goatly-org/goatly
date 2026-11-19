@@ -160,25 +160,33 @@ async function phase(store, name, posts, cacheDir) {
     // the build persists right before it starts query workers
     await ds.persist?.()
     const before = memory()
+    const workers = [0, 1, 2].map(
+      (i) =>
+        new Worker(new URL(import.meta.url), {
+          workerData: { store, cacheDir, posts, seed: 11 + i },
+        }),
+    )
+    // all three workers hold their stores until every one has reported (no teardown in `ready`)
     const [ready, results] = await time(() =>
       Promise.all(
-        [0, 1, 2].map(
-          (i) =>
+        workers.map(
+          (worker) =>
             new Promise((resolve, reject) => {
-              const worker = new Worker(new URL(import.meta.url), {
-                workerData: { store, cacheDir, posts, seed: 11 + i },
-              })
-              worker.once("message", (result) => {
-                worker.once("exit", () => resolve(result))
-                worker.postMessage("exit")
-              })
+              worker.once("message", resolve)
               worker.once("error", reject)
             }),
         ),
       ),
     )
-    // (measured while the workers still held their stores)
-    const rssMb = Math.max(...results.map((r) => r.rss)) - before.rss
+    // the whole process (main thread and the three workers) at that point
+    const rssMb = mb(process.memoryUsage().rss) - before.rss
+    await Promise.all(
+      workers.map((worker) => {
+        const exited = new Promise((resolve) => worker.once("exit", resolve))
+        worker.postMessage("exit")
+        return exited
+      }),
+    )
     await ds.close?.()
     return {
       ready,
@@ -198,8 +206,7 @@ if (!isMainThread) {
   for (const id of randomIds(posts, 30_000, seed))
     if (!ds.getNode(id)) throw new Error(`missing ${id}`)
   const { heap } = memory()
-  // (the whole process: the main thread's view of all threads)
-  parentPort.postMessage({ load, heap, rss: mb(process.memoryUsage().rss) })
+  parentPort.postMessage({ load, heap })
   parentPort.once("message", async () => {
     await ds.close?.()
     process.exit(0)
