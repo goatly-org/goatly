@@ -20,6 +20,19 @@ export function pluginPackageDirs(): string[] {
 }
 
 /**
+ * Package names of the site's Gatsby plugins installed in node_modules. The dev server renders them
+ * through Vite (with the site's transforms) instead of loading their sources with Node, which can't
+ * run JSX or extensionless imports. Builds bundle every package anyway.
+ */
+export function pluginPackageNames(): string[] {
+  const names = new Set<string>()
+  for (const plugin of store.getState().flattenedPlugins)
+    if (path.isAbsolute(plugin.resolve) && slash(plugin.resolve).includes("/node_modules/"))
+      names.add(plugin.name)
+  return [...names]
+}
+
+/**
  * Whether a module gets the transforms of the site's own code (JSX in .js files, TypeScript,
  * styled-components, `<html>`/`<body>` in Head): everything outside node_modules, and the packages
  * of the site's plugins.
