@@ -44,29 +44,31 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That
 makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](examples/benchmark).
-All builds use identical site files and content, on the same 4-core / 15 GB Linux machine: Gatsby
-5.16.1 (React 18) on Node 22.23, and little-gatsby (React 19) on Node 22.23 and on Bun 1.4.4
-(`bun --bun gatsby build`):
+All builds use identical site files and content on 4-core / 15 GB Linux machines: Gatsby 5.16.1
+(React 18) on Node 22.23, and little-gatsby (React 19) with its default logfile datastore on Node
+22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). little-gatsby's numbers are the median of 3 runs,
+measured later than Gatsby's on another machine of the same type, so small differences between the
+columns are within noise:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **50.4 s** (2.5× faster) | **40.4 s** (3.1× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **5.5 s** (4.3× faster) |  **4.4 s** (5.4× faster) |
-| **Warm build**, one post edited                    |    **31.0 s** |  **8.6 s** (3.6× faster) |  **6.3 s** (4.9× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** |  **9.8 s** (3.5× faster) |  **7.2 s** (4.7× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **53.6 s** (2.3× faster) | **47.0 s** (2.7× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **5.1 s** (4.6× faster) |  **4.2 s** (5.6× faster) |
+| **Warm build**, one post edited                    |    **31.0 s** |  **9.2 s** (3.4× faster) |  **7.5 s** (4.1× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** | **10.4 s** (3.3× faster) |  **7.8 s** (4.4× faster) |
 
 Peak memory of the whole process tree (all processes and worker threads), in MB:
 
 |                      | Gatsby PSS | Gatsby anon | Node PSS | Node anon | Bun PSS | Bun anon |
 | -------------------- | ---------: | ----------: | -------: | --------: | ------: | -------: |
-| Cold build           |      4,245 |       3,771 |    1,702 |     1,638 |   1,773 |    1,713 |
-| Nothing changed      |      2,136 |       1,371 |      739 |       672 |     671 |      620 |
-| One post edited      |      3,183 |       1,968 |      776 |       710 |     771 |      713 |
-| Post template edited |      2,613 |       1,561 |      842 |       777 |     828 |      772 |
+| Cold build           |      4,245 |       3,771 |    1,043 |       992 |   1,459 |    1,396 |
+| Nothing changed      |      2,136 |       1,371 |      560 |       512 |     621 |      566 |
+| One post edited      |      3,183 |       1,968 |      673 |       623 |     769 |      706 |
+| Post template edited |      2,613 |       1,561 |      730 |       678 |     747 |      693 |
 
 - **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
   fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,765 MB for little-gatsby on Node,
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,103 MB for little-gatsby on Node,
   which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
 - Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
@@ -76,28 +78,13 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
   Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
   HTML); little-gatsby is still faster.
 
-These builds used the memory store. The default [logfile store](#node-datastore) compared with it
-on another day, alternating on the same machine (Node: mean of two rounds, Bun: one round):
-
-| 21,022 pages, logfile vs memory store | Node wall time | Node peak PSS | Bun wall time | Bun peak PSS |
-| ------------------------------------- | -------------: | ------------: | ------------: | -----------: |
-| Cold build                            |           +7 % |         −32 % |          −1 % |        −21 % |
-| Warm build, nothing changed           |           +5 % |         −13 % |         −13 % |         −3 % |
-| Warm build, one post edited           |          +20 % |          −8 % |          +7 % |         +1 % |
-
-Cold builds of the same store varied by up to 16% between rounds, and warm builds by up to 13%,
-so most time differences are within noise. The clear ones are the lower peak memory on Node (and in
-Bun's cold build) and the edited post on Node (+1.4 s): its schema inference, `createPages` and the
-list and tag queries read all 20,000 `MarkdownRemark` nodes, which the logfile store decodes from
-its file.
-
-Where the time goes (cold build, memory store):
+Where the time goes (cold build):
 
 | Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
 | ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
-| Source & transform nodes      |                     19.1 s |                                      6.0 s |                3.1 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                1.2 s |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              41.6 s (3 workers, pipelined) |               34.0 s |
+| Source & transform nodes      |                     19.1 s |                                      6.8 s |                4.8 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                0.9 s |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              43.2 s (3 workers, pipelined) |               39.4 s |
 
 Notes:
 
@@ -111,11 +98,10 @@ Notes:
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
   `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
   of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The little-gatsby numbers above (memory store) come from
-  `DATASTORE=memory node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  and `DATASTORE=memory node measure.mjs -- bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (without `DATASTORE`, the default logfile store), Gatsby's from
-  `node measure.mjs -- node node_modules/gatsby/cli.js build`, run one after the other on a quiet machine.
+  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
+  (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
+  columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
+  on a quiet machine.
 
 ### Large sites (100k+ pages)
 
@@ -283,42 +269,42 @@ renders the same HTML. The site sources in one of two ways:
   plus the list of ids to delete removed posts, like the delta syncs of CMS source plugins. The other
   nodes are kept with `enableStatefulSourceNodes`.
 
-Both sites measured one after the other with the memory store, median of 3 runs, on a 4-core /
-15 GB Linux VM (not the machine of the tables above, so compare only within this table):
+Both sites measured one after the other with the default logfile store, median of 3 runs, on the
+machine of little-gatsby's numbers above (the Markdown columns are the same runs):
 
 | 21,022 pages                         | Markdown, Node | API full, Node | API delta, Node | Markdown, Bun | API full, Bun | API delta, Bun |
 | ------------------------------------ | -------------: | -------------: | --------------: | ------------: | ------------: | -------------: |
-| **Cold build**                       |     **42.7 s** |      **9.1 s** |       **9.4 s** |    **37.2 s** |     **6.6 s** |      **7.2 s** |
-| **Warm build**, nothing changed      |          5.8 s |          3.9 s |           2.7 s |         3.9 s |         2.7 s |          2.1 s |
-| **Warm build**, one post edited      |          8.4 s |          3.9 s |           3.3 s |         6.1 s |         3.1 s |          2.5 s |
-| **Warm build**, post template edited |         10.2 s |          7.7 s |           6.7 s |         7.2 s |         6.3 s |          5.1 s |
-| Peak PSS, cold build                 |       1,613 MB |       1,017 MB |          990 MB |      1,869 MB |      1,477 MB |       1,512 MB |
-| Peak PSS, nothing changed            |         706 MB |         539 MB |          561 MB |        662 MB |        697 MB |         715 MB |
+| **Cold build**                       |     **53.6 s** |     **11.4 s** |      **11.0 s** |    **47.0 s** |    **10.4 s** |     **11.1 s** |
+| **Warm build**, nothing changed      |          5.1 s |          3.8 s |           2.9 s |         4.2 s |         3.0 s |          2.5 s |
+| **Warm build**, one post edited      |          9.2 s |          4.3 s |           3.7 s |         7.5 s |         3.6 s |          3.3 s |
+| **Warm build**, post template edited |         10.4 s |          7.9 s |           7.1 s |         7.8 s |         6.7 s |          6.2 s |
+| Peak PSS, cold build                 |       1,043 MB |         858 MB |          854 MB |      1,459 MB |        993 MB |         975 MB |
+| Peak PSS, nothing changed            |         560 MB |         514 MB |          458 MB |        621 MB |        533 MB |         527 MB |
 
 | Cold build, Node / Bun        |        Markdown | API, full sync |
 | ----------------------------- | --------------: | -------------: |
-| Source & transform nodes      |   5.8 s / 2.7 s |  0.9 s / 0.6 s |
-| Page queries + page-data/HTML | 34.7 s / 31.8 s |  6.4 s / 4.5 s |
+| Source & transform nodes      |   6.8 s / 4.8 s |  1.1 s / 0.8 s |
+| Page queries + page-data/HTML | 43.2 s / 39.4 s |  8.0 s / 7.5 s |
 
-- **Cold builds are 4.7× (Node) to 5.6× (Bun) faster with the API.** The Markdown site spends its
+- **Cold builds are 4.5× (Bun) to 4.7× (Node) faster with the API.** The Markdown site spends its
   page-query time in `gatsby-transformer-remark`, which parses the Markdown and computes `html`,
   `excerpt` and `timeToRead` while the queries run. The API delivers all three. Sourcing is faster
   too: 200 requests of 100 posts and 20,000 nodes, instead of reading 20,000 files into 40,000 nodes
   (`File` and `MarkdownRemark`) with inferred frontmatter types.
-- **Warm builds**: sourcing takes 1.9 s in the Markdown site (it lists and stats all 20,000 files and
-  touches their nodes), 0.9 s with a full sync (it downloads and hashes every post, 42 MB of JSON) and
-  0.05 s with a delta sync (two requests). With 50 ms of latency per request (`API_LATENCY_MS=50`), a
-  full sync takes 1.5 s and a delta sync 0.13 s.
+- **Warm builds**: sourcing takes 1.7 s on Node in the Markdown site (it lists and stats all 20,000
+  files and touches their nodes), 0.8 s with a full sync (it downloads and hashes every post, 42 MB
+  of JSON) and 0.2 s with a delta sync (two requests).
 - Editing one post re-runs the same **1,021** queries in all three (the post, the list and the tag
   pages). Editing the template re-renders all pages from their page-data, with no queries.
-- Peak memory of cold builds is 37% lower on Node and 21% lower on Bun: half the nodes, and no
+- Peak memory of cold builds is 18% lower on Node and 32% lower on Bun: half the nodes, and no
   Markdown processing in the query workers.
 - Measurement setup: the API server runs in its own process, outside the measured process tree, on
-  localhost. `.cache` and `public` of both sites were on a tmpfs: on this VM's disk, creating the
-  same 42,000 files got slower with every round (2.6 s → 14.8 s over 7 rounds), which hit the API site
-  hardest because writing files is most of its build.
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --datastore memory`
-  (add `--runtime bun` for Bun; without `--datastore`, both sites use the default logfile store). It
+  localhost. `.cache` and `public` of both sites were on the machine's disk. (On another VM, creating
+  the same 42,000 files got slower with every round, 2.6 s → 14.8 s over 7 rounds, which hits the API
+  site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
+  `public` on a tmpfs.)
+- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
+  (add `--runtime bun` for Bun, `--datastore lmdb|sqlite` for the other stores). It
   generates the posts for both sites, starts the API, runs the four builds per site through
   `measure.mjs`, undoes its edits, and prints these tables.
 
