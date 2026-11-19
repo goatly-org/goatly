@@ -59,6 +59,16 @@ export interface LogEntry {
   activity?: ActivityInfo
   /** worker thread id when the entry was logged in a worker thread */
   threadId?: number
+  /** timing breakdowns (e.g. at the end of a build): the segments of the total time, in order */
+  breakdown?: { title: string; segments: TimingSegment[] }
+}
+
+/** a segment of a timing breakdown (see `reporter.timingBreakdown()`) */
+export interface TimingSegment {
+  key: string
+  label: string
+  /** milliseconds */
+  ms: number
 }
 
 export interface ReporterTransport {
@@ -122,10 +132,95 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
         text += `\n\n${colors.gray(entry.error.stack.split("\n").slice(1, 12).join("\n"))}`
       // parts of an activity: below the parent's text, without a label
       if (entry.activity?.parentId) return void out.write(`${PART_INDENT}${text}\n`)
+      if (entry.breakdown)
+        text = formatTimingBreakdown(entry.breakdown.segments, {
+          colors,
+          title: entry.breakdown.title,
+        })
       const label = LABELS[entry.level](colors)
       out.write(`${label ? `${label} ` : ""}${text}\n`)
     },
   }
+}
+
+// ------------------------------------------------------------------------------------------------
+// timing breakdown bar
+// ------------------------------------------------------------------------------------------------
+
+/** per segment position: a color and a fill character (readable without colors as well) */
+const SEGMENT_STYLES: Array<{ color: keyof Colors; glyph: string }> = [
+  { color: "cyan", glyph: "█" },
+  { color: "blue", glyph: "▓" },
+  { color: "magenta", glyph: "▒" },
+  { color: "yellow", glyph: "░" },
+  { color: "green", glyph: "▚" },
+  { color: "red", glyph: "▞" },
+  { color: "gray", glyph: "▪" },
+]
+
+export interface TimingBreakdownFormatOptions {
+  /** characters of the bar (default: 50) */
+  width?: number
+  /** default: no colors */
+  colors?: boolean | Colors
+  /** the first line (default: "timing breakdown") */
+  title?: string
+}
+
+/** cells per segment (largest remainder: they add up to `width`) */
+function segmentCells(segments: TimingSegment[], total: number, width: number): number[] {
+  if (total <= 0) return segments.map(() => 0)
+  const exact = segments.map((s) => (Math.max(0, s.ms) / total) * width)
+  const cells = exact.map(Math.floor)
+  let rest = width - cells.reduce((a, b) => a + b, 0)
+  const byRemainder = exact
+    .map((x, i) => [x - Math.floor(x), i] as const)
+    .filter(([r]) => r > 0)
+    .sort((a, b) => b[0] - a[0])
+  for (const [, i] of byRemainder) {
+    if (rest <= 0) break
+    cells[i]!++
+    rest--
+  }
+  return cells
+}
+
+/**
+ * A stacked bar of the segments of a total time with a legend below it:
+ *
+ * ```
+ * timing breakdown
+ * ███████████▓▓▓▒▒▒▒▒▒▒▒▒▒▒░░▚▚▚▚▚▚▚▚▚▚▚▚▚▚▞▪▪ 4.210s
+ * █ bootstrap           1.203s  28.6%
+ * ▓ static queries      0.301s   7.1%
+ * ```
+ */
+export function formatTimingBreakdown(
+  segments: TimingSegment[],
+  options: TimingBreakdownFormatOptions = {},
+): string {
+  const colors: Colors =
+    typeof options.colors === "object" ? options.colors : pc.createColors(!!options.colors)
+  const width = Math.max(1, options.width ?? 50)
+  const total = segments.reduce((sum, s) => sum + Math.max(0, s.ms), 0)
+  const cells = segmentCells(segments, total, width)
+  const style = (i: number) => SEGMENT_STYLES[i % SEGMENT_STYLES.length]!
+  const paint = (i: number, text: string) => (colors[style(i).color] as (s: string) => string)(text)
+  const bar =
+    total > 0
+      ? cells.map((n, i) => (n ? paint(i, style(i).glyph.repeat(n)) : "")).join("")
+      : colors.gray("·".repeat(width))
+  const labelWidth = Math.max(...segments.map((s) => s.label.length), 0)
+  const legend = segments.map((s, i) => {
+    const share = total > 0 ? (Math.max(0, s.ms) / total) * 100 : 0
+    const line = `${paint(i, style(i).glyph)} ${s.label.padEnd(labelWidth)}  ${(s.ms / 1000).toFixed(3).padStart(8)}s  ${share.toFixed(1).padStart(5)}%`
+    return s.ms > 0 ? line : colors.dim(line)
+  })
+  return [
+    options.title ?? "timing breakdown",
+    `${bar} ${colors.bold(`${(total / 1000).toFixed(3)}s`)}`,
+    ...legend,
+  ].join(`\n${PART_INDENT}`)
 }
 
 // ------------------------------------------------------------------------------------------------

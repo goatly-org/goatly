@@ -45,6 +45,7 @@ import { clearQueryEngineCaches } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import { collectGarbage, configureBuildHeap, planQueryWorkers } from "../utils/memory"
 import type { Page } from "../types"
+import { SegmentClock, type BuildSegment } from "./timing-breakdown"
 
 export interface BuildOptions {
   directory: string
@@ -62,6 +63,8 @@ export interface BuildResult {
   skipped: number
   parallelQueries: boolean
   timings: Record<string, number>
+  /** wall-clock ms of the predefined build segments (they add up to `timings.total`) */
+  breakdown: Record<BuildSegment, number>
 }
 
 type RenderError = { pagePath: string; message: string; stack?: string }
@@ -185,6 +188,7 @@ async function writeJson(file: string, value: unknown) {
 export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
+  const segments = new SegmentClock(t0)
   process.env.NODE_ENV = "production"
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
@@ -196,6 +200,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     verbose: options.verbose,
   })
   timings.bootstrap = performance.now() - t0
+  segments.until("bootstrap")
   clearQueryEngineCaches()
   store.getState().nodesTouched.clear()
   const state = store.getState()
@@ -231,6 +236,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   activity.setStatus(`${staticQueries.length} queries`)
   activity.end()
   timings.staticQueries = performance.now() - tStatic
+  // (with onPreBuild)
+  segments.until("staticQueries")
 
   // ---- bundling (concurrently with page queries) ------------------------------------------
   // the bundles must be deterministic (incremental HTML builds) – the build hash is derived from the manifest later
@@ -491,6 +498,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }),
     )
     timings.queriesAndRender = performance.now() - tWork
+    // the pipelined step on the critical path: queries (with the worker start-up), waiting for
+    // the bundles once all queries ran, then the rest of the rendering
+    const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
+    const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
+    segments.until("pageQueries", toLocal(queriesDone))
+    if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
+    segments.until("render")
     timings.queryWorkers = workerTimings.ready - start
     timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
     timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
@@ -525,9 +539,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     progress.setStatus(unchangedQueries)
     progress.end()
     timings.pageQueries = performance.now() - tQueries
+    segments.until("pageQueries")
     panicOnQueryErrors()
     await bundlePromise
     setup = prepareRender()
+    segments.until("bundle")
 
     const tRender = performance.now()
     const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
@@ -596,6 +612,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     renderProgress.end()
     timings.render = performance.now() - tRender
+    segments.until("render")
     panicOnQueryErrors()
   }
   nextState.ssrHash = setup.ssrHash
@@ -648,21 +665,27 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     webpackCompilationHash: setup.buildHash,
   })
 
+  segments.until("finalize")
+
   const post = reporter.activityTimer("onPostBuild")
   post.start()
   await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
   await waitUntilAllJobsComplete()
   post.end()
+  segments.until("postBuild")
 
   if (generation && getNodeChangeCount() !== changesAtSnapshot) {
     generation = undefined
     await writeQueryState(queryStateFile, nextQueries)
   }
   await persistState(generation)
-  timings.total = performance.now() - t0
+  const tEnd = performance.now()
+  timings.total = tEnd - t0
+  segments.until("finalize", tEnd)
   reporter.success(
     `Done building ${pages.length} pages in ${(timings.total / 1000).toFixed(2)}s (${runtimeName})`,
   )
+  reporter.timingBreakdown("Build time breakdown", segments.segments())
   return {
     pages: pages.length,
     queries: dirty.length,
@@ -670,5 +693,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     skipped,
     parallelQueries: parallel,
     timings,
+    breakdown: segments.totals(),
   }
 }

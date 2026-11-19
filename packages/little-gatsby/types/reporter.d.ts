@@ -39,6 +39,8 @@ export interface Reporter {
   info(text: string): void
   warn(text: string): void
   log(text?: string): void
+  /** a stacked bar of the segments of a total time, with a legend */
+  timingBreakdown(title: string, segments: TimingSegment[]): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
   createProgress(
@@ -94,6 +96,25 @@ export interface LogEntry {
   activity?: ActivityInfo
   /** worker thread id for entries logged in a worker thread */
   threadId?: number
+  /** timing breakdowns (e.g. at the end of a build): the segments of the total time, in order */
+  breakdown?: { title: string; segments: TimingSegment[] }
+}
+
+/** a segment of a timing breakdown */
+export interface TimingSegment {
+  key: string
+  label: string
+  /** milliseconds */
+  ms: number
+}
+
+export interface TimingBreakdownFormatOptions {
+  /** characters of the bar (default: 50) */
+  width?: number
+  /** default: no colors */
+  colors?: boolean
+  /** the first line (default: "timing breakdown") */
+  title?: string
 }
 
 /** Where reporter output goes. All methods but `log` are optional. */
@@ -142,6 +163,11 @@ export declare function loggerTransport(
   options?: LoggerTransportOptions,
 ): ReporterTransport
 export declare function activityEndText(activity: ActivityInfo): string
+/** a stacked bar of the segments with a legend (one line per segment) */
+export declare function formatTimingBreakdown(
+  segments: TimingSegment[],
+  options?: TimingBreakdownFormatOptions,
+): string
 
 export interface ReporterControl {
   /** replaces the transports (overrides `reporter` in gatsby-config) */

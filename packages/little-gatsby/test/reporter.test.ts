@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from "vitest"
 import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
+import { BUILD_SEGMENTS, SegmentClock } from "../src/node/build/timing-breakdown"
 import {
   consoleTransport,
+  formatTimingBreakdown,
   jsonTransport,
   loggerTransport,
   type ActivityInfo,
@@ -228,6 +230,70 @@ describe("reporter transports", () => {
       .map((l) => JSON.parse(l))
     expect(lines[0]).toEqual({ type: "log", level: "info", text: "hi", timestamp: 1 })
     expect(lines[1]).toMatchObject({ type: "activityEnd", activity: { text: "x", elapsed: 1.5 } })
+  })
+})
+
+describe("timing breakdown", () => {
+  const segments = [
+    { key: "a", label: "bootstrap", ms: 3000 },
+    { key: "b", label: "queries", ms: 1000 },
+    { key: "c", label: "idle", ms: 0 },
+  ]
+
+  it("draws a stacked bar of the segments with a legend", () => {
+    expect(formatTimingBreakdown(segments, { width: 8, title: "Build" }).split("\n")).toEqual([
+      "Build",
+      "        ██████▓▓ 4.000s",
+      "        █ bootstrap     3.000s   75.0%",
+      "        ▓ queries       1.000s   25.0%",
+      "        ▒ idle          0.000s    0.0%",
+    ])
+    // the cells always fill the bar (largest remainder)
+    const bar = formatTimingBreakdown(
+      [1, 1, 1].map((ms, i) => ({ key: `${i}`, label: `${i}`, ms })),
+      { width: 10 },
+    ).split("\n")[1]!
+    expect(bar.trim()).toBe("████▓▓▓▒▒▒ 0.003s")
+    expect(formatTimingBreakdown([], { width: 4 }).split("\n")[1]!.trim()).toBe("···· 0.000s")
+  })
+
+  it("is a log entry with the segments, drawn by the console transport", () => {
+    const { entries, transport } = capture()
+    const out = memoryStream()
+    reporter.silent = false
+    reporter.setTransports([
+      transport,
+      consoleTransport({ stdout: out.stream, colors: false, silent: false }),
+    ])
+    reporter.timingBreakdown("Build time breakdown", segments)
+    expect(entries[0]).toMatchObject({
+      level: "info",
+      breakdown: { title: "Build time breakdown", segments },
+    })
+    expect(entries[0]!.text.split("\n")[0]).toBe("Build time breakdown")
+    const lines = out.text().split("\n")
+    expect(lines[0]).toBe("info Build time breakdown")
+    expect(lines[1]).toMatch(/^ {8}█+▓+ 4\.000s$/)
+    expect(lines).toHaveLength(6)
+  })
+
+  it("splits the build's time into the predefined segments without gaps", () => {
+    const clock = new SegmentClock(100)
+    clock.until("bootstrap", 150)
+    clock.until("pageQueries", 170)
+    clock.until("bundle", 160) // earlier than the last checkpoint: nothing to wait for
+    clock.until("render", 200)
+    clock.until("finalize", 210)
+    expect(clock.totals()).toEqual({
+      bootstrap: 50,
+      staticQueries: 0,
+      pageQueries: 20,
+      bundle: 0,
+      render: 30,
+      postBuild: 0,
+      finalize: 10,
+    })
+    expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
   })
 })
 

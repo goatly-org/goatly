@@ -4,11 +4,13 @@ import { BroadcastChannel, isMainThread, threadId } from "node:worker_threads"
 import {
   activityEndText,
   consoleTransport,
+  formatTimingBreakdown,
   type ActivityInfo,
   type LogEntry,
   type LogEntryError,
   type LogLevel,
   type ReporterTransport,
+  type TimingSegment,
 } from "./reporter-transports"
 
 export interface ActivityArgs {
@@ -278,6 +280,15 @@ class Reporter {
     // worker threads forward verbose output, the main thread decides
     if (this.isVerbose || BRIDGED) this.emit("verbose", String(text))
   }
+  /**
+   * A stacked bar of the segments of a total time (e.g. the build's phases). The console transport
+   * draws it with a legend, other transports get the `breakdown` field of the log entry.
+   */
+  timingBreakdown(title: string, segments: TimingSegment[]) {
+    this.emit("info", formatTimingBreakdown(segments, { title }), {
+      breakdown: { title, segments: segments.map((s) => ({ ...s })) },
+    })
+  }
   uptime(prefix: string) {
     this.verbose(`${prefix}: ${((performance.now() - this.startTime) / 1000).toFixed(3)}s`)
   }
@@ -530,6 +541,6 @@ class Reporter {
 }
 
 export type { Reporter }
-export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport }
+export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport, TimingSegment }
 export const reporter: Reporter = new Reporter()
 export default reporter
