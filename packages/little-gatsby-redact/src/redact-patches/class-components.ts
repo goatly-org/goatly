@@ -15,6 +15,12 @@ import type { RedactPatch } from "../redact-patches"
  *   props, state and context did not change does not render (the parent passed the same element,
  *   or `setState` returned null).
  * - `forceUpdate()` renders without asking `shouldComponentUpdate`.
+ * - a function passed to `setState` is called with `this` = the instance.
+ *
+ * `componentWillMount` is called by two patches, one for the server and one for the browser, which
+ * share the group "class-components": when either cannot be applied, neither is (the server's HTML
+ * would differ from the browser's first render, and hydration would fail), and the other browser
+ * fixes stay.
  */
 
 /** helpers of dist/dom/features/class/full.js */
@@ -23,7 +29,7 @@ const CLASS_HELPERS = `function lgCallLifecycle(fiber, instance, current, pendin
   let next = pending;
   instance.state = current;
   instance._q = (updater, cb) => {
-    next = updateState(next, updater, props);
+    next = updateState(next, updater, props, instance);
     if (cb)
       stageCommit(fiber, () => cb.call(instance), true);
   };
@@ -66,7 +72,7 @@ export const patches: RedactPatch[] = [
       scheduleUpdate(fiber);
     };
 `,
-        `      instance.state = updateState(instance.state, updater, instance.props);
+        `      instance.state = updateState(instance.state, updater, instance.props, instance);
       lgScheduleUpdate(cb);
     };
     const lgScheduleUpdate = (cb) => {
@@ -102,16 +108,7 @@ export const patches: RedactPatch[] = [
   fiber.lgF = false;
   fiber.lgA = true;
   const lgOld = isNew ? void 0 : previous ?? { p: instance.props, s: instance.state };
-  if (isNew) {
-    if (lgLegacy && (typeof instance.componentWillMount === "function" || typeof instance.UNSAFE_componentWillMount === "function")) {
-      lgCallLifecycle(fiber, instance, instance.state, instance.state, props, () => {
-        if (typeof instance.componentWillMount === "function")
-          instance.componentWillMount();
-        if (typeof instance.UNSAFE_componentWillMount === "function")
-          instance.UNSAFE_componentWillMount();
-      });
-    }
-  } else {
+  if (!isNew) {
     instance.props = lgOld.p;
     if (lgLegacy && (typeof instance.componentWillReceiveProps === "function" || typeof instance.UNSAFE_componentWillReceiveProps === "function") && (fiber.v !== fiber.lgP || contextChanged)) {
       lgCallLifecycle(fiber, instance, lgOld.s, instance.state, props, () => {
@@ -158,15 +155,58 @@ export const patches: RedactPatch[] = [
         "  fiber.m = props;\n",
         "  fiber.m = props;\n  fiber.lgP = fiber.v;\n  fiber.lgA = false;\n",
       ],
+      // a function updater is called with `this` = the instance (React's getStateFromUpdate)
       [
-        "function updateState(state, update, props) {\n",
-        `${CLASS_HELPERS}function updateState(state, update, props) {\n`,
+        "function updateState(state, update, props) {\n  const next = isFunction(update) ? update(state, props) : update;\n",
+        `${CLASS_HELPERS}function updateState(state, update, props, instance) {\n  const next = isFunction(update) ? update.call(instance, state, props) : update;\n`,
+      ],
+      [
+        "    return updateState(state2, update[0], props);\n",
+        "    return updateState(state2, update[0], props, instance);\n",
+      ],
+    ],
+  },
+  // componentWillMount on its own: what the server does too (the server patch below), so these two
+  // are applied together or not at all – else the server's HTML and the browser's first render
+  // differ and hydration fails
+  {
+    name: "class components: componentWillMount (browser)",
+    file: "dist/dom/features/class/full.js",
+    group: "class-components",
+    edits: [
+      [
+        "    fiber.i = instance;\n  }\n",
+        `    fiber.i = instance;
+    if (typeof Ctor.getDerivedStateFromProps !== "function" && typeof instance.getSnapshotBeforeUpdate !== "function" && (typeof instance.componentWillMount === "function" || typeof instance.UNSAFE_componentWillMount === "function")) {
+      const lgQueue = instance._q;
+      const lgBefore = instance.state;
+      let lgNext = lgBefore;
+      instance._q = (updater, cb) => {
+        const partial = isFunction(updater) ? updater.call(instance, lgNext, props) : updater;
+        if (partial != null)
+          lgNext = { ...lgNext, ...partial };
+        if (cb)
+          stageCommit(fiber, () => cb.call(instance), true);
+      };
+      try {
+        if (typeof instance.componentWillMount === "function")
+          instance.componentWillMount();
+        if (typeof instance.UNSAFE_componentWillMount === "function")
+          instance.UNSAFE_componentWillMount();
+      } finally {
+        instance._q = lgQueue;
+      }
+      instance.state = instance.state !== lgBefore ? instance.state : lgNext;
+    }
+  }
+`,
       ],
     ],
   },
   {
     name: "class components: componentWillMount on the server",
     file: "dist/server/walk.js",
+    group: "class-components",
     edits: [
       [
         "      walkNode(instance.render(), opts);\n",
@@ -176,7 +216,7 @@ export const patches: RedactPatch[] = [
         const lgBefore = instance.state;
         let lgNext = lgBefore;
         instance._q = (updater) => {
-          const partial = isFunction(updater) ? updater(lgNext, props) : updater;
+          const partial = isFunction(updater) ? updater.call(instance, lgNext, props) : updater;
           if (partial != null)
             lgNext = { ...lgNext, ...partial };
         };

@@ -16,8 +16,12 @@ import { patches as portalEvents } from "./redact-patches/portal-events"
  *
  * Each patch is a list of exact edits of one file. A patch is applied only if every edit's text
  * occurs exactly once; otherwise (another Redact version) it is skipped with a warning, and the
- * file is used as it is. Patched code is self-contained per file, so a skipped patch never breaks
- * another file.
+ * file is used as it is. Patched code is self-contained per file: a skipped patch leaves code that
+ * still parses and links. It is not always independent in behaviour, though: when the browser
+ * hydrates the server's HTML, a server half and a browser half of a fix only work together. Those
+ * share a `group`, and which patches apply is decided for the whole Redact package (all its patched
+ * files are checked, see `applicablePatches`): when one patch of a group cannot be applied, the
+ * other patches of the group are left out too, in every file.
  */
 export interface RedactPatch {
   /** what it fixes, for the warning */
@@ -27,13 +31,16 @@ export interface RedactPatch {
   edits: Array<[from: string, to: string]>
   /**
    * Patches that only work together (e.g. a server half and the browser half that hydrates its
-   * output) share a group: they are applied all or none.
+   * output) share a group (any name): they are applied all or none, for the whole package.
    */
   group?: string
 }
 
 /** React's check for `javascript:` URLs (react-dom-bindings sanitizeURL), as a JS source snippet */
-const SANITIZE_URL = `const LG_URL_PROPS = /^(href|src|action|formAction|xlinkHref)$/;
+// (React sanitizes `data` only on <object>, the one element it is an attribute of; neither file
+// knows the tag here, and blocking a javascript: URL in `data` elsewhere does no harm. data-* stays
+// as it is.)
+const SANITIZE_URL = `const LG_URL_PROPS = /^(href|src|action|formAction|xlinkHref|data)$/;
 const LG_JAVASCRIPT_URL = /^[\\u0000-\\u001F ]*j[\\r\\n\\t]*a[\\r\\n\\t]*v[\\r\\n\\t]*a[\\r\\n\\t]*s[\\r\\n\\t]*c[\\r\\n\\t]*r[\\r\\n\\t]*i[\\r\\n\\t]*p[\\r\\n\\t]*t[\\r\\n\\t]*:/i;
 function lgSanitizeURL(name, value) {
   return value != null && typeof value !== "boolean" && typeof value !== "function" && typeof value !== "symbol" && LG_URL_PROPS.test(name) && LG_JAVASCRIPT_URL.test("" + value) ? "javascript:throw new Error('React has blocked a javascript: URL as a security precaution.')" : value;
@@ -254,86 +261,255 @@ export const REDACT_PATCHES: RedactPatch[] = [
   ...documentMetadata,
 ]
 
-/** `dist/core/attributes.js` for a file of the @tanstack/redact package, else undefined */
-const REDACT_FILE = /[\\/]@tanstack[\\/]redact[\\/](dist[\\/][^?#]+\.js)(?:[?#].*)?$/
+/** a file of the @tanstack/redact package: its directory and the file in it (`dist/…`) */
+const REDACT_FILE = /^([^?]*[\\/]@tanstack[\\/]redact)[\\/](dist[\\/][^?#]+\.js)(?:[?#].*)?$/
+/** Redact's files under a `@tanstack/redact` directory (as package managers install it) */
 export const REDACT_FILE_FILTER = /[\\/]@tanstack[\\/]redact[\\/]dist[\\/][^?#]+\.js(?:[?#].*)?$/
 
-export function redactPackageFile(id: string): string | undefined {
+/**
+ * Redact packages in other directories (a linked or workspace checkout, e.g.
+ * `"@tanstack/redact": "link:../redact/packages/redact"`), registered by `registerRedactEntry`:
+ * the directory with `/` separators → the directory.
+ */
+const linkedRoots = new Map<string, string>()
+const checkedEntryDirs = new Set<string>()
+
+const slashes = (p: string) => p.replace(/\\/g, "/")
+
+/**
+ * A directory as a key: on Windows Vite spells a path `C:/…` and Node's file URLs give `C:\…` (or
+ * `c:\…`), for the same package
+ */
+const pathKey = (p: string) => slashes(p).replace(/^[A-Z]:\//, (drive) => drive.toLowerCase())
+
+/** the package directory and `dist/…` for a file of a Redact package (its path or file URL) */
+function matchRedactFile(id: string): { root: string; file: string } | undefined {
+  if (id.startsWith("file:"))
+    try {
+      id = fileURLToPath(id)
+    } catch {
+      return undefined
+    }
   const m = REDACT_FILE.exec(id)
-  return m ? m[1]!.replace(/\\/g, "/") : undefined
+  if (m) return { root: m[1]!, file: slashes(m[2]!) }
+  if (!linkedRoots.size) return undefined
+  const clean = slashes(id.replace(/[?#].*$/, ""))
+  if (!clean.endsWith(".js")) return undefined
+  for (const [key, root] of linkedRoots)
+    if (clean.startsWith(key + "/dist/")) return { root, file: clean.slice(key.length + 1) }
+  return undefined
 }
 
+/** `dist/core/attributes.js` for a file of the @tanstack/redact package, else undefined */
+export function redactPackageFile(id: string): string | undefined {
+  return matchRedactFile(id)?.file
+}
+
+/** whether `id` (a path or file URL) is a file of a Redact package (loaders' filters) */
+export function isRedactFile(id: string): boolean {
+  return REDACT_FILE_FILTER.test(id) || (linkedRoots.size > 0 && matchRedactFile(id) !== undefined)
+}
+
+/**
+ * A RegExp for Redact's files, for loaders that filter with one (Vite, Bun). It also covers the
+ * linked Redact packages registered so far (call `redactFiles` first).
+ */
+export function redactFileFilter(): RegExp {
+  if (!linkedRoots.size) return REDACT_FILE_FILTER
+  const sep = String.raw`[\\/]`
+  const roots = [...linkedRoots.keys()].map((root) =>
+    root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\//g, sep),
+  )
+  return new RegExp(
+    `${REDACT_FILE_FILTER.source}|^(?:${roots.join("|")})${sep}dist${sep}[^?#]+\\.js(?:[?#].*)?$`,
+  )
+}
+
+/** the directory of the @tanstack/redact package that `dir` is in */
+function redactPackageDirectory(dir: string): string | undefined {
+  for (;;) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"))
+      if (pkg?.name === "@tanstack/redact") return dir
+    } catch {}
+    const parent = path.dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
+}
+
+/** (per thread, and per Redact package for the warnings about a patch) */
 const warned = new Set<string>()
 
-/** The directory of the @tanstack/redact package a file belongs to (`id`: its path or URL). */
-function redactRoot(id: string): string | undefined {
-  const filePath = id.startsWith("file:") ? fileURLToPath(id) : id.replace(/[?#].*$/, "")
-  return /^(.*[\\/]@tanstack[\\/]redact)[\\/]dist[\\/]/.exec(filePath)?.[1]
+/** reports a fix that cannot be applied (the renderer passes little-gatsby's reporter) */
+export type Warn = (message: string) => void
+
+function warnOnce(warn: Warn, key: string, message: string) {
+  if (warned.has(key)) return
+  warned.add(key)
+  warn(message)
 }
 
-function redactVersion(id: string): string {
+/**
+ * For the real path of each of Redact's entry points (see `redactFiles`): the files of a Redact
+ * package that is not in a `@tanstack/redact` directory are recognised by its directory from then
+ * on. Warns when an entry point is not recognised, as its fixes would be missing.
+ */
+export function registerRedactEntry(file: string, warn: Warn = console.warn): void {
+  if (REDACT_FILE.test(file)) return
+  const dir = path.dirname(file)
+  if (checkedEntryDirs.has(dir)) return
+  checkedEntryDirs.add(dir)
+  const root = redactPackageDirectory(dir)
+  if (root) linkedRoots.set(slashes(root), root)
+  if (matchRedactFile(file)) return
+  // (once per package, not per entry point: they are in several directories, dist/react, dist/dom, …)
+  const pkg = root ?? /^(.*)[\\/]dist[\\/]/.exec(file)?.[1] ?? dir
+  warnOnce(
+    warn,
+    `entry\0${pathKey(pkg)}`,
+    `TanStack Redact at ${pkg}: little-gatsby-redact does not recognise the files of this package (${file}, …), so its fixes of Redact are not applied there and those differences to React are back.`,
+  )
+}
+
+function redactVersion(root: string): string {
   try {
-    return JSON.parse(fs.readFileSync(path.join(redactRoot(id)!, "package.json"), "utf8")).version
+    return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version ?? "?"
   } catch {
     return "?"
   }
 }
 
 const occurrences = (code: string, text: string) => code.split(text).length - 1
+const fits = (code: string, patch: RedactPatch) =>
+  patch.edits.every(([from]) => occurrences(code, from) === 1)
 
-const groupResults = new Map<string, boolean>()
+function applyEdits(code: string, patch: RedactPatch): string {
+  let out = code
+  for (const [from, to] of patch.edits) out = out.replace(from, () => to)
+  return out
+}
+
+/** (by `pathKey` of the package directory) */
+const applicableByRoot = new Map<string, Set<RedactPatch>>()
 
 /**
- * Whether every patch of a group applies to its (original) file of this Redact package: the
- * patches of a group are applied all or none, also when their files are loaded in different
- * processes.
+ * The patches to apply to the Redact package in `root`: those whose edits fit its files (read from
+ * disk and checked file by file, in the order `patchRedactFile` applies them), except every patch
+ * of a group in which one does not fit – the server and browser halves of a fix only work
+ * together. Warns once for each patch left out, and once for a group.
  */
-function groupApplies(group: string, id: string): boolean {
-  const root = redactRoot(id)
-  if (!root) return false
-  const key = `${root}\0${group}`
-  let applies = groupResults.get(key)
-  if (applies === undefined) {
-    applies = REDACT_PATCHES.filter((p) => p.group === group).every((patch) => {
-      try {
-        const original = fs.readFileSync(path.join(root, patch.file), "utf8")
-        return patch.edits.every(([from]) => occurrences(original, from) === 1)
-      } catch {
-        return false
+function applicablePatches(root: string, warn: Warn): Set<RedactPatch> {
+  const key = pathKey(root)
+  const cached = applicableByRoot.get(key)
+  if (cached) return cached
+  const files = new Map<string, string | undefined>()
+  for (const file of new Set(REDACT_PATCHES.map((p) => p.file)))
+    try {
+      files.set(file, fs.readFileSync(path.join(root, file), "utf8"))
+    } catch {
+      files.set(file, undefined)
+    }
+  /** the patches that fit, when those of the groups `off` are left out */
+  const fitting = (off: ReadonlyMap<string, unknown>) => {
+    const fit = new Set<RedactPatch>()
+    for (const [file, original] of files) {
+      let code = original
+      if (code === undefined) continue
+      for (const patch of REDACT_PATCHES) {
+        if (patch.file !== file || (patch.group !== undefined && off.has(patch.group))) continue
+        if (!fits(code, patch)) continue
+        code = applyEdits(code, patch)
+        fit.add(patch)
       }
-    })
-    groupResults.set(key, applies)
+    }
+    return fit
   }
-  return applies
+  // A group is turned off when one of its patches does not fit. The patches after the group's in
+  // the same files are then checked again without its edits, until no other group is turned off.
+  const fitWithAll = fitting(new Map())
+  const off = new Map<string, RedactPatch[]>() // group → its patches that do not fit
+  let applicable = fitWithAll
+  for (;;) {
+    const failed = new Map<string, RedactPatch[]>()
+    for (const patch of REDACT_PATCHES)
+      if (patch.group !== undefined && !off.has(patch.group) && !applicable.has(patch))
+        failed.set(patch.group, [...(failed.get(patch.group) ?? []), patch])
+    if (!failed.size) break
+    for (const [group, patches] of failed) off.set(group, patches)
+    applicable = fitting(off)
+  }
+  const version = redactVersion(root)
+  const failure = (p: RedactPatch) =>
+    `"${p.name}" (${
+      files.get(p.file) === undefined
+        ? `${p.file} is missing`
+        : fitWithAll.has(p)
+          ? `it builds on a fix in ${p.file} that is turned off`
+          : `${p.file} has changed`
+    })`
+  for (const patch of REDACT_PATCHES)
+    if (patch.group === undefined && !applicable.has(patch))
+      warnOnce(
+        warn,
+        `${key}\0${patch.name}`,
+        `TanStack Redact ${version}: little-gatsby-redact could not apply its fix ${failure(patch)}, so that difference to React is back.`,
+      )
+  for (const [group, failed] of off) {
+    const others = REDACT_PATCHES.filter((p) => p.group === group && !failed.includes(p))
+    warnOnce(
+      warn,
+      `${key}\0group\0${group}`,
+      `TanStack Redact ${version}: little-gatsby-redact could not apply its ${failed.length > 1 ? "fixes" : "fix"} ${failed.map(failure).join(", ")}. Its fixes "${group}" only work together, so their server and browser halves are turned off together${others.length ? ` (also ${others.map((p) => `"${p.name}"`).join(", ")})` : ""}, and that difference to React is back.`,
+    )
+  }
+  applicableByRoot.set(key, applicable)
+  return applicable
+}
+
+/** the comment that links Redact's source map, which is of the original file */
+export const SOURCE_MAP_COMMENT = /\n\/\/# sourceMappingURL=\S+\s*$/
+
+/**
+ * Redact's file with little-gatsby-redact's patches applied, and the edits made (in that order), or
+ * undefined when no patch is for this file (`id`: its path or URL).
+ */
+export function applyRedactPatches(
+  id: string,
+  code: string,
+  warn: Warn = console.warn,
+): { code: string; edits: Array<[from: string, to: string]> } | undefined {
+  const match = matchRedactFile(id)
+  if (!match) return undefined
+  const patches = REDACT_PATCHES.filter((p) => p.file === match.file)
+  if (!patches.length) return undefined
+  const applicable = applicablePatches(match.root, warn)
+  let out = code
+  const edits: Array<[from: string, to: string]> = []
+  for (const patch of patches) {
+    if (!applicable.has(patch)) continue
+    // (the code can differ from the file on disk, e.g. when another plugin changed it)
+    if (fits(out, patch)) {
+      out = applyEdits(out, patch)
+      edits.push(...patch.edits)
+    } else
+      warnOnce(
+        warn,
+        `${pathKey(match.root)}\0${patch.name}`,
+        `TanStack Redact ${redactVersion(match.root)}: little-gatsby-redact could not apply its fix "${patch.name}" (${match.file} has changed), so that difference to React is back.`,
+      )
+  }
+  return { code: out.replace(SOURCE_MAP_COMMENT, "\n"), edits }
 }
 
 /**
- * Redact's file with little-gatsby's patches applied, or undefined when no patch is for this file
- * (`id`: its path or URL). `warn` reports a patch that does not apply (once per patch).
+ * Redact's file with little-gatsby-redact's patches applied, or undefined when no patch is for this
+ * file (`id`: its path or URL). `warn` reports a fix that cannot be applied (once).
  */
 export function patchRedactFile(
   id: string,
   code: string,
-  warn: (message: string) => void = console.warn,
+  warn: Warn = console.warn,
 ): string | undefined {
-  const file = redactPackageFile(id)
-  if (!file) return undefined
-  const patches = REDACT_PATCHES.filter((p) => p.file === file)
-  if (!patches.length) return undefined
-  let out = code
-  for (const patch of patches) {
-    const matches = patch.edits.every(([from]) => occurrences(out, from) === 1)
-    const groupOk = !patch.group || groupApplies(patch.group, id)
-    if (matches && groupOk) {
-      for (const [from, to] of patch.edits) out = out.replace(from, () => to)
-    } else if (!warned.has(patch.name)) {
-      warned.add(patch.name)
-      const why = matches ? "another file of its group has changed" : `${file} has changed`
-      warn(
-        `TanStack Redact ${redactVersion(id)}: little-gatsby-redact could not apply its fix "${patch.name}" (${why}), so that difference to React is back.`,
-      )
-    }
-  }
-  // the source map is of the original file
-  return out.replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n")
+  return applyRedactPatches(id, code, warn)?.code
 }
