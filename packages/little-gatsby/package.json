@@ -46,7 +46,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
     "@sindresorhus/slugify": "^2.2.1",
@@ -57,6 +57,7 @@
     "joi": "^18.0.0",
     "magic-string": "^0.30.21",
     "mrmime": "^2.0.1",
+    "msgpackr": "^2.1.4",
     "node-object-hash": "^2.3.10",
     "oxc-parser": "^0.158.0",
     "picocolors": "^1.1.1",

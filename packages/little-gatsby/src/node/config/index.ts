@@ -4,6 +4,7 @@ import type { ProxyOptions } from "vite"
 import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/import-module"
 import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
+import { validateRendererConfig } from "../renderer"
 
 export async function loadConfigFile(
   dir: string,
@@ -64,11 +65,17 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "inlinePageData",
     "inlineCss",
     "devSSR",
+    "renderer",
     "gatsbyModuleAlias",
   ])
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) reporter.warn(`Unknown key "${key}" in gatsby-config. It will be ignored.`)
   }
+  const rendererProblems = validateRendererConfig(raw.renderer)
+  if (rendererProblems.length)
+    reporter.panic(
+      `Invalid "renderer" option in gatsby-config:\n- ${rendererProblems.join("\n- ")}`,
+    )
   if (raw.plugins !== undefined && !Array.isArray(raw.plugins)) {
     reporter.panic(`"plugins" in gatsby-config must be an array`)
   }

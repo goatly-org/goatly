@@ -1,5 +1,6 @@
 import type { DataStore } from "./datastore/types"
 import type { ReporterTransport } from "./reporter-transports"
+import type { RendererDescriptor } from "./renderer"
 
 export interface NodeInternal {
   type: string
@@ -133,7 +134,7 @@ export interface ProgramState {
 export interface LittleGatsbyExtras {
   /** Reporter transports all output goes to (default: the console), see `little-gatsby/reporter` */
   reporter?: ReporterTransport | ReporterTransport[]
-  /** Custom datastore implementation (defaults to an in-memory datastore with disk persistence) */
+  /** Custom datastore implementation (default: the logfile store, see `logFileDataStore`) */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /** Additional Vite configuration merged into the generated config */
   vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
@@ -147,6 +148,8 @@ export interface LittleGatsbyExtras {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true) */
   devSSR?: boolean
+  /** What renders the pages instead of react-dom: `{ name, module, options? }`, see node/renderer.ts */
+  renderer?: RendererDescriptor
   /** Enable Gatsby module aliasing for Node plugins (`require("gatsby/graphql")` etc). Default true */
   gatsbyModuleAlias?: boolean
 }

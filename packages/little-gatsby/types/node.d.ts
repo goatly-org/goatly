@@ -58,8 +58,143 @@ export declare class MemoryDataStore implements DataStore {
   persist(): Promise<void>
 }
 export declare function createMemoryDataStore(options?: { cacheDir?: string }): DataStore
+/** The in-memory datastore for gatsby-config, persisted in `.cache`: `datastore: memoryDataStore()` */
+export declare function memoryDataStore(): (ctx: { cacheDir: string }) => MemoryDataStore
+
+export interface LogFileDataStoreOptions {
+  /** directory of the data and index files (default: `<cacheDir>/data/logfile`) */
+  dir?: string
+  /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
+  cacheSize?: number
+}
+/**
+ * The default datastore: nodes are msgpack-encoded and appended to a file in `.cache`, read back with
+ * positional reads (through the OS page cache, outside the process's memory), with a compact index per
+ * thread. Query workers read the same file.
+ */
+export declare class LogFileDataStore implements DataStore {
+  constructor(options?: LogFileDataStoreOptions & { cacheDir?: string })
+  readonly name: "logfile"
+  readonly sharedAcrossThreads: true
+  readonly lazy: true
+  getNode(id: string): Node | undefined
+  getNodesByIds(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
+  getNodeIdsByType(typeName: string): string[]
+  getNodeType(id: string): string | undefined
+  getNodeParent(id: string): string | null | undefined
+  getMaxNodeCounter(): number
+  getNodeDigest(id: string): string | undefined
+  getTypes(): string[]
+  countNodes(typeName?: string): number
+  getNodes(): Node[]
+  getNodesByType(typeName: string): Node[]
+  iterateNodes(): Iterable<Node>
+  iterateNodesByType(typeName: string): Iterable<Node>
+  setNode(node: Node, oldNode?: Node): void
+  deleteNode(node: Node): void
+  ready(): Promise<void>
+  clear(): void
+  load(): Promise<boolean>
+  persist(): Promise<void>
+  close(): void
+}
+/** The logfile datastore (the default) with options: `datastore: logFileDataStore({ cacheSize })` */
+export declare function logFileDataStore(
+  options?: LogFileDataStoreOptions,
+): (ctx: { cacheDir: string }) => LogFileDataStore
 export declare function createContentDigest(input: string | object): string
 export declare function createNodeId(id: string, namespace?: string): string
 /** Identity helper for typed gatsby-config files */
 export declare function defineConfig<T extends GatsbyConfig>(config: T): T
 export type { Page }
+
+// ---- renderers (gatsby-config `renderer`) – experimental, the interface may change ------------
+
+export type { RendererDescriptor } from "./index"
+
+/** The default export of a renderer module (`RendererDescriptor.module`). */
+export type RendererFactory = (
+  options: any,
+  context: { root: string },
+) => Renderer | Promise<Renderer>
+
+export interface Renderer {
+  name: string
+  /** Absolute paths of the runtime modules: `RendererShared`, `RendererServer`, `RendererClient`. */
+  runtime: { shared: string; server: string; client: string }
+  /** Additions to the Vite config of every stage. */
+  vite?(context: RendererViteContext): RendererViteConfig | Promise<RendererViteConfig>
+  /** For modules Node (or Bun) loads itself: gatsby-node files, externals of the SSR bundle. */
+  nodeHooks?: RendererNodeHooks
+  /** Changes whenever the HTML can change while the bundles stay the same (part of the HTML cache key). */
+  cacheKey?: string
+}
+
+export interface RendererViteContext {
+  stage: "develop" | "develop-html" | "build-javascript" | "build-html"
+  isBuild: boolean
+  root: string
+}
+
+export interface RendererViteConfig {
+  /** Added after little-gatsby's own plugins. */
+  plugins?: any[]
+  /** Packages that must resolve to one copy (`resolve.dedupe`). */
+  dedupe?: string[]
+  /** Specifiers the SSR bundle of a build leaves to the runtime (`ssr.external`). */
+  ssrExternal?: string[]
+}
+
+export interface RendererNodeHooks {
+  /** Maps a bare specifier to an absolute file, or returns undefined to leave it alone. */
+  resolve?(specifier: string): string | undefined
+  /** The bare specifiers `resolve` maps (needed on Bun, which has no resolve hook for ESM imports). */
+  specifiers?: string[]
+  /**
+   * Rewrites the source of the files matching `filter` (on Node tested against the absolute path
+   * with forward slashes, on Bun it is the `onLoad` filter). `undefined` leaves a file unchanged.
+   */
+  load?: { filter: RegExp; transform(file: string, code: string): string | undefined }
+}
+
+/** How the page's `Head` export gets into `<head>` (see the built-in renderer). */
+export type HeadMode = "hoist" | "portal"
+
+/** Exports of `runtime.shared` (bundled into the browser and the SSR bundle). */
+export interface RendererShared {
+  headMode: HeadMode
+}
+
+export interface RenderedMarkup {
+  html: string
+  /**
+   * Markup the renderer hoisted out of `html`, for `<head>`. Written as it is, without
+   * `data-gatsby-head` markers: the browser head sync never touches it.
+   */
+  head: string
+}
+
+/** Exports of `runtime.server`. */
+export interface RendererServer {
+  renderBody(
+    element: import("react").ReactNode,
+    options: { ignoreError(error: unknown): boolean },
+  ): Promise<RenderedMarkup>
+  splitBody(html: string): RenderedMarkup
+  /**
+   * Portal head mode: the `Head` export. Core marks the head elements of `html` with
+   * `data-gatsby-head` (the head sync replaces them on navigation); `head` is for what the renderer
+   * keeps in `<head>` itself, e.g. stylesheets with a precedence.
+   */
+  renderHead(element: import("react").ReactElement): RenderedMarkup
+  renderDocument(element: import("react").ReactElement): string
+}
+
+/** Exports of `runtime.client`. */
+export interface RendererClient {
+  mount(
+    element: import("react").ReactElement,
+    container: Element,
+    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+  ): void
+}

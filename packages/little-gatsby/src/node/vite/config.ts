@@ -4,12 +4,13 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
+import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
-import { dependencyPattern, pluginPackageNames } from "./site-sources"
+import { getRenderer } from "../renderer"
+import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -147,6 +148,9 @@ export async function createViteConfig({
     exclude: [/\/node_modules\//, runtimeRe],
   }) as PluginOption
 
+  const renderer = getRenderer()
+  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
+
   let viteConfig: InlineConfig = {
     configFile: false,
     root: directory,
@@ -161,12 +165,13 @@ export async function createViteConfig({
     define: { ...getDefines(stage), ...webpackCompat.define },
     resolve: {
       alias,
-      dedupe: ["react", "react-dom"],
+      dedupe: rendererConfig.dedupe,
     },
     oxc: {
-      // .js/.mjs files with JSX are compiled by the little-gatsby plugin
+      // .js/.mjs files with JSX are compiled by the little-gatsby plugin. In node_modules only
+      // gatsby themes and the files of npm plugins (e.g. their gatsby-browser.ts) are compiled.
       include: /\.(m?ts|[jt]sx)$/,
-      exclude: [dependencyPattern(), runtimeRe],
+      exclude: [nonSourceNodeModulesRe(), runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,
@@ -180,11 +185,20 @@ export async function createViteConfig({
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
+      // (the renderer's modules are scanned as entries instead, see develop/index.ts)
       // plugin packages are served like site code: gatsby-browser files import their modules by path,
       // so a pre-bundled copy for the site's imports of the package would duplicate them (e.g. contexts)
-      exclude: ["little-gatsby", "gatsby", ...pluginPackageNames()],
+      exclude: [
+        "little-gatsby",
+        "gatsby",
+        VIRTUAL.renderer,
+        VIRTUAL.rendererServer,
+        VIRTUAL.rendererClient,
+        ...nodeModulesPluginNames(),
+      ],
       entries: [],
     },
     server: {
@@ -195,10 +209,8 @@ export async function createViteConfig({
       proxy: stage === "develop" ? proxyToVite(config.proxy) : undefined,
     },
     ssr: {
-      noExternal: isBuild ? true : pluginPackageNames(),
-      external: isBuild
-        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
-        : undefined,
+      noExternal: isBuild ? true : nodeModulesPluginNames(),
+      external: rendererConfig.ssrExternal,
     },
     build: isSSR
       ? {

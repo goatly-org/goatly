@@ -465,7 +465,10 @@ export interface GatsbyConfig {
 
   // ---- little-gatsby extensions -------------------------------------------------------------
 
-  /** Pluggable node storage (default: in-memory with disk persistence). */
+  /**
+   * Pluggable node storage. Default: the logfile store (nodes in an append-only file in `.cache`, read
+   * through the OS page cache); `memoryDataStore()` from `gatsby/node` keeps all nodes in memory.
+   */
   datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /**
    * little-gatsby: where reporter output goes (default: the console), e.g.
@@ -489,13 +492,28 @@ export interface GatsbyConfig {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true). */
   devSSR?: boolean
+  /**
+   * What renders the pages, instead of react-dom 18/19: the value a renderer package's function
+   * returns. Experimental: the renderer interface may change between versions.
+   */
+  renderer?: RendererDescriptor
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
 }
 
+/** A renderer for the `renderer` option of gatsby-config (plain data: worker threads get it too). */
+export interface RendererDescriptor {
+  name: string
+  /** Module whose default export creates the renderer: a package name, or a path relative to the site. */
+  module: string
+  /** Passed to that function. Must survive a structured clone. */
+  options?: unknown
+}
+
 /**
- * Pluggable node storage used by little-gatsby. Gatsby hard-codes LMDB; little-gatsby defaults to an
- * in-memory store and accepts any implementation of this interface via `datastore` in gatsby-config.
+ * Pluggable node storage used by little-gatsby. Gatsby hard-codes LMDB; little-gatsby defaults to a
+ * log-structured file store and accepts any implementation of this interface via `datastore` in
+ * gatsby-config.
  */
 export interface DataStore {
   readonly name: string

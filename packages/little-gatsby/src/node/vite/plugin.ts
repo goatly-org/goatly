@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { transformWithOxc, type Plugin, type ViteDevServer } from "vite"
+import type { Plugin as RolldownPlugin } from "rolldown"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { isCommonJsSource } from "../plugins/static-exports"
@@ -8,7 +9,8 @@ import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
 import { runtimeDir } from "./paths"
-import { createSiteSourceFilter } from "./site-sources"
+import { getRenderer } from "../renderer"
+import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -19,6 +21,9 @@ export const VIRTUAL = {
   redirects: "virtual:little-gatsby/redirects",
   runtimeConfig: "virtual:little-gatsby/runtime-config",
   staticQueryPrefix: "virtual:little-gatsby/static-query/",
+  renderer: "virtual:little-gatsby/renderer",
+  rendererServer: "virtual:little-gatsby/renderer-server",
+  rendererClient: "virtual:little-gatsby/renderer-client",
 } as const
 
 export interface LittleGatsbyPluginContext {
@@ -78,10 +83,47 @@ function pluginEntries(kind: "browser" | "ssr") {
     .filter((e) => !!e.file)
 }
 
+/** (roughly) whether a .js file contains JSX */
+const JSX_RE = /<\/?[A-Za-z]|<>/
+
+/**
+ * For Vite's dependency scanner (`optimizeDeps.rolldownOptions.plugins`): compiles JSX in the `.js`
+ * files that the little-gatsby plugin compiles too (site sources, themes, npm plugins). Otherwise the
+ * scan fails on them, Vite skips pre-bundling and reloads the page once it found the dependencies.
+ */
+export function scanJsxInJsPlugin(
+  jsx: Pick<LittleGatsbyPluginContext, "jsxRuntime" | "jsxImportSource">,
+): RolldownPlugin {
+  const pluginDirs = nodeModulesPluginDirs()
+  return {
+    name: "little-gatsby:scan-jsx-in-js",
+    transform: {
+      filter: { id: /\.(m|c)?js$/ },
+      async handler(code, id) {
+        const file = slash(id)
+        if (!isSourceFile(file, pluginDirs) || !JSX_RE.test(code)) return null
+        try {
+          const out = await transformWithOxc(code, file, {
+            lang: "jsx",
+            jsx: {
+              runtime: jsx.jsxRuntime === "classic" ? "classic" : "automatic",
+              importSource: jsx.jsxImportSource,
+            },
+          } as any)
+          return { code: out.code }
+        } catch {
+          return null // not JSX after all (e.g. `a <b` in plain JavaScript)
+        }
+      },
+    },
+  }
+}
+
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
-  const isUserFile = createSiteSourceFilter()
+  const pluginDirs = nodeModulesPluginDirs()
+  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
   let isServe = false
@@ -92,6 +134,10 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
       isServe = config.command === "serve"
     },
     resolveId(id) {
+      // the renderer's runtime modules are real files (see node/renderer.ts)
+      if (id === VIRTUAL.renderer) return slash(getRenderer().runtime.shared)
+      if (id === VIRTUAL.rendererServer) return slash(getRenderer().runtime.server)
+      if (id === VIRTUAL.rendererClient) return slash(getRenderer().runtime.client)
       if (id.startsWith("virtual:little-gatsby/")) return `\0${id}`
       return null
     },
@@ -175,7 +221,7 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
           }
         }
         // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
-        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && /<\/?[A-Za-z]|<>/.test(code)) {
+        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && JSX_RE.test(code)) {
           const isClient = (this as any).environment?.config?.consumer !== "server"
           const out = await transformWithOxc(code, file, {
             lang: "jsx",

@@ -26,6 +26,7 @@ import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
+import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
   applyNodeChanges,
   classifyPages,
@@ -102,14 +103,16 @@ async function mapLimit<T, R>(
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
 
 /**
- * The parts of the pipelined worker step: the workers start (each rebuilds the data layer from the
- * node snapshot), query their pages and render them as soon as the bundles are built. Queries and
+ * The parts of the pipelined worker step: the workers start (each loads the datastore: the logfile
+ * store's index, or the memory store's node snapshot), query their pages and render them as soon as
+ * the bundles are built. Queries and
  * rendering overlap, so each part shows its wall-clock span and the busy time of all workers.
  */
 function pipelineParts(o: {
   /** start of the step (ms since the epoch) */
   start: number
-  snapshotMs: number
+  /** persisting the datastore, the caches and the inference results before the workers start */
+  persistMs: number
   workers: number
   timings: QueryWorkersTimings
   queries: number
@@ -122,7 +125,7 @@ function pipelineParts(o: {
     {
       text: "start query workers",
       elapsed: (o.timings.ready - o.start) / 1000,
-      status: `${o.workers} workers, node snapshot ${seconds(o.snapshotMs)}`,
+      status: `${o.workers} workers, persist ${seconds(o.persistMs)}`,
     },
   ]
   if (query.end >= query.start) {
@@ -177,8 +180,9 @@ async function writeJson(file: string, value: unknown) {
  * `gatsby build`: bootstrap → static queries → (Vite client + SSR builds ‖ page queries) →
  * HTML + page-data rendering in worker threads → onPostBuild.
  *
- * Large sites use parallel query running: worker threads rebuild the data layer from a node
- * snapshot, run the page queries while the main thread bundles and then render their pages.
+ * Large sites use parallel query running: worker threads load the datastore (the logfile store's
+ * file, or the memory store's node snapshot), run the page queries while the main thread bundles
+ * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
@@ -278,8 +282,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           base,
           pagePrefix,
         }) +
+        // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
+        getRendererFingerprint() +
         GENERATOR,
     )
+    const rendererDescriptor = getRendererDescriptor()
     const rendererOptions: RendererOptions = {
       ssrBundle,
       buildHash,
@@ -287,6 +294,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlineCss: !!config.inlineCss,
       publicDir,
       generator: GENERATOR,
+      renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
   }
@@ -360,7 +368,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
         workerPlan.count >= 2 ? workerPlan.count : "the main thread"
-      }. A datastore shared between threads (e.g. little-gatsby-datastore-sqlite) needs less memory.`,
+      }. A datastore shared between threads (the default logfile store, LMDB or SQLite) needs less memory.`,
     )
   }
   const parallel = wantParallel && workerPlan.count >= 2
@@ -417,7 +425,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()
-    const snapshotMs = performance.now() - tWork
+    const persistMs = performance.now() - tWork
     const queryWorkers: QueryWorkers = createQueryWorkers(
       workerPlan.count,
       {
@@ -425,6 +433,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         prefixPaths: program.prefixPaths,
         componentQueries,
         inferenceFile: inference ? inferenceFile : undefined,
+        renderer: getRendererDescriptor() ?? null,
       },
       { heapLimitMb: workerPlan.heapLimitMb },
     )
@@ -473,7 +482,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       progress,
       pipelineParts({
         start,
-        snapshotMs,
+        persistMs,
         workers: queryWorkers.size,
         timings: workerTimings,
         queries: queriesRun,

@@ -11,7 +11,13 @@ import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
-import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
+import { getRenderer } from "../renderer"
+import {
+  getPageComponents,
+  invalidateVirtualModule,
+  scanJsxInJsPlugin,
+  VIRTUAL,
+} from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
 import { slash, trailingSlashRedirect } from "../utils/paths"
@@ -168,18 +174,30 @@ export async function develop(options: DevelopOptions) {
     .getState()
     .flattenedPlugins.map((p) => p.gatsbyBrowserPath)
     .filter(Boolean) as string[]
+  const { config: siteConfig } = store.getState()
+  const scanOptions = viteConfig.optimizeDeps?.rolldownOptions
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
-    // the scan starts at the pages and gatsby-browser files, which may have JSX in .js files
     rolldownOptions: {
-      ...viteConfig.optimizeDeps?.rolldownOptions,
-      moduleTypes: { ".js": "jsx", ...viteConfig.optimizeDeps?.rolldownOptions?.moduleTypes },
+      ...scanOptions,
+      plugins: [
+        ...[scanOptions?.plugins ?? []].flat(),
+        scanJsxInJsPlugin({
+          jsxRuntime: siteConfig.jsxRuntime,
+          jsxImportSource: siteConfig.jsxImportSource,
+        }),
+      ],
     },
     entries: [
       ...new Set([
         ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),
         ...browserFiles,
         clientEntry,
+        // Vite's dependency scan treats the renderer's virtual ids like packages and does not look
+        // into them when little-gatsby is installed in node_modules: so it would not find what they
+        // import (react-dom/client is CommonJS and must be pre-bundled)
+        getRenderer().runtime.shared,
+        getRenderer().runtime.client,
       ]),
     ].map(slash),
   }
