@@ -7,7 +7,12 @@ import { resolveApiFile } from "../loader/import-module"
 import { isCommonJsSource } from "../plugins/static-exports"
 import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
-import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
+import {
+  transformCommonJsApiFile,
+  transformGraphQLTags,
+  transformHtmlBodyJsx,
+  transformRequireInEsm,
+} from "./transforms"
 import { runtimeDir } from "./paths"
 import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
@@ -188,19 +193,30 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!
         let result: { code: string; map?: any } | null = null
-        // CommonJS modules served unbundled (gatsby-browser/gatsby-ssr files of the site and of npm plugins,
-        // and their CommonJS dependencies imported by path) are converted to ESM.
-        // (production builds: Rolldown handles CommonJS natively)
-        const inNodeModules = file.includes("/node_modules/")
+        // CommonJS modules served unbundled (the site's own files, e.g. gatsby-browser/gatsby-ssr or a
+        // helper they require, npm plugins' files, and CommonJS dependencies imported by path) are
+        // converted to ESM. (production builds: Rolldown handles CommonJS natively)
         if (
           isServe &&
-          (inNodeModules || apiFilePattern.test(file)) &&
           !file.includes("/.vite/") &&
           !file.includes("/.cache/vite/") &&
           isCommonJsSource(code)
         ) {
           code = transformCommonJsApiFile(code, file)
           result = { code }
+        } else if (
+          isServe &&
+          (isUserFile(file) || apiFilePattern.test(file)) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/")
+        ) {
+          // ES modules of the site that also call `require()` (webpack accepted that); not
+          // dependencies, whose `require()` calls are often optional and guarded
+          const r = transformRequireInEsm(code, id)
+          if (r) {
+            code = r.code
+            result = r
+          }
         }
         if (code.includes("graphql")) {
           const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })

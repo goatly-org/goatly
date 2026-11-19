@@ -83,6 +83,9 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 
+/** What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules). */
+const REQUIRE_INTEROP = `function __lg_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
+
 /**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
  * `require("./global.css")`) into ESM so Vite can serve it unbundled in development. Export names
@@ -104,7 +107,7 @@ export function transformCommonJsApiFile(code: string, file?: string) {
     return local
   })
   return `${imports.join("\n")}
-function __lg_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }
+${REQUIRE_INTEROP}
 const module = { exports: {} };
 const exports = module.exports;
 ${body}
@@ -112,4 +115,86 @@ export default module.exports;
 ${named.map((name, i) => `const __lg_export_${i} = module.exports[${JSON.stringify(name)}];`).join("\n")}
 ${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}`).join(", ")} };` : ""}
 `
+}
+
+/**
+ * Rewrites `require("x")` calls in an ES module (e.g. `import React from "react"` next to
+ * `require("./global.css")` or `const logo = require("./logo.png")`, which webpack accepted) to
+ * imports, so the module also runs unbundled in development, where `require` is not defined (in
+ * the browser and in Vite's SSR module runner). Only calls with a static string are rewritten; the
+ * imports are hoisted, so the required modules are evaluated before the module, not at the call.
+ * Files that bind `require` themselves are left alone.
+ */
+export function transformRequireInEsm(code: string, id: string) {
+  if (!/\brequire\s*\(/.test(code)) return null
+  const file = id.split("?")[0]!
+  let program: any
+  try {
+    const parsed: any = parseSync(file, code, { lang: langFor(file) } as any)
+    if (parsed.errors?.length || !parsed.module?.hasModuleSyntax) return null // CommonJS (or broken)
+    program = parsed.program
+  } catch {
+    return null
+  }
+  const calls: { start: number; end: number; spec: string }[] = []
+  let shadowed = false
+  const isRequire = (n: any) => n?.type === "Identifier" && n.name === "require"
+  const visit = (node: any) => {
+    if (shadowed || !node || typeof node !== "object") return
+    if (Array.isArray(node)) {
+      node.forEach(visit)
+      return
+    }
+    if (
+      ((node.type === "VariableDeclarator" ||
+        node.type === "FunctionDeclaration" ||
+        node.type === "ClassDeclaration") &&
+        isRequire(node.id)) ||
+      (node.type?.startsWith("Import") &&
+        node.type.endsWith("Specifier") &&
+        isRequire(node.local)) ||
+      ((node.type === "FunctionDeclaration" ||
+        node.type === "FunctionExpression" ||
+        node.type === "ArrowFunctionExpression") &&
+        node.params?.some(isRequire))
+    ) {
+      shadowed = true
+      return
+    }
+    if (node.type === "CallExpression" && isRequire(node.callee) && node.arguments.length === 1) {
+      const arg = node.arguments[0]
+      const spec =
+        arg.type === "Literal" && typeof arg.value === "string"
+          ? arg.value
+          : arg.type === "TemplateLiteral" && arg.expressions.length === 0
+            ? arg.quasis[0].value.cooked
+            : null
+      if (spec != null) {
+        calls.push({ start: node.start, end: node.end, spec })
+        return
+      }
+    }
+    for (const key in node) {
+      if (key === "start" || key === "end" || key === "type") continue
+      const v = node[key]
+      if (v && typeof v === "object") visit(v)
+    }
+  }
+  visit(program)
+  if (shadowed || calls.length === 0) return null
+  const s = new MagicString(code)
+  const locals = new Map<string, string>()
+  const imports: string[] = []
+  for (const call of calls) {
+    let local = locals.get(call.spec)
+    if (!local) {
+      local = `__lg_esm_req_${locals.size}`
+      locals.set(call.spec, local)
+      imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
+      imports.push(`const ${local} = __lg_interop(${local}__ns);`)
+    }
+    s.overwrite(call.start, call.end, local)
+  }
+  s.prepend(`${imports.join("\n")}\n${REQUIRE_INTEROP}\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
