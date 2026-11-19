@@ -125,6 +125,8 @@ interface RendererNodeHooks {
 /** The hooks of the current renderer (the runtime hooks below dispatch to them). */
 let rendererHooks: RendererNodeHooks | undefined
 let dispatchersInstalled = false
+/** Bun: the current renderer's load filter as it is registered there */
+let currentBunFilter: RegExp | undefined
 const bunSpecifiers = new Set<string>()
 const bunFilters = new Set<string>()
 
@@ -148,10 +150,12 @@ export function setRendererNodeHooks(hooks: RendererNodeHooks | undefined) {
     resolve: hooks.resolve?.bind(hooks),
     specifiers: hooks.specifiers,
     load: hooks.load && {
-      filter: hooks.load.filter,
+      // without the stateful g/y flags: the filter is tested again and again
+      filter: new RegExp(hooks.load.filter.source, hooks.load.filter.flags.replace(/[gy]/g, "")),
       transform: hooks.load.transform.bind(hooks.load),
     },
   }
+  currentBunFilter = rendererHooks?.load && esmOnly(rendererHooks.load.filter)
   if (!rendererHooks) return
   installRendererDispatchers()
   if (isBun) registerBunRendererPlugin(rendererHooks)
@@ -209,9 +213,10 @@ function registerBunRendererPlugin(hooks: RendererNodeHooks) {
       if (newFilter)
         build.onLoad({ filter: esmOnly(load!.filter) }, (args: { path: string }) => {
           const code = fs.readFileSync(args.path, "utf8")
+          // (registered for an earlier renderer's filter too: transform only what the current one matches)
           const current = rendererHooks?.load
           const transformed =
-            current && current.filter.source === load!.filter.source
+            current && currentBunFilter?.test(args.path)
               ? (current.transform(args.path, code) ?? code)
               : code
           if (looksLikeCommonJs(args.path, transformed))

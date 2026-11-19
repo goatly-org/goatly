@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
@@ -18,22 +19,29 @@ const bin = path.join(pkgDir, "bin/little-gatsby.js")
 /** The site is built with Node, and with Bun as well when it is installed (CI's Bun job). */
 const bunInstalled = spawnSync("bun", ["--version"]).status === 0
 const RUNTIMES = bunInstalled ? ["node", "bun"] : ["node"]
+// queries (and HTML) in query workers, which evaluate gatsby-config again
+const env = { ...process.env, LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1" }
 const build = (runtime: string, cwd: string) =>
   runtime === "bun"
-    ? execFileSync("bun", ["--bun", bin, "build"], { cwd, stdio: "pipe", encoding: "utf8" })
-    : execFileSync(process.execPath, [bin, "build"], { cwd, stdio: "pipe", encoding: "utf8" })
+    ? execFileSync("bun", ["--bun", bin, "build"], { cwd, env, stdio: "pipe", encoding: "utf8" })
+    : execFileSync(process.execPath, [bin, "build"], { cwd, env, stdio: "pipe", encoding: "utf8" })
 
 /** more pages than the build renders in-process, so render worker threads start */
 const PAGES = 160
 
-const config = (nodeSuffix: string) => `export default {
+const config = (nodeSuffix: string) => `import { isMainThread } from "node:worker_threads"
+export default {
   trailingSlash: "always",
   renderWorkers: 2,
   renderer: {
     name: "marked",
     // a package "imports" entry with only the "import" condition: resolved like import does
     module: "#marked-renderer",
-    options: { label: "from-options", nodeSuffix: ${JSON.stringify(nodeSuffix)} },
+    // (query workers evaluate this again, but must use the main thread's options)
+    options: {
+      label: "from-options",
+      nodeSuffix: isMainThread ? ${JSON.stringify(nodeSuffix)} : "(evaluated in a worker)",
+    },
   },
 }
 `
@@ -126,14 +134,18 @@ export default (options: Options, { root }: { root: string }) => ({
       // anchored to the absolute path (with forward slashes)
       // (anchored to the absolute path with forward slashes; it also matches a CommonJS file the
       // transform leaves alone)
-      filter: new RegExp("^" + here.replace(/\\\\/g, "/").replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&") + "/(label-node\\\\.mjs|helper\\\\.cjs)$"),
+      // ("g": a stateful flag, tested once per file)
+      filter: new RegExp("^" + here.replace(/\\\\/g, "/").replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&") + "/(label-node\\\\.mjs|suffix\\\\.mjs|helper\\\\.cjs)$", "g"),
       transform: (file, code) =>
+        file.endsWith("suffix.mjs") ? code.replace("SUFFIX", "+") :
         file === nodeLabel ? code.replace("LABEL", options.label + " " + options.nodeSuffix) : undefined,
     },
   },
 })
 `,
-  "marked-renderer/label-node.mjs": `import helper from "./helper.cjs"\nexport default "LABEL" + helper.suffix\n`,
+  // (suffix.mjs loads right after label-node.mjs: both match the filter)
+  "marked-renderer/label-node.mjs": `import { suffix } from "./suffix.mjs"\nimport helper from "./helper.cjs"\nexport default "LABEL" + suffix + helper.suffix\n`,
+  "marked-renderer/suffix.mjs": `export const suffix = "SUFFIX"\n`,
   "marked-renderer/helper.cjs": `module.exports = { suffix: "!" }\n`,
   "marked-renderer/cjs-value.cjs": `module.exports = { value: "cjs" }\n`,
   "marked-renderer/shared.js": `export const headMode = "portal"\n`,
@@ -223,19 +235,19 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
 
   it("applies the Node hooks in render workers and in the main thread", () => {
     expect(read("p7/index.html")).toContain(
-      '<p id="label">7<!-- -->: <!-- -->from-options (node)!</p>',
+      '<p id="label">7<!-- -->: <!-- -->from-options (node)+!</p>',
     )
-    expect(read("node-label.txt")).toBe("from-options (node)! | cjs")
+    expect(read("node-label.txt")).toBe("from-options (node)+! | cjs")
   })
 
   it("renders the pages again when only an option of the Node hooks changed", () => {
     // the bundles are the same, so only the renderer's part of the HTML cache key notices
     fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node, changed)"))
     build(runtime, dir)
-    expect(read("p7/index.html")).toContain("from-options (node, changed)!</p>")
+    expect(read("p7/index.html")).toContain("from-options (node, changed)+!</p>")
     fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node)"))
     build(runtime, dir)
-    expect(read("p7/index.html")).toContain("from-options (node)!</p>")
+    expect(read("p7/index.html")).toContain("from-options (node)+!</p>")
   })
 
   it("bundles the renderer's client module and Vite plugins into the browser bundle", () => {
@@ -282,5 +294,32 @@ describe("Bun load filter", () => {
     const anchored = esmOnly(/^\/site\/marked\/a\.js$/i)
     expect(anchored.test("/SITE/marked/a.js")).toBe(true)
     expect(anchored.test("/x/site/marked/a.js")).toBe(false)
+  })
+})
+
+describe("Node load filter", () => {
+  it("transforms every matching module, also with a stateful (g) filter", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-load-filter-"))
+    try {
+      for (const name of ["a", "b", "c"])
+        fs.writeFileSync(path.join(dir, `${name}.mjs`), `export default "original"\n`)
+      fs.writeFileSync(
+        path.join(dir, "main.mjs"),
+        `import a from "./a.mjs"\nimport b from "./b.mjs"\nimport c from "./c.mjs"\nconsole.log([a, b, c].join(" "))\n`,
+      )
+      const hooks = pathToFileURL(path.join(pkgDir, "dist/node/compat/module-hooks.js")).href
+      const script = `import { setRendererNodeHooks } from ${JSON.stringify(hooks)}
+setRendererNodeHooks({
+  load: { filter: /\\/[abc]\\.mjs$/g, transform: (file, code) => code.replace("original", "transformed") },
+})
+await import(${JSON.stringify(pathToFileURL(path.join(dir, "main.mjs")).href)})
+`
+      const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+      })
+      expect(out.trim()).toBe("transformed transformed transformed")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

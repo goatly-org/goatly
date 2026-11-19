@@ -430,6 +430,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         prefixPaths: program.prefixPaths,
         componentQueries,
         inferenceFile: inference ? inferenceFile : undefined,
+        renderer: getRendererDescriptor() ?? null,
       },
       { heapLimitMb: workerPlan.heapLimitMb },
     )
