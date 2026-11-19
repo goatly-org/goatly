@@ -55,6 +55,41 @@ describe("actions", () => {
     expect(seen).toEqual(["1"])
   })
 
+  it("stores nodes with values that cannot be stored sanitized, and only touches unchanged ones", async () => {
+    const { createNode } = actionsFor("source")
+    const fn = () => 1
+    await createNode({ ...node("n", "Thing", { x: 1 }), fn, nested: { fn, ok: true } })
+    expect(getNode("n")).toMatchObject({ x: 1, nested: { ok: true } })
+    expect(getNode("n")).not.toHaveProperty("fn")
+    expect(getNode("n")!.nested).not.toHaveProperty("fn")
+    // unchanged: touched without walking (or storing) the node
+    store.getState().nodesTouched.clear()
+    let reads = 0
+    const again = node("n", "Thing", { x: 1 })
+    Object.defineProperty(again, "expensive", { enumerable: true, get: () => (reads++, fn) })
+    await createNode(again)
+    expect(reads).toBe(0)
+    expect(store.getState().nodesTouched.has("n")).toBe(true)
+    expect(getNode("n")).not.toHaveProperty("expensive")
+    // changed: sanitized
+    await createNode({ ...node("n", "Thing", { x: 2 }), fn })
+    expect(getNode("n")).toMatchObject({ x: 2 })
+    expect(getNode("n")).not.toHaveProperty("fn")
+  })
+
+  it("validates the keys of internal", async () => {
+    const { createNode } = actionsFor("source")
+    const invalid = node("bad", "Thing")
+    ;(invalid.internal as any).unknown = 1
+    await createNode(invalid)
+    expect(getNode("bad")).toBeUndefined()
+    // only own keys count
+    const inherited = node("ok", "Thing")
+    inherited.internal = Object.assign(Object.create({ unknown: 1 }), inherited.internal)
+    await createNode(inherited)
+    expect(getNode("ok")?.internal.type).toBe("Thing")
+  })
+
   it("prevents plugins from setting fields or owner and from owning other plugins' types", async () => {
     const { createNode } = actionsFor("a")
     expect(() => createNode({ ...node("x", "T"), fields: { a: 1 } })).toThrow(
