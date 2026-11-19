@@ -40,6 +40,11 @@ export declare function serve(options: {
   open?: boolean
 }): Promise<unknown>
 
+/**
+ * All nodes in memory, persisted in `.cache`. A node is stored as the nodes' msgpackr codec returns it
+ * (the same values as in the other datastores); changing the object passed to `setNode()` afterwards
+ * does not change the stored node.
+ */
 export declare class MemoryDataStore implements DataStore {
   constructor(options?: { cacheDir?: string })
   readonly name: string

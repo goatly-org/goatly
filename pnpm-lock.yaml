@@ -187,6 +187,9 @@ importers:
       lmdb:
         specifier: ^3.5.10
         version: 3.5.10
+      msgpackr:
+        specifier: ^2.1.4
+        version: 2.1.4
     devDependencies:
       little-gatsby:
         specifier: workspace:*
@@ -196,6 +199,10 @@ importers:
         version: 0.23.7(tsrs@7.1.0-beta.tsrs3)
 
   packages/little-gatsby-datastore-sqlite:
+    dependencies:
+      msgpackr:
+        specifier: ^2.1.4
+        version: 2.1.4
     devDependencies:
       little-gatsby:
         specifier: workspace:*

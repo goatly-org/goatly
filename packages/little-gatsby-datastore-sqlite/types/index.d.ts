@@ -3,7 +3,7 @@ import type { DataStore, Node } from "little-gatsby/node"
 export interface SqliteDataStoreOptions {
   /** database file (default: `<cacheDir>/data/nodes.sqlite`) */
   file?: string
-  /** deserialized nodes kept in memory per thread (default: 10,000) */
+  /** decoded nodes kept in memory per thread (default: 10,000) */
   cacheSize?: number
   /** SQLite page cache per connection in MB (default: 64) */
   sqliteCacheMb?: number

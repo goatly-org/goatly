@@ -20,6 +20,9 @@
     "build": "tsdown",
     "typecheck": "tsrs --noEmit -p ."
   },
+  "dependencies": {
+    "msgpackr": "^2.1.4"
+  },
   "devDependencies": {
     "little-gatsby": "workspace:*",
     "tsdown": "^0.23.7"

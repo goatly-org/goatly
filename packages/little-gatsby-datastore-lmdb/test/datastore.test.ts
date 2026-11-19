@@ -47,7 +47,34 @@ describe("LmdbDataStore", () => {
     await ds.close()
   })
 
-  it("keeps values that v8.serialize keeps", async () => {
+  it("keeps the writes and their record structures when a write fails", async () => {
+    const file = tmpFile()
+    const ds = new LmdbDataStore({ file })
+    await ds.load()
+    ds.setNode(node("a", "T", { first: { x: 1 } }))
+    ds.setNode(node("b", "T", { second: { y: 2 } }))
+    // the second node fails once: the transaction is rolled back, the writes stay buffered
+    const nodes = (ds as any).nodes
+    const putSync = nodes.putSync.bind(nodes)
+    let fail = true
+    nodes.putSync = (key: unknown, value: unknown) => {
+      if (fail && String(key).startsWith("b")) {
+        fail = false
+        throw new Error("map full")
+      }
+      return putSync(key, value)
+    }
+    await expect(ds.persist()).rejects.toThrow("map full")
+    await ds.persist()
+    await ds.close()
+    const next = new LmdbDataStore({ file })
+    expect(await next.load()).toBe(true)
+    expect(next.getNode("a")?.first).toEqual({ x: 1 })
+    expect(next.getNode("b")?.second).toEqual({ y: 2 })
+    await next.close()
+  })
+
+  it("keeps the structured clone values of the nodes' codec", async () => {
     const file = tmpFile()
     const ds = new LmdbDataStore({ file })
     await ds.load()

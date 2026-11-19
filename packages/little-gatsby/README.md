@@ -210,11 +210,12 @@ The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 | Heap after load                  | 0.68 GB | 0.09 GB | 0.10 GB | 0.08 GB |
 | Memory added by 3 workers (RSS)  |  2.3 GB | 0.42 GB | 0.54 GB |  1.5 GB |
 
-logfile and LMDB encode nodes with msgpackr and shared record structures, which decodes 2–4× faster
-than `v8.deserialize` (the memory and SQLite stores) and does not depend on the runtime. (The
-cache does: little-gatsby's cache key includes the runtime and its major version, so a build on
-Bun after Node.js, or on another Node.js major version, deletes the node store and the plugin
-cache.) Both keep recently used nodes decoded in a two-generation cache.
+All four stores encode nodes with the same msgpackr codec (the logfile, LMDB and SQLite stores with
+shared record structures), which decodes 2–4× faster than `v8.deserialize` and does not depend on
+the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
+version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
+store and the plugin cache.) logfile and LMDB keep recently used nodes decoded in a two-generation
+cache, SQLite in an LRU cache.
 
 Engines that were measured and not packaged, in an earlier run with an earlier version of the same
 harness and the same nodes (older store code: compare within this table):
@@ -563,8 +564,8 @@ export default {
 ```
 
 - Nodes are encoded with [msgpackr](https://github.com/kriszyp/msgpackr) and shared record
-  structures (2–4× faster to decode than `v8.deserialize`) and appended in batches of 1,000, with
-  one write per batch.
+  structures when they are set (2–4× faster to decode than `v8.deserialize`) and appended in batches
+  of 1,000, with one write per batch.
 - A read is one positional read (`pread` of 8 KB, which holds most records; a 2–4 KB `pread` from
   the page cache takes about 1 µs) of the node's record, decoded on demand; larger records take a
   second read. The page cache is shared by all threads and processes, is not part of the build's
@@ -587,23 +588,26 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
-Things to know. Most of them apply to the LMDB and SQLite stores too (SQLite stores values with
-`v8.serialize` itself, and both start empty after a run that did not persist), and Gatsby also
-treats nodes as immutable:
+**Every store gives a node the same values.** The logfile, memory, LMDB and SQLite stores take a
+node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
+(structured clone), whether the node is read in the main thread or a query worker, before or after
+it was written:
 
-- **Nodes are immutable.** Writes are buffered and encoded in batches of 1,000. After that, reads
-  return the stored node, so mutating a node object without an action (`createNode`,
-  `createNodeField`, …) is not kept. Gatsby documents nodes as immutable. The memory store keeps such
-  mutations, because it holds the objects themselves.
+- **Nodes are immutable.** Changing a node object after it was set is not kept, in any store. Don't
+  change an object that `getNode()` returns either: depending on the store and its cache, the change
+  is kept, kept for a while or lost. Gatsby documents nodes as immutable too.
+- **Values**: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and
+  `Buffer`s (decoded as copies) are kept. Class instances lose their prototype, and `-0` and holes
+  in sparse arrays come back as `0` and `undefined`. An object with a `toJSON()` method is stored as
+  what that method returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with
+  msgpackr too. Functions, symbols and cyclic references don't reach the store: `createNode` and
+  `createNodeField` drop them, like Gatsby.
+
+Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
+(they start empty after a run that did not persist):
+
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
-- **Values are stored with msgpackr's structured clone extension**: plain data, `Date`, `Map`,
-  `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s (decoded as copies) and cyclic
-  references are kept. Class instances lose their prototype, functions are dropped (stored as
-  `undefined`), and `-0` and holes in sparse arrays come back as `0` and `undefined`. Unlike
-  `v8.serialize` (the memory and SQLite stores), an object with a `toJSON()` method is stored as what
-  that method returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr
-  too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing every post) take longer than with the memory store.
   Page queries that read a few nodes each are about as fast.
@@ -615,8 +619,8 @@ treats nodes as immutable:
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
   little-gatsby's cache is invalidated and when the format version changes.
 
-The **memory store** keeps every node in memory, and so does each query worker, which rebuilds the
-data layer from a node snapshot. With 20,000 posts it was faster when many queries read every node
+The **memory store** keeps every node in memory, decoded (the same values as in the other stores),
+and so does each query worker, which rebuilds the data layer from a node snapshot. With 20,000 posts it was faster when many queries read every node
 (one post edited: 1.4 s faster on Node; no difference with 2,000 posts); with 100,000 posts the
 logfile store was as fast or faster, with 1.4–2.5× less peak memory. See [Large
 sites](#large-sites-100k-pages).
@@ -682,6 +686,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   runtime, the logfile and memory datastores), the datastores
   [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) and
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
+  [`little-gatsby-redact`](../little-gatsby-redact) (TanStack Redact as the renderer),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
 

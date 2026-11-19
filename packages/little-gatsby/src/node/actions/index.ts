@@ -274,16 +274,25 @@ export function createNodeField(
   }
   node.fields[name] = value
   node.internal.fieldOwners[schemaFieldName] = pluginName
-  // keep the stored instance in sync when plugins mutate copies
-  if (stored && stored !== node) {
-    stored.fields = { ...stored.fields, [name]: value }
-    stored.internal.fieldOwners = { ...stored.internal.fieldOwners, [schemaFieldName]: pluginName }
-  }
+  // the stored node with the field, as a copy (sanitized like in createNode: functions, symbols
+  // and cycles are dropped, as in Gatsby)
+  let payload =
+    stored && stored !== node
+      ? {
+          ...stored,
+          fields: { ...stored.fields, [name]: value },
+          internal: {
+            ...stored.internal,
+            fieldOwners: { ...stored.internal.fieldOwners, [schemaFieldName]: pluginName },
+          },
+        }
+      : node
+  if (!isSerializable(payload)) payload = sanitize(payload)
   store.dispatch({
     ...actionOptions,
     type: "ADD_FIELD_TO_NODE",
     plugin,
-    payload: stored ?? node,
+    payload,
     addedField: name,
   })
 }
@@ -295,9 +304,14 @@ export function createParentChildLink(
   if (!parent || !child) throw new Error(`createParentChildLink requires "parent" and "child"`)
   if (!parent.children.includes(child.id)) parent.children.push(child.id)
   const stored = getNode(parent.id)
-  if (stored && stored !== parent && !stored.children.includes(child.id))
-    stored.children.push(child.id)
-  store.dispatch({ type: "ADD_CHILD_NODE_TO_PARENT_NODE", plugin, payload: stored ?? parent })
+  // (the stored node with the child, as a copy, like createNodeField)
+  const payload =
+    stored && stored !== parent
+      ? stored.children.includes(child.id)
+        ? stored
+        : { ...stored, children: [...stored.children, child.id] }
+      : parent
+  store.dispatch({ type: "ADD_CHILD_NODE_TO_PARENT_NODE", plugin, payload })
 }
 
 // ---------------------------------------------------------------------------

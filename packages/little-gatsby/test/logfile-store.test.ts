@@ -77,7 +77,7 @@ describe("LogFileDataStore (the default datastore)", () => {
     ds.close()
   })
 
-  it("keeps values that v8.serialize keeps, decoded Buffers are copies", async () => {
+  it("keeps the structured clone values of the nodes' codec, decoded Buffers are copies", async () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir })
     await ds.load()
