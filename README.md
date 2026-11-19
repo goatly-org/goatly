@@ -117,100 +117,95 @@ build, a warm build with nothing changed and a build with one post edited, on th
 machine with Node 22.23 and 3 query workers. Two rounds in opposite store order; mean wall time and
 peak PSS of the process tree:
 
-| 100k posts       | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
-| ---------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
-| memory (default) |  **190 s** |     5.2 GB | **19.5 s** |     2.0 GB |      **34.6 s** |     5.2 GB |
-| logfile          |      205 s | **2.3 GB** | **19.5 s** | **1.4 GB** |          37.2 s | **2.0 GB** |
-| LMDB             |      204 s |     3.0 GB |     20.2 s |     2.1 GB |          39.8 s |     2.8 GB |
-| shared-memory    |      207 s |     2.6 GB |     20.6 s |     1.7 GB |          39.2 s |     2.4 GB |
-| SQLite           |      209 s |     2.4 GB |     24.5 s |     1.6 GB |          42.4 s |     2.3 GB |
+| 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
+| ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
+| logfile (default) |  **186 s** | **2.3 GB** | **18.7 s** | **1.4 GB** |      **29.5 s** | **2.1 GB** |
+| memory            |      188 s |     5.2 GB |     18.9 s |     1.9 GB |          34.2 s |     5.3 GB |
+| LMDB              |      195 s |     3.1 GB |     19.7 s |     2.0 GB |          32.7 s |     2.9 GB |
+| SQLite            |      204 s |     2.4 GB |     23.8 s |     1.6 GB |          38.5 s |     2.3 GB |
 
-An earlier run with 200,000 posts (210,022 pages, 400k nodes) and on Bun, without the logfile store
-(the same machine type, slower that day: compare within this table):
+- **logfile** (the default) has the best numbers in every column. Its cold and warm builds are as
+  fast as the memory store's (the differences are within the spread between rounds), the build with
+  one post edited is 14% faster, and the peak memory is 2.2× lower on cold builds, 2.5× with one
+  post edited and 1.4× with nothing changed.
+- **memory** is no faster at this size: each query worker loads a copy of all nodes first, which
+  takes seconds and as much memory as the main thread's nodes (store operations below). It is
+  faster on smaller sites when many queries read every node: with 20,000 posts the logfile store's
+  build with one post edited took 1.4 s (20%) longer on Node (see Performance). With 200,000 posts
+  the memory store was the slowest (the earlier run below).
+- **LMDB** is 5% slower than logfile on cold and warm builds and 11% with one post edited. Its peak
+  PSS also counts the database pages mapped into the process, which the kernel can drop; its
+  anonymous memory is about logfile's.
+- **SQLite** peaks at about logfile's memory (3–12% more PSS), with cold builds 10% and incremental
+  builds 27–30% slower.
 
-| Posts | Datastore        | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
-| ----: | ---------------- | ------- | ---------: | -------: | ---------: | -------: |
-|  200k | memory (default) | Node    |      570 s |   9.6 GB |     73.0 s |   3.5 GB |
-|  200k | shared-memory    | Node    |      482 s |   4.4 GB |     48.6 s |   3.4 GB |
-|  200k | LMDB             | Node    |      552 s |   5.4 GB |     52.8 s |   3.7 GB |
-|  200k | SQLite           | Node    |      546 s |   3.5 GB |     64.2 s |   2.4 GB |
-|  100k | memory (default) | Bun     |      214 s |   5.1 GB |     18.9 s |   1.9 GB |
-|  100k | shared-memory    | Bun     |      235 s |   6.5 GB |     18.3 s |   2.5 GB |
-|  100k | LMDB             | Bun     |      220 s |   4.2 GB |     16.7 s |   2.3 GB |
-|  100k | SQLite           | Bun     |      221 s |   3.3 GB |     19.9 s |   1.8 GB |
+On Bun 1.4.4 (the same machine, one round per store) the logfile store was 14–16% faster than the
+memory store in all three builds, with 31–43% less peak memory:
 
-The **memory store** (default) keeps every node in memory, and so does each query worker, which
-rebuilds the data layer from a node snapshot. It handles these sizes:
+| 100k posts, Bun 1.4.4 | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
+| --------------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
+| logfile (default)     |  **151 s** | **3.0 GB** | **12.5 s** | **1.5 GB** |      **21.1 s** | **2.6 GB** |
+| memory                |      177 s |     5.3 GB |     14.6 s |     2.2 GB |          25.1 s |     4.5 GB |
 
-- The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's memory.
-  `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
-- The number of query workers depends on the free memory: each one needs about 1.25 × the main
-  thread's heap. If the configured number doesn't fit, the build uses fewer workers and says so.
-- The node snapshot for workers and the next build is written in chunks of 2,000 nodes, so it never
-  needs one buffer for all nodes.
-- Worker heap limits apply to the workers themselves (`LITTLE_GATSBY_WORKER_HEAP_MB` overrides them),
-  and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
-  default). Without that, V8 lets each heap grow to about 4× its live size before collecting.
+An earlier run with 200,000 posts (210,022 pages, about 600k nodes) and on Bun, before the logfile
+store existed (the same machine type, slower that day: compare within this table):
 
-Four packages keep nodes elsewhere. Query workers read those nodes instead of copying all of them,
-so all workers fit and start without rebuilding the data layer, and plugins in workers get node lists
-that load nodes only when read:
+| Posts | Datastore | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
+| ----: | --------- | ------- | ---------: | -------: | ---------: | -------: |
+|  200k | memory    | Node    |      570 s |   9.4 GB |     73.0 s |   3.4 GB |
+|  200k | LMDB      | Node    |      552 s |   5.2 GB |     52.8 s |   3.6 GB |
+|  200k | SQLite    | Node    |      546 s |   3.4 GB |     64.2 s |   2.4 GB |
+|  100k | memory    | Bun     |      214 s |   5.0 GB |     18.9 s |   1.8 GB |
+|  100k | LMDB      | Bun     |      220 s |   4.1 GB |     16.7 s |   2.2 GB |
+|  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
-|                   | [logfile](packages/little-gatsby-datastore-logfile) | [shared-memory](packages/little-gatsby-datastore-shared-memory) | [LMDB](packages/little-gatsby-datastore-lmdb) | [SQLite](packages/little-gatsby-datastore-sqlite) |
-| ----------------- | --------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache | RAM, msgpack-encoded, shared by all threads                     | a memory-mapped file                          | a SQLite file                                     |
-| Query workers     | load the index, read the same file                  | attach to the main thread's memory (no copy)                    | read the same file                            | read the same file                                |
-| Warm build start  | reads the index                                     | reads one file, decodes nothing                                 | reads a small index                           | reads a small index                               |
-| Memory            | bounded (OS page cache)                             | grows with the nodes (about 1.5 KB each), once for all threads  | bounded (OS page cache)                       | bounded (OS page cache)                           |
-| Native dependency | –                                                   | –                                                               | `lmdb` (prebuilt binaries)                    | – (built-in SQLite)                               |
+The differences between the stores are small because the datastore itself takes about 2% of a
+build's CPU time: Markdown takes about half, and the plugin cache (remark's ASTs in
+`.cache/caches.sqlite`) 7–9%. The stores that keep nodes out of memory pay with CPU when a query
+reads every node of a type (e.g. `createPages` listing every post), because they decode those
+nodes; the memory store pays with a copy of all nodes in every query worker.
 
-- **logfile** is the one to use for large sites: the fastest of the four and the lowest peak memory
-  of all five stores. Its warm builds are as fast as the memory store's, its cold builds as fast as
-  LMDB's, with 2.3–2.6× less peak memory than the memory store. No native dependency, and Bun is
-  fine (see below).
-- **LMDB** is about as fast on cold builds and a bit slower on incremental ones. Its peak PSS also
-  counts the database pages mapped into the process, which the kernel can drop (its heap is about
-  logfile's).
-- **shared-memory** has the fastest random reads and worker start (store operations below), but in
-  builds it is no faster than logfile and needs more memory. **Not on Bun for large sites:**
-  JavaScriptCore counts the shared memory towards every thread's heap size, which paces its garbage
-  collection, so each thread collects much later; with 100k posts the cold build peaked higher than
-  with the memory store.
-- **SQLite** has about the same heap as logfile and no native dependency; warm builds are the
-  slowest.
+How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
-The memory store stays the fastest for cold builds and for builds that re-run many queries, if the
-machine has the memory. The trade-off of the other four is CPU when queries read every node of a
-type, which makes `createPages` slower when it lists every post. The differences are small because
-the datastore itself takes about 2% of a build's CPU time: Markdown takes about half, and the plugin
-cache (remark's ASTs in `.cache/caches.sqlite`) 7–9%.
+|                   | logfile (default)                                   | memory                                   | [LMDB](packages/little-gatsby-datastore-lmdb) | [SQLite](packages/little-gatsby-datastore-sqlite) |
+| ----------------- | --------------------------------------------------- | ---------------------------------------- | --------------------------------------------- | ------------------------------------------------- |
+| Nodes live in     | an append-only file, read through the OS page cache | the heap of every thread                 | a memory-mapped file                          | a SQLite file                                     |
+| Query workers     | load the index, read the same file                  | load a copy of all nodes from a snapshot | read the same file                            | read the same file                                |
+| Warm build start  | reads the index                                     | reads and decodes every node             | reads a small index                           | reads a small index                               |
+| Heap per thread   | an index of about 0.3 KB per node                   | about 2.4 KB per node                    | an index of about 0.35 KB per node            | an index of about 0.3 KB per node                 |
+| Native dependency | –                                                   | –                                        | `lmdb` (prebuilt binaries)                    | – (built-in SQLite)                               |
 
-```ts
-// gatsby-config.ts
-import { logFileDataStore } from "little-gatsby-datastore-logfile"
-// or: import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
-// or: import { sharedMemoryDataStore } from "little-gatsby-datastore-shared-memory"
-// or: import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
-export default { datastore: logFileDataStore() }
-```
+Memory at these sizes:
+
+- The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
+  memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
+- The number of query workers depends on the free memory: with the memory store each one needs
+  about 1.25 × the main thread's heap, with the other stores about 512 MB. If the configured number
+  doesn't fit, the build uses fewer workers and says so.
+- The memory store writes its node snapshot (for the workers and the next build) in chunks of 2,000
+  nodes, so it never needs one buffer for all nodes.
+- Worker heap limits apply to the workers themselves (`LITTLE_GATSBY_WORKER_HEAP_MB` overrides
+  them), and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0`
+  for V8's default). Without that, V8 lets each heap grow to about 4× its live size before
+  collecting.
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`):
 
-|                                  | memory | logfile | shared-memory |    LMDB | SQLite |
-| -------------------------------- | -----: | ------: | ------------: | ------: | -----: |
-| Write all nodes + persist        |  1.0 s |   2.4 s |         2.2 s |   2.4 s |  4.5 s |
-| Load (warm build start)          |  1.6 s |  0.36 s |        0.49 s |  0.51 s |  1.4 s |
-| 100k random `getNode`            | 0.09 s |  0.62 s |        0.50 s |  0.78 s |  2.1 s |
-| Scan 100k `MarkdownRemark` nodes | 0.02 s |  0.60 s |        0.56 s |  0.53 s |  1.1 s |
-| 3 query workers loaded           |  4.4 s |  0.89 s |        0.73 s |   1.1 s |  2.1 s |
-| Memory added by 3 workers (RSS)  | 2.4 GB | 0.54 GB |       0.38 GB | 0.56 GB | 1.5 GB |
+|                                  |  memory | logfile |    LMDB |  SQLite |
+| -------------------------------- | ------: | ------: | ------: | ------: |
+| Write all nodes + persist        |   1.3 s |   2.8 s |   2.5 s |   5.0 s |
+| Load (warm build start)          |   1.7 s |  0.47 s |  0.56 s |   1.4 s |
+| 100k random `getNode`            |  0.09 s |  0.73 s |  0.71 s |   2.1 s |
+| Scan 100k `MarkdownRemark` nodes |  0.01 s |  0.72 s |  0.60 s |   1.2 s |
+| 3 query workers loaded           |   3.7 s |  0.86 s |   1.2 s |   2.3 s |
+| Heap after load                  | 0.68 GB | 0.09 GB | 0.10 GB | 0.08 GB |
+| Memory added by 3 workers (RSS)  |  2.4 GB | 0.44 GB | 0.56 GB |  1.5 GB |
 
-logfile, shared-memory and LMDB encode nodes with msgpackr and shared record structures, which
-decodes 2–4× faster than `v8.deserialize` (the memory and SQLite stores) and does not depend on the
-runtime: a cache written by Node.js is restored by Bun. They keep recently used nodes in a
-two-generation cache; a Map-based LRU, which the SQLite store uses, spends most of its time skipping
-deleted entries in V8.
+logfile and LMDB encode nodes with msgpackr and shared record structures, which decodes 2–4× faster
+than `v8.deserialize` (the memory and SQLite stores) and does not depend on the runtime: a cache
+written by Node.js is restored by Bun. Both keep recently used nodes decoded in a two-generation
+cache.
 
 Engines that were measured and not packaged, with the same harness and nodes:
 
@@ -250,9 +245,10 @@ Other limits that large sites hit, and what little-gatsby does about them:
   pages are only touched (the lazy stores answer from their digest indexes), and stale nodes are found
   through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 DATASTORE=logfile node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (`DATASTORE=logfile|shared-memory|lmdb|sqlite`, without it for the memory store). For the store operations,
-  build the site once with the memory store (e.g. 2,000 posts) and run `node datastores.mjs [--posts N]`.
+  `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  (`DATASTORE=memory|lmdb|sqlite` for the other stores). For the store operations, build the site
+  once with the memory store (`node generate.mjs 2000 && DATASTORE=memory FAST_HASH=1 pnpm build`)
+  and run `node datastores.mjs [--posts N]`.
 
 ### Incremental builds in Docker (buildx)
 
