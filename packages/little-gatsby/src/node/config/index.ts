@@ -117,12 +117,14 @@ export function proxyToVite(proxy: unknown): Record<string, ProxyOptions> | unde
   const out: Record<string, ProxyOptions> = {}
   for (const entry of entries) {
     const { prefix, url } = (entry ?? {}) as { prefix?: unknown; url?: unknown }
-    if (typeof prefix !== "string" || !prefix.startsWith("/") || typeof url !== "string" || !url) {
+    const base = typeof prefix === "string" ? prefix.replace(/\/+$/, "") : ""
+    // a prefix of "/" would send every request (pages, Vite's modules) to the backend
+    if (!base.startsWith("/") || typeof url !== "string" || !url) {
       reporter.panic(
-        `Invalid "proxy" in gatsby-config: ${JSON.stringify(entry)}. Each entry needs a "prefix" starting with "/" and a "url", e.g. { prefix: "/api", url: "http://localhost:3000" }.`,
+        `Invalid "proxy" in gatsby-config: ${JSON.stringify(entry)}. Each entry needs a "prefix" starting with "/" (other than "/" itself) and a "url", e.g. { prefix: "/api", url: "http://localhost:3000" }.`,
       )
     }
-    out[`^${escapeRegExp(prefix.replace(/\/+$/, ""))}/`] = {
+    out[`^${escapeRegExp(base)}/`] = {
       target: url.replace(/\/+$/, ""),
       changeOrigin: true,
     }

@@ -73,6 +73,8 @@ describe("unsupported Gatsby features", () => {
     freshState()
     expect(() => proxyToVite({ prefix: "api", url: "http://a" })).toThrow(/Invalid "proxy"/)
     expect(() => proxyToVite([{ prefix: "/api" }])).toThrow(/needs a "prefix".*and a "url"/)
+    // "/" would proxy every request, including the pages and Vite's own modules
+    expect(() => proxyToVite({ prefix: "/", url: "http://a" })).toThrow(/other than "\/" itself/)
   })
 
   it("fails page components that export getServerData (SSR)", async () => {
@@ -81,6 +83,9 @@ describe("unsupported Gatsby features", () => {
     const dir = tmp()
     const ssr = path.join(dir, "ssr.tsx")
     const reexport = path.join(dir, "reexport.js")
+    // the usual Gatsby page: JSX in a .js file, CommonJS or ESM
+    const jsxPage = path.join(dir, "jsx-page.js")
+    const cjsPage = path.join(dir, "cjs-page.js")
     const ok = path.join(dir, "ok.tsx")
     const notAPage = path.join(dir, "helper.ts")
     fs.writeFileSync(
@@ -91,19 +96,30 @@ describe("unsupported Gatsby features", () => {
       reexport,
       `const getServerData = async () => ({ props: {} })\nexport { getServerData }\nexport default () => null`,
     )
+    fs.writeFileSync(
+      jsxPage,
+      `import * as React from "react"\nexport default function Page({ serverData }) { return <p>{serverData.x}</p> }\nexport const getServerData = async () => ({ props: { x: 1 } })`,
+    )
+    fs.writeFileSync(
+      cjsPage,
+      `const React = require("react")\nmodule.exports = () => <p />\nexports.getServerData = async () => ({ props: {} })`,
+    )
     // mentions getServerData without exporting it
     fs.writeFileSync(ok, `// no getServerData here\nexport default function Page() { return null }`)
     fs.writeFileSync(notAPage, `export async function getServerData() { return {} }`)
 
     const error = vi.spyOn(reporter, "error").mockImplementation(() => {})
-    const result = await compileFiles([ssr, reexport, ok, notAPage], [ssr, reexport, ok])
-    expect(result.errors).toBe(2)
+    const pages = [ssr, reexport, jsxPage, cjsPage, ok]
+    const result = await compileFiles([...pages, notAPage], pages)
+    expect(result.errors).toBe(4)
     const messages = error.mock.calls.map((c) => reporter.formatError(c[0], c[1]))
-    expect(messages).toHaveLength(2)
+    expect(messages).toHaveLength(4)
     expect(messages[0]).toContain(`"${ssr}" exports getServerData`)
     expect(messages[0]).toMatch(/server-side rendering \(SSR\) is not supported/)
     expect(messages[0]).toMatch(/sourceNodes.*useEffect/s)
     expect(messages[1]).toContain(`"${reexport}" exports getServerData`)
+    expect(messages[2]).toContain(`"${jsxPage}" exports getServerData`)
+    expect(messages[3]).toContain(`"${cjsPage}" exports getServerData`)
   })
 
   it("fails with migration steps for gatsby-plugin-offline", async () => {

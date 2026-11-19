@@ -1,5 +1,17 @@
 import fs from "node:fs"
+import path from "node:path"
 import { parseSync } from "oxc-parser"
+
+/**
+ * oxc language of a source file. JavaScript files may contain JSX (as in Gatsby), which oxc only
+ * parses when asked to: with the language taken from a .js extension a file with JSX parses to nothing.
+ */
+export function sourceLang(file: string): "ts" | "tsx" | "jsx" {
+  const ext = path.extname(file)
+  if (ext === ".ts" || ext === ".mts" || ext === ".cts") return "ts"
+  if (ext === ".tsx") return "tsx"
+  return "jsx"
+}
 
 /**
  * Statically detects the exported names of an ESM or CommonJS module without running it.
@@ -17,7 +29,7 @@ export function getStaticExports(file: string, code?: string): string[] {
   const names = new Set<string>()
   let result
   try {
-    result = parseSync(file, code)
+    result = parseSync(file, code, { lang: sourceLang(file) } as any)
   } catch {
     return []
   }
