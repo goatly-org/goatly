@@ -1,6 +1,6 @@
 import path from "node:path"
 import MagicString from "magic-string"
-import { parseSync } from "oxc-parser"
+import { parseSync, Visitor } from "oxc-parser"
 import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
 
@@ -92,37 +92,29 @@ const REQUIRE_INTEROP = `function __lg_interop(ns) { if (ns && ns.default !== un
  * found statically (`exports.a = `, `module.exports = { a, b }`) also become named exports, so
  * ESM modules can `import { a } from` it, as with bundlers.
  */
-export function transformCommonJsApiFile(code: string, file?: string) {
+export function transformCommonJsApiFile(code: string, file?: string): string | null {
   const named = file
     ? getStaticExports(file, code).filter(
         (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" && name !== "__esModule",
       )
     : []
+  const calls = findStaticRequires(code, file ?? "module.cjs", "commonjs")
+  if (!calls) return null // a syntax error: left to Vite's transform, which reports it
   const imports: string[] = []
-  let i = 0
-  const requireImport = (spec: string) => {
-    const local = `__lg_req_${i++}`
-    imports.push(`import * as ${local}__ns from ${JSON.stringify(spec)};`)
+  const s = new MagicString(code)
+  calls.forEach((call, i) => {
+    const local = `__lg_req_${i}`
+    imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
     imports.push(`const ${local} = __lg_interop(${local}__ns);`)
-    return local
-  }
-  const calls = findStaticRequires(code, file ?? "module.cjs")
-  let body: string
-  if (calls) {
-    const s = new MagicString(code)
-    for (const call of calls) s.overwrite(call.start, call.end, requireImport(call.spec))
-    body = s.toString()
-  } else {
-    // does not parse (e.g. sloppy-mode-only syntax): match the calls textually
-    body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) =>
-      requireImport(spec),
-    )
-  }
+    s.overwrite(call.start, call.end, local)
+  })
+  // a function body, as Node.js runs CommonJS: top-level `return` works and `this` is `exports`
   return `${imports.join("\n")}
 ${REQUIRE_INTEROP}
 const module = { exports: {} };
-const exports = module.exports;
-${body}
+(function (exports, module) {
+${s.toString()}
+}).call(module.exports, module.exports, module);
 export default module.exports;
 ${named.map((name, i) => `const __lg_export_${i} = module.exports[${JSON.stringify(name)}];`).join("\n")}
 ${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}`).join(", ")} };` : ""}
@@ -140,7 +132,7 @@ ${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}
 export function transformRequireInEsm(code: string, id: string) {
   if (!/\brequire\s*\(/.test(code)) return null
   const file = id.split("?")[0]!
-  const calls = findStaticRequires(code, file, { requireModuleSyntax: true })
+  const calls = findStaticRequires(code, file, "module")
   if (!calls?.length) return null
   const s = new MagicString(code)
   const locals = new Map<string, string>()
@@ -160,95 +152,80 @@ export function transformRequireInEsm(code: string, id: string) {
 }
 
 const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
-const isFunction = (n: any) =>
-  n?.type === "FunctionDeclaration" ||
-  n?.type === "FunctionExpression" ||
-  n?.type === "ArrowFunctionExpression"
-
-/**
- * Whether a scope (the program or a function) binds `require` itself: a parameter, or a
- * declaration in its body outside nested functions (block scoping is not distinguished).
- */
-function bindsRequire(scope: any): boolean {
-  if (isFunction(scope) && scope.params?.some(isRequireId)) return true
-  let found = false
-  const visit = (node: any) => {
-    if (found || !node || typeof node !== "object") return
-    if (Array.isArray(node)) {
-      node.forEach(visit)
-      return
-    }
-    if (
-      ((node.type === "VariableDeclarator" ||
-        node.type === "FunctionDeclaration" ||
-        node.type === "ClassDeclaration") &&
-        isRequireId(node.id)) ||
-      (node.type?.startsWith("Import") &&
-        node.type.endsWith("Specifier") &&
-        isRequireId(node.local)) ||
-      (node.type === "CatchClause" && isRequireId(node.param))
-    ) {
-      found = true
-      return
-    }
-    if (isFunction(node)) return // its own scope (its name, if any, was checked above)
-    for (const key in node) {
-      if (key === "start" || key === "end" || key === "type") continue
-      const v = node[key]
-      if (v && typeof v === "object") visit(v)
-    }
-  }
-  visit(scope.body)
-  return found
-}
 
 /**
  * The `require("x")` calls with a static string (or a template literal without expressions) that
- * refer to the global `require`, i.e. not in a scope that binds `require` itself. `null` if the
- * code does not parse, or (with `requireModuleSyntax`) has no import/export statements.
+ * refer to the global `require`, not to one a surrounding scope binds (a parameter, or a declaration
+ * in the function or file outside nested functions; block scoping is not distinguished). `null` if
+ * the code does not parse, or (for `"module"`) has no import/export statements.
  */
 function findStaticRequires(
   code: string,
   file: string,
-  opts: { requireModuleSyntax?: boolean } = {},
+  sourceType: "module" | "commonjs",
 ): { start: number; end: number; spec: string }[] | null {
   let parsed: any
   try {
-    parsed = parseSync(file, code, { lang: langFor(file) } as any)
+    // "commonjs" accepts top-level `return`
+    parsed = parseSync(file, code, { lang: langFor(file), sourceType } as any)
   } catch {
     return null
   }
   if (parsed.errors?.length) return null
-  if (opts.requireModuleSyntax && !parsed.module?.hasModuleSyntax) return null
+  if (sourceType === "module" && !parsed.module?.hasModuleSyntax) return null
+  const program = parsed.program
+
+  // 1. the scopes (the program and functions) that bind `require`
+  const binding = new Set<any>()
+  const scopes: any[] = [program]
+  const bind = (n: any) => isRequireId(n) && binding.add(scopes[scopes.length - 1])
+  const enterFn = (fn: any) => {
+    scopes.push(fn)
+    if (fn.params.some(isRequireId)) binding.add(fn)
+  }
+  const exitFn = () => scopes.pop()
+  new Visitor({
+    FunctionDeclaration(fn) {
+      bind(fn.id) // in the enclosing scope
+      enterFn(fn)
+    },
+    "FunctionDeclaration:exit": exitFn,
+    FunctionExpression: enterFn,
+    "FunctionExpression:exit": exitFn,
+    ArrowFunctionExpression: enterFn,
+    "ArrowFunctionExpression:exit": exitFn,
+    VariableDeclarator: (n) => bind(n.id),
+    ClassDeclaration: (n) => bind(n.id),
+    CatchClause: (n) => bind(n.param),
+    ImportSpecifier: (n) => bind(n.local),
+    ImportDefaultSpecifier: (n) => bind(n.local),
+    ImportNamespaceSpecifier: (n) => bind(n.local),
+  }).visit(program)
+  if (binding.has(program)) return []
+
+  // 2. calls outside those scopes
   const calls: { start: number; end: number; spec: string }[] = []
-  const visit = (node: any) => {
-    if (!node || typeof node !== "object") return
-    if (Array.isArray(node)) {
-      node.forEach(visit)
-      return
-    }
-    if (isFunction(node) && bindsRequire(node)) return
-    if (node.type === "CallExpression" && isRequireId(node.callee) && node.arguments.length === 1) {
-      const arg = node.arguments[0]
+  let shadowed = 0
+  const enter = (fn: any) => binding.has(fn) && shadowed++
+  const exit = (fn: any) => binding.has(fn) && shadowed--
+  new Visitor({
+    FunctionDeclaration: enter,
+    "FunctionDeclaration:exit": exit,
+    FunctionExpression: enter,
+    "FunctionExpression:exit": exit,
+    ArrowFunctionExpression: enter,
+    "ArrowFunctionExpression:exit": exit,
+    CallExpression(node) {
+      if (shadowed || !isRequireId(node.callee) || node.arguments.length !== 1) return
+      const arg: any = node.arguments[0]
       const spec =
         arg.type === "Literal" && typeof arg.value === "string"
           ? arg.value
           : arg.type === "TemplateLiteral" && arg.expressions.length === 0
             ? arg.quasis[0].value.cooked
             : null
-      if (spec != null) {
-        calls.push({ start: node.start, end: node.end, spec })
-        return
-      }
-    }
-    for (const key in node) {
-      if (key === "start" || key === "end" || key === "type") continue
-      const v = node[key]
-      if (v && typeof v === "object") visit(v)
-    }
-  }
-  const program = parsed.program
-  if (bindsRequire(program)) return []
-  visit(program)
+      if (spec != null) calls.push({ start: node.start, end: node.end, spec })
+    },
+  }).visit(program)
   return calls
 }

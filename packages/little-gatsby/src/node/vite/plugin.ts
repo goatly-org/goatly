@@ -202,8 +202,11 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
           !file.includes("/.cache/vite/") &&
           isCommonJsSource(code)
         ) {
-          code = transformCommonJsApiFile(code, file)
-          result = { code }
+          const converted = transformCommonJsApiFile(code, file)
+          if (converted != null) {
+            code = converted
+            result = { code }
+          }
         } else if (
           isServe &&
           (isUserFile(file) || apiFilePattern.test(file)) &&

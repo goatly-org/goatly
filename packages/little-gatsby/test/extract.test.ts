@@ -52,7 +52,8 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     ).toBeNull()
   })
   it("converts CommonJS modules to ESM with named exports for the names found statically", () => {
-    const convert = (code: string) => transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")
+    const convert = (code: string) =>
+      transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")!
     const listed = convert(
       `function localizedPath() { return "/de/" }\nconst lang = "de"\nmodule.exports = { localizedPath, lang, "not-an-identifier": 1 }`,
     )
@@ -123,7 +124,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
         `exports.a = a`,
       ].join("\n"),
       "/x/node_modules/p/index.js",
-    )
+    )!
     expect(out).toContain(`import * as __lg_req_0__ns from "./a";`)
     expect(out).toContain("const a = __lg_req_0")
     expect(out.match(/^import /gm)).toHaveLength(1)
@@ -134,10 +135,23 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(
       transformCommonJsApiFile(`var require = window.req\nexports.a = require("./a")`, "/x.js"),
     ).not.toContain("import ")
-    // falls back to matching textually when the file does not parse
-    expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toContain(
-      `from "./a"`,
-    )
+    // a syntax error is left to Vite's transform, which reports it
+    expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toBe(null)
+  })
+  it("runs converted CommonJS code like Node.js does (top-level return, this === exports)", async () => {
+    const out = transformCommonJsApiFile(
+      [
+        `exports.self = this === exports`,
+        `exports.a = 1`,
+        `if (typeof window === "undefined") return`,
+        `exports.b = 2`,
+      ].join("\n"),
+      "/x/node_modules/p/index.js",
+    )!
+    const url = `data:text/javascript,${encodeURIComponent(out)}`
+    const mod = await import(/* @vite-ignore */ url)
+    expect(mod.default).toEqual({ self: true, a: 1 })
+    expect(mod.a).toBe(1)
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(
