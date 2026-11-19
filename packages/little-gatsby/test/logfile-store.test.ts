@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Worker } from "node:worker_threads"
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 import { LogFileDataStore, logFileDataStore } from "../src/node/datastore/logfile"
 import type { Node } from "../src/node/types"
 
@@ -545,6 +545,33 @@ describe("LogFileDataStore (the default datastore)", () => {
       expect(third.getNode(`b${i}`)![`other${i % 7}`]).toEqual({ y: i })
     }
     third.close()
+  })
+
+  it("writes a snapshot after an index write that failed, with the writes made meanwhile", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 10; i++) ds.setNode(node(`n${i}`, "T", { v: 0 }))
+    await ds.persist()
+    ds.setNode(node("a", "T", { v: 1 }))
+    // (the index log's first frame: a new file)
+    const write = vi.spyOn(fs.promises, "writeFile").mockRejectedValueOnce(new Error("disk full"))
+    const writing = ds.persist()
+    ds.setNode(node("late", "T", { v: 1 }))
+    await expect(writing).rejects.toThrow("disk full")
+    write.mockRestore()
+    ds.deleteNode(ds.getNode("n3")!)
+    await ds.persist()
+    ds.close()
+    const next = new LogFileDataStore({ dir })
+    expect(await next.load()).toBe(true)
+    expect([next.getNode("a")?.v, next.getNode("late")?.v, next.getNode("n3")]).toEqual([
+      1,
+      1,
+      undefined,
+    ])
+    expect(next.countNodes()).toBe(11)
+    next.close()
   })
 
   it("is read by worker threads (read-only, the persisted state)", async () => {
