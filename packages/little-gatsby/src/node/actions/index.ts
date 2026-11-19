@@ -94,6 +94,19 @@ function sanitize(value: any, seen = new WeakSet<object>()): any {
   return out
 }
 
+const ALLOWED_INTERNAL = new Set([
+  "type",
+  "contentDigest",
+  "mediaType",
+  "content",
+  "description",
+  "ignoreType",
+  "counter",
+  "contentFilePath",
+  "owner",
+  "fieldOwners",
+])
+
 function validateNode(node: any): string | undefined {
   if (typeof node.id !== "string" || !node.id) return `"id" must be a non-empty string`
   if (!Array.isArray(node.children) || node.children.some((c: unknown) => typeof c !== "string")) {
@@ -106,19 +119,8 @@ function validateNode(node: any): string | undefined {
   if (typeof i.type !== "string" || !i.type) return `"internal.type" must be a non-empty string`
   if (typeof i.contentDigest !== "string" || !i.contentDigest)
     return `"internal.contentDigest" must be a string`
-  const allowed = new Set([
-    "type",
-    "contentDigest",
-    "mediaType",
-    "content",
-    "description",
-    "ignoreType",
-    "counter",
-    "contentFilePath",
-    "owner",
-    "fieldOwners",
-  ])
-  for (const key of Object.keys(i)) if (!allowed.has(key)) return `"internal.${key}" is not allowed`
+  for (const key of Object.keys(i))
+    if (!ALLOWED_INTERNAL.has(key)) return `"internal.${key}" is not allowed`
   if (i.content !== undefined && typeof i.content !== "string")
     return `"internal.content" must be a string`
   return undefined
@@ -130,11 +132,20 @@ const reportedValidationErrors = new Set<string>()
 // Node actions
 // ---------------------------------------------------------------------------
 
+function touchNodeActions(
+  id: string,
+  typeName: string,
+  plugin: ActionPlugin | null | undefined,
+  actionOptions: ActionOptions,
+): { actions: Action[]; created?: Node } {
+  return { actions: [{ ...actionOptions, type: "TOUCH_NODE", plugin, payload: id, typeName }] }
+}
+
 function createNodeActions(
   nodeInput: any,
   plugin?: ActionPlugin | null,
   actionOptions: ActionOptions = {},
-): Action[] | undefined {
+): { actions: Action[]; created?: Node } | undefined {
   if (!nodeInput || typeof nodeInput !== "object") {
     reporter.error(`The node passed to the "createNode" action creator must be an object`)
     return undefined
@@ -167,8 +178,6 @@ function createNodeActions(
       `Plugins creating nodes can not set data on the reserved field "fields" as this is reserved for plugins which wish to extend your nodes.\n\nNode:\n${JSON.stringify(node, null, 4)}\n\nPlugin that created the node:\n${JSON.stringify(plugin?.name)}`,
     )
   }
-  if (!isSerializable(node)) node = sanitize(node)
-
   // type ownership
   const type = node.internal.type
   const owner = typeOwners.get(type)
@@ -178,25 +187,24 @@ function createNodeActions(
     )
   } else if (plugin && !owner) typeOwners.set(type, plugin.name)
 
-  // unchanged: only touched (lazy stores answer this without loading the node)
+  // unchanged: only touched (lazy stores answer this without loading the node). Most nodes of warm
+  // builds: they are not stored, so they are not checked for values that cannot be stored
   const ds = getDataStore()
-  const touch = () => [
-    { ...actionOptions, type: "TOUCH_NODE", plugin, payload: node.id, typeName: type },
-  ]
   if (
     typeof ds.getNodeDigest === "function" &&
     ds.getNodeDigest(node.id) === node.internal.contentDigest &&
     nodeTypeOf(node.id) === type
   )
-    return touch()
+    return touchNodeActions(node.id, type, plugin, actionOptions)
   const oldNode = getNode(node.id)
   if (
     oldNode &&
     oldNode.internal.contentDigest === node.internal.contentDigest &&
-    oldNode.internal.type === node.internal.type
+    oldNode.internal.type === type
   ) {
-    return touch()
+    return touchNodeActions(node.id, type, plugin, actionOptions)
   }
+  if (!isSerializable(node)) node = sanitize(node)
   const actions: Action[] = []
   if (oldNode) {
     for (const child of findDescendants(oldNode.children)) {
@@ -211,7 +219,7 @@ function createNodeActions(
   }
   node.internal.counter = nextNodeCounter()
   actions.push({ ...actionOptions, type: "CREATE_NODE", plugin, oldNode, payload: node })
-  return actions
+  return { actions, created: node }
 }
 
 export function createNode(
@@ -219,12 +227,11 @@ export function createNode(
   plugin?: ActionPlugin | null,
   actionOptions: ActionOptions = {},
 ): Promise<unknown> {
-  const actions = createNodeActions(node, plugin, actionOptions)
-  if (!actions) return Promise.resolve(undefined)
-  store.dispatch(actions)
-  const created = actions.find((a) => a.type === "CREATE_NODE")
-  if (!created) return Promise.resolve(undefined)
-  return runOnCreateNode(created.payload as Node, actionOptions.traceId, actionOptions.parentSpan)
+  const result = createNodeActions(node, plugin, actionOptions)
+  if (!result) return Promise.resolve(undefined)
+  store.dispatch(result.actions)
+  if (!result.created) return Promise.resolve(undefined)
+  return runOnCreateNode(result.created, actionOptions.traceId, actionOptions.parentSpan)
 }
 
 export function deleteNode(nodeOrId: any, plugin?: ActionPlugin | null) {

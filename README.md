@@ -321,6 +321,9 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   the HTML of their pages, so query results never have to be transferred back.
 - An in-memory query engine with lazily built `eq` indexes, a result cache for list queries
   (pagination, tags) and materialization of resolver fields only when filters or sorts need them.
+  `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
+  invalidated per node type: the page node of a `createPage` between two queries of `createPages`
+  keeps the caches of every other type.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes

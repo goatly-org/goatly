@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -13,9 +14,15 @@ import {
   classifyPages,
   computeNodeStates,
   createQueryState,
+  currentNodeStates,
+  hashString,
   nodeDigest,
   pageQueryHash,
+  readQueryState,
   serializeDependencies,
+  writeQueryState,
+  type NodeChanges,
+  type NodeStates,
   type QueryState,
 } from "../src/node/build/incremental"
 import { generatePageDataPath } from "../src/node/utils/paths"
@@ -279,20 +286,27 @@ describe("incremental query running", () => {
     expect(classify(nodesA)).toEqual(["/b/"])
   })
 
-  it("applies the node changes of a run to the previous digests", () => {
-    const previous = computeNodeStates(nodesA)
-    const changed = node("Post", "a", { v: 2 })
-    const states = applyNodeChanges(
-      previous,
+  it("applies the node changes of a run to the previous digests (in place)", () => {
+    const states = computeNodeStates(nodesA)
+    const changedA = node("Post", "a", { v: 2 })
+    const changed: NodeChanges = { nodes: new Set(), types: new Set() }
+    const count = applyNodeChanges(
+      states,
+      3,
       new Map<string, [string, string] | null>([
-        ["a", [nodeDigest(changed), "Post"]],
+        ["a", [nodeDigest(changedA), "Post"]],
         ["b", null],
         ["new", ["d", "Tag"]],
+        ["t", states.t!], // unchanged
+        ["gone", null], // created and deleted by this run
       ]),
+      changed,
     )
     expect(Object.keys(states).sort()).toEqual(["a", "new", "t"])
-    expect(states.a).toEqual([nodeDigest(changed), "Post"])
-    expect(previous.b).toBeDefined() // not mutated
+    expect(count).toBe(3)
+    expect(states.a).toEqual([nodeDigest(changedA), "Post"])
+    expect([...changed.nodes].sort()).toEqual(["a", "b", "new"])
+    expect([...changed.types].sort()).toEqual(["Post", "Tag"])
   })
 
   it("sees createNodeField and parent/children changes", () => {
@@ -317,5 +331,232 @@ describe("incremental query running", () => {
     few.addNode("b")
     few.addNode("a")
     expect(serializeDependencies(few, types)).toEqual({ n: ["a", "b"], c: [] })
+  })
+})
+
+describe("node state digests", () => {
+  it("hashes exactly like createHash (persisted digests stay valid)", () => {
+    const reference = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16)
+    let seed = 1
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    const inputs = ["", "a", "ä€😀", "\ud800 lone surrogate", "x".repeat(100_000)]
+    for (let i = 0; i < 1000; i++) {
+      const length = Math.floor(random() * 200)
+      // ASCII, Latin-1, BMP and astral code points
+      const max = [0x80, 0x100, 0xd800, 0x10ffff][i % 4]!
+      let s = ""
+      for (let k = 0; k < length; k++) s += String.fromCodePoint(Math.floor(random() * max))
+      inputs.push(s)
+    }
+    for (const s of inputs) expect(hashString(s)).toBe(reference(s))
+  })
+})
+
+describe("incremental node states", () => {
+  const publicDir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-node-states-"))
+  afterAll(() => fs.rmSync(publicDir, { recursive: true, force: true }))
+  const query = "query { x }"
+  const pages = Array.from({ length: 24 }, (_, i) => ({
+    path: `/p${i}/`,
+    componentPath: "/t.js",
+    context: { i },
+  })) as unknown as Page[]
+  for (const page of pages) {
+    const file = generatePageDataPath(publicDir, page.path)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, "{}")
+  }
+  const ids = [
+    "__proto__",
+    "constructor",
+    "toString",
+    ...Array.from({ length: 40 }, (_, i) => `n${i}`),
+  ]
+  const types = ["A", "B", "C"]
+  // digests of nodes with these content digests (what reading all nodes computes)
+  const contents = ["c0", "c1", "c2"]
+  const digests = contents.map((c) =>
+    nodeDigest({ parent: null, children: [], internal: { contentDigest: c } } as unknown as Node),
+  )
+  const copy = (states: NodeStates): NodeStates => Object.assign(Object.create(null), states)
+  const entries = (states: NodeStates) =>
+    Object.entries(states).sort(([a], [b]) => (a < b ? -1 : 1))
+  const sorted = (changed: NodeChanges | undefined) => ({
+    nodes: [...changed!.nodes].sort(),
+    types: [...changed!.types].sort(),
+  })
+  const store = (states: NodeStates) => ({
+    countNodes: () => Object.keys(states).length,
+    iterateNodes: () =>
+      Object.entries(states).map(
+        ([id, [digest, type]]) =>
+          ({
+            id,
+            parent: null,
+            children: [],
+            internal: { type, contentDigest: contents[digests.indexOf(digest)] },
+          }) as Node,
+      ),
+  })
+
+  // the previous algorithm: a copy with the changes applied, all nodes compared
+  function reference(
+    previous: QueryState,
+    changes: Map<string, [string, string] | null>,
+    actual: NodeStates,
+  ) {
+    let states = copy(previous.nodes)
+    for (const [id, state] of changes) {
+      if (state) states[id] = state
+      else delete states[id]
+    }
+    if (Object.keys(states).length !== Object.keys(actual).length) states = copy(actual)
+    const changed: NodeChanges = { nodes: new Set(), types: new Set() }
+    for (const id in states) {
+      const [digest, type] = states[id]!
+      const before = previous.nodes[id]
+      if (before && before[0] === digest && before[1] === type) continue
+      changed.nodes.add(id)
+      changed.types.add(type)
+      if (before) changed.types.add(before[1])
+    }
+    for (const id in previous.nodes) {
+      if (states[id]) continue
+      changed.nodes.add(id)
+      changed.types.add(previous.nodes[id]![1])
+    }
+    return { states, changed }
+  }
+  const classify = (previous: QueryState, nodes: NodeStates, changed: NodeChanges) =>
+    classifyPages({
+      pages,
+      componentQueries: { "/t.js": query },
+      previous,
+      nodes,
+      changed,
+      schemaHash: "schema",
+      publicDir,
+    })
+      .dirty.map((p) => p.path)
+      .sort()
+
+  it("classifies like comparing all nodes (seeded random changes)", () => {
+    let seed = 42
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]!
+    const state = (): [string, string] => [pick(digests), pick(types)]
+    let fallbacks = 0
+    for (let round = 0; round < 300; round++) {
+      const previous = createQueryState("schema", Object.create(null))
+      for (const id of ids) if (random() < 0.6) previous.nodes[id] = state()
+      if (random() < 0.5) previous.nodeCount = Object.keys(previous.nodes).length
+      for (const page of pages) {
+        const r = random()
+        if (r < 0.1) continue // new page
+        previous.pages[page.path] = {
+          q: r < 0.15 ? "other" : pageQueryHash(page, query),
+          r: "r",
+          n: ids.filter(() => random() < 0.08),
+          c: r > 0.9 ? ["*"] : types.filter(() => random() < 0.2),
+        }
+      }
+      // this run: creates (also unchanged and retyped), deletes, delete + recreate
+      const live = copy(previous.nodes)
+      const changes = new Map<string, [string, string] | null>()
+      const steps = Math.floor(random() * 12)
+      for (let i = 0; i < steps; i++) {
+        const id = pick(ids)
+        const r = random()
+        if (live[id] && r < 0.35) {
+          delete live[id]
+          changes.set(id, null)
+        } else {
+          live[id] = r < 0.5 && live[id] ? live[id]! : state()
+          changes.set(id, live[id]!)
+        }
+      }
+      // sometimes the store has changes that were not recorded (e.g. restored without actions)
+      const actual = copy(live)
+      if (random() < 0.3) {
+        const id = pick(ids)
+        if (actual[id] && random() < 0.5) delete actual[id]
+        else actual[id] = state()
+      }
+      const expected = reference(previous, changes, actual)
+      const base = { ...previous, nodes: copy(previous.nodes) }
+      const current = currentNodeStates({ base, restored: true, changes, store: store(actual) })
+      const counted = Object.keys(expected.states).length
+      if (Object.keys(live).length === Object.keys(actual).length) {
+        // consistent count: exactly the same result
+        expect(entries(current.states)).toEqual(entries(expected.states))
+        expect(current.count).toBe(counted)
+        expect(sorted(current.changed)).toEqual(sorted(expected.changed))
+        expect(classify(previous, current.states, current.changed!)).toEqual(
+          classify(previous, expected.states, expected.changed),
+        )
+      } else {
+        // all nodes read: at least the same changes and dirty pages
+        fallbacks++
+        expect(entries(current.states)).toEqual(entries(actual))
+        expect(current.count).toBe(counted)
+        for (const id of expected.changed.nodes) expect(current.changed!.nodes).toContain(id)
+        for (const type of expected.changed.types) expect(current.changed!.types).toContain(type)
+        const dirty = classify(previous, current.states, current.changed!)
+        for (const p of classify(previous, expected.states, expected.changed))
+          expect(dirty).toContain(p)
+      }
+    }
+    expect(fallbacks).toBeGreaterThan(10)
+  })
+
+  it("starts cold builds from the recorded changes", () => {
+    const changes = new Map<string, [string, string] | null>([
+      ["a", ["d1", "A"]],
+      ["b", null],
+    ])
+    const consistent = currentNodeStates({
+      base: null,
+      restored: false,
+      changes,
+      store: { countNodes: () => 1, iterateNodes: () => [] },
+    })
+    expect(consistent).toEqual({ states: { a: ["d1", "A"] }, count: 1 })
+    const nodes = [node("A", "a", { v: 1 }), node("B", "x", { v: 1 })]
+    const inconsistent = currentNodeStates({
+      base: null,
+      restored: false,
+      changes,
+      store: { countNodes: () => 2, iterateNodes: () => nodes },
+    })
+    expect(inconsistent.states).toEqual(computeNodeStates(nodes))
+    expect(inconsistent.count).toBe(2)
+    expect(inconsistent.changed).toBeUndefined()
+  })
+
+  it("reads node ids like __proto__ and constructor from the saved state", async () => {
+    const file = path.join(publicDir, "query-state.json")
+    const saved = createQueryState("schema", Object.create(null), 2)
+    saved.nodes["__proto__"] = ["d1", "A"]
+    saved.nodes["toString"] = ["d1", "B"]
+    await writeQueryState(file, saved)
+    const previous = readQueryState(file)!
+    expect(Object.keys(previous.nodes).sort()).toEqual(["__proto__", "toString"])
+    expect(previous.nodeCount).toBe(2)
+    const changes = new Map<string, [string, string] | null>([
+      ["__proto__", null],
+      ["constructor", ["d1", "C"]],
+    ])
+    const current = currentNodeStates({
+      base: previous,
+      restored: true,
+      changes,
+      store: { countNodes: () => 2, iterateNodes: () => [] },
+    })
+    expect(current.count).toBe(2)
+    expect(Object.keys(current.states).sort()).toEqual(["constructor", "toString"])
+    expect(sorted(current.changed)).toEqual({
+      nodes: ["__proto__", "constructor"],
+      types: ["A", "C"],
+    })
   })
 })
