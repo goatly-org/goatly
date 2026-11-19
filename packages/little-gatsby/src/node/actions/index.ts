@@ -17,6 +17,15 @@ interface ActionOptions {
   [key: string]: unknown
 }
 
+/**
+ * traceId of develop's createPagesStatefully runs (when page files are added or removed). Like the
+ * initial run's, its pages belong to the plugin that created them: develop's createPages refresh
+ * leaves them alone. (Gatsby's page-creator keeps its own watcher and creates them with the actions
+ * of the initial run instead.)
+ */
+export const DEV_STATEFUL_TRACE_ID = "dev-createPagesStatefully"
+const statefulTraceIds = new Set(["initial-createPagesStatefully", DEV_STATEFUL_TRACE_ID])
+
 const typeOwners = new Map<string, string>()
 const componentExistsCache = new Map<string, boolean>()
 const reservedContextFields = [
@@ -392,7 +401,7 @@ export function createPage(
     component,
     componentPath: component,
     componentChunkName: generateComponentChunkName(component, program.directory),
-    isCreatedByStatefulCreatePages: actionOptions.traceId === "initial-createPagesStatefully",
+    isCreatedByStatefulCreatePages: statefulTraceIds.has(actionOptions.traceId!),
     context: page.context || {},
     updatedAt: Date.now(),
     pluginCreator___NODE: (plugin?.id as string) ?? "",
