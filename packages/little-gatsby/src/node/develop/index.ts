@@ -170,11 +170,6 @@ export async function develop(options: DevelopOptions) {
     .filter(Boolean) as string[]
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
-    // the scan starts at the pages and gatsby-browser files, which may have JSX in .js files
-    rolldownOptions: {
-      ...viteConfig.optimizeDeps?.rolldownOptions,
-      moduleTypes: { ".js": "jsx", ...viteConfig.optimizeDeps?.rolldownOptions?.moduleTypes },
-    },
     entries: [
       ...new Set([
         ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),

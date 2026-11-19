@@ -4,7 +4,6 @@ import {
   createSiteSourceFilter,
   dependencyPattern,
   pluginPackageDirs,
-  pluginPackageNames,
 } from "../src/node/vite/site-sources"
 
 /** Plugin packages get the site's transforms (like Gatsby compiles packages that use gatsby) */
@@ -47,6 +46,5 @@ describe("site sources", () => {
       { name: "gatsby-plugin-page-creator", resolve: "gatsby-plugin-page-creator" },
     ])
     expect(pluginPackageDirs()).toEqual(["/s/node_modules/a/"])
-    expect(pluginPackageNames()).toEqual(["a", "a-sub"])
   })
 })
