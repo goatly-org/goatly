@@ -1,0 +1,70 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // Gatsby's static/ directory: copied to the site as is, not modules
+  "ignoreFiles": ["{examples,packages/*/test/fixtures}/*/static/**"],
+  "ignoreIssues": {
+    // each package exports its factory both named and as the default export
+    "packages/*/src/index.ts": ["duplicates"],
+    "packages/*/types/*.d.ts": ["duplicates"],
+    "packages/little-gatsby/src/node/reporter.ts": ["duplicates"],
+    // withAssetPrefix: Gatsby's alias of withPrefix
+    "packages/little-gatsby/src/compat/gatsby-node-entry.ts": ["duplicates"],
+  },
+  "workspaces": {
+    ".": {},
+    "examples/benchmark": {
+      // benchmark scripts, run with node (see README.md)
+      "entry": ["*.mjs"],
+    },
+    "packages/little-gatsby": {
+      // tsdown builds every file of src/ (unbundle), its entry glob would make them all entries:
+      // the modules that are imported or loaded by path from outside of src/ instead
+      "entry": [
+        // package.json exports, the Vite config (runtime modules) and renderer runtime modules
+        "src/runtime/{index,client-entry,ssr,head-tags,default-html,preamble}.{ts,tsx}",
+        "src/runtime/router/index.tsx",
+        "src/runtime/renderers/{react,react-server,react-client}.ts",
+        "src/{graphql,reporter,utils}.ts",
+        "src/node/index.ts",
+        // bin/little-gatsby.js
+        "src/cli/index.ts",
+        // gatsby specifiers mapped by the module hooks (node/compat/module-hooks.ts)
+        "src/compat/*.ts",
+        "src/node/compat/{redux-shim,create-node-id-shim,chokidar-shim}.ts",
+        "src/node/schema/type-builders.ts",
+        // worker threads
+        "src/node/build/{render,query}-worker.ts",
+        "scripts/*.mjs",
+        "tsdown.config.ts",
+      ],
+      // npm-ts-plugin: copied into a site with its own node_modules by the test
+      "project": [
+        "src/**",
+        "test/**",
+        "scripts/**",
+        "bin/**",
+        "types/**",
+        "!test/fixtures/npm-ts-plugin/**",
+      ],
+      // utils.test.ts compares with the real packages installed for examples/blog
+      "ignoreDependencies": ["gatsby-source-filesystem", "gatsby-core-utils"],
+      "tsdown": false,
+    },
+    "packages/little-gatsby/test/fixtures/kitchen-sink": {
+      // a local plugin in plugins/
+      "ignoreUnresolved": ["local-products"],
+    },
+    "packages/little-gatsby-redact": {
+      // the renderer factory loads its runtime modules and vite.js by path
+      "entry": [
+        "src/{index,renderer,vite}.ts",
+        "src/runtime/{shared,server,client}.ts",
+        "tsdown.config.ts",
+      ],
+      "project": ["src/**", "test/**", "types/**"],
+      // the runtime modules' React specifiers are resolved to @tanstack/redact by its Vite plugin
+      "ignoreDependencies": ["react", "react-dom"],
+      "tsdown": false,
+    },
+  },
+}

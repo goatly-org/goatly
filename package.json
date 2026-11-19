@@ -10,10 +10,12 @@
     "lint": "oxlint",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
+    "knip": "knip",
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture typecheck"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",
+    "knip": "^6.46.1",
     "oxfmt": "^0.78.0",
     "oxlint": "^1.93.0",
     "tsrs": "7.1.0-beta.tsrs3",

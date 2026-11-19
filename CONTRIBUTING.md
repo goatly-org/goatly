@@ -13,12 +13,13 @@ pnpm test           # vitest (unit + e2e build of examples/blog)
 pnpm typecheck      # TypeScript
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt (CI runs pnpm fmt:check)
+pnpm knip           # knip: unused files, exports and dependencies
 ```
 
 Browser tests (scripts, client navigation) are skipped when Playwright is not installed.
 
-Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`
-and `pnpm test` pass, as CI runs all of them.
+Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
+`pnpm knip` and `pnpm test` pass, as CI runs all of them.
 
 ## Commit messages and pull request titles
 
