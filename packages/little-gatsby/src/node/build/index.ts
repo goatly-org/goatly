@@ -368,7 +368,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
         workerPlan.count >= 2 ? workerPlan.count : "the main thread"
-      }. A datastore shared between threads (the default logfile store, LMDB or SQLite) needs less memory.`,
+      }.${
+        ds.sharedAcrossThreads
+          ? ""
+          : " A datastore shared between threads (the default logfile store, LMDB or SQLite) needs less memory."
+      }`,
     )
   }
   const parallel = wantParallel && workerPlan.count >= 2
