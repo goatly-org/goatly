@@ -21,7 +21,7 @@ import {
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
 import { slash, trailingSlashRedirect } from "../utils/paths"
-import { deletePage } from "../actions"
+import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
@@ -536,7 +536,7 @@ export async function develop(options: DevelopOptions) {
           }
           await apiRunnerNode("createPagesStatefully", {
             graphql: graphqlForApis,
-            traceId: "dev-createPagesStatefully",
+            traceId: DEV_STATEFUL_TRACE_ID,
             waitForCascadingActions: true,
           })
           await refreshPages()
