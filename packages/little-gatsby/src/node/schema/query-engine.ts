@@ -710,6 +710,20 @@ function resultKey(
   return `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
 }
 
+let dataStoreGeneration = getDataStoreGeneration()
+
+/**
+ * The eager path's caches (node lists, indexes, results, views) are checked against `dataVersion`
+ * only: after setDataStore they would still hold the previous store's nodes. (The lazy path's
+ * stamps include the store generation.)
+ */
+function followDataStore() {
+  const generation = getDataStoreGeneration()
+  if (generation === dataStoreGeneration) return
+  dataStoreGeneration = generation
+  bumpAll()
+}
+
 async function runQueryInternal(
   args: RunQueryArgs,
   rc: ResolveContext,
@@ -720,6 +734,7 @@ async function runQueryInternal(
   const filter = args.query?.filter
   const sorts = normalizeSort(args.query?.sort)
   const hasFilter = !!filter && Object.keys(filter).length > 0
+  followDataStore()
   // (results are cached for the data the query started with)
   const version = dataVersion
 

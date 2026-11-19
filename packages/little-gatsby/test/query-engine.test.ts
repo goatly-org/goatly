@@ -5,7 +5,13 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
-import { getDataStore, getNode, LogFileDataStore, setDataStore } from "../src/node/datastore"
+import {
+  getDataStore,
+  getNode,
+  LogFileDataStore,
+  setDataStore,
+  type DataStore,
+} from "../src/node/datastore"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { resetStore } from "../src/node/redux"
@@ -156,12 +162,28 @@ describe("query caches per node type", () => {
     expect(scans).toEqual([])
   })
 
-  it("invalidates for another store and after a store reset", async () => {
+  /** the store seen as a store that is not lazy (the query engine's eager path) */
+  const asEager = (target: DataStore): DataStore =>
+    new Proxy(target, {
+      get: (t, key) => {
+        if (key === "lazy") return false
+        if (key === "getNodeIdsByType" || key === "getNodesByIds") return undefined
+        const value = Reflect.get(t, key, t)
+        return typeof value === "function" ? value.bind(t) : value
+      },
+    })
+
+  it.each([
+    ["lazy", false],
+    ["eager", true],
+  ])("invalidates for another store and after a store reset (%s path)", async (_path, eager) => {
+    const view = (target: DataStore) => (eager ? asEager(target) : target)
+    setDataStore(view(getDataStore()))
     expect(await ids(byCat)).toEqual(["a-5", "a-3", "a-1"])
     // another store with other nodes (e.g. one filled by load())
     const other = new LogFileDataStore({ dir: fs.mkdtempSync(path.join(tmp, "other-")) })
     other.setNode(node("A", "x", { cat: "c1", n: 1 }) as any)
-    setDataStore(other)
+    setDataStore(view(other))
     expect(await ids(byCat)).toEqual(["x"])
     // nodes set without node actions: SET_SCHEMA (listening again after a reset) invalidates
     resetStore()
