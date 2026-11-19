@@ -24,8 +24,8 @@ export default {
   results hold ids or small projections, paginated connections load only the returned page, and
   long lists are resolved node by node.
 
-- An in-memory index of every node's type, parent, `contentDigest` and counter answers the
-  questions builds ask most without deserializing nodes: unchanged nodes and pages are only touched
+- An in-memory index of every node's type, parent and `contentDigest` (plus the highest node
+  counter) answers the questions builds ask most without deserializing nodes: unchanged nodes and pages are only touched
   on warm builds, stale nodes are found through the parent index, and the node counter is restored
   from the index.
 
@@ -33,7 +33,9 @@ Options: `file` (database path), `cacheSize` (deserialized nodes per thread), `s
 page cache per connection, default 64).
 
 At 200k posts (about 600k nodes) the benchmark site built with 3.4 GB peak memory instead of 9.4 GB
-with the memory store, and faster (see "Large sites" in the main README).
+with the memory store, with a similar cold build (546 s vs 570 s, one run) and a faster warm build
+(64 s vs 73 s); with 100k posts its builds were 8–26% slower than the memory store's (see "Large
+sites" in the main README).
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
 cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)
@@ -49,13 +51,13 @@ is the same approach on LMDB. The stores are compared in the
 - **`getNode()` returns a new object** once the node has left the LRU. Do not compare nodes by identity.
 - **Values must survive `v8.serialize`.** Class instances lose their prototype, and some values
   (e.g. `URL`) can't be stored. Plain JSON-like data, `Date`, `Map`, `Set` and typed arrays are fine.
-- **CPU for memory.** A query that touches every node of a type deserializes those nodes, so builds
+- **CPU for memory.** A query that touches every node of a type deserializes those nodes, so queries
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than with the memory store. Page queries that read a few nodes each are about as fast.
 - In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
-  when an element is read, in chunks and without filling the cache. Plugins often keep such a list
+  when an element is read, in chunks and without filling the cache. Plugins can keep such a list
   without reading most of it (gatsby-transformer-remark keeps every File node). Reading an element
-  goes through a proxy, which makes scans of such a list several times slower than scans of a plain
+  goes through a proxy, which makes scans of such a list much slower than scans of a plain
   array. The main thread, where nodes are created and deleted, gets plain arrays.
 - The database is a cache. It is rebuilt when little-gatsby's cache is invalidated, when the schema
   version changes, and when it was written by the other runtime (Node.js and Bun serialize values

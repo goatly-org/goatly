@@ -17,8 +17,8 @@ export default {
 }
 ```
 
-- Nodes live in a memory-mapped LMDB database at `.cache/data/nodes.mdb`. Reads come straight from
-  the OS page cache: no SQL, no copy into a statement buffer. Writes are batched into transactions of
+- Nodes live in a memory-mapped LMDB database at `.cache/data/nodes.mdb`. Reads come from the OS
+  page cache through the memory map: no SQL, only a copy into lmdb-js's reusable read buffer. Writes are batched into transactions of
   1,000 nodes.
 - Nodes are encoded with msgpackr and shared record structures (lmdb-js keeps them in the
   database). Decoding is 2–4× faster than `v8.deserialize`, which the memory and sqlite stores use.
@@ -30,12 +30,13 @@ export default {
   machine, so workers start without loading a copy of the nodes and their reads share one page
   cache. The build starts query workers based on the available memory, so large sites keep their
   parallelism.
-- The database does not depend on the runtime (msgpack): a cache written by Node.js is restored by
-  Bun and vice versa.
+- The database format does not depend on the runtime (msgpack). (little-gatsby's cache key does:
+  a build on Bun after Node.js, or on another Node.js major version, rebuilds the cache.)
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
 and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
-logfile store (the default) is as fast and needs less memory;
+logfile store (the default) is as fast or faster, with a lower peak PSS (its anonymous memory is
+about the same);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
@@ -52,11 +53,12 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
   plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and cyclic
   references are kept. Class instances lose their prototype, functions can't be stored, and `-0`
   and holes in sparse arrays come back as `0` and `undefined`.
-- **CPU for memory.** A query that touches every node of a type decodes those nodes, so builds that
+- **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing 100k posts) take longer than with the memory store.
   Page queries that read a few nodes each are about as fast.
-- Plugins that call `getNodes()` / `getNodesByType()` still get complete arrays. That loads all those
-  nodes at once, as with any store.
+- In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
+  when an element is read, in chunks and without filling the cache. The main thread, where nodes are
+  created and deleted, gets plain arrays, which load all those nodes at once.
 - **Memory numbers include the page cache.** The database's pages are mapped into the process and
   count towards its RSS. The kernel can drop them at any time, so look at anonymous memory (heap) to
   see what the build itself needs.
