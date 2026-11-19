@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
     "lmdb": "^3.5.10"

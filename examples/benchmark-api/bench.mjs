@@ -3,7 +3,7 @@
 // the results as Markdown tables (Linux only, like measure.mjs):
 //
 //   node bench.mjs [--posts 20000] [--sites markdown,api,api-delta] [--runtime node|bun]
-//                  [--runs 1] [--datastore memory|sqlite] [--json results.json]
+//                  [--runs 1] [--datastore memory|lmdb|sqlite] [--json results.json]
 //
 //   --posts      generate this many posts for both sites first (default: use the existing ones)
 //   --sites      markdown: gatsby-source-filesystem + gatsby-transformer-remark (FAST_HASH=1)

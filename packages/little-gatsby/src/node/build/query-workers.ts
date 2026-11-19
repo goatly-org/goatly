@@ -20,7 +20,7 @@ const QUERY_BATCH = 50
 
 /** where the time of a run went (times in ms since the epoch) */
 export interface QueryWorkersTimings extends WorkerTimings {
-  /** all workers started (data layer rebuilt) */
+  /** all workers started (datastores loaded) */
   ready: number
   /** every item handed to the workers was queried (and rendered, when the render job was there) */
   handled: number

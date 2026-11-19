@@ -53,6 +53,9 @@ importers:
       gatsby:
         specifier: workspace:little-gatsby@*
         version: link:../../packages/little-gatsby
+      little-gatsby-datastore-lmdb:
+        specifier: workspace:*
+        version: link:../../packages/little-gatsby-datastore-lmdb
       little-gatsby-datastore-sqlite:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-sqlite

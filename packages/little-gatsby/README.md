@@ -87,7 +87,7 @@ Bun's cold build) and the edited post on Node (+1.4 s): its schema inference, `c
 list and tag queries read all 20,000 `MarkdownRemark` nodes, which the logfile store decodes from
 its file.
 
-Where the time goes (cold build):
+Where the time goes (cold build, memory store):
 
 | Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
 | ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
@@ -105,11 +105,12 @@ Notes:
 - Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
   little-gatsby's query engine plus graphql-js account for about 3%.
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
-  `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory of a
-  command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The numbers above come from
-  `node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`,
-  `node measure.mjs -- bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build` and
+  `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
+  of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
+  The little-gatsby numbers above (memory store) come from
+  `DATASTORE=memory node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  and `DATASTORE=memory node measure.mjs -- bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build`
+  (without `DATASTORE`, the default logfile store), Gatsby's from
   `node measure.mjs -- node node_modules/gatsby/cli.js build`, run one after the other on a quiet machine.
 
 ### Large sites (100k+ pages)
@@ -332,8 +333,9 @@ Both sites measured one after the other with the memory store, median of 3 runs,
   same 42,000 files got slower with every round (2.6 s → 14.8 s over 7 rounds), which hit the API site
   hardest because writing files is most of its build.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --datastore memory`
-  (add `--runtime bun` for Bun; without `--datastore`, both sites use the default logfile store). It generates the posts for both sites, starts the API, runs the four builds per site
-  through `measure.mjs`, undoes its edits, and prints these tables.
+  (add `--runtime bun` for Bun; without `--datastore`, both sites use the default logfile store). It
+  generates the posts for both sites, starts the API, runs the four builds per site through
+  `measure.mjs`, undoes its edits, and prints these tables.
 
 ### Why it is faster
 
@@ -454,10 +456,15 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect.
+- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
+  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
+  component ids always on so dev SSR and the browser generate the same class names.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby.
+- **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
+  not only in the browser console – including React 18's attribute warnings (e.g. `className did not
+  match`), which React does not repair: the DOM keeps the server value.
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
   as document singletons (and React 18 can't render them inside a `Head` either).
 - **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
