@@ -161,9 +161,9 @@ store existed (older code, on the same machine type: compare within this table):
 |  100k | LMDB      | Bun     |      220 s |   4.1 GB |     16.7 s |   2.2 GB |
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
-The datastore itself takes little of a build's CPU time: 2.7% in a profile of a cold build with the
-logfile store and 100k posts, while Markdown takes about half and the plugin cache (remark's ASTs in
-`.cache/caches.sqlite`) 7–9%. The stores that keep nodes out of memory pay with CPU when a query
+In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
+of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches.sqlite`)
+9% (7% in a 20k-post profile). The stores that keep nodes out of memory pay with CPU when a query
 reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes;
 the memory store pays with a copy of all nodes in every query worker.
 
@@ -273,13 +273,13 @@ which is what a new image layer (overlayfs copy-up) carries.
 With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
 builder that keeps it, the default logfile store fits best: an incremental build loads only its 8 MB
 index (then reads the records it needs) and usually writes only the changed records and an index log
-entry (all live records when it compacts the file), with no required native dependency and the
-lowest peak PSS. LMDB comes close (it reads lazily through the memory map), while the memory store
-reads and rewrites its whole snapshot on every build. When the cache travels with the layers
-(`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
-file changes on every build, so the whole store is transferred and the logfile store is smallest.
-Either way, the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger
-part of `.cache`.
+entry (all live records and a new index when it compacts the file, and a new index when the index
+log gets long), with no required native dependency and the lowest peak PSS. LMDB comes close (it
+reads lazily through the memory map), while the memory store reads and rewrites its whole snapshot
+on every build. When the cache travels with the layers (`--cache-to type=registry|gha`, or a cache
+mount exported as an archive), each store's single data file changes on every build, so the whole
+store is transferred and the logfile store is smallest. Either way, the plugin cache
+(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
 
 ### Why it is faster
 
