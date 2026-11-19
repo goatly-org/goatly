@@ -20,11 +20,20 @@ const bin = path.join(pkgDir, "bin/little-gatsby.js")
 const bunInstalled = spawnSync("bun", ["--version"]).status === 0
 const RUNTIMES = bunInstalled ? ["node", "bun"] : ["node"]
 // queries (and HTML) in query workers, which evaluate gatsby-config again
-const env = { ...process.env, LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1" }
-const build = (runtime: string, cwd: string) =>
-  runtime === "bun"
-    ? execFileSync("bun", ["--bun", bin, "build"], { cwd, env, stdio: "pipe", encoding: "utf8" })
-    : execFileSync(process.execPath, [bin, "build"], { cwd, env, stdio: "pipe", encoding: "utf8" })
+const queryWorkers = { LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1" }
+// queries in the main thread, HTML in render workers
+const renderWorkers = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
+const build = (runtime: string, cwd: string, workers: Record<string, string> = queryWorkers) => {
+  const options = {
+    cwd,
+    env: { ...process.env, ...workers },
+    stdio: "pipe",
+    encoding: "utf8",
+  } as const
+  return runtime === "bun"
+    ? execFileSync("bun", ["--bun", bin, "build"], options)
+    : execFileSync(process.execPath, [bin, "build"], options)
+}
 
 /** more pages than the build renders in-process, so render worker threads start */
 const PAGES = 160
@@ -243,7 +252,8 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
   it("renders the pages again when only an option of the Node hooks changed", () => {
     // the bundles are the same, so only the renderer's part of the HTML cache key notices
     fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node, changed)"))
-    build(runtime, dir)
+    // (this build renders the pages in render workers, the first one in query workers)
+    expect(build(runtime, dir, renderWorkers)).toMatch(/build static HTML for pages .* 2 workers/)
     expect(read("p7/index.html")).toContain("from-options (node, changed)+!</p>")
     fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), config("(node)"))
     build(runtime, dir)
