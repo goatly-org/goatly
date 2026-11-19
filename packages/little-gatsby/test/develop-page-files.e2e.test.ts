@@ -9,7 +9,7 @@ import { stopProcess, waitForOutput } from "./e2e-helpers"
  * Page files added or removed while `gatsby develop` runs. Develop then runs createPagesStatefully
  * again (gatsby-plugin-page-creator creates the pages of src/pages there), followed by its
  * createPages refresh, which deletes the pages createPages didn't create again – the stateful ones
- * must not be among them.
+ * must not be among them, nor /404.html, which prod-404-500 mirrors from the 404 page only once.
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -18,14 +18,31 @@ const PORT = 9361
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "page-files-site", private: true, type: "module" }),
-  "gatsby-config.mjs": 'export default { trailingSlash: "always" }\n',
-  // a page from createPages, next to the ones of src/pages
-  "gatsby-node.mjs": `import path from "node:path"
+  // .mdx pages (as with @mdx-js/rollup, here compiled to a component returning the file's text)
+  "gatsby-config.mjs": `const mdx = {
+  name: "mdx-text",
+  enforce: "pre",
+  transform(code, id) {
+    if (id.split("?")[0].endsWith(".mdx"))
+      return { code: \`export default function Mdx() { return \${JSON.stringify(code.trim())} }\`, map: null }
+  },
+}
+export default { trailingSlash: "always", vite: { plugins: [mdx] } }
+`,
+  // pages from createPages next to the ones of src/pages: one of them the 404 page, which
+  // prod-404-500 mirrors to /404.html
+  "gatsby-node.mjs": `import fs from "node:fs"
+import path from "node:path"
+export const resolvableExtensions = () => [".mdx"]
 export const createPages = ({ actions }) => {
   actions.createPage({ path: "/templated/", component: path.resolve("src/templates/page.tsx") })
+  if (!fs.existsSync("no-404"))
+    actions.createPage({ path: "/404/", component: path.resolve("src/templates/not-found.tsx") })
 }
 `,
   "src/templates/page.tsx": "export default function Templated() { return <h1>templated</h1> }\n",
+  "src/templates/not-found.tsx":
+    "export default function NotFound() { return <h1>not found</h1> }\n",
   "src/pages/index.tsx": "export default function Index() { return <h1>index</h1> }\n",
   "src/pages/about.tsx": "export default function About() { return <h1>about</h1> }\n",
 }
@@ -66,29 +83,44 @@ describe("e2e: develop with page files added and removed", () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  const others = { "/": 200, "/about/": 200, "/templated/": 200, "/404.html": 200 }
+
   it("keeps serving the other pages and serves the added page until its file is removed", async () => {
-    expect(await statuses("/", "/about/", "/templated/", "/added/")).toEqual({
-      "/": 200,
-      "/about/": 200,
-      "/templated/": 200,
-      "/added/": 404,
-    })
+    expect(await statuses(...Object.keys(others), "/added/")).toEqual({ ...others, "/added/": 404 })
 
     const added = path.join(dir, "src/pages/added.tsx")
     fs.writeFileSync(added, "export default function Added() { return <h1>added</h1> }\n")
     await expect.poll(() => status("/added/"), { timeout: 15_000 }).toBe(200)
-    expect(await statuses("/", "/about/", "/templated/")).toEqual({
-      "/": 200,
-      "/about/": 200,
-      "/templated/": 200,
-    })
+    expect(await statuses(...Object.keys(others))).toEqual(others)
 
     fs.rmSync(added)
     await expect.poll(() => status("/added/"), { timeout: 15_000 }).toBe(404)
-    expect(await statuses("/", "/about/", "/templated/")).toEqual({
-      "/": 200,
-      "/about/": 200,
-      "/templated/": 200,
-    })
+    expect(await statuses(...Object.keys(others))).toEqual(others)
+  })
+
+  it("does the same for page files of resolvable extensions (.mdx)", async () => {
+    const added = path.join(dir, "src/pages/notes.mdx")
+    fs.writeFileSync(added, "notes from mdx\n")
+    await expect.poll(() => status("/notes/"), { timeout: 15_000 }).toBe(200)
+    const html = await (await fetch(`http://localhost:${PORT}/notes/`)).text()
+    expect(html).toContain("notes from mdx")
+    expect(await statuses(...Object.keys(others))).toEqual(others)
+
+    fs.rmSync(added)
+    await expect.poll(() => status("/notes/"), { timeout: 15_000 }).toBe(404)
+    expect(await statuses(...Object.keys(others))).toEqual(others)
+  })
+
+  it("deletes /404.html with the 404 page it mirrors", async () => {
+    // createPages stops creating /404/; a page file added afterwards makes develop refresh pages
+    fs.writeFileSync(path.join(dir, "no-404"), "")
+    fs.writeFileSync(path.join(dir, "src/pages/a.tsx"), "export default () => <h1>a</h1>\n")
+    await expect.poll(() => status("/a/"), { timeout: 15_000 }).toBe(200)
+    expect(await statuses("/404/", "/404.html")).toEqual({ "/404/": 404, "/404.html": 404 })
+
+    fs.rmSync(path.join(dir, "no-404"))
+    fs.writeFileSync(path.join(dir, "src/pages/b.tsx"), "export default () => <h1>b</h1>\n")
+    await expect.poll(() => status("/b/"), { timeout: 15_000 }).toBe(200)
+    expect(await statuses("/404/", "/404.html")).toEqual({ "/404/": 200, "/404.html": 200 })
   })
 })

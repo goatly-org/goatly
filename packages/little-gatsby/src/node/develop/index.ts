@@ -20,6 +20,7 @@ import {
 } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
+import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
 import { createApp } from "./express-compat"
@@ -446,7 +447,16 @@ export async function develop(options: DevelopOptions) {
     } finally {
       emitter.off("CREATE_PAGE", onCreate)
     }
-    for (const p of createdBefore) if (!touched.has(p)) deletePage({ path: p })
+    const unflagged = new Set(createdBefore)
+    const kept = (p: string) => touched.has(p) || (!unflagged.has(p) && store.getState().pages.has(p))
+    for (const p of createdBefore) {
+      if (touched.has(p)) continue
+      // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
+      // existing mirror again: it stays while its page does (Gatsby exempts /404.html here)
+      const mirrored = /^\/(404|500)\.html$/.exec(p)?.[1]
+      if (mirrored && (kept(`/${mirrored}/`) || kept(`/${mirrored}`))) continue
+      deletePage({ path: p })
+    }
     const componentsChanged =
       [...getPageComponents().keys()].sort().join() !==
       [...new Set([...before.values()].map((p) => p.componentChunkName))].sort().join()
@@ -501,6 +511,7 @@ export async function develop(options: DevelopOptions) {
     .getState()
     .flattenedPlugins.filter((p) => p.name === "gatsby-plugin-page-creator")
     .map((p) => slash(p.resolve))
+  const pageExtensions = new Set(pageFileExtensions())
   let fileTimer: NodeJS.Timeout | undefined
   const pendingFiles = new Set<string>()
   let pageFilesChanged = false
@@ -514,9 +525,13 @@ export async function develop(options: DevelopOptions) {
       )
       return
     }
-    if (!/\.(m|c)?[jt]sx?$/.test(f)) return
-    if ((event === "add" || event === "unlink") && pageDirs.some((d) => f.startsWith(`${d}/`)))
-      pageFilesChanged = true
+    // page files of any page extension, e.g. .mdx from resolvableExtensions
+    const pageFile =
+      (event === "add" || event === "unlink") &&
+      pageDirs.some((d) => f.startsWith(`${d}/`)) &&
+      pageExtensions.has(path.extname(f))
+    if (!pageFile && !/\.(m|c)?[jt]sx?$/.test(f)) return
+    if (pageFile) pageFilesChanged = true
     pendingFiles.add(f)
     clearTimeout(fileTimer)
     fileTimer = setTimeout(async () => {

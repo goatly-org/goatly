@@ -171,11 +171,14 @@ function pageExtensions(): string[] {
     )
 }
 
+/** extensions of page files, with their dot: the site's resolvable extensions (e.g. `.mdx`) included */
+export function pageFileExtensions(): string[] {
+  return pageExtensions().filter((e) => e !== ".json" && e !== ".wasm")
+}
+
 async function findPageFiles(pagesPath: string): Promise<string[]> {
   if (!fs.existsSync(pagesPath)) return []
-  const exts = pageExtensions()
-    .filter((e) => e !== ".json" && e !== ".wasm")
-    .map((e) => e.slice(1))
+  const exts = pageFileExtensions().map((e) => e.slice(1))
   const files = await glob(`**/*.{${exts.join(",")}}`, {
     cwd: pagesPath,
     ignore: ["**/node_modules/**"],
