@@ -106,29 +106,33 @@ Notes:
 ### Large sites (100k+ pages)
 
 The same benchmark site with 100,000 posts (105,022 pages, 300k nodes) and each datastore: a cold
-build, a warm build with nothing changed and a build with one post edited, on the 4-core / 15 GB
-machine with Node 22.23 and 3 query workers. Two rounds in opposite store order; mean wall time and
-peak PSS of the process tree:
+build, a warm build with nothing changed and a build with one post edited, with Node 22.23 and 3
+query workers, on a 4-core / 15 GB machine that was slower than the one of the 20k builds above
+(compare within each table). Two rounds in opposite store order; mean wall time and peak PSS of the
+process tree:
 
 | 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
-| logfile (default) |  **186 s** | **2.3 GB** | **18.7 s** | **1.4 GB** |      **29.5 s** | **2.1 GB** |
-| LMDB              |      195 s |     3.1 GB |     19.7 s |     2.0 GB |          32.7 s |     2.9 GB |
-| SQLite            |      204 s |     2.4 GB |     23.8 s |     1.6 GB |          38.5 s |     2.3 GB |
+| logfile (default) |  **318 s** | **2.3 GB** | **34.6 s** | **1.3 GB** |      **52.0 s** | **2.0 GB** |
+| LMDB              |      344 s |     3.0 GB |     35.9 s |     2.0 GB |          52.5 s |     2.8 GB |
+| SQLite            |      335 s |     2.7 GB |     35.5 s |     1.5 GB |          63.2 s |     2.7 GB |
 
-- **logfile** (the default) has the best numbers in every column.
-- **LMDB** is 5% slower than logfile on warm builds and 11% with one post edited (5% on average on
-  cold builds, within the spread between rounds). Its peak
-  PSS also counts the database pages mapped into the process, which the kernel can drop; its
-  anonymous memory is about logfile's.
-- **SQLite** peaks at about logfile's memory (3–12% more PSS), with cold builds 10% and incremental
-  builds 27–30% slower.
+- **logfile** (the default) has the lowest peak memory in every build and the lowest mean build
+  times. Against LMDB, and against SQLite's cold and warm builds, its lead is within the spread
+  between rounds.
+- **LMDB** was 1–8% slower than logfile on average, within the spread between its two rounds (up to
+  29%; in one round its warm build and its build with one post edited were faster than logfile's).
+  Its peak PSS also counts the database pages mapped into the process, which the kernel can drop;
+  its anonymous memory is within 5% of logfile's.
+- **SQLite** peaks at 17–32% more PSS than logfile (up to 11% more anonymous memory). Its cold and
+  warm builds were 3–5% slower on average (within the spread between rounds), its build with one
+  post edited 22% slower (19–24% per round).
 
 On Bun 1.4.4 (the same machine, one round), the logfile store:
 
 | 100k posts, Bun 1.4.4 | Cold build | Peak PSS | Warm build | Peak PSS | One post edited | Peak PSS |
 | --------------------- | ---------: | -------: | ---------: | -------: | --------------: | -------: |
-| logfile (default)     |      151 s |   3.0 GB |     12.5 s |   1.5 GB |          21.1 s |   2.6 GB |
+| logfile (default)     |      241 s |   2.8 GB |     21.9 s |   1.5 GB |          40.9 s |   2.5 GB |
 
 An earlier run with 200,000 posts (210,022 pages, about 600k nodes) and on Bun, before the logfile
 store existed (older code, on the same machine type: compare within this table):
@@ -151,7 +155,7 @@ How the stores differ ([Node datastore](#node-datastore) shows how to choose one
 | ----------------- | ------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
 | Nodes live in     | an append-only file, read through the OS page cache     | a memory-mapped file                          | a SQLite file                                                 |
 | Query workers     | load the index, read the same file                      | read the same file                            | read the same file                                            |
-| Warm build start  | reads the index                                         | reads a small index                           | reads the index columns of every row (530 MB with 100k posts) |
+| Warm build start  | reads the index                                         | reads a small index                           | reads the index columns of every row (321 MB with 100k posts) |
 | Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.35 KB per node            | an index of about 0.3 KB per node                             |
 | Native dependency | none required (msgpackr's prebuilt decoder is optional) | `lmdb` (prebuilt binaries)                    | – (built-in SQLite)                                           |
 
@@ -168,17 +172,18 @@ Memory at these sizes:
   about 4× its live size before collecting.
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
-`node datastores.mjs` in `examples/benchmark`):
+`node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
+operation varied by up to 70%, so differences under about a third are within noise):
 
 |                                  | logfile |    LMDB |  SQLite |
 | -------------------------------- | ------: | ------: | ------: |
-| Write all nodes + persist        |   3.4 s |   3.1 s |   5.9 s |
-| Load (warm build start)          |  0.57 s |  0.69 s |   1.8 s |
-| 100k random `getNode`            |  0.84 s |  0.86 s |   2.6 s |
-| Scan 100k `MarkdownRemark` nodes |  0.94 s |  0.82 s |   1.4 s |
-| 3 query workers loaded           |   1.1 s |   1.4 s |   2.7 s |
+| Write all nodes + persist        |   4.4 s |   3.9 s |   5.5 s |
+| Load (warm build start)          |  0.66 s |  0.75 s |   2.0 s |
+| 100k random `getNode`            |  0.96 s |  0.95 s |   2.5 s |
+| Scan 100k `MarkdownRemark` nodes |   1.1 s |  0.92 s |   1.6 s |
+| 3 query workers loaded           |   1.1 s |   1.5 s |   2.9 s |
 | Heap after load                  | 0.09 GB | 0.10 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  | 0.42 GB | 0.54 GB |  1.5 GB |
+| Memory added by 3 workers (RSS)  | 0.40 GB | 0.50 GB |  1.5 GB |
 
 All three stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
 the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
@@ -233,25 +238,26 @@ Other limits that large sites hit, and what little-gatsby does about them:
 
 ### Incremental builds in Docker (buildx)
 
-What an incremental build reads and rewrites of the node datastore, with 300k nodes (100k posts of the
-benchmark site) and one changed node: the store is written once, then loaded in a new process, one
-node is changed and the store is persisted. "Changed files" is the size of the files that changed,
-which is what a new image layer (overlayfs copy-up) carries.
+What an incremental build reads and rewrites of the node datastore, with the 305k nodes of a
+100k-post build of the benchmark site and one changed node: the store is written once, then loaded
+in a new process, one node is changed and the store is persisted. "Changed files" is the size of
+the files that changed, which is what a new image layer (overlayfs copy-up) carries.
 
 | Datastore         | On disk |           Read at load | Written per incremental build | Changed files (layer diff) |
 | ----------------- | ------: | ---------------------: | ----------------------------: | -------------------------: |
-| logfile (default) |  439 MB |                   8 MB |                        < 1 MB |                     431 MB |
-| LMDB              |  547 MB | lazily (memory-mapped) |                        < 1 MB |                     547 MB |
-| SQLite            |  795 MB |                 530 MB |                        < 1 MB |                     795 MB |
+| logfile (default) |  510 MB |                  25 MB |                        < 1 MB |                     485 MB |
+| LMDB              |  701 MB | lazily (memory-mapped) |                        < 1 MB |                     701 MB |
+| SQLite            |  591 MB |                 321 MB |                        < 1 MB |                     591 MB |
 
 With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
-builder that keeps it, the default logfile store fits best: an incremental build loads only its 8 MB
-index (then reads the records it needs) and usually writes only the changed records and an index log
-entry (all live records and a new index when it compacts the file, and a new index when the index
-log gets long), with no required native dependency and the lowest peak PSS. LMDB comes close (it
-reads lazily through the memory map). When the cache travels with the layers (`--cache-to type=registry|gha`, or a cache
-mount exported as an archive), each store's single data file changes on every build, so the whole
-store is transferred and the logfile store is smallest. Either way, the plugin cache
+builder that keeps it, the default logfile store fits best: an incremental build loads only its
+25 MB index (then reads the records it needs) and usually writes only the changed records and an
+index log entry (all live records and a new index when it compacts the file, and a new index when
+the index log gets long), with no required native dependency and the lowest peak PSS. LMDB comes
+close (it reads lazily through the memory map). When the cache travels with the layers
+(`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
+file changes on every build, so (almost) the whole store is transferred: 485 MB with the logfile
+store, 591 MB with SQLite and 701 MB with LMDB. Either way, the plugin cache
 (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
 
 ### Data from an API
@@ -561,10 +567,10 @@ it was written:
   is kept, kept for a while or lost. Gatsby documents nodes as immutable too.
 - **Values**: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and
   `Buffer`s (decoded as copies) are kept. Class instances lose their prototype, and `-0` and holes
-  in sparse arrays come back as `0` and `undefined`. An object with a `toJSON()` method is stored as
-  what that method returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with
-  msgpackr too. Functions, symbols and cyclic references don't reach the store: `createNode` and
-  `createNodeField` drop them, like Gatsby.
+  in sparse arrays come back as `0` and `undefined`. A class instance with a `toJSON()` method is
+  stored as what that method returns, e.g. a `URL` as its `href` (a plain object keeps its fields);
+  Gatsby's LMDB store encodes nodes with msgpackr too. Functions, symbols and cyclic references
+  don't reach the store: `createNode` and `createNodeField` drop them, like Gatsby.
 
 Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
 (they start empty after a run that did not persist):

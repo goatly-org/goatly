@@ -39,6 +39,8 @@ export function valueNode(id) {
     nothing: null,
     missing: undefined,
     price: new Money(5, "EUR"),
+    // (msgpackr calls toJSON() only on class instances: a plain object keeps its fields)
+    plainToJSON: { x: 1, toJSON: () => "not used" },
     nested: { money: new Money(1, "USD"), point: new Point(3, 4) },
     point: new Point(1, 2),
     url: new URL("https://example.com/a?b=c"),

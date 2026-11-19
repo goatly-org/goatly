@@ -1,4 +1,4 @@
-import { Packr } from "msgpackr"
+import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 
 /**
  * How nodes are encoded, by the built-in logfile datastore and by the
@@ -7,8 +7,9 @@ import { Packr } from "msgpackr"
  * msgpackr with its structured clone extension: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`,
  * `BigInt`, typed arrays, `Buffer`s and cyclic references are kept. Class instances lose their
  * prototype, functions are dropped (`undefined`), `-0` and holes in sparse arrays come back as `0`
- * and `undefined`, and an object with a `toJSON()` method is stored as what that method returns
- * (like Gatsby's LMDB store, which encodes nodes with msgpackr too). Decoded `Buffer`s are copies,
+ * and `undefined`, and a class instance with a `toJSON()` method (e.g. a `URL`) is stored as what
+ * that method returns, a plain object keeps its fields (like Gatsby's LMDB store, which encodes
+ * nodes with msgpackr too). Decoded `Buffer`s are copies,
  * not views of a (reused) read buffer.
  */
 export const NODE_CODEC = {
@@ -60,6 +61,57 @@ export function loadStructures(codec: Packr) {
  */
 export function sharedStructures(structures: NodeStructures): NodeStructures {
   return structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
+}
+
+/**
+ * Encodes a value into msgpackr's reused output buffer. msgpackr shares that buffer between all its
+ * codecs: the bytes are valid until any codec's next `pack()`, so copy them (`PendingBytes`) or
+ * decode them right away, before anything else can encode.
+ */
+export function encodeReused(codec: Packr, value: unknown): Buffer {
+  return codec.pack(value, RESET_BUFFER_MODE)
+}
+
+const PENDING_BYTES = 1024 * 1024
+/**
+ * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
+ * every batch: `add()` copies a node's bytes (from `encodeReused()`, right after it) and returns a
+ * view of the copy, which stays valid until `clear()`, called when the batch is stored. (Keeping
+ * msgpackr's own output buffers until then, a new one every few nodes, made the garbage collector
+ * promote them, and writes took twice as long.)
+ */
+export class PendingBytes {
+  private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  private used = 0
+  private added = 0
+
+  add(bytes: Uint8Array): Buffer {
+    if (this.used + bytes.length > this.buffer.length) {
+      // a new buffer: the views of the full one keep it (they are valid until clear())
+      this.buffer = Buffer.allocUnsafeSlow(Math.max(this.buffer.length * 2, bytes.length))
+      this.used = 0
+    }
+    const at = this.used
+    this.buffer.set(bytes, at)
+    this.used += bytes.length
+    this.added += bytes.length
+    return this.buffer.subarray(at, this.used)
+  }
+
+  /**
+   * The batch should be stored: 32 MB were added since `clear()` (a write that replaces a pending
+   * one adds its bytes too, so updating a few nodes many times fills it before the batch is full).
+   */
+  get full() {
+    return this.added >= 32 * PENDING_BYTES
+  }
+
+  /** the batch was stored: no view of it is used any more */
+  clear() {
+    this.used = 0
+    this.added = 0
+    if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  }
 }
 
 /** a codec with record structures kept in memory (they are not persisted) */

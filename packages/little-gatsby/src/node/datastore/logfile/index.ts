@@ -4,7 +4,7 @@ import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import type { Node } from "../../types"
-import { createStoredNodeCodec, sharedStructures } from "../codec"
+import { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } from "../codec"
 import type { DataStore } from "../types"
 import { NodeCache } from "./cache"
 import {
@@ -109,7 +109,7 @@ const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
  */
 interface PendingWrite {
-  /** the encoded node (the codec's output: msgpackr does not write into it again) */
+  /** the encoded node (a view of the store's `PendingBytes`, valid until the batch is written) */
   data: Buffer
   type: string
   parent: string | null
@@ -161,6 +161,8 @@ export class LogFileDataStore implements DataStore {
   private readonly digests = new Map<string, string>()
   /** node writes not encoded yet (the file has the previous version, if any) */
   private readonly pending = new Map<string, PendingWrite>()
+  /** the encoded nodes of the pending writes (cleared with them) */
+  private readonly pendingBytes = new PendingBytes()
   private structures: Structure[] = []
   private codec: Packr
   private maxCounter = 0
@@ -361,6 +363,7 @@ export class LogFileDataStore implements DataStore {
     }
     this.fileEnd += used
     this.pending.clear()
+    this.pendingBytes.clear()
     if (this.writeBuffer.length > 16 * 1024 * 1024)
       this.writeBuffer = Buffer.allocUnsafe(1024 * 1024)
   }
@@ -528,9 +531,11 @@ export class LogFileDataStore implements DataStore {
     if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
     const { id } = node
     const type = node.internal.type
+    // (encoded first: a node the codec can't encode changes nothing; copied right away: the
+    // output buffer is msgpackr's, shared by all its codecs)
     let data: Buffer
     try {
-      data = this.codec.pack(node)
+      data = this.pendingBytes.add(encodeReused(this.codec, node))
     } catch (e) {
       throw new Error(
         `The logfile datastore could not serialize node "${id}" (${type}): ${(e as Error).message}`,
@@ -560,7 +565,7 @@ export class LogFileDataStore implements DataStore {
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
     this.pending.set(id, { data, type, parent, digest })
     this.dirty = true
-    if (this.pending.size >= FLUSH_EVERY) this.flush()
+    if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
   deleteNode(node: Node): void {
@@ -587,6 +592,7 @@ export class LogFileDataStore implements DataStore {
 
   clear(): void {
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.addresses.clear()
     this.byType.clear()
