@@ -185,37 +185,79 @@ describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (s
     await next.close?.()
   })
 
-  it("keeps a node whose write fills the batch while it replaces another one", async () => {
-    // setNode() deletes the node it replaces (another id, or the same id with another type) before
-    // it stores the new one, and in the lmdb and sqlite stores that delete can write the batch
-    const ds = create(store, "full-batch")
+  // setNode() deletes the node it replaces (another id, or the same id with another type) and stores
+  // the new one when the batch is full. "new shapes": the replacing nodes add record structures;
+  // "known shapes": an earlier write of the batch added one (the sqlite store writes the structures
+  // with the batch, encoded by another codec into msgpackr's shared output buffer)
+  it.each(["new shapes", "known shapes"])(
+    "keeps a node whose write fills the batch while it replaces another one (%s)",
+    async (shapes) => {
+      const ds = create(store, `full-batch-${shapes.split(" ")[0]}`)
+      await ds.load()
+      for (const id of ["old", "retyped"]) ds.setNode(plain(id, "T", { v: 0 }))
+      await ds.persist()
+      const known = shapes === "known shapes"
+      const filler = (from: number, count: number) => {
+        for (let i = from; i < from + count; i++)
+          ds.setNode(
+            plain(`f${i}`, "T", i === from && known ? { v: i, [`new${i}`]: true } : { v: i }),
+          )
+      }
+      // 999 pending writes: deleting "old" is the 1000th
+      filler(0, 999)
+      const replacing = known
+        ? plain("new", "T", { v: 12345 })
+        : plain("new", "T", { text: "replacing", list: [1, 2, 3] })
+      ds.setNode(replacing, ds.getNode("old"))
+      // (+ 998 = 999 pending writes again: deleting "retyped" is the 1000th)
+      filler(999, 998)
+      const retyped = known
+        ? plain("retyped", "U", { v: 54321 })
+        : plain("retyped", "U", { text: "retyped", nested: { deep: true } })
+      ds.setNode(retyped, ds.getNode("retyped"))
+      // (later writes reuse the batch's buffer)
+      filler(1997, 1500)
+      const check = (s: Store) =>
+        [replacing, retyped]
+          .filter((n) => {
+            try {
+              return !isDeepStrictEqual(s.getNode(n.id), expected(n))
+            } catch {
+              return true
+            }
+          })
+          .map((n) => n.id)
+      expect(check(ds)).toEqual([])
+      await ds.persist()
+      expect(check(ds)).toEqual([])
+      await ds.close?.()
+      const next = create(store, `full-batch-${shapes.split(" ")[0]}`)
+      expect(await next.load()).toBe(true)
+      expect(check(next)).toEqual([])
+      expect(next.getNode("old")).toBeUndefined()
+      expect(next.countNodes()).toBe(3499)
+      await next.close?.()
+    },
+  )
+
+  it("writes the batch when updates of a few nodes add up to many bytes", async () => {
+    const ds = create(store, "updates")
     await ds.load()
-    for (const id of ["old", "retyped"]) ds.setNode(plain(id, "T", { v: 0 }))
+    const text = "x".repeat(100_000)
+    for (let i = 0; i < 500; i++) ds.setNode(plain("n", "T", { i, text }), ds.getNode("n"))
+    // (50 MB of updates of one node: the pending bytes stay below 32 MB and one node)
+    const pendingBytes = (ds as any).pendingBytes
+    if (pendingBytes) expect(pendingBytes.added).toBeLessThan(32 * 1024 * 1024 + 200_000)
+    expect(isDeepStrictEqual(ds.getNode("n"), expected(plain("n", "T", { i: 499, text })))).toBe(
+      true,
+    )
     await ds.persist()
-    const filler = (from: number, count: number) => {
-      for (let i = from; i < from + count; i++) ds.setNode(plain(`f${i}`, "T", { v: i }))
-    }
-    // 999 pending writes: deleting "old" is the 1000th
-    filler(0, 999)
-    const replacing = plain("new", "T", { text: "replacing", list: [1, 2, 3] })
-    ds.setNode(replacing, ds.getNode("old"))
-    // ("new" is pending, + 998 = 999: deleting "retyped" is the 1000th)
-    filler(999, 998)
-    const retyped = plain("retyped", "U", { text: "retyped", nested: { deep: true } })
-    ds.setNode(retyped, ds.getNode("retyped"))
-    // (later writes reuse the batch's buffer)
-    filler(1997, 1500)
-    const check = (s: Store) =>
-      [replacing, retyped].filter((n) => !isDeepStrictEqual(s.getNode(n.id), expected(n)))
-    expect(check(ds).map((n) => n.id)).toEqual([])
-    await ds.persist()
-    expect(check(ds).map((n) => n.id)).toEqual([])
     await ds.close?.()
-    const next = create(store, "full-batch")
-    expect(await next.load()).toBe(true)
-    expect(check(next).map((n) => n.id)).toEqual([])
-    expect(next.getNode("old")).toBeUndefined()
-    expect(next.countNodes()).toBe(3499)
+    const next = create(store, "updates")
+    await next.load()
+    expect(isDeepStrictEqual(next.getNode("n"), expected(plain("n", "T", { i: 499, text })))).toBe(
+      true,
+    )
     await next.close?.()
   })
 
@@ -287,5 +329,28 @@ describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (s
     expect(ds.getNode("bad")).toBeUndefined()
     expect(ds.countNodes()).toBe(1)
     await ds.close?.()
+  })
+})
+
+describe("memory store snapshot", () => {
+  it("is complete when nodes are set while persist() writes it", async () => {
+    const at = location("memory", "snapshot-race")
+    const ds = new MemoryDataStore({ cacheDir: at })
+    await ds.load()
+    const text = "y".repeat(2000)
+    const nodes = Array.from({ length: 10_000 }, (_, i) => plain(`s${i}`, "T", { i, text }))
+    for (const node of nodes) ds.setNode(node)
+    // (other code encodes while the snapshot's chunks are written: msgpackr's reused output buffer
+    // is shared by all its codecs)
+    const state = { writing: true }
+    const writing = ds.persist().finally(() => (state.writing = false))
+    for (let i = 0; state.writing; i++) {
+      await new Promise((resolve) => setImmediate(resolve))
+      ds.setNode(plain(`late${i}`, "Late", { i, text }))
+    }
+    await writing
+    const next = new MemoryDataStore({ cacheDir: at })
+    expect(await next.load()).toBe(true)
+    expect(nodes.filter((n) => !isDeepStrictEqual(next.getNode(n.id), expected(n))).length).toBe(0)
   })
 })

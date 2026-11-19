@@ -531,10 +531,11 @@ export class LogFileDataStore implements DataStore {
     if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
     const { id } = node
     const type = node.internal.type
-    // (encoded first: a node the codec can't encode changes nothing)
-    let encoded: Buffer
+    // (encoded first: a node the codec can't encode changes nothing; copied right away: the
+    // output buffer is msgpackr's, shared by all its codecs)
+    let data: Buffer
     try {
-      encoded = encodeReused(this.codec, node)
+      data = this.pendingBytes.add(encodeReused(this.codec, node))
     } catch (e) {
       throw new Error(
         `The logfile datastore could not serialize node "${id}" (${type}): ${(e as Error).message}`,
@@ -562,10 +563,9 @@ export class LogFileDataStore implements DataStore {
     else if (this.digests.get(id) !== digest) this.digests.set(id, digest)
     const counter = node.internal.counter
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
-    // (the encoded bytes are valid until the codec's next pack(): copied before any)
-    this.pending.set(id, { data: this.pendingBytes.add(encoded), type, parent, digest })
+    this.pending.set(id, { data, type, parent, digest })
     this.dirty = true
-    if (this.pending.size >= FLUSH_EVERY) this.flush()
+    if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
   deleteNode(node: Node): void {

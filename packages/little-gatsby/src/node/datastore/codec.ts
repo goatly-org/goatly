@@ -63,8 +63,9 @@ export function sharedStructures(structures: NodeStructures): NodeStructures {
 }
 
 /**
- * Encodes a value into the codec's reused output buffer: the bytes are valid until the codec's next
- * `pack()`, so copy them (`PendingBytes`) or decode them right away.
+ * Encodes a value into msgpackr's reused output buffer. msgpackr shares that buffer between all its
+ * codecs: the bytes are valid until any codec's next `pack()`, so copy them (`PendingBytes`) or
+ * decode them right away, before anything else can encode.
  */
 export function encodeReused(codec: Packr, value: unknown): Buffer {
   return codec.pack(value, RESET_BUFFER_MODE)
@@ -73,14 +74,15 @@ export function encodeReused(codec: Packr, value: unknown): Buffer {
 const PENDING_BYTES = 1024 * 1024
 /**
  * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
- * every batch: `add()` copies a node's bytes (from `encodeReused()`) and returns a view of the copy,
- * which stays valid until `clear()`, called when the batch is stored. (Keeping msgpackr's own output
- * buffers until then, a new one every few nodes, made the garbage collector promote them, and writes
- * took twice as long.)
+ * every batch: `add()` copies a node's bytes (from `encodeReused()`, right after it) and returns a
+ * view of the copy, which stays valid until `clear()`, called when the batch is stored. (Keeping
+ * msgpackr's own output buffers until then, a new one every few nodes, made the garbage collector
+ * promote them, and writes took twice as long.)
  */
 export class PendingBytes {
   private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
   private used = 0
+  private added = 0
 
   add(bytes: Uint8Array): Buffer {
     if (this.used + bytes.length > this.buffer.length) {
@@ -91,12 +93,22 @@ export class PendingBytes {
     const at = this.used
     this.buffer.set(bytes, at)
     this.used += bytes.length
+    this.added += bytes.length
     return this.buffer.subarray(at, this.used)
+  }
+
+  /**
+   * The batch should be stored: 32 MB were added since `clear()` (a write that replaces a pending
+   * one adds its bytes too, so updating a few nodes many times fills it before the batch is full).
+   */
+  get full() {
+    return this.added >= 32 * PENDING_BYTES
   }
 
   /** the batch was stored: no view of it is used any more */
   clear() {
     this.used = 0
+    this.added = 0
     if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
   }
 }

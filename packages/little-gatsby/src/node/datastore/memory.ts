@@ -163,8 +163,9 @@ export class MemoryDataStore implements DataStore {
       let chunk: Node[] = []
       const flush = async () => {
         if (!chunk.length) return
-        // (written before the next chunk is encoded into the codec's reused buffer)
-        const data = encodeReused(codec, chunk)
+        // (a buffer of its own: other code can encode while the write is awaited, and msgpackr's
+        // reused output buffer is shared by all its codecs)
+        const data = codec.pack(chunk)
         const length = Buffer.alloc(4)
         length.writeUInt32LE(data.length, 0)
         await handle.writev([length, data])
