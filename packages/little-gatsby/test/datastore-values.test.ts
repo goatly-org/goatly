@@ -87,6 +87,8 @@ describe("the codec's values", () => {
     expect(value.price).toBe("5 EUR")
     expect(value.nested.money).toBe("1 USD")
     expect(value.url).toBe("https://example.com/a?b=c")
+    expect(value.plainToJSON.x).toBe(1)
+    expect("toJSON" in value.plainToJSON && value.plainToJSON.toJSON).toBe(undefined)
     // class instances lose their prototype, functions are dropped
     expect(Object.getPrototypeOf(value.point)).toBe(Object.prototype)
     expect(value.point).toEqual({ x: 1, y: 2 })

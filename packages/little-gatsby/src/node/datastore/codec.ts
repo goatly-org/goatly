@@ -7,8 +7,9 @@ import { Packr, RESET_BUFFER_MODE } from "msgpackr"
  * msgpackr with its structured clone extension: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`,
  * `BigInt`, typed arrays, `Buffer`s and cyclic references are kept. Class instances lose their
  * prototype, functions are dropped (`undefined`), `-0` and holes in sparse arrays come back as `0`
- * and `undefined`, and an object with a `toJSON()` method is stored as what that method returns
- * (like Gatsby's LMDB store, which encodes nodes with msgpackr too). Decoded `Buffer`s are copies,
+ * and `undefined`, and a class instance with a `toJSON()` method (e.g. a `URL`) is stored as what
+ * that method returns, a plain object keeps its fields (like Gatsby's LMDB store, which encodes
+ * nodes with msgpackr too). Decoded `Buffer`s are copies,
  * not views of a (reused) read buffer.
  */
 export const NODE_CODEC = {

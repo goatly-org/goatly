@@ -59,8 +59,9 @@ LMDB. The stores are compared in the [root README](../../README.md#large-sites-1
   clone): plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s
   (decoded as copies) and cyclic references are kept. Class instances lose their prototype,
   functions are dropped (stored as `undefined`), and `-0` and holes in sparse arrays come back as
-  `0` and `undefined`. An object with a `toJSON()` method is stored as what that method returns,
-  e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too.
+  `0` and `undefined`. A class instance with a `toJSON()` method is stored as what that method
+  returns, e.g. a `URL` as its `href` (a plain object keeps its fields); Gatsby's LMDB store encodes
+  nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than with the memory store. Page queries that read a few nodes each are about as fast.

@@ -45,8 +45,8 @@ const FLUSH_EVERY = 1000
  * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
  * (`src/node/datastore/codec.ts` there), so a node has the same values whichever store holds it.
  * Structured clone keeps plain data, Map, Set, Date, RegExp, Error, BigInt, typed arrays and
- * cycles; an object with a `toJSON()` method is stored as what it returns; decoded Buffers are
- * copies.
+ * cycles; a class instance with a `toJSON()` method (e.g. a `URL`) is stored as what it returns;
+ * decoded Buffers are copies.
  */
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 /** msgpackr's record structures */
