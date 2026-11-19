@@ -1,5 +1,11 @@
 // gql.tada typing of `graphql()` documents (see `graphql` in ./index.d.ts and the README).
-import type { DocumentDecoration, ResultOf, TadaDocumentNode, initGraphQLTada } from "gql.tada"
+import type {
+  DocumentDecoration,
+  ResultOf,
+  TadaDocumentNode,
+  initGraphQLTada,
+  parseDocument,
+} from "gql.tada"
 
 declare global {
   /**
@@ -55,14 +61,35 @@ type FragmentDocument<Name> = Name extends keyof FragmentSources
   : never
 
 /**
- * The typed document of a `graphql()` call: all fragments of the site are available by name (like
- * in Gatsby), fragment documents passed as the second argument too (like in gql.tada).
+ * The names of the fragments spread in nodes of a document parsed by gql.tada. (Its `kind`s are
+ * graphql-js' `Kind` enum members when graphql is installed, string literals otherwise.)
+ */
+type Spreads<Node> = Node extends readonly unknown[]
+  ? Spreads<Node[number]>
+  : Node extends { readonly kind: infer Kind }
+    ? `${Kind & string}` extends "FragmentSpread"
+      ? Node extends { readonly name: { readonly value: infer Name } }
+        ? Name
+        : never
+      : Node extends { readonly selectionSet: { readonly selections: infer Selections } }
+        ? Spreads<Selections>
+        : never
+    : never
+
+/**
+ * The typed document of a `graphql()` call: the fragments of the site are available by name (like
+ * in Gatsby), fragment documents passed as the second argument too (like in gql.tada). Only the
+ * site's fragments that the document spreads are passed to gql.tada (with the ones they spread),
+ * so that the cost of a document does not grow with the number of fragments of the site.
  */
 export type GraphQLDocument<
   Source extends string,
   Fragments extends readonly any[] = [],
 > = HasGraphQLTypes extends true
-  ? Document<Source, [...FragmentDocument<keyof FragmentSources>[], ...Fragments]>
+  ? Document<
+      Source,
+      [...FragmentDocument<Spreads<parseDocument<Source>["definitions"]>>[], ...Fragments]
+    >
   : TadaDocumentNode<any, any>
 
 /**
