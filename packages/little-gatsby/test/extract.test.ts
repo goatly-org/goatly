@@ -33,6 +33,19 @@ describe("query extraction", () => {
     expect(out.code).not.toContain("graphql`")
     expect(out.code).toMatch(/export const query = "\d+"/)
   })
+  it("keeps <html>/<body> inside react-helmet's <Helmet>, which reads them as props", () => {
+    const code = `import { Helmet } from "react-helmet"
+export const Seo = ({ lang }) => <Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>
+export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
+    const out = transformHtmlBodyJsx(code, "/a.jsx", "/rt/head-tags.js")!
+    expect(out.code).toContain(
+      `<Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>`,
+    )
+    expect(out.code).toContain(`<><__LgHtmlAttributes lang="en" /><Seo lang="de" /></>`)
+    expect(
+      transformHtmlBodyJsx(code.split("\n").slice(0, 2).join("\n"), "/a.jsx", "/rt/h.js"),
+    ).toBeNull()
+  })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(
       `export const Head = () => <><html lang="en" /><body className="x"></body><title>t</title></>`,
