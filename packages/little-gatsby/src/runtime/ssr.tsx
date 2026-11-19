@@ -210,9 +210,10 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
         wrapRootPathname: pagePath,
       }),
     )
-    // what the renderer hoisted belongs to the Head export too: marked, so the browser head sync
-    // replaces it on navigation
-    head = headMarkupParts(rendered.head + rendered.html)
+    // the Head export's markup is the head sync's (marked); what the renderer hoisted (resources
+    // such as stylesheets with a precedence) it manages itself in the browser: unmarked
+    head = headMarkupParts(rendered.html)
+    preamble += rendered.head
   }
 
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones

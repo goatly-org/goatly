@@ -123,7 +123,10 @@ export interface RendererShared {
 
 export interface RenderedMarkup {
   html: string
-  /** markup the renderer hoisted out of `html`, for `<head>` */
+  /**
+   * Markup the renderer hoisted out of `html`, for `<head>`. Written as it is, without
+   * `data-gatsby-head` markers: the browser head sync never touches it.
+   */
   head: string
 }
 
@@ -134,6 +137,11 @@ export interface RendererServer {
     options: { ignoreError(error: unknown): boolean },
   ): Promise<RenderedMarkup>
   splitBody(html: string): RenderedMarkup
+  /**
+   * Portal head mode: the `Head` export. Core marks the head elements of `html` with
+   * `data-gatsby-head` (the head sync replaces them on navigation); `head` is for what the renderer
+   * keeps in `<head>` itself, e.g. stylesheets with a precedence.
+   */
   renderHead(element: import("react").ReactElement): RenderedMarkup
   renderDocument(element: import("react").ReactElement): string
 }

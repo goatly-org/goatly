@@ -218,10 +218,10 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
       expect(html).toContain("<!--marked:body--></div>")
       expect(html).not.toContain("marked:split")
       // "portal" head mode (set by the shared module, although the site has React 19): the Head
-      // export is rendered on its own, and what renderHead hoisted goes into <head> too, marked as
-      // the Head export's (the browser head sync replaces marked elements on navigation)
+      // export is rendered on its own and marked for the browser head sync; what renderHead
+      // hoisted goes into <head> too, unmarked (the renderer manages it in the browser)
       const head = html.slice(0, html.indexOf("</head>"))
-      expect(head).toContain('<meta name="marked-head" content="1" data-gatsby-head="true"/>')
+      expect(head).toContain('<meta name="marked-head" content="1"/>')
       expect(head).toContain(`<title data-gatsby-head="true">Page ${i}</title>`)
     }
   })

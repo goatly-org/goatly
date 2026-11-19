@@ -15,7 +15,8 @@ import type { ReactElement, ReactNode } from "react"
  *   browser (react-dom 19).
  * - `"portal"`: like Gatsby 5. On the server it is rendered on its own (`renderHead`) and put into
  *   `<head>` with `data-gatsby-head` markers; in the browser it is rendered into a detached element
- *   and synced into `document.head` (react-dom 18).
+ *   and synced into `document.head` (react-dom 18). A renderer can still hoist other components'
+ *   elements through `renderBody().head`.
  */
 export type HeadMode = "hoist" | "portal"
 
@@ -26,7 +27,12 @@ export interface RendererShared {
 /** Markup with the elements the renderer hoisted out of it (they go into `<head>`). */
 export interface RenderedMarkup {
   html: string
-  /** hoisted `<title>`/`<meta>`/`<link>`… markup, `""` when the renderer does not hoist */
+  /**
+   * Markup the renderer hoisted out of `html`, for `<head>` (`""` when it does not hoist). Core
+   * writes it into `<head>` as it is, without `data-gatsby-head` markers: the browser head sync
+   * never touches it, the renderer manages these elements itself (as react-dom 19 does with
+   * hoisted resources).
+   */
   head: string
 }
 
@@ -41,7 +47,12 @@ export interface RendererServer {
   ): Promise<RenderedMarkup>
   /** Body markup a `replaceRenderer` plugin rendered itself: splits off what it hoisted. */
   splitBody(html: string): RenderedMarkup
-  /** `"portal"` head mode: renders the `Head` export (static markup, no hydration markers). */
+  /**
+   * `"portal"` head mode: renders the `Head` export (static markup, no hydration markers). Core
+   * marks the head elements of `html` with `data-gatsby-head` (the browser head sync replaces them
+   * on navigation), so `<title>`, `<meta>` and the like belong there; `head` is for what the
+   * renderer keeps in `<head>` itself, e.g. stylesheets with a precedence.
+   */
   renderHead(element: ReactElement): RenderedMarkup
   /** Renders the document (`html.js`) to static markup. */
   renderDocument(element: ReactElement): string
