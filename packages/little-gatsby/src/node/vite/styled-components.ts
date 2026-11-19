@@ -1,5 +1,6 @@
 import { transformWithOxc, type Plugin } from "vite"
 import { store } from "../redux"
+import { createSiteSourceFilter } from "./site-sources"
 
 const BABEL_PLUGIN_RE = /(^|[\\/])babel-plugin-styled-components([\\/]|$)/
 
@@ -50,11 +51,13 @@ function langFor(file: string): "ts" | "tsx" | "jsx" {
 /**
  * Replaces `babel-plugin-styled-components` (little-gatsby runs no Babel): adds `displayName` and a
  * stable `componentId` to every styled component, like Gatsby did. Applies to the files Gatsby ran
- * the site's Babel config on: everything outside node_modules (incl. linked workspace packages).
+ * the site's Babel config on: everything outside node_modules (incl. linked workspace packages) and
+ * the packages of the site's plugins.
  */
 export function styledComponentsPlugin(babelOptions: Record<string, any>): Plugin {
   const options = toOxcStyledComponentsOptions(babelOptions)
   const importPaths: string[] = ["styled-components", ...(options.topLevelImportPaths ?? [])]
+  const isSiteSource = createSiteSourceFilter()
   return {
     name: "little-gatsby:styled-components",
     enforce: "pre",
@@ -62,7 +65,7 @@ export function styledComponentsPlugin(babelOptions: Record<string, any>): Plugi
       filter: { id: /\.(m?[jt]sx?|[mc]ts|cjs)(\?|$)/ },
       async handler(code, id) {
         const file = id.split("?")[0]!
-        if (file.includes("/node_modules/")) return null
+        if (!isSiteSource(file)) return null
         if (!importPaths.some((p) => code.includes(p))) return null
         const out = await transformWithOxc(code, file, {
           lang: langFor(file),

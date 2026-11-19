@@ -150,17 +150,57 @@ describe("unsupported Gatsby features", () => {
     write("plugins/plain/package.json", `{ "name": "plain" }`)
     write("plugins/plain/gatsby-node.js", `exports.onPreInit = () => {}`)
 
-    await expect(loadSitePlugins(dir, ["plain", "local-theme"])).rejects.toThrow(
-      /"local-theme" is a Gatsby theme \(it has its own gatsby-config\), and little-gatsby doesn't support themes\.[\s\S]*plugins\/local-theme\/[\s\S]*"plugins" and "siteMetadata"[\s\S]*gatsby-plugin-page-creator.*plugins\/local-theme\/src\/pages[\s\S]*src\/local-theme\//,
+    const failure = async (plugins: any[]) => {
+      try {
+        await loadSitePlugins(dir, plugins)
+      } catch (e) {
+        return String((e as Error).message)
+      }
+      throw new Error("expected loadPlugins to fail")
+    }
+    // a theme in node_modules: copy it to plugins/ and point imports of the package to the copy
+    const installed = await failure([{ resolve: "@scope/gatsby-theme-x", options: { a: 1 } }])
+    expect(installed).toMatch(
+      /^"@scope\/gatsby-theme-x" is a Gatsby theme \(it has its own gatsby-config\), and little-gatsby doesn't support themes\./,
     )
-    await expect(
-      loadSitePlugins(dir, [{ resolve: "@scope/gatsby-theme-x", options: { a: 1 } }]),
-    ).rejects.toThrow(/"@scope\/gatsby-theme-x" is a Gatsby theme/)
+    expect(installed).toContain(`1. Copy the theme's package to plugins/@scope/gatsby-theme-x/`)
+    expect(installed).toContain(`2. Move the "plugins" and "siteMetadata" of its gatsby-config`)
+    expect(installed).toContain(
+      "(such as `${__dirname}/src/...`) must point into plugins/@scope/gatsby-theme-x/",
+    )
+    expect(installed).toContain(
+      `3. If the theme has a src/pages directory, add { resolve: "gatsby-plugin-page-creator", options: { path: path.resolve("plugins/@scope/gatsby-theme-x/src/pages") } }`,
+    )
+    expect(installed).toContain(
+      `4. Point the imports of "@scope/gatsby-theme-x" and "@scope/gatsby-theme-x/..." in your site to the copy, e.g. with vite: { resolve: { alias: { "@scope/gatsby-theme-x": path.resolve("plugins/@scope/gatsby-theme-x") } } }`,
+    )
+    expect(installed).toContain(
+      `5. Apply the files you shadowed in src/@scope/gatsby-theme-x/ to the copy`,
+    )
+    // a theme that is already local is converted where it is
+    const local = await failure(["plain", "local-theme"])
+    expect(local).toMatch(/^"local-theme" is a Gatsby theme/)
+    expect(local).not.toContain("Copy the theme's package")
+    expect(local).not.toContain("Point the imports")
+    expect(local).toContain(`1. Move the "plugins" and "siteMetadata"`)
+    expect(local).toContain(`path.resolve("plugins/local-theme/src/pages")`)
+    expect(local).toContain(
+      `3. Apply the files you shadowed in src/local-theme/ to plugins/local-theme/`,
+    )
 
     // plugins without a gatsby-config load as before
     const plugins = await loadSitePlugins(dir, ["plain", "plain"])
     expect(plugins.filter((p) => p.name === "plain")).toHaveLength(1)
     expect(plugins.find((p) => p.name === "plain")!.nodeAPIs).toEqual(["onPreInit"])
+
+    // a plugin installed elsewhere (e.g. a shared package of a monorepo) is resolved from parentDir
+    write("shared/node_modules/shared-plugin/package.json", `{ "name": "shared-plugin" }`)
+    const shared = await loadSitePlugins(dir, [
+      { resolve: "shared-plugin", parentDir: path.join(dir, "shared") },
+    ])
+    expect(shared.find((p) => p.name === "shared-plugin")!.resolve).toBe(
+      fs.realpathSync(path.join(dir, "shared/node_modules/shared-plugin")),
+    )
   })
 
   it("accepts Jobs API v1, node manifests and Image CDN URLs without keeping them", () => {

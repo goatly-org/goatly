@@ -70,11 +70,12 @@ describe("styled-components transform (babel-plugin-styled-components replacemen
     expect(again.code).toBe(dist.code)
   })
 
-  it("skips node_modules (like Gatsby's Babel setup) and files without styled-components", async () => {
+  it("skips node_modules except plugin packages (like Gatsby's Babel setup) and files without styled-components", async () => {
+    freshState([{ name: "gatsby-plugin-foo", resolve: "/x/node_modules/gatsby-plugin-foo" }])
     const code = 'import styled from "styled-components";var L=styled.div(["a:b;"]);'
     expect(await run(code, "/x/node_modules/lib/index.js")).toBeNull()
-    // Gatsby themes are not supported, so their sources in node_modules aren't special anymore
     expect(await run(code, "/x/node_modules/gatsby-theme-foo/a.js")).toBeNull()
+    expect(await run(code, "/x/node_modules/gatsby-plugin-foo/src/a.js")).not.toBeNull()
     expect(await run("export const a = 1", "/site/src/a.ts")).toBeNull()
     expect(await run(code, "/site/src/a.css")).toBeNull()
   })

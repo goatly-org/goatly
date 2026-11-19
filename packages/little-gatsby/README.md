@@ -283,7 +283,8 @@ are ignored with a warning.
   component ids always on so dev SSR and the browser generate the same class names.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
-- **JSX in `.js` files** works as in Gatsby.
+- **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
+  site's transforms, like Gatsby compiles the packages that use gatsby).
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not
   match`), which React does not repair: the DOM keeps the server value.
@@ -302,7 +303,8 @@ are ignored with a warning.
 - Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
 - Themes: a plugin with its own `gatsby-config` stops the build. The error lists the steps to make the theme a
   local plugin: copy it to `plugins/<name>/`, move its `plugins` and `siteMetadata` into your gatsby-config,
-  add `gatsby-plugin-page-creator` for its `src/pages`, and apply the files you shadowed to the copy.
+  add `gatsby-plugin-page-creator` for its `src/pages`, point imports of the theme package to the copy (e.g.
+  with `vite.resolve.alias`), and apply the files you shadowed to the copy.
 - `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
   remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
   `sw.js` and `registerServiceWorker`.

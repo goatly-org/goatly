@@ -334,7 +334,8 @@ are ignored with a warning.
 - **Babel APIs** are accepted and have no effect.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
-- **JSX in `.js` files** works as in Gatsby.
+- **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
+  site's transforms, like Gatsby compiles the packages that use gatsby).
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
   as document singletons (and React 18 can't render them inside a `Head` either).
 - **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
@@ -350,7 +351,8 @@ are ignored with a warning.
 - Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
 - Themes: a plugin with its own `gatsby-config` stops the build. The error lists the steps to make the theme a
   local plugin: copy it to `plugins/<name>/`, move its `plugins` and `siteMetadata` into your gatsby-config,
-  add `gatsby-plugin-page-creator` for its `src/pages`, and apply the files you shadowed to the copy.
+  add `gatsby-plugin-page-creator` for its `src/pages`, point imports of the theme package to the copy (e.g.
+  with `vite.resolve.alias`), and apply the files you shadowed to the copy.
 - `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
   remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
   `sw.js` and `registerServiceWorker`.

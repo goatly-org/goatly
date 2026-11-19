@@ -27,6 +27,8 @@ export interface Node {
 export interface PluginRefObject {
   resolve: string
   options?: Record<string, unknown>
+  /** directory the plugin is resolved from (default: the site) */
+  parentDir?: string
   __key?: string
 }
 export type PluginRef = string | PluginRefObject

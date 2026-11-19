@@ -11,6 +11,7 @@ import {
   type ResolvedPluginInfo,
 } from "./resolve-plugin"
 import { getStaticExports } from "./static-exports"
+import { slash } from "../utils/paths"
 
 export interface InternalPluginDefinition {
   name: string
@@ -43,7 +44,11 @@ To migrate, remove it from your plugins:
   ],
 ])
 
-function normalizeRef(ref: PluginRef): { resolve: string; options: Record<string, any> } {
+function normalizeRef(ref: PluginRef): {
+  resolve: string
+  options: Record<string, any>
+  parentDir?: string
+} {
   if (typeof ref === "string") return { resolve: ref, options: {} }
   if (!ref || typeof ref !== "object" || typeof ref.resolve !== "string") {
     throw new Error(`Invalid plugin configuration: ${JSON.stringify(ref)}`)
@@ -53,18 +58,36 @@ function normalizeRef(ref: PluginRef): { resolve: string; options: Record<string
       `Plugin "${ref.resolve}" has an "option" key in the configuration. Did you mean "options"?`,
     )
   }
-  return { resolve: ref.resolve, options: { ...ref.options } }
+  return { resolve: ref.resolve, options: { ...ref.options }, parentDir: ref.parentDir }
 }
 
-/** The error for a Gatsby theme, with the steps to turn it into a local plugin of the site. */
-function themeNotSupported(name: string): string {
+/**
+ * The error for a Gatsby theme, with the steps to turn it into a local plugin of the site. A theme
+ * outside node_modules (in plugins/, or a linked workspace package) is converted where it is.
+ */
+function themeNotSupported(info: ResolvedPluginInfo, rootDir: string): string {
+  const { name } = info
+  const installed = info.resolve.includes("/node_modules/")
+  const dir = installed ? `plugins/${name}` : slash(path.relative(rootDir, info.resolve))
+  const steps = [
+    ...(installed
+      ? [
+          `Copy the theme's package to ${dir}/ (local plugins are found before node_modules) and keep "${name}" in your plugins. Add the theme's dependencies to your package.json and remove the theme itself.`,
+        ]
+      : []),
+    `Move the "plugins" and "siteMetadata" of its gatsby-config into your gatsby-config, then delete its gatsby-config. If it exports a function of the theme's options, move what it returns for your options. Paths in it that point into the theme (such as \`\${__dirname}/src/...\`) must point into ${dir}/ now, and a page creator for the theme's src/pages is replaced by the next step.`,
+    `If the theme has a src/pages directory, add { resolve: "gatsby-plugin-page-creator", options: { path: path.resolve("${dir}/src/pages") } } to your plugins.`,
+    ...(installed
+      ? [
+          `Point the imports of "${name}" and "${name}/..." in your site to the copy, e.g. with vite: { resolve: { alias: { "${name}": path.resolve("${dir}") } } } in your gatsby-config.`,
+        ]
+      : []),
+    `Apply the files you shadowed in src/${name}/ to ${installed ? "the copy" : `${dir}/`}, then delete src/${name}/.`,
+  ]
   return `"${name}" is a Gatsby theme (it has its own gatsby-config), and little-gatsby doesn't support themes.
 
-To migrate, make the theme part of your site:
-  1. Copy the theme's package to plugins/${name}/ (local plugins are found before node_modules) and keep "${name}" in your plugins. Add the theme's dependencies to your package.json.
-  2. Move the "plugins" and "siteMetadata" of its gatsby-config into your gatsby-config, then delete its gatsby-config. (If it exports a function of the theme's options, move what it returns for your options.)
-  3. If the theme has a src/pages directory, add { resolve: "gatsby-plugin-page-creator", options: { path: path.resolve("plugins/${name}/src/pages") } } to your plugins.
-  4. Apply the files you shadowed in src/${name}/ to the copy, then delete src/${name}/.`
+To migrate, make the theme a plain local plugin of your site:
+${steps.map((step, i) => `  ${i + 1}. ${step}`).join("\n")}`
 }
 
 /**
@@ -83,12 +106,13 @@ export function resolvePluginRefs(plugins: PluginRef[], rootDir: string): Resolv
     }
     let info: ResolvedPluginInfo
     try {
-      info = resolvePlugin(ref.resolve, rootDir)
+      info = resolvePlugin(ref.resolve, ref.parentDir ?? rootDir)
     } catch (e) {
       reporter.panic({ id: "11321", context: { sourceMessage: (e as Error).message } })
     }
-    if (resolveApiFile(info.resolve, "gatsby-config")) reporter.panic(themeNotSupported(info.name))
-    out.push({ ...ref, info })
+    if (resolveApiFile(info.resolve, "gatsby-config"))
+      reporter.panic(themeNotSupported(info, rootDir))
+    out.push({ resolve: ref.resolve, options: ref.options, info })
   }
   // de-duplicate: Gatsby keeps the last occurrence of identical (resolve + options) plugins
   const dedup = new Map<string, ResolvedPluginRef>()

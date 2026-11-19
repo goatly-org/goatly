@@ -8,6 +8,7 @@ import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import { transformCommonJsApiFile, transformGraphQLTags, transformHtmlBodyJsx } from "./transforms"
 import { runtimeDir } from "./paths"
+import { createSiteSourceFilter } from "./site-sources"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -80,7 +81,7 @@ function pluginEntries(kind: "browser" | "ssr") {
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
-  const isUserFile = (id: string) => !id.includes("/node_modules/")
+  const isUserFile = createSiteSourceFilter()
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
   let isServe = false
