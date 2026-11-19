@@ -9,6 +9,7 @@ import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styl
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { getRenderer } from "../renderer"
+import { nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -166,9 +167,10 @@ export async function createViteConfig({
       dedupe: rendererConfig.dedupe,
     },
     oxc: {
-      // .js/.mjs files with JSX are compiled by the little-gatsby plugin
+      // .js/.mjs files with JSX are compiled by the little-gatsby plugin. In node_modules only
+      // gatsby themes and the files of npm plugins (e.g. their gatsby-browser.ts) are compiled.
       include: /\.(m?ts|[jt]sx)$/,
-      exclude: [/\/node_modules\/(?!gatsby-theme-)/, runtimeRe],
+      exclude: [nonSourceNodeModulesRe(), runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,
