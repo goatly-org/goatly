@@ -76,6 +76,11 @@ export interface ActivityInfo {
   /** seconds since the activity started */
   elapsed: number
   outcome?: "success" | "failed"
+  /**
+   * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   */
+  parentId?: string
 }
 
 export interface LogEntry {

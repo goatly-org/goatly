@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
@@ -10,17 +11,30 @@ import type {
   ToWorker,
   WorkerRenderJob,
   WorkerRenderResult,
+  WorkerTimings,
   WorkItem,
 } from "./query-worker"
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
 const QUERY_BATCH = 50
 
+/** where the time of a run went (times in ms since the epoch) */
+export interface QueryWorkersTimings extends WorkerTimings {
+  /** all workers started (data layer rebuilt) */
+  ready: number
+  /** every item handed to the workers was queried (and rendered, when the render job was there) */
+  handled: number
+  /** the render job (i.e. the bundles) was sent to the workers */
+  renderJob: number
+}
+
 export interface QueryWorkersRunResult {
   queryErrors: QueryError[]
   /** the queries that ran, with their data dependencies */
   queries: QueryRecord[]
   render: WorkerRenderResult
+  /** query and render time of all workers (busy time summed up, spans merged) */
+  timings: QueryWorkersTimings
 }
 
 export interface QueryWorkers {
@@ -103,12 +117,30 @@ export function createQueryWorkers(
   return {
     size: count,
     async run(items, renderJob, progress) {
+      const clock = () => performance.timeOrigin + performance.now()
       await Promise.all(workers.map((w) => w.ready))
+      const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
+      const timings: QueryWorkersTimings = {
+        query: span(),
+        render: span(),
+        ready: clock(),
+        handled: 0,
+        renderJob: 0,
+      }
       const total: QueryWorkersRunResult = {
         queryErrors: [],
         queries: [],
         render: { rendered: 0, skipped: 0, digests: {}, errors: [] },
+        timings,
       }
+      const mergeTimings = (t: WorkerTimings) => {
+        for (const key of ["query", "render"] as const) {
+          timings[key].ms += t[key].ms
+          timings[key].start = Math.min(timings[key].start, t[key].start)
+          timings[key].end = Math.max(timings[key].end, t[key].end)
+        }
+      }
+      let handled = 0
       const merge = (r: WorkerRenderResult) => {
         total.render.rendered += r.rendered
         total.render.skipped += r.skipped
@@ -120,6 +152,7 @@ export function createQueryWorkers(
       let failed: Error | undefined
       const jobReady = renderJob.then(
         (job) => {
+          timings.renderJob = clock()
           for (const w of workers) w.post({ type: "render", job })
         },
         (e) => {
@@ -162,10 +195,17 @@ export function createQueryWorkers(
                 if (msg.type === "batch") {
                   total.queryErrors.push(...msg.queryErrors)
                   for (const q of msg.queries) total.queries.push(q)
-                  if (msg.handled) progress.onQueried(msg.handled)
+                  if (msg.handled) {
+                    handled += msg.handled
+                    if (handled === items.length) timings.handled = clock()
+                    progress.onQueried(msg.handled)
+                  }
                   merge(msg.render)
                   if (msg.id !== undefined) void sendNext()
-                } else if (msg.type === "finished") resolve()
+                } else if (msg.type === "finished") {
+                  mergeTimings(msg.timings)
+                  resolve()
+                }
               })
               // any exit before "finished" is a failure (also code 0, e.g. process.exit()) – also
               // one that happened before this run started

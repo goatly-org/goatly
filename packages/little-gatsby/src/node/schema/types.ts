@@ -42,14 +42,7 @@ const OPERATOR_INPUTS: Record<string, Record<string, string>> = {
     regex: "String",
     glob: "String",
   },
-  ID: {
-    eq: "String",
-    ne: "String",
-    in: "[String]",
-    nin: "[String]",
-    regex: "String",
-    glob: "String",
-  },
+  ID: { eq: "ID", ne: "ID", in: "[ID]", nin: "[ID]" },
   Int: {
     eq: "Int",
     ne: "Int",
@@ -88,7 +81,7 @@ export function getQueryOperatorInput(
   sc: SchemaComposer<any>,
   type: GraphQLNamedType,
 ): InputTypeComposer<any> | undefined {
-  const name = type.name === "ID" ? "String" : type.name
+  const name = type.name
   const fields = OPERATOR_INPUTS[name]
   if (fields) return sc.getOrCreateITC(`${name}QueryOperatorInput`, (itc) => itc.addFields(fields))
   if (isEnumType(type) || isScalarType(type)) {
@@ -136,7 +129,13 @@ export function getFilterInput(sc: SchemaComposer<any>, tc: AnyTC): InputTypeCom
           )
         : sub
     } else if (fieldTC instanceof ScalarTypeComposer || fieldTC instanceof EnumTypeComposer) {
-      const op = getQueryOperatorInput(sc, getNamedType(tc.getFieldType(fieldName)))
+      const named = getNamedType(tc.getFieldType(fieldName))
+      // Like Gatsby: only the `id` field filters as String (so `$id: String!` works);
+      // other ID fields keep IDQueryOperatorInput (so `remoteId: { eq: $id }` with `$id: ID!` works).
+      const op =
+        fieldName === "id" && named.name === "ID"
+          ? getQueryOperatorInput(sc, sc.getSTC("String").getType())
+          : getQueryOperatorInput(sc, named)
       if (op) fields[fieldName] = op
     }
   }

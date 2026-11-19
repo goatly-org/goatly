@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import type { GatsbyNode } from "gatsby"
 
 interface Options {
@@ -47,4 +49,15 @@ export const createSchemaCustomization: GatsbyNode["createSchemaCustomization"] 
       },
     }),
   ])
+}
+
+// like gatsby-transformer-sharp: provides fragments by writing them to .cache/fragments
+export const onPreExtractQueries: GatsbyNode["onPreExtractQueries"] = ({ store }) => {
+  const dir = path.join(store.getState().program.directory, ".cache", "fragments")
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, "product-fragments.js"),
+    'import { graphql } from "gatsby"\n' +
+      "export const productPrice = graphql`fragment ProductPrice on Product { priceLabel }`\n",
+  )
 }

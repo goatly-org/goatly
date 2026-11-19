@@ -19,20 +19,21 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 ## What is different from Gatsby
 
-|                                 | Gatsby 5                                                                                                | little-gatsby                                                                                                                                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bundler                         | webpack (+ Babel)                                                                                       | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                     |
-| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                             | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                        |
-| Runtime                         | Node.js (Bun only by running Node)                                                                      | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                               |
-| Node storage                    | LMDB (hard-coded)                                                                                       | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                        |
-| Plugin cache                    | LMDB                                                                                                    | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                      |
-| CSS                             | CSS Modules, PostCSS, … built in                                                                        | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                             |
-| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                          |
-| Data changes in develop         | websocket refresh                                                                                       | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                   |
-| React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                      | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5 |
-| Browsers                        | browserslist + polyfills                                                                                | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                          |
-| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                   | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                     |
-| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                   | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                           |
+|                                 | Gatsby 5                                                                                                     | little-gatsby                                                                                                                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bundler                         | webpack (+ Babel)                                                                                            | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                            |
+| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
+| Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
+| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                                      |
+| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                                                               |
+| Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
+| CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
+| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                 |
+| Data changes in develop         | websocket refresh                                                                                            | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                                                          |
+| React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                           | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5                                        |
+| Browsers                        | browserslist + polyfills                                                                                     | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                                                                 |
+| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                            |
+| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                  |
 
 ## Performance
 
@@ -280,6 +281,59 @@ on every build. When the cache travels with the layers (`--cache-to type=registr
 mount exported as an archive), each store's single data file changes on every build, so the whole
 store is transferred and the logfile store is smallest. Either way, the plugin cache
 (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
+
+### Data from an API
+
+The same 20,000 posts, sourced from a JSON REST API instead of Markdown files:
+[`examples/benchmark-api`](../../examples/benchmark-api). A local mock API (`api-server.mjs`) serves the
+posts like a headless CMS: 100 per request, with the body as HTML and an `excerpt` and `readingTime`.
+`sourceNodes` fetches them (8 requests at a time) and creates `Post` nodes with an explicit schema
+(`@dontInfer`). Templates, layout and pages are the same as in the Markdown site, and every page
+renders the same HTML. The site sources in one of two ways:
+
+- **full sync** (`API_SYNC=full`, the default): every build fetches all posts, like the `sourceNodes` in
+  Gatsby's "sourcing from an API" docs. Nodes with an unchanged `contentDigest` are only touched.
+- **delta sync** (`API_SYNC=delta`): warm builds fetch only the posts changed since the last sync,
+  plus the list of ids to delete removed posts, like the delta syncs of CMS source plugins. The other
+  nodes are kept with `enableStatefulSourceNodes`.
+
+Both sites measured one after the other with the memory store, median of 3 runs, on a 4-core /
+15 GB Linux VM (not the machine of the tables above, so compare only within this table):
+
+| 21,022 pages                         | Markdown, Node | API full, Node | API delta, Node | Markdown, Bun | API full, Bun | API delta, Bun |
+| ------------------------------------ | -------------: | -------------: | --------------: | ------------: | ------------: | -------------: |
+| **Cold build**                       |     **42.7 s** |      **9.1 s** |       **9.4 s** |    **37.2 s** |     **6.6 s** |      **7.2 s** |
+| **Warm build**, nothing changed      |          5.8 s |          3.9 s |           2.7 s |         3.9 s |         2.7 s |          2.1 s |
+| **Warm build**, one post edited      |          8.4 s |          3.9 s |           3.3 s |         6.1 s |         3.1 s |          2.5 s |
+| **Warm build**, post template edited |         10.2 s |          7.7 s |           6.7 s |         7.2 s |         6.3 s |          5.1 s |
+| Peak PSS, cold build                 |       1,613 MB |       1,017 MB |          990 MB |      1,869 MB |      1,477 MB |       1,512 MB |
+| Peak PSS, nothing changed            |         706 MB |         539 MB |          561 MB |        662 MB |        697 MB |         715 MB |
+
+| Cold build, Node / Bun        |        Markdown | API, full sync |
+| ----------------------------- | --------------: | -------------: |
+| Source & transform nodes      |   5.8 s / 2.7 s |  0.9 s / 0.6 s |
+| Page queries + page-data/HTML | 34.7 s / 31.8 s |  6.4 s / 4.5 s |
+
+- **Cold builds are 4.7× (Node) to 5.6× (Bun) faster with the API.** The Markdown site spends its
+  page-query time in `gatsby-transformer-remark`, which parses the Markdown and computes `html`,
+  `excerpt` and `timeToRead` while the queries run. The API delivers all three. Sourcing is faster
+  too: 200 requests of 100 posts and 20,000 nodes, instead of reading 20,000 files into 40,000 nodes
+  (`File` and `MarkdownRemark`) with inferred frontmatter types.
+- **Warm builds**: sourcing takes 1.9 s in the Markdown site (it lists and stats all 20,000 files and
+  touches their nodes), 0.9 s with a full sync (it downloads and hashes every post, 42 MB of JSON) and
+  0.05 s with a delta sync (two requests). With 50 ms of latency per request (`API_LATENCY_MS=50`), a
+  full sync takes 1.5 s and a delta sync 0.13 s.
+- Editing one post re-runs the same **1,021** queries in all three (the post, the list and the tag
+  pages). Editing the template re-renders all pages from their page-data, with no queries.
+- Peak memory of cold builds is 37% lower on Node and 21% lower on Bun: half the nodes, and no
+  Markdown processing in the query workers.
+- Measurement setup: the API server runs in its own process, outside the measured process tree, on
+  localhost. `.cache` and `public` of both sites were on a tmpfs: on this VM's disk, creating the
+  same 42,000 files got slower with every round (2.6 s → 14.8 s over 7 rounds), which hit the API site
+  hardest because writing files is most of its build.
+- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --datastore memory`
+  (add `--runtime bun` for Bun; without `--datastore`, both sites use the default logfile store). It generates the posts for both sites, starts the API, runs the four builds per site
+  through `measure.mjs`, undoes its edits, and prints these tables.
 
 ### Why it is faster
 
@@ -563,6 +617,11 @@ export default {
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
+- With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
+  the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
+  wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
+  overlapped the queries, or how long it waited for the bundles. Transports receive these parts as
+  activity end events with `parentId` set to the step's activity.
 
 ## How it works
 
@@ -587,8 +646,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   runtime, the logfile and memory datastores), the datastores
   [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) and
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
-  [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins), and
-  [`examples/benchmark`](../../examples/benchmark).
+  [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
+  [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
 
 ## Development
 
@@ -596,7 +655,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 pnpm install
 pnpm build          # build packages/little-gatsby (tsdown)
 pnpm test           # vitest (unit + e2e build of examples/blog)
-pnpm typecheck      # TypeScript 7
+pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop

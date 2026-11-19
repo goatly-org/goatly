@@ -1,0 +1,55 @@
+import fs from "node:fs"
+import { store } from "../redux"
+import { slash } from "../utils/paths"
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+function realDir(dir: string): string {
+  try {
+    return slash(fs.realpathSync(dir))
+  } catch {
+    return dir // e.g. built-in plugins without a directory
+  }
+}
+
+/**
+ * Directories of the site's plugins that are installed in node_modules: slashed real paths, like the
+ * module ids Vite uses (a plugin configured by path, or a `plugins/` entry, can be a symlink into
+ * node_modules/.pnpm).
+ */
+export function nodeModulesPluginDirs(): string[] {
+  return store
+    .getState()
+    .flattenedPlugins.map((p) => p.resolve)
+    .filter((dir): dir is string => typeof dir === "string")
+    .map(realDir)
+    .filter((dir) => dir.includes("/node_modules/"))
+}
+
+/**
+ * Whether `file` is compiled like the site's own sources (TypeScript, JSX in `.js`, `<html>`/`<body>`
+ * in `Head`, styled-components): everything outside node_modules (incl. linked workspace
+ * packages), gatsby themes, and the files of plugins installed from npm (e.g. their
+ * `gatsby-browser.ts`/`gatsby-ssr.tsx`), but not the plugins' own dependencies.
+ */
+export function isSourceFile(file: string, pluginDirs = nodeModulesPluginDirs()): boolean {
+  if (!file.includes("/node_modules/")) return true
+  // a gatsby theme's own files (not its dependencies)
+  if (file.slice(file.lastIndexOf("/node_modules/")).startsWith("/node_modules/gatsby-theme-"))
+    return true
+  return pluginDirs.some(
+    (dir) => file.startsWith(`${dir}/`) && !file.slice(dir.length).includes("/node_modules/"),
+  )
+}
+
+/**
+ * The same rule as {@link isSourceFile}, as one RegExp matching the node_modules files that are *not*
+ * compiled (Vite's `oxc.exclude` only takes patterns).
+ */
+export function nonSourceNodeModulesRe(pluginDirs = nodeModulesPluginDirs()): RegExp {
+  const plugins = pluginDirs.length
+    ? `(?!(?:${pluginDirs.map(escapeRe).join("|")})/(?!(?:.*/)?node_modules/))`
+    : ""
+  // the last node_modules segment decides (a theme's files, but not its dependencies)
+  return new RegExp(`^${plugins}.*/node_modules/(?!gatsby-theme-|.*/node_modules/)`)
+}

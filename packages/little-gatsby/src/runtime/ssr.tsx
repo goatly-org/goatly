@@ -1,6 +1,11 @@
-import { Writable } from "node:stream"
 import { cloneElement, createElement, isValidElement, type ReactNode } from "react"
-import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server"
+import { headMode } from "virtual:little-gatsby/renderer"
+import {
+  renderBody,
+  renderDocument,
+  renderHead,
+  splitBody,
+} from "virtual:little-gatsby/renderer-server"
 import { components } from "virtual:little-gatsby/async-requires"
 import ssrPlugins from "virtual:little-gatsby/ssr-plugins"
 import Html from "virtual:little-gatsby/html"
@@ -9,9 +14,7 @@ import { HeadRoot, Root } from "./app"
 import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
-import { splitPreamble } from "./preamble"
 import { headMarkupParts } from "./head-markup"
-import { LEGACY_REACT } from "./react-compat"
 
 export interface RenderPageInput {
   pagePath: string
@@ -38,64 +41,8 @@ export interface RenderPageOutput {
 
 const runner = createApiRunner(ssrPlugins)
 const PREAMBLE_PLACEHOLDER = "__little_gatsby_head__"
-/** React 18: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
+/** `"portal"` head mode: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
 const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
-const REACT18_VIEW_SIZE = 2048
-
-/**
- * Renders the whole tree, waiting for every Suspense boundary (React.lazy, suspending data), with
- * `renderToPipeableStream` – the API Gatsby 5 uses, available in react-dom 18 and 19 (on 19 the
- * output is byte-identical to `prerenderToNodeStream` from react-dom/static, which 18 lacks).
- * Piping only starts in `onAllReady`, so the output has no streaming instructions.
- */
-function renderToStringAsync(element: ReactNode): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let settled = false
-    const fail = (error: unknown) => {
-      if (settled) return
-      settled = true
-      reject(error)
-    }
-    const sink = new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        // react-dom 18's writeStringChunk flushes its whole 2048-byte view when the next multi-byte
-        // character does not fit, so the view ends in up to 3 NUL bytes (fixed in react-dom 19)
-        if (LEGACY_REACT && chunk.length === REACT18_VIEW_SIZE) {
-          let end = chunk.length
-          while (end > chunk.length - 3 && chunk[end - 1] === 0) end--
-          if (end !== chunk.length) chunk = chunk.subarray(0, end)
-        }
-        chunks.push(chunk)
-        callback()
-      },
-      final(callback) {
-        if (!settled) {
-          settled = true
-          resolve(Buffer.concat(chunks).toString("utf8"))
-        }
-        callback()
-      },
-    })
-    sink.on("error", fail)
-    // errors inside a <Suspense> boundary fail the page as well (like Gatsby): React would ship the
-    // fallback and the page would be broken without anyone noticing
-    let boundaryError: unknown
-    const { pipe } = renderToPipeableStream(element, {
-      // react-dom 18 also calls onAllReady after onShellError
-      onAllReady: () => {
-        if (settled) return
-        if (boundaryError !== undefined) fail(boundaryError)
-        else pipe(sink)
-      },
-      // errors outside of any <Suspense> – including reach-router redirects (see isRedirect below)
-      onShellError: fail,
-      onError: (error) => {
-        if (!isRedirect(error) && boundaryError === undefined) boundaryError = error
-      },
-    })
-  })
-}
 
 const flatten = (components: unknown): ReactNode[] =>
   ([] as unknown[]).concat(components).flat(Infinity).filter(Boolean) as ReactNode[]
@@ -203,6 +150,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     runner,
     staticQueryUsage,
     htmlAttributes: htmlAttributeCollector,
+    wrapRootPathname: pagePath,
   })
 
   await runner.apiRunnerAsync("replaceRenderer", {
@@ -218,17 +166,19 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     pathPrefix: __PATH_PREFIX__,
   })
 
-  if (!bodyHtml) {
+  // what the renderer hoisted out of the body markup (the Head export's elements in "hoist" mode)
+  let preamble = ""
+  let body = ""
+  if (bodyHtml) ({ html: body, head: preamble } = splitBody(bodyHtml))
+  else {
     try {
-      bodyHtml = await renderToStringAsync(bodyComponent)
+      ;({ html: body, head: preamble } = await renderBody(bodyComponent, {
+        ignoreError: isRedirect,
+      }))
     } catch (e) {
       if (!isRedirect(e)) throw e
     }
   }
-  // React 19 emits the hoisted Head elements at the start of the body markup; React 18 does not hoist
-  const { preamble, body } = LEGACY_REACT
-    ? { preamble: "", body: bodyHtml }
-    : splitPreamble(bodyHtml)
 
   runner.apiRunner("onRenderBody", {
     setHeadComponents,
@@ -245,22 +195,26 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     pathPrefix: __PATH_PREFIX__,
   })
 
-  // React 18: the Head export is rendered on its own (like Gatsby 5, after onRenderBody), with the
-  // same contexts as the page, so <html>/<body> attributes and static query hashes are collected too
-  const head =
-    LEGACY_REACT && typeof pageResources.head === "function"
-      ? headMarkupParts(
-          renderToStaticMarkup(
-            createElement(HeadRoot, {
-              location,
-              pageResources,
-              runner,
-              staticQueryUsage,
-              htmlAttributes: htmlAttributeCollector,
-            }),
-          ),
-        )
-      : { meta: "", rest: "" }
+  // "portal" head mode: the Head export is rendered on its own (like Gatsby 5, after onRenderBody),
+  // with the same contexts as the page, so <html>/<body> attributes and static query hashes are
+  // collected too
+  let head = { meta: "", rest: "" }
+  if (headMode === "portal" && typeof pageResources.head === "function") {
+    const rendered = renderHead(
+      createElement(HeadRoot, {
+        location,
+        pageResources,
+        runner,
+        staticQueryUsage,
+        htmlAttributes: htmlAttributeCollector,
+        wrapRootPathname: pagePath,
+      }),
+    )
+    // the Head export's markup is the head sync's (marked); what the renderer hoisted (resources
+    // such as stylesheets with a precedence) it manages itself in the browser: unmarked
+    head = headMarkupParts(rendered.html)
+    preamble += rendered.head
+  }
 
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones
   setHtmlAttributes(htmlAttributeCollector.html)
@@ -334,7 +288,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   })
 
   const HtmlComponent = Html?.default ?? Html
-  const markup = renderToStaticMarkup(
+  const markup = renderDocument(
     createElement(HtmlComponent, {
       ...bodyProps,
       headComponents: withKeys(headComponents, "head"),

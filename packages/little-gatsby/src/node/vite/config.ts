@@ -4,9 +4,12 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { littleGatsbyVitePlugin, type LittleGatsbyPluginContext } from "./plugin"
+import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
+import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
+import { getRenderer } from "../renderer"
+import { nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -24,6 +27,10 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     __TRAILING_SLASH__: JSON.stringify(config.trailingSlash),
     "process.env.BUILD_STAGE": JSON.stringify(stage),
     "process.env.GATSBY_SLICES": JSON.stringify(false),
+    // Libraries like @apollo/client 3.x read a global `__DEV__` that they set up in a
+    // `sideEffects: false` module. Rolldown drops that setup when bundling (Gatsby's webpack
+    // SSR build loads such packages from node_modules instead), so provide it here.
+    __DEV__: JSON.stringify(!stage.startsWith("build")),
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)
@@ -117,6 +124,7 @@ export async function createViteConfig({
   const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
   const webpackCompat = await runWebpackCompat(stage)
   await apiRunnerNode("onCreateBabelConfig", { stage })
+  const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
 
   const alias = [
     { find: /^gatsby$/, replacement: runtimeIndex },
@@ -139,6 +147,9 @@ export async function createViteConfig({
     exclude: [/\/node_modules\//, runtimeRe],
   }) as PluginOption
 
+  const renderer = getRenderer()
+  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
+
   let viteConfig: InlineConfig = {
     configFile: false,
     root: directory,
@@ -153,12 +164,13 @@ export async function createViteConfig({
     define: { ...getDefines(stage), ...webpackCompat.define },
     resolve: {
       alias,
-      dedupe: ["react", "react-dom"],
+      dedupe: rendererConfig.dedupe,
     },
     oxc: {
-      // .js/.mjs files with JSX are compiled by the little-gatsby plugin
+      // .js/.mjs files with JSX are compiled by the little-gatsby plugin. In node_modules only
+      // gatsby themes and the files of npm plugins (e.g. their gatsby-browser.ts) are compiled.
       include: /\.(m?ts|[jt]sx)$/,
-      exclude: [/\/node_modules\/(?!gatsby-theme-)/, runtimeRe],
+      exclude: [nonSourceNodeModulesRe(), runtimeRe],
       jsx: {
         runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
         importSource: config.jsxImportSource,
@@ -170,10 +182,19 @@ export async function createViteConfig({
         jsxRuntime: config.jsxRuntime,
         jsxImportSource: config.jsxImportSource,
       }),
+      ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
-      exclude: ["little-gatsby", "gatsby"],
+      // (the renderer's modules are scanned as entries instead, see develop/index.ts)
+      exclude: [
+        "little-gatsby",
+        "gatsby",
+        VIRTUAL.renderer,
+        VIRTUAL.rendererServer,
+        VIRTUAL.rendererClient,
+      ],
       entries: [],
     },
     server: {
@@ -183,9 +204,7 @@ export async function createViteConfig({
     },
     ssr: {
       noExternal: isBuild ? true : undefined,
-      external: isBuild
-        ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
-        : undefined,
+      external: rendererConfig.ssrExternal,
     },
     build: isSSR
       ? {

@@ -24,6 +24,17 @@ export function applyTrailingSlashOption(input: string, option: TrailingSlash = 
   return input
 }
 
+/**
+ * The URL path the dev server redirects `pathname` (raw, as requested) to so it has the form the
+ * trailingSlash option asks for – or null when it already has it. Never a path starting with `//`
+ * or `/\`: browsers read such a `Location` as another host (`//evil.example/`).
+ */
+export function trailingSlashRedirect(pathname: string, option?: TrailingSlash): string | null {
+  if (!pathname.startsWith("/") || /^\/[/\\]/.test(pathname)) return null
+  const canonical = applyTrailingSlashOption(pathname, option)
+  return canonical !== pathname ? canonical : null
+}
+
 /** Normalizes a page path for lookups: ensures a leading slash and strips pathPrefix. */
 export function stripPrefix(p: string, prefix = ""): string {
   if (!prefix) return p

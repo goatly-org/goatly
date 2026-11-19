@@ -492,8 +492,22 @@ export interface GatsbyConfig {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true). */
   devSSR?: boolean
+  /**
+   * What renders the pages, instead of react-dom 18/19: the value a renderer package's function
+   * returns. Experimental: the renderer interface may change between versions.
+   */
+  renderer?: RendererDescriptor
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
+}
+
+/** A renderer for the `renderer` option of gatsby-config (plain data: worker threads get it too). */
+export interface RendererDescriptor {
+  name: string
+  /** Module whose default export creates the renderer: a package name, or a path relative to the site. */
+  module: string
+  /** Passed to that function. Must survive a structured clone. */
+  options?: unknown
 }
 
 /**

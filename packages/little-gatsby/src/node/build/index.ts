@@ -8,7 +8,7 @@ import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, getNodeChanges, store } from "../redux"
-import { reporter } from "../reporter"
+import { reporter, type ActivityPart } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
@@ -24,8 +24,9 @@ import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
-import { createQueryWorkers, type QueryWorkers } from "./query-workers"
+import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
+import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
   applyNodeChanges,
   classifyPages,
@@ -97,6 +98,62 @@ async function mapLimit<T, R>(
   })
   await Promise.all(runners)
   return results
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
+
+/**
+ * The parts of the pipelined worker step: the workers start (each rebuilds the data layer from the
+ * node snapshot), query their pages and render them as soon as the bundles are built. Queries and
+ * rendering overlap, so each part shows its wall-clock span and the busy time of all workers.
+ */
+function pipelineParts(o: {
+  /** start of the step (ms since the epoch) */
+  start: number
+  snapshotMs: number
+  workers: number
+  timings: QueryWorkersTimings
+  queries: number
+  pages: number
+  rendered: number
+  skipped: number
+}): ActivityPart[] {
+  const { query, render } = o.timings
+  const parts: ActivityPart[] = [
+    {
+      text: "start query workers",
+      elapsed: (o.timings.ready - o.start) / 1000,
+      status: `${o.workers} workers, node snapshot ${seconds(o.snapshotMs)}`,
+    },
+  ]
+  if (query.end >= query.start) {
+    parts.push({
+      text: "run page queries",
+      elapsed: (query.end - query.start) / 1000,
+      current: o.queries,
+      total: o.queries,
+      status: `${seconds(query.ms)} worker time`,
+    })
+  }
+  if (render.end >= render.start) {
+    const overlap = query.end - render.start
+    const waited = o.timings.handled && o.timings.renderJob - o.timings.handled
+    parts.push({
+      text: "build static HTML for pages",
+      elapsed: (render.end - render.start) / 1000,
+      current: o.rendered + o.skipped,
+      total: o.pages,
+      status: [
+        `${seconds(render.ms)} worker time`,
+        overlap > 0 && `${seconds(overlap)} alongside the queries`,
+        waited > 0 && `waited ${seconds(waited)} for the bundles`,
+        o.skipped && `${o.skipped} unchanged`,
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })
+  }
+  return parts
 }
 
 interface HtmlState {
@@ -222,8 +279,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           base,
           pagePrefix,
         }) +
+        // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
+        getRendererFingerprint() +
         GENERATOR,
     )
+    const rendererDescriptor = getRendererDescriptor()
     const rendererOptions: RendererOptions = {
       ssrBundle,
       buildHash,
@@ -231,6 +291,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlineCss: !!config.inlineCss,
       publicDir,
       generator: GENERATOR,
+      renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
   }
@@ -361,6 +422,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()
+    const snapshotMs = performance.now() - tWork
     const queryWorkers: QueryWorkers = createQueryWorkers(
       workerPlan.count,
       {
@@ -368,6 +430,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         prefixPaths: program.prefixPaths,
         componentQueries,
         inferenceFile: inference ? inferenceFile : undefined,
+        renderer: getRendererDescriptor() ?? null,
       },
       { heapLimitMb: workerPlan.heapLimitMb },
     )
@@ -385,6 +448,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // queries first, pages with valid results are only rendered (when their HTML is outdated)
     const items: WorkItem[] = dirty.map((page) => ({ page }))
     for (const page of clean) items.push({ page, resultHash: nextQueries.pages[page.path]!.r })
+    let workerTimings: QueryWorkersTimings
+    let queriesRun: number
     try {
       const res = await queryWorkers.run(items, renderJob, {
         onQueried: () => {},
@@ -393,6 +458,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       setup = await setupPromise
       reportQueryErrors(res.queryErrors)
       for (const q of res.queries) recordQuery(q)
+      queriesRun = res.queries.length
+      workerTimings = res.timings
       Object.assign(nextState.pages, res.render.digests)
       skipped = res.render.skipped
       rendered = res.render.rendered
@@ -406,7 +473,25 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         .join(", "),
     )
     progress.end()
-    timings.pageQueries = timings.render = performance.now() - tWork
+    // the parts of the step (they overlap): worker start-up, page queries, HTML
+    const start = performance.timeOrigin + tWork
+    reporter.activityParts(
+      progress,
+      pipelineParts({
+        start,
+        snapshotMs,
+        workers: queryWorkers.size,
+        timings: workerTimings,
+        queries: queriesRun,
+        pages: pages.length,
+        rendered,
+        skipped,
+      }),
+    )
+    timings.queriesAndRender = performance.now() - tWork
+    timings.queryWorkers = workerTimings.ready - start
+    timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
+    timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
     panicOnQueryErrors()
   } else {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------

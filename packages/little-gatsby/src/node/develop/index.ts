@@ -11,12 +11,20 @@ import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
-import { getPageComponents, invalidateVirtualModule, VIRTUAL } from "../vite/plugin"
+import { getRenderer } from "../renderer"
+import {
+  getPageComponents,
+  invalidateVirtualModule,
+  scanJsxInJsPlugin,
+  VIRTUAL,
+} from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { pick } from "../../runtime/router/utils"
-import { slash } from "../utils/paths"
+import { slash, trailingSlashRedirect } from "../utils/paths"
 import { deletePage } from "../actions"
 import { createApp } from "./express-compat"
+import { createDevSsrRunner } from "./ssr-runner"
+import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
@@ -30,6 +38,19 @@ export interface DevelopOptions {
   prefixPaths?: boolean
   /** reporter transports (overrides `reporter` in gatsby-config) */
   reporter?: ReporterTransport | ReporterTransport[]
+  /**
+   * Called with the server once it listens, right before the ready message is printed – e.g. to
+   * shut it down on a signal: from that message on, anyone may stop the process.
+   */
+  onReady?: (server: DevServer) => void
+}
+
+export interface DevServer {
+  server: http.Server
+  vite: ViteDevServer
+  port: number
+  /** stops the server and persists nodes and caches */
+  close(): Promise<void>
 }
 
 function findPageForPath(rawPath: string): Page | undefined {
@@ -153,19 +174,40 @@ export async function develop(options: DevelopOptions) {
     .getState()
     .flattenedPlugins.map((p) => p.gatsbyBrowserPath)
     .filter(Boolean) as string[]
+  const { config: siteConfig } = store.getState()
+  const scanOptions = viteConfig.optimizeDeps?.rolldownOptions
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
+    rolldownOptions: {
+      ...scanOptions,
+      plugins: [
+        ...[scanOptions?.plugins ?? []].flat(),
+        scanJsxInJsPlugin({
+          jsxRuntime: siteConfig.jsxRuntime,
+          jsxImportSource: siteConfig.jsxImportSource,
+        }),
+      ],
+    },
     entries: [
       ...new Set([
         ...[...getPageComponents().values()].map((c) => c.split("?")[0]!),
         ...browserFiles,
         clientEntry,
+        // Vite's dependency scan treats the renderer's virtual ids like packages and does not look
+        // into them when little-gatsby is installed in node_modules: so it would not find what they
+        // import (react-dom/client is CommonJS and must be pre-bundled)
+        getRenderer().runtime.shared,
+        getRenderer().runtime.client,
       ]),
     ].map(slash),
   }
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
-  const ssrEnv: any = vite.environments.ssr
+  const ssrRunner = createDevSsrRunner(vite.environments.ssr)
+  vite.environments.client.hot.on(
+    HYDRATION_EVENT,
+    createHydrationReportListener((text) => reporter.warn(text)),
+  )
 
   const clientWarmed = new Set<string>()
   async function collectCss(componentPath: string): Promise<string> {
@@ -222,7 +264,7 @@ export async function develop(options: DevelopOptions) {
     let html: string
     if (devSSR) {
       try {
-        const mod = await ssrEnv.runner.import(ssrEntry)
+        const mod = await ssrRunner.import(ssrEntry)
         const rendered = await mod.renderPage({
           pagePath: page.path,
           url: url.split("?")[0],
@@ -235,7 +277,12 @@ export async function develop(options: DevelopOptions) {
         })
         html = rendered.html
       } catch (e) {
-        if (e instanceof Error) vite.ssrFixStacktrace(e)
+        if (e instanceof Error) {
+          // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
+          try {
+            vite.ssrFixStacktrace(e)
+          } catch {}
+        }
         reporter.error({
           context: {
             sourceMessage: `There was an error server-rendering "${page.path}" – falling back to client-side rendering`,
@@ -336,6 +383,12 @@ export async function develop(options: DevelopOptions) {
     if (!accept.includes("text/html") && !pathname.endsWith("/") && path.extname(pathname))
       return next()
     try {
+      // like Gatsby's dev server: redirect to the URL form the trailingSlash option asks for
+      const canonical = trailingSlashRedirect(pathname, store.getState().config.trailingSlash)
+      if (canonical && findPageForPath(canonical)) {
+        const search = (req.url ?? "").slice(pathname.length)
+        return res.redirect(301, `${canonical}${search}`)
+      }
       let page = findPageForPath(pathname)
       let status = 200
       if (!page) {
@@ -524,18 +577,12 @@ export async function develop(options: DevelopOptions) {
     }
   }
   store.dispatch({ type: "SET_PROGRAM", payload: { port } })
-  reporter.log("")
-  reporter.success(
-    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
-  )
-  reporter.info(
-    `development server running on ${runtimeName} (Vite ${(await import("vite")).version})`,
-  )
-  return {
+  const devServer: DevServer = {
     server: httpServer,
     vite,
     port,
     async close() {
+      await ssrRunner.close()
       await vite.close()
       const closed = new Promise((r) => httpServer.close(r))
       // (keep-alive connections of open browser tabs would keep the server open)
@@ -550,4 +597,12 @@ export async function develop(options: DevelopOptions) {
         )
     },
   }
+  options.onReady?.(devServer)
+  const viteVersion = (await import("vite")).version
+  reporter.log("")
+  reporter.success(
+    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
+  )
+  reporter.info(`development server running on ${runtimeName} (Vite ${viteVersion})`)
+  return devServer
 }

@@ -62,3 +62,6 @@ jobs:
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
           done
+      # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
+      - name: Renderer test with Bun
+        run: pnpm vitest run packages/little-gatsby/test/renderer.e2e.test.ts

@@ -107,3 +107,94 @@ export declare function createNodeId(id: string, namespace?: string): string
 /** Identity helper for typed gatsby-config files */
 export declare function defineConfig<T extends GatsbyConfig>(config: T): T
 export type { Page }
+
+// ---- renderers (gatsby-config `renderer`) – experimental, the interface may change ------------
+
+export type { RendererDescriptor } from "./index"
+
+/** The default export of a renderer module (`RendererDescriptor.module`). */
+export type RendererFactory = (
+  options: any,
+  context: { root: string },
+) => Renderer | Promise<Renderer>
+
+export interface Renderer {
+  name: string
+  /** Absolute paths of the runtime modules: `RendererShared`, `RendererServer`, `RendererClient`. */
+  runtime: { shared: string; server: string; client: string }
+  /** Additions to the Vite config of every stage. */
+  vite?(context: RendererViteContext): RendererViteConfig | Promise<RendererViteConfig>
+  /** For modules Node (or Bun) loads itself: gatsby-node files, externals of the SSR bundle. */
+  nodeHooks?: RendererNodeHooks
+  /** Changes whenever the HTML can change while the bundles stay the same (part of the HTML cache key). */
+  cacheKey?: string
+}
+
+export interface RendererViteContext {
+  stage: "develop" | "develop-html" | "build-javascript" | "build-html"
+  isBuild: boolean
+  root: string
+}
+
+export interface RendererViteConfig {
+  /** Added after little-gatsby's own plugins. */
+  plugins?: any[]
+  /** Packages that must resolve to one copy (`resolve.dedupe`). */
+  dedupe?: string[]
+  /** Specifiers the SSR bundle of a build leaves to the runtime (`ssr.external`). */
+  ssrExternal?: string[]
+}
+
+export interface RendererNodeHooks {
+  /** Maps a bare specifier to an absolute file, or returns undefined to leave it alone. */
+  resolve?(specifier: string): string | undefined
+  /** The bare specifiers `resolve` maps (needed on Bun, which has no resolve hook for ESM imports). */
+  specifiers?: string[]
+  /**
+   * Rewrites the source of the files matching `filter` (on Node tested against the absolute path
+   * with forward slashes, on Bun it is the `onLoad` filter). `undefined` leaves a file unchanged.
+   */
+  load?: { filter: RegExp; transform(file: string, code: string): string | undefined }
+}
+
+/** How the page's `Head` export gets into `<head>` (see the built-in renderer). */
+export type HeadMode = "hoist" | "portal"
+
+/** Exports of `runtime.shared` (bundled into the browser and the SSR bundle). */
+export interface RendererShared {
+  headMode: HeadMode
+}
+
+export interface RenderedMarkup {
+  html: string
+  /**
+   * Markup the renderer hoisted out of `html`, for `<head>`. Written as it is, without
+   * `data-gatsby-head` markers: the browser head sync never touches it.
+   */
+  head: string
+}
+
+/** Exports of `runtime.server`. */
+export interface RendererServer {
+  renderBody(
+    element: import("react").ReactNode,
+    options: { ignoreError(error: unknown): boolean },
+  ): Promise<RenderedMarkup>
+  splitBody(html: string): RenderedMarkup
+  /**
+   * Portal head mode: the `Head` export. Core marks the head elements of `html` with
+   * `data-gatsby-head` (the head sync replaces them on navigation); `head` is for what the renderer
+   * keeps in `<head>` itself, e.g. stylesheets with a precedence.
+   */
+  renderHead(element: import("react").ReactElement): RenderedMarkup
+  renderDocument(element: import("react").ReactElement): string
+}
+
+/** Exports of `runtime.client`. */
+export interface RendererClient {
+  mount(
+    element: import("react").ReactElement,
+    container: Element,
+    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+  ): void
+}

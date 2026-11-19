@@ -48,3 +48,16 @@ declare module "virtual:little-gatsby/runtime-config" {
   }
   export default config
 }
+declare module "virtual:little-gatsby/renderer" {
+  export const headMode: import("./renderers/types").HeadMode
+}
+declare module "virtual:little-gatsby/renderer-server" {
+  type Server = import("./renderers/types").RendererServer
+  export const renderBody: Server["renderBody"]
+  export const splitBody: Server["splitBody"]
+  export const renderHead: Server["renderHead"]
+  export const renderDocument: Server["renderDocument"]
+}
+declare module "virtual:little-gatsby/renderer-client" {
+  export const mount: import("./renderers/types").RendererClient["mount"]
+}

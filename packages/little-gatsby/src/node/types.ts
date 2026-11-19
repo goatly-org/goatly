@@ -1,5 +1,6 @@
 import type { DataStore } from "./datastore/types"
 import type { ReporterTransport } from "./reporter-transports"
+import type { RendererDescriptor } from "./renderer"
 
 export interface NodeInternal {
   type: string
@@ -145,6 +146,8 @@ export interface LittleGatsbyExtras {
   inlineCss?: boolean
   /** Server-render pages in `develop` (default: true) */
   devSSR?: boolean
+  /** What renders the pages instead of react-dom: `{ name, module, options? }`, see node/renderer.ts */
+  renderer?: RendererDescriptor
   /** Enable Gatsby module aliasing for Node plugins (`require("gatsby/graphql")` etc). Default true */
   gatsbyModuleAlias?: boolean
 }

@@ -202,7 +202,10 @@ function langFor(file: string): string {
 
 export const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
 
-/** Files scanned for queries & fragments: site src/, plugin src/ and page components. */
+/**
+ * Files scanned for queries & fragments: site src/, plugin src/, page components
+ * and `.cache/fragments` (where source plugins write generated fragments, as in Gatsby).
+ */
 export async function findQueryFiles(
   siteDir: string,
   pluginDirs: string[],
@@ -216,7 +219,11 @@ export async function findQueryFiles(
     "**/*.test.*",
     "**/*.spec.*",
   ]
-  const dirs = [path.join(siteDir, "src"), ...pluginDirs.map((d) => path.join(d, "src"))]
+  const dirs = [
+    path.join(siteDir, "src"),
+    path.join(siteDir, ".cache", "fragments"),
+    ...pluginDirs.map((d) => path.join(d, "src")),
+  ]
   const files = new Set<string>()
   await Promise.all(
     dirs.map(async (dir) => {

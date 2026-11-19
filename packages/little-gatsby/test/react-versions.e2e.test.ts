@@ -417,9 +417,23 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
       expect(html).toMatch(/<html[^>]* lang="fr"/)
       expect(head).toContain('<meta name="from-ssr" content="onRenderBody"/>')
       expect(html).toContain('id="hydration-probe"')
+      // wrapRootElement and onRenderBody get the same pathname (the page path), also when a
+      // matchPath page is requested under another URL
+      const app = split(await (await fetch(`${base}/app/some%20thing`)).text()).head
+      expect(app).toMatch(/<meta name="wrap-root-pathname" content="\/app\/\[\.\.\.\]\/?"\/>/)
       const unicode = Buffer.from(await (await fetch(`${base}/unicode/`)).arrayBuffer())
       expect(unicode.includes(0)).toBe(false)
       expect(unicode.toString("utf8")).toMatch(UNICODE_TAIL)
+    })
+
+    it("redirects to the trailingSlash form of existing pages, keeping the query", async () => {
+      const get = (p: string) => fetch(`${base}${p}`, { redirect: "manual" })
+      const about = await get("/about?x=1")
+      expect(about.status).toBe(301)
+      expect(about.headers.get("location")).toBe("/about/?x=1")
+      expect((await get("/about/")).status).toBe(200)
+      // no page there: no redirect, the 404 page is rendered
+      expect((await get("/does-not-exist")).status).toBe(404)
     })
 
     it.skipIf(!chromium)("hydrates and updates the Head without warnings", async () => {
