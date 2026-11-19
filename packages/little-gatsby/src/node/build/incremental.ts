@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { Node, Page } from "../types"
+import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
 import { generatePageDataPath } from "../utils/paths"
 
@@ -16,12 +17,30 @@ const QUERY_STATE_VERSION = 1
 /** above this many node dependencies a page depends on the nodes' types instead (bounded state) */
 const MAX_NODE_DEPENDENCIES = 200
 
+// the one-shot hash (Node >= 21.7, Bun) costs half of a Hash object
+const sha1Hex: (s: string) => string =
+  typeof crypto.hash === "function"
+    ? (s) => crypto.hash("sha1", s)
+    : (s) => crypto.createHash("sha1").update(s).digest("hex")
+const hexCodes: number[] = Array.from({ length: 16 }, () => 0)
+
+/** first 16 hex chars of the SHA-1 */
 export function hashString(s: string): string {
-  return createHash("sha1").update(s).digest("hex").slice(0, 16)
+  const hex = sha1Hex(s)
+  // copied: a slice would keep the whole 40-char digest alive, and hundreds of thousands of
+  // digests are kept until the build ends (Buffer#toString("hex") is slower on Node)
+  for (let i = 0; i < 16; i++) hexCodes[i] = hex.charCodeAt(i)
+  return String.fromCharCode(...hexCodes)
 }
 
-/** [digest, type] per node id */
+/** [digest, type] per node id (without prototype: ids like "__proto__" are plain keys) */
 export type NodeStates = Record<string, [string, string]>
+
+/** nodes and node types whose state differs from the previous build's */
+export interface NodeChanges {
+  nodes: Set<string>
+  types: Set<string>
+}
 
 export interface PageQueryState {
   /** query, variables and component */
@@ -40,13 +59,18 @@ export interface QueryState {
   generation?: string
   schemaHash: string
   nodes: NodeStates
+  /** number of `nodes` (counting the keys of large sites takes a while) */
+  nodeCount?: number
   pages: Record<string, PageQueryState>
 }
 
 export function readQueryState(file: string): QueryState | null {
   try {
     const state = JSON.parse(fs.readFileSync(file, "utf8")) as QueryState
-    return state?.version === QUERY_STATE_VERSION ? state : null
+    if (state?.version !== QUERY_STATE_VERSION) return null
+    // (a node with the id "constructor" must not be found in Object.prototype)
+    Object.setPrototypeOf(state.nodes, null)
+    return state
   } catch {
     return null
   }
@@ -57,8 +81,12 @@ export async function writeQueryState(file: string, state: QueryState) {
   await fs.promises.writeFile(file, JSON.stringify(state))
 }
 
-export function createQueryState(schemaHash: string, nodes: NodeStates): QueryState {
-  return { version: QUERY_STATE_VERSION, schemaHash, nodes, pages: {} }
+export function createQueryState(
+  schemaHash: string,
+  nodes: NodeStates,
+  nodeCount?: number,
+): QueryState {
+  return { version: QUERY_STATE_VERSION, schemaHash, nodes, nodeCount, pages: {} }
 }
 
 /**
@@ -73,23 +101,91 @@ export function nodeDigest(node: Node): string {
   )
 }
 
-/** previous node digests with the changes of this run applied (deleted nodes removed) */
+/**
+ * Applies the node changes of this run to the previous node digests (deleted nodes removed) – in
+ * place: for large sites copying the previous state cost more than the rest of this step. Returns
+ * the number of nodes afterwards (`count`: before). With `changed`, collects the nodes and types
+ * whose state differs from the previous one, exactly what comparing all nodes would find.
+ */
 export function applyNodeChanges(
-  previous: NodeStates,
+  states: NodeStates,
+  count: number,
   changes: ReadonlyMap<string, [string, string] | null>,
-): NodeStates {
-  const states: NodeStates = Object.assign(Object.create(null), previous)
+  changed?: NodeChanges,
+): number {
   for (const [id, state] of changes) {
-    if (state) states[id] = state
-    else delete states[id]
+    const before = states[id]
+    if (state) {
+      if (!before) count++
+      else if (before[0] === state[0] && before[1] === state[1]) continue
+      else changed?.types.add(before[1])
+      changed?.nodes.add(id)
+      changed?.types.add(state[1])
+      states[id] = state
+    } else if (before) {
+      count--
+      changed?.nodes.add(id)
+      changed?.types.add(before[1])
+      delete states[id]
+    }
   }
-  return states
+  return count
 }
 
 export function computeNodeStates(nodes: Iterable<Node>): NodeStates {
   const states: NodeStates = Object.create(null)
   for (const node of nodes) states[node.id] = [nodeDigest(node), node.internal.type]
   return states
+}
+
+/** adds the nodes (and their types before and after) whose state differs to `changed` */
+export function diffNodeStates(nodes: NodeStates, previous: NodeStates, changed: NodeChanges) {
+  for (const id in nodes) {
+    const [digest, type] = nodes[id]!
+    const before = previous[id]
+    if (before && before[0] === digest && before[1] === type) continue
+    changed.nodes.add(id)
+    changed.types.add(type)
+    if (before) changed.types.add(before[1])
+  }
+  for (const id in previous) {
+    if (nodes[id]) continue
+    changed.nodes.add(id)
+    changed.types.add(previous[id]![1])
+  }
+}
+
+/**
+ * The node digests of this build: the previous build's with the changes of this run applied (no
+ * pass over all nodes – for lazy datastores that would mean deserializing all of them). All nodes
+ * are read when there is nothing to start from or the result does not match the store's count.
+ */
+export function currentNodeStates(options: {
+  /** the previous state when it describes the restored nodes (its digests are updated in place) */
+  base: QueryState | null
+  /** nodes were restored from the cache */
+  restored: boolean
+  changes: ReadonlyMap<string, [string, string] | null>
+  store: Pick<DataStore, "countNodes" | "iterateNodes">
+}): { states: NodeStates; count: number; changed?: NodeChanges } {
+  const { base, restored, changes, store } = options
+  let changed: NodeChanges | undefined
+  if (base) {
+    changed = { nodes: new Set(), types: new Set() }
+    const before = base.nodeCount ?? Object.keys(base.nodes).length
+    const count = applyNodeChanges(base.nodes, before, changes, changed)
+    if (count === store.countNodes()) return { states: base.nodes, count, changed }
+  } else if (!restored) {
+    // nothing restored: every node was created by this run and its change recorded
+    const states: NodeStates = Object.create(null)
+    const count = applyNodeChanges(states, 0, changes)
+    if (count === store.countNodes()) return { states, count }
+  }
+  const states = computeNodeStates(store.iterateNodes())
+  // (compared with the digests the changes were applied to: with the changes found when applying
+  // them, that finds at least everything comparing with the previous digests would)
+  if (base) diffNodeStates(states, base.nodes, changed!)
+  return { states, count: Object.keys(states).length, changed }
 }
 
 /** JSON with the contents of Set/Map (GraphQL turns a Set variable into a list) */
@@ -146,6 +242,8 @@ export function classifyPages(options: {
   componentQueries: Record<string, string>
   previous: QueryState | null
   nodes: NodeStates
+  /** the node changes since `previous` when known (otherwise `nodes` are compared with its nodes) */
+  changed?: NodeChanges
   schemaHash: string
   publicDir: string
 }): Classification {
@@ -157,21 +255,12 @@ export function classifyPages(options: {
   if (previous.schemaHash !== schemaHash)
     return { dirty: pages, clean: [], queryHashes, reason: "the GraphQL schema changed" }
 
-  const changedNodes = new Set<string>()
-  const changedTypes = new Set<string>()
-  for (const id in nodes) {
-    const [digest, type] = nodes[id]!
-    const before = previous.nodes[id]
-    if (before && before[0] === digest && before[1] === type) continue
-    changedNodes.add(id)
-    changedTypes.add(type)
-    if (before) changedTypes.add(before[1])
+  let changed = options.changed
+  if (!changed) {
+    changed = { nodes: new Set(), types: new Set() }
+    diffNodeStates(nodes, previous.nodes, changed)
   }
-  for (const id in previous.nodes) {
-    if (nodes[id]) continue
-    changedNodes.add(id)
-    changedTypes.add(previous.nodes[id]![1])
-  }
+  const { nodes: changedNodes, types: changedTypes } = changed
 
   const dirty: Page[] = []
   const clean: Page[] = []
