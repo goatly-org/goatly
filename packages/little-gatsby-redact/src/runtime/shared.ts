@@ -11,3 +11,15 @@ import type { HeadMode } from "little-gatsby/node"
  * in its container.
  */
 export const headMode: HeadMode = "portal"
+
+/**
+ * The text of a `<script>`/`<style>` as Redact's server writes it, with little-gatsby-redact's
+ * patch of `escapeScript` (see redact-patches.ts): `</script` and `</style` escaped (`<\/script`),
+ * and `<!--` escaped (`<\!--`) only in text that also has a `<script`, where it would change how
+ * the HTML parser reads the rest. little-gatsby writes the `Head` export's script and style text in
+ * this form, and its browser head sync compares the client's text in this form with the server's.
+ */
+export function escapeRawText(text: string): string {
+  const escaped = text.replace(/<\/(script|style)/gi, "<\\/$1")
+  return /<script/i.test(escaped) ? escaped.replace(/<!--/g, "<\\!--") : escaped
+}

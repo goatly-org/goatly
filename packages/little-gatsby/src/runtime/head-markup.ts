@@ -4,16 +4,16 @@ const VOID = new Set(["link", "meta", "base"])
 const RAW_TEXT = new Set(["script", "style"])
 
 /**
- * The text of a `<script>`/`<style>` as it ends up in the document: `</script` and `</style`
- * escaped (`<\/script`), so the element is not closed early, and `<!--` escaped (`<\!--`) only in
- * text that also has a `<script`, where it would change how the HTML parser reads the rest. The
- * browser head sync compares server elements with this form of the client text. Idempotent: text a
- * renderer already wrote in this form stays the same.
+ * The text of a `<script>`/`<style>` as it is written into the document: `</script` / `</style`
+ * escaped, so the element is not closed early. The browser head sync compares server elements
+ * with this form of the client text. A renderer whose server writes another form exports its own
+ * (`RendererShared.escapeRawText`). Idempotent: already escaped text stays the same.
  */
-export function escapeRawText(text: string): string {
-  const escaped = text.replace(/<\/(script|style)/gi, "<\\/$1")
-  return /<script/i.test(escaped) ? escaped.replace(/<!--/g, "<\\!--") : escaped
+export function escapeRawText(text: string, tag: "script" | "style"): string {
+  return text.replace(new RegExp(`</(?=${tag})`, "gi"), "<\\/")
 }
+
+export type EscapeRawText = (text: string, tag: "script" | "style") => string
 
 export interface HeadElementMarkup {
   tag: string
@@ -28,13 +28,13 @@ export interface HeadElementMarkup {
  *   `wrapRootElement`, which also wraps the Head – are dropped, their head elements kept)
  * - marks each kept element with `data-gatsby-head="true"` (the browser head sync removes and
  *   diffs exactly these, and compares them with `isEqualNode`, so the value must be "true")
- * - writes `<script>`/`<style>` text in the form `escapeRawText` gives (renderers hand it over as
- *   source text, not HTML-escaped, so JSON-LD stays valid)
+ * - writes `<script>`/`<style>` text in the form `escape` gives (the renderer's, by default
+ *   `escapeRawText`; renderers hand it over as source text, not HTML-escaped, so JSON-LD stays valid)
  * - keeps the last element of duplicate ids (Gatsby 5)
  * Attribute values and text in the input never contain a raw `<` or `>` (renderer output).
  */
-export function headMarkup(html: string): string {
-  return parseHeadMarkup(html)
+export function headMarkup(html: string, escape: EscapeRawText = escapeRawText): string {
+  return parseHeadMarkup(html, escape)
     .map((e) => e.markup)
     .join("")
 }
@@ -43,17 +43,20 @@ export function headMarkup(html: string): string {
  * `headMarkup` in two parts, for Gatsby 5's order of the document head: `<meta>` elements come
  * first (with the other metas), everything else after the stylesheets and onRenderBody components.
  */
-export function headMarkupParts(html: string): { meta: string; rest: string } {
+export function headMarkupParts(
+  html: string,
+  escape: EscapeRawText = escapeRawText,
+): { meta: string; rest: string } {
   let meta = ""
   let rest = ""
-  for (const e of parseHeadMarkup(html)) {
+  for (const e of parseHeadMarkup(html, escape)) {
     if (e.tag === "meta") meta += e.markup
     else rest += e.markup
   }
   return { meta, rest }
 }
 
-function parseHeadMarkup(html: string): HeadElementMarkup[] {
+function parseHeadMarkup(html: string, escape: EscapeRawText): HeadElementMarkup[] {
   const out: HeadElementMarkup[] = []
   const ids = new Map<string, number>()
   let pos = 0
@@ -86,7 +89,7 @@ function parseHeadMarkup(html: string): HeadElementMarkup[] {
       const close = `</${tag}>`
       const closeAt = html.indexOf(close, end)
       let inner = closeAt === -1 ? html.slice(end) : html.slice(end, closeAt)
-      if (RAW_TEXT.has(tag)) inner = escapeRawText(inner)
+      if (RAW_TEXT.has(tag)) inner = escape(inner, tag as "script" | "style")
       markup += inner + close
       end = closeAt === -1 ? html.length : closeAt + close.length
     }

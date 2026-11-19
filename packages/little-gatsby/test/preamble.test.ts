@@ -38,6 +38,24 @@ describe("splitPreamble", () => {
     })
   })
 
+  it("looks at attribute names only, and at rel like react-dom 19", () => {
+    for (const markup of [
+      // " itemprop=" or " async" inside a value is not the attribute
+      '<meta name="description" content="How to add itemprop=name to markup"/>',
+      '<meta name="description" content="itemprop=&quot;name&quot; and async=&quot;&quot;"/>',
+      // any rel with an href is hoisted; only rel exactly "stylesheet" needs a precedence
+      '<link rel="" href="/x"/>',
+      '<link rel="StyleSheet" href="/x.css"/>',
+    ])
+      expect(splitPreamble(`${markup}<link rel="canonical" href="/a"/><p>x</p>`), markup).toEqual({
+        preamble: `${markup}<link rel="canonical" href="/a"/>`,
+        body: "<p>x</p>",
+      })
+    expect(
+      splitPreamble('<script src="/a.js" data-note=" async=x"></script><p>x</p>').preamble,
+    ).toBe("")
+  })
+
   it("keeps what react-dom 19 renders in place in the body", () => {
     for (const markup of [
       // metadata and scripts with itemProp (react-dom writes the attribute in camel case)

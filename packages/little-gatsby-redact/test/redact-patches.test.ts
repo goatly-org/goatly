@@ -100,6 +100,22 @@ describe("little-gatsby-redact's patches of Redact", () => {
     )
   })
 
+  it("of a group apply for a Redact package below a directory named dist", () => {
+    const browser = REDACT_PATCHES.find(
+      (p) => p.group === "document-metadata" && p.file === "dist/dom/reconcile.js",
+    )!
+    // an unchanged Redact package, in a site below /…/dist/…
+    const copy = path.join(tmp, "dist/site/node_modules/@tanstack/redact")
+    fs.mkdirSync(copy, { recursive: true })
+    fs.copyFileSync(path.join(redactRoot, "package.json"), path.join(copy, "package.json"))
+    fs.cpSync(path.join(redactRoot, "dist"), path.join(copy, "dist"), { recursive: true })
+    const warn = vi.fn()
+    const reconcile = path.join(copy, browser.file)
+    const out = patchRedactFile(reconcile, fs.readFileSync(reconcile, "utf8"), warn)!
+    for (const [, to] of browser.edits) expect(out).toContain(to)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it("recognize Redact's files", () => {
     expect(redactPackageFile("/x/node_modules/@tanstack/redact/dist/dom/dom.js?v=1a2b")).toBe(
       "dist/dom/dom.js",

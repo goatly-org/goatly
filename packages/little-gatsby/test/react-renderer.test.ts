@@ -27,6 +27,14 @@ describe("unescapeLegacyRawText", () => {
     )
   })
 
+  it("keeps JSON-LD with an HTML comment and a <script> in its text valid", () => {
+    const html =
+      '<script type="application/ld+json">{&quot;articleBody&quot;:&quot;Intro &lt;!-- more --&gt; Use &lt;script async&gt;&quot;}</script>'
+    expect(headMarkup(unescapeLegacyRawText(html))).toBe(
+      '<script type="application/ld+json" data-gatsby-head="true">{"articleBody":"Intro <!-- more --> Use <script async>"}</script>',
+    )
+  })
+
   it("leaves dangerouslySetInnerHTML text (raw quotes) and title text as they are", () => {
     expect(unescapeLegacyRawText(`<script>a="&amp;"</script>`)).toBe(`<script>a="&amp;"</script>`)
     expect(unescapeLegacyRawText("<title>a &amp; b</title>")).toBe("<title>a &amp; b</title>")

@@ -29,13 +29,21 @@ describe("headMarkup", () => {
   })
 
   it("escapes raw text like the document has it", () => {
-    expect(escapeRawText('x="</script>";y="</STYLE>";z="<!-- c -->"')).toBe(
-      'x="<\\/script>";y="<\\/STYLE>";z="<!-- c -->"',
+    expect(escapeRawText('x="</script>";y="</STYLE>"', "script")).toBe(
+      'x="<\\/script>";y="</STYLE>"',
     )
-    // `<!--` is escaped next to a `<script` (it would change how the parser reads the rest)
-    expect(escapeRawText('a="<!--<script>"')).toBe('a="<\\!--<script>"')
+    expect(escapeRawText('a{content:"</STYLE>"}', "style")).toBe('a{content:"<\\/STYLE>"}')
+    // `<!--` stays as it is (react-dom's text, unchanged)
+    expect(escapeRawText('a="<!-- more --><script>"', "script")).toBe('a="<!-- more --><script>"')
     // idempotent: text the server already escaped stays the same
-    expect(escapeRawText(escapeRawText("</script><!--<script>"))).toBe("<\\/script><\\!--<script>")
+    expect(escapeRawText(escapeRawText("</script>", "script"), "script")).toBe("<\\/script>")
+  })
+
+  it("writes script and style text in the renderer's form when it has one", () => {
+    const escape = (text: string, tag: string) => `${tag}:${text.toUpperCase()}`
+    expect(headMarkup("<script>a</script><style>b</style>", escape)).toBe(
+      '<script data-gatsby-head="true">script:A</script><style data-gatsby-head="true">style:B</style>',
+    )
   })
 
   it("keeps the last element of duplicate ids", () => {

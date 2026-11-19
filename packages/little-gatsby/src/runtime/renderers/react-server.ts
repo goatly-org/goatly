@@ -93,8 +93,8 @@ const decode = (text: string) => text.replace(/&(?:amp|lt|gt|quot|#x27);/g, (e) 
 export function unescapeLegacyRawText(html: string): string {
   return html.replace(
     /(<(script|style)(?:\s[^>]*)?>)([\s\S]*?)(<\/\2>)/g,
-    (_, open: string, _tag: string, inner: string, close: string) =>
-      open + escapeRawText(/[<>"']/.test(inner) ? inner : decode(inner)) + close,
+    (_, open: string, tag: "script" | "style", inner: string, close: string) =>
+      open + escapeRawText(/[<>"']/.test(inner) ? inner : decode(inner), tag) + close,
   )
 }
 

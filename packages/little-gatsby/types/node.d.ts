@@ -139,6 +139,12 @@ export type HeadMode = "hoist" | "portal"
 /** Exports of `runtime.shared` (bundled into the browser and the SSR bundle). */
 export interface RendererShared {
   headMode: HeadMode
+  /**
+   * Portal head mode: the text of a `<script>`/`<style>` of the `Head` export as the renderer's
+   * server writes it; the browser head sync compares the client's text in this form. Default:
+   * `</script` / `</style` escaped.
+   */
+  escapeRawText?: (text: string, tag: "script" | "style") => string
 }
 
 export interface RenderedMarkup {

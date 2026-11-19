@@ -18,7 +18,7 @@ import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
-import { headMode } from "virtual:little-gatsby/renderer"
+import { headMode } from "./renderer-shared"
 import { HeadPortal } from "./head-sync"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>

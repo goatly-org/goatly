@@ -1,6 +1,10 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { escapeRawText } from "./head-markup"
+import { escapeRawText as rendererEscapeRawText } from "./renderer-shared"
+
+/** the form of script/style text the renderer's server writes (see head-markup.ts) */
+const escapeText = rendererEscapeRawText ?? escapeRawText
 import { HEAD_ATTRIBUTE, VALID_HEAD_TAGS } from "./react-compat"
 
 const warned = new Set<string>()
@@ -19,7 +23,7 @@ function isEqualHeadNode(existing: Element, next: Element) {
   let candidate = next
   if (next.nodeName === "SCRIPT" || next.nodeName === "STYLE") {
     // the server wrote the text in escapeRawText's form (see head-markup.ts)
-    const text = escapeRawText(next.textContent ?? "")
+    const text = escapeText(next.textContent ?? "", next.nodeName === "SCRIPT" ? "script" : "style")
     if (text !== next.textContent) {
       candidate = next.cloneNode(false) as Element
       candidate.textContent = text

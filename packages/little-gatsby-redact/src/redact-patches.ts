@@ -265,10 +265,15 @@ export function redactPackageFile(id: string): string | undefined {
 
 const warned = new Set<string>()
 
+/** The directory of the @tanstack/redact package a file belongs to (`id`: its path or URL). */
+function redactRoot(id: string): string | undefined {
+  const filePath = id.startsWith("file:") ? fileURLToPath(id) : id.replace(/[?#].*$/, "")
+  return /^(.*[\\/]@tanstack[\\/]redact)[\\/]dist[\\/]/.exec(filePath)?.[1]
+}
+
 function redactVersion(id: string): string {
   try {
-    const root = id.slice(0, id.search(/[\\/]dist[\\/]/))
-    return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version
+    return JSON.parse(fs.readFileSync(path.join(redactRoot(id)!, "package.json"), "utf8")).version
   } catch {
     return "?"
   }
@@ -284,8 +289,8 @@ const groupResults = new Map<string, boolean>()
  * processes.
  */
 function groupApplies(group: string, id: string): boolean {
-  const filePath = id.startsWith("file:") ? fileURLToPath(id) : id.replace(/[?#].*$/, "")
-  const root = filePath.slice(0, filePath.search(/[\\/]dist[\\/]/))
+  const root = redactRoot(id)
+  if (!root) return false
   const key = `${root}\0${group}`
   let applies = groupResults.get(key)
   if (applies === undefined) {

@@ -313,14 +313,25 @@ Node 22.23, Bun 1.4.4 and Chromium (Playwright). The site is
 `gatsby-transformer-remark`) with a page query, `Head` and a layout with `useStaticQuery` on every
 page.
 
-These numbers were measured before Redact became this package, with the branch that rendered with
-Redact inside little-gatsby (commit `fb6a102`). The rendering code and the patches are the same
-here; the [Reproduce](#reproduce) steps measure both renderers with one checkout.
+Where the numbers come from: they were measured before Redact became this package, on the branch
+that rendered with Redact inside little-gatsby.
 
-**In short:** Redact ships 55% less JavaScript (little-gatsby-redact's patches included), and pages are hydrated in about half the time with a
-quarter of the script time. On the server, Redact renders a page 13% faster on Node and 2.6× faster on
-Bun. Whole builds barely change on Node (±0% to −3%), because they are dominated by Markdown queries
-and file I/O; re-rendering all pages after a template change is 21% faster on Bun.
+- The [JavaScript](#javascript) table includes little-gatsby-redact's patches (commit `76035f0`). A
+  re-check with this package (`RENDERER=redact`, 1,000 posts) gives the same picture: the first load
+  of a page is 87.7 kB raw, 33.1 kB gzip, 29.8 kB brotli, against 239.5 kB, 75.7 kB and 65.3 kB with
+  react-dom (−54% brotli).
+- The [Browser](#browser), [Server rendering](#server-rendering) and [Builds](#builds-21022-pages)
+  tables were measured before the patches existed (commits `1291efe` and `8a71327`), so they show
+  Redact 0.3.1 without them. The patches add some work in the browser (events in portals, controlled
+  fields, effect order) and on the server (attribute names, URLs, metadata): take these tables as
+  indicative until they are measured again with the [Reproduce](#reproduce) steps, which measure
+  both renderers with one checkout.
+
+**In short:** Redact ships 55% less JavaScript (little-gatsby-redact's patches included), and pages
+were hydrated in about half the time with a quarter of the script time (without the patches). On the
+server, Redact rendered a page 13% faster on Node and 2.6× faster on Bun. Whole builds barely change on
+Node (±0% to −3%), because they are dominated by Markdown queries and file I/O; re-rendering all pages
+after a template change was 21% faster on Bun.
 
 ### JavaScript
 
@@ -392,7 +403,7 @@ and Redact is several times faster than React at every size.
 ### Builds (21,022 pages)
 
 20,000 posts (21,022 pages with the list and tag pages), as in little-gatsby's
-[main benchmark](README.md#performance). Median wall time with the range of the runs, and peak memory
+[main benchmark](../little-gatsby/README.md#performance). Median wall time with the range of the runs, and peak memory
 (PSS) of the whole process tree. Each version's first cold build and its warm builds ran back to back;
 the second cold builds and the 4th and 5th one-post builds on Bun alternated between the versions.
 

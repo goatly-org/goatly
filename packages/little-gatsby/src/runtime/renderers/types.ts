@@ -22,6 +22,13 @@ export type HeadMode = "hoist" | "portal"
 
 export interface RendererShared {
   headMode: HeadMode
+  /**
+   * `"portal"` head mode: the text of a `<script>`/`<style>` of the `Head` export as the renderer's
+   * server writes it (`renderHead`); core writes the Head markup's script/style text in this form,
+   * and the browser head sync compares the client's text in this form with the server's elements.
+   * Default: `</script` / `</style` escaped (`escapeRawText` in head-markup.ts).
+   */
+  escapeRawText?: (text: string, tag: "script" | "style") => string
 }
 
 /** Markup with the elements the renderer hoisted out of it (they go into `<head>`). */
