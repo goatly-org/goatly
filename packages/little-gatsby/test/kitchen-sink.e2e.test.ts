@@ -277,6 +277,68 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     expect(errors).toEqual([])
     await page.close()
   })
+
+  it("asks shouldUpdateScroll before restoring the scroll position on the initial render", async () => {
+    const { page, errors } = await newPage(browser)
+    const scrollY = () => page.evaluate(() => Math.round(window.scrollY))
+    const calls = () => page.evaluate(() => (window as any).__ksScrollCalls ?? [])
+    const decide = (decision: string | null) =>
+      page.evaluate((d: string | null) => {
+        if (d === null) sessionStorage.removeItem("ks-scroll-decision")
+        else sessionStorage.setItem("ks-scroll-decision", d)
+      }, decision)
+    const hydrated = () =>
+      page.waitForFunction(() => (window as any).__initialClientRender === true)
+    await page.goto(url("/about"))
+    await hydrated()
+    // nothing to scroll to on the first visit: plugins are not asked (like Gatsby)
+    expect(await calls()).toEqual([])
+    await page.evaluate(() => window.scrollTo(0, 1500))
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("@@scroll|/prefix/about|initial")))
+      .toBe("[0,1500]")
+    const afterReload = [{ to: "/prefix/about", from: null }]
+
+    // false: the saved position is not restored
+    await decide("false")
+    await page.reload()
+    await hydrated()
+    await expect.poll(calls).toEqual(afterReload)
+    expect(await scrollY()).toBe(0)
+
+    // no decision: the default behaviour restores it
+    await decide(null)
+    await page.reload()
+    await hydrated()
+    await expect.poll(calls).toEqual(afterReload)
+    await expect.poll(scrollY).toBe(1500)
+    // client-side navigation passes the previous location
+    await page.evaluate(() => document.getElementById("to-scripts")!.click())
+    await page.waitForSelector("#to-about")
+    expect(await calls()).toEqual([
+      ...afterReload,
+      { to: "/prefix/scripts", from: "/prefix/about" },
+    ])
+
+    // a position: scrolls there instead
+    await page.goBack()
+    await page.waitForSelector("#to-scripts")
+    await decide("[0, 700]")
+    await page.reload()
+    await hydrated()
+    await expect.poll(calls).toEqual(afterReload)
+    await expect.poll(scrollY).toBe(700)
+
+    // an element id: scrolls to it instead of the hash target
+    await decide('"greeting"')
+    await page.goto(url("/scripts")) // (a new document: not a hash change on the same page)
+    await page.goto(url("/about#about-bottom"))
+    await hydrated()
+    await expect.poll(calls).toEqual([{ to: "/prefix/about#about-bottom", from: null }])
+    await expect.poll(scrollY).toBeLessThan(200)
+    expect(errors).toEqual([])
+    await page.close()
+  })
 })
 
 describe("e2e: kitchen sink in develop", () => {
