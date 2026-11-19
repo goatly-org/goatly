@@ -12,6 +12,7 @@ import {
   type ResolvedPluginInfo,
 } from "./resolve-plugin"
 import { getStaticExports } from "./static-exports"
+import { slash } from "../utils/paths"
 import { loadConfigFile } from "../config"
 
 export interface InternalPluginDefinition {
@@ -24,16 +25,31 @@ export interface InternalPluginDefinition {
   ssrPath?: string
 }
 
-interface ExpandedPluginRef {
+interface ResolvedPluginRef {
   resolve: string
   options: Record<string, any>
-  parentDir: string
   info: ResolvedPluginInfo
-  isTheme: boolean
+  /** a Gatsby theme: the plugin has its own gatsby-config */
+  isTheme?: boolean
 }
+
+/** What little-gatsby takes from the gatsby-config of a theme */
+const THEME_CONFIG_KEYS = new Set(["plugins", "siteMetadata"])
 
 /** Gatsby plugins whose functionality is built into little-gatsby. */
 const BUILT_IN_REPLACEMENTS = new Set(["gatsby-plugin-page-creator"])
+
+/** npm Gatsby plugins that cannot work with little-gatsby, and what to do instead. */
+const UNSUPPORTED_PLUGINS = new Map<string, string>([
+  [
+    "gatsby-plugin-offline",
+    `"gatsby-plugin-offline" is not supported by little-gatsby: it generates its service worker from webpack's build output (public/webpack.stats.json), which little-gatsby doesn't produce.
+
+To migrate, remove it from your plugins:
+  - If the site was deployed with it, add "gatsby-plugin-remove-serviceworker" for a while. It replaces public/sw.js with a service worker that removes itself, so visitors' browsers stop serving the old cached site.
+  - To keep offline support, generate public/sw.js yourself after the build (e.g. with workbox-build in onPostBuild of your gatsby-node) and export \`registerServiceWorker = () => true\` from gatsby-browser.`,
+  ],
+])
 
 function normalizeRef(ref: PluginRef): {
   resolve: string
@@ -53,59 +69,125 @@ function normalizeRef(ref: PluginRef): {
 }
 
 /**
- * Expands themes: plugins with their own gatsby-config contribute their plugins
- * (placed before the theme) and siteMetadata.
+ * The error for a shadowed theme, with the steps to turn it into a local plugin of the site. A theme
+ * outside node_modules (in plugins/, or a linked workspace package) is converted where it is.
  */
-export async function expandThemes(
+function shadowingNotSupported(
+  info: ResolvedPluginInfo,
+  rootDir: string,
+  shadowDir: string,
+): string {
+  const { name } = info
+  const installed = info.resolve.includes("/node_modules/")
+  const dir = installed ? `plugins/${name}` : slash(path.relative(rootDir, info.resolve))
+  const steps = [
+    ...(installed
+      ? [
+          `Copy the theme's package to ${dir}/ (local plugins are found before node_modules) and keep "${name}" in your plugins. Add the theme's dependencies to your package.json and remove the theme itself.`,
+        ]
+      : []),
+    `Move the "plugins" and "siteMetadata" of its gatsby-config into your gatsby-config, then delete its gatsby-config. If it exports a function of the theme's options, move what it returns for your options. Paths in it that point into the theme (such as \`\${__dirname}/src/...\`) must point into ${dir}/ now, and a page creator for the theme's src/pages is replaced by the next step.`,
+    `If the theme has a src/pages directory, add { resolve: "gatsby-plugin-page-creator", options: { path: path.resolve("${dir}/src/pages") } } to your plugins.`,
+    ...(installed
+      ? [
+          `Point the imports of "${name}" and "${name}/..." in your site to the copy, e.g. with vite: { resolve: { alias: { "${name}": path.resolve("${dir}") } } } in your gatsby-config.`,
+        ]
+      : []),
+    `Apply the files you shadowed in ${shadowDir}/ to ${installed ? "the copy" : `${dir}/`}, then delete ${shadowDir}/.`,
+  ]
+  return `"${name}" is a Gatsby theme, and ${shadowDir}/ shadows its files: little-gatsby doesn't support component shadowing.
+
+To migrate, make the theme a plain local plugin of your site:
+${steps.map((step, i) => `  ${i + 1}. ${step}`).join("\n")}`
+}
+
+/**
+ * Resolves the plugins listed in gatsby-config. A Gatsby theme (a plugin with its own
+ * gatsby-config) adds the plugins of its config, placed before it and resolved from the theme,
+ * and its siteMetadata, where the site's values win. Component shadowing is not supported
+ * (see `checkShadowing`).
+ */
+export async function resolvePluginRefs(
   plugins: PluginRef[],
   rootDir: string,
   siteMetadata: Record<string, unknown>,
-  seen = new Set<string>(),
-): Promise<ExpandedPluginRef[]> {
-  const out: ExpandedPluginRef[] = []
+  expanded = new Set<string>(),
+): Promise<ResolvedPluginRef[]> {
+  const out: ResolvedPluginRef[] = []
   for (const raw of plugins) {
     const ref = normalizeRef(raw)
-    const parentDir = ref.parentDir ?? rootDir
+    const unsupported = UNSUPPORTED_PLUGINS.get(ref.resolve)
+    if (unsupported) reporter.panic(unsupported)
     if (BUILT_IN_REPLACEMENTS.has(ref.resolve)) {
-      out.push({ ...ref, parentDir, info: builtInInfo(ref.resolve), isTheme: false })
+      out.push({ ...ref, info: builtInInfo(ref.resolve) })
       continue
     }
     let info: ResolvedPluginInfo
     try {
-      info = resolvePlugin(ref.resolve, parentDir)
+      info = resolvePlugin(ref.resolve, ref.parentDir ?? rootDir)
     } catch (e) {
       reporter.panic({ id: "11321", context: { sourceMessage: (e as Error).message } })
     }
-    const themeConfigFile = resolveApiFile(info.resolve, "gatsby-config")
-    let isTheme = false
-    if (themeConfigFile && !seen.has(info.resolve)) {
-      seen.add(info.resolve)
-      isTheme = true
-      let { config } = await loadConfigFile(info.resolve)
-      if (typeof config === "function") config = await config(ref.options)
-      if (config?.siteMetadata) {
-        for (const [k, v] of Object.entries(config.siteMetadata))
-          if (!(k in siteMetadata)) siteMetadata[k] = v
-      }
-      if (Array.isArray(config?.plugins)) {
-        const children = config.plugins.map((p: PluginRef) =>
-          typeof p === "string"
-            ? { resolve: p, parentDir: info.resolve }
-            : { parentDir: info.resolve, ...p },
-        )
-        out.push(...(await expandThemes(children, rootDir, siteMetadata, seen)))
-      }
+    const isTheme = !!resolveApiFile(info.resolve, "gatsby-config")
+    if (isTheme && !expanded.has(info.resolve)) {
+      expanded.add(info.resolve)
+      out.push(...(await expandTheme(info, ref.options, rootDir, siteMetadata, expanded)))
     }
-    out.push({ resolve: ref.resolve, options: ref.options, parentDir, info, isTheme })
+    out.push({ resolve: ref.resolve, options: ref.options, info, isTheme })
   }
   // de-duplicate: Gatsby keeps the last occurrence of identical (resolve + options) plugins
-  const dedup = new Map<string, ExpandedPluginRef>()
+  const dedup = new Map<string, ResolvedPluginRef>()
   for (const p of out) {
     const key = `${p.info.resolve}::${JSON.stringify(p.options)}`
     dedup.delete(key)
     dedup.set(key, p)
   }
   return [...dedup.values()]
+}
+
+async function expandTheme(
+  info: ResolvedPluginInfo,
+  options: Record<string, any>,
+  rootDir: string,
+  siteMetadata: Record<string, unknown>,
+  expanded: Set<string>,
+): Promise<ResolvedPluginRef[]> {
+  let { config } = await loadConfigFile(info.resolve)
+  if (typeof config === "function") config = await config(options)
+  config ??= {}
+  const ignored = Object.keys(config).filter((key) => !THEME_CONFIG_KEYS.has(key))
+  if (ignored.length) {
+    reporter.warn(
+      `The gatsby-config of the theme "${info.name}" sets ${ignored.map((k) => `"${k}"`).join(", ")}, which little-gatsby ignores: it only takes "plugins" and "siteMetadata" from themes. Set the others in your gatsby-config if your site needs them.`,
+    )
+  }
+  for (const [key, value] of Object.entries(config.siteMetadata ?? {}))
+    if (!(key in siteMetadata)) siteMetadata[key] = value
+  const children = (Array.isArray(config.plugins) ? config.plugins : []).map((p: PluginRef) =>
+    typeof p === "string"
+      ? { resolve: p, parentDir: info.resolve }
+      : { parentDir: info.resolve, ...p },
+  )
+  return resolvePluginRefs(children, rootDir, siteMetadata, expanded)
+}
+
+/**
+ * Gatsby's component shadowing (files in `src/<theme name>/` of the site or of another theme replace
+ * the theme's files) is not supported. Rather than building the theme's own files instead, the
+ * build stops with the steps to make the theme a local plugin.
+ */
+function checkShadowing(refs: ResolvedPluginRef[], rootDir: string) {
+  const themes = refs.filter((r) => r.isTheme)
+  for (const theme of themes) {
+    for (const dir of [rootDir, ...themes.map((t) => t.info.resolve)]) {
+      if (dir === theme.info.resolve) continue
+      const shadowDir = path.join(dir, "src", theme.info.name)
+      if (fs.existsSync(shadowDir) && fs.statSync(shadowDir).isDirectory())
+        reporter.panic(
+          shadowingNotSupported(theme.info, rootDir, slash(path.relative(rootDir, shadowDir))),
+        )
+    }
+  }
 }
 
 function builtInInfo(name: string): ResolvedPluginInfo {
@@ -237,7 +319,7 @@ async function processSubPlugins(
         continue
       }
       const plugin = await loadPlugin(
-        { resolve: ref.resolve, options: ref.options ?? {}, parentDir: rootDir, isTheme: false },
+        { resolve: ref.resolve, options: ref.options ?? {} },
         rootDir,
         flattened,
         { isSubPlugin: true, entry: ref.__entry },
@@ -252,15 +334,14 @@ async function loadPlugin(
   ref: {
     resolve: string
     options: Record<string, any>
-    parentDir: string
-    isTheme: boolean
     info?: ResolvedPluginInfo
+    isTheme?: boolean
   },
   rootDir: string,
   flattened: FlattenedPlugin[],
   extra: { isSubPlugin?: boolean; entry?: string } = {},
 ): Promise<FlattenedPlugin> {
-  const info = ref.info ?? resolvePlugin(ref.resolve, ref.parentDir ?? rootDir)
+  const info = ref.info ?? resolvePlugin(ref.resolve, rootDir)
   const gatsbyNodePath = resolveApiFile(info.resolve, "gatsby-node")
   const gatsbyNode = await loadGatsbyNode(gatsbyNodePath)
   const { options, subPluginPaths } = await validateOptions(info.name, gatsbyNode, {
@@ -331,6 +412,7 @@ async function loadPlugin(
 export interface LoadPluginsOptions {
   rootDir: string
   plugins: PluginRef[]
+  /** the site's siteMetadata: themes add theirs to it */
   siteMetadata: Record<string, unknown>
   /** Plugins that run before user plugins */
   internalPluginsBefore: InternalPluginDefinition[]
@@ -340,7 +422,8 @@ export interface LoadPluginsOptions {
 
 /**
  * Resolves, validates and flattens the plugin list into execution order:
- * internal plugins → user plugins (themes expanded, sub-plugins first) → page creators → site.
+ * internal plugins → user plugins (themes expanded, sub-plugins first) → page creators of
+ * the themes' and the site's src/pages → site.
  */
 export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPlugin[]> {
   const { rootDir } = opts
@@ -367,9 +450,10 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   for (const def of opts.internalPluginsBefore) await pushInternal(def)
 
-  const expanded = await expandThemes(opts.plugins, rootDir, opts.siteMetadata)
+  const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
+  checkShadowing(refs, rootDir)
   const themeDirs: string[] = []
-  for (const ref of expanded) {
+  for (const ref of refs) {
     if (BUILT_IN_REPLACEMENTS.has(ref.info.name) && ref.info.version === "built-in") {
       if (ref.info.name === "gatsby-plugin-page-creator")
         await pushInternal(opts.createPageCreator(ref.options))

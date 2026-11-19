@@ -6,21 +6,32 @@ import type { RedactPatch } from "../redact-patches"
  * rejects is undone. Redact only syncs a field when it renders it again.
  *
  * reconcile.js remembers the props a controlled `<input>`, `<textarea>` or `<select>` was last
- * committed with (also when it was hydrated) and gives the element a function (`__lgr`) that
- * queues the restore in a microtask. It is called by a listener on the document, so after every
+ * committed with (also when it was hydrated) and gives the element a function (`__lgr`) that queues
+ * the restore in a microtask. It is called by a listener on the element's document, so after every
  * handler of the event ran (like React's root listener: an outer `onChange` and native listeners
- * still see what the user did). Redact renders the updates of a handler in a microtask queued
- * during the handler, so the restore runs after that render and compares with the new props
+ * still see what the user did). The element is tracked once the commit placed it, so the listener
+ * goes to the document it ends up in (a portal into an iframe, like react-frame-component; React
+ * listens on each portal container). Once a field is tracked, commitPlacements also gives one to
+ * the document of every parent it places elements in, so a field that a commit moves to another
+ * document without rendering it again (a portal whose container moves into an iframe, around a
+ * memoized field) is restored there too. Redact renders the updates of a handler in a microtask
+ * queued during the handler, so the restore runs after that render and compares with the new props
  * (accepted typing is left alone and keeps its caret). The restore is what Redact does when it
  * renders the field (syncInputValue & co.), plus React's radio group handling (the other radios of
  * the group are restored too). Text fields are restored after `input` and `change`; selects,
- * checkboxes and radios after `change` (they fire `input` first, and Redact calls their onChange
- * on `change`). While a field whose only handler is a form's `onChange` is typed into, it is left
+ * checkboxes and radios after `change` (they fire `input` first, and Redact calls their onChange on
+ * `change`). While a field whose only handler is a form's `onChange` is typed into, it is left
  * alone: Redact calls that handler on `change` (when the field loses focus), React on every input.
+ * The handlers looked at are those of the field's React ancestors: through a portal, the path that
+ * the portal patch gives (`document.__lgPortalPath`, see portal-events.ts), else the DOM path.
  *
  * dom.js restores after a handler that stopped the event's propagation (the document does not see
- * it then). The two files only share a property of the element, so either patch works without the
- * other (the gap is then back, or back for handlers that stop propagation; nothing breaks).
+ * it then), like React, which queues the restore in its change plugin before calling any onChange:
+ * not after a capture handler other than onChangeCapture (React runs those before the plugin, and
+ * after such a stop it neither calls onChange nor restores; `change` restores later); the portal
+ * patch does the same after a stop by a portal's React ancestor. The files only share properties of
+ * the element and the document, so either patch works without the other (the gap is then back, or
+ * back for handlers that stop propagation; nothing breaks), and both work without the portal patch.
  */
 export const patches: RedactPatch[] = [
   {
@@ -54,8 +65,10 @@ function lgRestoreControlled(el) {
     }
   }
 }
-function lgHandlesEvent(e, type) {
-  for (const node of e.composedPath()) {
+function lgHandlesEvent(e, el, type) {
+  const doc = el.ownerDocument;
+  const path = doc && typeof doc.__lgPortalPath === "function" && doc.__lgPortalPath(e, el) || e.composedPath();
+  for (const node of path) {
     const handlers = node.__h;
     if (handlers) {
       for (const name in handlers) {
@@ -71,27 +84,32 @@ function lgControlledEvent(e) {
   if (el && el.__lgr)
     el.__lgr(e);
 }
+let lgControlledTracked = false;
+function lgListenControlled(node) {
+  const doc = node && (node.ownerDocument || node);
+  if (doc && doc.nodeType === 9 && !LG_CONTROLLED_DOCUMENTS.has(doc)) {
+    LG_CONTROLLED_DOCUMENTS.add(doc);
+    doc.addEventListener("input", lgControlledEvent);
+    doc.addEventListener("change", lgControlledEvent);
+  }
+}
 function lgTrackControlled(el, props) {
   el.__lgp = props;
+  lgControlledTracked = true;
+  lgListenControlled(el);
   if (el.__lgr)
     return;
   el.__lgr = (e) => {
     const type = e.type;
     if (el.__lgp.value == null && el.__lgp.checked == null || type !== "change" && (type !== "input" || el.tagName === "SELECT" || /^(checkbox|radio)$/.test(el.type)))
       return;
-    if (type === "input" && !lgHandlesEvent(e, "input") && lgHandlesEvent(e, "change"))
+    if (type === "input" && !lgHandlesEvent(e, el, "input") && lgHandlesEvent(e, el, "change"))
       return;
     if (el.__lgq)
       return;
     el.__lgq = true;
     queueMicrotask(() => lgRestoreControlled(el));
   };
-  const doc = el.ownerDocument;
-  if (doc && !LG_CONTROLLED_DOCUMENTS.has(doc)) {
-    LG_CONTROLLED_DOCUMENTS.add(doc);
-    doc.addEventListener("input", lgControlledEvent);
-    doc.addEventListener("change", lgControlledEvent);
-  }
 }
 function renderHost(fiber) {
 `,
@@ -100,7 +118,14 @@ function renderHost(fiber) {
         "  const deferValue = isSelect || isInput || isTextarea;\n",
         `  const deferValue = isSelect || isInput || isTextarea;
   if (deferValue && prev !== props)
-    queueMutation(() => fiber.n && lgTrackControlled(fiber.n, props));
+    queueCommitEffects(() => fiber.n && lgTrackControlled(fiber.n, props));
+`,
+      ],
+      [
+        "    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;\n",
+        `    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;
+    if (lgControlledTracked)
+      lgListenControlled(domParent);
 `,
       ],
     ],
@@ -110,9 +135,15 @@ function renderHost(fiber) {
     file: "dist/dom/dom.js",
     edits: [
       [
+        "  const lower = name.slice(2, capture ? -7 : void 0).toLowerCase();\n",
+        `  const lower = name.slice(2, capture ? -7 : void 0).toLowerCase();
+  const lgRestoresOnStop = !capture || lower === "change";
+`,
+      ],
+      [
         "        event.currentTarget = null;\n",
         `        event.currentTarget = null;
-        if ((e.cancelBubble || !e.bubbles) && e.target && e.target.__lgr)
+        if (lgRestoresOnStop && (e.cancelBubble || !e.bubbles) && e.target && e.target.__lgr)
           e.target.__lgr(e);
 `,
       ],

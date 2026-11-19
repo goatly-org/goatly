@@ -2,6 +2,7 @@ import path from "node:path"
 import MagicString from "magic-string"
 import { parseSync } from "oxc-parser"
 import { extractFromSource } from "../query/extract"
+import { getStaticExports } from "../plugins/static-exports"
 
 /** Transforms `graphql` tags: static queries become imports of their result module, page queries are removed. */
 export function transformGraphQLTags(code: string, id: string, opts: { virtualPrefix: string }) {
@@ -33,7 +34,8 @@ function langFor(file: string) {
 /**
  * Rewrites `<html ...>` / `<body ...>` JSX (used inside `Head` exports) to components that set
  * document attributes. React 19 would otherwise treat them as document singletons, React 18 would
- * render real `<html>`/`<body>` elements inside the Head container.
+ * render real `<html>`/`<body>` elements inside the Head container. Children of react-helmet's (or
+ * react-helmet-async's) `<Helmet>` stay: it reads them as props instead of rendering them.
  */
 export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: string) {
   if (!/<(html|body)[\s/>]/.test(code)) return null
@@ -52,6 +54,7 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
       node.forEach(visit)
       return
     }
+    if (node.type === "JSXElement" && node.openingElement?.name?.name === "Helmet") return
     if (
       (node.type === "JSXOpeningElement" || node.type === "JSXClosingElement") &&
       node.name?.type === "JSXIdentifier"
@@ -82,9 +85,16 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
 
 /**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
- * `require("./global.css")`) into ESM so Vite can serve it unbundled in development.
+ * `require("./global.css")`) into ESM so Vite can serve it unbundled in development. Export names
+ * found statically (`exports.a = `, `module.exports = { a, b }`) also become named exports, so
+ * ESM modules can `import { a } from` it, as with bundlers.
  */
-export function transformCommonJsApiFile(code: string) {
+export function transformCommonJsApiFile(code: string, file?: string) {
+  const named = file
+    ? getStaticExports(file, code).filter(
+        (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" && name !== "__esModule",
+      )
+    : []
   const imports: string[] = []
   let i = 0
   const body = code.replace(/\brequire\(\s*(['"`])([^'"`]+)\1\s*\)/g, (_m, _q, spec: string) => {
@@ -99,5 +109,7 @@ const module = { exports: {} };
 const exports = module.exports;
 ${body}
 export default module.exports;
+${named.map((name, i) => `const __lg_export_${i} = module.exports[${JSON.stringify(name)}];`).join("\n")}
+${named.length ? `export { ${named.map((name, i) => `__lg_export_${i} as ${name}`).join(", ")} };` : ""}
 `
 }

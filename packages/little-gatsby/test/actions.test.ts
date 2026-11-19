@@ -7,6 +7,7 @@ import { getNode, getNodesByType } from "../src/node/datastore"
 import { store, emitter } from "../src/node/redux"
 import { apiRunnerNode, waitForCascade } from "../src/node/api-runner"
 import { createContentDigest } from "../src/node/utils/content-digest"
+import { DEV_STATEFUL_TRACE_ID, getActionsForApi } from "../src/node/actions"
 
 const node = (id: string, type: string, data: Record<string, unknown> = {}) => ({
   id,
@@ -113,6 +114,28 @@ describe("actions", () => {
     expect(pages).toEqual(["/hello/"])
     expect(events).toEqual(["/hello/"])
     expect(() => createPage({ path: "/x/", component, context: { path: "/other/" } })).toThrow()
+  })
+
+  it("flags pages of createPagesStatefully runs, also develop's later ones", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
+    const component = path.join(dir, "page.tsx")
+    fs.writeFileSync(component, "export default () => null")
+    freshState()
+    const create = (api: string, traceId: string, pagePath: string) =>
+      getActionsForApi(api, { name: "creator" }, { traceId }).createPage({
+        path: pagePath,
+        component,
+      })
+    create("createPagesStatefully", "initial-createPagesStatefully", "/initial/")
+    // develop runs the API again when page files are added or removed: its createPages refresh
+    // deletes the unflagged pages createPages didn't create again
+    create("createPagesStatefully", DEV_STATEFUL_TRACE_ID, "/added/")
+    create("createPages", "dev-createPages", "/templated/")
+    await waitForCascade()
+    const flagged = (p: string) => store.getState().pages.get(p)!.isCreatedByStatefulCreatePages
+    expect(flagged("/initial/")).toBe(true)
+    expect(flagged("/added/")).toBe(true)
+    expect(flagged("/templated/")).toBe(false)
   })
 
   it("supports callback style APIs and returns results", async () => {

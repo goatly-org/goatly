@@ -27,6 +27,21 @@ export function nodeModulesPluginDirs(): string[] {
 }
 
 /**
+ * Package names of the site's plugins installed in node_modules (by real path, as above). The dev
+ * server renders them through Vite with the site's transforms instead of loading their sources with
+ * Node, which can't run JSX or extensionless imports, and doesn't pre-bundle them, because
+ * gatsby-browser files import their modules by path (a pre-bundled copy would duplicate them, e.g.
+ * React contexts). Builds bundle every package anyway.
+ */
+export function nodeModulesPluginNames(): string[] {
+  const names = new Set<string>()
+  for (const plugin of store.getState().flattenedPlugins)
+    if (typeof plugin.resolve === "string" && realDir(plugin.resolve).includes("/node_modules/"))
+      names.add(plugin.name)
+  return [...names]
+}
+
+/**
  * Whether `file` is compiled like the site's own sources (TypeScript, JSX in `.js`, `<html>`/`<body>`
  * in `Head`, styled-components): everything outside node_modules (incl. linked workspace
  * packages), gatsby themes, and the files of plugins installed from npm (e.g. their

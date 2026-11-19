@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { registerRedactEntry, type Warn } from "./redact-patches"
 
 /**
  * React specifiers and the `@tanstack/redact` entry points that replace them. The same table as
@@ -50,7 +51,7 @@ const resolvedByRoot = new Map<string, Map<string, string>>()
  * the externalized dev SSR imports (`resolve.dedupe`) – then from this package (its peer
  * dependency).
  */
-export function redactFiles(root: string): Map<string, string> {
+export function redactFiles(root: string, warn: Warn = console.warn): Map<string, string> {
   const cached = resolvedByRoot.get(root)
   if (cached) return cached
   const requires = [createRequire(path.join(root, "package.json")), packageRequire]
@@ -64,6 +65,8 @@ export function redactFiles(root: string): Map<string, string> {
       } catch {}
     }
     if (!file) throw new Error(`${REDACT_INSTALL_HINT}\n(${entry} could not be resolved)`)
+    // (a linked checkout is not in a @tanstack/redact directory: its files are known from here)
+    registerRedactEntry(file, warn)
     byEntry.set(entry, file)
   }
   const files = new Map<string, string>()

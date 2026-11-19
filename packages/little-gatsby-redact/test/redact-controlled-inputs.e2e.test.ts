@@ -21,8 +21,69 @@ import {
 const serve = 8801
 const develop = 8802
 
-const PAGE = `import { useEffect, useRef, useState } from "react"
+const PAGE = `import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { Link } from "gatsby"
+
+function useMounted() {
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
+  return mounted
+}
+
+/** like react-frame-component: the children are rendered through a portal into an iframe */
+function Frame({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLIFrameElement>(null)
+  const [body, setBody] = useState<HTMLElement | null>(null)
+  useEffect(() => setBody(ref.current!.contentDocument!.body), [])
+  return <iframe id="frame" ref={ref}>{body && createPortal(children, body)}</iframe>
+}
+
+/** a field in a portal whose container moves from the page into an iframe's document */
+function Moving() {
+  const slot = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  const [value, setValue] = useState("7")
+  useEffect(() => setContainer(slot.current), [])
+  return (
+    <>
+      <div id="moving-slot" ref={slot} />
+      <iframe id="moving-frame" ref={frame} />
+      <button id="move" onClick={() => setContainer(frame.current!.contentDocument!.body)}>move</button>
+      {container && createPortal(
+        <input id="moving" value={value} onChange={(e) => {
+          if (/^[0-9]*$/.test(e.target.value)) setValue(e.target.value)
+        }} />,
+        container,
+      )}
+    </>
+  )
+}
+
+const MemoDigits = memo(function MemoDigits() {
+  const [value, setValue] = useState("3")
+  return <input id="moving-memo" value={value} onChange={(e) => {
+    if (/^[0-9]*$/.test(e.target.value)) setValue(e.target.value)
+  }} />
+})
+
+/** the same, around a memoized field: moving the container does not render the field again */
+function MovingMemo() {
+  const slot = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
+  const field = useMemo(() => <MemoDigits />, [])
+  useEffect(() => setContainer(slot.current), [])
+  return (
+    <>
+      <div id="moving-memo-slot" ref={slot} />
+      <iframe id="moving-memo-frame" ref={frame} />
+      <button id="move-memo" onClick={() => setContainer(frame.current!.contentDocument!.body)}>move</button>
+      {container && createPortal(field, container)}
+    </>
+  )
+}
 
 /** a native listener (added after Redact's) sets the state, onChange does nothing */
 function NativeDriven() {
@@ -52,6 +113,10 @@ export default function Controlled() {
   const [outer, setOuter] = useState(false)
   const [formText, setFormText] = useState("form")
   const [stopped, setStopped] = useState("5")
+  const [captured, setCaptured] = useState("9")
+  const [dialog, setDialog] = useState({ name: "x" })
+  const [frameDigits, setFrameDigits] = useState("4")
+  const mounted = useMounted()
   const count = () => setChanges((n) => n + 1)
   const onlyDigits = /^[0-9]*$/
   return (
@@ -119,6 +184,27 @@ export default function Controlled() {
           if (onlyDigits.test(e.target.value)) setStopped(e.target.value)
         }} />
       </div>
+      <div onInputCapture={(e) => e.stopPropagation()}>
+        <input id="capture-stopped" value={captured} onChange={(e) => {
+          if (onlyDigits.test(e.target.value)) setCaptured(e.target.value)
+        }} />
+      </div>
+      <form id="portal-form" onChange={(e) => {
+        const t = e.target as HTMLInputElement
+        setDialog((d) => ({ ...d, [t.name]: t.value }))
+      }}>
+        {mounted && createPortal(
+          <div role="dialog"><input id="dialog-name" name="name" value={dialog.name} /></div>,
+          document.body,
+        )}
+      </form>
+      <Frame>
+        <input id="frame-digits" value={frameDigits} onChange={(e) => {
+          if (onlyDigits.test(e.target.value)) setFrameDigits(e.target.value)
+        }} />
+      </Frame>
+      <Moving />
+      <MovingMemo />
       <NativeDriven />
       <input id="free" defaultValue="free" onChange={count} />
       <textarea id="free-area" defaultValue="free" onChange={count} />
@@ -129,7 +215,7 @@ export default function Controlled() {
       <input type="checkbox" id="free-box" defaultChecked={false} onChange={count} />
       <input type="radio" name="free" id="free-radio-a" defaultChecked onChange={count} />
       <input type="radio" name="free" id="free-radio-b" onChange={count} />
-      <p id="state">{JSON.stringify({ digits, text, max, area, fruit, many, box, color, changes, both, outer, formText, stopped })}</p>
+      <p id="state">{JSON.stringify({ digits, text, max, area, fruit, many, box, color, changes, both, outer, formText, stopped, captured, dialog: dialog.name, frameDigits })}</p>
       <Link id="to-home" to="/">Home</Link>
     </main>
   )
@@ -150,10 +236,10 @@ const hydrated = (page: any) =>
     return !!w.__ssrNode?.isConnected && w.__ssrNode === document.getElementById("ssr-marker")
   })
 
-/** types `text` at position `at` of the field */
-async function typeAt(page: any, selector: string, at: number, text: string) {
-  await page.focus(selector)
-  await page.$eval(selector, (el: HTMLInputElement, p: number) => el.setSelectionRange(p, p), at)
+/** types `text` at position `at` of the field (in `frame`, by default the page's main frame) */
+async function typeAt(page: any, selector: string, at: number, text: string, frame = page) {
+  await frame.focus(selector)
+  await frame.$eval(selector, (el: HTMLInputElement, p: number) => el.setSelectionRange(p, p), at)
   await page.keyboard.type(text)
 }
 
@@ -226,6 +312,64 @@ const scenarios: Record<string, (page: any) => Promise<void>> = {
       both: "78",
       stopped: "56",
     })
+  },
+
+  "a capture handler that stops input": async (page) => {
+    // React then calls no onChange and restores nothing: what was typed stays until `change`
+    await typeAt(page, "#capture-stopped", 1, "3")
+    expect(await field(page, "#capture-stopped")).toEqual(["93", 2, 2])
+    expect(await state(page)).toMatchObject({ captured: "9" })
+    await page.focus("#free")
+    expect(await field(page, "#capture-stopped")).toEqual(["93", 2, 2])
+    expect(await state(page)).toMatchObject({ captured: "93" })
+    await typeAt(page, "#capture-stopped", 2, "x")
+    expect(await field(page, "#capture-stopped")).toEqual(["93x", 3, 3])
+    await page.focus("#free")
+    expect(await field(page, "#capture-stopped")).toEqual(["93", 2, 2])
+    expect(await state(page)).toMatchObject({ captured: "93" })
+  },
+
+  "fields in a portal and in an iframe": async (page) => {
+    // rendered through a portal into an iframe's document (first: before anything rendered the
+    // field again, so the first change it gets is rejected)
+    const frame = await (await page.waitForSelector("#frame")).contentFrame()
+    await frame.waitForSelector("#frame-digits")
+    await typeAt(page, "#frame-digits", 1, "a", frame)
+    expect(await field(frame, "#frame-digits")).toEqual(["4", 1, 1])
+    await page.keyboard.type("5")
+    expect(await field(frame, "#frame-digits")).toEqual(["45", 2, 2])
+    await page.keyboard.type("b")
+    expect(await field(frame, "#frame-digits")).toEqual(["45", 2, 2])
+    await typeAt(page, "#frame-digits", 1, "6", frame)
+    expect(await field(frame, "#frame-digits")).toEqual(["465", 2, 2])
+    // a portal moved from the page into an iframe
+    await typeAt(page, "#moving", 1, "x")
+    expect(await field(page, "#moving")).toEqual(["7", 1, 1])
+    await page.click("#move")
+    const moved = await (await page.$("#moving-frame")).contentFrame()
+    await moved.waitForSelector("#moving")
+    await typeAt(page, "#moving", 1, "y", moved)
+    expect(await field(moved, "#moving")).toEqual(["7", 1, 1])
+    await page.keyboard.type("8")
+    expect(await field(moved, "#moving")).toEqual(["78", 2, 2])
+    // the same, but the field is not rendered again when it moves (React mounts it again, Redact
+    // moves the element): the first keystroke typed in the iframe is a rejected one
+    await typeAt(page, "#moving-memo", 1, "x")
+    expect(await field(page, "#moving-memo")).toEqual(["3", 1, 1])
+    await page.click("#move-memo")
+    const movedMemo = await (await page.$("#moving-memo-frame")).contentFrame()
+    await movedMemo.waitForSelector("#moving-memo")
+    await typeAt(page, "#moving-memo", 1, "b", movedMemo)
+    expect(await field(movedMemo, "#moving-memo")).toEqual(["3", 1, 1])
+    await page.keyboard.type("4")
+    expect(await field(movedMemo, "#moving-memo")).toEqual(["34", 2, 2])
+    // only the form's onChange sets the field, and the form is its React ancestor through a portal
+    await page.waitForSelector("#dialog-name")
+    await typeAt(page, "#dialog-name", 1, "yz")
+    expect(await field(page, "#dialog-name")).toEqual(["xyz", 3, 3])
+    await page.focus("#free")
+    expect(await field(page, "#dialog-name")).toEqual(["xyz", 3, 3])
+    expect(await state(page)).toMatchObject({ dialog: "xyz", frameDigits: "465" })
   },
 
   textarea: async (page) => {

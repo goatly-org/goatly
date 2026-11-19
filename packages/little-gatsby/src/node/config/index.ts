@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import type { ProxyOptions } from "vite"
 import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/import-module"
 import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
@@ -108,6 +109,52 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     flags: raw.flags ?? {},
     mapping: raw.mapping ?? {},
     headers: raw.headers ?? [],
+  }
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/**
+ * Gatsby's `proxy` option (`{ prefix, url }` or an array of them) as Vite `server.proxy` entries.
+ * Like Gatsby, requests below `prefix` go to `url` with their full path (`/api/a` → `${url}/api/a`).
+ */
+export function proxyToVite(proxy: unknown): Record<string, ProxyOptions> | undefined {
+  if (proxy === undefined || proxy === null) return undefined
+  const entries = Array.isArray(proxy) ? proxy : [proxy]
+  const out: Record<string, ProxyOptions> = {}
+  for (const entry of entries) {
+    const { prefix, url } = (entry ?? {}) as { prefix?: unknown; url?: unknown }
+    const base = typeof prefix === "string" ? prefix.replace(/\/+$/, "") : ""
+    // a prefix of "/" would send every request (pages, Vite's modules) to the backend
+    if (!base.startsWith("/") || typeof url !== "string" || !url) {
+      reporter.panic(
+        `Invalid "proxy" in gatsby-config: ${JSON.stringify(entry)}. Each entry needs a "prefix" starting with "/" (other than "/" itself) and a "url", e.g. { prefix: "/api", url: "http://localhost:3000" }.`,
+      )
+    }
+    out[`^${escapeRegExp(base)}/`] = {
+      target: url.replace(/\/+$/, ""),
+      changeOrigin: true,
+    }
+  }
+  return out
+}
+
+/** Warns about gatsby-config options that little-gatsby accepts but does not act on. */
+export function reportIgnoredConfig(config: NormalizedConfig) {
+  if (Array.isArray(config.headers) && config.headers.length) {
+    reporter.warn(
+      `The "headers" option in gatsby-config is ignored: little-gatsby builds static files and has no adapters that could apply them. Set the headers in your host's configuration instead (e.g. a "_headers" file, netlify.toml or vercel.json).`,
+    )
+  }
+  if (config.adapter) {
+    reporter.warn(
+      `The "adapter" option in gatsby-config is ignored: little-gatsby has no adapters. It builds a static site into public/, which any static host can serve; set headers and redirects in the host's configuration.`,
+    )
+  }
+  if (config.graphqlTypegen) {
+    reporter.warn(
+      `The "graphqlTypegen" option in gatsby-config is ignored: little-gatsby does not generate GraphQL types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. To generate types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
+    )
   }
 }
 

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { extractFromSource } from "../src/node/query/extract"
-import { transformGraphQLTags, transformHtmlBodyJsx } from "../src/node/vite/transforms"
+import {
+  transformCommonJsApiFile,
+  transformGraphQLTags,
+  transformHtmlBodyJsx,
+} from "../src/node/vite/transforms"
 
 const source = `
 import { graphql, useStaticQuery, StaticQuery } from "gatsby"
@@ -32,6 +36,35 @@ describe("query extraction", () => {
     expect(out.code).toMatch(/import __lg_sq_\d+ from "virtual:sq\/\d+"/)
     expect(out.code).not.toContain("graphql`")
     expect(out.code).toMatch(/export const query = "\d+"/)
+  })
+  it("keeps <html>/<body> inside react-helmet's <Helmet>, which reads them as props", () => {
+    const code = `import { Helmet } from "react-helmet"
+export const Seo = ({ lang }) => <Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>
+export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
+    const out = transformHtmlBodyJsx(code, "/a.jsx", "/rt/head-tags.js")!
+    expect(out.code).toContain(
+      `<Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>`,
+    )
+    expect(out.code).toContain(`<><__LgHtmlAttributes lang="en" /><Seo lang="de" /></>`)
+    expect(
+      transformHtmlBodyJsx(code.split("\n").slice(0, 2).join("\n"), "/a.jsx", "/rt/h.js"),
+    ).toBeNull()
+  })
+  it("converts CommonJS modules to ESM with named exports for the names found statically", () => {
+    const convert = (code: string) => transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")
+    const listed = convert(
+      `function localizedPath() { return "/de/" }\nconst lang = "de"\nmodule.exports = { localizedPath, lang, "not-an-identifier": 1 }`,
+    )
+    expect(listed).toContain("export default module.exports;")
+    expect(listed).toContain(`const __lg_export_0 = module.exports["localizedPath"];`)
+    expect(listed).toContain(`const __lg_export_1 = module.exports["lang"];`)
+    expect(listed).toContain("export { __lg_export_0 as localizedPath, __lg_export_1 as lang };")
+    const assigned = convert(
+      `"use strict"\nexports.__esModule = true\nexports.onRouteUpdate = exports.a = void 0\nexports.onRouteUpdate = () => "ok"\nexports.default = 1`,
+    )
+    expect(assigned).toContain("export { __lg_export_0 as onRouteUpdate, __lg_export_1 as a };")
+    expect(assigned.match(/export default/g)).toHaveLength(1)
+    expect(transformCommonJsApiFile(`module.exports = function () {}`)).not.toContain("export {")
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(

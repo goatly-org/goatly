@@ -282,6 +282,88 @@ export default function PortalEvents() {
 }
 `
 
+/**
+ * controlled fields in portals whose React ancestor (not a DOM ancestor) stops the event: the
+ * field is still restored after a change its onChange rejects (with the patch of controlled
+ * fields, src/redact-patches/controlled-inputs.ts)
+ */
+const FIELDS = `import { useEffect, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+
+function ToBody({ children }: { children: ReactNode }) {
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
+  return mounted ? createPortal(children, document.body) : null
+}
+
+const stop = (e: { stopPropagation(): void }) => e.stopPropagation()
+
+function Digits({ id, handler }: { id: string; handler: string }) {
+  const [value, setValue] = useState("1")
+  return (
+    <div {...{ [handler]: stop }}>
+      <ToBody>
+        <input id={id} value={value} onChange={(e) => {
+          if (/^[0-9]*$/.test(e.target.value)) setValue(e.target.value)
+        }} />
+      </ToBody>
+    </div>
+  )
+}
+
+function Box({ id, handler }: { id: string; handler: string }) {
+  return (
+    <div {...{ [handler]: stop }}>
+      <ToBody>
+        <input type="checkbox" id={id} checked={false} onChange={() => {}} />
+      </ToBody>
+    </div>
+  )
+}
+
+export default function PortalFields() {
+  return (
+    <main id="portal-fields">
+      <input id="other" />
+      <Digits id="stop-input" handler="onInput" />
+      <Digits id="stop-input-capture" handler="onInputCapture" />
+      <Box id="stop-change" handler="onChange" />
+      <Box id="stop-change-capture" handler="onChangeCapture" />
+    </main>
+  )
+}
+`
+
+/** what React 19 does with the fields of FIELDS */
+async function portalFields(page: any) {
+  const field = (s: string) =>
+    page.$eval(s, (el: HTMLInputElement) => [el.value, el.selectionStart, el.selectionEnd])
+  const checked = (s: string) => page.$eval(s, (el: HTMLInputElement) => el.checked)
+  for (const id of ["#stop-input", "#stop-input-capture", "#stop-change", "#stop-change-capture"])
+    await page.waitForSelector(id)
+  // onInput stops: onChange still runs (another event in React), a rejected character is undone
+  await page.focus("#stop-input")
+  await page.$eval("#stop-input", (el: HTMLInputElement) => el.setSelectionRange(1, 1))
+  await page.keyboard.type("2")
+  expect(await field("#stop-input")).toEqual(["12", 2, 2])
+  await page.keyboard.type("x")
+  expect(await field("#stop-input")).toEqual(["12", 2, 2])
+  await page.keyboard.type("3")
+  expect(await field("#stop-input")).toEqual(["123", 3, 3])
+  // onInputCapture stops: React calls no onChange and restores nothing until `change`
+  await page.focus("#stop-input-capture")
+  await page.$eval("#stop-input-capture", (el: HTMLInputElement) => el.setSelectionRange(1, 1))
+  await page.keyboard.type("2x")
+  expect(await field("#stop-input-capture")).toEqual(["12x", 3, 3])
+  await page.focus("#other")
+  expect(await page.$eval("#stop-input-capture", (el: HTMLInputElement) => el.value)).toBe("1")
+  // onChange and onChangeCapture stop: the checkbox is restored
+  await page.click("#stop-change")
+  expect(await checked("#stop-change")).toBe(false)
+  await page.click("#stop-change-capture")
+  expect(await checked("#stop-change-capture")).toBe(false)
+}
+
 const CAPTURE_BUBBLE = (ids: string[], until = ids.length * 2) =>
   [...ids.map((id) => `${id}:capture`), ...ids.toReversed().map((id) => `${id}:bubble`)]
     .slice(0, until)
@@ -496,7 +578,10 @@ describe("e2e: events in portals with Redact (little-gatsby's patch)", () => {
   const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 
   beforeAll(() => {
-    site = redactFixtureCopy({ "src/pages/portal-events.tsx": PAGE })
+    site = redactFixtureCopy({
+      "src/pages/portal-events.tsx": PAGE,
+      "src/pages/portal-fields.tsx": FIELDS,
+    })
     execFileSync(process.execPath, [coreBin, "build"], {
       cwd: site,
       stdio: "pipe",
@@ -553,6 +638,16 @@ describe("e2e: events in portals with Redact (little-gatsby's patch)", () => {
       await page.close()
     })
 
+    it("restores controlled fields in portals after a portal ancestor stopped the event", async () => {
+      const { page, errors } = await newPage(browser)
+      await page.goto(url("/portal-fields/"))
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      await portalFields(page)
+      expect(await hydrated(page)).toBe(true)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("does not change events outside portals, and reports errors of a portal ancestor", async () => {
       const { page, errors } = await newPage(browser)
       await page.goto(url("/portal-events/"))
@@ -604,6 +699,9 @@ describe("e2e: events in portals with Redact (little-gatsby's patch)", () => {
         await page.goto(`http://localhost:${DEVELOP}/portal-events/`)
         await page.waitForFunction(() => (window as any).__initialClientRender === true)
         expect(await interact(page)).toEqual(EXPECTED)
+        await page.goto(`http://localhost:${DEVELOP}/portal-fields/`)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        await portalFields(page)
         expect(errors).toEqual([])
       } finally {
         await browser.close()

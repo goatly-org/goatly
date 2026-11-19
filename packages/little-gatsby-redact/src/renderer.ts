@@ -4,7 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Renderer, RendererFactory } from "little-gatsby/node"
 import { validateRedactOptions, type RedactOptions } from "./options"
-import { patchRedactFile, REDACT_FILE_FILTER, REDACT_PATCHES } from "./redact-patches"
+import { patchRedactFile, REDACT_PATCHES, redactFileFilter } from "./redact-patches"
 import { REDACT_SPECIFIERS, redactFiles } from "./specifiers"
 
 const runtimeModule = (name: string) =>
@@ -49,9 +49,9 @@ const createRedactRenderer: RendererFactory = (options, { root, reporter }): Ren
       `Invalid options of the renderer "redact" (gatsby-config "renderer"):\n- ${problems.join("\n- ")}`,
     )
   const config = options as RedactOptions | undefined
-  // (fails here, at bootstrap, when Redact is not installed)
-  const files = redactFiles(root)
   const { warn } = reporter
+  // (fails here, at bootstrap, when Redact is not installed; registers a linked Redact checkout)
+  const files = redactFiles(root, warn)
   const specifiers = Object.keys(REDACT_SPECIFIERS)
   return {
     name: "redact",
@@ -74,7 +74,8 @@ const createRedactRenderer: RendererFactory = (options, { root, reporter }): Ren
         Object.hasOwn(REDACT_SPECIFIERS, specifier) ? files.get(specifier) : undefined,
       specifiers,
       load: {
-        filter: REDACT_FILE_FILTER,
+        // (after redactFiles: also covers a linked Redact checkout)
+        filter: redactFileFilter(),
         transform: (file, code) => patchRedactFile(file, code, warn),
       },
     },

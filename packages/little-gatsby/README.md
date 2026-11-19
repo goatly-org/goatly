@@ -444,11 +444,12 @@ With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
 `addThirdPartySchema`, `printTypeDefinitions`, `createResolverContext`, `createJobV2` (runs
-`gatsby-worker` jobs), `createJob`/`setJob`/`endJob`, `setPluginStatus`, `setRequestHeaders`,
-`enableStatefulSourceNodes`, `unstable_createNodeManifest`, `addRemoteFileAllowedUrl`,
+`gatsby-worker` jobs), `setPluginStatus`, `setRequestHeaders`, `enableStatefulSourceNodes`,
 `setWebpackConfig`/`replaceWebpackConfig`, `setBabel*`. These follow Gatsby's semantics and
 restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, cascading
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
+The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
+Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
@@ -472,9 +473,16 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
-**Pages**: `src/pages` (including themes), `[param]`/`[...]` client-only routes, `{Type.field}` collection
+**Pages**: `src/pages`, `[param]`/`[...]` client-only routes, `{Type.field}` collection
 routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefix` with
-`--prefix-paths`, `matchPath`, browser redirects, and themes (gatsby-config in plugins).
+`--prefix-paths`, `matchPath`, browser redirects, and themes: a theme's gatsby-config adds its `plugins`
+(resolved from the theme) and `siteMetadata` (the site's values win, other options log a warning), and its
+`src/pages` are built.
+
+**gatsby-config**: `siteMetadata`, `plugins`, `pathPrefix`, `assetPrefix`, `trailingSlash`, `mapping`,
+`jsxRuntime`/`jsxImportSource`, and in develop `proxy` (through Vite's `server.proxy`) and
+`developMiddleware`. `flags` and `polyfill` have no effect. `headers`, `adapter` and `graphqlTypegen`
+are ignored with a warning.
 
 ### Compatibility shims
 
@@ -486,7 +494,8 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   component ids always on so dev SSR and the browser generate the same class names.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
-- **JSX in `.js` files** works as in Gatsby.
+- **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
+  site's transforms, like Gatsby compiles the packages that use gatsby).
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not
   match`), which React does not repair: the DOM keeps the server value.
@@ -500,8 +509,17 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
 
 ### Not supported (yet)
 
-- Rendering modes other than SSG: `getServerData` (SSR), `defer: true` (DSG). Deferred pages are built statically.
-- Gatsby Functions, adapters (accepted in config, ignored), Image CDN.
+- Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
+  move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
+  The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
+  and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
+  imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
+  the copy.
+- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
+  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
+  `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
@@ -512,7 +530,8 @@ routes with `gatsbyPath`, `/404.html`, `trailingSlash`, `pathPrefix`/`assetPrefi
   fallback instead).
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
-- `graphqlTypegen` (accepted, no output). GraphiQL loads its UI from a CDN.
+- `graphqlTypegen`: no types are generated (a warning points to GraphQL Code Generator). GraphiQL loads
+  its UI from a CDN.
 
 ## little-gatsby specific configuration
 
