@@ -7,6 +7,8 @@ import { afterAll, describe, expect, it } from "vitest"
 import { createMemoryNodeCodec } from "../src/node/datastore/codec"
 import { LogFileDataStore } from "../src/node/datastore/logfile"
 import { MemoryDataStore } from "../src/node/datastore/memory"
+import { getNode, setDataStore } from "../src/node/datastore"
+import { actionsFor, freshState } from "./helpers"
 import type { Node } from "../src/node/types"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
 import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
@@ -53,14 +55,15 @@ function create(store: StoreName, name: string): Store {
 }
 
 /** reads the nodes in a worker thread (with the built packages), like a query worker */
-function readInWorker(store: StoreName, name: string) {
+function readInWorker(store: StoreName, name: string, shapes = SHAPES, withValueNode = true) {
   return new Promise<{ loaded: boolean; mismatches: string[] }>((resolve, reject) => {
     const worker = new Worker(new URL("./fixtures/datastore-values/worker.mjs", import.meta.url), {
       workerData: {
         store,
         location: location(store, name),
         packages: path.resolve(import.meta.dirname, "../.."),
-        shapes: SHAPES,
+        shapes,
+        withValueNode,
       },
     })
     worker.once("message", resolve)
@@ -152,10 +155,74 @@ describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (s
     const seen = [`${scan.next().value?.id}`]
     ds.setNode(plain("b", "T", { v: 2 }), ds.getNode("b"))
     ds.deleteNode(ds.getNode("c")!)
+    ds.setNode(plain("d", "T", { v: 1 }))
     for (let step = scan.next(); !step.done; step = scan.next())
       seen.push(`${step.value.id}:${step.value.v}`)
-    expect(seen).toEqual(["a", "b:2"])
+    expect(seen).toEqual(["a", "b:2", "d:1"])
     await ds.close?.()
+  })
+
+  it("a re-created node keeps its new place when it is set again", async () => {
+    const ds = create(store, "recreate")
+    await ds.load()
+    for (const id of ["a", "x"]) ds.setNode(plain(id, "T", { v: 1 }))
+    await ds.persist()
+    ds.deleteNode(ds.getNode("x")!)
+    ds.setNode(plain("x", "T", { v: 2 }))
+    ds.setNode(plain("y", "T", { v: 1 }))
+    // (the same type, before the batch is written)
+    ds.setNode(plain("x", "T", { v: 3 }), ds.getNode("x"))
+    const order = (s: Store) => ({
+      ids: s.getNodeIdsByType?.("T") ?? s.getNodesByType("T").map((n) => n.id),
+      nodes: s.getNodesByType("T").map((n) => `${n.id}:${n.v}`),
+    })
+    expect(order(ds)).toEqual({ ids: ["a", "x", "y"], nodes: ["a:1", "x:3", "y:1"] })
+    await ds.persist()
+    await ds.close?.()
+    const next = create(store, "recreate")
+    await next.load()
+    expect(order(next)).toEqual({ ids: ["a", "x", "y"], nodes: ["a:1", "x:3", "y:1"] })
+    await next.close?.()
+  })
+
+  it("keeps more object shapes than msgpackr shares (8160)", async () => {
+    const ds = create(store, "own-shapes")
+    await ds.load()
+    const count = 8200
+    const shapes = shapeNodes(count) as Node[]
+    for (const shape of shapes) ds.setNode(shape)
+    // (decoding a node with structures of its own adds them to msgpackr's list)
+    expect(isDeepStrictEqual(ds.getNode(shapes[count - 1]!.id), expected(shapes[count - 1]!))).toBe(
+      true,
+    )
+    await ds.persist()
+    await ds.close?.()
+    const next = create(store, "own-shapes")
+    expect(await next.load()).toBe(true)
+    const wrong = shapes.filter((s) => !isDeepStrictEqual(next.getNode(s.id), expected(s)))
+    expect(wrong.map((s) => s.id)).toEqual([])
+    await next.close?.()
+    expect(await readInWorker(store, "own-shapes", count, false)).toEqual({
+      loaded: true,
+      mismatches: [],
+    })
+  }, 60_000)
+
+  it("createNode and createNodeField drop what the codec can't encode, like Gatsby", async () => {
+    freshState()
+    const ds = create(store, "actions")
+    await ds.load()
+    setDataStore(ds as any)
+    const { createNode, createNodeField } = actionsFor("p", "onCreateNode") as any
+    await createNode(plain("s1", "T", { fn: () => 1, sym: Symbol("s"), ok: 1 }))
+    createNodeField({ node: getNode("s1"), name: "slug", value: "/s1/" })
+    createNodeField({ node: getNode("s1"), name: "symbol", value: Symbol("x") })
+    const stored = getNode("s1") as Record<string, any>
+    expect(stored.ok).toBe(1)
+    expect("fn" in stored || "sym" in stored).toBe(false)
+    expect(stored.fields).toEqual({ slug: "/s1/" })
+    await ds.close?.()
+    freshState()
   })
 
   it("a node with another type moves to the end of the insertion order", async () => {

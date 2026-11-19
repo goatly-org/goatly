@@ -215,7 +215,7 @@ shared record structures), which decodes 2–4× faster than `v8.deserialize` an
 the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
 version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
 store and the plugin cache.) logfile and LMDB keep recently used nodes decoded in a two-generation
-cache, SQLite in an LRU cache.) Both keep recently used nodes decoded in a two-generation cache.
+cache, SQLite in an LRU cache.
 
 Engines that were measured and not packaged, in an earlier run with an earlier version of the same
 harness and the same nodes (older store code: compare within this table):
@@ -577,12 +577,12 @@ it was written:
 - **Nodes are immutable.** Changing a node object after it was set is not kept, in any store. Don't
   change an object that `getNode()` returns either: depending on the store and its cache, the change
   is kept, kept for a while or lost. Gatsby documents nodes as immutable too.
-- **Values**: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays,
-  `Buffer`s (decoded as copies) and cyclic references are kept. Class instances lose their
-  prototype, functions are dropped (stored as `undefined`), and `-0` and holes in sparse arrays come
-  back as `0` and `undefined`. An object with a `toJSON()` method is stored as what that method
-  returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too. A node
-  with a value the codec can't encode (e.g. a `Symbol`) is rejected when it is set.
+- **Values**: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays and
+  `Buffer`s (decoded as copies) are kept. Class instances lose their prototype, and `-0` and holes
+  in sparse arrays come back as `0` and `undefined`. An object with a `toJSON()` method is stored as
+  what that method returns, e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with
+  msgpackr too. Functions, symbols and cyclic references don't reach the store: `createNode` and
+  `createNodeField` drop them, like Gatsby.
 
 Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
 (they start empty after a run that did not persist):

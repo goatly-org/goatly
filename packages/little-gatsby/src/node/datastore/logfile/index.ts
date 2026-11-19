@@ -4,7 +4,7 @@ import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import type { Node } from "../../types"
-import { createStoredNodeCodec } from "../codec"
+import { createStoredNodeCodec, sharedStructures } from "../codec"
 import type { DataStore } from "../types"
 import { NodeCache } from "./cache"
 import {
@@ -196,12 +196,14 @@ export class LogFileDataStore implements DataStore {
   }
 
   private createCodec(structures: Structure[]) {
-    this.structures = structures
+    // (only shared structures are kept: lists saved with a node's own record definitions after them
+    // are cut at the shared ones)
+    this.structures = sharedStructures(structures)
     return createStoredNodeCodec({
       // (a copy: msgpackr marks the array it merges)
       load: () => [...this.structures],
       save: (s) => {
-        this.structures = s as Structure[]
+        this.structures = sharedStructures(s)
         return !this.readonly
       },
     })

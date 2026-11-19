@@ -37,7 +37,7 @@ export interface SqliteDataStoreOptions {
   sqliteCacheMb?: number
 }
 
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 6
 const FLUSH_EVERY = 1000
 /**
  * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
@@ -47,6 +47,12 @@ const FLUSH_EVERY = 1000
  * copies. The format does not depend on the runtime.
  */
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
+/**
+ * The shared structures of a structures list (msgpackr also puts a node's own record definitions
+ * after them, from index `maxSharedStructures` on): what the store saves and loads.
+ */
+const sharedStructures = (structures: Structures): Structures =>
+  structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
 /** encodes the record structures for the meta table */
 const structuresCodec = new Packr({ useRecords: false })
 /** msgpackr's record structures */
@@ -151,7 +157,9 @@ export class SqliteDataStore {
       }
       this.codec = this.createCodec(compatible ? decodeStructures(meta.structures) : [])
       db.exec(
-        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
+        // (AUTOINCREMENT: a seq is never used again, so a scan can go on with the rows after the
+        // last one it saw)
+        "CREATE TABLE IF NOT EXISTS nodes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, parent TEXT, counter INTEGER, digest TEXT, data BLOB NOT NULL)",
       )
       db.exec("CREATE INDEX IF NOT EXISTS nodes_type ON nodes (type, seq)")
       // only load() restores nodes – a store opened without it starts empty (like the memory store)
@@ -187,7 +195,7 @@ export class SqliteDataStore {
   }
 
   private createCodec(structures: Structures) {
-    this.structures = structures
+    this.structures = sharedStructures(structures)
     const codec = new Packr({
       ...NODE_CODEC,
       // Stored structures reach msgpackr only through getStructures: it marks the structures it
@@ -196,11 +204,11 @@ export class SqliteDataStore {
       // some); the writer returns a copy of its list (msgpackr marks the array it merges).
       getStructures: () =>
         this.readonly && this.db
-          ? decodeStructures(readMeta(this.db).structures)
+          ? sharedStructures(decodeStructures(readMeta(this.db).structures))
           : [...this.structures],
       saveStructures: (s: Structures) => {
         if (this.readonly) return false
-        this.structures = s
+        this.structures = sharedStructures(s)
         this.structuresChanged = true
         return true
       },
@@ -374,21 +382,36 @@ export class SqliteDataStore {
     // a statement per scan: scans may interleave (async resolvers between nodes), and running a
     // statement again resets the cursor of a running iteration
     const db = this.open()
-    const rows =
-      typeName === undefined
-        ? db.prepare("SELECT id, data FROM nodes ORDER BY seq").iterate()
-        : db.prepare("SELECT id, data FROM nodes WHERE type = ? ORDER BY seq").iterate(typeName)
-    for (const row of rows) {
-      // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
-      const pending = this.pending.get(row.id)
-      if (pending) {
-        const node = this.pendingNode(pending)
-        if (node && (typeName === undefined || pending.type === typeName)) yield node
-        continue
+    // Nodes set while the scan waits (new, re-created or retyped ones) get a higher seq: after the
+    // rows it started with, the scan goes on with those, like the other stores.
+    let after = -1
+    for (;;) {
+      const rows =
+        typeName === undefined
+          ? db.prepare("SELECT seq, id, data FROM nodes WHERE seq > ? ORDER BY seq").iterate(after)
+          : db
+              .prepare("SELECT seq, id, data FROM nodes WHERE type = ? AND seq > ? ORDER BY seq")
+              .iterate(typeName, after)
+      let found = false
+      for (const row of rows) {
+        found = true
+        after = Number(row.seq)
+        // (resolved at every step: nodes may change while a scan waits, e.g. for async resolvers)
+        const pending = this.pending.get(row.id)
+        if (pending) {
+          // (a node re-created meanwhile comes at the end)
+          if (pending.recreate) continue
+          const node = this.pendingNode(pending)
+          if (node && (typeName === undefined || pending.type === typeName)) yield node
+          continue
+        }
+        const type = this.typeOf.get(row.id)
+        if (type === undefined || (typeName !== undefined && type !== typeName)) continue
+        yield this.cache.peek(row.id) ?? this.decode(row.data)
       }
-      const type = this.typeOf.get(row.id)
-      if (type === undefined || (typeName !== undefined && type !== typeName)) continue
-      yield this.cache.peek(row.id) ?? this.decode(row.data)
+      if (!found) return
+      // (writes made meanwhile get their rows)
+      this.flush()
     }
   }
 
@@ -424,10 +447,9 @@ export class SqliteDataStore {
     const parent = typeof node.parent === "string" && node.parent ? node.parent : null
     const previous = this.pending.get(node.id)
     const previousType = this.typeOf.get(node.id)
-    const recreate =
-      previous?.recreate ||
-      previous?.data === null ||
-      (previousType !== undefined && previousType !== type)
+    // this call re-creates the node (deleted or another type before): it moves to the end
+    const moved = previous?.data === null || (previousType !== undefined && previousType !== type)
+    const recreate = previous?.recreate || moved
     this.index(node.id, type, parent)
     const counter = counterOf(node)
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
@@ -435,7 +457,7 @@ export class SqliteDataStore {
     if (digest === null) this.digestOf.delete(node.id)
     else if (this.digestOf.get(node.id) !== digest) this.digestOf.set(node.id, digest)
     // (a recreated node is written after the nodes set before it, like in the other stores)
-    if (recreate) this.pending.delete(node.id)
+    if (moved) this.pending.delete(node.id)
     this.pending.set(node.id, {
       data,
       type,
@@ -482,8 +504,9 @@ export class SqliteDataStore {
   /** before the first write after load()/persist(): the database is no longer a complete state */
   private markDirty() {
     if (this.dirty || this.readonly) return
-    this.dirty = true
     setMeta(this.open(), "clean", "0")
+    // (after the write: a failed one is tried again with the next write)
+    this.dirty = true
   }
 
   /** opens the database and reads the indexes. Returns true when nodes were restored. */

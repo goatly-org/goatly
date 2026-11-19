@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 import { parentPort, workerData } from "node:worker_threads"
 import { shapeNodes, valueNode } from "./nodes.mjs"
 
-const { store, location, packages, shapes } = workerData
+const { store, location, packages, shapes, withValueNode = true } = workerData
 const modules = {
   memory: [
     "little-gatsby/dist/node/datastore/memory.js",
@@ -29,7 +29,7 @@ const codec = createMemoryNodeCodec()
 const ds = new Store(options)
 const loaded = await ds.load()
 const mismatches = []
-for (const node of [valueNode("n1"), ...shapeNodes(shapes)]) {
+for (const node of [...(withValueNode ? [valueNode("n1")] : []), ...shapeNodes(shapes)]) {
   let got
   try {
     got = ds.getNode(node.id)

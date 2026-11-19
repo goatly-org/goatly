@@ -54,6 +54,14 @@ export function loadStructures(codec: Packr) {
   codec.pack(null)
 }
 
+/**
+ * The shared structures of a structures list (msgpackr also puts a node's own record definitions
+ * after them, from index `maxSharedStructures` on): what a store saves and loads.
+ */
+export function sharedStructures(structures: NodeStructures): NodeStructures {
+  return structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
+}
+
 /** a codec with record structures kept in memory (they are not persisted) */
 export function createMemoryNodeCodec() {
   return new Packr({ ...NODE_CODEC, structures: [], saveStructures: () => true })

@@ -51,6 +51,12 @@ const FLUSH_EVERY = 1000
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 /** msgpackr's record structures */
 type Structures = {}[]
+/**
+ * The shared structures of a structures list (msgpackr also puts a node's own record definitions
+ * after them, from index `maxSharedStructures` on): what the store saves and loads.
+ */
+const sharedStructures = (structures: Structures): Structures =>
+  structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
 /** ids longer than this (UTF-8 bytes) are stored under a hash: LMDB keys are at most ~2 KB */
 const MAX_KEY_BYTES = 1024
 
@@ -172,7 +178,7 @@ export class LmdbDataStore {
   }
 
   private createCodec(structures: Structures) {
-    this.structures = structures
+    this.structures = sharedStructures(structures)
     const codec = new Packr({
       ...NODE_CODEC,
       // Stored structures reach msgpackr only through getStructures: it marks the structures it
@@ -182,7 +188,7 @@ export class LmdbDataStore {
       getStructures: () => (this.readonly ? this.storedStructures() : [...this.structures]),
       saveStructures: (s: Structures) => {
         if (this.readonly) return false
-        this.structures = s
+        this.structures = sharedStructures(s)
         this.structuresChanged = true
         return true
       },
@@ -195,7 +201,7 @@ export class LmdbDataStore {
 
   private storedStructures(): Structures {
     const stored = this.meta?.get("structures")
-    return Array.isArray(stored) ? stored : []
+    return Array.isArray(stored) ? sharedStructures(stored) : []
   }
 
   private decode(data: Uint8Array): Node {
@@ -262,8 +268,9 @@ export class LmdbDataStore {
   /** before the first write after load()/persist(): the database is no longer a complete state */
   private markDirty() {
     if (this.dirty || this.readonly) return
-    this.dirty = true
     this.meta.putSync("clean", 0)
+    // (after the write: a failed one is tried again with the next write)
+    this.dirty = true
   }
 
   private idsOf(type: string): Set<string> {
