@@ -9,7 +9,7 @@ import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styl
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
-import { dependencyPattern } from "./site-sources"
+import { dependencyPattern, pluginPackageNames } from "./site-sources"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -182,7 +182,9 @@ export async function createViteConfig({
       reactPlugin,
     ],
     optimizeDeps: {
-      exclude: ["little-gatsby", "gatsby"],
+      // plugin packages are served like site code: gatsby-browser files import their modules by path,
+      // so a pre-bundled copy for the site's imports of the package would duplicate them (e.g. contexts)
+      exclude: ["little-gatsby", "gatsby", ...pluginPackageNames()],
       entries: [],
     },
     server: {
@@ -193,7 +195,7 @@ export async function createViteConfig({
       proxy: stage === "develop" ? proxyToVite(config.proxy) : undefined,
     },
     ssr: {
-      noExternal: isBuild ? true : undefined,
+      noExternal: isBuild ? true : pluginPackageNames(),
       external: isBuild
         ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
         : undefined,
