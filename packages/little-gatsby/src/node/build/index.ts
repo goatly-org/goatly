@@ -7,7 +7,7 @@ import { build as viteBuild } from "vite"
 import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
-import { getNodeChangeCount, getNodeChanges, store } from "../redux"
+import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
 import { reporter, type ActivityPart } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
@@ -29,17 +29,15 @@ import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from 
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
-  applyNodeChanges,
   classifyPages,
-  computeNodeStates,
   createQueryState,
+  currentNodeStates,
   hashString,
   htmlDigest,
   readCachedResult,
   readQueryState,
   serializeDependencies,
   writeQueryState,
-  type NodeStates,
 } from "./incremental"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
@@ -315,25 +313,20 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const schemaHash = hashString(
     `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
   )
-  // node digests: the previous build's plus the changes of this run (no pass over all nodes); a
-  // full pass when there is nothing to start from or the result is not consistent
-  let nodeStates: NodeStates | undefined
-  if (
-    previousQueries?.generation !== undefined &&
-    datastoreRestored &&
-    previousQueries.generation === restoredGeneration
-  ) {
-    nodeStates = applyNodeChanges(previousQueries.nodes, getNodeChanges())
-    if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
-  } else if (!datastoreRestored) {
-    // nothing restored: every node was created by this run and its change recorded
-    nodeStates = applyNodeChanges(Object.create(null), getNodeChanges())
-    if (Object.keys(nodeStates).length !== ds.countNodes()) nodeStates = undefined
-  }
-  const nextQueries = createQueryState(
-    schemaHash,
-    nodeStates ?? computeNodeStates(ds.iterateNodes()),
-  )
+  // node digests: the previous build's (when they describe the restored nodes) plus the changes of
+  // this run. The changes are taken: nothing else needs them, and they can be 600k entries
+  const current = currentNodeStates({
+    base:
+      previousQueries?.generation !== undefined &&
+      datastoreRestored &&
+      previousQueries.generation === restoredGeneration
+        ? previousQueries
+        : null,
+    restored: datastoreRestored,
+    changes: takeNodeChanges(),
+    store: ds,
+  })
+  const nextQueries = createQueryState(schemaHash, current.states, current.count)
   // nodes changed after this point (resolvers, onPostBuild) are not in these digests
   const changesAtSnapshot = getNodeChangeCount()
   const { dirty, clean, queryHashes, reason } = classifyPages({
@@ -341,6 +334,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     componentQueries,
     previous: previousQueries,
     nodes: nextQueries.nodes,
+    changed: current.changed,
     schemaHash,
     publicDir,
   })
@@ -407,8 +401,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
     }),
   )
-  if (previousQueries) {
-    // (with the current node digests: the persisted nodes may already be the ones of this build)
+  if (previousQueries && dirty.length) {
+    // (with the current node digests: the persisted nodes may already be the ones of this build.
+    // Without dirty pages the saved state is still true for every page it lists.)
     const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
     for (const page of dirty) delete pending.pages[page.path]
     await writeQueryState(queryStateFile, pending)

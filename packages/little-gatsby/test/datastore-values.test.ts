@@ -85,6 +85,8 @@ describe("the codec's values", () => {
     expect(value.price).toBe("5 EUR")
     expect(value.nested.money).toBe("1 USD")
     expect(value.url).toBe("https://example.com/a?b=c")
+    expect(value.plainToJSON.x).toBe(1)
+    expect("toJSON" in value.plainToJSON && value.plainToJSON.toJSON).toBe(undefined)
     // class instances lose their prototype, functions are dropped
     expect(Object.getPrototypeOf(value.point)).toBe(Object.prototype)
     expect(value.point).toEqual({ x: 1, y: 2 })
@@ -183,6 +185,61 @@ describe.each<StoreName>(["logfile", "sqlite", "lmdb"])("%s store", (store) => {
     await next.close?.()
   })
 
+  // setNode() deletes the node it replaces (another id, or the same id with another type) and stores
+  // the new one when the batch is full. "new shapes": the replacing nodes add record structures;
+  // "known shapes": an earlier write of the batch added one (the sqlite store writes the structures
+  // with the batch, encoded by another codec into msgpackr's shared output buffer)
+  it.each(["new shapes", "known shapes"])(
+    "keeps a node whose write fills the batch while it replaces another one (%s)",
+    async (shapes) => {
+      const ds = create(store, `full-batch-${shapes.split(" ")[0]}`)
+      await ds.load()
+      for (const id of ["old", "retyped"]) ds.setNode(plain(id, "T", { v: 0 }))
+      await ds.persist()
+      const known = shapes === "known shapes"
+      const filler = (from: number, count: number) => {
+        for (let i = from; i < from + count; i++)
+          ds.setNode(
+            plain(`f${i}`, "T", i === from && known ? { v: i, [`new${i}`]: true } : { v: i }),
+          )
+      }
+      // 999 pending writes: deleting "old" is the 1000th
+      filler(0, 999)
+      const replacing = known
+        ? plain("new", "T", { v: 12345 })
+        : plain("new", "T", { text: "replacing", list: [1, 2, 3] })
+      ds.setNode(replacing, ds.getNode("old"))
+      // (+ 998 = 999 pending writes again: deleting "retyped" is the 1000th)
+      filler(999, 998)
+      const retyped = known
+        ? plain("retyped", "U", { v: 54321 })
+        : plain("retyped", "U", { text: "retyped", nested: { deep: true } })
+      ds.setNode(retyped, ds.getNode("retyped"))
+      // (later writes reuse the batch's buffer)
+      filler(1997, 1500)
+      const check = (s: Store) =>
+        [replacing, retyped]
+          .filter((n) => {
+            try {
+              return !isDeepStrictEqual(s.getNode(n.id), expected(n))
+            } catch {
+              return true
+            }
+          })
+          .map((n) => n.id)
+      expect(check(ds)).toEqual([])
+      await ds.persist()
+      expect(check(ds)).toEqual([])
+      await ds.close?.()
+      const next = create(store, `full-batch-${shapes.split(" ")[0]}`)
+      expect(await next.load()).toBe(true)
+      expect(check(next)).toEqual([])
+      expect(next.getNode("old")).toBeUndefined()
+      expect(next.countNodes()).toBe(3499)
+      await next.close?.()
+    },
+  )
+
   // (the logfile store writes its index snapshot or log asynchronously: nodes set meanwhile, e.g. by
   // a file watcher in develop, are written by the next persist())
   it.each(["first", "second"])("keeps nodes set while the %s persist() writes", async (which) => {
@@ -206,6 +263,27 @@ describe.each<StoreName>(["logfile", "sqlite", "lmdb"])("%s store", (store) => {
       undefined,
     ])
     expect(next.countNodes()).toBe(11)
+    await next.close?.()
+  })
+
+  it("writes the batch when updates of a few nodes add up to many bytes", async () => {
+    const ds = create(store, "updates")
+    await ds.load()
+    const text = "x".repeat(100_000)
+    for (let i = 0; i < 500; i++) ds.setNode(plain("n", "T", { i, text }), ds.getNode("n"))
+    // (50 MB of updates of one node: the pending bytes stay below 32 MB and one node)
+    const pendingBytes = (ds as any).pendingBytes
+    if (pendingBytes) expect(pendingBytes.added).toBeLessThan(32 * 1024 * 1024 + 200_000)
+    expect(isDeepStrictEqual(ds.getNode("n"), expected(plain("n", "T", { i: 499, text })))).toBe(
+      true,
+    )
+    await ds.persist()
+    await ds.close?.()
+    const next = create(store, "updates")
+    await next.load()
+    expect(isDeepStrictEqual(next.getNode("n"), expected(plain("n", "T", { i: 499, text })))).toBe(
+      true,
+    )
     await next.close?.()
   })
 

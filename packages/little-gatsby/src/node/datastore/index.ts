@@ -10,8 +10,15 @@ export { LogFileDataStore, logFileDataStore, type LogFileDataStoreOptions } from
 // (replaced by the configured store during bootstrap; the constructor touches no files)
 let current: DataStore = new LogFileDataStore()
 
+/** changes with every setDataStore (cached query results of another store are not valid) */
+let generation = 0
+
 export function setDataStore(store: DataStore) {
   current = store
+  generation++
+}
+export function getDataStoreGeneration() {
+  return generation
 }
 export function getDataStore(): DataStore {
   return current

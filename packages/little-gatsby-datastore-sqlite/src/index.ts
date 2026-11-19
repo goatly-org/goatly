@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
-import { Packr } from "msgpackr"
+import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 import { LruCache } from "./lru"
 import { openDatabase, type Database, type Statement } from "./sqlite"
 
@@ -43,8 +43,8 @@ const FLUSH_EVERY = 1000
  * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
  * (`src/node/datastore/codec.ts` there), so a node has the same values whichever store holds it.
  * Structured clone keeps plain data, Map, Set, Date, RegExp, Error, BigInt, typed arrays and
- * cycles; an object with a `toJSON()` method is stored as what it returns; decoded Buffers are
- * copies. The format does not depend on the runtime.
+ * cycles; a class instance with a `toJSON()` method (e.g. a `URL`) is stored as what it returns;
+ * decoded Buffers are copies. The format does not depend on the runtime.
  */
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 /**
@@ -57,6 +57,49 @@ const sharedStructures = (structures: Structures): Structures =>
 const structuresCodec = new Packr({ useRecords: false })
 /** msgpackr's record structures */
 type Structures = {}[]
+const PENDING_BYTES = 1024 * 1024
+/**
+ * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
+ * every batch (like little-gatsby's own stores, `src/node/datastore/codec.ts` there): `add()` copies
+ * a node's bytes right after it was encoded with `RESET_BUFFER_MODE` (into msgpackr's output buffer,
+ * which all its codecs share) and returns a view of the copy, which stays valid until `clear()`,
+ * called when the batch is stored. (Keeping msgpackr's own output buffers until then, a new one
+ * every few nodes, made the garbage collector promote them, and writes took twice as long.)
+ */
+class PendingBytes {
+  private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  private used = 0
+  private added = 0
+
+  add(bytes: Uint8Array): Buffer {
+    if (this.used + bytes.length > this.buffer.length) {
+      // a new buffer: the views of the full one keep it (they are valid until clear())
+      this.buffer = Buffer.allocUnsafeSlow(Math.max(this.buffer.length * 2, bytes.length))
+      this.used = 0
+    }
+    const at = this.used
+    this.buffer.set(bytes, at)
+    this.used += bytes.length
+    this.added += bytes.length
+    return this.buffer.subarray(at, this.used)
+  }
+
+  /**
+   * The batch should be stored: 32 MB were added since `clear()` (a write that replaces a pending
+   * one adds its bytes too, so updating a few nodes many times fills it before the batch is full).
+   */
+  get full() {
+    return this.added >= 32 * PENDING_BYTES
+  }
+
+  /** the batch was stored: no view of it is used any more */
+  clear() {
+    this.used = 0
+    this.added = 0
+    if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  }
+}
+
 /** bound parameters per `IN (...)` lookup */
 const LOOKUP_CHUNK = 500
 
@@ -67,6 +110,7 @@ const LOOKUP_CHUNK = 500
  * written as a new row (insertion order like the other datastores).
  */
 type Pending = {
+  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
   data: Buffer | null
   type: string
   parent: string | null
@@ -111,6 +155,8 @@ export class SqliteDataStore {
   private readonly digestOf = new Map<string, string>()
   /** writes not in the database yet (null: deleted) */
   private readonly pending = new Map<string, Pending>()
+  /** the encoded nodes of the pending writes (cleared with them) */
+  private readonly pendingBytes = new PendingBytes()
   /** set while load() opens the database (the nodes are kept) */
   private restoring = false
   /** highest `internal.counter` written (restored by load()) */
@@ -257,6 +303,7 @@ export class SqliteDataStore {
     // later reads get what was written, like a query worker would
     for (const id of this.pending.keys()) this.cache.delete(id)
     this.pending.clear()
+    this.pendingBytes.clear()
   }
 
   private index(id: string, type: string, parent: string | null | undefined) {
@@ -433,17 +480,19 @@ export class SqliteDataStore {
     const type = node.internal.type
     // (opening the database restores the record structures the codec encodes with)
     this.open()
+    // (encoded first: a node the codec can't encode changes nothing; copied right away: the
+    // output buffer is msgpackr's, shared by all its codecs)
     let data: Buffer
     try {
-      // (the codec's output: msgpackr does not write into it again)
-      data = this.codec.pack(node)
+      data = this.pendingBytes.add(this.codec.pack(node, RESET_BUFFER_MODE))
     } catch (e) {
       throw new Error(
         `The sqlite datastore could not serialize node "${node.id}" (${type}): ${(e as Error).message}`,
         { cause: e },
       )
     }
-    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    // (the delete doesn't write the batch: the copied bytes stay valid until the node is pending)
+    if (oldNode && oldNode.id !== node.id) this.remove(oldNode.id)
     const parent = typeof node.parent === "string" && node.parent ? node.parent : null
     const previous = this.pending.get(node.id)
     const previousType = this.typeOf.get(node.id)
@@ -467,20 +516,25 @@ export class SqliteDataStore {
       ...(recreate && { recreate }),
     })
     this.cache.delete(node.id)
-    if (this.pending.size >= FLUSH_EVERY) this.flush()
+    if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
   deleteNode(node: Node): void {
     if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
-    const type = this.typeOf.get(node.id)
-    if (type === undefined) return
-    this.byType.get(type)?.delete(node.id)
-    this.typeOf.delete(node.id)
-    this.parentOf.delete(node.id)
-    this.digestOf.delete(node.id)
-    this.cache.delete(node.id)
-    this.pending.set(node.id, { data: null, type, parent: null, counter: null, digest: null })
+    this.remove(node.id)
     if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  /** deletes a node without writing the batch (setNode() writes it when it is full) */
+  private remove(id: string) {
+    const type = this.typeOf.get(id)
+    if (type === undefined) return
+    this.byType.get(type)?.delete(id)
+    this.typeOf.delete(id)
+    this.parentOf.delete(id)
+    this.digestOf.delete(id)
+    this.cache.delete(id)
+    this.pending.set(id, { data: null, type, parent: null, counter: null, digest: null })
   }
 
   async ready(): Promise<void> {
@@ -489,6 +543,7 @@ export class SqliteDataStore {
 
   clear(): void {
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.byType.clear()
     this.typeOf.clear()

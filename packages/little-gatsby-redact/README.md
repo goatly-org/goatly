@@ -279,7 +279,8 @@ The ✅ packages also build and hydrate with `redact({ preset: "nano" })` (the r
 state, ref), `navigate`, prefetching on hover and in the viewport, scroll restoration and hash links
 (`shouldUpdateScroll`, `useScrollRestoration`), the order of the browser APIs, `wrapRootElement`/
 `wrapPageElement` (state kept across navigation), `replaceHydrateFunction` with `createRoot` or
-`hydrateRoot`, `replaceRenderer` with `renderToString`, `onRenderBody`/`onPreRenderHTML`,
+`hydrateRoot`, `onCaughtError`/`onUncaughtError`, `replaceRenderer` with `renderToString`,
+`onRenderBody`/`onPreRenderHTML`,
 `StaticQuery`/`useStaticQuery`, client-only routes with `@reach/router` (`Router`, `Redirect`,
 hooks), 404 pages, `<Script>` (all strategies, `onLoad`/`onError`, once per session), `pathPrefix`,
 `trailingSlash`, collection pages and browser redirects. React features: error boundaries, class

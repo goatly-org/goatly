@@ -70,6 +70,12 @@ export interface RendererServer {
   renderDocument(element: ReactElement): string
 }
 
+/** React 19's `onCaughtError` / `onUncaughtError` root option (`errorBoundary`: caught errors only). */
+export type RootErrorHandler = (
+  error: unknown,
+  errorInfo: { componentStack?: string | null; errorBoundary?: unknown },
+) => void
+
 export interface RendererClient {
   /** Hydrates the server markup in `container`, or renders into it when it is empty. */
   mount(
@@ -84,6 +90,14 @@ export interface RendererClient {
         error: unknown,
         info?: { componentStack?: string; kind?: "error" | "warning" },
       ): void
+      /**
+       * React 19's root options for errors an error boundary caught and errors no boundary caught
+       * (the `onCaughtError` / `onUncaughtError` browser APIs), for hydration and for an empty
+       * container. `undefined` when no plugin implements the API: the renderer keeps its default
+       * reporting then. A renderer without these options ignores them (react-dom 18).
+       */
+      onCaughtError?: RootErrorHandler
+      onUncaughtError?: RootErrorHandler
     },
   ): void
 }

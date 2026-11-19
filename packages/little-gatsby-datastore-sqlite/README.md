@@ -36,14 +36,15 @@ page cache per connection, default 64).
 
 At 200k posts (about 600k nodes, in an earlier run with older code) the benchmark site built with
 3.4 GB peak memory instead of 5.2 GB with LMDB, with a similar cold build (546 s vs 552 s) and a
-slower warm build (64 s vs 53 s, one run each). With 100k posts on Node its cold builds were 10%
-and its incremental builds 27–30% slower than the logfile store's, at about the same peak memory
-(see "Large sites" in the main README).
+slower warm build (64 s vs 53 s, one run each). With 100k posts on Node its cold and warm builds
+were 3–5% slower than the logfile store's on average (within the spread between rounds) and its
+build with one post edited 22% slower (19–24% per round), with 17–32% more peak PSS (see "Large
+sites" in the main README).
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
-cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)
-is the same approach on LMDB. The stores are compared in the
-[root README](../../README.md#large-sites-100k-pages).
+cache, with builds as fast or faster (with 100k posts, 18% less time with one post edited) and no
+database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) is the same approach on
+LMDB. The stores are compared in the [root README](../../README.md#large-sites-100k-pages).
 
 ## Things to know
 
@@ -56,8 +57,9 @@ is the same approach on LMDB. The stores are compared in the
   clone): plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s
   (decoded as copies) and cyclic references are kept. Class instances lose their prototype,
   functions are dropped (stored as `undefined`), and `-0` and holes in sparse arrays come back as
-  `0` and `undefined`. An object with a `toJSON()` method is stored as what that method returns,
-  e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too.
+  `0` and `undefined`. A class instance with a `toJSON()` method is stored as what that method
+  returns, e.g. a `URL` as its `href` (a plain object keeps its fields); Gatsby's LMDB store encodes
+  nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
   longer than queries that read a few nodes each.

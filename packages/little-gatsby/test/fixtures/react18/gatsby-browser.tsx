@@ -24,3 +24,21 @@ export const onRouteUpdate: GatsbyBrowser["onRouteUpdate"] = () => {
   // the Head of the new page is in <head> before onRouteUpdate runs
   w.__titleAtRouteUpdate = document.title
 }
+
+// what React reports through the root options (React 19, Redact; react-dom 18 has none)
+const reported = (
+  error: unknown,
+  errorInfo: { componentStack?: string | null; errorBoundary?: unknown },
+) => ({
+  message: (error as Error).message,
+  componentStack: typeof errorInfo.componentStack === "string" && errorInfo.componentStack !== "",
+  errorBoundary: !!errorInfo.errorBoundary,
+})
+
+export const onCaughtError: GatsbyBrowser["onCaughtError"] = ({ error, errorInfo }) => {
+  ;((window as any).__caughtErrors ??= []).push(reported(error, errorInfo))
+}
+
+export const onUncaughtError: GatsbyBrowser["onUncaughtError"] = ({ error, errorInfo }) => {
+  ;((window as any).__uncaughtErrors ??= []).push(reported(error, errorInfo))
+}

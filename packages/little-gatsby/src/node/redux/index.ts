@@ -130,10 +130,17 @@ const redirectIndex = new Map<string, Set<string>>()
  * Incremental query running applies these to the previous build's node digests instead of
  * reading every node again (for lazy datastores that means not deserializing all nodes).
  */
-const nodeChanges = new Map<string, [string, string] | null>()
+let nodeChanges = new Map<string, [string, string] | null>()
 
 export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
   return nodeChanges
+}
+
+/** the changes recorded so far; later changes are recorded from scratch (frees the entries) */
+export function takeNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  const taken = nodeChanges
+  nodeChanges = new Map()
+  return taken
 }
 
 /**
@@ -158,12 +165,41 @@ export function getStoreEpoch() {
   return storeEpoch
 }
 
+/**
+ * Change ticks per node type for the query engine's caches of raw node values (id lists, value
+ * indexes, projections): the SitePage node createPage creates between two queries of createPages
+ * leaves the caches of all other types valid. One counter for all types that never goes back (also
+ * not on a store reset), so a tick never repeats a cache stamp of other data.
+ */
+let typeTick = 0
+const typeTicks = new Map<string, number>()
+/** changes of unknown type (and store resets) count for every type */
+let allTypesTick = 0
+
+function bumpType(type: string) {
+  typeTicks.set(type, ++typeTick)
+}
+function bumpAllTypes() {
+  allTypesTick = ++typeTick
+}
+
+/** the latest change tick of nodes of these types */
+export function getTypesTick(typeNames: readonly string[]): number {
+  let tick = allTypesTick
+  for (const type of typeNames) {
+    const t = typeTicks.get(type)
+    if (t !== undefined && t > tick) tick = t
+  }
+  return tick
+}
+
 function recordNodeChange(node: Node | undefined) {
   if (node?.id && node.internal?.type) {
     nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
     changedTypes.add(node.internal.type)
     nodeChangeCount++
-  }
+    bumpType(node.internal.type)
+  } else bumpAllTypes()
 }
 
 function reduce(s: State, action: Action) {
@@ -181,9 +217,14 @@ function reduce(s: State, action: Action) {
     case "CREATE_NODE": {
       const node = action.payload as Node
       const oldNode = action.oldNode as Node | undefined
+      // (read before setNode: a retyped node leaves its old type too, also when dispatched
+      // without oldNode)
+      const previousType = oldNode?.internal?.type ?? ds.getNodeType?.(node?.id)
       ds.setNode(node, oldNode)
       recordNodeChange(node)
       if (oldNode?.internal?.type) changedTypes.add(oldNode.internal.type)
+      if (previousType !== undefined && previousType !== node?.internal?.type)
+        bumpType(previousType)
       s.nodesTouched.add(node.id)
       if (node.internal.counter && node.internal.counter > s.status.LAST_NODE_COUNTER) {
         s.status.LAST_NODE_COUNTER = node.internal.counter
@@ -193,17 +234,25 @@ function reduce(s: State, action: Action) {
     case "ADD_FIELD_TO_NODE":
     case "ADD_CHILD_NODE_TO_PARENT_NODE": {
       const node = action.payload as Node
+      const previousType = ds.getNodeType?.(node?.id)
       ds.setNode(node)
       recordNodeChange(node)
+      if (previousType !== undefined && previousType !== node?.internal?.type)
+        bumpType(previousType)
       break
     }
     case "DELETE_NODE": {
       if (action.payload) {
+        // the stored type counts (the payload may be a copy), read before the delete
+        const storedType = ds.getNodeType?.((action.payload as Node).id)
         ds.deleteNode(action.payload as Node)
         nodeChanges.set((action.payload as Node).id, null)
         nodeChangeCount++
         const type = (action.payload as Node).internal?.type
         if (type) changedTypes.add(type)
+        if (type) bumpType(type)
+        if (storedType !== undefined && storedType !== type) bumpType(storedType)
+        else if (!type) bumpAllTypes()
         s.nodesTouched.delete((action.payload as Node).id)
       }
       break
@@ -394,6 +443,8 @@ export function resetStore() {
   redirectIndex.clear()
   nodeChanges.clear()
   changedTypes.clear()
+  typeTicks.clear()
+  bumpAllTypes()
   storeEpoch++
   emitter.removeAllListeners()
   listeners.clear()

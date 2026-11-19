@@ -62,14 +62,19 @@ export function linkResolver(
         type,
         query: { filter: createSelector(by, { in: values }) },
       })
-      const result = Array.from(entries as any[])
-      // preserve the order of the linked values
-      return values.flatMap((v) =>
-        result.filter((n) => {
-          const nv = getValueAt(n, by)
-          return Array.isArray(nv) ? nv.includes(v) : nv === v
-        }),
-      )
+      // preserve the order of the linked values: the nodes with each value, in result order
+      const byValue = new Map<unknown, any[]>()
+      for (const n of entries as any[]) {
+        const nv = getValueAt(n, by)
+        // (=== for single values: NaN matches no value)
+        if (!Array.isArray(nv) && nv !== nv) continue
+        for (const x of Array.isArray(nv) ? new Set(nv) : [nv]) {
+          let list = byValue.get(x)
+          if (!list) byValue.set(x, (list = []))
+          list.push(n)
+        }
+      }
+      return values.flatMap((v) => byValue.get(v) ?? [])
     }
     return context.nodeModel.findOne({
       type,

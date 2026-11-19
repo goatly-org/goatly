@@ -21,6 +21,7 @@ import {
   setInferenceSnapshot,
 } from "./schema"
 import type { TypeMetadata } from "./schema/infer"
+import { clearQueryEngineCaches } from "./schema/query-engine"
 import { deleteNode } from "./actions"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
@@ -354,6 +355,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   }
   const ds = await initDataStore(config, cacheDir)
   const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  // (load() fills the store without node actions)
+  clearQueryEngineCaches()
   datastoreRestored = cacheRestored
   restoredGeneration = undefined
   if (cacheRestored) {
@@ -478,6 +481,7 @@ export async function bootstrapWorker(options: {
     const ds = await initDataStore(config, cacheDir)
     if (!ds.load || !(await ds.load()))
       throw new Error("query worker: could not load the node snapshot")
+    clearQueryEngineCaches()
     await apiRunnerNode("createSchemaCustomization", {
       traceId: "initial-createSchemaCustomization",
     })

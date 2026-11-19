@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { open, type Database, type RootDatabase } from "lmdb"
-import { Packr } from "msgpackr"
+import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 import { NodeCache } from "./cache"
 
 /**
@@ -45,8 +45,8 @@ const FLUSH_EVERY = 1000
  * How nodes are encoded: the same msgpackr options as little-gatsby's own datastores
  * (`src/node/datastore/codec.ts` there), so a node has the same values whichever store holds it.
  * Structured clone keeps plain data, Map, Set, Date, RegExp, Error, BigInt, typed arrays and
- * cycles; an object with a `toJSON()` method is stored as what it returns; decoded Buffers are
- * copies.
+ * cycles; a class instance with a `toJSON()` method (e.g. a `URL`) is stored as what it returns;
+ * decoded Buffers are copies.
  */
 const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffers: true } as const
 /** msgpackr's record structures */
@@ -57,6 +57,49 @@ type Structures = {}[]
  */
 const sharedStructures = (structures: Structures): Structures =>
   structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
+const PENDING_BYTES = 1024 * 1024
+/**
+ * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
+ * every batch (like little-gatsby's own stores, `src/node/datastore/codec.ts` there): `add()` copies
+ * a node's bytes right after it was encoded with `RESET_BUFFER_MODE` (into msgpackr's output buffer,
+ * which all its codecs share) and returns a view of the copy, which stays valid until `clear()`,
+ * called when the batch is stored. (Keeping msgpackr's own output buffers until then, a new one
+ * every few nodes, made the garbage collector promote them, and writes took twice as long.)
+ */
+class PendingBytes {
+  private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  private used = 0
+  private added = 0
+
+  add(bytes: Uint8Array): Buffer {
+    if (this.used + bytes.length > this.buffer.length) {
+      // a new buffer: the views of the full one keep it (they are valid until clear())
+      this.buffer = Buffer.allocUnsafeSlow(Math.max(this.buffer.length * 2, bytes.length))
+      this.used = 0
+    }
+    const at = this.used
+    this.buffer.set(bytes, at)
+    this.used += bytes.length
+    this.added += bytes.length
+    return this.buffer.subarray(at, this.used)
+  }
+
+  /**
+   * The batch should be stored: 32 MB were added since `clear()` (a write that replaces a pending
+   * one adds its bytes too, so updating a few nodes many times fills it before the batch is full).
+   */
+  get full() {
+    return this.added >= 32 * PENDING_BYTES
+  }
+
+  /** the batch was stored: no view of it is used any more */
+  clear() {
+    this.used = 0
+    this.added = 0
+    if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  }
+}
+
 /** ids longer than this (UTF-8 bytes) are stored under a hash: LMDB keys are at most ~2 KB */
 const MAX_KEY_BYTES = 1024
 
@@ -76,6 +119,7 @@ interface Entry {
  * `node` is decoded on the first read. `stored`: the seq of the node's index row in the database.
  */
 interface Pending {
+  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
   data: Buffer | null
   row?: IndexRow
   node?: Node
@@ -124,6 +168,8 @@ export class LmdbDataStore {
   private readonly byType = new Map<string, Set<string>>()
   /** writes not in the database yet */
   private readonly pending = new Map<string, Pending>()
+  /** the encoded nodes of the pending writes (cleared with them) */
+  private readonly pendingBytes = new PendingBytes()
   /** msgpackr's shared record structures (kept in the meta database) */
   private structures: Structures = []
   private structuresChanged = false
@@ -263,6 +309,7 @@ export class LmdbDataStore {
     // setting it again does not change the stored node)
     for (const id of this.pending.keys()) this.cache.delete(id)
     this.pending.clear()
+    this.pendingBytes.clear()
   }
 
   /** before the first write after load()/persist(): the database is no longer a complete state */
@@ -391,23 +438,25 @@ export class LmdbDataStore {
     if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
     // (opening the database restores the record structures the codec encodes with)
     this.open()
+    // (encoded first: a node the codec can't encode changes nothing; copied right away: the
+    // output buffer is msgpackr's, shared by all its codecs)
     let data: Buffer
     try {
-      // (the codec's output: msgpackr does not write into it again)
-      data = this.codec.pack(node)
+      data = this.pendingBytes.add(this.codec.pack(node, RESET_BUFFER_MODE))
     } catch (e) {
       throw new Error(
         `The lmdb datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
         { cause: e },
       )
     }
-    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    // (the deletes don't write the batch: the copied bytes stay valid until the node is pending)
+    if (oldNode && oldNode.id !== node.id) this.remove(oldNode.id)
     const { id } = node
     const type = node.internal.type
     let entry = this.entries.get(id)
     // a new type: written as a new node (the end of the insertion order, like after a delete)
     if (entry && entry.type !== type) {
-      this.deleteNode(node)
+      this.remove(id)
       entry = undefined
     }
     const stored = this.pending.has(id) ? this.pending.get(id)!.stored : entry?.seq
@@ -427,12 +476,17 @@ export class LmdbDataStore {
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
     const row: IndexRow = [id, type, entry.parent, entry.digest, counter]
     this.pending.set(id, { data, row, stored })
-    if (this.pending.size >= FLUSH_EVERY) this.flush()
+    if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
   deleteNode(node: Node): void {
     if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
-    const { id } = node
+    this.remove(node.id)
+    if (this.pending.size >= FLUSH_EVERY) this.flush()
+  }
+
+  /** deletes a node without writing the batch (setNode() writes it when it is full) */
+  private remove(id: string) {
     const entry = this.entries.get(id)
     if (!entry) return
     this.byType.get(entry.type)?.delete(id)
@@ -442,7 +496,6 @@ export class LmdbDataStore {
     // (a node that never reached the database has nothing to delete)
     if (stored === undefined) this.pending.delete(id)
     else this.pending.set(id, { data: null, stored })
-    if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
   async ready(): Promise<void> {
@@ -451,6 +504,7 @@ export class LmdbDataStore {
 
   clear(): void {
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.entries.clear()
     this.byType.clear()
@@ -482,6 +536,7 @@ export class LmdbDataStore {
       return false
     }
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.entries.clear()
     this.byType.clear()

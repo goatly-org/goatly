@@ -4,9 +4,12 @@ A disk-backed, lazy node datastore for [little-gatsby](../little-gatsby) on
 [LMDB](https://github.com/kriszyp/lmdb-js), the store Gatsby itself uses. Like the built-in logfile
 store (the default) and [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite), it
 keeps nodes out of the build's memory and reads them on demand, which matters for sites with 100k+
-pages. With 100k posts of the benchmark site its builds were 5–11% slower than the logfile store's
-and 4–17% faster than the SQLite store's; writes, loads and random reads are 2–3× faster than
-SQLite's (see the [root README](../../README.md#large-sites-100k-pages) for the numbers).
+pages. With 100k posts of the benchmark site on Node its builds were 1–8% slower than the logfile
+store's on average (within the spread between rounds). Against the SQLite store its cold and warm
+builds were within 3% on average (within the spread between rounds), and its build with one post
+edited took 17% less time (less in both rounds: 30% and 3%); it loads and reads random nodes
+1.7–3× faster than SQLite and writes 1.25–1.4× faster (see the
+[root README](../../README.md#large-sites-100k-pages) for the numbers).
 
 ```ts
 // gatsby-config.ts
@@ -36,8 +39,9 @@ export default {
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
 and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
-logfile store (the default) was as fast or faster in the 100k-post builds on Node, with a lower peak
-PSS (its anonymous memory was within about 10% of LMDB's);
+logfile store (the default) was about as fast in the 100k-post builds on Node (1–8% faster on
+average, within the spread between rounds), with a lower peak PSS (its anonymous memory was within
+5% of LMDB's);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
@@ -54,8 +58,9 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread).
   clone): plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`, `BigInt`, typed arrays, `Buffer`s
   (decoded as copies) and cyclic references are kept. Class instances lose their prototype,
   functions are dropped (stored as `undefined`), and `-0` and holes in sparse arrays come back as
-  `0` and `undefined`. An object with a `toJSON()` method is stored as what that method returns,
-  e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too.
+  `0` and `undefined`. A class instance with a `toJSON()` method is stored as what that method
+  returns, e.g. a `URL` as its `href` (a plain object keeps its fields); Gatsby's LMDB store encodes
+  nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries that
   read every node (e.g. `createPages` listing 100k posts) take longer than queries
   that read a few nodes each.
