@@ -178,8 +178,8 @@ export class LogFileDataStore implements DataStore {
   private snapshotId: string | undefined
   private logEntries = 0
   /** writer: ids set or deleted since the last persist(); ids (re)appended, in insertion order */
-  private readonly changed = new Set<string>()
-  private readonly appended = new Set<string>()
+  private changed = new Set<string>()
+  private appended = new Set<string>()
   private readBuffer = Buffer.allocUnsafe(64 * 1024)
   /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
@@ -781,11 +781,20 @@ export class LogFileDataStore implements DataStore {
       Math.max(LOG_MIN_ENTRIES, this.addresses.size * LOG_SHARE)
     )
       snapshot = true
-    if (snapshot) await this.writeSnapshot()
-    else await this.appendLog()
-    this.changed.clear()
-    this.appended.clear()
+    // (the snapshot or log frame is taken before the writers' first await: writes made while it is
+    // written are marked for the next persist())
+    const writing = snapshot ? this.writeSnapshot() : this.appendLog()
+    this.changed = new Set()
+    this.appended = new Set()
     this.dirty = false
+    try {
+      await writing
+    } catch (e) {
+      // (not written: the next persist() writes a snapshot, which does not need the marks)
+      this.snapshotId = undefined
+      this.dirty = true
+      throw e
+    }
     // data files of earlier runs or compactions, temporary files of runs that did not finish
     for (const name of await fs.promises.readdir(this.dir))
       if (

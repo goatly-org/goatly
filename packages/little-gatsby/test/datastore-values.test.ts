@@ -240,6 +240,32 @@ describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (s
     },
   )
 
+  // (the logfile store writes its index snapshot or log asynchronously: nodes set meanwhile, e.g. by
+  // a file watcher in develop, are written by the next persist())
+  it.each(["first", "second"])("keeps nodes set while the %s persist() writes", async (which) => {
+    const ds = create(store, `persist-race-${which}`)
+    await ds.load()
+    for (let i = 0; i < 10; i++) ds.setNode(plain(`n${i}`, "T", { v: 0 }))
+    if (which === "second") await ds.persist()
+    ds.setNode(plain("a", "T", { v: 1 }))
+    const writing = ds.persist()
+    ds.setNode(plain("a", "T", { v: 2 }), ds.getNode("a"))
+    ds.setNode(plain("late", "T", { v: 1 }))
+    ds.deleteNode(ds.getNode("n3")!)
+    await writing
+    await ds.persist()
+    await ds.close?.()
+    const next = create(store, `persist-race-${which}`)
+    expect(await next.load()).toBe(true)
+    expect([next.getNode("a")?.v, next.getNode("late")?.v, next.getNode("n3")]).toEqual([
+      2,
+      1,
+      undefined,
+    ])
+    expect(next.countNodes()).toBe(11)
+    await next.close?.()
+  })
+
   it("writes the batch when updates of a few nodes add up to many bytes", async () => {
     const ds = create(store, "updates")
     await ds.load()
