@@ -6,9 +6,6 @@ export { bootstrap } from "./bootstrap"
 export {
   LogFileDataStore,
   logFileDataStore,
-  MemoryDataStore,
-  createMemoryDataStore,
-  memoryDataStore,
   type DataStore,
   type LogFileDataStoreOptions,
 } from "./datastore"

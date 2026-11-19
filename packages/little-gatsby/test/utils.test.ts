@@ -91,7 +91,7 @@ describe("Gatsby compatible utilities", () => {
 
 describe("planQueryWorkers", () => {
   it("fits workers into the available memory (each copies the data layer, unless shared)", () => {
-    // memory store: about 1.25 × the main thread's heap per worker
+    // a store not shared between threads: about 1.25 × the main thread's heap per worker
     const copy = planQueryWorkers({
       wanted: 3,
       heapUsedMb: 3000,

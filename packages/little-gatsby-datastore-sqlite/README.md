@@ -35,11 +35,10 @@ Options: `file` (database path), `cacheSize` (decoded nodes per thread), `sqlite
 page cache per connection, default 64).
 
 At 200k posts (about 600k nodes, in an earlier run with older code) the benchmark site built with
-3.4 GB peak memory instead of 9.4 GB with the memory store, with a similar cold build (546 s vs
-570 s) and a faster warm build (64 s vs 73 s, one run each). With 100k posts on Node its builds were
-8–26% slower than the memory store's; on Bun, in the earlier run (one run each), cold and warm
-builds were 3–5% slower (see "Large sites" in the main README) and the build with one post edited
-42% slower.
+3.4 GB peak memory instead of 5.2 GB with LMDB, with a similar cold build (546 s vs 552 s) and a
+slower warm build (64 s vs 53 s, one run each). With 100k posts on Node its cold builds were 10%
+and its incremental builds 27–30% slower than the logfile store's, at about the same peak memory
+(see "Large sites" in the main README).
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
 cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)
@@ -61,7 +60,7 @@ is the same approach on LMDB. The stores are compared in the
   e.g. a `URL` as its `href`; Gatsby's LMDB store encodes nodes with msgpackr too.
 - **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries
   that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
-  longer than with the memory store. Page queries that read a few nodes each are about as fast.
+  longer than queries that read a few nodes each.
 - In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
   when an element is read, in chunks and without filling the cache. Plugins can keep such a list
   without reading most of it (gatsby-transformer-remark keeps every File node). Reading an element

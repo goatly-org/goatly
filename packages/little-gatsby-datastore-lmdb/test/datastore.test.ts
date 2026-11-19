@@ -119,7 +119,7 @@ describe("LmdbDataStore", () => {
     expect(restored.countNodes()).toBe(2500)
     expect(restored.countNodes("Odd")).toBe(1250)
     expect(restored.getNode("n1234")).toMatchObject({ i: 1234 })
-    // insertion order is kept (like the memory store)
+    // insertion order is kept (like every datastore)
     expect(restored.getNodeIdsByType("Even").slice(0, 3)).toEqual(["n0", "n2", "n4"])
     expect([...restored.iterateNodesByType("Even")].slice(0, 2).map((x) => x.id)).toEqual([
       "n0",

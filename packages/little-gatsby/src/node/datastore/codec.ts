@@ -1,7 +1,7 @@
 import { Packr } from "msgpackr"
 
 /**
- * How nodes are encoded, by every built-in datastore (the logfile and memory stores) and by the
+ * How nodes are encoded, by the built-in logfile datastore and by the
  * LMDB and SQLite packages, so a node has the same values whichever store holds it.
  *
  * msgpackr with its structured clone extension: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`,

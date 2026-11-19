@@ -368,7 +368,7 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
   }
   afterAll(() => build())
 
-  it("builds exactly the same site as the memory store (also with query workers)", () => {
+  it("builds exactly the same site as the default logfile store (also with query workers)", () => {
     build()
     const expected = output()
     build({ KS_DATASTORE: "sqlite" })

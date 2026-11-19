@@ -15,7 +15,8 @@ import { LogFileDataStore } from "../src/node/datastore/logfile"
 
 /**
  * The query engine's lazy path (node ids instead of node objects, used by the logfile store – the
- * default – and the sqlite and lmdb stores) has to return exactly what the in-memory path returns.
+ * default – and the sqlite and lmdb stores) has to return exactly what its eager path (node objects,
+ * for custom stores that are not `lazy`) returns.
  */
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-lazy-"))
@@ -44,15 +45,27 @@ function createLazyStore(store: LazyStore): Store {
   return new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 200 })
 }
 
-async function setup(store: "memory" | LazyStore) {
+/**
+ * `eager`: the logfile store seen as a store that is not lazy (the query engine keeps node objects)
+ */
+async function setup(store: "eager" | LazyStore) {
   freshState()
   let ds: Store | undefined
-  if (store !== "memory") {
-    ds = createLazyStore(store)
-    await ds.load()
-    setDataStore(ds as any)
-    clearQueryEngineCaches()
+  ds = createLazyStore(store === "eager" ? "logfile" : store)
+  await ds.load()
+  if (store === "eager") {
+    const target = ds
+    ds = new Proxy(target, {
+      get: (t, key) => {
+        if (key === "lazy") return false
+        if (key === "getNodeIdsByType" || key === "getNodesByIds") return undefined
+        const value = Reflect.get(t, key, t)
+        return typeof value === "function" ? value.bind(t) : value
+      },
+    })
   }
+  setDataStore(ds as any)
+  clearQueryEngineCaches()
   const { createNode } = actionsFor()
   await createNode(node("Author", "a1", { name: "Ada" }))
   await createNode(node("Author", "a2", { name: "Grace" }))
@@ -130,9 +143,10 @@ async function runAll(schema: any) {
 describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
   "lazy datastore %s in the query engine",
   (lazyStore) => {
-    it("returns the same results and dependencies as the memory store", async () => {
-      const memory = await setup("memory")
-      const expected = await runAll(memory.schema)
+    it("returns the same results and dependencies as the eager path", async () => {
+      const eager = await setup("eager")
+      const expected = await runAll(eager.schema)
+      await eager.ds!.close()
       const lazy = await setup(lazyStore)
       const calls = { ids: 0, batch: 0 }
       const ds = lazy.ds as any
@@ -149,7 +163,6 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
       // ... with bounded memory: the store never cached more than its limit
       expect((lazy.ds as any).cache.size).toBeLessThanOrEqual(200)
       await lazy.ds!.close()
-      setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
     })
 
     it("gives plugins in workers lazy node lists that load nodes only when read", async () => {
@@ -182,7 +195,6 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
         /\[ \[Object\], \[Object\] \]/,
       )
       await ds!.close()
-      setDataStore(new datastore.MemoryDataStore())
     })
 
     it("touches unchanged nodes and pages without loading them", async () => {
@@ -212,7 +224,6 @@ describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
       expect(getNode("a1").name).toBe("Ada Lovelace")
       expect(getNode("SitePage /a/").pageContext).toEqual({ x: 2 })
       await ds!.close()
-      setDataStore(new (await import("../src/node/datastore")).MemoryDataStore())
     })
   },
 )

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Micro-benchmark of the node datastores with this site's real nodes.
 //
-//   node generate.mjs 2000 && DATASTORE=memory gatsby build   # once: the memory store's snapshot (the node samples)
-//   node datastores.mjs [--posts 100000] [memory logfile lmdb sqlite]
+//   node generate.mjs 2000 && gatsby build   # once: the logfile store's nodes (the node samples)
+//   node datastores.mjs [--posts 100000] [logfile lmdb sqlite]
 //
-// Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/nodes.msgpack
+// Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/logfile
 // and measures, each phase in a fresh process:
 //   - write:   setNode for every node + persist (cold sourcing)
 //   - read:    load (warm build start), 100k random getNode, 100k getNodesByIds, a scan of all
@@ -31,8 +31,6 @@ const core = (file) =>
 
 async function createStore(name, cacheDir) {
   switch (name) {
-    case "memory":
-      return new (await core("memory.js")).MemoryDataStore({ cacheDir })
     case "logfile":
       return new (await core("logfile/index.js")).LogFileDataStore({ cacheDir })
     case "sqlite":
@@ -43,17 +41,12 @@ async function createStore(name, cacheDir) {
   throw new Error(`unknown datastore ${name}`)
 }
 
-/** the nodes of a memory store snapshot (`MAGIC` + version, chunks of encoded node arrays) */
+/** the nodes of the site's build (the default logfile store in .cache) */
 async function readSamples() {
-  const file = path.join(here, ".cache", "data", "nodes.msgpack")
-  const buf = fs.readFileSync(file)
-  const codec = (await core("codec.js")).createSelfContainedNodeCodec()
-  const nodes = []
-  for (let pos = 11; pos < buf.length;) {
-    const length = buf.readUInt32LE(pos)
-    nodes.push(...codec.unpack(buf.subarray(pos + 4, pos + 4 + length)))
-    pos += 4 + length
-  }
+  const ds = await createStore("logfile", path.join(here, ".cache"))
+  if (!(await ds.load())) throw new Error("no nodes in .cache/data/logfile: build the site first")
+  const nodes = [...ds.iterateNodes()]
+  await ds.close?.()
   return nodes
 }
 
@@ -218,7 +211,7 @@ if (!isMainThread) {
   const args = process.argv.slice(2)
   const postsAt = args.indexOf("--posts")
   const posts = postsAt === -1 ? 100_000 : Number(args.splice(postsAt, 2)[1])
-  const stores = args.length ? args : ["memory", "logfile", "lmdb", "sqlite"]
+  const stores = args.length ? args : ["logfile", "lmdb", "sqlite"]
   const runtime = isBun ? ["bun"] : [process.execPath, "--expose-gc", "--max-old-space-size=8000"]
   const results = {}
   for (const store of stores) {

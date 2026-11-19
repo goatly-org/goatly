@@ -1,9 +1,8 @@
-import { memoryDataStore } from "gatsby/node"
 import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
 
-// DATASTORE=memory|lmdb|sqlite (default: the logfile store), the same as in ../benchmark
-const datastores = { memory: memoryDataStore, lmdb: lmdbDataStore, sqlite: sqliteDataStore }
+// DATASTORE=lmdb|sqlite (default: the logfile store), the same as in ../benchmark
+const datastores = { lmdb: lmdbDataStore, sqlite: sqliteDataStore }
 
 const config = {
   datastore: datastores[process.env.DATASTORE]?.(),

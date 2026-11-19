@@ -1,5 +1,8 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { resetStore, store } from "../src/node/redux"
-import { setDataStore, MemoryDataStore } from "../src/node/datastore"
+import { setDataStore, LogFileDataStore } from "../src/node/datastore"
 import { resetActionCaches, getActionsForApi, clearBoundActionCache } from "../src/node/actions"
 import {
   clearQueryEngineCaches,
@@ -8,10 +11,25 @@ import {
 import { reporter } from "../src/node/reporter"
 import type { FlattenedPlugin } from "../src/node/types"
 
+/** each freshState() gets an empty logfile store of its own, in a directory removed on exit */
+let storeRoot: string | undefined
+let storeCount = 0
+let lastStore: LogFileDataStore | undefined
+function freshDataStore() {
+  if (!storeRoot) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-test-store-"))
+    storeRoot = root
+    process.once("exit", () => fs.rmSync(root, { recursive: true, force: true }))
+  }
+  lastStore?.clear()
+  lastStore = new LogFileDataStore({ dir: path.join(storeRoot, String(storeCount++)) })
+  return lastStore
+}
+
 export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
   resetStore()
   reattachQueryEngineListeners()
-  setDataStore(new MemoryDataStore())
+  setDataStore(freshDataStore())
   resetActionCaches()
   clearBoundActionCache()
   clearQueryEngineCaches()
