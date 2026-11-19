@@ -627,7 +627,9 @@ async function runQueryInternal(
   const cacheKey = `${type.name}::${typeNames.join("|")}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
   const cached = resultCache.get(cacheKey)
   if (cached && cached.version === dataVersion) return { nodes: cached.value, deps: cached.deps }
-  return shared(`eager:${version}:${cacheKey}`, () =>
+  // (a single-node query without a sort stops at the first match: its result is not the list's)
+  const first = args.firstOnly && !sorts.length ? "first:" : ""
+  return shared(`eager:${version}:${first}${cacheKey}`, () =>
     sortAndFilter(args, rc, type, getNodesForTypes(typeNames), cacheKey, version),
   )
 }
