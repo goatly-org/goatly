@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { open, type Database, type RootDatabase } from "lmdb"
-import { Packr } from "msgpackr"
+import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 import { NodeCache } from "./cache"
 
 /**
@@ -57,6 +57,38 @@ type Structures = {}[]
  */
 const sharedStructures = (structures: Structures): Structures =>
   structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
+const PENDING_BYTES = 1024 * 1024
+/**
+ * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
+ * every batch (like little-gatsby's own stores, `src/node/datastore/codec.ts` there): `add()` copies
+ * a node's bytes (encoded with `RESET_BUFFER_MODE`, valid until the codec's next `pack()`) and
+ * returns a view of the copy, which stays valid until `clear()`, called when the batch is stored.
+ * (Keeping msgpackr's own output buffers until then, a new one every few nodes, made the garbage
+ * collector promote them, and writes took much longer.)
+ */
+class PendingBytes {
+  private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  private used = 0
+
+  add(bytes: Uint8Array): Buffer {
+    if (this.used + bytes.length > this.buffer.length) {
+      // a new buffer: the views of the full one keep it (they are valid until clear())
+      this.buffer = Buffer.allocUnsafeSlow(Math.max(this.buffer.length * 2, bytes.length))
+      this.used = 0
+    }
+    const at = this.used
+    this.buffer.set(bytes, at)
+    this.used += bytes.length
+    return this.buffer.subarray(at, this.used)
+  }
+
+  /** the batch was stored: no view of it is used any more */
+  clear() {
+    this.used = 0
+    if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  }
+}
+
 /** ids longer than this (UTF-8 bytes) are stored under a hash: LMDB keys are at most ~2 KB */
 const MAX_KEY_BYTES = 1024
 
@@ -76,6 +108,7 @@ interface Entry {
  * `node` is decoded on the first read. `stored`: the seq of the node's index row in the database.
  */
 interface Pending {
+  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
   data: Buffer | null
   row?: IndexRow
   node?: Node
@@ -124,6 +157,8 @@ export class LmdbDataStore {
   private readonly byType = new Map<string, Set<string>>()
   /** writes not in the database yet */
   private readonly pending = new Map<string, Pending>()
+  /** the encoded nodes of the pending writes (cleared with them) */
+  private readonly pendingBytes = new PendingBytes()
   /** msgpackr's shared record structures (kept in the meta database) */
   private structures: Structures = []
   private structuresChanged = false
@@ -263,6 +298,7 @@ export class LmdbDataStore {
     // setting it again does not change the stored node)
     for (const id of this.pending.keys()) this.cache.delete(id)
     this.pending.clear()
+    this.pendingBytes.clear()
   }
 
   /** before the first write after load()/persist(): the database is no longer a complete state */
@@ -391,10 +427,10 @@ export class LmdbDataStore {
     if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
     // (opening the database restores the record structures the codec encodes with)
     this.open()
-    let data: Buffer
+    // (encoded first: a node the codec can't encode changes nothing)
+    let encoded: Buffer
     try {
-      // (the codec's output: msgpackr does not write into it again)
-      data = this.codec.pack(node)
+      encoded = this.codec.pack(node, RESET_BUFFER_MODE)
     } catch (e) {
       throw new Error(
         `The lmdb datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
@@ -426,7 +462,9 @@ export class LmdbDataStore {
     const counter = counterOf(node)
     if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
     const row: IndexRow = [id, type, entry.parent, entry.digest, counter]
-    this.pending.set(id, { data, row, stored })
+    // (the encoded bytes are valid until the codec's next pack(), and the deletes above may write the
+    // batch, which clears the pending bytes: copied now)
+    this.pending.set(id, { data: this.pendingBytes.add(encoded), row, stored })
     if (this.pending.size >= FLUSH_EVERY) this.flush()
   }
 
@@ -451,6 +489,7 @@ export class LmdbDataStore {
 
   clear(): void {
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.entries.clear()
     this.byType.clear()
@@ -482,6 +521,7 @@ export class LmdbDataStore {
       return false
     }
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.entries.clear()
     this.byType.clear()

@@ -185,6 +185,40 @@ describe.each<StoreName>(["memory", "logfile", "sqlite", "lmdb"])("%s store", (s
     await next.close?.()
   })
 
+  it("keeps a node whose write fills the batch while it replaces another one", async () => {
+    // setNode() deletes the node it replaces (another id, or the same id with another type) before
+    // it stores the new one, and in the lmdb and sqlite stores that delete can write the batch
+    const ds = create(store, "full-batch")
+    await ds.load()
+    for (const id of ["old", "retyped"]) ds.setNode(plain(id, "T", { v: 0 }))
+    await ds.persist()
+    const filler = (from: number, count: number) => {
+      for (let i = from; i < from + count; i++) ds.setNode(plain(`f${i}`, "T", { v: i }))
+    }
+    // 999 pending writes: deleting "old" is the 1000th
+    filler(0, 999)
+    const replacing = plain("new", "T", { text: "replacing", list: [1, 2, 3] })
+    ds.setNode(replacing, ds.getNode("old"))
+    // ("new" is pending, + 998 = 999: deleting "retyped" is the 1000th)
+    filler(999, 998)
+    const retyped = plain("retyped", "U", { text: "retyped", nested: { deep: true } })
+    ds.setNode(retyped, ds.getNode("retyped"))
+    // (later writes reuse the batch's buffer)
+    filler(1997, 1500)
+    const check = (s: Store) =>
+      [replacing, retyped].filter((n) => !isDeepStrictEqual(s.getNode(n.id), expected(n)))
+    expect(check(ds).map((n) => n.id)).toEqual([])
+    await ds.persist()
+    expect(check(ds).map((n) => n.id)).toEqual([])
+    await ds.close?.()
+    const next = create(store, "full-batch")
+    expect(await next.load()).toBe(true)
+    expect(check(next).map((n) => n.id)).toEqual([])
+    expect(next.getNode("old")).toBeUndefined()
+    expect(next.countNodes()).toBe(3499)
+    await next.close?.()
+  })
+
   it("keeps more object shapes than msgpackr shares (8160)", async () => {
     const ds = create(store, "own-shapes")
     await ds.load()

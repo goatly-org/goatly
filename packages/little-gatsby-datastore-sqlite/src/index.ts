@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
-import { Packr } from "msgpackr"
+import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 import { LruCache } from "./lru"
 import { openDatabase, type Database, type Statement } from "./sqlite"
 
@@ -57,6 +57,38 @@ const sharedStructures = (structures: Structures): Structures =>
 const structuresCodec = new Packr({ useRecords: false })
 /** msgpackr's record structures */
 type Structures = {}[]
+const PENDING_BYTES = 1024 * 1024
+/**
+ * The encoded nodes of writes that are not stored yet, back to back in a buffer that is reused for
+ * every batch (like little-gatsby's own stores, `src/node/datastore/codec.ts` there): `add()` copies
+ * a node's bytes (encoded with `RESET_BUFFER_MODE`, valid until the codec's next `pack()`) and
+ * returns a view of the copy, which stays valid until `clear()`, called when the batch is stored.
+ * (Keeping msgpackr's own output buffers until then, a new one every few nodes, made the garbage
+ * collector promote them, and writes took much longer.)
+ */
+class PendingBytes {
+  private buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  private used = 0
+
+  add(bytes: Uint8Array): Buffer {
+    if (this.used + bytes.length > this.buffer.length) {
+      // a new buffer: the views of the full one keep it (they are valid until clear())
+      this.buffer = Buffer.allocUnsafeSlow(Math.max(this.buffer.length * 2, bytes.length))
+      this.used = 0
+    }
+    const at = this.used
+    this.buffer.set(bytes, at)
+    this.used += bytes.length
+    return this.buffer.subarray(at, this.used)
+  }
+
+  /** the batch was stored: no view of it is used any more */
+  clear() {
+    this.used = 0
+    if (this.buffer.length > 16 * PENDING_BYTES) this.buffer = Buffer.allocUnsafeSlow(PENDING_BYTES)
+  }
+}
+
 /** bound parameters per `IN (...)` lookup */
 const LOOKUP_CHUNK = 500
 
@@ -67,6 +99,7 @@ const LOOKUP_CHUNK = 500
  * written as a new row (insertion order like the memory store).
  */
 type Pending = {
+  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
   data: Buffer | null
   type: string
   parent: string | null
@@ -111,6 +144,8 @@ export class SqliteDataStore {
   private readonly digestOf = new Map<string, string>()
   /** writes not in the database yet (null: deleted) */
   private readonly pending = new Map<string, Pending>()
+  /** the encoded nodes of the pending writes (cleared with them) */
+  private readonly pendingBytes = new PendingBytes()
   /** set while load() opens the database (the nodes are kept) */
   private restoring = false
   /** highest `internal.counter` written (restored by load()) */
@@ -257,6 +292,7 @@ export class SqliteDataStore {
     // later reads get what was written, like a query worker would
     for (const id of this.pending.keys()) this.cache.delete(id)
     this.pending.clear()
+    this.pendingBytes.clear()
   }
 
   private index(id: string, type: string, parent: string | null | undefined) {
@@ -433,10 +469,10 @@ export class SqliteDataStore {
     const type = node.internal.type
     // (opening the database restores the record structures the codec encodes with)
     this.open()
-    let data: Buffer
+    // (encoded first: a node the codec can't encode changes nothing)
+    let encoded: Buffer
     try {
-      // (the codec's output: msgpackr does not write into it again)
-      data = this.codec.pack(node)
+      encoded = this.codec.pack(node, RESET_BUFFER_MODE)
     } catch (e) {
       throw new Error(
         `The sqlite datastore could not serialize node "${node.id}" (${type}): ${(e as Error).message}`,
@@ -459,7 +495,9 @@ export class SqliteDataStore {
     // (a recreated node is written after the nodes set before it, like in the other stores)
     if (moved) this.pending.delete(node.id)
     this.pending.set(node.id, {
-      data,
+      // (the encoded bytes are valid until the codec's next pack(), and the deletes above may write
+      // the batch, which clears the pending bytes: copied now)
+      data: this.pendingBytes.add(encoded),
       type,
       parent,
       counter,
@@ -489,6 +527,7 @@ export class SqliteDataStore {
 
   clear(): void {
     this.pending.clear()
+    this.pendingBytes.clear()
     this.cache.clear()
     this.byType.clear()
     this.typeOf.clear()

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Node } from "../types"
-import { createMemoryNodeCodec, createSelfContainedNodeCodec } from "./codec"
+import { createMemoryNodeCodec, createSelfContainedNodeCodec, encodeReused } from "./codec"
 import type { DataStore } from "./types"
 
 export interface MemoryDataStoreOptions {
@@ -74,7 +74,7 @@ export class MemoryDataStore implements DataStore {
   setNode(node: Node, oldNode?: Node) {
     let stored: Node
     try {
-      stored = this.codec.unpack(this.codec.pack(node)) as Node
+      stored = this.codec.unpack(encodeReused(this.codec, node)) as Node
     } catch (e) {
       throw new Error(
         `The memory datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
@@ -163,7 +163,8 @@ export class MemoryDataStore implements DataStore {
       let chunk: Node[] = []
       const flush = async () => {
         if (!chunk.length) return
-        const data = codec.pack(chunk)
+        // (written before the next chunk is encoded into the codec's reused buffer)
+        const data = encodeReused(codec, chunk)
         const length = Buffer.alloc(4)
         length.writeUInt32LE(data.length, 0)
         await handle.writev([length, data])
