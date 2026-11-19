@@ -1,7 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Node } from "../types"
-import { createMemoryNodeCodec, createSelfContainedNodeCodec, encodeReused } from "./codec"
+import {
+  createMemoryNodeCodec,
+  createSelfContainedNodeCodec,
+  encodeReused,
+  StringPool,
+} from "./codec"
 import type { DataStore } from "./types"
 
 export interface MemoryDataStoreOptions {
@@ -32,6 +37,8 @@ export class MemoryDataStore implements DataStore {
   private byType = new Map<string, Map<string, Node>>()
   private readonly file?: string
   private readonly codec = createMemoryNodeCodec()
+  /** one copy of each short string of the nodes */
+  private readonly strings = new StringPool()
 
   constructor(options: MemoryDataStoreOptions = {}) {
     if (options.cacheDir) this.file = path.join(options.cacheDir, "data", FILE)
@@ -74,7 +81,7 @@ export class MemoryDataStore implements DataStore {
   setNode(node: Node, oldNode?: Node) {
     let stored: Node
     try {
-      stored = this.codec.unpack(encodeReused(this.codec, node)) as Node
+      stored = this.strings.intern(this.codec.unpack(encodeReused(this.codec, node)) as Node)
     } catch (e) {
       throw new Error(
         `The memory datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
@@ -137,7 +144,7 @@ export class MemoryDataStore implements DataStore {
         // (decoded nodes are stored as they are: the codec's values already; keyed by a flat copy
         // of the id, the decoded one can be a slice of a larger string)
         for (const node of codec.unpack(chunk) as Node[])
-          this.store(node, Buffer.from(node.id).toString())
+          this.store(this.strings.intern(node), Buffer.from(node.id).toString())
       }
       return true
     } catch {
