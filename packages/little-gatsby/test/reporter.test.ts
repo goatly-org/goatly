@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
-import { BUILD_SEGMENTS, SegmentClock } from "../src/node/build/timing-breakdown"
+import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/timing-breakdown"
 import {
   consoleTransport,
   formatTimingBreakdown,
@@ -294,6 +294,60 @@ describe("timing breakdown", () => {
       finalize: 10,
     })
     expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
+  })
+
+  it("splits the pipelined worker step into parts that add up to it", () => {
+    const span = (start: number, end: number, ms: number) => ({ start, end, ms })
+    const base = {
+      start: 1000,
+      end: 3000,
+      persistMs: 200,
+      workers: 2,
+      queries: 1,
+      rendered: 5,
+      skipped: 2,
+    }
+    // rendering overlaps the queries
+    const overlapping = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(1800, 2900, 1500),
+        handled: 0,
+        renderJob: 1700,
+      },
+    })
+    expect(overlapping).toEqual([
+      { text: "persist data for the query workers", elapsed: 0.2 },
+      { text: "start query workers", elapsed: 0.3, status: "2 workers" },
+      { text: "run page queries", elapsed: 0.5, status: "1 query" },
+      {
+        text: "build static HTML for pages",
+        elapsed: 1,
+        status:
+          "5 pages, 2 unchanged, started 0.200s before the queries finished, workers busy 1.500s in total",
+      },
+    ])
+    expect(overlapping.reduce((sum, p) => sum + p.elapsed, 0)).toBeCloseTo(2)
+    // the queries finished before the bundles: the wait is a part of its own
+    const waiting = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(2400, 3000, 1000),
+        handled: 2000,
+        renderJob: 2400,
+      },
+    })
+    expect(waiting.map((p) => [p.text, p.elapsed])).toEqual([
+      ["persist data for the query workers", 0.2],
+      ["start query workers", 0.3],
+      ["run page queries", 0.5],
+      ["wait for the JavaScript bundles", 0.4],
+      ["build static HTML for pages", 0.6],
+    ])
   })
 })
 

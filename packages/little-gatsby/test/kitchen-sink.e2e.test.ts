@@ -178,12 +178,16 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(out).toContain("run page queries and build static HTML")
     expect(queriesRun(out)).toBe(2)
     expect(htmlUnchanged(out)).toBe(4)
-    // the pipelined step's timing breakdown, below its line
-    expect(out).toMatch(/^ {8}start query workers - [\d.]+s - 2 workers, persist [\d.]+s$/m)
-    expect(out).toMatch(/^ {8}run page queries - [\d.]+s - 2\/2 [\d.]+\/s - [\d.]+s worker time$/m)
+    // the pipelined step's timing breakdown, below its line: parts one after another
+    expect(out).toMatch(/^ {8}persist data for the query workers - [\d.]+s$/m)
+    expect(out).toMatch(/^ {8}start query workers - [\d.]+s - 2 workers$/m)
+    expect(out).toMatch(/^ {8}run page queries - [\d.]+s - 2 queries$/m)
     expect(out).toMatch(
-      /^ {8}build static HTML for pages - [\d.]+s - 6\/6 [\d.]+\/s - [\d.]+s worker time.*, 4 unchanged$/m,
+      /^ {8}build static HTML for pages - [\d.]+s - 2 pages, 4 unchanged.*, workers busy [\d.]+s in total$/m,
     )
+    const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(out)![1])
+    const parts = [...out.matchAll(/^ {8}[a-z][^-\n]* - ([\d.]+)s/gm)].map((m) => Number(m[1]))
+    expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(step, 1)
     expect(read("index.html")).toContain("$27")
     fs.rmSync(path.join(site, "public/about/index.html"))
     const again = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })

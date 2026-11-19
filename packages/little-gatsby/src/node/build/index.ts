@@ -8,7 +8,7 @@ import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
-import { reporter, type ActivityPart } from "../reporter"
+import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
@@ -45,7 +45,7 @@ import { clearQueryEngineCaches } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import { collectGarbage, configureBuildHeap, planQueryWorkers } from "../utils/memory"
 import type { Page } from "../types"
-import { SegmentClock, type BuildSegment } from "./timing-breakdown"
+import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
 
 export interface BuildOptions {
   directory: string
@@ -99,64 +99,6 @@ async function mapLimit<T, R>(
   })
   await Promise.all(runners)
   return results
-}
-
-const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
-
-/**
- * The parts of the pipelined worker step: the workers start (each loads the datastore, e.g. the
- * logfile store's index), query their pages and render them as soon as
- * the bundles are built. Queries and
- * rendering overlap, so each part shows its wall-clock span and the busy time of all workers.
- */
-function pipelineParts(o: {
-  /** start of the step (ms since the epoch) */
-  start: number
-  /** persisting the datastore, the caches and the inference results before the workers start */
-  persistMs: number
-  workers: number
-  timings: QueryWorkersTimings
-  queries: number
-  pages: number
-  rendered: number
-  skipped: number
-}): ActivityPart[] {
-  const { query, render } = o.timings
-  const parts: ActivityPart[] = [
-    {
-      text: "start query workers",
-      elapsed: (o.timings.ready - o.start) / 1000,
-      status: `${o.workers} workers, persist ${seconds(o.persistMs)}`,
-    },
-  ]
-  if (query.end >= query.start) {
-    parts.push({
-      text: "run page queries",
-      elapsed: (query.end - query.start) / 1000,
-      current: o.queries,
-      total: o.queries,
-      status: `${seconds(query.ms)} worker time`,
-    })
-  }
-  if (render.end >= render.start) {
-    const overlap = query.end - render.start
-    const waited = o.timings.handled && o.timings.renderJob - o.timings.handled
-    parts.push({
-      text: "build static HTML for pages",
-      elapsed: (render.end - render.start) / 1000,
-      current: o.rendered + o.skipped,
-      total: o.pages,
-      status: [
-        `${seconds(render.ms)} worker time`,
-        overlap > 0 && `${seconds(overlap)} alongside the queries`,
-        waited > 0 && `waited ${seconds(waited)} for the bundles`,
-        o.skipped && `${o.skipped} unchanged`,
-      ]
-        .filter(Boolean)
-        .join(", "),
-    })
-  }
-  return parts
 }
 
 interface HtmlState {
@@ -481,18 +423,19 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         .filter(Boolean)
         .join(", "),
     )
+    const stepEnd = performance.timeOrigin + performance.now()
     progress.end()
-    // the parts of the step (they overlap): worker start-up, page queries, HTML
+    // the parts of the step: worker start-up, page queries, HTML
     const start = performance.timeOrigin + tWork
     reporter.activityParts(
       progress,
       pipelineParts({
         start,
+        end: stepEnd,
         persistMs,
         workers: queryWorkers.size,
         timings: workerTimings,
         queries: queriesRun,
-        pages: pages.length,
         rendered,
         skipped,
       }),
@@ -564,7 +507,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
       outdated.push(page)
     }
-    renderProgress.tick(skipped)
+    // (unchanged pages are not part of the progress: they would make up a rendering rate)
+    renderProgress.total = outdated.length
     // results of unchanged queries are read from page-data.json right before rendering
     const toTask = async (page: Page): Promise<RenderTask> => {
       let resultJson = results.get(page.path) ?? readCachedResult(publicDir, page.path)
