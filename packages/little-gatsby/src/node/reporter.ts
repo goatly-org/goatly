@@ -115,6 +115,39 @@ function workerBridgeTransport(): ReporterTransport {
 }
 
 const UPDATE_INTERVAL_MS = 200
+/** the main thread checks running activities this often (they are also checked on each of their updates) */
+const PROGRESS_CHECK_MS = 1000
+/** seconds until a running activity is reported (heartbeat) */
+const DEFAULT_PROGRESS_INTERVAL = 5
+/** seconds: longest gap between two reports of a running activity */
+const MAX_PROGRESS_GAP = 60
+
+/** LITTLE_GATSBY_PROGRESS_INTERVAL: seconds ≥ 0 (decimals allowed); unset, empty or invalid: undefined */
+export function progressIntervalFromEnv(
+  value = process.env.LITTLE_GATSBY_PROGRESS_INTERVAL,
+): number | undefined {
+  const raw = value?.trim()
+  if (!raw) return undefined
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : undefined
+}
+
+/** a visible activity running in this (the main) thread */
+interface RunningActivity {
+  info: () => ActivityInfo
+  /** performance.now() of its last report (heartbeat) */
+  reportedAt?: number
+}
+
+/**
+ * module-level: local reporters of plugins (`Object.create(reporter)` in api-runner) must not fork
+ * it. (The same goes for all state: methods reachable through local reporters never assign
+ * `this.<field>`, they only mutate objects created in the constructor.)
+ */
+let activityCounter = 0
+function nextActivityId() {
+  return `${isMainThread ? "" : `t${threadId}-`}${++activityCounter}`
+}
 // eslint-disable-next-line no-control-regex -- ANSI color codes
 const ANSI = /\x1b\[[0-9;]*m/g
 
@@ -133,10 +166,23 @@ class Reporter {
   private transports: ReporterTransport[] = BRIDGED
     ? [workerBridgeTransport()]
     : [consoleTransport()]
-  private activityCounter = 0
   /** ids of the activities behind trackers (parents of `activityParts()`) */
   private activityIds = new WeakMap<ActivityTracker, string>()
   private bridge: BroadcastChannel | undefined
+  /**
+   * Seconds after which running activities are reported (transport `heartbeat()`), then again every
+   * max(progressInterval, min(60, elapsed / 4)) s; 0: never. undefined (default):
+   * LITTLE_GATSBY_PROGRESS_INTERVAL (read when checking, so .env files count), else 5.
+   */
+  progressInterval: number | undefined = undefined
+  /** shared state – only mutated (see `nextActivityId`) */
+  private readonly live = {
+    /** visible running main-thread activities, in start order */
+    running: new Map<string, RunningActivity>(),
+    timer: undefined as ReturnType<typeof setInterval> | undefined,
+    /** ids of visible worker-thread activities (bridged starts that await their end) */
+    bridged: new Set<string>(),
+  }
 
   // ---- transports -------------------------------------------------------------------------------
 
@@ -194,8 +240,14 @@ class Reporter {
       return
     }
     const activity = { ...message.activity, id: `${message.activity.id}` }
-    if (message.kind === "activityEnd") this.writeActivityEnd(activity)
-    else this.each((t) => t[message.kind]?.(activity))
+    const { bridged } = this.live
+    if (message.kind === "activityStart") {
+      if (this.silent) return
+      bridged.add(activity.id)
+      this.each((t) => t.activityStart?.(activity))
+    } else if (message.kind === "activityUpdate") {
+      if (bridged.has(activity.id)) this.each((t) => t.activityUpdate?.(activity))
+    } else this.writeActivityEnd(activity, bridged.delete(activity.id))
   }
 
   private each(fn: (t: ReporterTransport) => void) {
@@ -220,8 +272,9 @@ class Reporter {
     this.write({ level, text: text.replace(ANSI, ""), timestamp: Date.now(), ...extra })
   }
 
-  private writeActivityEnd(activity: ActivityInfo) {
-    if (this.silent && activity.outcome !== "failed") return
+  /** `force`: the end of an activity whose start was sent (also while silent) */
+  private writeActivityEnd(activity: ActivityInfo, force = false) {
+    if (this.silent && activity.outcome !== "failed" && !force) return
     this.each((t) => {
       if (t.activityEnd) t.activityEnd(activity)
       else
@@ -378,65 +431,151 @@ class Reporter {
     this.error(errorMeta, error)
   }
 
+  private track(id: string, info: () => ActivityInfo) {
+    if (!isMainThread) return
+    const live = this.live
+    live.running.set(id, { info })
+    if (!live.timer) {
+      live.timer = setInterval(() => this.checkProgress(), PROGRESS_CHECK_MS)
+      live.timer.unref?.()
+    }
+  }
+
+  private untrack(id: string) {
+    const live = this.live
+    if (!live.running.delete(id) || live.running.size || !live.timer) return
+    clearInterval(live.timer)
+    live.timer = undefined
+  }
+
+  /**
+   * Reports the running activities that are due (transport `heartbeat()`). Runs from a timer and on
+   * every activity update: timers cannot run while the event loop is busy with promise jobs (e.g.
+   * page queries in the main thread), activity updates still happen there.
+   */
+  private checkProgress() {
+    const { running } = this.live
+    if (!running.size || this.silent) return
+    const interval = this.progressInterval ?? progressIntervalFromEnv() ?? DEFAULT_PROGRESS_INTERVAL
+    if (!(interval > 0)) return
+    const now = performance.now()
+    const due: ActivityInfo[] = []
+    for (const activity of running.values()) {
+      const info = activity.info()
+      const first = activity.reportedAt === undefined
+      const since = first ? info.elapsed : (now - activity.reportedAt!) / 1000
+      const gap = first
+        ? interval
+        : Math.max(interval, Math.min(MAX_PROGRESS_GAP, info.elapsed / 4))
+      if (since < gap) continue
+      activity.reportedAt = now
+      due.push(info)
+    }
+    if (due.length) this.each((t) => t.heartbeat?.(due))
+  }
+
+  /** `hidden`: emits nothing unless it fails (`phantomActivity()`) */
   private createActivity(
     text: string,
     type: ActivityInfo["type"],
     total?: number,
     startCount?: number,
+    hidden = false,
   ) {
-    const id = this.nextActivityId()
+    const id = nextActivityId()
     let start = 0
+    let started = false
+    let ended = false
+    /** decided at start: hidden and silent activities emit nothing (failed ends excepted) */
+    let visible = false
     let status: string | undefined
     let current = startCount ?? 0
-    let ended = false
-    let lastUpdate = 0
+    let totalValue = total ?? 0
+    let lastEmit = 0
+    let trailing: ReturnType<typeof setTimeout> | undefined
     const info = (outcome?: ActivityInfo["outcome"]): ActivityInfo => ({
       id,
       text,
       type,
-      status: status || undefined,
-      ...(type === "progress" ? { current, total: state.total } : {}),
+      status,
+      ...(type === "progress" ? { current, total: totalValue } : {}),
       elapsed: start ? (performance.now() - start) / 1000 : 0,
       ...(outcome ? { outcome } : {}),
     })
-    const state = {
+    const clearTrailing = () => {
+      if (!trailing) return
+      clearTimeout(trailing)
+      trailing = undefined
+    }
+    const emitUpdate = () => {
+      clearTrailing()
+      lastEmit = performance.now()
+      this.each((t) => t.activityUpdate?.(info()))
+      this.checkProgress()
+    }
+    // At most one update per 200 ms, and the latest state always follows (trailing edge). The leading
+    // edge fires whenever 200 ms have passed, even with a trailing timer pending: timers cannot run
+    // while the event loop is busy with promise jobs (page queries in the main thread), and updates
+    // must keep flowing there.
+    const changed = () => {
+      if (!started || ended || !visible) return
+      const wait = lastEmit + UPDATE_INTERVAL_MS - performance.now()
+      if (wait <= 0) emitUpdate()
+      else if (!trailing) {
+        trailing = setTimeout(emitUpdate, wait)
+        trailing.unref?.()
+      }
+    }
+    return {
       id,
-      total: total ?? 0,
+      get total() {
+        return totalValue
+      },
+      setTotal: (value: number) => {
+        if (value === totalValue) return
+        totalValue = value
+        changed()
+      },
       start: () => {
-        start = performance.now()
+        // a second start() and a start() after end() are ignored
+        if (started || ended) return
+        started = true
+        // (the start event counts as an emission)
+        start = lastEmit = performance.now()
+        visible = !hidden && !this.silent
+        if (!visible) return
+        this.track(id, () => info())
         this.each((t) => t.activityStart?.(info()))
       },
-      update: (force = false) => {
-        if (ended || !start) return
-        const now = performance.now()
-        if (!force && now - lastUpdate < UPDATE_INTERVAL_MS) return
-        lastUpdate = now
-        this.each((t) => t.activityUpdate?.(info()))
-      },
       setStatus: (s: string) => {
-        status = s
-        state.update(true)
+        const next = s || undefined
+        if (next === status) return
+        status = next
+        changed()
       },
       add: (n: number) => {
+        if (!n) return
         current += n
-        state.update()
+        changed()
       },
       set: (n: number) => {
+        if (n === current) return
         current = n
-        state.update()
+        changed()
       },
       end: (outcome: ActivityInfo["outcome"] = "success") => {
         if (ended) return
-        if (!start) start = performance.now()
+        if (!started) {
+          // end() without start()
+          start = performance.now()
+          visible = !hidden && !this.silent
+        }
         ended = true
-        this.writeActivityEnd(info(outcome))
+        clearTrailing()
+        this.untrack(id)
+        if (visible || outcome === "failed") this.writeActivityEnd(info(outcome), visible)
       },
     }
-    return state
-  }
-
-  private nextActivityId() {
-    return `${isMainThread ? "" : `t${threadId}-`}${++this.activityCounter}`
   }
 
   /**
@@ -449,7 +588,7 @@ class Reporter {
     for (const part of parts) {
       const progress = part.current !== undefined || part.total !== undefined
       this.writeActivityEnd({
-        id: this.nextActivityId(),
+        id: nextActivityId(),
         text: part.text,
         type: progress ? "progress" : "spinner",
         status: part.status || undefined,
@@ -466,7 +605,16 @@ class Reporter {
     _activityArgs: ActivityArgs = {},
     _pluginName?: string,
   ): ActivityTracker {
-    const activity = this.createActivity(text, "spinner")
+    return this.createTimer(text, false)
+  }
+
+  /** like Gatsby's hidden activities: never reported unless it fails */
+  phantomActivity(text: string, _activityArgs: ActivityArgs = {}): ActivityTracker {
+    return this.createTimer(text, true)
+  }
+
+  private createTimer(text: string, hidden: boolean): ActivityTracker {
+    const activity = this.createActivity(text, "spinner", undefined, undefined, hidden)
     const tracker: ActivityTracker = {
       span: new Span(),
       start: () => activity.start(),
@@ -486,11 +634,6 @@ class Reporter {
     return tracker
   }
 
-  phantomActivity(text: string, activityArgs: ActivityArgs = {}): ActivityTracker {
-    const t = this.activityTimer(text, activityArgs)
-    return { ...t, end: () => {}, done: () => {} }
-  }
-
   createProgress(
     text: string,
     total = 0,
@@ -504,7 +647,7 @@ class Reporter {
         return activity.total
       },
       set total(value: number) {
-        activity.total = value
+        activity.setTotal(value)
       },
       start: () => activity.start(),
       tick: (inc = 1) => activity.add(inc),

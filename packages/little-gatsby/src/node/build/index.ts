@@ -412,6 +412,23 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // ---- parallel query running: workers query and render (pipelined) ---------------------------
     const tWork = performance.now()
     const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
+    // live status (progress lines show it): the counter only counts written pages – 0 until the
+    // bundles exist
+    let workersReady = false
+    let bundlesReady = false
+    let queried = 0
+    const liveStatus = () =>
+      workersReady
+        ? [
+            `${workerPlan.count} workers`,
+            `${Math.min(queried, dirty.length)}/${dirty.length} queries`,
+            !bundlesReady && "waiting for the bundles",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : `starting ${workerPlan.count} query workers`
+    // (before start(): part of activityStart – persisting below is synchronous)
+    progress.setStatus(liveStatus())
     progress.start()
     await ds.persist!()
     persistCaches()
@@ -437,6 +454,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       { heapLimitMb: workerPlan.heapLimitMb },
     )
     const setupPromise = bundlePromise.then(prepareRender)
+    setupPromise.then(
+      () => {
+        bundlesReady = true
+        progress.setStatus(liveStatus())
+      },
+      () => {},
+    )
     const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
       renderer: s.rendererOptions,
       manifest: s.manifest,
@@ -454,7 +478,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let queriesRun: number
     try {
       const res = await queryWorkers.run(items, renderJob, {
-        onQueried: () => {},
+        onReady: () => {
+          workersReady = true
+          progress.setStatus(liveStatus())
+        },
+        onQueried: (n) => {
+          queried += n
+          progress.setStatus(liveStatus())
+        },
         onRendered: (n) => progress.tick(n),
       })
       setup = await setupPromise

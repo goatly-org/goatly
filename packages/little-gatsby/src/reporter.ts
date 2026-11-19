@@ -7,6 +7,7 @@ export {
   jsonTransport,
   loggerTransport,
   activityEndText,
+  activityRunningText,
 } from "./node/reporter-transports"
 export type {
   ActivityInfo,

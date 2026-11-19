@@ -470,18 +470,20 @@ export async function develop(options: DevelopOptions) {
       return
     }
     refreshing = true
+    let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
       await waitForCascade()
-      const activity = reporter.activityTimer("refreshing data")
+      activity = reporter.activityTimer("refreshing data")
       activity.start()
       await buildSchema()
       await refreshPages()
       await refreshQueries()
       notifyClients()
-      activity.end()
     } catch (e) {
       reporter.error(e)
     } finally {
+      // (also after an error: it would be reported as running for the rest of the session)
+      activity?.end()
       refreshing = false
       if (queued) {
         queued = false

@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -107,7 +108,14 @@ describe("e2e: kitchen sink incremental builds", () => {
     execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
       encoding: "utf8",
-      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
+      // (no progress lines on slow machines: the lines of the steps are looked up by their text)
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CI: "1",
+        LITTLE_GATSBY_PROGRESS_INTERVAL: "0",
+        ...env,
+      },
     })
   const line = (out: string, re: RegExp) => out.split("\n").find((l) => re.test(l)) ?? ""
   const queriesRun = (out: string) => {
@@ -174,7 +182,66 @@ describe("e2e: kitchen sink incremental builds", () => {
       LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
       LITTLE_GATSBY_RENDER_WORKERS: "2",
     }
-    const out = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })
+    // the activity events (besides the console output) – the reporter module is in the site, where
+    // "gatsby/reporter" resolves
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ks-reporter-"))
+    const captureFile = path.join(dir, "events.jsonl")
+    const reporterModule = path.join(site, ".cache/ks-reporter.mjs")
+    fs.writeFileSync(
+      reporterModule,
+      `import fs from "node:fs"
+      import { consoleTransport } from "gatsby/reporter"
+      const write = (kind) => (activity) =>
+        fs.appendFileSync(${JSON.stringify(captureFile)}, JSON.stringify({ kind, activity }) + "\\n")
+      export default [
+        consoleTransport(),
+        { log() {}, activityStart: write("start"), activityUpdate: write("update"), activityEnd: write("end") },
+      ]`,
+    )
+    let out: string
+    try {
+      out = buildSite({
+        ...parallel,
+        KS_PRODUCT_2_PRICE_BUMP: "7",
+        LITTLE_GATSBY_REPORTER: reporterModule,
+      })
+      const events: Array<{
+        kind: string
+        activity: { id: string; text: string; status?: string }
+      }> = fs
+        .readFileSync(captureFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+      const step = events.filter(
+        (e) => e.activity.text === "run page queries and build static HTML",
+      )
+      expect(step[0]).toMatchObject({
+        kind: "start",
+        activity: { status: "starting 2 query workers" },
+      })
+      expect(
+        step.some(
+          (e) =>
+            e.kind === "update" &&
+            /^2 workers, [0-2]\/2 queries(, waiting for the bundles)?$/.test(
+              e.activity.status ?? "",
+            ),
+        ),
+      ).toBe(true)
+      expect(step.at(-1)).toMatchObject({
+        kind: "end",
+        activity: { status: "2 workers, 2 queries, 4 unchanged" },
+      })
+      // every activity that started ended – none of the (silent) query workers' start-up activities
+      const started = events.filter((e) => e.kind === "start").map((e) => e.activity.id)
+      const ended = new Set(events.filter((e) => e.kind === "end").map((e) => e.activity.id))
+      expect(started.filter((id) => !ended.has(id))).toEqual([])
+      expect(started.filter((id) => id.startsWith("t"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(reporterModule, { force: true })
+    }
     expect(out).toContain("run page queries and build static HTML")
     expect(queriesRun(out)).toBe(2)
     expect(htmlUnchanged(out)).toBe(4)

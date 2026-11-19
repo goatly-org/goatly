@@ -48,7 +48,13 @@ export interface QueryWorkers {
   run(
     items: WorkItem[],
     renderJob: Promise<WorkerRenderJob>,
-    progress: { onQueried(n: number): void; onRendered(n: number): void },
+    progress: {
+      /** all workers started */
+      onReady?(): void
+      /** page queries that ran (incl. re-runs of missing cached results) */
+      onQueried(queries: number): void
+      onRendered(n: number): void
+    },
   ): Promise<QueryWorkersRunResult>
   close(): Promise<void>
 }
@@ -119,6 +125,7 @@ export function createQueryWorkers(
     async run(items, renderJob, progress) {
       const clock = () => performance.timeOrigin + performance.now()
       await Promise.all(workers.map((w) => w.ready))
+      progress.onReady?.()
       const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
       const timings: QueryWorkersTimings = {
         query: span(),
@@ -198,8 +205,8 @@ export function createQueryWorkers(
                   if (msg.handled) {
                     handled += msg.handled
                     if (handled === items.length) timings.handled = clock()
-                    progress.onQueried(msg.handled)
                   }
+                  if (msg.queries.length) progress.onQueried(msg.queries.length)
                   merge(msg.render)
                   if (msg.id !== undefined) void sendNext()
                 } else if (msg.type === "finished") {

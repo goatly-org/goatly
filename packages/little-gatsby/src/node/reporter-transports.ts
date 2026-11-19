@@ -64,15 +64,30 @@ export interface LogEntry {
 export interface ReporterTransport {
   /** a log line: info, warn, error, success, verbose (only when verbose output is enabled) or log */
   log(entry: LogEntry): void
-  /** an activity (`activityTimer` / `createProgress`) started */
+  /**
+   * An activity (`activityTimer` / `createProgress`) started. Not sent for activities started while
+   * the reporter is silent, nor for `phantomActivity()`. Every activity that got `activityStart`
+   * gets exactly one `activityEnd`.
+   */
   activityStart?(activity: ActivityInfo): void
-  /** status or progress of an activity changed (throttled) */
+  /**
+   * Status, progress or total of an activity changed – at most one call per 200 ms per activity; the
+   * latest state is always delivered (by a later call or by `activityEnd`).
+   */
   activityUpdate?(activity: ActivityInfo): void
   /**
    * An activity ended. Transports without this method receive a `success` log entry with the
    * `activity` field set instead.
    */
   activityEnd?(activity: ActivityInfo): void
+  /**
+   * Activities that have been running for a while, with their current state, in start order: after
+   * `reporter.progressInterval` seconds (default 5, LITTLE_GATSBY_PROGRESS_INTERVAL), then whenever
+   * max(progressInterval, min(60, elapsed / 4)) seconds passed since the activity's previous report
+   * (5, 10, 15, 20, 27, 36, 48, 64 s … then once a minute). Main-thread activities only; never while
+   * the reporter is silent. The console transport prints a line per activity.
+   */
+  heartbeat?(activities: ActivityInfo[]): void
   /** flush buffered output – called before the process exits (e.g. after a panic) */
   flush?(): void | Promise<void>
 }
@@ -96,6 +111,8 @@ type Colors = ReturnType<typeof pc.createColors>
 
 /** as wide as the "success " label of the parent line */
 const PART_INDENT = " ".repeat(8)
+/** activities per heartbeat printed by the console transport (the others are counted) */
+const MAX_HEARTBEAT_LINES = 5
 
 const LABELS: Record<LogLevel, (c: Colors) => string> = {
   error: (c) => c.red("error"),
@@ -124,6 +141,18 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
       if (entry.activity?.parentId) return void out.write(`${PART_INDENT}${text}\n`)
       const label = LABELS[entry.level](colors)
       out.write(`${label ? `${label} ` : ""}${text}\n`)
+    },
+    heartbeat(activities) {
+      const silent = options.silent ?? !!process.env.LITTLE_GATSBY_SILENT
+      if (silent || !activities.length) return
+      const label = LABELS.info(colors)
+      let text = ""
+      for (const activity of activities.slice(0, MAX_HEARTBEAT_LINES))
+        text += `${label} ${activityRunningText(activity)}\n`
+      if (activities.length > MAX_HEARTBEAT_LINES)
+        text += `${label} and ${activities.length - MAX_HEARTBEAT_LINES} more activities running\n`
+      // (one write: other output can only appear between complete lines)
+      ;(options.stdout ?? process.stdout).write(text)
     },
   }
 }
@@ -265,4 +294,31 @@ export function activityEndText(activity: ActivityInfo): string {
   }
   if (activity.status) text += ` - ${activity.status}`
   return text
+}
+
+/** "run page queries - running for 12s - 4200/8422 49% 350.00/s - 3 workers" (a running activity) */
+export function activityRunningText(activity: ActivityInfo): string {
+  let text = `${activity.text} - running for ${formatDuration(activity.elapsed)}`
+  if (activity.type === "progress") {
+    const current = activity.current ?? 0
+    const total = activity.total ?? 0
+    const parts: string[] = []
+    if (total > 0)
+      parts.push(`${current}/${total} ${Math.min(100, Math.floor((100 * current) / total))}%`)
+    else if (current > 0) parts.push(`${current}`)
+    if (current > 0 && activity.elapsed > 0)
+      parts.push(`${(current / activity.elapsed).toFixed(2)}/s`)
+    if (parts.length) text += ` - ${parts.join(" ")}`
+  }
+  if (activity.status) text += ` - ${activity.status}`
+  return text
+}
+
+/** 42s, 3m 07s, 1h 02m */
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const pad = (n: number) => String(n).padStart(2, "0")
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${pad(s % 60)}s`
+  return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`
 }
