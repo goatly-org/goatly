@@ -107,6 +107,23 @@ async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<I
   return merged
 }
 
+/** Aliases from onCreateWebpackConfig, except for specifiers the renderer provides. */
+function webpackAliases(
+  aliases: Record<string, string>,
+  owned: string[] | undefined,
+  rendererName: string,
+) {
+  return Object.entries(aliases)
+    .filter(([find]) => {
+      if (!owned?.includes(find)) return true
+      reporter.verbose(
+        `onCreateWebpackConfig: ignoring the alias for "${find}" (the renderer "${rendererName}" provides it)`,
+      )
+      return false
+    })
+    .map(([find, replacement]) => ({ find, replacement }))
+}
+
 export interface CreateViteConfigOptions {
   stage: ViteStage
   ctx: LittleGatsbyPluginContext
@@ -125,6 +142,9 @@ export async function createViteConfig({
   await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
 
+  const renderer = getRenderer()
+  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
+
   const alias = [
     { find: /^gatsby$/, replacement: runtimeIndex },
     { find: /^gatsby-link$/, replacement: runtimeIndex },
@@ -133,21 +153,30 @@ export async function createViteConfig({
     { find: /^@reach\/router$/, replacement: routerIndex },
     { find: /^@gatsbyjs\/reach-router$/, replacement: routerIndex },
     { find: /^little-gatsby\/router$/, replacement: routerIndex },
-    ...Object.entries(webpackCompat.alias).map(([find, replacement]) => ({ find, replacement })),
+    // core's runtime modules, e.g. for a renderer's runtime modules: whatever name the site
+    // installed little-gatsby under (and from packages that cannot resolve it themselves)
+    {
+      find: /^(?:little-)?gatsby\/runtime\/(.+?)(?:\.js)?$/,
+      replacement: `${slash(runtimeDir)}/$1.js`,
+    },
+    ...webpackAliases(webpackCompat.alias, rendererConfig.ownedSpecifiers, renderer.name),
   ]
 
-  // little-gatsby's own (pre-compiled) runtime must never get Fast Refresh instrumentation,
-  // even when linked into a workspace (its real path is then outside node_modules)
-  const runtimeRe = new RegExp(`^${slash(runtimeDir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`)
+  // little-gatsby's own (pre-compiled) runtime must never get Fast Refresh instrumentation or the
+  // site's JSX transform, even when linked into a workspace (its real path is then outside
+  // node_modules); the renderer's runtime modules no Fast Refresh either
+  const dirRe = (dir: string) =>
+    new RegExp(`^${slash(dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`)
+  const runtimeRe = dirRe(runtimeDir)
+  const rendererRuntimeRes = [
+    ...new Set(Object.values(renderer.runtime).map((file) => path.dirname(file))),
+  ].map(dirRe)
   const reactPlugin = react({
     jsxRuntime: config.jsxRuntime,
     jsxImportSource: config.jsxImportSource,
     include: /\.(mdx|[jt]sx?|mjs)$/,
-    exclude: [/\/node_modules\//, runtimeRe],
+    exclude: [/\/node_modules\//, runtimeRe, ...rendererRuntimeRes],
   }) as PluginOption
-
-  const renderer = getRenderer()
-  const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
 
   let viteConfig: InlineConfig = {
     configFile: false,

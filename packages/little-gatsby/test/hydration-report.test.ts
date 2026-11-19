@@ -115,6 +115,14 @@ describe("hydration mismatch reporting", () => {
       expect(sent).toHaveLength(1)
     })
 
+    it("reports issues the renderer classifies as warnings as warnings", () => {
+      const onRecoverableError = installHydrationReporter(hot)
+      onRecoverableError(new Error("kept the server's value"), { kind: "warning" })
+      onRecoverableError(new Error("Hydration mismatch on <p> for text."))
+      vi.advanceTimersByTime(600)
+      expect(sent[0].data.issues.map((i: any) => i.kind)).toEqual(["warning", "error"])
+    })
+
     it("sends nothing when hydration matched", () => {
       installHydrationReporter(hot)
       vi.advanceTimersByTime(20_000)

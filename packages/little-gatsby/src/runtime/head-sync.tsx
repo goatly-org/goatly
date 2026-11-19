@@ -12,14 +12,14 @@ function warnInvalid(name: string) {
   )
 }
 
-/** `isEqualNode`, except: browsers hide `nonce` once connected (Gatsby 5); React never renders `<noscript>` children on the client. */
+/** `isEqualNode`, except: browsers hide `nonce` once connected (Gatsby 5); `<noscript>` is compared without its children (markup text on the server, elements or nothing on the client). */
 function isEqualHeadNode(existing: Element, next: Element) {
   if (next.nodeName === "NOSCRIPT")
     return existing.cloneNode(false).isEqualNode(next.cloneNode(false))
   let candidate = next
   if (next.nodeName === "SCRIPT" || next.nodeName === "STYLE") {
-    // the server wrote the text with `</script` escaped (see head-markup.ts)
-    const text = escapeRawText(next.nodeName.toLowerCase(), next.textContent ?? "")
+    // the server wrote the text in escapeRawText's form (see head-markup.ts)
+    const text = escapeRawText(next.textContent ?? "")
     if (text !== next.textContent) {
       candidate = next.cloneNode(false) as Element
       candidate.textContent = text
@@ -95,7 +95,7 @@ const isClient = () => true
 const isServer = () => false
 
 /**
- * React 18: renders the Head export into a detached element – inside the app tree, so it has every
+ * Portal head mode (react-dom 18): renders the Head export into a detached element – inside the app tree, so it has every
  * context (wrapRootElement providers, location, static queries) – and syncs the result into
  * `document.head`. Renders nothing on the server and while hydrating: the server puts the Head
  * markup into `<head>` itself, so the app markup has nothing at this position. Stays mounted when a
@@ -105,7 +105,8 @@ export function HeadPortal({ children }: { children?: ReactNode }) {
   const [container] = useState(() =>
     typeof document === "undefined" ? null : document.createElement("div"),
   )
-  // false on the server and while hydrating, true afterwards (React re-renders right after hydration)
+  // false on the server and while hydrating, true afterwards (the renderer re-renders right after
+  // hydration)
   const hydrated = useSyncExternalStore(subscribeNothing, isClient, isServer)
   if (!container || !hydrated) return null
   return createPortal(

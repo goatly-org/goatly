@@ -71,8 +71,20 @@ export type { RendererDescriptor } from "./index"
 /** The default export of a renderer module (`RendererDescriptor.module`). */
 export type RendererFactory = (
   options: any,
-  context: { root: string },
+  context: RendererContext,
 ) => Renderer | Promise<Renderer>
+
+export interface RendererContext {
+  /** the site directory */
+  root: string
+  /** little-gatsby's reporter; the methods can be called detached */
+  reporter: {
+    info(message: string): void
+    warn(message: string): void
+    error(message: string, error?: unknown): void
+    verbose(message: string): void
+  }
+}
 
 export interface Renderer {
   name: string
@@ -99,6 +111,8 @@ export interface RendererViteConfig {
   dedupe?: string[]
   /** Specifiers the SSR bundle of a build leaves to the runtime (`ssr.external`). */
   ssrExternal?: string[]
+  /** Bare specifiers the renderer provides: `onCreateWebpackConfig` aliases for them are ignored. */
+  ownedSpecifiers?: string[]
 }
 
 export interface RendererNodeHooks {
@@ -115,6 +129,12 @@ export interface RendererNodeHooks {
 
 /** How the page's `Head` export gets into `<head>` (see the built-in renderer). */
 export type HeadMode = "hoist" | "portal"
+
+/**
+ * The runtime modules (`runtime.shared`, `runtime.server`, `runtime.client`) are bundled by Vite.
+ * They can import core's runtime as `little-gatsby/runtime/<module>` or `gatsby/runtime/<module>`
+ * (an alias, whatever name the site installed little-gatsby under).
+ */
 
 /** Exports of `runtime.shared` (bundled into the browser and the SSR bundle). */
 export interface RendererShared {
@@ -143,6 +163,11 @@ export interface RendererServer {
    * keeps in `<head>` itself, e.g. stylesheets with a precedence.
    */
   renderHead(element: import("react").ReactElement): RenderedMarkup
+  /**
+   * The document (`html.js`) as static markup. `element.props.body` is the page markup, which must
+   * appear in the output unchanged; the head placeholders core puts into `headComponents` must keep
+   * their exact markup. The result may start with a doctype.
+   */
   renderDocument(element: import("react").ReactElement): string
 }
 
@@ -151,6 +176,12 @@ export interface RendererClient {
   mount(
     element: import("react").ReactElement,
     container: Element,
-    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+    options: {
+      /** `kind: "warning"` shows the issue as a warning in the develop hydration report */
+      onRecoverableError(
+        error: unknown,
+        info?: { componentStack?: string; kind?: "error" | "warning" },
+      ): void
+    },
   ): void
 }

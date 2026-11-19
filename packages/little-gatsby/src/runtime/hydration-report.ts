@@ -130,10 +130,14 @@ export function installHydrationReporter(hot: { send(event: string, data: unknow
     flush()
   }, COLLECT_MS)
 
-  return function onRecoverableError(error: any, info?: { componentStack?: string }) {
+  return function onRecoverableError(
+    error: any,
+    info?: { componentStack?: string; kind?: "error" | "warning" },
+  ) {
     const cause = error?.cause instanceof Error ? ` (${error.cause.message})` : ""
     add({
-      kind: "error",
+      // a renderer can classify an issue (e.g. a difference it keeps the server's DOM for)
+      kind: info?.kind ?? "error",
       message: `${error?.message ?? String(error)}${cause}`,
       componentStack: info?.componentStack,
     })

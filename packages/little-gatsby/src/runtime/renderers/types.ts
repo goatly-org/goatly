@@ -54,7 +54,12 @@ export interface RendererServer {
    * renderer keeps in `<head>` itself, e.g. stylesheets with a precedence.
    */
   renderHead(element: ReactElement): RenderedMarkup
-  /** Renders the document (`html.js`) to static markup. */
+  /**
+   * Renders the document (`html.js`) to static markup. `element.props.body` is the page markup and
+   * must appear in the output unchanged (a renderer may clone the element, e.g. to protect the
+   * body's comments, if the original comes back byte for byte); the head placeholders core puts into
+   * `headComponents` must keep their exact markup. The result may start with a doctype.
+   */
   renderDocument(element: ReactElement): string
 }
 
@@ -63,6 +68,15 @@ export interface RendererClient {
   mount(
     element: ReactElement,
     container: Element,
-    options: { onRecoverableError(error: unknown, info?: { componentStack?: string }): void },
+    options: {
+      /**
+       * For hydration issues the renderer recovered from. `kind: "warning"` shows the issue as a
+       * warning in the develop hydration report (default: error).
+       */
+      onRecoverableError(
+        error: unknown,
+        info?: { componentStack?: string; kind?: "error" | "warning" },
+      ): void
+    },
   ): void
 }

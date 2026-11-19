@@ -69,6 +69,9 @@ import path from "node:path"
 import label from "marked-renderer/label"
 // mapped to a CommonJS file (on Bun through a module that re-exports it)
 import cjsValue from "marked-renderer/cjs-value"
+// an alias for a specifier the renderer provides (ownedSpecifiers): ignored
+export const onCreateWebpackConfig = ({ actions }) =>
+  actions.setWebpackConfig({ resolve: { alias: { "marked-renderer/label": path.resolve("src/templates/wrong.js") } } })
 export const createPages = ({ actions }) => {
   for (let i = 1; i <= ${PAGES}; i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
@@ -87,6 +90,7 @@ export const replaceRenderer = ({ pathname, bodyComponent, replaceBodyHTMLString
   if (pathname === "/p2/") replaceBodyHTMLString(renderToString(bodyComponent))
 }
 `,
+  "src/templates/wrong.js": `export default "WRONG-ALIAS"\n`,
   "src/pages/index.jsx": `export default function Index() {
   return <h1>Index</h1>
 }
@@ -101,7 +105,11 @@ export const nodeLabel: string = path.join(here, "label-node.mjs")
   "marked-renderer/index.ts": `import path from "node:path"
 import { here, nodeLabel } from "./paths"
 interface Options { label: string; nodeSuffix: string }
-export default (options: Options, { root }: { root: string }) => ({
+export default (options: Options, { root, reporter }: { root: string; reporter: any }) => {
+  // (the reporter's methods work detached)
+  const { info } = reporter
+  info("marked: factory ran with " + options.label)
+  return {
   name: "marked",
   runtime: {
     shared: path.join(here, "shared.js"),
@@ -113,6 +121,7 @@ export default (options: Options, { root }: { root: string }) => ({
     ssrExternal: isBuild
       ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
       : undefined,
+    ownedSpecifiers: ["marked-renderer/label"],
     plugins: [
       {
         name: "marked-renderer",
@@ -140,17 +149,16 @@ export default (options: Options, { root }: { root: string }) => ({
     },
     specifiers: ["marked-renderer/label", "marked-renderer/cjs-value"],
     load: {
-      // anchored to the absolute path (with forward slashes)
-      // (anchored to the absolute path with forward slashes; it also matches a CommonJS file the
-      // transform leaves alone)
-      // ("g": a stateful flag, tested once per file)
+      // anchored to the absolute path with forward slashes; it also matches a CommonJS file the
+      // transform leaves alone ("g": a stateful flag, tested once per file)
       filter: new RegExp("^" + here.replace(/\\\\/g, "/").replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&") + "/(label-node\\\\.mjs|suffix\\\\.mjs|helper\\\\.cjs)$", "g"),
       transform: (file, code) =>
         file.endsWith("suffix.mjs") ? code.replace("SUFFIX", "+") :
         file === nodeLabel ? code.replace("LABEL", options.label + " " + options.nodeSuffix) : undefined,
     },
   },
-})
+  }
+}
 `,
   // (suffix.mjs loads right after label-node.mjs: both match the filter)
   "marked-renderer/label-node.mjs": `import { suffix } from "./suffix.mjs"\nimport helper from "./helper.cjs"\nexport default "LABEL" + suffix + helper.suffix\n`,
@@ -158,7 +166,8 @@ export default (options: Options, { root }: { root: string }) => ({
   "marked-renderer/helper.cjs": `module.exports = { suffix: "!" }\n`,
   "marked-renderer/cjs-value.cjs": `module.exports = { value: "cjs" }\n`,
   "marked-renderer/shared.js": `export const headMode = "portal"\n`,
-  "marked-renderer/server.js": `import * as react from "gatsby/runtime/renderers/react-server"
+  // (core's runtime by a name the site did not install it under: Vite's alias resolves it)
+  "marked-renderer/server.js": `import * as react from "little-gatsby/runtime/renderers/react-server"
 export const renderBody = async (element, options) => {
   const { html, head } = await react.renderBody(element, options)
   return { html: html + "<!--marked:body-->", head }
@@ -171,10 +180,11 @@ export const renderHead = (element) => {
   const { html, head } = react.renderHead(element)
   return { html, head: head + '<meta name="marked-head" content="1"/>' }
 }
+// (with its own doctype)
 export const renderDocument = (element) =>
-  react.renderDocument(element).replace("<html", '<html data-renderer="marked"')
+  "<!DOCTYPE html>" + react.renderDocument(element).replace("<html", '<html data-renderer="marked"')
 `,
-  "marked-renderer/client.js": `import { mount as reactMount } from "gatsby/runtime/renderers/react-client"
+  "marked-renderer/client.js": `import { mount as reactMount } from "little-gatsby/runtime/renderers/react-client.js"
 export const mount = (element, container, options) => {
   window.__markedRendererMounted = true
   reactMount(element, container, options)
@@ -211,10 +221,23 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
     expect(log).toMatch(/2 workers/)
   })
 
+  it("gives the factory a reporter whose methods work detached", () => {
+    expect(log).toContain("marked: factory ran with from-options")
+  })
+
+  it("ignores onCreateWebpackConfig aliases for the renderer's own specifiers", () => {
+    expect(read("p7/index.html")).not.toContain("WRONG-ALIAS")
+    const assets = path.join(dir, "public/assets")
+    for (const f of fs.readdirSync(assets))
+      expect(fs.readFileSync(path.join(assets, f), "utf8"), f).not.toContain("WRONG-ALIAS")
+  })
+
   it("renders the body, the Head export and the document with the renderer's server module", () => {
     for (const i of [1, PAGES]) {
       const html = read(`p${i}/index.html`)
       expect(html).toContain('<html data-renderer="marked"')
+      // the renderer wrote the doctype: not a second one
+      expect(html.match(/<!doctype/gi)).toHaveLength(1)
       expect(html).toContain("<!--marked:body--></div>")
       expect(html).not.toContain("marked:split")
       // "portal" head mode (set by the shared module, although the site has React 19): the Head

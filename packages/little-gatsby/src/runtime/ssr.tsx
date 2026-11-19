@@ -308,7 +308,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       : html.replace("</head>", () => `${content}</head>`)
   let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
-  return { html: `<!DOCTYPE html>${out}`, staticQueryHashes: [...staticQueryUsage].sort() }
+  // (a renderer may write the doctype itself when it renders <html>)
+  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
+  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }
