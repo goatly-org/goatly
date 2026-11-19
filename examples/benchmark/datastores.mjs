@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Micro-benchmark of the node datastores with this site's real nodes.
 //
-//   node generate.mjs 2000 && gatsby build      # once: a build with the memory store (the node samples)
+//   node generate.mjs 2000 && DATASTORE=memory gatsby build   # once: the memory store's snapshot (the node samples)
 //   node datastores.mjs [--posts 100000] [memory logfile lmdb sqlite]
 //
 // Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/nodes.v8
