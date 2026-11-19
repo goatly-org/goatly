@@ -17,6 +17,43 @@ export const NODE_CODEC = {
   copyBuffers: true,
 } as const
 
+/** msgpackr's shared record structures */
+export type NodeStructures = {}[]
+
+/**
+ * A codec whose shared record structures are stored with the nodes (the logfile store; the LMDB
+ * and SQLite packages do the same). Stored structures reach msgpackr only through `load`
+ * (`getStructures`): msgpackr marks the structures it loads that way, e.g. the two-byte record ids
+ * from the 33rd structure on. Structures passed as the `structures` option are not marked, and nodes
+ * that use them can't be decoded after a reload or in a query worker.
+ */
+export function createStoredNodeCodec(options: {
+  /**
+   * The stored structures, called when msgpackr needs them (a query worker reads them again: the
+   * main thread may have added some). The writer returns a copy of its current list.
+   */
+  load: () => NodeStructures
+  /** called with all structures when new ones were added; false: they can't be saved (read-only) */
+  save: (structures: NodeStructures) => boolean
+}) {
+  const codec = new Packr({
+    ...NODE_CODEC,
+    getStructures: options.load,
+    saveStructures: options.save,
+  })
+  loadStructures(codec)
+  return codec
+}
+
+/**
+ * Loads a codec's stored structures now (packing any value merges them): a decode that has to load
+ * them continues with a plain Uint8Array copy of its input, and would return that node's Buffers as
+ * Uint8Arrays.
+ */
+export function loadStructures(codec: Packr) {
+  codec.pack(null)
+}
+
 /** a codec with record structures kept in memory (they are not persisted) */
 export function createMemoryNodeCodec() {
   return new Packr({ ...NODE_CODEC, structures: [], saveStructures: () => true })

@@ -72,20 +72,32 @@ export class MemoryDataStore implements DataStore {
     return node ? node.parent || null : undefined
   }
   setNode(node: Node, oldNode?: Node) {
-    this.store(this.codec.unpack(this.codec.pack(node)) as Node, oldNode)
+    let stored: Node
+    try {
+      stored = this.codec.unpack(this.codec.pack(node)) as Node
+    } catch (e) {
+      throw new Error(
+        `The memory datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
+    if (oldNode && oldNode.id !== node.id) this.deleteNode(oldNode)
+    // (keyed by the caller's id: the decoded one can be a slice of a larger string)
+    this.store(stored, node.id)
   }
   /** a node as the codec returns it */
-  private store(node: Node, oldNode?: Node) {
-    if (oldNode && oldNode.internal.type !== node.internal.type) {
-      this.byType.get(oldNode.internal.type)?.delete(oldNode.id)
-    }
-    this.nodes.set(node.id, node)
-    let m = this.byType.get(node.internal.type)
+  private store(node: Node, id: string) {
+    const type = node.internal.type
+    const previous = this.nodes.get(id)
+    // a new type: stored as a new node (the end of the insertion order, like in the other stores)
+    if (previous && previous.internal.type !== type) this.deleteNode(previous)
+    this.nodes.set(id, node)
+    let m = this.byType.get(type)
     if (!m) {
       m = new Map()
-      this.byType.set(node.internal.type, m)
+      this.byType.set(type, m)
     }
-    m.set(node.id, node)
+    m.set(id, node)
   }
   deleteNode(node: Node) {
     const existing = this.nodes.get(node.id)
@@ -122,8 +134,10 @@ export class MemoryDataStore implements DataStore {
         const c = await handle.read(chunk, 0, length, position + 4)
         if (c.bytesRead < length) throw new Error("truncated node cache")
         position += 4 + length
-        // (decoded nodes are stored as they are: the codec's values already)
-        for (const node of codec.unpack(chunk) as Node[]) this.store(node)
+        // (decoded nodes are stored as they are: the codec's values already; keyed by a flat copy
+        // of the id, the decoded one can be a slice of a larger string)
+        for (const node of codec.unpack(chunk) as Node[])
+          this.store(node, Buffer.from(node.id).toString())
       }
       return true
     } catch {

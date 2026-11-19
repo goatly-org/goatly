@@ -264,6 +264,33 @@ describe("SqliteDataStore", () => {
     next.close()
   })
 
+  it("keeps the writes and their record structures when a write fails", async () => {
+    const file = tmpFile()
+    const ds = new SqliteDataStore({ file })
+    await ds.load()
+    ds.setNode(node("a", "T", { first: { x: 1 } }))
+    ds.setNode(node("b", "T", { second: { y: 2 } }))
+    // the second row fails once (e.g. a full disk): the transaction is rolled back
+    const upsert = (ds as any).stmt.upsert
+    const run = upsert.run.bind(upsert)
+    let fail = true
+    upsert.run = (...args: unknown[]) => {
+      if (fail && args[0] === "b") {
+        fail = false
+        throw new Error("disk full")
+      }
+      return run(...args)
+    }
+    await expect(ds.persist()).rejects.toThrow("disk full")
+    await ds.persist()
+    ds.close()
+    const next = new SqliteDataStore({ file })
+    expect(await next.load()).toBe(true)
+    expect(next.getNode("a")?.first).toEqual({ x: 1 })
+    expect(next.getNode("b")?.second).toEqual({ y: 2 })
+    next.close()
+  })
+
   it("starts over when the database was written by another version", async () => {
     const file = tmpFile()
     const ds = new SqliteDataStore({ file })

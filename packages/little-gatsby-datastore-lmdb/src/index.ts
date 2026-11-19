@@ -173,11 +173,13 @@ export class LmdbDataStore {
 
   private createCodec(structures: Structures) {
     this.structures = structures
-    return new Packr({
+    const codec = new Packr({
       ...NODE_CODEC,
-      structures,
-      // (a query worker reads structures again that were added after it opened the database)
-      getStructures: () => (this.readonly ? this.storedStructures() : this.structures),
+      // Stored structures reach msgpackr only through getStructures: it marks the structures it
+      // loads that way (e.g. two-byte record ids from the 33rd structure on), not those passed as
+      // the `structures` option. A query worker reads them again (the main thread may have added
+      // some); the writer returns a copy of its list (msgpackr marks the array it merges).
+      getStructures: () => (this.readonly ? this.storedStructures() : [...this.structures]),
       saveStructures: (s: Structures) => {
         if (this.readonly) return false
         this.structures = s
@@ -185,6 +187,10 @@ export class LmdbDataStore {
         return true
       },
     })
+    // (loads the stored structures now: a decode that has to load them continues with a plain
+    // Uint8Array copy of its input, and would return that node's Buffers as Uint8Arrays)
+    codec.pack(null)
+    return codec
   }
 
   private storedStructures(): Structures {
@@ -221,13 +227,11 @@ export class LmdbDataStore {
     try {
       this.env!.transactionSync(() => {
         // the record structures the nodes use, in the same transaction
-        if (this.structuresChanged) {
+        if (this.structuresChanged)
           this.meta.putSync(
             "structures",
             this.structures.map((s) => (Array.isArray(s) ? [...s] : s)),
           )
-          this.structuresChanged = false
-        }
         for (const [id, { data, row, stored }] of this.pending) {
           const key = keyOf(id)
           if (data && row) {
@@ -247,6 +251,8 @@ export class LmdbDataStore {
         cause: e,
       })
     }
+    // (after the commit: a rolled back transaction keeps the writes and the structures buffered)
+    this.structuresChanged = false
     // later reads get what was written, like a query worker would (mutating a node without
     // setting it again does not change the stored node)
     for (const id of this.pending.keys()) this.cache.delete(id)
@@ -271,7 +277,9 @@ export class LmdbDataStore {
 
   private read(id: string): Node | undefined {
     this.open()
-    const data = this.nodes.get(keyOf(id))
+    // lmdb-js's reusable read buffer, decoded right away: the codec copies what it keeps (strings,
+    // binary values with copyBuffers)
+    const data = this.nodes.getBinaryFast(keyOf(id))
     return data ? this.decode(data) : undefined
   }
 
@@ -378,8 +386,8 @@ export class LmdbDataStore {
     this.open()
     let data: Buffer
     try {
-      // (a copy: the codec reuses its buffer)
-      data = Buffer.from(this.codec.pack(node))
+      // (the codec's output: msgpackr does not write into it again)
+      data = this.codec.pack(node)
     } catch (e) {
       throw new Error(
         `The lmdb datastore could not serialize node "${node.id}" (${node.internal.type}): ${(e as Error).message}`,
@@ -397,8 +405,12 @@ export class LmdbDataStore {
     }
     const stored = this.pending.has(id) ? this.pending.get(id)!.stored : entry?.seq
     if (entry) {
-      entry.parent = parentOf(node)
-      entry.digest = digestOf(node)
+      // (a string only when it changed: strings of a decoded node can be slices that keep a larger
+      // string alive)
+      const parent = parentOf(node)
+      if (entry.parent !== parent) entry.parent = parent
+      const digest = digestOf(node)
+      if (entry.digest !== digest) entry.digest = digest
     } else {
       entry = { type, parent: parentOf(node), digest: digestOf(node), seq: ++this.seq }
       this.entries.set(id, entry)

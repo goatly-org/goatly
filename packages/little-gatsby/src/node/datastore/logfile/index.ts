@@ -4,7 +4,7 @@ import path from "node:path"
 import { isMainThread } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import type { Node } from "../../types"
-import { NODE_CODEC } from "../codec"
+import { createStoredNodeCodec } from "../codec"
 import type { DataStore } from "../types"
 import { NodeCache } from "./cache"
 import {
@@ -109,7 +109,7 @@ const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
  */
 interface PendingWrite {
-  /** the encoded node (a copy: the codec reuses its buffer) */
+  /** the encoded node (the codec's output: msgpackr does not write into it again) */
   data: Buffer
   type: string
   parent: string | null
@@ -197,12 +197,11 @@ export class LogFileDataStore implements DataStore {
 
   private createCodec(structures: Structure[]) {
     this.structures = structures
-    return new Packr({
-      ...NODE_CODEC,
-      structures,
-      getStructures: () => this.structures,
-      saveStructures: (s: Structure[]) => {
-        this.structures = s
+    return createStoredNodeCodec({
+      // (a copy: msgpackr marks the array it merges)
+      load: () => [...this.structures],
+      save: (s) => {
+        this.structures = s as Structure[]
         return !this.readonly
       },
     })
@@ -529,7 +528,7 @@ export class LogFileDataStore implements DataStore {
     const type = node.internal.type
     let data: Buffer
     try {
-      data = Buffer.from(this.codec.pack(node))
+      data = this.codec.pack(node)
     } catch (e) {
       throw new Error(
         `The logfile datastore could not serialize node "${id}" (${type}): ${(e as Error).message}`,
@@ -547,12 +546,14 @@ export class LogFileDataStore implements DataStore {
     }
     this.changed.add(id)
     this.idsOf(type).add(id)
+    // (a string only when it changed: strings of a decoded node can be slices that keep a larger
+    // string alive)
     const parent = parentOf(node)
-    if (parent) this.parents.set(id, parent)
-    else this.parents.delete(id)
+    if (!parent) this.parents.delete(id)
+    else if (this.parents.get(id) !== parent) this.parents.set(id, parent)
     const digest = digestOf(node)
-    if (digest) this.digests.set(id, digest)
-    else this.digests.delete(id)
+    if (!digest) this.digests.delete(id)
+    else if (this.digests.get(id) !== digest) this.digests.set(id, digest)
     const counter = node.internal.counter
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
     this.pending.set(id, { data, type, parent, digest })
