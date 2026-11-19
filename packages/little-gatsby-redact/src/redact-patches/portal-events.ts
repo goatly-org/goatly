@@ -18,6 +18,14 @@ import type { RedactPatch } from "../redact-patches"
  * skipped: for an element that is a DOM ancestor of the target but not a React ancestor, or an
  * enter/leave that React would not dispatch. Each file works without the other: without the
  * renderer's patch nothing is skipped, without dom.js's patch only the skipping is missing.
+ *
+ * For the patch of controlled fields (controlled-inputs.ts), the renderer also gives the React path
+ * of an event's target (`document.__lgPortalPath(e, target)`, null when the event crosses no
+ * portal), and when a portal ancestor's handler stops the propagation it restores the target like
+ * dom.js does (`target.__lgr`; the document's listener does not see the event then), except after
+ * a capture handler other than onChangeCapture: React runs those before its change plugin, and a
+ * stop there means React neither calls onChange nor restores. The patches only share these
+ * properties, so each works without the other.
  */
 
 /** the patch of dist/dom/features/portal/full.js (plain JS, self-contained) */
@@ -49,6 +57,7 @@ function lgRegisterPortal(fiber) {
     const doc = container.ownerDocument || container;
     if (!doc.__lgPortalSkip) {
       doc.__lgPortalSkip = lgSkip;
+      doc.__lgPortalPath = lgReactPath;
       doc.addEventListener("mouseout", lgOnOut, true);
       doc.addEventListener("pointerout", lgOnOut, true);
       doc.addEventListener("mouseover", lgOnOver, true);
@@ -135,6 +144,14 @@ function lgInfo(e, node) {
     cache.set(node, info = lgPath(node));
   return info;
 }
+function lgReactPath(e, node) {
+  try {
+    const info = lgInfo(e, node);
+    return info ? info.list : null;
+  } catch {
+    return null;
+  }
+}
 function lgInside(e, node, el) {
   if (!node || typeof node.nodeType !== "number")
     return false;
@@ -176,8 +193,11 @@ function lgCall(nodes, e, type, capture, outermostFirst, overrides) {
       } finally {
         event.currentTarget = null;
       }
-      if (!overrides && event.isPropagationStopped())
+      if (!overrides && event.isPropagationStopped()) {
+        if ((!capture || name === "onChangeCapture") && e.target && e.target.__lgr)
+          e.target.__lgr(e);
         return;
+      }
     }
   }
 }

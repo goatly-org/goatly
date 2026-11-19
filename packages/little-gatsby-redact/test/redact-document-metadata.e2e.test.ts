@@ -77,6 +77,29 @@ out.stream = await new Promise((resolve, reject) => {
   )
   pipe({ write: (c) => void chunks.push(String(c)), end: () => resolve(chunks.join("")), destroy: reject })
 })
+// a boundary inside a fallback whose content resolves before or after the real content
+const wait = (ms) => {
+  let done = false, promise
+  return function Wait({ children }) {
+    if (!done) throw (promise ??= new Promise((resolve) => setTimeout(() => { done = true; resolve() }, ms)))
+    return children
+  }
+}
+for (const [name, outerMs, innerMs] of [["fallbackFirst", 40, 10], ["fallbackLater", 10, 40]]) {
+  const Outer = wait(outerMs), Inner = wait(innerMs)
+  out[name] = await new Promise((resolve, reject) => {
+    const chunks = []
+    const { pipe } = renderToPipeableStream(
+      h("main", null, h(Suspense, {
+        fallback: h("div", null, h(Suspense, { fallback: "…" }, h(Inner, null,
+          h("title", null, "Fallback title"), h("meta", { name: "fallback-meta", content: "f" }), "in fallback",
+        ))),
+      }, h(Outer, null, h("title", null, "Real"), "real"))),
+      { onShellError: reject },
+    )
+    pipe({ write: (c) => void chunks.push(String(c)), end: () => resolve(chunks.join("")), destroy: reject })
+  })
+}
 console.log(JSON.stringify(out))
 `
   let out: Record<string, string>
@@ -124,6 +147,15 @@ console.log(JSON.stringify(out))
     expect(out.stream).toMatch(
       /<title>Late<\/title><div hidden id="S:\d+"><section>late<\/section>/,
     )
+  })
+
+  it("leaves out the metadata of a boundary inside a fallback, whenever it resolves", () => {
+    for (const html of [out.fallbackFirst, out.fallbackLater]) {
+      expect(html).toContain("in fallback") // the boundary is streamed
+      expect(html).not.toContain("Fallback title")
+      expect(html).not.toContain("fallback-meta")
+      expect(html).toMatch(/<title>Real<\/title><div hidden id="S:\d+">real<\/div>/)
+    }
   })
 
   it.runIf(hasBun)("renders the same when Bun loads Redact", () => {
@@ -256,6 +288,147 @@ export default function MetaClient() {
 
 export const Head = () => <title>Head title</title>
 `,
+  // a <title> with several children: the server writes one text, the browser has one per child
+  "src/pages/meta-parts.tsx": `import { useState } from "react"
+import { Link } from "gatsby"
+
+export default function MetaParts() {
+  const [name, setName] = useState("Parts")
+  return (
+    <main>
+      <title>{name} | Site</title>
+      <script
+        id="meta-probe"
+        dangerouslySetInnerHTML={{ __html: 'window.__ssrTitle=document.querySelector("title")' }}
+      />
+      <button id="rename" onClick={() => setName("Renamed")}>rename</button>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // ... and its first text differs in the browser
+  "src/pages/meta-parts-differ.tsx": `import { Link } from "gatsby"
+
+export default function MetaPartsDiffer() {
+  return (
+    <main>
+      <title>{typeof window === "undefined" ? "Server" : "Browser"} | Site</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // ... and the browser renders less of it
+  "src/pages/meta-parts-fewer.tsx": `import { Link } from "gatsby"
+
+export default function MetaPartsFewer() {
+  return (
+    <main>
+      <title>Fewer{typeof window === "undefined" ? " | Site" : null}</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // a <title> with suppressHydrationWarning whose text differs: the browser's is used, no error
+  "src/pages/meta-shw-empty.tsx": `import { Link } from "gatsby"
+
+export default function MetaShwEmpty() {
+  return (
+    <main>
+      <title suppressHydrationWarning>{typeof window === "undefined" ? "" : "Client only"}</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  "src/pages/meta-shw-prefix.tsx": `import { Link } from "gatsby"
+
+export default function MetaShwPrefix() {
+  return (
+    <main>
+      <title suppressHydrationWarning>{typeof window === "undefined" ? "Shorter text" : "Shorter"}</title>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // React.lazy outside any Suspense boundary: hydration suspends at the root and is retried
+  "src/components/meta-retry-panel.tsx": `export default function MetaRetryPanel() {
+  return <section id="meta-retry-panel">panel</section>
+}
+`,
+  "src/pages/meta-retry.tsx": `import { lazy } from "react"
+import { Link } from "gatsby"
+
+const MetaRetryPanel = lazy(() => import("../components/meta-retry-panel"))
+
+export default function MetaRetry() {
+  return (
+    <main>
+      <title>{"Retry"} | Site</title>
+      <meta name="description" content="Retry description" />
+      <link rel="canonical" href="https://example.com/meta-retry/" />
+      <script
+        id="meta-probe"
+        dangerouslySetInnerHTML={{
+          __html: 'window.__ssrMeta=[...document.head.querySelectorAll("title,meta[name=description],link[rel=canonical]")]',
+        }}
+      />
+      <MetaRetryPanel />
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // metas named like html.js's viewport and a plugin's (onRenderBody), with other content
+  "src/pages/meta-viewport.tsx": `import { Link } from "gatsby"
+
+export default function MetaViewport() {
+  return (
+    <main>
+      <meta name="viewport" content="width=500" />
+      <meta name="from-ssr" content="page" />
+      <script
+        id="meta-probe"
+        dangerouslySetInnerHTML={{
+          __html: 'window.__staticMeta=[...document.head.querySelectorAll("meta[name=viewport],meta[name=from-ssr]")].filter((e)=>!/width=500|page/.test(e.content))',
+        }}
+      />
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // no metadata of its own; a static <title> in <head> (onPreRenderHTML, see gatsby-ssr.tsx)
+  "src/pages/meta-static.tsx": `import { Link } from "gatsby"
+
+export default function MetaStatic() {
+  return (
+    <main>
+      <Link id="to-equal" to="/meta-equal/">Equal</Link>
+      ${LINKS}
+    </main>
+  )
+}
+`,
+  // the same <meta>/<link> as html.js and onRenderBody, and a <title>
+  "src/pages/meta-equal.tsx": `import { Link } from "gatsby"
+
+export default function MetaEqual() {
+  return (
+    <main>
+      <title>Equal</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+      <meta name="from-ssr" content="onRenderBody" />
+      <link rel="icon" href="/icon.svg" />
+      <Link id="to-static" to="/meta-static/">Static</Link>
+      ${LINKS}
+    </main>
+  )
+}
+`,
   // rendered by a replaceRenderer with renderToString (see gatsby-ssr.tsx below)
   "src/pages/meta-replace.tsx": `import { Link } from "gatsby"
 
@@ -273,6 +446,10 @@ export default function MetaReplace() {
 ${fs.readFileSync(path.join(fixture, "gatsby-ssr.tsx"), "utf8")}
 export const replaceRenderer: GatsbySSR["replaceRenderer"] = ({ bodyComponent, replaceBodyHTMLString, pathname }) => {
   if (pathname === "/meta-replace/") replaceBodyHTMLString(renderToString(bodyComponent as any))
+}
+export const onPreRenderHTML: GatsbySSR["onPreRenderHTML"] = ({ pathname, getHeadComponents, replaceHeadComponents }) => {
+  if (pathname === "/meta-static/")
+    replaceHeadComponents([<title key="static-title">Static</title>, ...(getHeadComponents() as any[])])
 }
 `,
 }
@@ -534,6 +711,154 @@ describe("e2e: document metadata with Redact", () => {
       expect((await metadata(page)).head).toEqual(META_B)
       await page.close()
     })
+
+    it("adopts the server's elements when hydration suspends at the root and is retried", async () => {
+      const { page, errors } = await load("/meta-retry/")
+      await page.waitForSelector("#meta-retry-panel")
+      expect(await hydrated(page)).toBe(true)
+      const META = [
+        "<title>Retry | Site</title>",
+        '<meta name="description" content="Retry description">',
+        '<link rel="canonical" href="https://example.com/meta-retry/">',
+      ]
+      expect(await metadata(page)).toMatchObject({ title: "Retry | Site", head: META, body: [] })
+      // the elements the HTML parser created, no copies next to them
+      expect(
+        await page.evaluate(() => {
+          const w = window as any
+          return (
+            w.__ssrMeta.length === 3 &&
+            w.__ssrMeta.every((e: Element) => e.isConnected && e.parentNode === document.head)
+          )
+        }),
+      ).toBe(true)
+      // the component unmounts: none of them stay behind
+      await navigate(page, "#to-b", "Meta B")
+      expect((await metadata(page)).head).toEqual(META_B)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("hydrates a <title> with several children", async () => {
+      const { page, errors } = await load("/meta-parts/")
+      expect(await hydrated(page)).toBe(true)
+      expect(await metadata(page)).toMatchObject({
+        title: "Parts | Site",
+        head: ["<title>Parts | Site</title>"],
+        body: [],
+      })
+      expect(
+        await page.evaluate(() => (window as any).__ssrTitle === document.querySelector("title")),
+      ).toBe(true)
+      await page.click("#rename")
+      await expect.poll(async () => (await metadata(page)).title).toBe("Renamed | Site")
+      expect((await metadata(page)).head).toEqual(["<title>Renamed | Site</title>"])
+      await navigate(page, "#to-b", "Meta B")
+      expect((await metadata(page)).head).toEqual(META_B)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("hydrates a <title> whose children differ in the browser (fixed in place)", async () => {
+      for (const [p, title] of [
+        ["/meta-parts-differ/", "Browser | Site"],
+        ["/meta-parts-fewer/", "Fewer"],
+        // suppressHydrationWarning: the browser's text too (React sets a hoisted title's text)
+        ["/meta-shw-empty/", "Client only"],
+        ["/meta-shw-prefix/", "Shorter"],
+      ]) {
+        const { page } = await load(p)
+        expect(await hydrated(page), p).toBe(true)
+        expect(await metadata(page), p).toMatchObject({
+          title,
+          head: [`<title>${title}</title>`],
+          body: [],
+        })
+        await navigate(page, "#to-b", "Meta B")
+        expect((await metadata(page)).head, p).toEqual(META_B)
+        await page.close()
+      }
+    })
+
+    it("adopts the component's <meta>, not html.js's or a plugin's with the same name", async () => {
+      const { page, errors } = await load("/meta-viewport/")
+      expect(await hydrated(page)).toBe(true)
+      const metas = () =>
+        page.evaluate(() => {
+          const w = window as any
+          return {
+            staticKept:
+              w.__staticMeta.length === 2 && w.__staticMeta.every((e: Element) => e.isConnected),
+            head: [
+              ...document.head.querySelectorAll("meta[name=viewport], meta[name=from-ssr]"),
+            ].map((e) => e.outerHTML),
+          }
+        })
+      const STATIC = [
+        '<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">',
+        '<meta name="from-ssr" content="onRenderBody">',
+      ]
+      const state = await metas()
+      expect(state.staticKept).toBe(true)
+      expect(state.head).toEqual(
+        expect.arrayContaining([
+          ...STATIC,
+          '<meta name="viewport" content="width=500">',
+          '<meta name="from-ssr" content="page">',
+        ]),
+      )
+      expect(state.head).toHaveLength(4)
+      // the component unmounts: its metas go, html.js's and the plugin's stay
+      await navigate(page, "#to-b", "Meta B")
+      expect(await metas()).toEqual({ staticKept: true, head: STATIC })
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("keeps the page's own <title>, <meta> and <link> when a component mounts and unmounts equal ones", async () => {
+      const { page, errors } = await load("/meta-static/")
+      const own = () =>
+        page.evaluate(() => {
+          const w = window as any
+          w.__own ??= [
+            ...document.head.querySelectorAll(
+              'title, meta[name="viewport"], meta[name="from-ssr"], link[rel="icon"]',
+            ),
+          ]
+          return {
+            kept: w.__own.length === 4 && w.__own.every((e: Element) => e.isConnected),
+            head: [
+              ...document.head.querySelectorAll(
+                'title, meta[name="viewport"], meta[name="from-ssr"], link[rel="icon"]',
+              ),
+            ].map((e) => e.outerHTML),
+          }
+        })
+      const OWN = [
+        '<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">',
+        '<link rel="icon" href="/icon.svg">',
+        '<meta name="from-ssr" content="onRenderBody">',
+        "<title>Static</title>",
+      ]
+      expect((await own()).head.toSorted()).toEqual(OWN.toSorted())
+      expect(await page.evaluate(() => document.title)).toBe("Static")
+      await page.evaluate(() => ((window as any).__noReload = true))
+      // client-rendered: the component's elements are added next to the page's (like React)
+      await navigate(page, "#to-equal", "Equal")
+      let state = await own()
+      expect(state.kept).toBe(true)
+      expect(state.head.toSorted()).toEqual(
+        [...OWN, ...OWN.slice(0, 3), "<title>Equal</title>"].toSorted(),
+      )
+      // ... and removed again, the page's stay
+      await navigate(page, "#to-static", "Static")
+      state = await own()
+      expect(state.kept).toBe(true)
+      expect(state.head.toSorted()).toEqual(OWN.toSorted())
+      expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+      expect(errors).toEqual([])
+      await page.close()
+    })
   })
 
   describe("in develop", () => {
@@ -575,6 +900,39 @@ describe("e2e: document metadata with Redact", () => {
         await browser.close()
       }
     })
+
+    it.skipIf(!chromium)(
+      "hydrates a <title> with several children, one with suppressHydrationWarning, a retried hydration and a <meta> named like html.js's without errors",
+      async () => {
+        const browser = await chromium.launch()
+        try {
+          for (const [p, title] of [
+            ["/meta-parts/", "Parts | Site"],
+            // suppressHydrationWarning: the browser's text, without a hydration error
+            ["/meta-shw-empty/", "Client only"],
+            ["/meta-shw-prefix/", "Shorter"],
+            ["/meta-retry/", "Retry | Site"],
+            ["/meta-viewport/", ""],
+          ] as const) {
+            const { page, errors } = await newPage(browser, { warnings: true })
+            await page.goto(`${base}${p}`)
+            await page.waitForFunction(() => (window as any).__initialClientRender === true)
+            if (p === "/meta-retry/") await page.waitForSelector("#meta-retry-panel")
+            expect(await hydrated(page), p).toBe(true)
+            const state = await metadata(page)
+            expect(state.title, p).toBe(title)
+            expect(
+              state.head.filter((e: string) => e.startsWith("<title")),
+              p,
+            ).toEqual(title ? [`<title>${title}</title>`] : [])
+            expect(errors, p).toEqual([])
+            await page.close()
+          }
+        } finally {
+          await browser.close()
+        }
+      },
+    )
 
     it.skipIf(!chromium)("updates the metadata with Fast Refresh", async () => {
       const file = path.join(dir, "src/pages/meta-b.tsx")
