@@ -18,6 +18,7 @@ import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
+import { updateGraphQLEnv } from "./graphql-env"
 
 /** files warned about an exported query outside a page component (once per process) */
 const warnedNonPageQueries = new Set<string>()
@@ -38,6 +39,8 @@ export interface CompiledQueries {
   staticQueries: Map<string, StaticQueryInfo>
   /** static query hashes used directly in each file */
   staticQueriesByFile: Map<string, string[]>
+  /** all fragments by name (global, like in Gatsby), from tags and `graphql()` calls */
+  fragments: Map<string, { def: FragmentDefinitionNode; file: string }>
   errors: number
 }
 
@@ -86,20 +89,23 @@ export async function extractAndCompileQueries(): Promise<CompiledQueries> {
   const componentPaths = [...state.components.keys()].map((c) => c.split("?")[0]!)
   await apiRunnerNode("onPreExtractQueries", {})
   const files = await findQueryFiles(siteDir, pluginDirs, componentPaths)
-  return compileFiles(files, componentPaths)
+  const result = await compileFiles(files, componentPaths)
+  await updateGraphQLEnv(result.fragments)
+  return result
 }
 
 export async function compileFiles(
   files: string[],
   componentPaths: string[],
 ): Promise<CompiledQueries> {
+  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
   const result: CompiledQueries = {
     pageQueries: new Map(),
     staticQueries: new Map(),
     staticQueriesByFile: new Map(),
+    fragments,
     errors: 0,
   }
-  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
 

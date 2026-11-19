@@ -38,6 +38,84 @@ describe("query extraction", () => {
     expect(out.code).not.toContain("graphql`")
     expect(out.code).toMatch(/export const query = "\d+"/)
   })
+  describe("graphql() calls (gql.tada's form)", () => {
+    const calls = `
+import { graphql, useStaticQuery, StaticQuery } from "gatsby"
+const Frag = graphql(\`fragment Frag on MarkdownRemark { html }\`)
+const sq = graphql("query Named { site { id } }")
+export default function Page() {
+  const a = useStaticQuery(graphql(\`{ site { siteMetadata { title } } }\`))
+  const b = useStaticQuery(sq as never)
+  return <StaticQuery query={graphql(\`{ allFile { totalCount } }\`)} render={(d) => d} />
+}
+export const query = graphql(\`query PageQuery($id: String!) { markdownRemark(id: { eq: $id }) { ...Frag } }\`, [Frag])
+`
+    it("classifies them like tags, with the same hashes", () => {
+      const { tags, error } = extractFromSource("/site/src/pages/x.tsx", calls)
+      expect(error).toBeUndefined()
+      expect(tags.map((t) => [t.kind, t.exportName])).toEqual([
+        ["fragment", undefined],
+        ["static", undefined],
+        ["static", undefined],
+        ["static", undefined],
+        ["page", "query"],
+      ])
+      const tagged = extractFromSource("/site/src/pages/x.tsx", source).tags
+      expect(tags.find((t) => t.kind === "page")!.hash).toBe(
+        tagged.find((t) => t.kind === "page")!.hash,
+      )
+    })
+    it("compiles them away, including the fragments argument", () => {
+      const out = transformGraphQLTags(calls, "/site/src/pages/x.tsx", {
+        virtualPrefix: "virtual:sq/",
+      })!
+      expect(out.code).not.toMatch(/graphql\(/)
+      expect(out.code).toMatch(/export const query = "\d+"\n/)
+      expect(out.code).toMatch(/const Frag = "\d+"/)
+      expect(out.code).toMatch(/const sq = __lg_sq_\d+/)
+      expect(out.code).toMatch(/useStaticQuery\(__lg_sq_\d+\)/)
+    })
+    it("compiles a document nested in another one's fragments with the outer one", () => {
+      const code = `import { graphql } from "gatsby"
+export const query = graphql(\`query P { a { ...F } }\`, [graphql(\`fragment F on A { b }\`)])`
+      const { tags } = extractFromSource("/site/src/pages/x.tsx", code)
+      expect(tags.map((t) => t.kind)).toEqual(["page", "fragment"])
+      const out = transformGraphQLTags(code, "/site/src/pages/x.tsx", { virtualPrefix: "v:" })!
+      expect(out.code).toMatch(/export const query = "\d+"$/)
+    })
+    it("recognizes namespace imports, aliases and TypeScript wrappers", () => {
+      const code = `import * as Gatsby from "little-gatsby"
+import { graphql as gql } from "gatsby"
+export const query = (gql(\`{ a }\`) as unknown)!
+const s = Gatsby.graphql(\`{ b }\`) satisfies unknown`
+      const { tags } = extractFromSource("/a.tsx", code)
+      expect(tags.map((t) => [t.text, t.exportName])).toEqual([
+        ["{ a }", "query"],
+        ["{ b }", undefined],
+      ])
+    })
+    it("leaves graphql() functions of other modules and shadowing bindings alone", () => {
+      const other = `import { graphql } from "gql.tada"\nconst q = graphql(\`query { a }\`)`
+      expect(extractFromSource("/a.ts", other).tags).toEqual([])
+      // Gatsby accepts a global graphql tag, but not a global graphql() function
+      expect(extractFromSource("/a.ts", "const q = graphql(`query { a }`)").tags).toEqual([])
+      const shadowed = `import { graphql } from "gatsby"
+export const createPages = async ({ graphql }) => graphql(\`{ a }\`)
+function run(graphql) { return graphql(\`{ b }\`) }
+const f = () => { const graphql = (q) => q; return graphql(\`{ c }\`) }
+try {} catch (graphql) { graphql(\`{ d }\`) }
+export const query = graphql(\`{ e }\`)`
+      expect(extractFromSource("/a.ts", shadowed).tags.map((t) => t.text)).toEqual(["{ e }"])
+    })
+    it("requires a string literal as the first argument", () => {
+      const code = `import { graphql } from "gatsby"\nconst q = graphql(\`query { \${field} }\`)`
+      expect(extractFromSource("/a.ts", code).error?.message).toMatch(
+        /first argument of graphql\(\) must be a string literal/,
+      )
+      const variable = `import { graphql } from "gatsby"\nconst q = graphql(text)`
+      expect(extractFromSource("/a.ts", variable).error).toBeDefined()
+    })
+  })
   it("keeps <html>/<body> inside react-helmet's <Helmet>, which reads them as props", () => {
     const code = `import { Helmet } from "react-helmet"
 export const Seo = ({ lang }) => <Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>

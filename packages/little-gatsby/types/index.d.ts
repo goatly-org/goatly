@@ -15,7 +15,13 @@ import type { GraphQLOutputType } from "graphql"
 import type { Root as JoiRoot, ObjectSchema } from "joi"
 import type { IncomingMessage, ServerResponse } from "http"
 import type { Reporter } from "./reporter"
+import type { DocumentDecoration, ResultOf, VariablesOf } from "gql.tada"
+import type { GraphQLData, GraphQLDocument, GraphQLResultOf } from "./graphql-tada"
 export type { Reporter }
+/** The result type of a `graphql()` document: `ResultOf<typeof query>` */
+export type { ResultOf }
+/** The variables type of a `graphql()` document: `VariablesOf<typeof query>` */
+export type { VariablesOf }
 
 /** Minimal OpenTracing span (tracing is a no-op in little-gatsby) */
 export interface Span {
@@ -144,7 +150,20 @@ export class StaticQueryDocument {
  *
  * @see https://www.gatsbyjs.com/docs/how-to/querying-data/use-static-query/
  */
-export const useStaticQuery: <TData = any>(query: StaticQueryDocument) => TData
+export function useStaticQuery<
+  TData = never,
+  TQuery extends StaticQueryDocument | DocumentDecoration<any, any> =
+    | StaticQueryDocument
+    | DocumentDecoration<any, any>,
+>(
+  query: TQuery,
+): [TData] extends [never]
+  ? TQuery extends StaticQueryDocument
+    ? any
+    : TQuery extends DocumentDecoration<infer Result, any>
+      ? Result
+      : any
+  : TData
 
 export const parsePath: (path: string) => WindowLocation
 
@@ -193,7 +212,7 @@ export type PageProps<
   pageResources: {
     component: React.Component
     json: {
-      data: DataType
+      data: GraphQLData<DataType>
       pageContext: PageContextType
     }
     page: {
@@ -218,8 +237,9 @@ export type PageProps<
    * export default (props: IndexPageProps) => {
    *   ..
    *
+   * With a `graphql()` query, its type gives the type of `data`: `PageProps<typeof query>`.
    */
-  data: DataType
+  data: GraphQLData<DataType>
   /**
    * A context object which is passed in during the creation of the page. Can be extended if you are using
    * `createPage` yourself using generics:
@@ -253,9 +273,10 @@ export type HeadProps<DataType = object, PageContextType = object, ServerDataTyp
   /** The URL parameters when the page has a `matchPath` */
   params: Record<string, string>
   /**
-   * Data passed into the page via an exported GraphQL query.
+   * Data passed into the page via an exported GraphQL query (`HeadProps<typeof query>` with a
+   * `graphql()` query).
    */
-  data: DataType
+  data: GraphQLData<DataType>
   /**
    * A context object which is passed in during the creation of the page.
    */
@@ -363,7 +384,7 @@ export class PageRenderer extends React.Component<PageRendererProps> {}
 type RenderCallback<T = any> = (data: T) => React.ReactNode
 
 export interface StaticQueryProps<T = any> {
-  query: StaticQueryDocument
+  query: StaticQueryDocument | DocumentDecoration<T, any>
   render?: RenderCallback<T>
   children?: RenderCallback<T>
 }
@@ -387,7 +408,24 @@ export class StaticQuery<T = any> extends React.Component<StaticQueryProps<T>> {
  *
  * @see https://www.gatsbyjs.com/docs/page-query#how-does-the-graphql-tag-work
  */
-export const graphql: (query: TemplateStringsArray) => StaticQueryDocument
+export interface GraphQLFunction {
+  /** Gatsby's tagged template: `graphql\`query { ... }\`` (its result type is not known). */
+  (query: TemplateStringsArray): StaticQueryDocument
+  /**
+   * gql.tada's form: `graphql(\`query { ... }\`)`, typed with the site's schema and fragments (from
+   * the declaration file little-gatsby generates, `src/graphql-env.d.ts` in TypeScript sites).
+   * All fragments of the site can be spread by name, like with tags; fragment documents can also be
+   * passed as the second argument. Compiled away like the tags.
+   */
+  <
+    const Source extends string,
+    const Fragments extends readonly DocumentDecoration<any, any>[] = [],
+  >(
+    source: Source,
+    fragments?: Fragments,
+  ): GraphQLDocument<Source, Fragments>
+}
+export const graphql: GraphQLFunction
 
 export interface GraphQLTypegenOptions {
   typesOutputPath?: string
@@ -499,6 +537,12 @@ export interface GatsbyConfig {
   renderer?: RendererDescriptor
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
+  /**
+   * The declaration file that types `graphql()` queries with gql.tada, written when the queries are
+   * extracted (default: for sites with a tsconfig.json, at `src/graphql-env.d.ts`). `false` turns it
+   * off, `true` generates it without a tsconfig.json, `outputPath` moves it.
+   */
+  gqlTada?: boolean | { outputPath?: string }
 }
 
 /** A renderer for the `renderer` option of gatsby-config (plain data: worker threads get it too). */
@@ -1074,6 +1118,14 @@ export interface PluginOptions {
 export type PluginCallback<R = any> = (err: Error | null, result?: R) => void
 
 export interface CreatePagesArgs extends ParentSpanPluginArgs {
+  /** The type of `data` follows from a query string literal, or is given as `TData`. */
+  graphql<const Query extends string>(
+    query: Query,
+    variables?: Record<string, unknown>,
+  ): Promise<{
+    errors?: any
+    data?: GraphQLResultOf<Query>
+  }>
   graphql<TData, TVariables = any>(
     query: string,
     variables?: TVariables,
@@ -1427,6 +1479,14 @@ interface ActionOptions {
 }
 
 export interface BuildArgs extends ParentSpanPluginArgs {
+  /** The type of `data` follows from a query string literal, or is given as `TData`. */
+  graphql<const Query extends string>(
+    query: Query,
+    variables?: Record<string, unknown>,
+  ): Promise<{
+    errors?: any
+    data?: GraphQLResultOf<Query>
+  }>
   graphql<TData, TVariables = any>(
     query: string,
     variables?: TVariables,

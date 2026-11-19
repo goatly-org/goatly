@@ -71,11 +71,107 @@ function quickNames(text: string) {
   return { operationNames, fragmentNames }
 }
 
+/** TypeScript-only wrappers of an expression (`graphql(...) as X`, `(graphql(...))!`, …) */
+const EXPRESSION_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  "ParenthesizedExpression",
+])
+
+function unwrapExpression(node: any): any {
+  while (node && EXPRESSION_WRAPPERS.has(node.type)) node = node.expression
+  return node
+}
+
+/** The names a binding pattern (`a`, `{ a, b: c }`, `[a, ...b]`, `a = 1`) declares. */
+function patternNames(pattern: any, out: string[] = []): string[] {
+  if (!pattern || typeof pattern !== "object") return out
+  switch (pattern.type) {
+    case "Identifier":
+      out.push(pattern.name)
+      break
+    case "ObjectPattern":
+      for (const prop of pattern.properties ?? [])
+        patternNames(prop.type === "RestElement" ? prop.argument : prop.value, out)
+      break
+    case "ArrayPattern":
+      for (const el of pattern.elements ?? []) patternNames(el, out)
+      break
+    case "AssignmentPattern":
+      patternNames(pattern.left, out)
+      break
+    case "RestElement":
+      patternNames(pattern.argument, out)
+      break
+    case "TSParameterProperty":
+      patternNames(pattern.parameter, out)
+      break
+  }
+  return out
+}
+
+const FUNCTION_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+])
+
 /**
- * Extracts `graphql` tagged templates from a JS/TS module using oxc.
- * Classification follows Gatsby: tags passed to `useStaticQuery()` / `<StaticQuery query>`
- * are static queries, other tags containing an operation are page queries, and
- * fragment-only tags are fragments.
+ * Source ranges of the functions (and catch clauses) that declare one of `names` themselves – as a
+ * parameter or a declaration in their body outside nested functions (block scoping is not
+ * distinguished). A `graphql(...)` call inside such a range calls that binding, not the import.
+ */
+function shadowingRanges(program: any, names: Set<string>): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  const scopes: any[] = []
+  const bindsInScope = (declared: string[]) => {
+    const scope = scopes[scopes.length - 1]
+    if (scope && declared.some((n) => names.has(n))) ranges.push([scope.start, scope.end])
+  }
+  const visit = (node: any) => {
+    if (!node || typeof node !== "object") return
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child)
+      return
+    }
+    if (typeof node.type !== "string") return
+    const isFunction = FUNCTION_TYPES.has(node.type)
+    if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration")
+      bindsInScope(node.id ? [node.id.name] : [])
+    if (node.type === "VariableDeclarator") bindsInScope(patternNames(node.id))
+    if (isFunction || node.type === "CatchClause") {
+      scopes.push(node)
+      const params = isFunction ? (node.params ?? []) : node.param ? [node.param] : []
+      bindsInScope(params.flatMap((param: any) => patternNames(param)))
+      // a function expression's own name is visible inside it
+      if (node.type === "FunctionExpression" && node.id) bindsInScope([node.id.name])
+    }
+    for (const key in node) {
+      if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range")
+        continue
+      const value = node[key]
+      if (value && typeof value === "object") visit(value)
+    }
+    if (isFunction || node.type === "CatchClause") scopes.pop()
+  }
+  visit(program)
+  return ranges
+}
+
+/**
+ * Extracts the `graphql` documents of a JS/TS module using oxc: tagged templates (`graphql\`...\``,
+ * Gatsby's form) and calls (`graphql(\`...\`, [fragments])`, gql.tada's form, which TypeScript can
+ * type). Classification follows Gatsby: documents passed to `useStaticQuery()` /
+ * `<StaticQuery query>` are static queries, other documents containing an operation are page
+ * queries, and fragment-only documents are fragments.
+ *
+ * The call form is only recognized for a `graphql` imported from "gatsby" / "little-gatsby" (or
+ * called on a namespace or default import of them), never for the global `graphql` Gatsby also
+ * accepts for tags: a `graphql()` function of another library (e.g. gql.tada's own, for a client
+ * of another GraphQL API) stays untouched.
  */
 export function extractFromSource(file: string, code: string): FileExtractionResult {
   if (!code.includes("graphql")) return { file, tags: [] }
@@ -94,43 +190,80 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
     return { file, tags: [], error: e as Error }
   }
 
-  // which local name refers to gatsby's graphql tag?
+  // which local names refer to gatsby's graphql (tag or function) and to the gatsby module?
   let graphqlImportedElsewhere = false
   const tagNames = new Set<string>()
+  const callNames = new Set<string>()
+  const moduleNames = new Set<string>()
   for (const stmt of program.body) {
-    if (stmt.type !== "ImportDeclaration") continue
+    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue
+    const fromGatsby = GATSBY_MODULES.has(stmt.source.value)
     for (const spec of stmt.specifiers ?? []) {
+      if (spec.importKind === "type") continue
+      if (
+        fromGatsby &&
+        (spec.type === "ImportNamespaceSpecifier" || spec.type === "ImportDefaultSpecifier")
+      ) {
+        moduleNames.add(spec.local.name)
+        continue
+      }
       const imported = spec.imported?.name ?? spec.imported?.value
       if (imported === "graphql") {
-        if (GATSBY_MODULES.has(stmt.source.value)) tagNames.add(spec.local.name)
-        else if (spec.local.name === "graphql") graphqlImportedElsewhere = true
+        if (fromGatsby) {
+          tagNames.add(spec.local.name)
+          callNames.add(spec.local.name)
+        } else if (spec.local.name === "graphql") graphqlImportedElsewhere = true
       }
     }
   }
   if (!graphqlImportedElsewhere) tagNames.add("graphql")
+  const shadowed = callNames.size ? shadowingRanges(program, callNames) : []
+
+  /** `graphql(...)` calling gatsby's graphql */
+  const isGraphqlCall = (node: any): boolean => {
+    if (node?.type !== "CallExpression") return false
+    const callee = unwrapExpression(node.callee)
+    if (callee?.type === "Identifier")
+      return (
+        callNames.has(callee.name) &&
+        !shadowed.some(([start, end]) => node.start >= start && node.start < end)
+      )
+    return (
+      (callee?.type === "MemberExpression" || callee?.type === "StaticMemberExpression") &&
+      !callee.computed &&
+      callee.property?.name === "graphql" &&
+      callee.object?.type === "Identifier" &&
+      moduleNames.has(callee.object.name)
+    )
+  }
+  const isGraphqlTag = (node: any): boolean => {
+    if (node?.type !== "TaggedTemplateExpression") return false
+    const name = tagName(node.tag)
+    return !!name && (node.tag.type !== "Identifier" || tagNames.has(name))
+  }
+  /** a graphql document expression (tag or call), unwrapped from TypeScript wrappers */
+  const documentNode = (node: any) => {
+    const inner = unwrapExpression(node)
+    return isGraphqlTag(inner) || isGraphqlCall(inner) ? inner : undefined
+  }
 
   const staticTagStarts = new Set<number>()
   const variableInits = new Map<string, any>()
   const exportedTags = new Map<number, string>()
 
-  walk(program, (node, parent) => {
-    if (
-      node.type === "VariableDeclarator" &&
-      node.id?.type === "Identifier" &&
-      node.init?.type === "TaggedTemplateExpression"
-    ) {
-      variableInits.set(node.id.name, node.init)
-      if (parent?.type === "VariableDeclaration") {
-        // export const query = graphql`...` – parent of the declaration is the export
-      }
+  walk(program, (node) => {
+    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier") {
+      const doc = documentNode(node.init)
+      if (doc) variableInits.set(node.id.name, doc)
     }
     if (
       node.type === "ExportNamedDeclaration" &&
       node.declaration?.type === "VariableDeclaration"
     ) {
+      // export const query = graphql`...`
       for (const d of node.declaration.declarations) {
-        if (d.init?.type === "TaggedTemplateExpression" && d.id?.type === "Identifier")
-          exportedTags.set(d.init.start, d.id.name)
+        const doc = documentNode(d.init)
+        if (doc && d.id?.type === "Identifier") exportedTags.set(doc.start, d.id.name)
       }
     }
     if (node.type === "CallExpression") {
@@ -152,9 +285,10 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   })
 
   function markStatic(arg: any) {
-    if (arg?.type === "TaggedTemplateExpression") staticTagStarts.add(arg.start)
-    else if (arg?.type === "Identifier") {
-      const init = variableInits.get(arg.name)
+    const doc = documentNode(arg)
+    if (doc) staticTagStarts.add(doc.start)
+    else if (unwrapExpression(arg)?.type === "Identifier") {
+      const init = variableInits.get(unwrapExpression(arg).name)
       if (init) staticTagStarts.add(init.start)
     }
   }
@@ -162,17 +296,28 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   const tags: ExtractedTag[] = []
   let error: Error | undefined
   walk(program, (node) => {
-    if (node.type !== "TaggedTemplateExpression") return
-    const name = tagName(node.tag)
-    if (!name || (node.tag.type === "Identifier" && !tagNames.has(name))) return
-    const quasi = node.quasi
-    if (quasi.expressions?.length) {
-      error = new Error(
-        `${file}: GraphQL tagged templates can't contain interpolations ("\${...}"). Use GraphQL fragments to share query parts.`,
-      )
-      return
-    }
-    const text: string = quasi.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
+    let text: string
+    if (isGraphqlTag(node)) {
+      const quasi = node.quasi
+      if (quasi.expressions?.length) {
+        error = new Error(
+          `${file}: GraphQL tagged templates can't contain interpolations ("\${...}"). Use GraphQL fragments to share query parts.`,
+        )
+        return
+      }
+      text = quasi.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
+    } else if (isGraphqlCall(node)) {
+      const arg = node.arguments?.[0]
+      if (arg?.type === "Literal" && typeof arg.value === "string") text = arg.value
+      else if (arg?.type === "TemplateLiteral" && !arg.expressions?.length)
+        text = arg.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
+      else {
+        error = new Error(
+          `${file}: the first argument of graphql() must be a string literal or a template literal without interpolations ("\${...}"), so that the query can be extracted at build time. Use GraphQL fragments to share query parts.`,
+        )
+        return
+      }
+    } else return
     const { operationNames, fragmentNames } = quickNames(text)
     const hasOperation =
       /^\s*(query\b|\{)/m.test(text.replace(/#[^\n]*/g, "")) || operationNames.length > 0
