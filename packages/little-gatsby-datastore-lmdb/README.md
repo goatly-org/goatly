@@ -5,10 +5,10 @@ A disk-backed, lazy node datastore for [little-gatsby](../little-gatsby) on
 store (the default) and [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite), it
 keeps nodes out of the build's memory and reads them on demand, which matters for sites with 100k+
 pages. With 100k posts of the benchmark site its builds were 1–8% slower than the logfile store's
-(within the spread between rounds); its cold and warm builds were about as fast as the SQLite
-store's (within 3%), its build with one post edited 17% faster, and it loads and reads random nodes
-2.7× faster than SQLite (writes 1.4×; see the [root README](../../README.md#large-sites-100k-pages)
-for the numbers).
+on average and about as fast as the SQLite store's (cold and warm within 3%; with one post edited
+17% less time, 30% in one round and 3% in the other), all within the spread between rounds; it
+loads and reads random nodes 1.7–3× faster than SQLite and writes about 1.3× faster (see the
+[root README](../../README.md#large-sites-100k-pages) for the numbers).
 
 ```ts
 // gatsby-config.ts
@@ -38,8 +38,9 @@ export default {
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
 and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
-logfile store (the default) was as fast or faster in the 100k-post builds on Node, with a lower peak
-PSS (its anonymous memory was within 5% of LMDB's);
+logfile store (the default) was about as fast in the 100k-post builds on Node (1–8% faster on
+average, within the spread between rounds), with a lower peak PSS (its anonymous memory was within
+5% of LMDB's);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).

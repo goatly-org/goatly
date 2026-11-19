@@ -37,15 +37,16 @@ page cache per connection, default 64).
 At 200k posts (about 600k nodes, in an earlier run with older code) the benchmark site built with
 3.4 GB peak memory instead of 9.4 GB with the memory store, with a similar cold build (546 s vs
 570 s) and a faster warm build (64 s vs 73 s, one run each). With 100k posts on Node its builds
-were 8–13% faster than the memory store's, with 1.4–2.1× less peak memory; the logfile store's
-builds took 3–18% less time still (see "Large sites" in the main README). On Bun, in the earlier
-run (one run each, older code), cold and warm builds were 3–5% slower than the memory store's and
-the build with one post edited 42% slower.
+took 8–13% less time than the memory store's on average (less in both rounds of each build, by
+2–17%), with 1.4–2.1× less peak memory; the logfile store's builds took less time still: 3–5% for
+cold and warm builds (within the spread between rounds) and 18% with one post edited (see "Large
+sites" in the main README). On Bun, in the earlier run (one run each, older code), cold and warm
+builds were 3–5% slower than the memory store's and the build with one post edited 42% slower.
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
-cache, with faster builds and no database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)
-is the same approach on LMDB. The stores are compared in the
-[root README](../../README.md#large-sites-100k-pages).
+cache, with builds as fast or faster (with 100k posts, 18% less time with one post edited) and no
+database; [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) is the same approach on
+LMDB. The stores are compared in the [root README](../../README.md#large-sites-100k-pages).
 
 ## Things to know
 
