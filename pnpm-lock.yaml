@@ -26,6 +26,9 @@ importers:
 
   examples/benchmark:
     dependencies:
+      '@tanstack/redact':
+        specifier: 0.3.1
+        version: 0.3.1(vite@8.3.8(@types/node@24.19.2))
       gatsby:
         specifier: workspace:little-gatsby@*
         version: link:../../packages/little-gatsby
@@ -38,6 +41,9 @@ importers:
       little-gatsby-datastore-sqlite:
         specifier: workspace:*
         version: link:../../packages/little-gatsby-datastore-sqlite
+      little-gatsby-redact:
+        specifier: workspace:*
+        version: link:../../packages/little-gatsby-redact
       react:
         specifier: ^19.3.1
         version: 19.3.1

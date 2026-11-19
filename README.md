@@ -11,6 +11,10 @@ on it.
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
 
+Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
+them instead, opt-in and experimental, with
+[`little-gatsby-redact`](packages/little-gatsby-redact): smaller browser bundles and faster hydration.
+
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
 npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
@@ -369,12 +373,18 @@ const config: GatsbyConfig = {
   inlineCss: false, // Gatsby inlines CSS; little-gatsby links it by default
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
+  renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
 }
 export default config
 ```
 
 Plugins can extend the Vite config with the `onCreateViteConfig({ stage, getConfig })` Node API. It
 returns a partial config that gets merged.
+
+`renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
+renderer package's function returns, such as `redact()` from
+[`little-gatsby-redact`](packages/little-gatsby-redact). The renderer interface (`Renderer`, `RendererServer`,
+`RendererClient`, … in `little-gatsby/node`) is experimental and may change between versions.
 
 ### Logging (pluggable reporter)
 
@@ -434,7 +444,9 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   the bundle.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
-  runtime), [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
+  runtime), [`packages/little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite) (disk-backed
+  datastore), [`packages/little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the
+  renderer), [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
 
 ## Development

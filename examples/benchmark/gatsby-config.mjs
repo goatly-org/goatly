@@ -1,12 +1,23 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
+import { redact } from "little-gatsby-redact"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const config = {
   // DATASTORE=sqlite: the disk-backed datastore for large sites
   datastore: process.env.DATASTORE === "sqlite" ? sqliteDataStore() : undefined,
+  // RENDERER=redact: render with TanStack Redact instead of react-dom (REDACT_PRESET=nano: the nano
+  // preset, with forwardRef for the site's components)
+  renderer:
+    process.env.RENDERER === "redact"
+      ? redact(
+          process.env.REDACT_PRESET === "nano"
+            ? { preset: "nano", features: { forwardRef: true } }
+            : undefined,
+        )
+      : undefined,
   siteMetadata: {
     title: "Benchmark",
     description: "Markdown benchmark site",

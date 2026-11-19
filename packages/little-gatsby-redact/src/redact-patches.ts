@@ -317,15 +317,15 @@ export function patchRedactFile(
   if (!patches.length) return undefined
   let out = code
   for (const patch of patches) {
-    if (
-      patch.edits.every(([from]) => occurrences(out, from) === 1) &&
-      (!patch.group || groupApplies(patch.group, id))
-    ) {
+    const matches = patch.edits.every(([from]) => occurrences(out, from) === 1)
+    const groupOk = !patch.group || groupApplies(patch.group, id)
+    if (matches && groupOk) {
       for (const [from, to] of patch.edits) out = out.replace(from, () => to)
     } else if (!warned.has(patch.name)) {
       warned.add(patch.name)
+      const why = matches ? "another file of its group has changed" : `${file} has changed`
       warn(
-        `TanStack Redact ${redactVersion(id)}: little-gatsby-redact could not apply its fix "${patch.name}" (${file} has changed), so that difference to React is back.`,
+        `TanStack Redact ${redactVersion(id)}: little-gatsby-redact could not apply its fix "${patch.name}" (${why}), so that difference to React is back.`,
       )
     }
   }

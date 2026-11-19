@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
     "@tanstack/redact": "0.3.1",
