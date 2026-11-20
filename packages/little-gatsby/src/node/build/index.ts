@@ -44,7 +44,12 @@ import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
 import { clearQueryEngineCaches } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
-import { collectGarbage, configureBuildHeap, planQueryWorkers } from "../utils/memory"
+import {
+  collectGarbage,
+  configureBuildHeap,
+  planQueryWorkers,
+  planRenderWorkers,
+} from "../utils/memory"
 import type { Page } from "../types"
 import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
 
@@ -308,6 +313,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
   })
+  if (wantParallel)
+    reporter.verbose(
+      `query workers: ${workerPlan.count}, heap limit ${workerPlan.heap.limitMb ?? "none"} MB (${workerPlan.heap.source})`,
+    )
   if (wantParallel && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
@@ -322,8 +331,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const parallel = wantParallel && workerPlan.count >= 2
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
-  let setup: RenderSetup
+  // (set by both paths – the main-thread path for leftovers of the parallel one uses its setup)
+  let setup!: RenderSetup
   let skipped = 0
+  /** pages query workers did not build (no worker could be started any more) */
+  let leftovers: WorkItem[] = []
   let rendered = 0
   let renderErrors: RenderError[] = []
   const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
@@ -382,16 +394,26 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()
     const persistMs = performance.now() - tWork
+    // each query text once (MDX pages have a component path each, with the same query)
+    const queryTexts: string[] = []
+    const queryIndex = new Map<string, number>()
+    const workerQueries: Record<string, number> = {}
+    for (const [componentPath, query] of Object.entries(componentQueries)) {
+      let index = queryIndex.get(query)
+      if (index === undefined) queryIndex.set(query, (index = queryTexts.push(query) - 1))
+      workerQueries[componentPath] = index
+    }
     const queryWorkers: QueryWorkers = createQueryWorkers(
       workerPlan.count,
       {
         directory: program.directory,
         prefixPaths: program.prefixPaths,
-        componentQueries,
+        queryTexts,
+        componentQueries: workerQueries,
         inferenceFile: inference ? inferenceFile : undefined,
         renderer: getRendererDescriptor() ?? null,
       },
-      { heapLimitMb: workerPlan.heapLimitMb },
+      { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
     )
     const setupPromise = bundlePromise.then(prepareRender)
     const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
@@ -402,13 +424,20 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       pagePrefix,
       publicDir,
       ssrHash: s.ssrHash,
-      previous,
+      previousSsrHash: previous?.ssrHash ?? null,
     }))
     // queries first, pages with valid results are only rendered (when their HTML is outdated)
-    const items: WorkItem[] = dirty.map((page) => ({ page }))
-    for (const page of clean) items.push({ page, resultHash: nextQueries.pages[page.path]!.r })
+    // (each with its previous HTML digest – not the whole map for every worker)
+    const items: WorkItem[] = dirty.map((page) => ({ page, previous: previous?.pages[page.path] }))
+    for (const page of clean)
+      items.push({
+        page,
+        resultHash: nextQueries.pages[page.path]!.r,
+        previous: previous?.pages[page.path],
+      })
     let workerTimings: QueryWorkersTimings
     let queriesRun: number
+    let recovered = 0
     try {
       const res = await queryWorkers.run(items, renderJob, {
         onQueried: (n) => {
@@ -426,11 +455,19 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       skipped = res.render.skipped
       rendered = res.render.rendered
       renderErrors = res.render.errors
+      leftovers = res.unfinished
+      recovered = res.recovered
     } finally {
       await queryWorkers.close()
     }
     progress.setStatus(
-      [`${queryWorkers.size} workers`, `${dirty.length} queries`, skipped && `${skipped} unchanged`]
+      [
+        `${queryWorkers.size} workers`,
+        `${queriesRun} queries`,
+        skipped && `${skipped} unchanged`,
+        recovered && `${recovered} out of memory`,
+        leftovers.length && `${leftovers.length} left to the main thread`,
+      ]
         .filter(Boolean)
         .join(", "),
     )
@@ -465,10 +502,20 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
     timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
     panicOnQueryErrors()
-  } else {
+    if (leftovers.length)
+      reporter.warn(
+        `Building ${leftovers.length} page(s) in the main thread: no query worker could be started any more.`,
+      )
+  }
+  if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------
+    // (or the pages query workers left: no worker could be started any more)
+    const queryPages = parallel
+      ? leftovers.filter((item) => item.resultHash === undefined).map((item) => item.page)
+      : dirty
+    const renderPages = parallel ? leftovers.map((item) => item.page) : pages
     const tQueries = performance.now()
-    const progress = reporter.createProgress("run page queries", dirty.length)
+    const progress = reporter.createProgress("run page queries", queryPages.length)
     progress.start()
     const results = new Map<string, string>()
     const runPageQuery = async (page: Page) => {
@@ -488,25 +535,31 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
-    await mapLimit(dirty, 64, async (page) => {
+    await mapLimit(queryPages, 64, async (page) => {
       results.set(page.path, await runPageQuery(page))
       progress.tick()
     })
-    progress.setStatus(unchangedQueries)
+    progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
-    timings.pageQueries = performance.now() - tQueries
+    timings.pageQueries = (parallel ? timings.pageQueries! : 0) + performance.now() - tQueries
     segments.until("pageQueries")
     panicOnQueryErrors()
-    await bundlePromise
-    setup = prepareRender()
-    segments.until("bundle")
+    if (!parallel) {
+      await bundlePromise
+      setup = prepareRender()
+      segments.until("bundle")
+    }
 
     const tRender = performance.now()
-    const renderProgress = reporter.createProgress("build static HTML for pages", pages.length)
+    const renderProgress = reporter.createProgress(
+      "build static HTML for pages",
+      renderPages.length,
+    )
     renderProgress.start()
     const assets = new AssetResolver(setup.manifest, program.directory, base)
     const outdated: Page[] = []
-    for (const page of pages) {
+    let skippedHere = 0
+    for (const page of renderPages) {
       const digest = htmlDigest(page, nextQueries.pages[page.path]!.r)
       nextState.pages[page.path] = digest
       if (
@@ -516,6 +569,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         fs.existsSync(generatePageDataPath(publicDir, page.path))
       ) {
         skipped++
+        skippedHere++
         continue
       }
       outdated.push(page)
@@ -545,10 +599,23 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     let status = ""
     if (outdated.length) {
+      // render workers: at most one per batch, as many as fit into memory (pages query workers
+      // left – none could start any more – are rendered here, in the main thread)
+      const renderPlan =
+        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1 || parallel
+          ? undefined
+          : planRenderWorkers({
+              wanted: workerCount,
+              batches: Math.ceil(outdated.length / BATCH_SIZE),
+            })
+      if (renderPlan)
+        reporter.verbose(
+          `render workers: ${renderPlan.count}, heap limit ${renderPlan.heap.limitMb ?? "none"} MB (${renderPlan.heap.source})`,
+        )
       const pool: RenderPool =
-        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1
+        !renderPlan || renderPlan.count < 2
           ? await createInProcessPool(setup.rendererOptions)
-          : createWorkerPool(setup.rendererOptions, workerCount)
+          : createWorkerPool(setup.rendererOptions, renderPlan.count, renderPlan.heap)
       const batches: Array<typeof outdated> = []
       for (let i = 0; i < outdated.length; i += BATCH_SIZE)
         batches.push(outdated.slice(i, i + BATCH_SIZE))
@@ -565,10 +632,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
     }
     renderProgress.setStatus(
-      `${status}${skipped ? `${status ? ", " : ""}${skipped} unchanged` : ""}`,
+      `${status}${skippedHere ? `${status ? ", " : ""}${skippedHere} unchanged` : ""}`,
     )
     renderProgress.end()
-    timings.render = performance.now() - tRender
+    timings.render = (parallel ? timings.render! : 0) + performance.now() - tRender
     segments.until("render")
     panicOnQueryErrors()
   }

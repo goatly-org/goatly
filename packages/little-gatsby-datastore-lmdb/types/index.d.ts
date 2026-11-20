@@ -33,6 +33,7 @@ export declare class LmdbDataStore implements DataStore {
   setNode(node: Node, oldNode?: Node): void
   deleteNode(node: Node): void
   ready(): Promise<void>
+  trimCache(): void
   clear(): void
   load(): Promise<boolean>
   persist(): Promise<void>
