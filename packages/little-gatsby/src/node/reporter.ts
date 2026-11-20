@@ -135,6 +135,7 @@ export function progressIntervalFromEnv(
 /** a visible activity running in this (the main) thread */
 interface RunningActivity {
   info: () => ActivityInfo
+  end: (outcome: ActivityInfo["outcome"]) => void
   /** performance.now() of its last report (heartbeat) */
   reportedAt?: number
 }
@@ -147,6 +148,19 @@ interface RunningActivity {
 let activityCounter = 0
 function nextActivityId() {
   return `${isMainThread ? "" : `t${threadId}-`}${++activityCounter}`
+}
+
+/**
+ * Runs `fn`; when it throws, the activities still running end as failed – they would be reported
+ * as running for the rest of the process otherwise (programmatic use, e.g. `build()`).
+ */
+export async function endActivitiesOnError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (e) {
+    reporter.endRunningActivities("failed")
+    throw e
+  }
 }
 // eslint-disable-next-line no-control-regex -- ANSI color codes
 const ANSI = /\x1b\[[0-9;]*m/g
@@ -431,10 +445,16 @@ class Reporter {
     this.error(errorMeta, error)
   }
 
-  private track(id: string, info: () => ActivityInfo) {
+  /** Ends the visible activities running in this thread (e.g. those of a build that failed). */
+  endRunningActivities(outcome: ActivityInfo["outcome"] = "failed") {
+    // (ending deletes the activity: entries deleted while iterating a Map are fine)
+    for (const activity of this.live.running.values()) activity.end(outcome)
+  }
+
+  private track(id: string, activity: RunningActivity) {
     if (!isMainThread) return
     const live = this.live
-    live.running.set(id, { info })
+    live.running.set(id, activity)
     if (!live.timer) {
       live.timer = setInterval(() => this.checkProgress(), PROGRESS_CHECK_MS)
       live.timer.unref?.()
@@ -526,6 +546,18 @@ class Reporter {
         trailing.unref?.()
       }
     }
+    const end = (outcome: ActivityInfo["outcome"] = "success") => {
+      if (ended) return
+      if (!started) {
+        // end() without start()
+        start = performance.now()
+        visible = !hidden && !this.silent
+      }
+      ended = true
+      clearTrailing()
+      this.untrack(id)
+      if (visible || outcome === "failed") this.writeActivityEnd(info(outcome), visible)
+    }
     return {
       id,
       get total() {
@@ -544,7 +576,7 @@ class Reporter {
         start = lastEmit = performance.now()
         visible = !hidden && !this.silent
         if (!visible) return
-        this.track(id, () => info())
+        this.track(id, { info: () => info(), end })
         this.each((t) => t.activityStart?.(info()))
       },
       setStatus: (s: string) => {
@@ -563,18 +595,7 @@ class Reporter {
         current = n
         changed()
       },
-      end: (outcome: ActivityInfo["outcome"] = "success") => {
-        if (ended) return
-        if (!started) {
-          // end() without start()
-          start = performance.now()
-          visible = !hidden && !this.silent
-        }
-        ended = true
-        clearTrailing()
-        this.untrack(id)
-        if (visible || outcome === "failed") this.writeActivityEnd(info(outcome), visible)
-      },
+      end,
     }
   }
 

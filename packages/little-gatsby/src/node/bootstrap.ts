@@ -13,7 +13,7 @@ import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
 import { emitter, getChangedNodeTypes, store } from "./redux"
-import { reporter } from "./reporter"
+import { endActivitiesOnError, reporter } from "./reporter"
 import {
   buildSchema,
   getInferenceMetadata,
@@ -323,14 +323,25 @@ function liveCount(
   status: () => string,
 ) {
   let last = performance.now()
-  const listener = () => {
-    const now = performance.now()
-    if (now - last < 1000) return
-    last = now
+  let trailing: ReturnType<typeof setTimeout> | undefined
+  const update = () => {
+    if (trailing) clearTimeout(trailing)
+    trailing = undefined
+    last = performance.now()
     activity.setStatus(status())
+  }
+  // (the trailing update: the count of a burst of actions followed by a pause, e.g. remote sourcing)
+  const listener = () => {
+    const wait = last + 1000 - performance.now()
+    if (wait <= 0) update()
+    else if (!trailing) {
+      trailing = setTimeout(update, wait)
+      trailing.unref?.()
+    }
   }
   for (const type of actions) emitter.on(type, listener)
   return () => {
+    if (trailing) clearTimeout(trailing)
     for (const type of actions) emitter.off(type, listener)
   }
 }
@@ -341,7 +352,11 @@ function liveCount(
  * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
-export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+export function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+  return endActivitiesOnError(() => runBootstrap(options))
+}
+
+async function runBootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
   const directory = path.resolve(options.directory)
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
@@ -409,10 +424,11 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
   store.getState().nodesTouched.clear()
+  // the nodes created or touched so far (in warm builds most nodes are touched, not created)
   const stopNodeCount = liveCount(
     activity,
     ["CREATE_NODE", "TOUCH_NODE", "DELETE_NODE"],
-    () => `${ds.countNodes()} nodes`,
+    () => `${store.getState().nodesTouched.size} nodes`,
   )
   try {
     await apiRunnerNode("sourceNodes", {

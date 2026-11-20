@@ -8,7 +8,7 @@ import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
-import { reporter, type ActivityPart } from "../reporter"
+import { endActivitiesOnError, reporter, type ActivityPart } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
@@ -182,7 +182,11 @@ async function writeJson(file: string, value: unknown) {
  * file), run the page queries while the main thread bundles
  * and then render their pages.
  */
-export async function build(options: BuildOptions): Promise<BuildResult> {
+export function build(options: BuildOptions): Promise<BuildResult> {
+  return endActivitiesOnError(() => runBuild(options))
+}
+
+async function runBuild(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   process.env.NODE_ENV = "production"

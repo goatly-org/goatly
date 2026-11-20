@@ -5,7 +5,12 @@ import { Worker } from "node:worker_threads"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import winston from "winston"
 import pino from "pino"
-import { progressIntervalFromEnv, reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
+import {
+  endActivitiesOnError,
+  progressIntervalFromEnv,
+  reporter,
+  REPORTER_BRIDGE_ENV,
+} from "../src/node/reporter"
 import {
   activityRunningText,
   consoleTransport,
@@ -625,6 +630,36 @@ describe("progress lines (heartbeat)", () => {
       { id: "1", text: "x", type: "spinner", elapsed: 9 },
     ])
     expect(out.text()).toBe("")
+  })
+
+  it("ends the activities of a failed step (they are not reported as running forever)", async () => {
+    const clock = fakeClock()
+    const { events, heartbeats, transport } = capture()
+    reporter.silent = false
+    reporter.progressInterval = 5
+    reporter.setTransports(transport)
+    const finished = reporter.activityTimer("finished")
+    let progress: ReturnType<typeof reporter.createProgress> | undefined
+    await expect(
+      endActivitiesOnError(async () => {
+        finished.start()
+        finished.end()
+        progress = reporter.createProgress("run page queries", 10)
+        progress.start()
+        progress.tick(3)
+        throw new Error("worker died")
+      }),
+    ).rejects.toThrow("worker died")
+    expect(events.filter((e) => e.kind === "end").map((e) => e.activity)).toMatchObject([
+      { text: "finished", outcome: "success" },
+      { text: "run page queries", outcome: "failed", current: 3 },
+    ])
+    expect(vi.getTimerCount()).toBe(0)
+    clock.advance(10_000)
+    expect(heartbeats).toEqual([])
+    // (an end afterwards changes nothing)
+    progress!.end()
+    expect(events.filter((e) => e.kind === "end")).toHaveLength(2)
   })
 
   it("runs a timer only while activities run", () => {
