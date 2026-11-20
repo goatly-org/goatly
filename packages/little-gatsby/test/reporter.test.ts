@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it } from "vitest"
 import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
+import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/timing-breakdown"
 import {
+  activityEndText,
   consoleTransport,
+  formatTimingBreakdown,
   jsonTransport,
   loggerTransport,
   type ActivityInfo,
@@ -130,6 +133,7 @@ describe("reporter transports", () => {
         elapsed: 1.25,
         outcome: "success",
         parentId,
+        share: expect.any(Number),
       },
       {
         id: expect.any(String),
@@ -141,16 +145,24 @@ describe("reporter transports", () => {
         elapsed: 0.5,
         outcome: "success",
         parentId,
+        share: expect.any(Number),
+        lastPart: true,
       },
     ])
     expect(new Set(ends.map((e) => e.id)).size).toBe(3)
     const lines = out.text().split("\n")
     expect(lines[0]).toMatch(/^success query and render - \d+\.\d{3}s - 4\/4/)
+    // a tree below the parent, with the share of its time
     expect(lines.slice(1)).toEqual([
-      "        start workers - 1.250s - 2 workers",
-      "        run queries - 0.500s - 4/4 8.00/s - 0.900s worker time",
+      expect.stringMatching(/^ {8}├─ start workers - 1\.250s \(100%\) - 2 workers$/),
+      expect.stringMatching(
+        /^ {8}└─ run queries - 0\.500s \(100%\) - 4\/4 8\.00\/s - 0\.900s worker time$/,
+      ),
       "",
     ])
+    expect(activityEndText({ ...ends[1]!, share: 0.25 })).toBe(
+      "start workers - 1.250s (25%) - 2 workers",
+    )
   })
 
   it("turns activity ends into success entries for transports without activityEnd", () => {
@@ -228,6 +240,140 @@ describe("reporter transports", () => {
       .map((l) => JSON.parse(l))
     expect(lines[0]).toEqual({ type: "log", level: "info", text: "hi", timestamp: 1 })
     expect(lines[1]).toMatchObject({ type: "activityEnd", activity: { text: "x", elapsed: 1.5 } })
+  })
+})
+
+describe("timing breakdown", () => {
+  const segments = [
+    { key: "a", label: "bootstrap", ms: 3000 },
+    { key: "b", label: "queries", ms: 1000 },
+    { key: "c", label: "idle", ms: 0 },
+  ]
+
+  it("draws the segments as a Gantt chart, one row each", () => {
+    expect(formatTimingBreakdown(segments, { width: 8, title: "Build" }).split("\n")).toEqual([
+      "Build",
+      "        ├─ bootstrap  3.000s  75%  ██████--",
+      "        ├─ queries    1.000s  25%  ------██",
+      "        └─ idle       0.000s   0%  --------",
+    ])
+    // each bar starts where the previous one ended
+    const thirds = formatTimingBreakdown(
+      [1, 1, 1].map((ms, i) => ({ key: `${i}`, label: `${i}`, ms })),
+      { width: 9 },
+    )
+      .split("\n")
+      .slice(1)
+      .map((l) => l.split("  ").at(-1))
+    expect(thirds).toEqual(["███------", "---███---", "------███"])
+    // a little time is not nothing: a cell and "<1%"
+    const tiny = formatTimingBreakdown(
+      [
+        { key: "a", label: "a", ms: 999 },
+        { key: "b", label: "b", ms: 1 },
+      ],
+      { width: 4 },
+    ).split("\n")
+    expect(tiny.slice(1)).toEqual([
+      "        ├─ a  0.999s  100%  ████",
+      "        └─ b  0.001s   <1%  ---█",
+    ])
+    expect(formatTimingBreakdown([], { width: 4 })).toBe("timing breakdown")
+  })
+
+  it("is a log entry with the segments, drawn below its line by the console transport", () => {
+    const { entries, transport } = capture()
+    const out = memoryStream()
+    reporter.silent = false
+    reporter.setTransports([
+      transport,
+      consoleTransport({ stdout: out.stream, colors: false, silent: false }),
+    ])
+    reporter.timingBreakdown("Done building", segments, "success")
+    expect(entries[0]).toMatchObject({
+      level: "success",
+      breakdown: { title: "Done building", segments },
+    })
+    expect(entries[0]!.text.split("\n")[0]).toBe("Done building")
+    const lines = out.text().split("\n")
+    expect(lines[0]).toBe("success Done building")
+    expect(lines[1]).toMatch(/^ {8}├─ bootstrap {2}3\.000s {2}75% {2}█{30}-{10}$/)
+    expect(lines[3]).toMatch(/^ {8}└─ idle {7}0\.000s {3}0% {2}-{40}$/)
+    expect(lines).toHaveLength(5)
+  })
+
+  it("splits the build's time into the predefined segments without gaps", () => {
+    const clock = new SegmentClock(100)
+    clock.until("bootstrap", 150)
+    clock.until("pageQueries", 170)
+    clock.until("bundle", 160) // earlier than the last checkpoint: nothing to wait for
+    clock.until("render", 200)
+    clock.until("finalize", 210)
+    expect(clock.totals()).toEqual({
+      bootstrap: 50,
+      staticQueries: 0,
+      queryWorkers: 0,
+      pageQueries: 20,
+      bundle: 0,
+      render: 30,
+      postBuild: 0,
+      finalize: 10,
+    })
+    expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
+  })
+
+  it("splits the pipelined worker step into parts that add up to it", () => {
+    const span = (start: number, end: number, ms: number) => ({ start, end, ms })
+    const base = {
+      start: 1000,
+      end: 3000,
+      persistMs: 200,
+      workers: 2,
+      queries: 1,
+      rendered: 5,
+      skipped: 2,
+    }
+    // rendering overlaps the queries
+    const overlapping = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(1800, 2900, 1500),
+        handled: 0,
+        renderJob: 1700,
+      },
+    })
+    expect(overlapping).toEqual([
+      { text: "persist data for the query workers", elapsed: 0.2 },
+      { text: "start query workers", elapsed: 0.3, status: "2 workers" },
+      { text: "run page queries", elapsed: 0.5, status: "1 query" },
+      {
+        text: "build static HTML for pages",
+        elapsed: 1,
+        status:
+          "5 pages, 2 unchanged, started 0.200s before the queries finished, workers busy 1.500s in total",
+      },
+    ])
+    expect(overlapping.reduce((sum, p) => sum + p.elapsed, 0)).toBeCloseTo(2)
+    // the queries finished before the bundles: the wait is a part of its own
+    const waiting = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(2400, 3000, 1000),
+        handled: 2000,
+        renderJob: 2400,
+      },
+    })
+    expect(waiting.map((p) => [p.text, p.elapsed])).toEqual([
+      ["persist data for the query workers", 0.2],
+      ["start query workers", 0.3],
+      ["run page queries", 0.5],
+      ["wait for the JavaScript bundles", 0.4],
+      ["build static HTML for pages", 0.6],
+    ])
   })
 })
 
