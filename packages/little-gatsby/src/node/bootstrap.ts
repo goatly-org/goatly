@@ -222,6 +222,15 @@ function deleteOrphanSitePages() {
   if (deleted) reporter.verbose(`Deleted ${deleted} SitePage nodes of removed pages`)
 }
 
+/** Deletes the plugin caches (`cache`, `getCache`) and the given other entries of `.cache`. */
+function deleteCaches(cacheDir: string, other: string[] = []) {
+  // (the plugin cache database is open: close it before deleting it)
+  closeCaches()
+  for (const sub of [...other, "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
+    fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
+  setCacheRoot(cacheDir)
+}
+
 async function initDataStore(
   config: ReturnType<typeof normalizeConfig>,
   cacheDir: string,
@@ -329,6 +338,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const publicDir = path.join(directory, "public")
   fs.mkdirSync(cacheDir, { recursive: true })
   setCacheRoot(cacheDir)
+  // (before plugins use the cache: plugin caches written by an earlier run)
+  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
+    fs.existsSync(path.join(cacheDir, sub)),
+  )
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
@@ -343,16 +356,21 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   try {
     previousKey = JSON.parse(fs.readFileSync(metaFile, "utf8")).cacheKey
   } catch {}
-  if (previousKey && previousKey !== cacheKey) {
+  const keyChanged = !!previousKey && previousKey !== cacheKey
+  if (keyChanged) {
     reporter.info("We've detected changes to plugins, config or gatsby-node – deleting the cache")
-    // (the plugin cache database is open: close it before deleting it)
-    closeCaches()
-    for (const sub of ["data", "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
-      fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
-    setCacheRoot(cacheDir)
+    deleteCaches(cacheDir, ["data"])
   }
   const ds = await initDataStore(config, cacheDir)
   const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
+  // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
+  // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby
+  // deletes both when its plugins hash is missing. Stores without persistence keep the caches.)
+  if (!cacheRestored && ds.load && pluginCacheExisted && !keyChanged) {
+    reporter.info("No nodes were restored from the cache – deleting the plugin caches")
+    deleteCaches(cacheDir)
+  }
   // (load() fills the store without node actions)
   clearQueryEngineCaches()
   datastoreRestored = cacheRestored

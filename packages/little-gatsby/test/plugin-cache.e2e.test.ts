@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -24,9 +25,24 @@ exports.onPluginInit = async ({ cache }) => {
   log({ api: "onPluginInit", token: await cache.get("token") })
   await cache.set("init", run)
 }
-exports.sourceNodes = async ({ cache }) => {
+exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDigest }) => {
   log({ api: "sourceNodes", init: await cache.get("init") })
   await cache.set("token", run)
+  // delta sourcing: keeps the restored items, creates the ones added since the stored "since"
+  for (const node of getNodesByType("Item")) actions.touchNode(node)
+  const items = (process.env.CACHE_PROBE_ITEMS ?? "").split(",").filter(Boolean).map(Number)
+  const since = (await cache.get("since")) ?? 0
+  for (const n of items.filter((n) => n > since))
+    actions.createNode({ id: "item-" + n, n, internal: { type: "Item", contentDigest: createContentDigest({ n }) } })
+  if (items.length) await cache.set("since", Math.max(...items))
+}
+exports.createPages = async ({ getNodesByType }) => {
+  log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
+  if (process.env.CACHE_PROBE_FAIL) {
+    // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    throw new Error("cache-probe: failing build")
+  }
 }
 `
 
@@ -65,11 +81,11 @@ describe("e2e: plugin cache lifecycle", () => {
     if (site) fs.rmSync(site, { recursive: true, force: true })
   })
 
-  const build = (run: string) =>
+  const build = (run: string, env: Record<string, string> = {}) =>
     execFileSync(process.execPath, [bin, "build"], {
       cwd: site,
       stdio: "pipe",
-      env: { ...process.env, LITTLE_GATSBY_SILENT: "1", CACHE_PROBE_RUN: run },
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "1", CACHE_PROBE_RUN: run, ...env },
     })
   const trace = (run: string) =>
     fs
@@ -78,6 +94,7 @@ describe("e2e: plugin cache lifecycle", () => {
       .split("\n")
       .map((line) => JSON.parse(line))
       .filter((entry) => entry.run === run)
+  const entry = (run: string, api: string) => trace(run).find((e) => e.api === api)
 
   it("runs onPluginInit after the cache was invalidated (like Gatsby)", () => {
     build("1")
@@ -85,11 +102,40 @@ describe("e2e: plugin cache lifecycle", () => {
     // a changed gatsby-config deletes the cache
     fs.appendFileSync(path.join(site, "gatsby-config.js"), "// changed\n")
     build("2")
-    const entry = (api: string) => trace("2").find((e) => e.api === api)
     // onPluginInit no longer reads the deleted cache of the previous config …
-    expect(entry("onPluginInit")).toEqual({ run: "2", api: "onPluginInit" })
+    expect(entry("2", "onPluginInit")).toEqual({ run: "2", api: "onPluginInit" })
     // … and what it writes is kept
-    expect(entry("sourceNodes").init).toBe("2")
-    expect(trace("2").map((e) => e.api)).toEqual(["onPreInit", "onPluginInit", "sourceNodes"])
+    expect(entry("2", "sourceNodes").init).toBe("2")
+    expect(trace("2").map((e) => e.api)).toEqual([
+      "onPreInit",
+      "onPluginInit",
+      "sourceNodes",
+      "createPages",
+    ])
+  })
+
+  it("deletes the plugin caches when no nodes were restored", async () => {
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    // a failed first build: sources items 1-3 and stores since = 3, then fails before its nodes are
+    // persisted
+    expect(() => build("3", { CACHE_PROBE_ITEMS: "1,2,3", CACHE_PROBE_FAIL: "1" })).toThrow()
+    expect(entry("3", "createPages").items).toEqual([1, 2, 3])
+    // (cache.ts committed since = 3 after 2 s, before the build failed)
+    setCacheRoot(path.join(site, ".cache"))
+    expect(await getCache("cache-probe").get("since")).toBe(3)
+    closeCaches()
+    // nothing to restore: the source plugin must not resume from since = 3
+    build("4", { CACHE_PROBE_ITEMS: "1,2,3" })
+    expect(entry("4", "onPluginInit").token).toBeUndefined()
+    expect(entry("4", "createPages").items).toEqual([1, 2, 3])
+    // restored nodes keep the plugin caches
+    build("5", { CACHE_PROBE_ITEMS: "1,2,3,4" })
+    expect(entry("5", "onPluginInit").token).toBe("4")
+    expect(entry("5", "createPages").items).toEqual([1, 2, 3, 4])
+    // a missing cache key: nothing is restored either
+    fs.rmSync(path.join(site, ".cache/little-gatsby-cache.json"))
+    build("6", { CACHE_PROBE_ITEMS: "1,2,3,4" })
+    expect(entry("6", "onPluginInit").token).toBeUndefined()
+    expect(entry("6", "createPages").items).toEqual([1, 2, 3, 4])
   })
 })
