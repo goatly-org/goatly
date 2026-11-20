@@ -59,7 +59,6 @@
     "mrmime": "^2.0.1",
     "msgpackr": "^2.1.4",
     "node-object-hash": "^2.3.10",
-    "oxc-parser": "^0.158.0",
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.3",
     "sirv": "^3.0.2",

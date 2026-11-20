@@ -135,9 +135,6 @@ importers:
       node-object-hash:
         specifier: ^2.3.10
         version: 2.3.10
-      oxc-parser:
-        specifier: ^0.158.0
-        version: 0.158.0
       picocolors:
         specifier: ^1.1.1
         version: 1.1.1

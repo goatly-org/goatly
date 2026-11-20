@@ -1,8 +1,8 @@
 import path from "node:path"
 import MagicString from "magic-string"
-import { parseSync, Visitor } from "oxc-parser"
 import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
+import { parseSync, walk } from "../utils/parser"
 
 /** Transforms `graphql` tags: static queries become imports of their result module, page queries are removed. */
 export function transformGraphQLTags(code: string, id: string, opts: { virtualPrefix: string }) {
@@ -42,7 +42,7 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   const file = id.split("?")[0]!
   let program: any
   try {
-    program = parseSync(file, code, { lang: langFor(file) } as any).program
+    program = parseSync(file, code, { lang: langFor(file) }).program
   } catch {
     return null
   }
@@ -167,7 +167,7 @@ function findStaticRequires(
   let parsed: any
   try {
     // "commonjs" accepts top-level `return`
-    parsed = parseSync(file, code, { lang: langFor(file), sourceType } as any)
+    parsed = parseSync(file, code, { lang: langFor(file), sourceType })
   } catch {
     return null
   }
@@ -184,7 +184,7 @@ function findStaticRequires(
     if (fn.params.some(isRequireId)) binding.add(fn)
   }
   const exitFn = () => scopes.pop()
-  new Visitor({
+  walk(program, {
     FunctionDeclaration(fn) {
       bind(fn.id) // in the enclosing scope
       enterFn(fn)
@@ -200,7 +200,7 @@ function findStaticRequires(
     ImportSpecifier: (n) => bind(n.local),
     ImportDefaultSpecifier: (n) => bind(n.local),
     ImportNamespaceSpecifier: (n) => bind(n.local),
-  }).visit(program)
+  })
   if (binding.has(program)) return []
 
   // 2. calls outside those scopes
@@ -208,7 +208,7 @@ function findStaticRequires(
   let shadowed = 0
   const enter = (fn: any) => binding.has(fn) && shadowed++
   const exit = (fn: any) => binding.has(fn) && shadowed--
-  new Visitor({
+  walk(program, {
     FunctionDeclaration: enter,
     "FunctionDeclaration:exit": exit,
     FunctionExpression: enter,
@@ -226,6 +226,6 @@ function findStaticRequires(
             : null
       if (spec != null) calls.push({ start: node.start, end: node.end, spec })
     },
-  }).visit(program)
+  })
   return calls
 }

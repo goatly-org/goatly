@@ -3,9 +3,9 @@ import Module, { createRequire } from "node:module"
 import * as nodeModule from "node:module"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { parseSync } from "oxc-parser"
 import { isBun } from "../utils/runtime"
 import { slash } from "../utils/paths"
+import { parseSync } from "../utils/parser"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -256,7 +256,7 @@ export function esmOnly(filter: RegExp): RegExp {
   )
 }
 
-function bunLoader(file: string): string {
+function bunLoader(file: string): "tsx" | "ts" | "jsx" | "js" {
   const ext = /\.([cm]?[jt]sx?)$/.exec(file)?.[1] ?? "js"
   return ext.endsWith("tsx")
     ? "tsx"
@@ -270,7 +270,7 @@ function bunLoader(file: string): string {
 /** No import/export statements, but `module.exports`, `exports.x =` or `require(…)`. */
 function looksLikeCommonJs(file: string, code: string): boolean {
   if (/\.m[jt]s$/.test(file)) return false
-  if (parseSync(file, code, { lang: bunLoader(file) } as any).module.hasModuleSyntax) return false
+  if (parseSync(file, code, { lang: bunLoader(file) }).module.hasModuleSyntax) return false
   return /\bmodule\.exports\b|\bexports\.[\w$]+\s*=|\brequire\s*\(/.test(code)
 }
 
