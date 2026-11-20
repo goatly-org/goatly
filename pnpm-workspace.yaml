@@ -3,3 +3,26 @@ packages:
   - packages/little-gatsby/test/fixtures/*
   - packages/little-gatsby-redact/test/fixtures/*
   - examples/*
+
+# Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
+# "gatsby" is little-gatsby 0.1.0.
+peerDependencyRules:
+  allowAny:
+    - gatsby
+
+# Dependency install scripts. lmdb and msgpackr-extract only compile from source when none of their
+# prebuilt platform packages (optional dependencies) matches, so they don't run. pnpm 11 fails the
+# install on dependencies with install scripts that are not listed here.
+allowBuilds:
+  lmdb: false
+  msgpackr-extract: false
+
+# Install native bindings for this machine only: without `libc`, pnpm installs both the glibc and
+# the musl builds on Linux.
+supportedArchitectures:
+  os: [current]
+  cpu: [current]
+  libc: [current]
+
+# Don't resolve versions published less than a day (in minutes) ago.
+minimumReleaseAge: 1440

@@ -44,6 +44,10 @@ average, within the spread between rounds), with a lower peak PSS (its anonymous
 5% of LMDB's);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
 
+`lmdb`'s install script only compiles it when no prebuilt binary matches. pnpm 11 and later fail
+the install while that script is neither allowed nor denied: add `lmdb: false` to `allowBuilds` in
+`pnpm-workspace.yaml` (see [little-gatsby's setup](../../README.md#drop-in-recommended)).
+
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
 
 ## Things to know

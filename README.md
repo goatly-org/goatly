@@ -17,6 +17,7 @@ them instead, opt-in and experimental, with
 
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
+npm pkg set 'overrides.gatsby=$gatsby'   # for the Gatsby plugins' peer dependency (see Setup)
 npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
@@ -351,11 +352,40 @@ and the `gatsby` CLI resolve to it:
     "gatsby": "npm:little-gatsby@^0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
+  },
+  "overrides": {
+    "gatsby": "$gatsby"
   }
 }
 ```
 
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
+
+`overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
+little-gatsby's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
+has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
+reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
+`.npmrc`, and it turns off npm's peer dependency handling for the whole tree.)
+
+pnpm 11 and later fail the install (`ERR_PNPM_IGNORED_BUILDS`) while dependencies with install
+scripts are neither allowed nor denied: `msgpackr-extract` (msgpackr's optional native decoder) and
+`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use, and of
+[`little-gatsby-datastore-lmdb`](packages/little-gatsby-datastore-lmdb)).
+Both install prebuilt binaries as optional dependencies, so their scripts need not run. In
+`pnpm-workspace.yaml`:
+
+```yaml
+allowBuilds:
+  lmdb: false
+  msgpackr-extract: false
+peerDependencyRules:
+  allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
+```
+
+(pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
+about the peer dependency, Bun skips the install scripts. Yarn 4 needs the version in the alias:
+`yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)
 

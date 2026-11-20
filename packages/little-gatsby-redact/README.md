@@ -48,7 +48,10 @@ little-gatsby's version (0.1.0) does not satisfy, so with plugins in the site np
 `ERESOLVE` (with react-dom too). little-gatsby and many plugins also declare `react` and `react-dom`
 as peers; with the flag npm installs no peers, so no `react` either. Put `legacy-peer-deps=true` into
 the site's `.npmrc` to make it the default. `--force` works too, but adds `react`/`react-dom`
-(unused: every `react` import is Redact). pnpm only warns about unmet peers.
+(unused: every `react` import is Redact). So does `"overrides": { "gatsby": "$gatsby" }` in
+`package.json` instead of the flag, which keeps npm's peer dependency checks. pnpm only warns about
+unmet peers; pnpm 11 and later also need `allowBuilds` for `msgpackr-extract` and `lmdb` (see
+[little-gatsby's setup](../../README.md#drop-in-recommended)).
 
 ```json
 {
