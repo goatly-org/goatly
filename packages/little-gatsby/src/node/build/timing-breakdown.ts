@@ -13,12 +13,13 @@ const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 
  */
 export const BUILD_SEGMENTS = [
   { key: "bootstrap", label: "bootstrap" },
-  { key: "staticQueries", label: "static queries" },
-  { key: "pageQueries", label: "page queries" },
-  { key: "bundle", label: "bundling (waited)" },
-  { key: "render", label: "static HTML" },
+  { key: "staticQueries", label: "run static queries" },
+  { key: "queryWorkers", label: "start query workers" },
+  { key: "pageQueries", label: "run page queries" },
+  { key: "bundle", label: "wait for JavaScript bundles" },
+  { key: "render", label: "build static HTML" },
   { key: "postBuild", label: "onPostBuild" },
-  { key: "finalize", label: "write state" },
+  { key: "finalize", label: "save caches and state" },
 ] as const
 
 export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]

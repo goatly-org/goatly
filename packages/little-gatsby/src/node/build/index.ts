@@ -441,10 +441,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }),
     )
     timings.queriesAndRender = performance.now() - tWork
-    // the pipelined step on the critical path: queries (with the worker start-up), waiting for
+    // the pipelined step on the critical path: worker start-up, queries, waiting for
     // the bundles once all queries ran, then the rest of the rendering
     const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
     const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
+    // (with persisting the data for the workers)
+    segments.until("queryWorkers", toLocal(workerTimings.ready))
     segments.until("pageQueries", toLocal(queriesDone))
     if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
     segments.until("render")
@@ -626,10 +628,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)
-  reporter.success(
+  // the success line with the breakdown of its time below it
+  reporter.timingBreakdown(
     `Done building ${pages.length} pages in ${(timings.total / 1000).toFixed(2)}s (${runtimeName})`,
+    segments.segments(),
+    "success",
   )
-  reporter.timingBreakdown("Build time breakdown", segments.segments())
   return {
     pages: pages.length,
     queries: dirty.length,

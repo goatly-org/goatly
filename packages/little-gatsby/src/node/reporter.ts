@@ -281,11 +281,12 @@ class Reporter {
     if (this.isVerbose || BRIDGED) this.emit("verbose", String(text))
   }
   /**
-   * A stacked bar of the segments of a total time (e.g. the build's phases). The console transport
-   * draws it with a legend, other transports get the `breakdown` field of the log entry.
+   * A line (`title`) with the breakdown of its time below it: the segments as a tree with their
+   * share and a stacked bar of them (e.g. the build's phases). Other transports get the `breakdown`
+   * field of the log entry.
    */
-  timingBreakdown(title: string, segments: TimingSegment[]) {
-    this.emit("info", formatTimingBreakdown(segments, { title }), {
+  timingBreakdown(title: string, segments: TimingSegment[], level: "info" | "success" = "info") {
+    this.emit(level, formatTimingBreakdown(segments, { title }), {
       breakdown: { title, segments: segments.map((s) => ({ ...s })) },
     })
   }

@@ -18,10 +18,18 @@ export interface BuildResult {
   timings: Record<string, number>
   /**
    * wall-clock milliseconds of the predefined build segments (they add up to `timings.total`):
-   * bootstrap, staticQueries, pageQueries, bundle (time waited for it), render, postBuild, finalize
+   * bootstrap, staticQueries, queryWorkers, pageQueries, bundle (time waited for it), render,
+   * postBuild, finalize
    */
   breakdown: Record<
-    "bootstrap" | "staticQueries" | "pageQueries" | "bundle" | "render" | "postBuild" | "finalize",
+    | "bootstrap"
+    | "staticQueries"
+    | "queryWorkers"
+    | "pageQueries"
+    | "bundle"
+    | "render"
+    | "postBuild"
+    | "finalize",
     number
   >
 }

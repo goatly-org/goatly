@@ -165,6 +165,7 @@ const SEGMENT_STYLES: Array<{ color: keyof Colors; glyph: string }> = [
   { color: "yellow", glyph: "░" },
   { color: "green", glyph: "▚" },
   { color: "red", glyph: "▞" },
+  { color: "white", glyph: "▬" },
   { color: "gray", glyph: "▪" },
 ]
 
@@ -173,7 +174,7 @@ export interface TimingBreakdownFormatOptions {
   width?: number
   /** default: no colors */
   colors?: boolean | Colors
-  /** the first line (default: "timing breakdown") */
+  /** the line the breakdown belongs to (default: "timing breakdown") */
   title?: string
 }
 
@@ -196,14 +197,19 @@ function segmentCells(segments: TimingSegment[], total: number, width: number): 
 }
 
 /**
- * A stacked bar of the segments of a total time with a legend below it:
+ * The breakdown of a line's time: its segments as a tree (like the parts of an activity) with their
+ * share, and a stacked bar of them below:
  *
  * ```
- * timing breakdown
- * ███████████▓▓▓▒▒▒▒▒▒▒▒▒▒▒░░▚▚▚▚▚▚▚▚▚▚▚▚▚▚▞▪▪ 4.210s
- * █ bootstrap           1.203s  28.6%
- * ▓ static queries      0.301s   7.1%
+ * Done building 120 pages in 4.21s
+ *         ├─ █ bootstrap              1.203s (29%)
+ *         ├─ ▓ run static queries     0.301s  (7%)
+ *         …
+ *         └─ ▪ save caches and state  0.050s  (1%)
+ *            ███████████▓▓▓▒▒▒▒▒▒▒▒▒▒▒░░▚▚▚▚▚▚▚▚▚▚▚▚▚▚▞▪▪
  * ```
+ *
+ * Segments without time are dimmed.
  */
 export function formatTimingBreakdown(
   segments: TimingSegment[],
@@ -221,16 +227,22 @@ export function formatTimingBreakdown(
       ? cells.map((n, i) => (n ? paint(i, style(i).glyph.repeat(n)) : "")).join("")
       : colors.gray("·".repeat(width))
   const labelWidth = Math.max(...segments.map((s) => s.label.length), 0)
-  const legend = segments.map((s, i) => {
-    const share = total > 0 ? (Math.max(0, s.ms) / total) * 100 : 0
-    const line = `${paint(i, style(i).glyph)} ${s.label.padEnd(labelWidth)}  ${(s.ms / 1000).toFixed(3).padStart(8)}s  ${share.toFixed(1).padStart(5)}%`
-    return s.ms > 0 ? line : colors.dim(line)
+  const shares = segments.map((s) => {
+    const percent = total > 0 ? (Math.max(0, s.ms) / total) * 100 : 0
+    // (time that rounds to 0% is not nothing)
+    return percent > 0 && percent < 0.5 ? "(<1%)" : `(${Math.round(percent)}%)`
   })
-  return [
-    options.title ?? "timing breakdown",
-    `${bar} ${colors.bold(`${(total / 1000).toFixed(3)}s`)}`,
-    ...legend,
-  ].join(`\n${PART_INDENT}`)
+  const shareWidth = Math.max(...shares.map((s) => s.length), 0)
+  const tree = segments.map((s, i) => {
+    const branch = colors.gray(i === segments.length - 1 ? PART_LAST : PART_BRANCH)
+    const line = `${paint(i, style(i).glyph)} ${s.label.padEnd(labelWidth)}  ${(s.ms / 1000).toFixed(3)}s ${shares[i]!.padStart(shareWidth)}`
+    return `${branch}${s.ms > 0 ? line : colors.dim(line)}`
+  })
+  // the bar below the glyphs of the tree
+  const barIndent = " ".repeat(PART_BRANCH.length)
+  return [options.title ?? "timing breakdown", ...tree, `${barIndent}${bar}`].join(
+    `\n${PART_INDENT}`,
+  )
 }
 
 // ------------------------------------------------------------------------------------------------

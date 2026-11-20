@@ -250,24 +250,30 @@ describe("timing breakdown", () => {
     { key: "c", label: "idle", ms: 0 },
   ]
 
-  it("draws a stacked bar of the segments with a legend", () => {
+  it("draws the segments as a tree with their share and a stacked bar below", () => {
     expect(formatTimingBreakdown(segments, { width: 8, title: "Build" }).split("\n")).toEqual([
       "Build",
-      "        ██████▓▓ 4.000s",
-      "        █ bootstrap     3.000s   75.0%",
-      "        ▓ queries       1.000s   25.0%",
-      "        ▒ idle          0.000s    0.0%",
+      "        ├─ █ bootstrap  3.000s (75%)",
+      "        ├─ ▓ queries    1.000s (25%)",
+      "        └─ ▒ idle       0.000s  (0%)",
+      "           ██████▓▓",
     ])
     // the cells always fill the bar (largest remainder)
-    const bar = formatTimingBreakdown(
+    const lines = formatTimingBreakdown(
       [1, 1, 1].map((ms, i) => ({ key: `${i}`, label: `${i}`, ms })),
       { width: 10 },
-    ).split("\n")[1]!
-    expect(bar.trim()).toBe("████▓▓▓▒▒▒ 0.003s")
-    expect(formatTimingBreakdown([], { width: 4 }).split("\n")[1]!.trim()).toBe("···· 0.000s")
+    ).split("\n")
+    expect(lines.at(-1)!.trim()).toBe("████▓▓▓▒▒▒")
+    expect(formatTimingBreakdown([], { width: 4 }).split("\n").at(-1)!.trim()).toBe("····")
+    // a little time is not nothing
+    const tiny = formatTimingBreakdown([
+      { key: "a", label: "a", ms: 999 },
+      { key: "b", label: "b", ms: 1 },
+    ]).split("\n")
+    expect(tiny[2]).toBe("        └─ ▓ b  0.001s  (<1%)")
   })
 
-  it("is a log entry with the segments, drawn by the console transport", () => {
+  it("is a log entry with the segments, drawn below its line by the console transport", () => {
     const { entries, transport } = capture()
     const out = memoryStream()
     reporter.silent = false
@@ -275,15 +281,16 @@ describe("timing breakdown", () => {
       transport,
       consoleTransport({ stdout: out.stream, colors: false, silent: false }),
     ])
-    reporter.timingBreakdown("Build time breakdown", segments)
+    reporter.timingBreakdown("Done building", segments, "success")
     expect(entries[0]).toMatchObject({
-      level: "info",
-      breakdown: { title: "Build time breakdown", segments },
+      level: "success",
+      breakdown: { title: "Done building", segments },
     })
-    expect(entries[0]!.text.split("\n")[0]).toBe("Build time breakdown")
+    expect(entries[0]!.text.split("\n")[0]).toBe("Done building")
     const lines = out.text().split("\n")
-    expect(lines[0]).toBe("info Build time breakdown")
-    expect(lines[1]).toMatch(/^ {8}█+▓+ 4\.000s$/)
+    expect(lines[0]).toBe("success Done building")
+    expect(lines[1]).toBe("        ├─ █ bootstrap  3.000s (75%)")
+    expect(lines[4]).toMatch(/^ {11}█+▓+$/)
     expect(lines).toHaveLength(6)
   })
 
@@ -297,6 +304,7 @@ describe("timing breakdown", () => {
     expect(clock.totals()).toEqual({
       bootstrap: 50,
       staticQueries: 0,
+      queryWorkers: 0,
       pageQueries: 20,
       bundle: 0,
       render: 30,

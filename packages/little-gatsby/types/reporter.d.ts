@@ -39,8 +39,8 @@ export interface Reporter {
   info(text: string): void
   warn(text: string): void
   log(text?: string): void
-  /** a stacked bar of the segments of a total time, with a legend */
-  timingBreakdown(title: string, segments: TimingSegment[]): void
+  /** a line with the breakdown of its time below it: the segments as a tree and a stacked bar */
+  timingBreakdown(title: string, segments: TimingSegment[], level?: "info" | "success"): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
   createProgress(
@@ -117,7 +117,7 @@ export interface TimingBreakdownFormatOptions {
   width?: number
   /** default: no colors */
   colors?: boolean
-  /** the first line (default: "timing breakdown") */
+  /** the line the breakdown belongs to (default: "timing breakdown") */
   title?: string
 }
 
@@ -167,7 +167,7 @@ export declare function loggerTransport(
   options?: LoggerTransportOptions,
 ): ReporterTransport
 export declare function activityEndText(activity: ActivityInfo): string
-/** a stacked bar of the segments with a legend (one line per segment) */
+/** the segments as a tree (with their share) and a stacked bar of them */
 export declare function formatTimingBreakdown(
   segments: TimingSegment[],
   options?: TimingBreakdownFormatOptions,
