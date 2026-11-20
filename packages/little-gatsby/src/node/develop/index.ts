@@ -510,9 +510,10 @@ export async function develop(options: DevelopOptions) {
       return
     }
     refreshing = true
+    let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
       await waitForCascade()
-      const activity = reporter.activityTimer("refreshing data")
+      activity = reporter.activityTimer("refreshing data")
       activity.start()
       await buildSchema()
       await refreshPages()
@@ -520,6 +521,8 @@ export async function develop(options: DevelopOptions) {
       notifyClients()
       activity.end()
     } catch (e) {
+      // (it would be reported as running for the rest of the session otherwise)
+      if (activity) reporter.endActivity(activity, "failed")
       reporter.error(e)
     } finally {
       refreshing = false

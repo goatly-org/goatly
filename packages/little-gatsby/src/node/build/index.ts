@@ -362,6 +362,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // ---- parallel query running: workers query and render (pipelined) ---------------------------
     const tWork = performance.now()
     const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
+    // (the progress counts written pages: the status shows the queries)
+    let queried = 0
+    const liveStatus = () =>
+      queried
+        ? `${workerPlan.count} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
+        : `starting ${workerPlan.count} query workers`
+    progress.setStatus(liveStatus())
     progress.start()
     await ds.persist!()
     persistCaches()
@@ -404,7 +411,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let queriesRun: number
     try {
       const res = await queryWorkers.run(items, renderJob, {
-        onQueried: () => {},
+        onQueried: (n) => {
+          queried += n
+          progress.setStatus(liveStatus())
+        },
         onRendered: (n) => progress.tick(n),
       })
       setup = await setupPromise

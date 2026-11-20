@@ -673,6 +673,9 @@ export default {
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
+- Steps that run for more than 5 seconds log a progress line, at first every 5 seconds, then less
+  often (at least once a minute):
+  `info run page queries and build static HTML - running for 10s - 5300/8422 62% - 3 workers, 5300/8422 queries`
 - With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
   the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
   wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
