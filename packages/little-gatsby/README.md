@@ -591,6 +591,11 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
   little-gatsby's cache is invalidated and when the format version changes.
 
+When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
+after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
+may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
+nodes again too.
+
 ### Logging (pluggable reporter)
 
 All output of little-gatsby and its plugins goes through Gatsby's `reporter` API. Its output is
