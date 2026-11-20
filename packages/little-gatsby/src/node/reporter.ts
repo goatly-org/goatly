@@ -180,8 +180,11 @@ class Reporter {
   private transports: ReporterTransport[] = BRIDGED
     ? [workerBridgeTransport()]
     : [consoleTransport()]
-  /** ids of the activities behind trackers (parents of `activityParts()`) */
-  private activityIds = new WeakMap<ActivityTracker, string>()
+  /** the activities behind trackers (parents of `activityParts()`, `endActivity()`) */
+  private trackers = new WeakMap<
+    ActivityTracker,
+    { id: string; end: (outcome: ActivityInfo["outcome"]) => void }
+  >()
   private bridge: BroadcastChannel | undefined
   /**
    * Seconds after which running activities are reported (transport `heartbeat()`), then again every
@@ -445,6 +448,11 @@ class Reporter {
     this.error(errorMeta, error)
   }
 
+  /** Ends an activity with the given outcome (trackers only end successfully, or with a panic). */
+  endActivity(tracker: ActivityTracker, outcome: ActivityInfo["outcome"]) {
+    this.trackers.get(tracker)?.end(outcome)
+  }
+
   /** Ends the visible activities running in this thread (e.g. those of a build that failed). */
   endRunningActivities(outcome: ActivityInfo["outcome"] = "failed") {
     // (ending deletes the activity: entries deleted while iterating a Map are fine)
@@ -605,7 +613,7 @@ class Reporter {
    * `parentId` set (the console transport prints it indented below its parent).
    */
   activityParts(parent: ActivityTracker, parts: ActivityPart[]) {
-    const parentId = this.activityIds.get(parent)
+    const parentId = this.trackers.get(parent)?.id
     for (const part of parts) {
       const progress = part.current !== undefined || part.total !== undefined
       this.writeActivityEnd({
@@ -651,7 +659,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
-    this.activityIds.set(tracker, activity.id)
+    this.trackers.set(tracker, activity)
     return tracker
   }
 
@@ -685,7 +693,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
-    this.activityIds.set(tracker, activity.id)
+    this.trackers.set(tracker, activity)
     return tracker
   }
 

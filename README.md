@@ -625,10 +625,11 @@ export default {
 - A transport is an object with `log(entry)` and optionally `activityStart/activityUpdate/activityEnd`,
   `heartbeat(activities)` (see below) and `flush()`, which runs before the process exits.
   `activityUpdate` is called at most every 200 ms per activity, and the latest state always arrives.
-  Activities started while the reporter is silent, and `phantomActivity()`, send no events.
+  Activities started while the reporter is silent, and `phantomActivity()`, send no events, except
+  an `activityEnd` with outcome `failed` when they fail.
 - Long steps show their progress, so the output never stalls: an activity that has been running for
   5 seconds gets a line, then another every 5 seconds, less often the longer it runs (every quarter
-  of its running time, at most once a minute):
+  of its running time, but at least once a minute):
 
   ```
   info run page queries and build static HTML - running for 10s - 5800/8422 68% 580.00/s - 3 workers, 6100/8422 queries

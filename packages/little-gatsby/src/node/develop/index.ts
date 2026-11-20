@@ -483,11 +483,12 @@ async function startDevelop(options: DevelopOptions) {
       await refreshPages()
       await refreshQueries()
       notifyClients()
+      activity.end()
     } catch (e) {
+      // (it would be reported as running for the rest of the session otherwise)
+      if (activity) reporter.endActivity(activity, "failed")
       reporter.error(e)
     } finally {
-      // (also after an error: it would be reported as running for the rest of the session)
-      activity?.end()
       refreshing = false
       if (queued) {
         queued = false

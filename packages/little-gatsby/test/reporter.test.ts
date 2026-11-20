@@ -1,7 +1,7 @@
 import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { PassThrough, Writable } from "node:stream"
-import { Worker } from "node:worker_threads"
+import { BroadcastChannel, Worker } from "node:worker_threads"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import winston from "winston"
 import pino from "pino"
@@ -374,6 +374,45 @@ describe("worker threads", () => {
     expect(events.find((e) => e.kind === "end")!.activity.text).toBe("worker activity")
   })
 
+  it("are forwarded: updates of started activities only, their ends also while silent", async () => {
+    const { entries, events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    reporter.receiveWorkerOutput()
+    // (what the worker side sends)
+    const channel = new BroadcastChannel("little-gatsby:reporter")
+    const activity = (id: string, extra: Partial<ActivityInfo> = {}) => ({
+      id,
+      text: `activity ${id}`,
+      type: "spinner",
+      elapsed: 0,
+      ...extra,
+    })
+    const post = (kind: string, a: ReturnType<typeof activity>) =>
+      channel.postMessage({ kind, activity: a })
+    try {
+      post("activityUpdate", activity("t9-1", { status: "unknown" }))
+      post("activityStart", activity("t9-2"))
+      post("activityUpdate", activity("t9-2", { status: "busy" }))
+      await expect.poll(() => events.length).toBe(2)
+      reporter.silent = true
+      post("activityStart", activity("t9-3"))
+      post("activityUpdate", activity("t9-3"))
+      post("activityEnd", activity("t9-3", { outcome: "success" }))
+      post("activityEnd", activity("t9-2", { outcome: "success" }))
+      // (errors pass while silent: everything above was handled when it arrives)
+      channel.postMessage({ kind: "log", entry: { level: "error", text: "marker", timestamp: 0 } })
+      await expect.poll(() => entries.length).toBe(1)
+      expect(events.map((e) => [e.kind, e.activity.id, e.activity.status])).toEqual([
+        ["start", "t9-2", undefined],
+        ["update", "t9-2", "busy"],
+        ["end", "t9-2", undefined],
+      ])
+    } finally {
+      channel.close()
+    }
+  })
+
   it("send no activity events while silent, and end every activity they started", async () => {
     const { events, transport } = capture()
     reporter.silent = false
@@ -475,12 +514,23 @@ describe("activity updates", () => {
     timer.setStatus("c")
     clock.advance(300)
     expect(updates(events).map((a) => a.status)).toEqual(["x", "c"])
+    // (outside the throttle window too)
+    timer.setStatus("c")
+    clock.advance(300)
+    expect(updates(events)).toHaveLength(2)
     timer.end()
     const progress = reporter.createProgress("pages", 0)
     progress.start()
     clock.advance(300)
     progress.total = 10
     expect(updates(events).at(-1)).toMatchObject({ text: "pages", total: 10 })
+    const count = updates(events).length
+    clock.advance(300)
+    progress.total = 10
+    progress.updateProgress!(0)
+    progress.tick(0)
+    clock.advance(300)
+    expect(updates(events)).toHaveLength(count)
     progress.end()
   })
 })
@@ -505,6 +555,33 @@ describe("activity visibility", () => {
     expect(events.map((e) => [e.kind, e.activity.text])).toEqual([
       ["start", "visible"],
       ["end", "visible"],
+    ])
+  })
+
+  it("end() without start() reports the end only", () => {
+    const { events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    reporter.activityTimer("never started").end()
+    reporter.phantomActivity("phantom").end()
+    reporter.silent = true
+    reporter.activityTimer("silent").end()
+    expect(events.map((e) => [e.kind, e.activity.text, e.activity.outcome])).toEqual([
+      ["end", "never started", "success"],
+    ])
+  })
+
+  it("ends an activity as failed", () => {
+    const { events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    const timer = reporter.activityTimer("refreshing data")
+    timer.start()
+    reporter.endActivity(timer, "failed")
+    timer.end()
+    expect(events.map((e) => [e.kind, e.activity.outcome])).toEqual([
+      ["start", undefined],
+      ["end", "failed"],
     ])
   })
 
@@ -588,6 +665,23 @@ describe("progress lines (heartbeat)", () => {
     ])
     a.end()
     b.end()
+    // due at the same check (one that runs on an update while timers cannot run): in start order
+    heartbeats.length = 0
+    const c = reporter.createProgress("c", 10)
+    c.start()
+    clock.stall(300)
+    const d = reporter.activityTimer("d")
+    d.start()
+    clock.stall(5800)
+    c.tick()
+    expect(heartbeats.map((beat) => beat.map((x) => [x.text, x.elapsed]))).toEqual([
+      [
+        ["c", 6.1],
+        ["d", 5.8],
+      ],
+    ])
+    c.end()
+    d.end()
 
     const writes: string[] = []
     const stream = new Writable({
@@ -607,6 +701,22 @@ describe("progress lines (heartbeat)", () => {
     expect(writes).toEqual([
       [0, 1, 2, 3, 4].map((i) => `info step ${i} - running for 6s\n`).join("") +
         "info and 2 more activities running\n",
+    ])
+    const out = memoryStream()
+    const six = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${i}`,
+        text: `step ${i}`,
+        type: "spinner" as const,
+        elapsed: 6,
+      }))
+    const console5 = consoleTransport({ stdout: out.stream, colors: false, silent: false })
+    console5.heartbeat!(six(5))
+    expect(out.text().trim().split("\n")).toHaveLength(5)
+    console5.heartbeat!(six(6))
+    expect(out.text().trim().split("\n").slice(5)).toEqual([
+      ...[0, 1, 2, 3, 4].map((i) => `info step ${i} - running for 6s`),
+      "info and 1 more activities running",
     ])
   })
 
