@@ -75,8 +75,12 @@ class SqliteBackend {
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = OFF")
+    // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a WITHOUT
+    // ROWID table they would sit in the primary key's b-tree, so the key comparisons of a lookup read
+    // whole records including their overflow pages (misses take 3-4 times as long), and depending on
+    // the value size the file needs up to 2.3 times the space (1.4 times for remark ASTs)
     db.exec(
-      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key)) WITHOUT ROWID",
+      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
     )
     this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
