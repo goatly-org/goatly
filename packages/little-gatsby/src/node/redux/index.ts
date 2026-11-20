@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { getDataStore } from "../datastore"
+import { createSelfContainedNodeCodec } from "../datastore/codec"
 import { nodeDigest } from "../build/incremental"
 import type {
   ComponentState,
@@ -133,11 +134,13 @@ const redirectIndex = new Map<string, Set<string>>()
 let nodeChanges = new Map<string, [string, string] | null>()
 
 export function getNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  resolveDeferredDigests(0)
   return nodeChanges
 }
 
 /** the changes recorded so far; later changes are recorded from scratch (frees the entries) */
 export function takeNodeChanges(): ReadonlyMap<string, [string, string] | null> {
+  resolveDeferredDigests(0)
   const taken = nodeChanges
   nodeChanges = new Map()
   return taken
@@ -193,9 +196,31 @@ export function getTypesTick(typeNames: readonly string[]): number {
   return tick
 }
 
-function recordNodeChange(node: Node | undefined) {
+/**
+ * Nodes whose digest is computed later: the datastore's working copies that actions change in place
+ * (`getNodeForUpdate`), which nothing else changes – a node that gets many links or fields is
+ * digested once. The most recently changed come last; at most MAX_DEFERRED are kept.
+ */
+const deferredDigests = new Map<string, Node>()
+const MAX_DEFERRED = 1000
+function resolveDeferredDigests(keep: number) {
+  for (const [id, node] of deferredDigests) {
+    if (deferredDigests.size <= keep) break
+    deferredDigests.delete(id)
+    nodeChanges.set(id, [nodeDigest(node), node.internal.type])
+  }
+}
+
+function recordNodeChange(node: Node | undefined, deferDigest = false) {
   if (node?.id && node.internal?.type) {
-    nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+    if (deferDigest) {
+      deferredDigests.delete(node.id)
+      deferredDigests.set(node.id, node)
+      if (deferredDigests.size > MAX_DEFERRED) resolveDeferredDigests(MAX_DEFERRED)
+    } else {
+      deferredDigests.delete(node.id)
+      nodeChanges.set(node.id, [nodeDigest(node), node.internal.type])
+    }
     changedTypes.add(node.internal.type)
     nodeChangeCount++
     bumpType(node.internal.type)
@@ -236,7 +261,8 @@ function reduce(s: State, action: Action) {
       const node = action.payload as Node
       const previousType = ds.getNodeType?.(node?.id)
       ds.setNode(node)
-      recordNodeChange(node)
+      // (deferDigest: the payload is the store's working copy)
+      recordNodeChange(node, action.deferDigest === true)
       if (previousType !== undefined && previousType !== node?.internal?.type)
         bumpType(previousType)
       break
@@ -246,6 +272,7 @@ function reduce(s: State, action: Action) {
         // the stored type counts (the payload may be a copy), read before the delete
         const storedType = ds.getNodeType?.((action.payload as Node).id)
         ds.deleteNode(action.payload as Node)
+        deferredDigests.delete((action.payload as Node).id)
         nodeChanges.set((action.payload as Node).id, null)
         nodeChangeCount++
         const type = (action.payload as Node).internal?.type
@@ -408,8 +435,53 @@ const listeners = new Set<Listener>()
 function dispatchOne(action: Action) {
   if (!action || typeof action !== "object") return
   reduce(state, action)
-  emitter.emit(action.type, action)
+  emitter.emit(action.type, action.deferDigest === true ? listenerAction(action) : action)
   if (listeners.size) for (const l of listeners) l()
+}
+
+/**
+ * The action listeners get for an action whose payload is the datastore's working copy
+ * (`deferDigest`, from createParentChildLink): its payload is the node as of this action, a separate
+ * object made when it is first read, never the working copy itself (that one changes with later
+ * links, and changing it would change the stored node).
+ */
+function listenerAction(action: Action): Action {
+  const { payload: work, deferDigest: _, ...rest } = action as Action & { payload: Node }
+  const linked = work.children.length
+  let node: Node | undefined
+  return Object.defineProperty(rest, "payload", {
+    enumerable: true,
+    configurable: true,
+    get: () => (node ??= snapshotOf(work, linked)),
+    // (a listener may replace or delete it, like any action's payload)
+    set: (value: unknown) => {
+      Object.defineProperty(rest, "payload", {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    },
+  })
+}
+const snapshotCodec = createSelfContainedNodeCodec()
+/**
+ * A copy of a working copy as of an action, decoded like a read. Its children are the first
+ * `linked` ids of the working copy's (they only grow, by push), copied when they are read: listeners
+ * that look at other fields (e.g. `internal.type`) don't copy a long array on every link.
+ */
+function snapshotOf(work: Node, linked: number): Node {
+  const node = snapshotCodec.unpack(snapshotCodec.pack({ ...work, children: null })) as Node
+  let children: string[] | undefined
+  Object.defineProperty(node, "children", {
+    enumerable: true,
+    configurable: true,
+    get: () => (children ??= work.children.slice(0, linked)),
+    set: (value: string[]) => {
+      children = value
+    },
+  })
+  return node
 }
 
 /**
@@ -442,6 +514,7 @@ export function resetStore() {
   state = initialState()
   redirectIndex.clear()
   nodeChanges.clear()
+  deferredDigests.clear()
   changedTypes.clear()
   typeTicks.clear()
   bumpAllTypes()

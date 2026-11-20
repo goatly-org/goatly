@@ -119,11 +119,16 @@ interface Entry {
  * `node` is decoded on the first read. `stored`: the seq of the node's index row in the database.
  */
 interface Pending {
-  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
-  data: Buffer | null
+  /**
+   * (a view of the store's `PendingBytes`, valid until the batch is written); undefined: `work`
+   * changed since it was encoded
+   */
+  data: Buffer | null | undefined
   row?: IndexRow
   node?: Node
   stored: number | undefined
+  /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
+  work?: Node
 }
 
 /** a row of the index database (key: seq) */
@@ -260,8 +265,22 @@ export class LmdbDataStore {
   }
 
   private pendingNode(pending: Pending): Node | undefined {
-    if (!pending.data) return undefined
-    return (pending.node ??= this.decode(pending.data))
+    if (pending.data === null) return undefined
+    if (pending.node) return pending.node
+    // (a changed working copy: encoded now, the flush writes these bytes unless it changes again)
+    pending.data ??= this.encodeWork(pending.work!)
+    return (pending.node = this.decode(pending.data))
+  }
+
+  private encodeWork(work: Node): Buffer {
+    try {
+      return this.pendingBytes.add(this.codec.pack(work, RESET_BUFFER_MODE))
+    } catch (e) {
+      throw new Error(
+        `The lmdb datastore could not serialize node "${work.id}" (${work.internal.type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
   }
 
   private clearDatabases() {
@@ -275,6 +294,9 @@ export class LmdbDataStore {
   private flush() {
     if (!this.pending.size || this.readonly) return
     this.open()
+    // working copies changed since they were encoded
+    for (const pending of this.pending.values())
+      if (pending.data === undefined) pending.data = this.encodeWork(pending.work!)
     this.markDirty()
     try {
       this.env!.transactionSync(() => {
@@ -335,6 +357,35 @@ export class LmdbDataStore {
     // binary values with copyBuffers)
     const data = this.nodes.getBinaryFast(keyOf(id))
     return data ? this.decode(data) : undefined
+  }
+
+  /** the store's working copy of a node, changed in place by actions (see little-gatsby's DataStore) */
+  getNodeForUpdate(id: string): Node | undefined {
+    if (this.readonly || id == null) return undefined
+    this.open()
+    let pending = this.pending.get(id)
+    if (pending?.data === null) return undefined
+    if (!pending?.work) {
+      if (pending) pending.work = this.decode(pending.data!)
+      else {
+        const entry = this.entries.get(id)
+        // (decoded again: the cached object is the readers')
+        const work = entry && this.read(id)
+        if (!entry || !work) return undefined
+        const row: IndexRow = [id, entry.type, entry.parent, entry.digest, counterOf(work)]
+        pending = { data: undefined, row, stored: entry.seq, work }
+        this.pending.set(id, pending)
+      }
+    }
+    // (changed in place from now on: the encoded bytes and the decoded copy are stale)
+    pending.data = undefined
+    pending.node = undefined
+    return pending.work
+  }
+
+  peekNode(id: string): Node | undefined {
+    const pending = this.pending.get(id)
+    return pending ? pending.node : this.cache.peek(id)
   }
 
   // ---- DataStore ---------------------------------------------------------------------------------
@@ -436,6 +487,25 @@ export class LmdbDataStore {
 
   setNode(node: Node, oldNode?: Node): void {
     if (this.readonly) throw new Error("The lmdb datastore is read-only in worker threads")
+    const current = this.pending.get(node.id)
+    const known = this.entries.get(node.id)
+    if (
+      current?.work === node &&
+      known?.type === node.internal.type &&
+      (!oldNode || oldNode.id === node.id)
+    ) {
+      // the store's working copy, changed in place: encoded when the writes are stored
+      current.data = undefined
+      current.node = undefined
+      const parent = parentOf(node)
+      if (known.parent !== parent) known.parent = parent
+      const digest = digestOf(node)
+      if (known.digest !== digest) known.digest = digest
+      const counter = counterOf(node)
+      if (counter !== null && counter > this.maxCounter) this.maxCounter = counter
+      current.row = [node.id, known.type, known.parent, known.digest, counter]
+      return
+    }
     // (opening the database restores the record structures the codec encodes with)
     this.open()
     // (encoded first: a node the codec can't encode changes nothing; copied right away: the
