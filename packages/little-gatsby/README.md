@@ -632,7 +632,7 @@ export default {
 ## How it works
 
 ```
-bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPluginInit/onPreInit → cache/datastore
+bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPreInit → cache/datastore → onPluginInit
          → onPreBootstrap → sourceNodes (+ cascading onCreateNode) → stale node GC
          → createSchemaCustomization → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
          → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap

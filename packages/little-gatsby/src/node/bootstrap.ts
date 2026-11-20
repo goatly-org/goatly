@@ -313,7 +313,7 @@ async function loadSiteAndPlugins(
 
 /**
  * Runs Gatsby's bootstrap sequence:
- * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
+ * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap → sourceNodes →
  * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
@@ -332,7 +332,6 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
-  await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreInit", {})
 
   // cache invalidation when plugins / config / gatsby-node changed
@@ -380,6 +379,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   fs.mkdirSync(path.join(cacheDir, "fragments"), { recursive: true })
   activity.end()
 
+  // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read
+  // values about to be deleted, and what they write would be deleted with them.
+  await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
 
   activity = reporter.activityTimer("source and transform nodes")
@@ -443,9 +445,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 }
 
 /**
- * Bootstrap for query workers (parallel query running): loads config & plugins, runs
- * `onPluginInit`, restores nodes from the datastore snapshot written by the main process
- * and rebuilds the schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers).
+ * Bootstrap for query workers (parallel query running): loads config & plugins, restores nodes
+ * from the datastore snapshot written by the main process, runs `onPluginInit` and rebuilds the
+ * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers).
  */
 export async function bootstrapWorker(options: {
   directory: string
@@ -475,11 +477,12 @@ export async function bootstrapWorker(options: {
       { cacheDir, publicDir },
       options.renderer,
     )
-    await apiRunnerNode("onPluginInit", {})
     const ds = await initDataStore(config, cacheDir)
     if (!ds.load || !(await ds.load()))
       throw new Error("query worker: could not load the node snapshot")
     clearQueryEngineCaches()
+    // (as in the main thread: with the nodes restored)
+    await apiRunnerNode("onPluginInit", {})
     await apiRunnerNode("createSchemaCustomization", {
       traceId: "initial-createSchemaCustomization",
     })
