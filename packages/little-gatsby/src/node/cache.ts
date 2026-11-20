@@ -14,11 +14,11 @@ import { isBun } from "./utils/runtime"
  * caches fall back to v8-serialized snapshot files.
  */
 
-interface Statement {
+export interface Statement {
   get(...args: unknown[]): any
   run(...args: unknown[]): unknown
 }
-interface SqliteDb {
+export interface SqliteDb {
   exec(sql: string): void
   prepare(sql: string): Statement
   close(): void
@@ -28,6 +28,11 @@ const require = createRequire(import.meta.url)
 
 function openSqlite(file: string): SqliteDb | null {
   if (process.env.LITTLE_GATSBY_CACHE === "v8") return null
+  return openBuiltinSqlite(file)
+}
+
+/** a database of the runtime's built-in SQLite (`bun:sqlite` / `node:sqlite`), or null */
+export function openBuiltinSqlite(file: string): SqliteDb | null {
   try {
     if (isBun) {
       const { Database } = require("bun:sqlite")

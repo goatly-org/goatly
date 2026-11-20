@@ -4,6 +4,7 @@ import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
+import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -343,6 +344,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
     fs.existsSync(path.join(cacheDir, sub)),
   )
+  releaseCoreUtilsMutexes(cacheDir)
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })

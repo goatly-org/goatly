@@ -29,14 +29,25 @@ const MAP: Record<string, string> = {
   "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
 }
 
-/** Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file) */
+/**
+ * Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file and
+ * compat/core-utils-lmdb)
+ */
 export function mapInternalSpecifier(
   specifier: string,
   parent: string | undefined,
 ): string | undefined {
-  if (!parent || !parent.includes("/gatsby-core-utils/")) return undefined
+  if (!parent || !/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
   if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
     return distFile("compat/md5-file.js")
+  // required by utils/get-storage (fetchRemoteFile, createMutex): no lmdb 2.5.3
+  if (
+    (specifier === "./get-lmdb" ||
+      specifier === "./get-lmdb.js" ||
+      specifier === "./get-lmdb.mjs") &&
+    /[\\/]utils[\\/][^\\/]+$/.test(parent)
+  )
+    return distFile("node/compat/core-utils-lmdb.js")
   return undefined
 }
 
