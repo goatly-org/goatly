@@ -118,13 +118,29 @@ function safeSlugify(value: unknown, options?: Record<string, unknown>) {
     .join("/")
 }
 
-export function derivePath(filePath: string, node: any, slugifyOptions?: Record<string, unknown>) {
+/** the field paths (period-delimited) that the `{…}` parts of a collection route read */
+function collectionFieldKeys(filePath: string): string[] {
+  return (filePath.match(/\{.*?\}/g) ?? []).map((slugPart) =>
+    switchToPeriodDelimiters(extractFieldWithoutUnion(slugPart)[0]!),
+  )
+}
+
+/**
+ * `resolved`: field values resolved through the schema (gatsbyPath, as Gatsby's getFieldValue),
+ * which take precedence over the raw node's values.
+ */
+export function derivePath(
+  filePath: string,
+  node: any,
+  slugifyOptions?: Record<string, unknown>,
+  resolved?: Record<string, unknown>,
+) {
   let errors = 0
   let modifiedPath = removeFileExtension(filePath)
   const slugParts = filePath.match(/\{.*?\}/g) ?? []
   for (const slugPart of slugParts) {
     const key = switchToPeriodDelimiters(extractFieldWithoutUnion(slugPart)[0]!)
-    const value = getValue(node?.nodes?.[0], key) ?? getValue(node, key)
+    const value = getValue(node?.nodes?.[0], key) ?? resolved?.[key] ?? getValue(node, key)
     if (value === undefined) {
       errors++
       continue
@@ -299,7 +315,7 @@ export function createPageCreatorPlugin(
           gatsbyPath: {
             type: GraphQLString,
             args: { filePath: { type: GraphQLString } },
-            resolve(source: any, { filePath }: { filePath: string }) {
+            async resolve(source: any, { filePath }: { filePath: string }, context?: any) {
               const appendParents = (n: any): any => {
                 const copy = { ...n }
                 if (copy.parent) {
@@ -308,10 +324,22 @@ export function createPageCreatorPlugin(
                 }
                 return copy
               }
+              // like Gatsby's resolver, values go through the schema (linked nodes, @proxy and
+              // custom resolvers), as in the query results that createPages derives the pages from
+              let resolved: Record<string, unknown> | undefined
+              if (context?.nodeModel) {
+                resolved = {}
+                for (const key of collectionFieldKeys(filePath)) {
+                  try {
+                    resolved[key] = await context.nodeModel.getFieldValue(source, key)
+                  } catch {}
+                }
+              }
               const { derivedPath } = derivePath(
                 filePath,
                 appendParents(source),
                 options.slugify as any,
+                resolved,
               )
               // same arguments as for the page createPages creates (and as Gatsby's resolver)
               return applyTrailingSlashOption(

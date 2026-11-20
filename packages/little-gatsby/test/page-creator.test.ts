@@ -121,19 +121,33 @@ describe("gatsbyPath", () => {
     const plugin: any = createPageCreatorPlugin({ path: dir })
     await plugin.module.onPluginInit()
     const { gatsbyPath } = plugin.module.setFieldsOnGraphQLNodeType({ type: { name: "Post" } })
-    return (filePath: string) => gatsbyPath.resolve({ id: "1", title: "Don't Panic" }, { filePath })
+    return (filePath: string, context?: object): Promise<string> =>
+      gatsbyPath.resolve({ id: "1", title: "Don't Panic" }, { filePath }, context)
   }
 
   // expected values from Gatsby 5.16's gatsbyPath resolver; they equal the paths of the created pages
   it("returns the path of the page created for the node", async () => {
     const always = await resolver("always")
-    expect(always("/blog/{Post.title}")).toBe("/blog/don-t-panic/")
-    expect(always("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]/")
+    expect(await always("/blog/{Post.title}")).toBe("/blog/don-t-panic/")
+    expect(await always("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]/")
     const never = await resolver("never")
-    expect(never("/blog/{Post.title}")).toBe("/blog/don-t-panic")
-    expect(never("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]")
+    expect(await never("/blog/{Post.title}")).toBe("/blog/don-t-panic")
+    expect(await never("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]")
     const ignore = await resolver("ignore")
-    expect(ignore("/blog/{Post.title}")).toBe("/blog/don-t-panic")
-    expect(ignore("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]")
+    expect(await ignore("/blog/{Post.title}")).toBe("/blog/don-t-panic")
+    expect(await ignore("/{Post.title}/[...sku]")).toBe("/don-t-panic/[...sku]")
+  })
+
+  // Gatsby's resolver reads values with nodeModel.getFieldValue: fields of linked nodes, @proxy
+  // and custom resolvers give the same path as the page created from the query results
+  it("resolves the values through the schema", async () => {
+    const always = await resolver("always")
+    const values: Record<string, unknown> = { "author.name": "Jane Doe", title: "Resolved Title" }
+    const nodeModel = { getFieldValue: async (_node: unknown, key: string) => values[key] }
+    expect(await always("/posts/{Post.author__name}", { nodeModel })).toBe("/posts/jane-doe/")
+    expect(await always("/blog/{Post.title}", { nodeModel })).toBe("/blog/resolved-title/")
+    // the raw node's values when the schema has none
+    const none = { nodeModel: { getFieldValue: async () => undefined } }
+    expect(await always("/blog/{Post.title}", none)).toBe("/blog/don-t-panic/")
   })
 })
