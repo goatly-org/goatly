@@ -96,10 +96,20 @@ export type WorkerHeapSource =
   | "--max-old-space-size-percentage"
   | "LITTLE_GATSBY_HEAP_LIMIT"
 
-/** this thread's old generation limit (MB): its heap limit without the young generation (V8 12) */
-function ownOldSpaceMb() {
-  const total = v8.getHeapStatistics().heap_size_limit / MB
-  return Math.round(total >= 2096 ? total - 48 : total / (1 + 3 / 128))
+/**
+ * The old generation limit (MB) `--max-old-space-size-percentage=<P>` gives every thread: P% of the
+ * memory (or of the container's limit), computed like Node does
+ */
+function percentageLimitMb(args: readonly string[]): number {
+  let percentage = 0
+  for (const arg of args)
+    if (MAX_OLD_SPACE_SIZE_PERCENTAGE.test(arg))
+      percentage = Number(unquote(arg.slice(arg.indexOf("=") + 1))) || 0
+  const total = os.totalmem()
+  const constrained =
+    typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0
+  const memory = constrained > 0 && constrained < total ? constrained : total
+  return Math.floor((memory * percentage) / 100 / MB)
 }
 
 /**
@@ -116,9 +126,9 @@ export function userHeapLimit(
   | undefined {
   if (!env.LITTLE_GATSBY_RESPAWNED) {
     const args = [...nodeOptions(env), ...execArgv]
-    // (it wins over --max-old-space-size: what it gave this thread, it gives every thread)
-    if (args.some((arg) => MAX_OLD_SPACE_SIZE_PERCENTAGE.test(arg)))
-      return { mb: ownOldSpaceMb(), source: "--max-old-space-size-percentage" }
+    // (it wins over --max-old-space-size, in every thread)
+    const share = percentageLimitMb(args)
+    if (share > 0) return { mb: share, source: "--max-old-space-size-percentage" }
     const flag = maxOldSpaceSizeArg(args)
     if (flag > 0) return { mb: flag, source: "--max-old-space-size" }
   }
@@ -238,10 +248,11 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
  */
 export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): string {
   const mainMb = Math.round(v8.getHeapStatistics().heap_size_limit / MB)
-  // (a limit the user set for Node is the main thread's, too)
+  // (a limit the user set for Node is the main thread's, too; its heap limit includes the young
+  // generation – up to 192 MB, depending on the V8 version – the workers' limits don't)
   const mainThread =
     (heap.source === "default" || heap.source === "LITTLE_GATSBY_WORKER_HEAP_MB") &&
-    ownOldSpaceMb() > triedMb
+    mainMb > triedMb + 256
       ? " `renderWorkers: 1` in gatsby-config (or LITTLE_GATSBY_RENDER_WORKERS=1 when it doesn't set" +
         ` renderWorkers) builds all pages in the main thread instead (heap limit ${mainMb} MB).`
       : ""

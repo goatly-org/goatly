@@ -252,6 +252,19 @@ const nodeDefaultWorkerLimit = Number(
   ).trim(),
 )
 
+/**
+ * heap limit (MB) of a worker thread with this old generation limit: V8 adds its young generation
+ * (48 MB with Node 22, 192 MB with Node 24)
+ */
+function workerLimitFor(oldMb: number) {
+  const script = `const { Worker } = require("node:worker_threads")
+    new Worker("require('node:worker_threads').parentPort.postMessage(require('node:v8').getHeapStatistics().heap_size_limit)", { eval: true, resourceLimits: { maxOldGenerationSizeMb: ${oldMb} } })
+      .once("message", (m) => { console.log(Math.round(m / 1048576)); process.exit(0) })`
+  return Number(
+    execFileSync(process.execPath, ["-e", script], { encoding: "utf8", env: cleanEnv() }).trim(),
+  )
+}
+
 describe("worker heap limits", () => {
   let dir: string
   beforeAll(() => {
@@ -276,11 +289,9 @@ describe("worker heap limits", () => {
     const r = build(dir, { ...mode, NODE_OPTIONS: "--max-old-space-size=3000" })
     expect(r.code, r.out).toBe(0)
     const html = read(dir, "p5/index.html")
-    // (V8 adds the young generation: 3000 → 3048)
-    for (const id of ["render-heap-limit", "query-heap-limit"]) {
-      expect(field(html, id)).toBeGreaterThanOrEqual(3000)
-      expect(field(html, id)).toBeLessThan(3100)
-    }
+    const expected = workerLimitFor(3000)
+    for (const id of ["render-heap-limit", "query-heap-limit"])
+      expect(field(html, id)).toBe(expected)
   })
 
   it.each([
@@ -289,9 +300,7 @@ describe("worker heap limits", () => {
   ])("%s use LITTLE_GATSBY_WORKER_HEAP_MB", (_, mode) => {
     const r = build(dir, { ...mode, LITTLE_GATSBY_WORKER_HEAP_MB: "700" })
     expect(r.code, r.out).toBe(0)
-    // (V8 adds the young generation: 700 → 748)
-    expect(field(read(dir, "p5/index.html"), "render-heap-limit")).toBeGreaterThanOrEqual(700)
-    expect(field(read(dir, "p5/index.html"), "render-heap-limit")).toBeLessThan(800)
+    expect(field(read(dir, "p5/index.html"), "render-heap-limit")).toBe(workerLimitFor(700))
   })
 })
 

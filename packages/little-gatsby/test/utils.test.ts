@@ -22,6 +22,7 @@ import {
   planRenderWorkers,
   planWorkerHeap,
   shouldReleaseHeap,
+  totalMemoryMb,
   userHeapLimit,
   workerLimitMb,
 } from "../src/node/utils/memory"
@@ -199,10 +200,11 @@ describe("worker heap limits", () => {
     expect(userHeapLimit({ NODE_OPTIONS: '--max-old-space-size="3000"' }, [])?.mb).toBe(3000)
     // (Node ignores a single-quoted NODE_OPTIONS token)
     expect(userHeapLimit({ NODE_OPTIONS: "'--max-old-space-size=3000'" }, [])).toBeUndefined()
-    // a share of the memory: what it gave this thread
-    expect(userHeapLimit({ NODE_OPTIONS: "--max-old-space-size-percentage=5" }, [])?.source).toBe(
-      "--max-old-space-size-percentage",
-    )
+    // a share of the memory (or of the container's limit), as Node computes it
+    const share = userHeapLimit({ NODE_OPTIONS: "--max-old-space-size-percentage=5" }, [])
+    expect(share?.source).toBe("--max-old-space-size-percentage")
+    expect(share!.mb).toBeGreaterThan(0)
+    expect(share!.mb).toBeLessThanOrEqual(Math.ceil(totalMemoryMb() * 0.05))
     expect(maxOldSpaceSizeArg(["--max-old-space-size=1000", "--max_old_space_size=2000"])).toBe(
       2000,
     )
