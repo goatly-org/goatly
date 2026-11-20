@@ -91,10 +91,30 @@ function getValue(obj: any, key: string): any {
   return key.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj)
 }
 
+// slugify costs about 0.15 ms per value (transliterate builds ~700 regexes per call), and gatsbyPath
+// slugifies the same values again on every page that lists them: cache the slugs per options object
+const slugCaches = new WeakMap<object, Map<string, string>>()
+const NO_OPTIONS = {}
+const SLUG_CACHE_SIZE = 10_000
+
+function cachedSlugify(value: string, options?: Record<string, unknown>): string {
+  const key = options ?? NO_OPTIONS
+  if (typeof key !== "object") return slugify(value, options as any) // the option is not validated
+  let cache = slugCaches.get(key)
+  if (!cache) slugCaches.set(key, (cache = new Map()))
+  let slug = cache.get(value)
+  if (slug === undefined) {
+    slug = slugify(value, options as any)
+    if (cache.size >= SLUG_CACHE_SIZE) cache.clear()
+    cache.set(value, slug)
+  }
+  return slug
+}
+
 function safeSlugify(value: unknown, options?: Record<string, unknown>) {
   return String(value)
     .split("/")
-    .map((v) => slugify(v, options as any))
+    .map((v) => cachedSlugify(v, options))
     .join("/")
 }
 
@@ -293,7 +313,11 @@ export function createPageCreatorPlugin(
                 appendParents(source),
                 options.slugify as any,
               )
-              return applyTrailingSlashOption(createPath(derivedPath), trailingSlash)
+              // same arguments as for the page createPages creates (and as Gatsby's resolver)
+              return applyTrailingSlashOption(
+                createPath(derivedPath, derivedPath.endsWith("/"), true),
+                trailingSlash,
+              )
             },
           },
         }
