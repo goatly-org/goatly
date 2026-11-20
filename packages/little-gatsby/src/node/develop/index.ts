@@ -7,7 +7,7 @@ import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
-import { endActivitiesOnError, reporter } from "../reporter"
+import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { buildSchema } from "../schema"
 import { createViteConfig } from "../vite/config"
@@ -90,11 +90,7 @@ function dev404Html(pathname: string): string {
  * `gatsby develop`: bootstrap, then serve pages through Vite with server-side rendering
  * of the requested page (same React tree as the client → correct hydration & useId).
  */
-export function develop(options: DevelopOptions) {
-  return endActivitiesOnError(() => startDevelop(options))
-}
-
-async function startDevelop(options: DevelopOptions) {
+export async function develop(options: DevelopOptions) {
   process.env.NODE_ENV = "development"
   if (options.reporter) reporter.setTransports(options.reporter)
   const directory = path.resolve(options.directory)

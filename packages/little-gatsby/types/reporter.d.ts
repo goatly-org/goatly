@@ -10,7 +10,6 @@ export interface ActivityTracker {
 
 export interface ProgressActivityTracker extends ActivityTracker {
   tick(increment?: number): void
-  /** setting it updates the progress */
   total: number
 }
 
@@ -41,7 +40,6 @@ export interface Reporter {
   warn(text: string): void
   log(text?: string): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
-  /** never reported (unless it fails) */
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
   createProgress(
     text: string,
@@ -101,20 +99,10 @@ export interface LogEntry {
 /** Where reporter output goes. All methods but `log` are optional. */
 export interface ReporterTransport {
   log(entry: LogEntry): void
-  /**
-   * not sent for activities started while the reporter is silent, nor for `phantomActivity()`;
-   * every activity that got `activityStart` gets exactly one `activityEnd`
-   */
   activityStart?(activity: ActivityInfo): void
-  /** at most one call per 200 ms per activity; the latest state always arrives */
   activityUpdate?(activity: ActivityInfo): void
   /** transports without it receive a `success` log entry with `activity` set */
   activityEnd?(activity: ActivityInfo): void
-  /**
-   * long-running activities (see `reporter.progressInterval`), in start order; the console prints a
-   * line per activity
-   */
-  heartbeat?(activities: ActivityInfo[]): void
   flush?(): void | Promise<void>
 }
 
@@ -154,8 +142,6 @@ export declare function loggerTransport(
   options?: LoggerTransportOptions,
 ): ReporterTransport
 export declare function activityEndText(activity: ActivityInfo): string
-/** "run page queries - running for 12s - 4200/8422 49% 350.00/s - 3 workers" */
-export declare function activityRunningText(activity: ActivityInfo): string
 
 export interface ReporterControl {
   /** replaces the transports (overrides `reporter` in gatsby-config) */
@@ -165,11 +151,6 @@ export interface ReporterControl {
   /** resolves when asynchronous transports wrote their output */
   flush(): Promise<void>
   isVerbose: boolean
-  /**
-   * seconds until running activities are reported (`heartbeat()`), then every
-   * max(it, min(60, elapsed / 4)) s; 0: never; undefined: LITTLE_GATSBY_PROGRESS_INTERVAL or 5
-   */
-  progressInterval: number | undefined
 }
 
 export declare const reporter: Reporter & ReporterControl

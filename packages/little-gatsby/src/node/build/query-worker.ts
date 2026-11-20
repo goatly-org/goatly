@@ -6,9 +6,6 @@ import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
 
-/** buffered pages are rendered (and reported to the main thread) in chunks of this size */
-const RENDER_CHUNK = 250
-
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
   directory: string
@@ -254,19 +251,16 @@ async function main(data: QueryWorkerData) {
         track(timings.render, tSetup)
         const pending = buffered
         buffered = []
-        // in chunks: the main thread's progress moves (and fewer results are in flight)
-        for (let i = 0; i < pending.length; i += RENDER_CHUNK) {
-          const errors: QueryError[] = []
-          const queries: QueryRecord[] = []
-          const result = await render(pending.slice(i, i + RENDER_CHUNK), queries, errors)
-          port.postMessage({
-            type: "batch",
-            handled: 0,
-            queries,
-            queryErrors: errors,
-            render: result,
-          } satisfies FromWorker)
-        }
+        const errors: QueryError[] = []
+        const queries: QueryRecord[] = []
+        const result = await render(pending, queries, errors)
+        port.postMessage({
+          type: "batch",
+          handled: 0,
+          queries,
+          queryErrors: errors,
+          render: result,
+        } satisfies FromWorker)
         return
       }
       if (msg.type === "finish") {

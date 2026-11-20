@@ -616,36 +616,21 @@ export default {
 - `loggerTransport(logger)` works with winston, pino, bunyan, consola, `console` or anything with
   `error`/`warn`/`info`/`debug` methods. It detects whether the logger takes the message first
   (winston, consola) or a metadata object first (pino, bunyan), or you set `style`.
-- A transport is an object with `log(entry)` and optionally `activityStart/activityUpdate/activityEnd`,
-  `heartbeat(activities)` (see below) and `flush()`, which runs before the process exits.
-  `activityUpdate` is called at most every 200 ms per activity, and the latest state always arrives.
-  Activities started while the reporter is silent, and `phantomActivity()`, send no events, except
-  an `activityEnd` with outcome `failed` when they fail.
-- Long steps show their progress, so the output never stalls: an activity that has been running for
-  5 seconds gets a line, then another every 5 seconds, less often the longer it runs (every quarter
-  of its running time, but at least once a minute):
-
-  ```
-  info run page queries and build static HTML - running for 10s - 5800/8422 68% 580.00/s - 3 workers, 6100/8422 queries
-  ```
-
-  These are plain lines, the same in a terminal, in CI and when the output is piped.
-  `LITTLE_GATSBY_PROGRESS_INTERVAL=<seconds>` sets the first delay and the shortest gap (`0` turns
-  the lines off; `reporter.progressInterval` in code). Transports receive them as
-  `heartbeat(activities)` calls; `jsonTransport()` and `loggerTransport()` ignore them.
-
+- A transport is an object with `log(entry)` and optionally `activityStart/activityUpdate/activityEnd`
+  and `flush()`, which runs before the process exits.
 - You can also set transports with `build({ reporter })` / `develop({ reporter })`, with
   `LITTLE_GATSBY_REPORTER=./my-reporter.mjs` (a module whose default export is the transport(s)), or
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
+- Steps that run for more than 5 seconds log a progress line, at first every 5 seconds, then less
+  often (at least once a minute):
+  `info run page queries and build static HTML - running for 10s - 5300/8422 62% - 3 workers, 5300/8422 queries`
 - With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
   the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
   wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
   overlapped the queries, or how long it waited for the bundles. Transports receive these parts as
-  activity end events with `parentId` set to the step's activity. While the step runs, its status
-  shows the worker start-up, the page queries done so far (`3 workers, 6100/8422 queries`) and
-  whether it is waiting for the bundles.
+  activity end events with `parentId` set to the step's activity.
 
 ## How it works
 

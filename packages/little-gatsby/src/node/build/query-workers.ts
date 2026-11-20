@@ -49,8 +49,6 @@ export interface QueryWorkers {
     items: WorkItem[],
     renderJob: Promise<WorkerRenderJob>,
     progress: {
-      /** all workers started */
-      onReady?(): void
       /** page queries that ran (incl. re-runs of missing cached results) */
       onQueried(queries: number): void
       onRendered(n: number): void
@@ -125,7 +123,6 @@ export function createQueryWorkers(
     async run(items, renderJob, progress) {
       const clock = () => performance.timeOrigin + performance.now()
       await Promise.all(workers.map((w) => w.ready))
-      progress.onReady?.()
       const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
       const timings: QueryWorkersTimings = {
         query: span(),

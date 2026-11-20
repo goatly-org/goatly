@@ -8,7 +8,7 @@ import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
-import { endActivitiesOnError, reporter, type ActivityPart } from "../reporter"
+import { reporter, type ActivityPart } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
@@ -182,11 +182,7 @@ async function writeJson(file: string, value: unknown) {
  * file), run the page queries while the main thread bundles
  * and then render their pages.
  */
-export function build(options: BuildOptions): Promise<BuildResult> {
-  return endActivitiesOnError(() => runBuild(options))
-}
-
-async function runBuild(options: BuildOptions): Promise<BuildResult> {
+export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   process.env.NODE_ENV = "production"
@@ -416,22 +412,12 @@ async function runBuild(options: BuildOptions): Promise<BuildResult> {
     // ---- parallel query running: workers query and render (pipelined) ---------------------------
     const tWork = performance.now()
     const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
-    // live status (progress lines show it): the counter only counts written pages – 0 until the
-    // bundles exist
-    let workersReady = false
-    let bundlesReady = false
+    // (the progress counts written pages: the status shows the queries)
     let queried = 0
     const liveStatus = () =>
-      workersReady
-        ? [
-            `${workerPlan.count} workers`,
-            `${Math.min(queried, dirty.length)}/${dirty.length} queries`,
-            !bundlesReady && "waiting for the bundles",
-          ]
-            .filter(Boolean)
-            .join(", ")
+      queried
+        ? `${workerPlan.count} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
         : `starting ${workerPlan.count} query workers`
-    // (before start(): part of activityStart – persisting below is synchronous)
     progress.setStatus(liveStatus())
     progress.start()
     await ds.persist!()
@@ -458,13 +444,6 @@ async function runBuild(options: BuildOptions): Promise<BuildResult> {
       { heapLimitMb: workerPlan.heapLimitMb },
     )
     const setupPromise = bundlePromise.then(prepareRender)
-    setupPromise.then(
-      () => {
-        bundlesReady = true
-        progress.setStatus(liveStatus())
-      },
-      () => {},
-    )
     const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
       renderer: s.rendererOptions,
       manifest: s.manifest,
@@ -482,10 +461,6 @@ async function runBuild(options: BuildOptions): Promise<BuildResult> {
     let queriesRun: number
     try {
       const res = await queryWorkers.run(items, renderJob, {
-        onReady: () => {
-          workersReady = true
-          progress.setStatus(liveStatus())
-        },
         onQueried: (n) => {
           queried += n
           progress.setStatus(liveStatus())

@@ -1,7 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
-import { performance } from "node:perf_hooks"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
 import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
@@ -13,7 +12,7 @@ import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
 import { emitter, getChangedNodeTypes, store } from "./redux"
-import { endActivitiesOnError, reporter } from "./reporter"
+import { reporter } from "./reporter"
 import {
   buildSchema,
   getInferenceMetadata,
@@ -313,50 +312,12 @@ async function loadSiteAndPlugins(
 }
 
 /**
- * Keeps an activity's status at a live count while it runs (progress lines show it): driven by the
- * actions themselves, so it also updates during long synchronous stretches; at most once a second.
- * Returns the function that stops it.
- */
-function liveCount(
-  activity: ReturnType<typeof reporter.activityTimer>,
-  actions: string[],
-  status: () => string,
-) {
-  let last = performance.now()
-  let trailing: ReturnType<typeof setTimeout> | undefined
-  const update = () => {
-    if (trailing) clearTimeout(trailing)
-    trailing = undefined
-    last = performance.now()
-    activity.setStatus(status())
-  }
-  // (the trailing update: the count of a burst of actions followed by a pause, e.g. remote sourcing)
-  const listener = () => {
-    const wait = last + 1000 - performance.now()
-    if (wait <= 0) update()
-    else if (!trailing) {
-      trailing = setTimeout(update, wait)
-      trailing.unref?.()
-    }
-  }
-  for (const type of actions) emitter.on(type, listener)
-  return () => {
-    if (trailing) clearTimeout(trailing)
-    for (const type of actions) emitter.off(type, listener)
-  }
-}
-
-/**
  * Runs Gatsby's bootstrap sequence:
  * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
  * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
-export function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
-  return endActivitiesOnError(() => runBootstrap(options))
-}
-
-async function runBootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
   const directory = path.resolve(options.directory)
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
@@ -424,23 +385,13 @@ async function runBootstrap(options: BootstrapOptions): Promise<BootstrapResult>
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
   store.getState().nodesTouched.clear()
-  // the nodes created or touched so far (in warm builds most nodes are touched, not created)
-  const stopNodeCount = liveCount(
-    activity,
-    ["CREATE_NODE", "TOUCH_NODE", "DELETE_NODE"],
-    () => `${store.getState().nodesTouched.size} nodes`,
-  )
-  try {
-    await apiRunnerNode("sourceNodes", {
-      traceId: "initial-sourceNodes",
-      waitForCascadingActions: true,
-      webhookBody: {},
-    })
-    await waitForCascade("initial-sourceNodes")
-    deleteStaleNodes()
-  } finally {
-    stopNodeCount()
-  }
+  await apiRunnerNode("sourceNodes", {
+    traceId: "initial-sourceNodes",
+    waitForCascadingActions: true,
+    webhookBody: {},
+  })
+  await waitForCascade("initial-sourceNodes")
+  deleteStaleNodes()
   activity.setStatus(`${ds.countNodes()} nodes`)
   activity.end()
 
@@ -459,23 +410,12 @@ async function runBootstrap(options: BootstrapOptions): Promise<BootstrapResult>
   if (!options.skipPages) {
     activity = reporter.activityTimer("createPages")
     activity.start()
-    const stopPageCount = liveCount(
-      activity,
-      ["CREATE_PAGE"],
-      () => `${store.getState().pages.size} pages`,
-    )
-    try {
-      await apiRunnerNode("createPages", {
-        graphql: graphqlForApis,
-        traceId: "initial-createPages",
-        waitForCascadingActions: true,
-      })
-      await waitForCascade("initial-createPages")
-    } finally {
-      stopPageCount()
-    }
-    // (the page count is reported at the end of createPagesStatefully)
-    activity.setStatus("")
+    await apiRunnerNode("createPages", {
+      graphql: graphqlForApis,
+      traceId: "initial-createPages",
+      waitForCascadingActions: true,
+    })
+    await waitForCascade("initial-createPages")
     activity.end()
     activity = reporter.activityTimer("createPagesStatefully")
     activity.start()
