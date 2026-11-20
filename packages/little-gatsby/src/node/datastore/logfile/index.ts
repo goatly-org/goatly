@@ -109,13 +109,18 @@ const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
  */
 interface PendingWrite {
-  /** the encoded node (a view of the store's `PendingBytes`, valid until the batch is written) */
-  data: Buffer
+  /**
+   * the encoded node (a view of the store's `PendingBytes`, valid until the batch is written);
+   * undefined: `work` changed since it was encoded (encoded on the next read or flush)
+   */
+  data: Buffer | undefined
   type: string
   parent: string | null
   digest: string | null
   /** decoded on the first read: later reads get the same object, like reads from the cache */
   node?: Node
+  /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
+  work?: Node
 }
 /** the file starts with these bytes */
 function logHeaderIs(file: string, header: Buffer) {
@@ -339,7 +344,9 @@ export class LogFileDataStore implements DataStore {
     this.openForAppend()
     const written: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
-    for (const [id, { data, type, parent, digest }] of this.pending) {
+    for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
+      // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
+      const data = encoded ?? this.encodeWork(id, work!, false)
       const size = encodedSize(id, parent, digest, data)
       if (used + size > this.writeBuffer.length) {
         const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
@@ -407,7 +414,57 @@ export class LogFileDataStore implements DataStore {
   }
 
   private pendingNode(pending: PendingWrite): Node {
-    return (pending.node ??= this.codec.unpack(pending.data) as Node)
+    if (pending.node) return pending.node
+    // (a changed working copy: encoded now, the flush writes these bytes unless it changes again)
+    pending.data ??= this.encodeWork("", pending.work!, true)
+    return (pending.node = this.codec.unpack(pending.data) as Node)
+  }
+
+  /** encodes a working copy (`keep`: into the pending bytes, else into msgpackr's reused buffer) */
+  private encodeWork(id: string, work: Node, keep: boolean): Buffer {
+    try {
+      const bytes = encodeReused(this.codec, work)
+      return keep ? this.pendingBytes.add(bytes) : bytes
+    } catch (e) {
+      throw new Error(
+        `The logfile datastore could not serialize node "${id || work.id}" (${work.internal.type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
+  }
+
+  getNodeForUpdate(id: string): Node | undefined {
+    if (this.readonly || id == null) return undefined
+    let pending = this.pending.get(id)
+    if (!pending?.work) {
+      let work: Node
+      if (pending) work = this.codec.unpack(pending.data!) as Node
+      else {
+        const address = this.addresses.get(id)
+        if (address === undefined || address === PENDING) return undefined
+        // (decoded again: the cached object is the readers')
+        work = this.decode(address)
+        pending = {
+          data: undefined,
+          type: this.types[address % TYPE_SLOTS]!,
+          parent: this.parents.get(id) ?? null,
+          digest: this.digests.get(id) ?? null,
+        }
+        this.pending.set(id, pending)
+      }
+      pending.work = work
+    }
+    // (changed in place from now on: the encoded bytes and the decoded copy are stale)
+    pending.data = undefined
+    pending.node = undefined
+    this.changed.add(id)
+    this.dirty = true
+    return pending.work
+  }
+
+  peekNode(id: string): Node | undefined {
+    const pending = this.pending.get(id)
+    return pending ? pending.node : this.cache.peek(id)
   }
 
   // ---- DataStore ---------------------------------------------------------------------------------
@@ -531,6 +588,23 @@ export class LogFileDataStore implements DataStore {
     if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
     const { id } = node
     const type = node.internal.type
+    const current = this.pending.get(id)
+    if (current?.work === node && current.type === type && (!oldNode || oldNode.id === id)) {
+      // the store's working copy, changed in place: encoded when the writes are stored
+      current.data = undefined
+      current.node = undefined
+      current.parent = parentOf(node)
+      current.digest = digestOf(node)
+      if (!current.parent) this.parents.delete(id)
+      else if (this.parents.get(id) !== current.parent) this.parents.set(id, current.parent)
+      if (!current.digest) this.digests.delete(id)
+      else if (this.digests.get(id) !== current.digest) this.digests.set(id, current.digest)
+      const counter = node.internal.counter
+      if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
+      this.changed.add(id)
+      this.dirty = true
+      return
+    }
     // (encoded first: a node the codec can't encode changes nothing; copied right away: the
     // output buffer is msgpackr's, shared by all its codecs)
     let data: Buffer

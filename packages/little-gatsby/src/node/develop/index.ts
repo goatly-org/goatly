@@ -493,10 +493,11 @@ export async function develop(options: DevelopOptions) {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(onDataChange, 50)
   }
+  // (the payload last: reading a linked parent's payload makes a copy of it)
   const isInternal = (action: any) =>
+    refreshing ||
     action.plugin?.name === "internal-data-bridge" ||
-    action.payload?.internal?.type === "SitePage" ||
-    refreshing
+    action.payload?.internal?.type === "SitePage"
   for (const type of [
     "CREATE_NODE",
     "DELETE_NODE",

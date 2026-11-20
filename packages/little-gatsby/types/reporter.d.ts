@@ -39,6 +39,8 @@ export interface Reporter {
   info(text: string): void
   warn(text: string): void
   log(text?: string): void
+  /** a line with the breakdown of its time below it: a Gantt chart of the segments */
+  timingBreakdown(title: string, segments: TimingSegment[], level?: "info" | "success"): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
   createProgress(
@@ -78,9 +80,13 @@ export interface ActivityInfo {
   outcome?: "success" | "failed"
   /**
    * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
-   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step)
    */
   parentId?: string
+  /** parts: the fraction of the parent's time (0–1) */
+  share?: number
+  /** parts: the last part of the parent */
+  lastPart?: boolean
 }
 
 export interface LogEntry {
@@ -94,6 +100,25 @@ export interface LogEntry {
   activity?: ActivityInfo
   /** worker thread id for entries logged in a worker thread */
   threadId?: number
+  /** timing breakdowns (e.g. at the end of a build): the segments of the total time, in order */
+  breakdown?: { title: string; segments: TimingSegment[] }
+}
+
+/** a segment of a timing breakdown */
+export interface TimingSegment {
+  key: string
+  label: string
+  /** milliseconds */
+  ms: number
+}
+
+export interface TimingBreakdownFormatOptions {
+  /** characters of the timeline (default: 40) */
+  width?: number
+  /** default: no colors */
+  colors?: boolean
+  /** the line the breakdown belongs to (default: "timing breakdown") */
+  title?: string
 }
 
 /** Where reporter output goes. All methods but `log` are optional. */
@@ -142,6 +167,11 @@ export declare function loggerTransport(
   options?: LoggerTransportOptions,
 ): ReporterTransport
 export declare function activityEndText(activity: ActivityInfo): string
+/** the segments as a Gantt chart: a row per segment with its time, share and bar on a timeline */
+export declare function formatTimingBreakdown(
+  segments: TimingSegment[],
+  options?: TimingBreakdownFormatOptions,
+): string
 
 export interface ReporterControl {
   /** replaces the transports (overrides `reporter` in gatsby-config) */

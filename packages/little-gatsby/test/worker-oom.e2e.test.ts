@@ -367,9 +367,9 @@ describe("recovering from a worker that ran out of memory", () => {
       expect(r.code, r.out).toBe(0)
       expect(fs.existsSync(once)).toBe(true)
       expect(r.out).toMatch(/out of memory/)
-      // every query counted once (retried pages replace their earlier records)
-      expect(r.out).toMatch(/run page queries - [\d.]+s - 200\/200 /)
-      expect(r.out).toMatch(/build static HTML for pages - [\d.]+s - 200\/200 /)
+      // every query and page counted once (retried pages replace their earlier records)
+      expect(r.out).toMatch(/run page queries - [\d.]+s \(\d+%\) - 200 queries/)
+      expect(r.out).toMatch(/build static HTML for pages - [\d.]+s \(\d+%\) - 200 pages/)
       expectAllPages(dir)
       expectNothingToDoNext(dir, env)
     },
