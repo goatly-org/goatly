@@ -223,6 +223,15 @@ function deleteOrphanSitePages() {
   if (deleted) reporter.verbose(`Deleted ${deleted} SitePage nodes of removed pages`)
 }
 
+/** Deletes the plugin caches (`cache`, `getCache`) and the given other entries of `.cache`. */
+function deleteCaches(cacheDir: string, other: string[] = []) {
+  // (the plugin cache database is open: close it before deleting it)
+  closeCaches()
+  for (const sub of [...other, "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
+    fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
+  setCacheRoot(cacheDir)
+}
+
 async function initDataStore(
   config: ReturnType<typeof normalizeConfig>,
   cacheDir: string,
@@ -314,7 +323,7 @@ async function loadSiteAndPlugins(
 
 /**
  * Runs Gatsby's bootstrap sequence:
- * config → plugins → onPluginInit/onPreInit → cache → onPreBootstrap → sourceNodes →
+ * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap → sourceNodes →
  * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
@@ -330,10 +339,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const publicDir = path.join(directory, "public")
   fs.mkdirSync(cacheDir, { recursive: true })
   setCacheRoot(cacheDir)
+  // (before plugins use the cache: plugin caches written by an earlier run)
+  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
+    fs.existsSync(path.join(cacheDir, sub)),
+  )
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
-  await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreInit", {})
 
   // cache invalidation when plugins / config / gatsby-node changed
@@ -345,16 +357,21 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   try {
     previousKey = JSON.parse(fs.readFileSync(metaFile, "utf8")).cacheKey
   } catch {}
-  if (previousKey && previousKey !== cacheKey) {
+  const keyChanged = !!previousKey && previousKey !== cacheKey
+  if (keyChanged) {
     reporter.info("We've detected changes to plugins, config or gatsby-node – deleting the cache")
-    // (the plugin cache database is open: close it before deleting it)
-    closeCaches()
-    for (const sub of ["data", "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
-      fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
-    setCacheRoot(cacheDir)
+    deleteCaches(cacheDir, ["data"])
   }
   const ds = await initDataStore(config, cacheDir)
   const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
+  // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
+  // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby
+  // deletes both when its plugins hash is missing. Stores without persistence keep the caches.)
+  if (!cacheRestored && ds.load && pluginCacheExisted && !keyChanged) {
+    reporter.info("No nodes were restored from the cache – deleting the plugin caches")
+    deleteCaches(cacheDir)
+  }
   // (load() fills the store without node actions)
   clearQueryEngineCaches()
   datastoreRestored = cacheRestored
@@ -381,6 +398,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   fs.mkdirSync(path.join(cacheDir, "fragments"), { recursive: true })
   activity.end()
 
+  // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read
+  // values about to be deleted, and what they write would be deleted with them.
+  await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
 
   activity = reporter.activityTimer("source and transform nodes")
@@ -445,9 +465,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 }
 
 /**
- * Bootstrap for query workers (parallel query running): loads config & plugins, runs
- * `onPluginInit`, restores nodes from the datastore snapshot written by the main process
- * and rebuilds the schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers).
+ * Bootstrap for query workers (parallel query running): loads config & plugins, restores nodes
+ * from the datastore snapshot written by the main process, runs `onPluginInit` and rebuilds the
+ * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers).
  */
 export async function bootstrapWorker(options: {
   directory: string
@@ -477,11 +497,12 @@ export async function bootstrapWorker(options: {
       { cacheDir, publicDir },
       options.renderer,
     )
-    await apiRunnerNode("onPluginInit", {})
     const ds = await initDataStore(config, cacheDir)
     if (!ds.load || !(await ds.load()))
       throw new Error("query worker: could not load the node snapshot")
     clearQueryEngineCaches()
+    // (as in the main thread: with the nodes restored)
+    await apiRunnerNode("onPluginInit", {})
     await apiRunnerNode("createSchemaCustomization", {
       traceId: "initial-createSchemaCustomization",
     })

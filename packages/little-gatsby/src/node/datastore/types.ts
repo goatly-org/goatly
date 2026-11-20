@@ -59,7 +59,10 @@ export interface DataStore {
    * return is unchanged
    */
   trimCache?(): void
-  /** Load persisted nodes (called once on startup). Returns true when a cache was restored. */
+  /**
+   * Load persisted nodes (called once on startup). Returns true when a cache was restored. When it
+   * returns false, the plugin caches (`cache`, `getCache`) are deleted as well.
+   */
   load?(): Promise<boolean>
   /** Persist nodes (called at the end of a build / on dev shutdown) */
   persist?(): Promise<void>
