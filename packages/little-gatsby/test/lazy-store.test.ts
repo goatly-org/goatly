@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -7,6 +8,8 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { getDataStore, setDataStore } from "../src/node/datastore"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
+import { emitter, getNodeChanges } from "../src/node/redux"
+import { nodeDigest } from "../src/node/build/incremental"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
@@ -513,4 +516,319 @@ describe("result cache keys", () => {
       await ds.close()
     })
   }
+})
+
+describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many children (%s)", (kind) => {
+  const storeIn = (name: string): Store =>
+    kind === "lmdb"
+      ? new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 50 })
+      : kind === "logfile"
+        ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 50 })
+        : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 50 })
+  /** the store without working copies: every link writes a changed copy of the parent */
+  const copyPerLink = (target: Store): Store =>
+    new Proxy(target, {
+      get: (t, key) => {
+        if (key === "getNodeForUpdate" || key === "peekNode") return undefined
+        const value = Reflect.get(t, key, t)
+        return typeof value === "function" ? value.bind(t) : value
+      },
+    })
+
+  /** links rows to two parents (like a transformer on data files), with reads and changes between */
+  async function links(workingCopies: boolean) {
+    freshState()
+    const name = `links-${Math.random()}`
+    const raw = storeIn(name)
+    await raw.load()
+    let updates = 0
+    const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
+    ;(raw as any).getNodeForUpdate = (id: string) => (updates++, forUpdate(id))
+    setDataStore((workingCopies ? raw : copyPerLink(raw)) as any)
+    clearQueryEngineCaches()
+    const { createNode, createParentChildLink, deleteNode } = actionsFor("transformer")
+    const ds = getDataStore()
+    const file = (id: string, v = 1) => node("File", id, { v })
+    const p = file("p")
+    const q = file("q")
+    await createNode(p)
+    await createNode(q)
+    const reads: unknown[] = []
+    for (let i = 0; i < 400; i++) {
+      // bursts of links to one parent, the plugin's parent object (like onCreateNode's node)
+      const parent = Math.floor(i / 40) % 2 ? q : p
+      const child = { ...node("Row", `r${i}`, { i }), parent: parent.id }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+      if (i % 25 === 0) createParentChildLink({ parent, child })
+      // a read between links: later links write a copy of what was read, as before
+      if (i % 60 === 30) reads.push(structuredClone(ds.getNode(parent.id)!.children))
+      if (i % 90 === 45) deleteNode(ds.getNode(`r${i - 3}`))
+    }
+    // unchanged (touched), changed (its rows are deleted) and retyped parents
+    await createNode(file("p"))
+    await createNode(file("q", 2))
+    for (let i = 0; i < 50; i++) {
+      const child = { ...node("Row", `s${i}`, { i }), parent: "q" }
+      await createNode(child)
+      createParentChildLink({ parent: ds.getNode("q")!, child })
+    }
+    await createNode(node("Folder", "p", { v: 1 }))
+    const ids = ["p", "q", ...Array.from({ length: 400 }, (_, i) => `r${i}`)]
+    const state = (store: Store) =>
+      JSON.parse(
+        JSON.stringify({
+          nodes: ids.map((id) => store.getNode(id) ?? null),
+          types: store.getTypes().map((t) => [t, store.getNodeIdsByType!(t)]),
+        }),
+      )
+    const changes = [...getNodeChanges()].sort(([a], [b]) => (a < b ? -1 : 1))
+    const live = state(raw)
+    await ds.persist!()
+    await raw.close()
+    const reloaded = storeIn(name)
+    expect(await reloaded.load()).toBe(true)
+    setDataStore(reloaded as any)
+    const restored = state(reloaded)
+    await reloaded.close()
+    return { result: { reads, changes, live, restored }, updates }
+  }
+
+  it("stores the same nodes and node changes as writing a copy of the parent per link", async () => {
+    const copies = await links(false)
+    const working = await links(true)
+    expect(copies.updates).toBe(0)
+    // (the parents linked again took the working copy)
+    expect(working.updates).toBeGreaterThan(300)
+    expect(working.result).toEqual(copies.result)
+    expect(copies.result.live.nodes[1].children).toHaveLength(50)
+    expect(copies.result.restored).toEqual(copies.result.live)
+  })
+
+  it("links thousands of children to one parent in linear time", async () => {
+    freshState()
+    const ds = storeIn(`many-${Math.random()}`)
+    await ds.load()
+    setDataStore(ds as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    const parent = node("File", "data.json", { rows: 40_000 })
+    await createNode(parent)
+    // (node ids like createNodeId's: includes() on every link takes 11-30 s for these)
+    const ids = Array.from({ length: 40_000 }, () => randomUUID())
+    const start = performance.now()
+    for (const id of ids) {
+      const child = { ...node("Row", id, { id }), parent: parent.id }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+    }
+    // (a copy of the parent per link: minutes, quadratic)
+    expect(performance.now() - start).toBeLessThan(5000)
+    const stored = ds.getNode(parent.id)!
+    expect(stored.children).toEqual(ids)
+    expect(getNodeChanges().get(parent.id)).toEqual([nodeDigest(stored), "File"])
+    await ds.close()
+  })
+
+  /** a store whose working copies are counted, with a File node "p" to link rows to */
+  async function linking(name: string) {
+    freshState()
+    const raw = storeIn(`${name}-${Math.random()}`)
+    await raw.load()
+    const counted = { updates: 0 }
+    const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
+    ;(raw as any).getNodeForUpdate = (id: string) => (counted.updates++, forUpdate(id))
+    setDataStore(raw as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    const parent = node("File", "p", { v: 1 })
+    await createNode(parent)
+    const link = async (id: string) => {
+      const child = { ...node("Row", id, { id }), parent: "p" }
+      await createNode(child)
+      createParentChildLink({ parent, child })
+    }
+    return { raw, counted, parent, link, createParentChildLink }
+  }
+
+  it("gives listeners the parent as of each link, never the store's working copy", async () => {
+    const actions: any[] = []
+    const listener = (action: any) => actions.push(action)
+    const { raw, counted, link } = await linking("emit")
+    emitter.on("ADD_CHILD_NODE_TO_PARENT_NODE", listener)
+    const ids = Array.from({ length: 40 }, (_, i) => `c${i}`)
+    try {
+      for (const id of ids) await link(id)
+    } finally {
+      emitter.off("ADD_CHILD_NODE_TO_PARENT_NODE", listener)
+    }
+    expect(counted.updates).toBeGreaterThanOrEqual(ids.length - 1)
+    const payloads = actions.map((a) => a.payload)
+    expect(new Set(payloads).size).toBe(ids.length)
+    expect(payloads.map((p) => p.children.length)).toEqual(ids.map((_, i) => i + 1))
+    expect(payloads.every((p) => p.internal.type === "File" && p.v === 1)).toBe(true)
+    expect(actions.some((a) => "deferDigest" in a)).toBe(false)
+    // changing what a listener got changes nothing stored
+    const last = payloads.at(-1)
+    last.children.push("from-listener")
+    last.internal.type = "Changed"
+    last.extra = "from-listener"
+    expect(JSON.parse(JSON.stringify(last)).children).toHaveLength(ids.length + 1)
+    const stored = raw.getNode("p")! as any
+    expect([stored.children, stored.internal.type, stored.extra]).toEqual([ids, "File", undefined])
+    await raw.close()
+  })
+
+  it("lets listeners replace or delete the payload, like any action's", async () => {
+    const type = "ADD_CHILD_NODE_TO_PARENT_NODE"
+    const seen: unknown[] = []
+    const replace = (a: any) => {
+      a.payload = { ...a.payload, seen: true }
+    }
+    const remove = (a: any) => {
+      seen.push(a.payload.seen)
+      delete a.payload
+      seen.push("payload" in a)
+    }
+    const { raw, link } = await linking("assign")
+    emitter.on(type, replace)
+    emitter.on(type, remove)
+    const ids = Array.from({ length: 5 }, (_, i) => `c${i}`)
+    try {
+      for (const id of ids) await link(id)
+    } finally {
+      emitter.off(type, replace)
+      emitter.off(type, remove)
+    }
+    expect(seen).toEqual(ids.flatMap(() => [true, false]))
+    expect(raw.getNode("p")!.children).toEqual(ids)
+    await raw.close()
+  })
+
+  it("throws at the link when the store can't encode it, and stores nothing", async () => {
+    const { raw, parent, link, createParentChildLink } = await linking("bad")
+    await link("r1")
+    await link("r2")
+    const bad = { id: Symbol("bad") as unknown as string }
+    expect(() => createParentChildLink({ parent, child: bad })).toThrow()
+    await raw.persist()
+    await link("r3")
+    await raw.persist()
+    expect(raw.getNode("p")!.children).toEqual(["r1", "r2", "r3"])
+    await raw.close()
+  })
+
+  it("checks the plugin's own children array like includes() after the plugin changed it", async () => {
+    const { raw, parent, link } = await linking("own")
+    const ids = Array.from({ length: 40 }, (_, i) => `c${i}`)
+    for (const id of ids) await link(id)
+    const own = parent.children as string[]
+    // replaced in place (the length and the last id unchanged): linked again, it is pushed again
+    own[5] = "x"
+    await link("c5")
+    expect([own.filter((id) => id === "c5").length, own.at(-1)]).toEqual([1, "c5"])
+    // moved: still found
+    ;[own[1], own[2]] = [own[2]!, own[1]!]
+    await link("c1")
+    expect(own.filter((id) => id === "c1")).toHaveLength(1)
+    // the newest id moved to the front, and to the middle
+    await link("c40")
+    ;[own[0], own[own.length - 1]] = [own.at(-1)!, own[0]!]
+    await link("c40")
+    await link("c41")
+    own.splice(3, 1, own.pop()!)
+    await link("c41")
+    expect([
+      own.filter((id) => id === "c40").length,
+      own.filter((id) => id === "c41").length,
+    ]).toEqual([1, 1])
+    // emptied and filled again up to the same length and last id
+    const last = own[31]!
+    own.length = 0
+    for (let i = 0; i < 31; i++) await link(`d${i}`)
+    await link(last)
+    await link("d0")
+    expect(own.filter((id) => id === "d0")).toHaveLength(1)
+    expect(raw.getNode("p")!.children).toEqual([
+      ...ids,
+      "c40",
+      "c41",
+      ...Array.from({ length: 31 }, (_, i) => `d${i}`),
+    ])
+    await raw.close()
+  })
+
+  it("changes the plugin's own children array like includes() (random changes between links)", async () => {
+    freshState()
+    const raw = storeIn(`random-${Math.random()}`)
+    await raw.load()
+    setDataStore(raw as any)
+    const { createNode, createParentChildLink } = actionsFor("transformer")
+    let seed = 7
+    const random = (n: number) => {
+      // (mulberry32)
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n)
+    }
+    let fresh = 0
+    // (the plugin's array: about 50 ids, sometimes shrunk below the indexed length and grown again)
+    for (let run = 0; run < 20; run++) {
+      const parent = node("File", `p${run}`, { run })
+      await createNode(parent)
+      const own = parent.children as string[]
+      // what includes() would make of the plugin's array, and the stored children
+      const expected: string[] = []
+      const stored: string[] = []
+      for (let step = 0; step < 600; step++) {
+        const op = random(100)
+        const at = random(own.length || 1)
+        if (op < 50 || op >= 85 || !own.length) {
+          const id = !own.length
+            ? `c${fresh++}`
+            : op < 20
+              ? own[at]!
+              : op < 50
+                ? `c${fresh++}`
+                : own[Math.max(0, own.length - 1 - random(3))]!
+          if (!expected.includes(id)) expected.push(id)
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 60) {
+          // one of two ids the plugin swapped (often with the newest), linked again
+          const to = random(3) ? own.length - 1 : random(own.length)
+          ;[own[at], own[to]] = [own[to]!, own[at]!]
+          ;[expected[at], expected[to]] = [expected[to]!, expected[at]!]
+          const id = own[random(2) ? at : to]!
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 65) {
+          own.splice(at, 1, own.pop()!)
+          expected.splice(at, 1, expected.pop()!)
+        } else if (op < 70) {
+          own.splice(at, 1)
+          expected.splice(at, 1)
+        } else if (op < 75) {
+          // the plugin adds an id itself, then links a child (an id it added and wrote over
+          // another before a link is not seen: see hasChild)
+          own.push(`c${fresh}`)
+          expected.push(`c${fresh++}`)
+          const id = own[random(own.length)]!
+          if (!stored.includes(id)) stored.push(id)
+          createParentChildLink({ parent, child: { id } })
+        } else if (op < 80) {
+          own[at] = own[random(own.length)]!
+          expected.splice(0, expected.length, ...own)
+        } else if (op < 81) {
+          own.length = expected.length = random(own.length)
+        } else {
+          own.reverse()
+          expected.reverse()
+        }
+        if (!own.every((id, i) => id === expected[i]) || own.length !== expected.length)
+          expect({ run, step, own }).toEqual({ run, step, own: expected })
+      }
+      expect(raw.getNode(parent.id)!.children).toEqual(stored)
+    }
+    await raw.close()
+  })
 })

@@ -110,14 +110,19 @@ const LOOKUP_CHUNK = 500
  * written as a new row (insertion order like the other datastores).
  */
 type Pending = {
-  /** (a view of the store's `PendingBytes`, valid until the batch is written) */
-  data: Buffer | null
+  /**
+   * (a view of the store's `PendingBytes`, valid until the batch is written); undefined: `work`
+   * changed since it was encoded
+   */
+  data: Buffer | null | undefined
   type: string
   parent: string | null
   counter: number | null
   digest: string | null
   recreate?: boolean
   node?: Node
+  /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
+  work?: Node
 }
 
 const counterOf = (node: Node) =>
@@ -277,6 +282,9 @@ export class SqliteDataStore {
   /** writes buffered changes in one transaction */
   private flush() {
     if (!this.pending.size || this.readonly) return
+    // working copies changed since they were encoded
+    for (const pending of this.pending.values())
+      if (pending.data === undefined) pending.data = this.encodeWork(pending.work!)
     const db = this.open()
     this.markDirty()
     const { upsert, delete: del } = this.stmt
@@ -324,8 +332,58 @@ export class SqliteDataStore {
   }
 
   private pendingNode(pending: Pending): Node | undefined {
-    if (!pending.data) return undefined
-    return (pending.node ??= this.decode(pending.data))
+    if (pending.data === null) return undefined
+    if (pending.node) return pending.node
+    // (a changed working copy: encoded now, the flush writes these bytes unless it changes again)
+    pending.data ??= this.encodeWork(pending.work!)
+    return (pending.node = this.decode(pending.data))
+  }
+
+  private encodeWork(work: Node): Buffer {
+    try {
+      return this.pendingBytes.add(this.codec.pack(work, RESET_BUFFER_MODE))
+    } catch (e) {
+      throw new Error(
+        `The sqlite datastore could not serialize node "${work.id}" (${work.internal.type}): ${(e as Error).message}`,
+        { cause: e },
+      )
+    }
+  }
+
+  /** the store's working copy of a node, changed in place by actions (see little-gatsby's DataStore) */
+  getNodeForUpdate(id: string): Node | undefined {
+    if (this.readonly || id == null) return undefined
+    this.open()
+    let pending = this.pending.get(id)
+    if (pending?.data === null) return undefined
+    if (!pending?.work) {
+      if (pending) pending.work = this.decode(pending.data!)
+      else {
+        const type = this.typeOf.get(id)
+        const row = type === undefined ? undefined : this.stmt.get.get(id)
+        if (!row) return undefined
+        // (decoded again: the cached object is the readers')
+        const work = this.decode(row.data)
+        pending = {
+          data: undefined,
+          type: type!,
+          parent: this.parentOf.get(id) ?? null,
+          counter: counterOf(work),
+          digest: digestOf(work),
+          work,
+        }
+        this.pending.set(id, pending)
+      }
+    }
+    // (changed in place from now on: the encoded bytes and the decoded copy are stale)
+    pending.data = undefined
+    pending.node = undefined
+    return pending.work
+  }
+
+  peekNode(id: string): Node | undefined {
+    const pending = this.pending.get(id)
+    return pending ? pending.node : this.cache.peek(id)
   }
 
   // ---- DataStore ---------------------------------------------------------------------------------
@@ -478,6 +536,22 @@ export class SqliteDataStore {
   setNode(node: Node, oldNode?: Node): void {
     if (this.readonly) throw new Error("The sqlite datastore is read-only in worker threads")
     const type = node.internal.type
+    const current = this.pending.get(node.id)
+    if (current?.work === node && current.type === type && (!oldNode || oldNode.id === node.id)) {
+      // the store's working copy, changed in place: encoded when the writes are stored
+      current.data = undefined
+      current.node = undefined
+      current.parent = typeof node.parent === "string" && node.parent ? node.parent : null
+      this.index(node.id, type, current.parent)
+      current.counter = counterOf(node)
+      if (current.counter !== null && current.counter > this.maxCounter)
+        this.maxCounter = current.counter
+      current.digest = digestOf(node)
+      if (current.digest === null) this.digestOf.delete(node.id)
+      else if (this.digestOf.get(node.id) !== current.digest)
+        this.digestOf.set(node.id, current.digest)
+      return
+    }
     // (opening the database restores the record structures the codec encodes with)
     this.open()
     // (encoded first: a node the codec can't encode changes nothing; copied right away: the
