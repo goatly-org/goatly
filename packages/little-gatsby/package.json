@@ -51,11 +51,11 @@
   "dependencies": {
     "@sindresorhus/slugify": "^2.2.1",
     "@vitejs/plugin-react": "^6.3.0",
-    "dayjs": "^1.11.23",
     "graphql": "^16.15.0",
     "graphql-compose": "^9.3.0",
     "joi": "^18.0.0",
     "magic-string": "^0.30.21",
+    "moment": "^2.31.0",
     "mrmime": "^2.0.1",
     "msgpackr": "^2.1.4",
     "node-object-hash": "^2.3.10",
