@@ -42,9 +42,13 @@ export interface ActivityInfo {
   outcome?: "success" | "failed"
   /**
    * the activity this one is a part of: a breakdown of the parent's time, reported after the parent
-   * ended (e.g. page queries and HTML rendering of the pipelined worker step, which overlap)
+   * ended (e.g. page queries and HTML rendering of the pipelined worker step)
    */
   parentId?: string
+  /** parts: the fraction of the parent's time (0–1) */
+  share?: number
+  /** parts: the last part of the parent */
+  lastPart?: boolean
 }
 
 export interface LogEntry {
@@ -59,6 +63,16 @@ export interface LogEntry {
   activity?: ActivityInfo
   /** worker thread id when the entry was logged in a worker thread */
   threadId?: number
+  /** timing breakdowns (e.g. at the end of a build): the segments of the total time, in order */
+  breakdown?: { title: string; segments: TimingSegment[] }
+}
+
+/** a segment of a timing breakdown (see `reporter.timingBreakdown()`) */
+export interface TimingSegment {
+  key: string
+  label: string
+  /** milliseconds */
+  ms: number
 }
 
 export interface ReporterTransport {
@@ -96,6 +110,9 @@ type Colors = ReturnType<typeof pc.createColors>
 
 /** as wide as the "success " label of the parent line */
 const PART_INDENT = " ".repeat(8)
+/** tree connectors of the parts below their parent line */
+const PART_BRANCH = "├─ "
+const PART_LAST = "└─ "
 
 const LABELS: Record<LogLevel, (c: Colors) => string> = {
   error: (c) => c.red("error"),
@@ -121,11 +138,100 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
       if (entry.level === "error" && entry.error?.stack)
         text += `\n\n${colors.gray(entry.error.stack.split("\n").slice(1, 12).join("\n"))}`
       // parts of an activity: below the parent's text, without a label
-      if (entry.activity?.parentId) return void out.write(`${PART_INDENT}${text}\n`)
+      if (entry.activity?.parentId) {
+        const branch = colors.gray(entry.activity.lastPart ? PART_LAST : PART_BRANCH)
+        return void out.write(`${PART_INDENT}${branch}${text}\n`)
+      }
+      if (entry.breakdown)
+        text = formatTimingBreakdown(entry.breakdown.segments, {
+          colors,
+          title: entry.breakdown.title,
+        })
       const label = LABELS[entry.level](colors)
       out.write(`${label ? `${label} ` : ""}${text}\n`)
     },
   }
+}
+
+// ------------------------------------------------------------------------------------------------
+// timing breakdown bar
+// ------------------------------------------------------------------------------------------------
+
+/** bar colors per segment position */
+const SEGMENT_COLORS: Array<keyof Colors> = [
+  "cyan",
+  "blue",
+  "magenta",
+  "yellow",
+  "green",
+  "red",
+  "white",
+  "gray",
+]
+const BAR = "█"
+const TRACK = "-"
+
+export interface TimingBreakdownFormatOptions {
+  /** characters of the timeline (default: 40) */
+  width?: number
+  /** default: no colors */
+  colors?: boolean | Colors
+  /** the line the breakdown belongs to (default: "timing breakdown") */
+  title?: string
+}
+
+/**
+ * The breakdown of a line's time as a Gantt chart: one row per segment (as a tree below the line,
+ * like the parts of an activity) with its time, its share and its bar on a timeline. The segments
+ * follow one another, each bar starts where the previous one ended:
+ *
+ * ```
+ * Done building 120 pages in 4.21s
+ *         ├─ bootstrap              1.203s  29%  ███████████-----------------------------
+ *         ├─ run static queries     0.301s   7%  -----------███--------------------------
+ *         ├─ run page queries       2.650s  63%  --------------█████████████████████████-
+ *         └─ save caches and state  0.050s  <1%  ---------------------------------------█
+ * ```
+ *
+ * A segment with time gets at least one cell; segments without time are dimmed.
+ */
+export function formatTimingBreakdown(
+  segments: TimingSegment[],
+  options: TimingBreakdownFormatOptions = {},
+): string {
+  const colors: Colors =
+    typeof options.colors === "object" ? options.colors : pc.createColors(!!options.colors)
+  const width = Math.max(1, options.width ?? 40)
+  const total = segments.reduce((sum, s) => sum + Math.max(0, s.ms), 0)
+  const labelWidth = Math.max(...segments.map((s) => s.label.length), 0)
+  const times = segments.map((s) => `${(s.ms / 1000).toFixed(3)}s`)
+  const timeWidth = Math.max(...times.map((t) => t.length), 0)
+  const shares = segments.map((s) => {
+    const percent = total > 0 ? (Math.max(0, s.ms) / total) * 100 : 0
+    // (time that rounds to 0% is not nothing)
+    return percent > 0 && percent < 0.5 ? "<1%" : `${Math.round(percent)}%`
+  })
+  const shareWidth = Math.max(...shares.map((s) => s.length), 0)
+  const cell = (ms: number) => (total > 0 ? Math.round((ms / total) * width) : 0)
+  let elapsed = 0
+  const rows = segments.map((s, i) => {
+    const ms = Math.max(0, s.ms)
+    let from = cell(elapsed)
+    let to = cell(elapsed + ms)
+    elapsed += ms
+    if (ms > 0 && to === from) {
+      // too short for a cell of its own: still visible
+      if (to < width) to++
+      else from--
+    }
+    const color = colors[SEGMENT_COLORS[i % SEGMENT_COLORS.length]!] as (s: string) => string
+    const track = (n: number) => (n > 0 ? colors.gray(TRACK.repeat(n)) : "")
+    const timeline = `${track(from)}${color(BAR.repeat(to - from))}${track(width - to)}`
+    const text = `${s.label.padEnd(labelWidth)}  ${times[i]!.padStart(timeWidth)}  ${shares[i]!.padStart(shareWidth)}`
+    const branch = colors.gray(i === segments.length - 1 ? PART_LAST : PART_BRANCH)
+    return `${branch}${ms > 0 ? text : colors.dim(text)}  ${timeline}`
+  })
+  return [options.title ?? "timing breakdown", ...rows].join(`\n${PART_INDENT}`)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -258,6 +364,7 @@ export function loggerTransport(
 /** "build schema - 0.123s - 12 nodes" */
 export function activityEndText(activity: ActivityInfo): string {
   let text = `${activity.text} - ${activity.elapsed.toFixed(3)}s`
+  if (activity.share !== undefined) text += ` (${Math.round(activity.share * 100)}%)`
   if (activity.type === "progress") {
     const rate =
       activity.elapsed > 0 ? ` ${((activity.current ?? 0) / activity.elapsed).toFixed(2)}/s` : ""

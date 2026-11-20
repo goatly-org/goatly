@@ -16,7 +16,7 @@ import {
 } from "./router"
 import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
-import { grabMatchParams, stripPrefix, type PageResources } from "./loader"
+import { grabMatchParams, isNotFoundPagePath, stripPrefix, type PageResources } from "./loader"
 import { wrapElement, type createApiRunner } from "./api-runner"
 import { headMode } from "./renderer-shared"
 import { HeadPortal } from "./head-sync"
@@ -66,7 +66,9 @@ function RouteAnnouncer({ location }: { location: HistoryLocation }) {
 
 function pageProps(location: HistoryLocation, pageResources: PageResources, nav: NavigateFn) {
   const { page, json } = pageResources
-  const isErrorPage = page.path === "/404.html" || page.path === "/500.html"
+  // a 404 page (also a section's, see notFoundPages) shows the URL it was served for
+  const isErrorPage =
+    !!pageResources.notFound || isNotFoundPagePath(page.path) || page.path === "/500.html"
   const path = isErrorPage
     ? stripPrefix(location.pathname, __BASE_PATH__)
     : page.matchPath || page.path

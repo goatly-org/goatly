@@ -158,9 +158,25 @@ export interface LittleGatsbyExtras {
    * `src/gatsby-graphql-env.d.ts`). `true` generates it in any case, `false` never.
    */
   gqlTada?: boolean | { typesOutputPath?: string }
+  /** 404 pages of site sections (path prefixes), e.g. one per language; see README "Multiple 404 pages" */
+  notFoundPages?: NotFoundPagesOption
 }
 
-export interface NormalizedConfig extends LittleGatsbyExtras {
+export type NotFoundPagesOption = ReadonlyArray<string> | Readonly<Record<string, string>>
+
+/** a site section with its own 404 page (normalized `notFoundPages` entry) */
+export interface NotFoundScope {
+  /** decoded, leading slash, no trailing slash, never "/", e.g. "/de" */
+  prefix: string
+  /** the 404 page, with the trailingSlash option applied, e.g. "/de/404/" */
+  page: string
+  /** named in the object form (not the list shorthand) */
+  explicit: boolean
+}
+
+export interface NormalizedConfig extends Omit<LittleGatsbyExtras, "notFoundPages"> {
+  /** normalized sections, longest prefix first; undefined without the option */
+  notFoundPages?: NotFoundScope[]
   siteMetadata: Record<string, unknown>
   plugins: PluginRef[]
   pathPrefix: string

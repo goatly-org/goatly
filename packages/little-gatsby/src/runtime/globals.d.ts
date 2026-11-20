@@ -30,6 +30,10 @@ declare module "virtual:little-gatsby/match-paths" {
   const matchPaths: Array<{ path: string; matchPath: string }>
   export default matchPaths
 }
+declare module "virtual:little-gatsby/not-found-pages" {
+  const notFoundPages: Array<import("./not-found").NotFoundEntry>
+  export default notFoundPages
+}
 declare module "virtual:little-gatsby/redirects" {
   const redirects: Array<{
     fromPath: string

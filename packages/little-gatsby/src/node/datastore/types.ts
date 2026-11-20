@@ -38,6 +38,16 @@ export interface DataStore {
   getNodesByType(typeName: string): Node[]
   iterateNodes(): Iterable<Node>
   iterateNodesByType(typeName: string): Iterable<Node>
+  /**
+   * The store's own working copy of a stored node, for an action that changes it in place (adds a
+   * child: createParentChildLink) and then passes it to `setNode()` right away: a node changed many
+   * times is encoded once when the writes are stored, not once per change. The copy is private to
+   * the store (reads get other objects), so values put into it must not be shared with plugins.
+   * Undefined: the node is not stored (or the store is read-only).
+   */
+  getNodeForUpdate?(id: string): Node | undefined
+  /** the object `getNode(id)` returns now, when there is one already (nothing is read) */
+  peekNode?(id: string): Node | undefined
   /** insert or replace a node */
   setNode(node: Node, oldNode?: Node): void
   deleteNode(node: Node): void
