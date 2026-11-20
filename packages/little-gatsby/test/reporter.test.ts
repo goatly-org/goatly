@@ -250,27 +250,35 @@ describe("timing breakdown", () => {
     { key: "c", label: "idle", ms: 0 },
   ]
 
-  it("draws the segments as a tree with their share and a stacked bar below", () => {
+  it("draws the segments as a Gantt chart, one row each", () => {
     expect(formatTimingBreakdown(segments, { width: 8, title: "Build" }).split("\n")).toEqual([
       "Build",
-      "        ├─ █ bootstrap  3.000s (75%)",
-      "        ├─ ▓ queries    1.000s (25%)",
-      "        └─ ▒ idle       0.000s  (0%)",
-      "           ██████▓▓",
+      "        ├─ bootstrap  3.000s  75%  ██████--",
+      "        ├─ queries    1.000s  25%  ------██",
+      "        └─ idle       0.000s   0%  --------",
     ])
-    // the cells always fill the bar (largest remainder)
-    const lines = formatTimingBreakdown(
+    // each bar starts where the previous one ended
+    const thirds = formatTimingBreakdown(
       [1, 1, 1].map((ms, i) => ({ key: `${i}`, label: `${i}`, ms })),
-      { width: 10 },
+      { width: 9 },
+    )
+      .split("\n")
+      .slice(1)
+      .map((l) => l.split("  ").at(-1))
+    expect(thirds).toEqual(["███------", "---███---", "------███"])
+    // a little time is not nothing: a cell and "<1%"
+    const tiny = formatTimingBreakdown(
+      [
+        { key: "a", label: "a", ms: 999 },
+        { key: "b", label: "b", ms: 1 },
+      ],
+      { width: 4 },
     ).split("\n")
-    expect(lines.at(-1)!.trim()).toBe("████▓▓▓▒▒▒")
-    expect(formatTimingBreakdown([], { width: 4 }).split("\n").at(-1)!.trim()).toBe("····")
-    // a little time is not nothing
-    const tiny = formatTimingBreakdown([
-      { key: "a", label: "a", ms: 999 },
-      { key: "b", label: "b", ms: 1 },
-    ]).split("\n")
-    expect(tiny[2]).toBe("        └─ ▓ b  0.001s  (<1%)")
+    expect(tiny.slice(1)).toEqual([
+      "        ├─ a  0.999s  100%  ████",
+      "        └─ b  0.001s   <1%  ---█",
+    ])
+    expect(formatTimingBreakdown([], { width: 4 })).toBe("timing breakdown")
   })
 
   it("is a log entry with the segments, drawn below its line by the console transport", () => {
@@ -289,9 +297,9 @@ describe("timing breakdown", () => {
     expect(entries[0]!.text.split("\n")[0]).toBe("Done building")
     const lines = out.text().split("\n")
     expect(lines[0]).toBe("success Done building")
-    expect(lines[1]).toBe("        ├─ █ bootstrap  3.000s (75%)")
-    expect(lines[4]).toMatch(/^ {11}█+▓+$/)
-    expect(lines).toHaveLength(6)
+    expect(lines[1]).toMatch(/^ {8}├─ bootstrap {2}3\.000s {2}75% {2}█{30}-{10}$/)
+    expect(lines[3]).toMatch(/^ {8}└─ idle {7}0\.000s {3}0% {2}-{40}$/)
+    expect(lines).toHaveLength(5)
   })
 
   it("splits the build's time into the predefined segments without gaps", () => {

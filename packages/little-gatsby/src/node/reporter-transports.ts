@@ -157,20 +157,22 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
 // timing breakdown bar
 // ------------------------------------------------------------------------------------------------
 
-/** per segment position: a color and a fill character (readable without colors as well) */
-const SEGMENT_STYLES: Array<{ color: keyof Colors; glyph: string }> = [
-  { color: "cyan", glyph: "█" },
-  { color: "blue", glyph: "▓" },
-  { color: "magenta", glyph: "▒" },
-  { color: "yellow", glyph: "░" },
-  { color: "green", glyph: "▚" },
-  { color: "red", glyph: "▞" },
-  { color: "white", glyph: "▬" },
-  { color: "gray", glyph: "▪" },
+/** bar colors per segment position */
+const SEGMENT_COLORS: Array<keyof Colors> = [
+  "cyan",
+  "blue",
+  "magenta",
+  "yellow",
+  "green",
+  "red",
+  "white",
+  "gray",
 ]
+const BAR = "█"
+const TRACK = "-"
 
 export interface TimingBreakdownFormatOptions {
-  /** characters of the bar (default: 50) */
+  /** characters of the timeline (default: 40) */
   width?: number
   /** default: no colors */
   colors?: boolean | Colors
@@ -178,38 +180,20 @@ export interface TimingBreakdownFormatOptions {
   title?: string
 }
 
-/** cells per segment (largest remainder: they add up to `width`) */
-function segmentCells(segments: TimingSegment[], total: number, width: number): number[] {
-  if (total <= 0) return segments.map(() => 0)
-  const exact = segments.map((s) => (Math.max(0, s.ms) / total) * width)
-  const cells = exact.map(Math.floor)
-  let rest = width - cells.reduce((a, b) => a + b, 0)
-  const byRemainder = exact
-    .map((x, i) => [x - Math.floor(x), i] as const)
-    .filter(([r]) => r > 0)
-    .sort((a, b) => b[0] - a[0])
-  for (const [, i] of byRemainder) {
-    if (rest <= 0) break
-    cells[i]!++
-    rest--
-  }
-  return cells
-}
-
 /**
- * The breakdown of a line's time: its segments as a tree (like the parts of an activity) with their
- * share, and a stacked bar of them below:
+ * The breakdown of a line's time as a Gantt chart: one row per segment (as a tree below the line,
+ * like the parts of an activity) with its time, its share and its bar on a timeline. The segments
+ * follow one another, each bar starts where the previous one ended:
  *
  * ```
  * Done building 120 pages in 4.21s
- *         ├─ █ bootstrap              1.203s (29%)
- *         ├─ ▓ run static queries     0.301s  (7%)
- *         …
- *         └─ ▪ save caches and state  0.050s  (1%)
- *            ███████████▓▓▓▒▒▒▒▒▒▒▒▒▒▒░░▚▚▚▚▚▚▚▚▚▚▚▚▚▚▞▪▪
+ *         ├─ bootstrap              1.203s  29%  ███████████-----------------------------
+ *         ├─ run static queries     0.301s   7%  -----------███--------------------------
+ *         ├─ run page queries       2.650s  63%  --------------█████████████████████████-
+ *         └─ save caches and state  0.050s  <1%  ---------------------------------------█
  * ```
  *
- * Segments without time are dimmed.
+ * A segment with time gets at least one cell; segments without time are dimmed.
  */
 export function formatTimingBreakdown(
   segments: TimingSegment[],
@@ -217,32 +201,37 @@ export function formatTimingBreakdown(
 ): string {
   const colors: Colors =
     typeof options.colors === "object" ? options.colors : pc.createColors(!!options.colors)
-  const width = Math.max(1, options.width ?? 50)
+  const width = Math.max(1, options.width ?? 40)
   const total = segments.reduce((sum, s) => sum + Math.max(0, s.ms), 0)
-  const cells = segmentCells(segments, total, width)
-  const style = (i: number) => SEGMENT_STYLES[i % SEGMENT_STYLES.length]!
-  const paint = (i: number, text: string) => (colors[style(i).color] as (s: string) => string)(text)
-  const bar =
-    total > 0
-      ? cells.map((n, i) => (n ? paint(i, style(i).glyph.repeat(n)) : "")).join("")
-      : colors.gray("·".repeat(width))
   const labelWidth = Math.max(...segments.map((s) => s.label.length), 0)
+  const times = segments.map((s) => `${(s.ms / 1000).toFixed(3)}s`)
+  const timeWidth = Math.max(...times.map((t) => t.length), 0)
   const shares = segments.map((s) => {
     const percent = total > 0 ? (Math.max(0, s.ms) / total) * 100 : 0
     // (time that rounds to 0% is not nothing)
-    return percent > 0 && percent < 0.5 ? "(<1%)" : `(${Math.round(percent)}%)`
+    return percent > 0 && percent < 0.5 ? "<1%" : `${Math.round(percent)}%`
   })
   const shareWidth = Math.max(...shares.map((s) => s.length), 0)
-  const tree = segments.map((s, i) => {
+  const cell = (ms: number) => (total > 0 ? Math.round((ms / total) * width) : 0)
+  let elapsed = 0
+  const rows = segments.map((s, i) => {
+    const ms = Math.max(0, s.ms)
+    let from = cell(elapsed)
+    let to = cell(elapsed + ms)
+    elapsed += ms
+    if (ms > 0 && to === from) {
+      // too short for a cell of its own: still visible
+      if (to < width) to++
+      else from--
+    }
+    const color = colors[SEGMENT_COLORS[i % SEGMENT_COLORS.length]!] as (s: string) => string
+    const track = (n: number) => (n > 0 ? colors.gray(TRACK.repeat(n)) : "")
+    const timeline = `${track(from)}${color(BAR.repeat(to - from))}${track(width - to)}`
+    const text = `${s.label.padEnd(labelWidth)}  ${times[i]!.padStart(timeWidth)}  ${shares[i]!.padStart(shareWidth)}`
     const branch = colors.gray(i === segments.length - 1 ? PART_LAST : PART_BRANCH)
-    const line = `${paint(i, style(i).glyph)} ${s.label.padEnd(labelWidth)}  ${(s.ms / 1000).toFixed(3)}s ${shares[i]!.padStart(shareWidth)}`
-    return `${branch}${s.ms > 0 ? line : colors.dim(line)}`
+    return `${branch}${ms > 0 ? text : colors.dim(text)}  ${timeline}`
   })
-  // the bar below the glyphs of the tree
-  const barIndent = " ".repeat(PART_BRANCH.length)
-  return [options.title ?? "timing breakdown", ...tree, `${barIndent}${bar}`].join(
-    `\n${PART_INDENT}`,
-  )
+  return [options.title ?? "timing breakdown", ...rows].join(`\n${PART_INDENT}`)
 }
 
 // ------------------------------------------------------------------------------------------------

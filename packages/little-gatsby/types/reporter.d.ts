@@ -39,7 +39,7 @@ export interface Reporter {
   info(text: string): void
   warn(text: string): void
   log(text?: string): void
-  /** a line with the breakdown of its time below it: the segments as a tree and a stacked bar */
+  /** a line with the breakdown of its time below it: a Gantt chart of the segments */
   timingBreakdown(title: string, segments: TimingSegment[], level?: "info" | "success"): void
   activityTimer(text: string, activityArgs?: ActivityArgs, pluginName?: string): ActivityTracker
   phantomActivity(text: string, activityArgs?: ActivityArgs): ActivityTracker
@@ -113,7 +113,7 @@ export interface TimingSegment {
 }
 
 export interface TimingBreakdownFormatOptions {
-  /** characters of the bar (default: 50) */
+  /** characters of the timeline (default: 40) */
   width?: number
   /** default: no colors */
   colors?: boolean
@@ -167,7 +167,7 @@ export declare function loggerTransport(
   options?: LoggerTransportOptions,
 ): ReporterTransport
 export declare function activityEndText(activity: ActivityInfo): string
-/** the segments as a tree (with their share) and a stacked bar of them */
+/** the segments as a Gantt chart: a row per segment with its time, share and bar on a timeline */
 export declare function formatTimingBreakdown(
   segments: TimingSegment[],
   options?: TimingBreakdownFormatOptions,

@@ -281,9 +281,9 @@ class Reporter {
     if (this.isVerbose || BRIDGED) this.emit("verbose", String(text))
   }
   /**
-   * A line (`title`) with the breakdown of its time below it: the segments as a tree with their
-   * share and a stacked bar of them (e.g. the build's phases). Other transports get the `breakdown`
-   * field of the log entry.
+   * A line (`title`) with the breakdown of its time below it: a Gantt chart of the segments, one
+   * row each with its time, share and bar (e.g. the build's phases). Other transports get the
+   * `breakdown` field of the log entry.
    */
   timingBreakdown(title: string, segments: TimingSegment[], level: "info" | "success" = "info") {
     this.emit(level, formatTimingBreakdown(segments, { title }), {
