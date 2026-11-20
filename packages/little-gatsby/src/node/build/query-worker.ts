@@ -95,6 +95,8 @@ export type FromWorker =
       bytes: number
       /** estimated heap bytes of all buffered results */
       bufferedBytes: number
+      /** used heap / heap limit after this message (0 under Bun) */
+      heapRatio: number
       /** the queries that ran (with their dependencies) */
       queries: QueryRecord[]
       queryErrors: QueryError[]
@@ -108,8 +110,15 @@ export type FromWorker =
  * renderer config – renders each batch right after querying it. Until then results are buffered,
  * as many as the main thread allows (it stops sending queries when the buffer reaches its share of
  * the heap), and rendered in chunks the main thread asks for. Pages with a still valid query result
- * (incremental builds) are rendered from their existing page-data.json when their HTML is outdated.
+ * (incremental builds) are rendered from their existing page-data.json when their HTML is outdated
+ * (the main thread sends them once the bundles exist). Pages are rendered in chunks of at most
+ * RENDER_CHUNK pages or RENDER_CHUNK_CHARS characters of page data, and the worker drops its caches
+ * when its heap fills up (createHeapGuard).
  */
+/** pages and characters of page data rendered at a time (cached results are read per chunk, too) */
+const RENDER_CHUNK = 64
+const RENDER_CHUNK_CHARS = 8 * 1024 * 1024
+
 async function main(data: QueryWorkerData) {
   const port = parentPort!
   try {
@@ -118,8 +127,10 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
-    const { persistCaches } = await import("../cache")
-    const { nodeTypeOf } = await import("../datastore")
+    const { persistCaches, releaseCaches } = await import("../cache")
+    const { getDataStore, nodeTypeOf } = await import("../datastore")
+    const { clearQueryEngineCaches } = await import("../schema/query-engine")
+    const { createHeapGuard, heapRatio } = await import("../utils/memory")
     const { QueryDependencies } = await import("../query/dependencies")
     const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
       await import("./incremental")
@@ -138,8 +149,19 @@ async function main(data: QueryWorkerData) {
     /** results waiting for the renderer bundle, by page path (`resultJson` unset: cached result) */
     const buffered = new Map<string, Item>()
     let bufferedBytes = 0
-    /** estimated heap bytes of a result: the Page clone and the JSON (1 or 2 bytes per character) */
-    const itemBytes = (item: Item) => 1024 + (item.resultJson ? 3 * item.resultJson.length : 0)
+    /** estimated heap bytes of a page's results: its Page clone and `chars` of JSON (1–2 bytes each) */
+    const resultBytes = (chars: number) => 1024 + 2 * chars
+    const itemBytes = (item: Item) => resultBytes(item.resultJson?.length ?? 0)
+    /** characters of cached results render() read (they count towards a batch's bytes) */
+    let readChars = 0
+    // under memory pressure: drop what is only kept for reuse, then collect garbage
+    const guard = createHeapGuard({
+      release() {
+        clearQueryEngineCaches()
+        releaseCaches()
+        getDataStore().trimCache?.()
+      },
+    })
 
     // (milliseconds since the epoch: the main thread merges the spans of all workers)
     const clock = () => performance.timeOrigin + performance.now()
@@ -190,7 +212,18 @@ async function main(data: QueryWorkerData) {
       const start = clock()
       /** queries that ran after all (missing cached results) count as query time */
       let queryMs = 0
-      const tasks: RenderTask[] = []
+      // (rendered a chunk at a time: results – also cached ones read from disk – are released)
+      let tasks: RenderTask[] = []
+      let taskChars = 0
+      const renderTasks = async () => {
+        if (!tasks.length) return
+        const chunk = tasks
+        tasks = []
+        taskChars = 0
+        const res = await renderer!.renderBatch(chunk)
+        out.rendered += res.rendered
+        out.errors.push(...res.errors)
+      }
       for (let item of items) {
         const { page } = item
         const htmlFile = generateHtmlPath(job.publicDir, page.path)
@@ -207,6 +240,8 @@ async function main(data: QueryWorkerData) {
           continue
         }
         let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
+        if (item.resultJson === undefined && resultJson !== undefined)
+          readChars += resultJson.length
         if (resultJson === undefined) {
           // the cached result is gone: run the query after all
           const t = clock()
@@ -229,12 +264,10 @@ async function main(data: QueryWorkerData) {
           htmlFile,
           pageDataFile,
         })
+        taskChars += resultJson.length
+        if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()
       }
-      for (let i = 0; i < tasks.length; i += 64) {
-        const res = await renderer.renderBatch(tasks.slice(i, i + 64))
-        out.rendered += res.rendered
-        out.errors.push(...res.errors)
-      }
+      await renderTasks()
       const end = clock()
       track(timings.render, start, end, end - start - queryMs)
       return out
@@ -247,6 +280,7 @@ async function main(data: QueryWorkerData) {
         buffered: false,
         bytes: 0,
         bufferedBytes,
+        heapRatio: heapRatio(),
         queries: [],
         queryErrors: [],
         render: emptyResult(),
@@ -269,14 +303,22 @@ async function main(data: QueryWorkerData) {
         let bytes = 0
         for (const item of items) bytes += itemBytes(item)
         if (job) {
+          readChars = 0
           const result = await render(items, queries, errors)
+          bytes += 2 * readChars
+          guard.afterBatch()
           reply(msg.id, { bytes, queries, queryErrors: errors, render: result })
           return
         }
         for (const item of items) {
-          buffered.set(item.page.path, item)
+          // (the page context is part of resultJson: only pages without one need it for rendering)
+          buffered.set(
+            item.page.path,
+            item.resultJson === undefined ? item : { ...item, page: { ...item.page, context: {} } },
+          )
           bufferedBytes += itemBytes(item)
         }
+        guard.afterBatch()
         reply(msg.id, { buffered: true, bytes, queries, queryErrors: errors })
         return
       }
@@ -302,6 +344,7 @@ async function main(data: QueryWorkerData) {
         const errors: QueryError[] = []
         const queries: QueryRecord[] = []
         const result = await render(items, queries, errors)
+        guard.afterBatch()
         reply(msg.id, { queries, queryErrors: errors, render: result })
         return
       }

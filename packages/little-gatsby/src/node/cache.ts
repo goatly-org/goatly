@@ -292,11 +292,14 @@ export class GatsbyCache {
     }
   }
 
-  /** persist and drop in-memory values */
+  /**
+   * persist and drop in-memory values (SQLite backend: with the snapshot fallback the snapshot is the
+   * store – dropping it would mean reading it again, and workers would overwrite each other's file)
+   */
   release() {
+    if (!this.sqlite) return
     this.persist()
     this.memory.clear()
-    if (!this.sqlite) this.snapshot = null
   }
 }
 
@@ -325,7 +328,10 @@ export function persistCaches() {
   backend?.flush()
 }
 
-/** Releases the in-memory cache data (after persisting) – used by workers before rendering */
+/**
+ * Flushes the caches and drops their in-memory values (SQLite backend) – the query workers' heap
+ * guard calls it under memory pressure
+ */
 export function releaseCaches() {
   for (const cache of caches.values()) cache.release()
   backend?.flush()

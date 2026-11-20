@@ -18,6 +18,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
  *   HOG_BIG_RESULT_KB=<n>           every page query returns an n KB string
  *   HOG_SLOW_BUNDLE_MS=<n>          the Vite builds take n ms longer (query workers buffer results)
  *   HOG_EXIT=<i>                    /p<i>/ calls process.exit(0) while it is server-rendered
+ *   HOG_CONTEXT_KB=<n>              every page has an n KB page context (two-byte characters)
+ *   DIRTY_PAGE=<i>                  /p<i>/ gets another context (an incremental build runs 1 query)
  *   HOG_STARTUP=<n>                 the first n query workers run out of memory while starting
  * Every page shows the heap limit of the thread that ran its query and of the one that rendered it.
  * The builds use small heap limits (256 MB): running out of one costs ~300 MB, not ~2 GB.
@@ -94,7 +96,17 @@ export const onCreateViteConfig = () => {
 }
 export const createPages = ({ actions }) => {
   for (let i = 1; i <= ${PAGES}; i++)
-    actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
+    actions.createPage({
+      path: "/p" + i + "/",
+      component: path.resolve("src/templates/page.jsx"),
+      context: {
+        i,
+        ...(String(i) === process.env.DIRTY_PAGE ? { v: 2 } : {}),
+        ...(Number(process.env.HOG_CONTEXT_KB)
+          ? { blob: "\\u201c" + String(i % 10).repeat(Number(process.env.HOG_CONTEXT_KB) * 1024) }
+          : {}),
+      },
+    })
 }
 `,
   "src/templates/page.jsx": `import { graphql } from "gatsby"
@@ -387,6 +399,61 @@ describe("peak memory of query workers", () => {
     expect(r.code, r.out).toBe(0)
     expect(r.out).not.toMatch(/out of memory/i)
     expect(field(read(dir, "p5/index.html"), "big")).toBe(1280 * 1024)
+  })
+
+  it("renders pages with valid results only after the bundles (large page contexts)", () => {
+    const dir = createSite()
+    const big = { HOG_CONTEXT_KB: "1024" }
+    expect(build(dir, { ...QUERY_WORKERS, ...big }).code).toBe(0)
+    // every page's HTML is outdated, one query result: workers that held the other 199 pages
+    // (2 MB contexts each) while the bundles are built would run out of memory
+    const template = path.join(dir, "src/templates/page.jsx")
+    fs.writeFileSync(
+      template,
+      fs
+        .readFileSync(template, "utf8")
+        .replace("<h1>Page {pageContext.i}</h1>", "<h1>Seite {pageContext.i}</h1>"),
+    )
+    const env = { ...QUERY_WORKERS, ...SMALL, ...big, DIRTY_PAGE: "1", HOG_SLOW_BUNDLE_MS: "3000" }
+    const r = build(dir, env, { clean: false })
+    expect(r.code, r.out).toBe(0)
+    // (a pass by recovery doesn't count)
+    expect(r.out).not.toMatch(/out of memory/i)
+    expect(r.out).toMatch(/\b1 queries/)
+    for (let i = 1; i <= PAGES; i++)
+      expect(read(dir, `p${i}/index.html`), `/p${i}/`).toContain(`<h1>Seite <!-- -->${i}</h1>`)
+    expect(JSON.parse(read(dir, "page-data/p1/page-data.json")).result.pageContext.v).toBe(2)
+  })
+
+  it("sends small first batches: large results don't run a worker out of memory", () => {
+    const dir = createSite()
+    const r = build(dir, { ...QUERY_WORKERS, ...SMALL, HOG_BIG_RESULT_KB: "3072" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).not.toMatch(/out of memory/i)
+    expect(field(read(dir, "p5/index.html"), "big")).toBe(3072 * 1024)
+  })
+
+  it("dropping caches under memory pressure does not change the output", () => {
+    const dir = createSite()
+    // (a fixed limit: pages show the heap limit of their thread)
+    const env = {
+      ...QUERY_WORKERS,
+      LITTLE_GATSBY_WORKER_HEAP_MB: "700",
+      HOG_SLOW_BUNDLE_MS: "1500",
+    }
+    expect(build(dir, { ...env, LITTLE_GATSBY_HEAP_GUARD: "off" }).code).toBe(0)
+    const snapshot = () =>
+      Array.from({ length: PAGES }, (_, i) =>
+        [read(dir, `page-data/p${i + 1}/page-data.json`), read(dir, `p${i + 1}/index.html`)].join(
+          "\n",
+        ),
+      ).join("\n")
+    const before = snapshot()
+    const always = { ...env, LITTLE_GATSBY_HEAP_GUARD: "always" }
+    const r = build(dir, always)
+    expect(r.code, r.out).toBe(0)
+    expect(snapshot()).toBe(before)
+    expectNothingToDoNext(dir, always)
   })
 })
 

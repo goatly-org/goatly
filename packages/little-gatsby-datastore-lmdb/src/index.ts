@@ -502,6 +502,11 @@ export class LmdbDataStore {
     this.flush()
   }
 
+  /** drops decoded nodes kept for reuse (memory pressure in query workers) */
+  trimCache(): void {
+    this.cache.clear()
+  }
+
   clear(): void {
     this.pending.clear()
     this.pendingBytes.clear()

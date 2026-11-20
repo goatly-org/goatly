@@ -291,6 +291,64 @@ export function configureBuildHeap() {
   } catch {}
 }
 
+/** used heap / heap limit of this thread (0 under Bun: it has no fixed limit) */
+export function heapRatio(): number {
+  if (isBun) return 0
+  const heap = v8.getHeapStatistics()
+  return heap.used_heap_size / heap.heap_size_limit
+}
+
+/**
+ * Whether a query worker drops its caches (see createHeapGuard): `used` – the heap in use now, `live`
+ * – what was left after the last release (shares of the heap limit), `since` – batches since then.
+ */
+export function shouldReleaseHeap(used: number, live: number, since: number, spacing: number) {
+  const threshold = Math.min(0.85, Math.max(0.7, live + 0.15))
+  return used >= threshold && (since >= spacing || used >= 0.85)
+}
+
+/**
+ * Drops what a query worker only keeps for reuse (`release`: query engine caches, plugin cache
+ * entries, decoded nodes) when its heap fills up, then collects garbage. Called between batches
+ * (nothing in flight): at 70% of the heap limit in use – live + 15% when the last release left more,
+ * at most 85% – at most every `spacing` batches (8, doubled up to 64 while releases free less than
+ * 10%), always at 85%. Those caches are bounded by entries, not bytes: large nodes or many views of
+ * a large type could otherwise run a worker out of memory. Node only.
+ * (LITTLE_GATSBY_HEAP_GUARD=off|always: internal, for tests)
+ */
+export function createHeapGuard(options: {
+  release(): void
+  ratio?: () => number
+  gc?: () => void
+  env?: NodeJS.ProcessEnv
+}) {
+  const mode = (options.env ?? process.env).LITTLE_GATSBY_HEAP_GUARD
+  const ratio = options.ratio ?? heapRatio
+  const gc = options.gc ?? collectGarbage
+  let since = Infinity
+  let live = 0
+  let spacing = 8
+  let releases = 0
+  return {
+    get releases() {
+      return releases
+    },
+    afterBatch() {
+      if ((isBun && !options.ratio) || mode === "off") return
+      since++
+      const used = ratio()
+      if (mode !== "always" && !shouldReleaseHeap(used, live, since, spacing)) return
+      options.release()
+      gc()
+      const after = ratio()
+      spacing = used - after < 0.1 ? Math.min(64, spacing * 2) : 8
+      live = after
+      since = 0
+      releases++
+    },
+  }
+}
+
 /** A full, memory-reducing GC (releases heap pages, not only objects) – e.g. before workers start. */
 export function collectGarbage() {
   try {

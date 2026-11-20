@@ -32,6 +32,13 @@ const FLUSH_CHUNK = 64
  */
 const BUFFER_SHARE = 0.25
 const BATCH_SHARE = 0.1
+/** pages in the first batches: result sizes are unknown until a worker replied */
+const FIRST_BATCH = 10
+/**
+ * Before the bundles exist a worker also gets no more pages once this share of its heap is in use
+ * (measured – the buffer's size is only estimated; it includes garbage not collected yet)
+ */
+const HEAP_PARK_RATIO = 0.6
 /** heap assumed for budgets when workers have no limit (Bun) */
 const UNLIMITED_HEAP_MB = 2048
 const OOM = "ERR_WORKER_OUT_OF_MEMORY"
@@ -66,7 +73,8 @@ export interface QueryWorkers {
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built) – up to a share
    * of their heap, then they wait – afterwards each batch is queried, rendered and written
    * immediately. Items with a `resultHash` (still valid query results) are only rendered – when
-   * their HTML is outdated.
+   * their HTML is outdated – so they are handed out once the bundles exist (they come after the
+   * items whose query has to run).
    *
    * A worker that runs out of memory is replaced (by one with a higher heap limit, unless the user
    * chose one) and the pages it held are built again: those it was building in smaller batches, at
@@ -105,6 +113,8 @@ interface Slot {
   /** items the worker queried and keeps for rendering */
   buffered: number[]
   bufferedBytes: number
+  /** used heap / heap limit after its last reply */
+  heapRatio: number
 }
 
 interface RunHooks {
@@ -164,6 +174,7 @@ export function createQueryWorkers(
       finished: false,
       buffered: [],
       bufferedBytes: 0,
+      heapRatio: 0,
     }
     worker.on("message", (msg: FromWorker) => {
       if (slot.dead) return
@@ -242,6 +253,8 @@ export function createQueryWorkers(
         let messageId = 0
         /** estimated heap bytes of an item's results (from the workers' replies) */
         let averageBytes = 4096
+        /** query replies that told the size of their results */
+        let replies = 0
         let settled = false
         let recovered = 0
 
@@ -266,24 +279,35 @@ export function createQueryWorkers(
         }
         /** pages for the next batch: as many as fit into the batch's (or buffer's) share of the heap */
         const batchSize = (s: Slot, level: number) => {
+          if (!replies) return Math.min(FIRST_BATCH, QUERY_BATCH[level]!)
           const room = s.jobSent
             ? heapBytes(s) * BATCH_SHARE
             : heapBytes(s) * BUFFER_SHARE - s.bufferedBytes
           return Math.max(1, Math.min(QUERY_BATCH[level]!, Math.floor(room / averageBytes)))
         }
+        /**
+         * before the bundles exist only pages whose query has to run: the others only need rendering
+         * (with the bundles) – they wait here, not in a worker's buffer
+         */
+        const allowed = (s: Slot, i: number) => s.jobSent || items[i]!.resultHash === undefined
         const take = (s: Slot): number[] | undefined => {
           // pages built again first – by a worker with a higher limit than the one they failed in
           for (let level = requeue.length - 1; level >= 0; level--) {
             const queue = requeue[level]!
             if (!queue.length) continue
             if (s.rung < level && live().some((o) => o.rung >= level)) continue
-            return queue.splice(0, batchSize(s, level))
+            const size = batchSize(s, level)
+            if (s.jobSent) return queue.splice(0, size)
+            const picked: number[] = []
+            for (let k = 0; k < queue.length && picked.length < size;)
+              if (allowed(s, queue[k]!)) picked.push(queue.splice(k, 1)[0]!)
+              else k++
+            if (picked.length) return picked
           }
-          if (next >= items.length) return undefined
           const end = Math.min(items.length, next + batchSize(s, 0))
           const batch: number[] = []
-          while (next < end) batch.push(next++)
-          return batch
+          while (next < end && allowed(s, next)) batch.push(next++)
+          return batch.length ? batch : undefined
         }
         const post = (s: Slot, kind: Unit["kind"], indices: number[], msg: ToWorker) => {
           s.unit = { kind, items: indices, id: msg.id }
@@ -303,7 +327,11 @@ export function createQueryWorkers(
             return post(s, "flush", chunk, { type: "flush", id, paths })
           }
           // before the bundles exist a worker buffers its results: only as many as its heap holds
-          if (!s.jobSent && s.bufferedBytes >= heapBytes(s) * BUFFER_SHARE) return
+          if (
+            !s.jobSent &&
+            (s.bufferedBytes >= heapBytes(s) * BUFFER_SHARE || s.heapRatio >= HEAP_PARK_RATIO)
+          )
+            return
           const batch = take(s)
           if (batch)
             return post(s, "query", batch, {
@@ -379,9 +407,12 @@ export function createQueryWorkers(
               else queryErrors.set(e.pagePath, [e])
             }
             s.bufferedBytes = msg.bufferedBytes
+            s.heapRatio = msg.heapRatio
             if (unit.kind === "query") {
-              if (unit.items.length && msg.bytes)
-                averageBytes = 0.7 * averageBytes + (0.3 * msg.bytes) / unit.items.length
+              if (unit.items.length && msg.bytes) {
+                const perItem = msg.bytes / unit.items.length
+                averageBytes = replies++ ? 0.7 * averageBytes + 0.3 * perItem : perItem
+              }
               if (msg.buffered) s.buffered.push(...unit.items)
               else complete(unit.items, msg.render)
             } else if (unit.kind === "flush") complete(unit.items, msg.render)

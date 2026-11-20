@@ -44,6 +44,11 @@ export interface DataStore {
   /** resolves once all pending writes are flushed */
   ready(): Promise<void>
   clear(): void | Promise<void>
+  /**
+   * Drops decoded nodes kept for reuse (memory pressure in read-only query workers): what reads
+   * return is unchanged
+   */
+  trimCache?(): void
   /** Load persisted nodes (called once on startup). Returns true when a cache was restored. */
   load?(): Promise<boolean>
   /** Persist nodes (called at the end of a build / on dev shutdown) */
