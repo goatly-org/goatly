@@ -90,20 +90,20 @@ export async function createRenderer(options: RendererOptions) {
   }
 
   async function renderTask(task: RenderTask) {
-    const result = JSON.parse(task.resultJson)
-    const pageData = {
-      componentChunkName: task.componentChunkName,
-      path: task.pagePath,
-      ...(task.matchPath ? { matchPath: task.matchPath } : {}),
-      result,
-      staticQueryHashes: [] as string[],
-      slicesMap: {},
-    }
     const styles = options.inlineCss ? await inlineStyles(task.assets.stylesheets) : undefined
+    // (parsed when it's the page's turn: the tasks of a batch wait for each other, and only one
+    // page's data is alive as objects at a time – pages with large query results)
     const { html, staticQueryHashes } = await oneAtATime(() =>
       renderPage({
         pagePath: task.pagePath,
-        pageData,
+        pageData: {
+          componentChunkName: task.componentChunkName,
+          path: task.pagePath,
+          ...(task.matchPath ? { matchPath: task.matchPath } : {}),
+          result: JSON.parse(task.resultJson),
+          staticQueryHashes: [] as string[],
+          slicesMap: {},
+        },
         scripts: task.assets.scripts,
         modulePreloads: task.assets.modulePreloads,
         stylesheets: options.inlineCss ? [] : task.assets.stylesheets,

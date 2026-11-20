@@ -50,13 +50,182 @@ export function availableMemoryMb(): number {
   return Math.max(0, Math.floor(available))
 }
 
+const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
+
+/** head room for the main thread (rendering, page-data, Vite) when workers are planned */
+const MAIN_RESERVE_MB = 1024
+/** estimate for one render worker: the SSR bundle and one batch (measured 15–30 MB) – generous */
+const RENDER_WORKER_MB = 256
+/** the smallest heap limit a replacement worker is started with (MB of free memory kept) */
+const REPLACEMENT_RESERVE_MB = 512
+
+/** memory (MB) of the machine, or of the container (cgroup limit) when that is smaller */
+export function totalMemoryMb(): number {
+  const total = os.totalmem()
+  const constrained =
+    typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0
+  return Math.floor((constrained > 0 && constrained < total ? constrained : total) / MB)
+}
+
+/** the value of the last `--max-old-space-size` (or `--max_old_space_size`) in `args`, 0: none */
+export function maxOldSpaceSizeArg(args: readonly string[]): number {
+  let value = 0
+  for (let i = 0; i < args.length; i++) {
+    const match = /^--max[-_]old[-_]space[-_]size(?:=(.*))?$/.exec(args[i]!)
+    if (match) value = Math.round(Number(match[1] ?? args[++i])) || 0
+  }
+  return value
+}
+
+const nodeOptions = (env: NodeJS.ProcessEnv) =>
+  (env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean)
+
+/** where the heap limit of worker threads comes from */
+export type WorkerHeapSource =
+  | "default"
+  | "LITTLE_GATSBY_WORKER_HEAP_MB"
+  | "--max-old-space-size"
+  | "LITTLE_GATSBY_HEAP_LIMIT"
+
+/**
+ * The heap limit (MB) the user chose for Node: `--max-old-space-size` in NODE_OPTIONS or the node
+ * arguments (the latter win), or LITTLE_GATSBY_HEAP_LIMIT=<MB>. The `--max-old-space-size` the bin
+ * sets when it restarts Node (LITTLE_GATSBY_RESPAWNED) is not one: the bin only restarts Node when
+ * the user chose no limit.
+ */
+export function userHeapLimit(
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: readonly string[] = process.execArgv,
+): { mb: number; source: "--max-old-space-size" | "LITTLE_GATSBY_HEAP_LIMIT" } | undefined {
+  if (!env.LITTLE_GATSBY_RESPAWNED) {
+    const flag = maxOldSpaceSizeArg([...nodeOptions(env), ...execArgv])
+    if (flag > 0) return { mb: flag, source: "--max-old-space-size" }
+  }
+  const setting = Number(env.LITTLE_GATSBY_HEAP_LIMIT)
+  return setting > 0 ? { mb: Math.round(setting), source: "LITTLE_GATSBY_HEAP_LIMIT" } : undefined
+}
+
+/**
+ * The heap limit (MB) Node gives a thread on this machine when nobody chose one: half the memory, up
+ * to about 2 GB (4 GB with 15 GB of memory or more; V8 12). The bin measures it before it restarts
+ * Node with a larger limit (LITTLE_GATSBY_NODE_HEAP_MB): afterwards no thread can see it.
+ */
+export function nodeDefaultHeapMb(
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: readonly string[] = process.execArgv,
+): number {
+  const measured = Number(env.LITTLE_GATSBY_NODE_HEAP_MB)
+  if (measured > 0) return Math.round(measured)
+  // without a flag this thread has Node's default (worker threads get the same)
+  if (!env.LITTLE_GATSBY_RESPAWNED && !maxOldSpaceSizeArg([...nodeOptions(env), ...execArgv]))
+    return Math.round(v8.getHeapStatistics().heap_size_limit / MB)
+  const total = totalMemoryMb()
+  return Math.min(Math.floor(total / 2), total >= 15360 ? 4096 : 2048) + 48
+}
+
+/**
+ * Heap limits of worker threads (query and render workers). `limitMb` is the limit of a worker,
+ * `ladder` the limits of its replacements after it ran out of memory (the same limit when the user
+ * chose one). Undefined `limitMb`: no limit (Bun ignores resource limits).
+ */
+export interface WorkerHeap {
+  limitMb?: number
+  ladder: number[]
+  source: WorkerHeapSource
+}
+
+export interface HeapInputs {
+  env?: NodeJS.ProcessEnv
+  execArgv?: readonly string[]
+  /** Node's default heap limit (MB), see nodeDefaultHeapMb */
+  nodeDefaultMb?: number
+  /** the main thread's heap limit (MB): the most a replacement worker gets */
+  mainMb?: number
+  availableMb?: number
+}
+
+/**
+ * The heap limit of `workers` worker threads, in this order:
+ * 1. LITTLE_GATSBY_WORKER_HEAP_MB
+ * 2. the limit the user chose for Node (see userHeapLimit) – as in plain Node, it applies to every
+ *    thread
+ * 3. otherwise an equal share of the free memory among the workers and the main thread, never less
+ *    than Node's own default (or `minMb`, e.g. for workers that copy the data layer).
+ *
+ * A limit is a ceiling, not memory set aside: with `--heap-growing-percent` (configureBuildHeap) a
+ * heap stays close to its live size whatever the limit, so a generous limit costs no memory – but a
+ * low one fails builds V8 would complete. Without it (LITTLE_GATSBY_HEAP_GROWING_PERCENT=0, or
+ * LITTLE_GATSBY_HEAP_LIMIT=off) workers get Node's default.
+ * A replacement worker gets twice the limit, then the main thread's (both at most the memory that is
+ * free when it starts) unless the user chose a limit.
+ */
+export function planWorkerHeap(
+  options: HeapInputs & { workers: number; minMb?: number },
+): WorkerHeap {
+  const env = options.env ?? process.env
+  const execArgv = options.execArgv ?? process.execArgv
+  const fixed = (mb: number, source: WorkerHeapSource): WorkerHeap => ({
+    limitMb: isBun ? undefined : mb,
+    ladder: [mb, mb, mb],
+    source,
+  })
+  const override = Number(env.LITTLE_GATSBY_WORKER_HEAP_MB)
+  if (override > 0) return fixed(Math.round(override), "LITTLE_GATSBY_WORKER_HEAP_MB")
+  const user = userHeapLimit(env, execArgv)
+  if (user) return fixed(user.mb, user.source)
+  const floor = Math.max(
+    options.nodeDefaultMb ?? nodeDefaultHeapMb(env, execArgv),
+    Math.ceil(options.minMb ?? 0),
+  )
+  const growing = Number(env.LITTLE_GATSBY_HEAP_GROWING_PERCENT ?? 50)
+  let first = floor
+  if (env.LITTLE_GATSBY_HEAP_LIMIT !== "off" && growing > 0) {
+    const available = options.availableMb ?? availableMemoryMb()
+    const share = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
+    first = Math.max(floor, share)
+  }
+  // (internal, for tests: a small first limit that replacements raise – not a user limit)
+  const start = Number(env.LITTLE_GATSBY_WORKER_HEAP_START_MB)
+  if (start > 0) first = Math.round(start)
+  const main = options.mainMb ?? Math.round(v8.getHeapStatistics().heap_size_limit / MB)
+  return {
+    limitMb: isBun ? undefined : first,
+    ladder: [first, 2 * first, Math.max(2 * first, main)],
+    source: "default",
+  }
+}
+
+/**
+ * The heap limit (MB) of a worker of attempt `rung` (0: the first, then replacements): replacements
+ * get at most the memory that is free when they start – never less than the first limit.
+ */
+export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefined {
+  if (heap.limitMb === undefined) return undefined
+  const ladder = heap.ladder
+  const wanted = ladder[Math.min(rung, ladder.length - 1)]!
+  if (rung === 0 || wanted <= ladder[0]!) return ladder[0]
+  return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb() - REPLACEMENT_RESERVE_MB))
+}
+
+/** What to do when a worker thread keeps running out of memory (for error messages). */
+export function outOfMemoryHint(heap: WorkerHeap): string {
+  const mainThread =
+    "LITTLE_GATSBY_RENDER_WORKERS=1 builds all pages in the main thread instead " +
+    `(heap limit ${Math.round(v8.getHeapStatistics().heap_size_limit / MB)} MB).`
+  if (heap.source === "LITTLE_GATSBY_WORKER_HEAP_MB")
+    return `The limit comes from LITTLE_GATSBY_WORKER_HEAP_MB: raise it. ${mainThread}`
+  if (heap.source !== "default")
+    return `Worker threads get the limit you set with ${heap.source}: raise it, or set LITTLE_GATSBY_WORKER_HEAP_MB=<MB> (worker threads only). ${mainThread}`
+  return `That is about as much as a worker thread can get here: the page, or code that runs for it, needs too much memory (e.g. a very large query result, or an endless loop). LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets the heap limit of worker threads. ${mainThread}`
+}
+
 export interface QueryWorkerPlan {
   /** query workers that fit into memory (0 or 1: run queries in the main thread) */
   count: number
   /** estimated memory of one query worker (MB) */
   perWorkerMb: number
-  /** heap limit to give each worker (MB) */
-  heapLimitMb: number
+  /** heap limits of the workers */
+  heap: WorkerHeap
 }
 
 /**
@@ -64,39 +233,51 @@ export interface QueryWorkerPlan {
  * about as large as the main thread's heap after bootstrap – unless the datastore is shared
  * between threads (`lazy` stores read nodes on demand).
  */
-export function planQueryWorkers(options: {
-  wanted: number
-  heapUsedMb: number
-  sharedDatastore: boolean
-  availableMb?: number
-}): QueryWorkerPlan {
+export function planQueryWorkers(
+  options: HeapInputs & {
+    wanted: number
+    heapUsedMb: number
+    sharedDatastore: boolean
+  },
+): QueryWorkerPlan {
   const perWorkerMb = options.sharedDatastore
     ? 512
     : Math.max(512, Math.ceil(options.heapUsedMb * 1.25 + 256))
-  // keep head room for the main thread (rendering, page-data, Vite)
-  const available = (options.availableMb ?? availableMemoryMb()) - 1024
-  const fit = Math.max(0, Math.floor(available / perWorkerMb))
-  // V8 lets a heap grow towards its limit before it collects old garbage: workers of a shared store
-  // need little (nodes are read on demand), a lower limit keeps their peak close to that
-  const override = Number(process.env.LITTLE_GATSBY_WORKER_HEAP_MB)
+  const availableMb = options.availableMb ?? availableMemoryMb()
+  const fit = Math.max(0, Math.floor((availableMb - MAIN_RESERVE_MB) / perWorkerMb))
+  const count = Math.min(options.wanted, fit)
   return {
-    count: Math.min(options.wanted, fit),
+    count,
     perWorkerMb,
-    heapLimitMb:
-      override > 0
-        ? override
-        : options.sharedDatastore
-          ? 1536
-          : Math.max(2048, Math.ceil(perWorkerMb * 1.5)),
+    heap: planWorkerHeap({
+      ...options,
+      availableMb,
+      workers: count,
+      // workers that copy the data layer: room for 1.5× their estimate
+      minMb: options.sharedDatastore ? 0 : Math.ceil(perWorkerMb * 1.5),
+    }),
   }
 }
 
-const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
+/**
+ * How many render workers to start for `batches` batches of pages: at most one per batch and as
+ * many as fit into the available memory (fewer than 2: render in the main thread).
+ */
+export function planRenderWorkers(options: HeapInputs & { wanted: number; batches: number }): {
+  count: number
+  heap: WorkerHeap
+} {
+  const availableMb = options.availableMb ?? availableMemoryMb()
+  const fit = Math.floor((availableMb - MAIN_RESERVE_MB) / RENDER_WORKER_MB)
+  const count = Math.max(1, Math.min(options.wanted, options.batches, fit))
+  return { count, heap: planWorkerHeap({ ...options, availableMb, workers: count }) }
+}
 
 /**
  * V8 settings for a build (Node only, process-wide, read by isolates created afterwards):
- * - `--max-old-space-size` given to the main thread (the bin sets 75% of the memory) would also be
- *   every worker's limit and override their `resourceLimits`: reset, so worker limits apply
+ * - a `--max-old-space-size` of the process (e.g. the bin's 75% of the memory) would be every
+ *   worker's limit and override their `resourceLimits`: reset – every build worker gets explicit
+ *   limits from planWorkerHeap, which applies a limit the user chose to the workers, too
  * - V8 lets a heap grow to about 4× its live size before a major GC once its limit is 2 GB or more;
  *   `--heap-growing-percent` keeps heaps closer to their live size (LITTLE_GATSBY_HEAP_GROWING_PERCENT,
  *   0: V8's default)

@@ -12,7 +12,17 @@ import {
   trailingSlashRedirect,
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
-import { parseVmStatAvailableMb, planQueryWorkers } from "../src/node/utils/memory"
+import {
+  maxOldSpaceSizeArg,
+  nodeDefaultHeapMb,
+  outOfMemoryHint,
+  parseVmStatAvailableMb,
+  planQueryWorkers,
+  planRenderWorkers,
+  planWorkerHeap,
+  userHeapLimit,
+  workerLimitMb,
+} from "../src/node/utils/memory"
 
 // real Gatsby packages installed for the example sites
 // resolve the symlink so its own dependencies (gatsby-core-utils) are found next to
@@ -89,37 +99,155 @@ describe("Gatsby compatible utilities", () => {
   })
 })
 
+// (no NODE_OPTIONS of the test run leaks in: env and execArgv are given)
+const machine = { env: {}, execArgv: [], nodeDefaultMb: 2096, mainMb: 10303 }
+
 describe("planQueryWorkers", () => {
   it("fits workers into the available memory (each copies the data layer, unless shared)", () => {
     // a store not shared between threads: about 1.25 × the main thread's heap per worker
     const copy = planQueryWorkers({
+      ...machine,
       wanted: 3,
       heapUsedMb: 3000,
       sharedDatastore: false,
       availableMb: 10000,
     })
     expect(copy.count).toBe(2)
-    expect(copy.heapLimitMb).toBeGreaterThanOrEqual(copy.perWorkerMb)
-    // shared store: small workers with a lower heap limit
+    expect(copy.heap.limitMb).toBeGreaterThanOrEqual(Math.ceil(copy.perWorkerMb * 1.5))
+    // shared store: small workers – which still get at least Node's default heap limit
     const shared = planQueryWorkers({
+      ...machine,
       wanted: 3,
       heapUsedMb: 3000,
       sharedDatastore: true,
       availableMb: 9000,
     })
-    expect(shared).toEqual({ count: 3, perWorkerMb: 512, heapLimitMb: 1536 })
+    expect(shared.count).toBe(3)
+    expect(shared.perWorkerMb).toBe(512)
+    expect(shared.heap.limitMb).toBeGreaterThanOrEqual(2096)
   })
 
   it("takes the worker heap limit from LITTLE_GATSBY_WORKER_HEAP_MB", () => {
-    process.env.LITTLE_GATSBY_WORKER_HEAP_MB = "900"
-    try {
-      expect(
-        planQueryWorkers({ wanted: 2, heapUsedMb: 100, sharedDatastore: true, availableMb: 9000 })
-          .heapLimitMb,
-      ).toBe(900)
-    } finally {
-      delete process.env.LITTLE_GATSBY_WORKER_HEAP_MB
-    }
+    const plan = planQueryWorkers({
+      ...machine,
+      env: { LITTLE_GATSBY_WORKER_HEAP_MB: "900" },
+      wanted: 2,
+      heapUsedMb: 100,
+      sharedDatastore: true,
+      availableMb: 9000,
+    })
+    expect(plan.heap).toEqual({
+      limitMb: 900,
+      ladder: [900, 900, 900],
+      source: "LITTLE_GATSBY_WORKER_HEAP_MB",
+    })
+  })
+})
+
+describe("worker heap limits", () => {
+  it("gives workers an equal share of the free memory, at least Node's default", () => {
+    const heap = (workers: number, availableMb: number, more: object = {}) =>
+      planWorkerHeap({ ...machine, workers, availableMb, ...more })
+    // (12500 − 1024) / (3 workers + the main thread)
+    expect(heap(3, 12500)).toEqual({
+      limitMb: 2869,
+      ladder: [2869, 5738, 10303],
+      source: "default",
+    })
+    expect(heap(2, 12500).limitMb).toBe(3825)
+    expect(heap(3, 4000).limitMb).toBe(2096)
+    expect(heap(15, 50000, { nodeDefaultMb: 4144 }).limitMb).toBe(4144)
+    // workers that copy the data layer
+    expect(heap(3, 4000, { minMb: 6009 }).limitMb).toBe(6009)
+    // without limited heap growth a higher limit costs memory: Node's default
+    expect(heap(3, 12500, { env: { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "0" } }).limitMb).toBe(2096)
+    expect(heap(3, 12500, { env: { LITTLE_GATSBY_HEAP_LIMIT: "off" } }).limitMb).toBe(2096)
+  })
+
+  it("applies a limit the user chose for Node to the workers, but not the bin's own", () => {
+    const heap = (env: NodeJS.ProcessEnv, execArgv: string[] = []) =>
+      planWorkerHeap({ ...machine, env, execArgv, workers: 3, availableMb: 12500 })
+    expect(heap({ NODE_OPTIONS: "--max-old-space-size=3000" })).toEqual({
+      limitMb: 3000,
+      ladder: [3000, 3000, 3000],
+      source: "--max-old-space-size",
+    })
+    // the node arguments win over NODE_OPTIONS
+    expect(
+      heap({ NODE_OPTIONS: "--max-old-space-size=3000" }, ["--max_old_space_size=5000"]),
+    ).toMatchObject({ limitMb: 5000 })
+    // the bin restarted Node with 75% of the memory: not the user's choice
+    expect(heap({ LITTLE_GATSBY_RESPAWNED: "1" }, ["--max-old-space-size=10255"])).toMatchObject({
+      limitMb: 2869,
+      source: "default",
+    })
+    expect(heap({ LITTLE_GATSBY_RESPAWNED: "1", LITTLE_GATSBY_HEAP_LIMIT: "3000" })).toMatchObject({
+      limitMb: 3000,
+      source: "LITTLE_GATSBY_HEAP_LIMIT",
+    })
+    // LITTLE_GATSBY_WORKER_HEAP_MB wins – also below Node's default
+    expect(
+      heap({ NODE_OPTIONS: "--max-old-space-size=3000", LITTLE_GATSBY_WORKER_HEAP_MB: "700" }),
+    ).toMatchObject({ limitMb: 700, source: "LITTLE_GATSBY_WORKER_HEAP_MB" })
+  })
+
+  it("parses --max-old-space-size and Node's default heap limit", () => {
+    expect(maxOldSpaceSizeArg(["--max-old-space-size", "4096"])).toBe(4096)
+    expect(maxOldSpaceSizeArg(["--max-old-space-size=1000", "--max_old_space_size=2000"])).toBe(
+      2000,
+    )
+    expect(maxOldSpaceSizeArg(["--max-old-space-size=0"])).toBe(0)
+    expect(maxOldSpaceSizeArg(["--max-semi-space-size=64"])).toBe(0)
+    expect(userHeapLimit({ LITTLE_GATSBY_HEAP_LIMIT: "off" }, [])).toBeUndefined()
+    expect(nodeDefaultHeapMb({ LITTLE_GATSBY_NODE_HEAP_MB: "4144" }, [])).toBe(4144)
+    // the bin restarted Node and didn't say: V8's formula for this machine
+    const formula = nodeDefaultHeapMb({ LITTLE_GATSBY_RESPAWNED: "1" }, [])
+    expect(formula).toBeGreaterThanOrEqual(524)
+    expect(formula).toBeLessThanOrEqual(4144)
+  })
+
+  it("raises the limit of replacement workers, within the free memory", () => {
+    const auto = planWorkerHeap({ ...machine, workers: 3, availableMb: 12500 })
+    expect(workerLimitMb(auto, 0)).toBe(2869)
+    const replacement = workerLimitMb(auto, 1)!
+    expect(replacement).toBeGreaterThanOrEqual(2869)
+    expect(replacement).toBeLessThanOrEqual(5738)
+    const start = planWorkerHeap({
+      ...machine,
+      env: { LITTLE_GATSBY_WORKER_HEAP_START_MB: "256" },
+      workers: 2,
+      availableMb: 12500,
+    })
+    expect(start.ladder).toEqual([256, 512, 10303])
+    // a limit the user chose stays
+    const fixed = planWorkerHeap({
+      ...machine,
+      env: { LITTLE_GATSBY_WORKER_HEAP_MB: "700" },
+      workers: 2,
+    })
+    expect([0, 1, 2].map((rung) => workerLimitMb(fixed, rung))).toEqual([700, 700, 700])
+  })
+
+  it("plans render workers: one per batch at most, as many as fit into memory", () => {
+    const plan = (wanted: number, batches: number, availableMb: number) =>
+      planRenderWorkers({ ...machine, wanted, batches, availableMb }).count
+    expect(plan(16, 5, 12500)).toBe(5)
+    expect(plan(3, 600, 12500)).toBe(3)
+    expect(plan(3, 600, 1400)).toBe(1)
+    expect(plan(1, 600, 12500)).toBe(1)
+  })
+
+  it("explains how to change the limit that was too small", () => {
+    const hint = (env: NodeJS.ProcessEnv) =>
+      outOfMemoryHint(planWorkerHeap({ ...machine, env, workers: 2, availableMb: 9000 }))
+    expect(hint({})).toMatch(/LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets/)
+    expect(hint({ LITTLE_GATSBY_WORKER_HEAP_MB: "700" })).toMatch(
+      /LITTLE_GATSBY_WORKER_HEAP_MB: raise it/,
+    )
+    expect(hint({ NODE_OPTIONS: "--max-old-space-size=3000" })).toMatch(
+      /the limit you set with --max-old-space-size/,
+    )
+    expect(hint({})).toMatch(/LITTLE_GATSBY_RENDER_WORKERS=1/)
   })
 })
 
