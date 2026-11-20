@@ -40,6 +40,11 @@ describe("formatDate – locale parity", () => {
     ["2020-03-15", "D", "hi", "१५"],
     ["2020-03-15", "dddd", "ja", "日曜日"],
     ["2020-03-15", "LLL", "de", "15. März 2020 00:00"],
+    // POSIX-style names and pseudo locales, which moment normalizes ("_" -> "-")
+    ["2020-03-15", "MMMM", "de_DE", "März"],
+    ["2020-03-15", "MMM", "pt_BR", "mar"],
+    ["2020-03-15", "MMMM", "zh_CN", "三月"],
+    ["2020-03-15", "MMMM", "x-pseudo", "~Márc~h"],
   ]
   it.each(cases)("%s → %s (%s)", (date, formatString, locale, expected) => {
     expect(formatDate(date, { formatString, locale })).toBe(expected)
@@ -104,6 +109,8 @@ describe("locale argument is sanitized (no path traversal / arbitrary require)",
     "en;rm -rf",
     "en/../../x",
     "zz$(whoami)",
+    "de_DE/../../x",
+    "x_..",
   ]
   it.each(malicious)("rejects %s and formats in English", (locale) => {
     expect(formatDate("2020-03-15", { formatString: "MMMM", locale })).toBe("March")

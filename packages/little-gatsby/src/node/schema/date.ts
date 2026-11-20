@@ -140,7 +140,8 @@ export function isDate(value: unknown): boolean {
 // Allow-list for the GraphQL `locale` argument. moment already guards its locale loader with
 // isLocaleNameSane, but we reject anything non-locale-shaped up front so no attacker-controlled
 // string (e.g. a path-traversal "../../x") can ever reach locale resolution.
-const LOCALE_RE = /^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i
+// ("_" as in de_DE and 1-letter prefixes as in x-pseudo are valid: moment normalizes "_" to "-")
+const LOCALE_RE = /^[a-z]{1,3}([-_][a-z0-9]{1,8})*$/i
 function safeLocale(locale: string | undefined): string {
   return typeof locale === "string" && LOCALE_RE.test(locale) ? locale : "en"
 }
