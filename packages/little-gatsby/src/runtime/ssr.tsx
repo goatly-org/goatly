@@ -20,6 +20,8 @@ export interface RenderPageInput {
   pagePath: string
   /** URL used as location while rendering (defaults to the page path) */
   url?: string
+  /** develop: the page is rendered as the 404 page of `url` */
+  notFound?: boolean
   pageData: PageData
   /** module entry script URLs */
   scripts: string[]
@@ -100,6 +102,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       webpackCompilationHash: input.buildHash ?? "",
     },
     staticQueryHashes: pageData.staticQueryHashes ?? [],
+    ...(input.notFound ? { notFound: true } : {}),
   }
 
   let headComponents: ReactNode[] = [

@@ -499,6 +499,18 @@ export interface GatsbyConfig {
   renderer?: RendererDescriptor
   /** Redirect `require("gatsby/...")` of Node plugins to little-gatsby (default: true). */
   gatsbyModuleAlias?: boolean
+  /**
+   * little-gatsby: 404 pages of site sections, e.g. one per language. An unknown URL in a section
+   * gets the section's 404 page (status 404 in `develop` and `serve`, built as
+   * `<section>/404.html` too); all other unknown URLs get src/pages/404 (`/404.html`), as in Gatsby.
+   * - a list of sections: the 404 page of each is `<section>/404/`, e.g. src/pages/de/404.tsx
+   * - an object: section → its 404 page (any page, also one made with `createPage`)
+   *
+   * Sections are path prefixes without `pathPrefix`; the longest one containing the URL wins.
+   * @example notFoundPages: ["/de", "/fr"]
+   * @example notFoundPages: { "/de": "/de/404/", "/de-at": "/de/404/", "/fr": "/fr/introuvable/" }
+   */
+  notFoundPages?: ReadonlyArray<string> | Readonly<Record<string, string>>
 }
 
 /** A renderer for the `renderer` option of gatsby-config (plain data: worker threads get it too). */

@@ -12,6 +12,7 @@ import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
 import { computeMatchPaths } from "../vite/plugin"
+import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, readManifest } from "./assets"
 import {
@@ -373,6 +374,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // ---- parallel query running: workers query and render (pipelined) ---------------------------
     const tWork = performance.now()
     const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
+    // (the progress counts written pages: the status shows the queries)
+    let queried = 0
+    const liveStatus = () =>
+      queried
+        ? `${workerPlan.count} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
+        : `starting ${workerPlan.count} query workers`
+    progress.setStatus(liveStatus())
     progress.start()
     await ds.persist!()
     persistCaches()
@@ -432,6 +440,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let recovered = 0
     try {
       const res = await queryWorkers.run(items, renderJob, {
+        onQueried: (n) => {
+          queried += n
+          progress.setStatus(liveStatus())
+        },
         onRendered: (n) => progress.tick(n),
       })
       setup = await setupPromise
@@ -672,6 +684,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   fs.writeFileSync(
     path.join(program.cacheDir, "redirects.json"),
     JSON.stringify(store.getState().redirects),
+  )
+  fs.writeFileSync(
+    path.join(program.cacheDir, "not-found-pages.json"),
+    JSON.stringify(notFoundPagesManifest()),
   )
   await writeJson(path.join(publicDir, "page-data", "app-data.json"), {
     webpackCompilationHash: setup.buildHash,

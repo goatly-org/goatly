@@ -5,6 +5,7 @@ import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/
 import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
 import { validateRendererConfig } from "../renderer"
+import { normalizeNotFoundPagesOption } from "./not-found-pages"
 
 export async function loadConfigFile(
   dir: string,
@@ -67,6 +68,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "devSSR",
     "renderer",
     "gatsbyModuleAlias",
+    "notFoundPages",
   ])
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) reporter.warn(`Unknown key "${key}" in gatsby-config. It will be ignored.`)
@@ -83,6 +85,13 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
   if (!["always", "never", "ignore"].includes(trailingSlash)) {
     reporter.panic(`"trailingSlash" must be one of "always", "never" or "ignore"`)
   }
+  const pathPrefix = normalizePathPrefix(raw.pathPrefix)
+  const notFound = normalizeNotFoundPagesOption(raw.notFoundPages, { pathPrefix, trailingSlash })
+  if (notFound.problems.length)
+    reporter.panic(
+      `Invalid "notFoundPages" option in gatsby-config:\n- ${notFound.problems.join("\n- ")}`,
+    )
+  for (const warning of notFound.warnings) reporter.warn(warning)
   let graphqlTypegen: NormalizedConfig["graphqlTypegen"] = false
   if (raw.graphqlTypegen) {
     const opts = typeof raw.graphqlTypegen === "object" ? raw.graphqlTypegen : {}
@@ -99,7 +108,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     ...raw,
     siteMetadata: { ...raw.siteMetadata },
     plugins: raw.plugins ?? [],
-    pathPrefix: normalizePathPrefix(raw.pathPrefix),
+    pathPrefix,
     assetPrefix: typeof raw.assetPrefix === "string" ? raw.assetPrefix.replace(/\/+$/, "") : "",
     trailingSlash,
     polyfill: raw.polyfill ?? false,
@@ -109,6 +118,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     flags: raw.flags ?? {},
     mapping: raw.mapping ?? {},
     headers: raw.headers ?? [],
+    notFoundPages: raw.notFoundPages == null ? undefined : notFound.scopes,
   }
 }
 

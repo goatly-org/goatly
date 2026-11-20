@@ -1,7 +1,8 @@
 import path from "node:path"
+import { performance } from "node:perf_hooks"
 import { PassThrough, Writable } from "node:stream"
 import { Worker } from "node:worker_threads"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
@@ -48,6 +49,8 @@ afterEach(() => {
   reporter.silent = originalState.silent
   reporter.setVerbose(originalState.verbose)
   reporter.throwOnPanic = false
+  vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe("reporter transports", () => {
@@ -477,5 +480,100 @@ describe("worker threads", () => {
     ])
     expect(entries[0]!.threadId).toBe(workerThreadId)
     expect(events.find((e) => e.kind === "end")!.activity.text).toBe("worker activity")
+  })
+})
+
+describe("progress lines", () => {
+  /** fake timers and a fake performance.now() */
+  function fakeClock() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
+    let now = 10_000
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    return {
+      /** time passes, timers run */
+      advance(ms: number) {
+        for (let t = 0; t < ms; t += 100) {
+          now += 100
+          vi.advanceTimersByTime(100)
+        }
+      },
+      /** time passes, timers cannot run (event loop busy with promise jobs) */
+      stall(ms: number) {
+        now += ms
+      },
+    }
+  }
+  const lines = (entries: LogEntry[]) =>
+    entries.filter((e) => e.text.includes(" - running for ")).map((e) => e.text)
+
+  it("are logged for long-running activities, less often the longer they run", () => {
+    const clock = fakeClock()
+    const { entries, transport } = capture()
+    const out = memoryStream()
+    reporter.silent = false
+    reporter.setTransports([
+      transport,
+      consoleTransport({ stdout: out.stream, colors: false, silent: false }),
+    ])
+    const progress = reporter.createProgress("run page queries", 100)
+    progress.start()
+    progress.tick(37)
+    progress.setStatus("3 workers")
+    clock.advance(4900)
+    expect(lines(entries)).toEqual([])
+    clock.advance(100)
+    expect(out.text()).toBe("info run page queries - running for 5s - 37/100 37% - 3 workers\n")
+    clock.advance(59_000)
+    expect(lines(entries).map((l) => Number(/running for (\d+)s/.exec(l)![1]))).toEqual([
+      5, 10, 15, 20, 27, 36, 48, 64,
+    ])
+    progress.end()
+    expect(vi.getTimerCount()).toBe(0)
+    clock.advance(60_000)
+    expect(lines(entries)).toHaveLength(8)
+  })
+
+  it("are also logged while timers cannot run (busy event loop)", () => {
+    const clock = fakeClock()
+    const { entries, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    const progress = reporter.createProgress("run page queries", 1000)
+    progress.start()
+    for (let i = 0; i < 300; i++) {
+      clock.stall(20)
+      progress.tick()
+    }
+    progress.end()
+    expect(lines(entries)).toEqual(["run page queries - running for 5s - 251/1000 25%"])
+  })
+
+  it("are not logged for phantom activities; the timer runs while activities run", () => {
+    const clock = fakeClock()
+    const { entries, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    reporter.phantomActivity("hidden").start()
+    expect(vi.getTimerCount()).toBe(0)
+    const timer = reporter.activityTimer("spin")
+    timer.start()
+    expect(vi.getTimerCount()).toBe(1)
+    clock.advance(6000)
+    timer.end()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(lines(entries)).toEqual(["spin - running for 5s"])
+  })
+
+  it("end with an activity that ends as failed", () => {
+    const clock = fakeClock()
+    const { entries, events, transport } = capture()
+    reporter.silent = false
+    reporter.setTransports(transport)
+    const timer = reporter.activityTimer("refreshing data")
+    timer.start()
+    reporter.endActivity(timer, "failed")
+    clock.advance(6000)
+    expect(events.at(-1)).toMatchObject({ kind: "end", activity: { outcome: "failed" } })
+    expect(lines(entries)).toEqual([])
   })
 })

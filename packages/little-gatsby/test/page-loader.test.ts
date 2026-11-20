@@ -4,6 +4,7 @@ vi.mock("virtual:little-gatsby/async-requires", () => ({
   components: { "component---page": () => Promise.resolve({ default: () => null }) },
 }))
 vi.mock("virtual:little-gatsby/match-paths", () => ({ default: [] }))
+vi.mock("virtual:little-gatsby/not-found-pages", () => ({ default: [] }))
 
 const pageData = (path: string) => ({
   componentChunkName: "component---page",
@@ -45,5 +46,356 @@ describe("window.___loader (page loader)", () => {
     expect(loader.getResourceURLsForPathname.call(undefined, "/a")).toEqual([
       expect.stringContaining("/page-data/a/page-data.json"),
     ])
+  })
+})
+
+describe("page loader: 404 pages of site sections (notFoundPages)", () => {
+  const DE = [{ prefix: "/de", path: "/de/404.html", source: "/de/404/" }]
+  const url = (pagePath: string) => `/page-data/${pagePath.replace(/^\//, "")}/page-data.json`
+
+  interface Setup {
+    entries?: Array<{ prefix: string; path: string; source?: string }>
+    /** pages with page-data (as the page-data `path`) */
+    pages?: string[]
+    matchPaths?: Array<{ path: string; matchPath: string }>
+    production?: boolean
+    basePath?: string
+    pathPrefix?: string
+  }
+
+  /** a fresh loader module: it reads NODE_ENV and the virtual modules at import */
+  async function setup({
+    entries = DE,
+    pages = ["/404.html", "/de/404.html", "/de/about/"],
+    matchPaths = [],
+    production = false,
+    basePath = "",
+    pathPrefix = "",
+  }: Setup = {}) {
+    vi.resetModules()
+    vi.doMock("virtual:little-gatsby/async-requires", () => ({
+      components: { "component---page": () => Promise.resolve({ default: () => null }) },
+    }))
+    vi.doMock("virtual:little-gatsby/match-paths", () => ({ default: matchPaths }))
+    vi.doMock("virtual:little-gatsby/not-found-pages", () => ({ default: entries }))
+    vi.stubGlobal("__BASE_PATH__", basePath)
+    vi.stubGlobal("__PATH_PREFIX__", pathPrefix)
+    vi.stubEnv("NODE_ENV", production ? "production" : "development")
+    // page-data file (without trailing slash, like createPageDataUrl) -> page path
+    const known = new Map(pages.map((p) => [p.length > 1 ? p.replace(/\/$/, "") : p, p]))
+    const requests: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (requested: string) => {
+        requests.push(requested)
+        const m = /^\/page-data\/(.+)\/page-data\.json$/.exec(
+          requested.startsWith(`${pathPrefix}/`) ? requested.slice(pathPrefix.length) : "",
+        )
+        const page = m && known.get(m[1] === "index" ? "/" : `/${m[1]}`)
+        if (!page) return new Response("<!doctype html><h1>Not found</h1>", { status: 404 })
+        return new Response(JSON.stringify(pageData(page)), {
+          headers: { "content-type": "application/json" },
+        })
+      }),
+    )
+    const mod = await import("../src/runtime/loader")
+    return { ...mod, requests }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("loads the section's 404 page for an unknown URL in the section", async () => {
+    const { loader, requests } = await setup()
+    const loaded = await loader.loadPage("/de/missing/")
+    expect(requests).toEqual([url("/de/missing"), url("/de/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/de/404.html")
+    expect(loaded?.json).toEqual({ pageContext: { path: "/de/404.html" } })
+    expect(loader.isPageNotFound("/de/missing/")).toBe(true)
+    expect(loader.isPageNotFound("/de/missing")).toBe(true)
+    expect(loader.loadPageSync("/de/missing/")?.page.path).toBe("/de/404.html")
+    expect(loader.pageDb.get("/de/missing")?.notFound).toBe(true)
+  })
+
+  it("loads each unknown URL once", async () => {
+    const { loader, requests } = await setup()
+    const first = await loader.loadPage("/de/missing/")
+    expect(await loader.loadPage("/de/missing")).toBe(first)
+    expect(requests).toHaveLength(2)
+  })
+
+  it("production: fetches the page-data of a 404 page once for all unknown URLs", async () => {
+    const { loader, requests } = await setup({ production: true })
+    await loader.loadPage("/de/missing/")
+    expect(requests).toHaveLength(2)
+    const second = await loader.loadPage("/de/also/missing/")
+    expect(requests.slice(2)).toEqual([url("/de/also/missing")])
+    expect(second?.notFound).toBe(true)
+    expect(second?.page.path).toBe("/de/404.html")
+  })
+
+  it("production: concurrent misses share one fetch of the 404 page-data", async () => {
+    const { loader, requests } = await setup({ production: true })
+    const [a, b] = await Promise.all([loader.loadPage("/de/a"), loader.loadPage("/de/b")])
+    expect(a?.page.path).toBe("/de/404.html")
+    expect(b?.page.path).toBe("/de/404.html")
+    expect(requests.filter((r) => r === url("/de/404.html"))).toHaveLength(1)
+    expect(requests).toHaveLength(3)
+  })
+
+  it("production: a failed fetch of a 404 page's page-data is not memoized", async () => {
+    const { loader, requests } = await setup({ production: true, pages: ["/404.html"] })
+    expect((await loader.loadPage("/de/a"))?.page.path).toBe("/404.html")
+    expect(requests).toEqual([url("/de/a"), url("/de/404.html"), url("/404.html")])
+    expect((await loader.loadPage("/de/b"))?.page.path).toBe("/404.html")
+    // the section's 404 page-data is tried again, the site's comes from memory
+    expect(requests.slice(3)).toEqual([url("/de/b"), url("/de/404.html")])
+  })
+
+  it("development: refetches the 404 page-data for every unknown URL (it may have changed)", async () => {
+    const { loader, requests } = await setup()
+    await loader.loadPage("/de/missing/")
+    const second = await loader.loadPage("/de/also/missing/")
+    expect(requests.slice(2)).toEqual([url("/de/also/missing"), url("/de/404.html")])
+    expect(second?.page.path).toBe("/de/404.html")
+  })
+
+  it("gives unknown URLs outside every section the site's /404.html", async () => {
+    const { loader, requests } = await setup()
+    const loaded = await loader.loadPage("/deutsch/x")
+    expect(requests).toEqual([url("/deutsch/x"), url("/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/404.html")
+    expect((await loader.loadPage("/de-at/x/"))?.page.path).toBe("/404.html")
+    expect((await loader.loadPage("/missing"))?.page.path).toBe("/404.html")
+  })
+
+  it("loads real pages in a section as before", async () => {
+    const { loader, requests } = await setup()
+    const loaded = await loader.loadPage("/de/about/")
+    expect(requests).toEqual([url("/de/about")])
+    expect(loaded?.notFound).toBe(false)
+    expect(loaded?.page.path).toBe("/de/about/")
+    expect(loader.isPageNotFound("/de/about/")).toBe(false)
+  })
+
+  it("falls back to /404.html when the section's 404 page has no page-data", async () => {
+    const { loader, requests } = await setup({ pages: ["/404.html"] })
+    const loaded = await loader.loadPage("/de/missing/")
+    expect(requests).toEqual([url("/de/missing"), url("/de/404.html"), url("/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/404.html")
+  })
+
+  it("resolves null when no 404 page has page-data", async () => {
+    const { loader, requests } = await setup({ pages: [] })
+    expect(await loader.loadPage("/de/missing/")).toBeNull()
+    expect(requests).toEqual([url("/de/missing"), url("/de/404.html"), url("/404.html")])
+    expect(loader.loadPageSync("/de/missing/")).toBeUndefined()
+    expect(loader.isPageNotFound("/de/missing/")).toBe(false)
+    // the miss is remembered
+    expect(await loader.loadPage("/de/missing/")).toBeNull()
+    expect(requests).toHaveLength(3)
+  })
+
+  it("never fetches a missing 404 page's own page-data twice (no self loop)", async () => {
+    const { loader, requests } = await setup({ pages: ["/404.html"] })
+    const loaded = await loader.loadPage("/de/404.html")
+    expect(requests).toEqual([url("/de/404.html"), url("/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/404.html")
+  })
+
+  it("loads the configured 404 page itself like any page", async () => {
+    const { loader, requests } = await setup()
+    const loaded = await loader.loadPage("/de/404.html")
+    expect(requests).toEqual([url("/de/404.html")])
+    expect(loaded?.notFound).toBe(false)
+    expect(loaded?.page.path).toBe("/de/404.html")
+  })
+
+  it("loadNotFoundPage fetches only the 404 page-data", async () => {
+    const { loader, requests } = await setup()
+    const loaded = await loader.loadNotFoundPage("/de/x")
+    expect(requests).toEqual([url("/de/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/de/404.html")
+    expect(loader.isPageNotFound("/de/x")).toBe(true)
+    // later loads of the URL use it
+    expect(await loader.loadPage("/de/x/")).toBe(loaded)
+    expect(requests).toHaveLength(1)
+  })
+
+  it("loadNotFoundPage falls back to /404.html and outside sections uses it", async () => {
+    const { loader, requests } = await setup({ pages: ["/404.html"] })
+    expect((await loader.loadNotFoundPage("/de/x"))?.page.path).toBe("/404.html")
+    expect(requests).toEqual([url("/de/404.html"), url("/404.html")])
+    expect((await loader.loadNotFoundPage("/other/x"))?.page.path).toBe("/404.html")
+    expect(requests.slice(2)).toEqual([url("/404.html")])
+  })
+
+  it("getResourceURLsForPathname includes the 404 page-data an unknown URL got", async () => {
+    const { loader } = await setup()
+    expect(loader.getResourceURLsForPathname("/de/missing/")).toEqual([url("/de/missing")])
+    await loader.loadPage("/de/missing/")
+    expect(loader.getResourceURLsForPathname("/de/missing/")).toEqual([
+      url("/de/missing"),
+      url("/de/404.html"),
+    ])
+    await loader.loadPage("/de/about/")
+    expect(loader.getResourceURLsForPathname("/de/about/")).toEqual([url("/de/about")])
+    await loader.loadPage("/deutsch/x")
+    expect(loader.getResourceURLsForPathname("/deutsch/x")).toEqual([
+      url("/deutsch/x"),
+      url("/404.html"),
+    ])
+  })
+
+  it("pathPrefix and assetPrefix: matches the section without the base path", async () => {
+    const { loader, requests, findNotFoundPath, isNotFoundPageForUrl } = await setup({
+      basePath: "/prefix",
+      pathPrefix: "/cdn/prefix",
+    })
+    const loaded = await loader.loadPage("/prefix/de/x")
+    expect(requests).toEqual([
+      "/cdn/prefix/page-data/de/x/page-data.json",
+      "/cdn/prefix/page-data/de/404.html/page-data.json",
+    ])
+    expect(loaded?.page.path).toBe("/de/404.html")
+    expect(loader.getResourceURLsForPathname("/prefix/de/x")).toEqual(requests)
+    expect(findNotFoundPath("/prefix/de/x")).toBe("/de/404.html")
+    expect(findNotFoundPath("/prefix/deutsch")).toBe("/404.html")
+    expect(isNotFoundPageForUrl("/de/404.html", "/prefix/de")).toBe(true)
+    // the section of the URL /de/x is /de only once the base path is removed
+    await loader.loadPage("/prefix/x")
+    expect(requests.slice(2)).toEqual([
+      "/cdn/prefix/page-data/x/page-data.json",
+      "/cdn/prefix/page-data/404.html/page-data.json",
+    ])
+  })
+
+  it("handles malformed percent-encoding", async () => {
+    const { loader, requests, findNotFoundPath } = await setup()
+    const loaded = await loader.loadPage("/de/100%")
+    expect(requests).toEqual([url("/de/100%"), url("/de/404.html")])
+    expect(loaded?.page.path).toBe("/de/404.html")
+    expect(findNotFoundPath("/de/100%")).toBe("/de/404.html")
+    // decoded once: /de/%C3%BCber/ is in the section
+    expect(findNotFoundPath("/de/%C3%BCber/")).toBe("/de/404.html")
+  })
+
+  it("production: matchPaths do not throw for paths with a literal %", async () => {
+    const { findPath, findMatchPath, grabMatchParams, loader, requests } = await setup({
+      production: true,
+      pages: ["/404.html", "/de/404.html", "/de/app/"],
+      matchPaths: [{ path: "/de/app/", matchPath: "/de/app/*" }],
+    })
+    expect(findPath("/de/app/x")).toBe("/de/app/")
+    expect(grabMatchParams("/de/app/x/y", "/de/app/*")).toEqual({ "*": "x/y" })
+    expect(() => findPath("/de/app/100%")).not.toThrow()
+    expect(() => findMatchPath("/de/app/100%")).not.toThrow()
+    expect(grabMatchParams("/de/app/100%", "/de/app/*")).toEqual({})
+    expect(() => findPath("/de/app/100%25")).not.toThrow()
+    expect(() => grabMatchParams("/de/app/100%25", "/de/app/*")).not.toThrow()
+    // a client-only route is a real page, not a 404
+    const app = await loader.loadPage("/de/app/x")
+    expect(requests).toEqual([url("/de/app")])
+    expect(app?.notFound).toBe(false)
+    expect(app?.page.path).toBe("/de/app/")
+  })
+
+  it("findNotFoundPath: the 404 page of the longest section containing the URL", async () => {
+    const { findNotFoundPath } = await setup({
+      entries: [
+        { prefix: "/de/at", path: "/de/at/404.html" },
+        { prefix: "/de", path: "/de/404.html", source: "/de/404/" },
+      ],
+    })
+    expect(findNotFoundPath("/de?x#y")).toBe("/de/404.html")
+    expect(findNotFoundPath("/de/")).toBe("/de/404.html")
+    expect(findNotFoundPath("/de/a/b#c")).toBe("/de/404.html")
+    expect(findNotFoundPath("/de/at")).toBe("/de/at/404.html")
+    expect(findNotFoundPath("/de/at/x?y")).toBe("/de/at/404.html")
+    expect(findNotFoundPath("/de/atx")).toBe("/de/404.html")
+    expect(findNotFoundPath("/deutsch")).toBe("/404.html")
+    expect(findNotFoundPath("/DE/x")).toBe("/404.html")
+    expect(findNotFoundPath("/")).toBe("/404.html")
+  })
+
+  it("isNotFoundPagePath", async () => {
+    const { isNotFoundPagePath } = await setup()
+    for (const path of ["/de/404", "/de/404/", "/de/404.html", "/404.html"])
+      expect(isNotFoundPagePath(path), path).toBe(true)
+    for (const path of ["/de/about/", "/404/", "/404", "/de", "/fr/404.html", "", undefined])
+      expect(isNotFoundPagePath(path), String(path)).toBe(false)
+  })
+
+  it("isNotFoundPageForUrl", async () => {
+    const { isNotFoundPageForUrl } = await setup()
+    expect(isNotFoundPageForUrl("/de/404.html", "/de/missing/")).toBe(true)
+    expect(isNotFoundPageForUrl("/de/404/", "/de/missing/")).toBe(true)
+    expect(isNotFoundPageForUrl("/de/404.html", "/de?x")).toBe(true)
+    expect(isNotFoundPageForUrl("/404.html", "/de/missing/")).toBe(false)
+    expect(isNotFoundPageForUrl("/404.html", "/deutsch/x")).toBe(true)
+    expect(isNotFoundPageForUrl("/de/404.html", "/deutsch/x")).toBe(false)
+    expect(isNotFoundPageForUrl("/de/about/", "/de/missing/")).toBe(false)
+  })
+
+  it("hasNotFoundSections", async () => {
+    expect((await setup()).hasNotFoundSections()).toBe(true)
+    expect((await setup({ entries: [] })).hasNotFoundSections()).toBe(false)
+  })
+
+  it("forgetNotFound drops what unknown URLs got, keeps real pages", async () => {
+    const { loader, requests } = await setup({
+      production: true,
+      pages: ["/de/404.html", "/de/about/"],
+    })
+    const about = await loader.loadPage("/de/about/")
+    expect((await loader.loadPage("/de/missing/"))?.notFound).toBe(true)
+    expect(await loader.loadPage("/deutsch/x")).toBeNull()
+    requests.length = 0
+
+    loader.forgetNotFound()
+    expect(loader.loadPageSync("/de/about/")).toBe(about)
+    expect(loader.pageDb.has("/de/about")).toBe(true)
+    expect(loader.loadPageSync("/de/missing/")).toBeUndefined()
+    expect(loader.pageDb.has("/de/missing")).toBe(false)
+    expect(loader.isPageNotFound("/de/missing/")).toBe(false)
+
+    expect(await loader.loadPage("/de/about/")).toBe(about)
+    expect(requests).toEqual([])
+    // loaded again, the memoized 404 page-data is gone too
+    expect((await loader.loadPage("/de/missing/"))?.page.path).toBe("/de/404.html")
+    expect(requests).toEqual([url("/de/missing"), url("/de/404.html")])
+    expect(await loader.loadPage("/deutsch/x")).toBeNull()
+    expect(requests.slice(2)).toEqual([url("/deutsch/x"), url("/404.html")])
+  })
+
+  it("without notFoundPages: unknown URLs get /404.html as before", async () => {
+    const { loader, requests, findNotFoundPath, isNotFoundPagePath, isNotFoundPageForUrl } =
+      await setup({ entries: [] })
+    const loaded = await loader.loadPage("/missing")
+    expect(requests).toEqual([url("/missing"), url("/404.html")])
+    expect(loaded?.notFound).toBe(true)
+    expect(loaded?.page.path).toBe("/404.html")
+    expect(loader.isPageNotFound("/missing")).toBe(true)
+    expect(loader.getResourceURLsForPathname("/missing")).toEqual([
+      url("/missing"),
+      url("/404.html"),
+    ])
+
+    // /de/404.html is just a page
+    const de = await loader.loadPage("/de/missing/")
+    expect(requests.slice(2)).toEqual([url("/de/missing"), url("/404.html")])
+    expect(de?.page.path).toBe("/404.html")
+    expect(findNotFoundPath("/de/x")).toBe("/404.html")
+    expect(isNotFoundPagePath("/404.html")).toBe(true)
+    expect(isNotFoundPagePath("/de/404.html")).toBe(false)
+    expect(isNotFoundPageForUrl("/404.html", "/de/x")).toBe(true)
+    expect(isNotFoundPageForUrl("/de/404.html", "/de/x")).toBe(false)
   })
 })

@@ -109,7 +109,9 @@ describe("e2e: kitchen sink incremental builds", () => {
       encoding: "utf8",
       env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
     })
-  const line = (out: string, re: RegExp) => out.split("\n").find((l) => re.test(l)) ?? ""
+  // (the line a step printed when it ended – not its progress lines on slow machines)
+  const line = (out: string, re: RegExp) =>
+    out.split("\n").find((l) => re.test(l) && !l.includes(" - running for ")) ?? ""
   const queriesRun = (out: string) => {
     const sequential = /run page queries - [\d.]+s - (\d+)\//.exec(out)
     if (sequential) return Number(sequential[1])

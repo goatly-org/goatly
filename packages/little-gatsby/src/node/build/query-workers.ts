@@ -83,7 +83,11 @@ export interface QueryWorkers {
   run(
     items: WorkItem[],
     renderJob: Promise<WorkerRenderJob>,
-    progress: { onRendered(n: number): void },
+    progress: {
+      /** page queries that ran (incl. re-runs of missing cached results and of retried pages) */
+      onQueried(queries: number): void
+      onRendered(n: number): void
+    },
   ): Promise<QueryWorkersRunResult>
   close(): Promise<void>
 }
@@ -419,6 +423,7 @@ export function createQueryWorkers(
               return maybeDone()
             }
             for (const q of msg.queries) queries.set(q[0], q)
+            if (msg.queries.length) progress.onQueried(msg.queries.length)
             for (const e of msg.queryErrors) {
               const list = queryErrors.get(e.pagePath)
               if (list) list.push(e)
