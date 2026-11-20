@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { createRequire } from "node:module"
+import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 
 /**
@@ -75,8 +76,12 @@ class SqliteBackend {
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = OFF")
+    // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a WITHOUT
+    // ROWID table they would sit in the primary key's b-tree, so the key comparisons of a lookup read
+    // whole records including their overflow pages (misses take 3-4 times as long), and depending on
+    // the value size the file needs up to 2.3 times the space (1.4 times for remark ASTs)
     db.exec(
-      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key)) WITHOUT ROWID",
+      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
     )
     this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
@@ -147,25 +152,57 @@ class SqliteBackend {
       }
     }
     this.pending.clear()
-    this.db.exec("BEGIN IMMEDIATE")
+    // nothing may throw from here (flush() also runs in a timer), and an entry SQLite cannot store
+    // (e.g. a key it cannot bind) must not discard the other writes of the batch
     try {
-      for (const r of rows) {
+      this.db.exec("BEGIN IMMEDIATE")
+    } catch (e) {
+      warnWriteFailure(e)
+      return
+    }
+    let failures = 0
+    let first: { name: string; key: string; error: unknown } | undefined
+    for (const r of rows) {
+      try {
         if (r.buf) this.setStmt.run(r.name, r.key, r.buf)
         else this.delStmt.run(r.name, r.key)
+      } catch (error) {
+        failures++
+        first ??= { name: r.name, key: r.key, error }
       }
+    }
+    try {
       this.db.exec("COMMIT")
     } catch (e) {
       try {
         this.db.exec("ROLLBACK")
       } catch {}
-      if (process.env.LITTLE_GATSBY_VERBOSE) console.warn("could not write the cache", e)
+      // (e.g. a full disk: SQLite rolled back the transaction when a statement failed)
+      warnWriteFailure(first?.error ?? e)
+      return
     }
+    if (first && process.env.LITTLE_GATSBY_VERBOSE)
+      console.warn(
+        `could not write ${failures} of ${rows.length} cache entries (first: key ${String(first.key)} of cache "${first.name}")`,
+        first.error,
+      )
   }
 
   close() {
     this.flush()
     this.db.close()
   }
+}
+
+let warnedWriteFailure = false
+
+/** a batch that could not be written (lock timeout, full disk …): warns once per thread */
+function warnWriteFailure(e: unknown) {
+  if (warnedWriteFailure) return
+  warnedWriteFailure = true
+  reporter.warn(
+    `The plugin cache could not be written, cache entries are dropped: ${(e as Error)?.message ?? e}`,
+  )
 }
 
 let backend: SqliteBackend | null | undefined
