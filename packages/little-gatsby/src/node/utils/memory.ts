@@ -67,18 +67,23 @@ export function totalMemoryMb(): number {
   return Math.floor((constrained > 0 && constrained < total ? constrained : total) / MB)
 }
 
-/** the value of the last `--max-old-space-size` (or `--max_old_space_size`) in `args`, 0: none */
+/** `--max-old-space-size=` as V8 accepts it (`-` or `_` between the words) */
+const MAX_OLD_SPACE_SIZE = /^--max[-_]old[-_]space[-_]size=/
+const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2")
+
+/** the value (MB) of the last `--max-old-space-size=<MB>` in `args`, 0: none */
 export function maxOldSpaceSizeArg(args: readonly string[]): number {
   let value = 0
-  for (let i = 0; i < args.length; i++) {
-    const match = /^--max[-_]old[-_]space[-_]size(?:=(.*))?$/.exec(args[i]!)
-    if (match) value = Math.round(Number(match[1] ?? args[++i])) || 0
+  for (const arg of args) {
+    // (NODE_OPTIONS may quote the value: --max-old-space-size="4096")
+    if (MAX_OLD_SPACE_SIZE.test(arg))
+      value = Math.round(Number(unquote(arg.slice(arg.indexOf("=") + 1)))) || 0
   }
   return value
 }
 
 const nodeOptions = (env: NodeJS.ProcessEnv) =>
-  (env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean)
+  (env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean).map(unquote)
 
 /** where the heap limit of worker threads comes from */
 export type WorkerHeapSource =
@@ -207,16 +212,23 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
   return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb() - REPLACEMENT_RESERVE_MB))
 }
 
-/** What to do when a worker thread keeps running out of memory (for error messages). */
-export function outOfMemoryHint(heap: WorkerHeap): string {
+/**
+ * What to do when a worker thread keeps running out of memory (for error messages). `triedMb`: the
+ * highest heap limit a worker had – building in the main thread is only suggested when its limit is
+ * higher.
+ */
+export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): string {
+  const mainMb = Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   const mainThread =
-    "LITTLE_GATSBY_RENDER_WORKERS=1 builds all pages in the main thread instead " +
-    `(heap limit ${Math.round(v8.getHeapStatistics().heap_size_limit / MB)} MB).`
+    mainMb > triedMb
+      ? " `renderWorkers: 1` in gatsby-config (or LITTLE_GATSBY_RENDER_WORKERS=1 when it doesn't set" +
+        ` renderWorkers) builds all pages in the main thread instead (heap limit ${mainMb} MB).`
+      : ""
   if (heap.source === "LITTLE_GATSBY_WORKER_HEAP_MB")
-    return `The limit comes from LITTLE_GATSBY_WORKER_HEAP_MB: raise it. ${mainThread}`
+    return `The limit comes from LITTLE_GATSBY_WORKER_HEAP_MB: raise it.${mainThread}`
   if (heap.source !== "default")
-    return `Worker threads get the limit you set with ${heap.source}: raise it, or set LITTLE_GATSBY_WORKER_HEAP_MB=<MB> (worker threads only). ${mainThread}`
-  return `That is about as much as a worker thread can get here: the page, or code that runs for it, needs too much memory (e.g. a very large query result, or an endless loop). LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets the heap limit of worker threads. ${mainThread}`
+    return `Worker threads get the limit you set with ${heap.source}: raise it, or set LITTLE_GATSBY_WORKER_HEAP_MB=<MB> (worker threads only).${mainThread}`
+  return `That is about as much as a worker thread gets here: the page, or code that runs for it, needs too much memory (e.g. a very large query result, or an endless loop). LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets the heap limit of worker threads.${mainThread}`
 }
 
 export interface QueryWorkerPlan {

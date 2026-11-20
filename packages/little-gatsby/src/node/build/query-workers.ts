@@ -47,7 +47,7 @@ const OOM = "ERR_WORKER_OUT_OF_MEMORY"
 export interface QueryWorkersTimings extends WorkerTimings {
   /** all workers started (datastores loaded) */
   ready: number
-  /** every item handed to the workers was queried (and rendered, when the render job was there) */
+  /** every page query ran (pages are rendered when the bundles exist) */
   handled: number
   /** the render job (i.e. the bundles) was sent to the workers */
   renderJob: number
@@ -102,7 +102,6 @@ interface Slot {
   rung: number
   limitMb?: number
   worker: Worker
-  initial: boolean
   ready: boolean
   dead: boolean
   /** the render job was sent */
@@ -115,6 +114,8 @@ interface Slot {
   bufferedBytes: number
   /** used heap / heap limit after its last reply */
   heapRatio: number
+  /** the worker's query and render time so far (also counted when it dies later) */
+  timings?: WorkerTimings
 }
 
 interface RunHooks {
@@ -144,13 +145,12 @@ export function createQueryWorkers(
   let fatal: Error | undefined
   let closed = false
   const clock = () => performance.timeOrigin + performance.now()
-  let initialPending = count
+  /** workers that started (replacements included): when `count` did, the workers are ready */
+  let readyCount = 0
   let readyAt = 0
-  const initialDone = () => {
-    if (--initialPending === 0) readyAt = clock()
-  }
+  let lastReadyAt = 0
 
-  function spawn(id: number, rung: number, initial: boolean): Slot {
+  function spawn(id: number, rung: number): Slot {
     const limitMb = workerLimitMb(heap, rung)
     const worker = new Worker(workerFile, {
       workerData: {
@@ -167,7 +167,6 @@ export function createQueryWorkers(
       rung,
       limitMb,
       worker,
-      initial,
       ready: false,
       dead: false,
       jobSent: false,
@@ -180,7 +179,8 @@ export function createQueryWorkers(
       if (slot.dead) return
       if (msg.type === "ready") {
         slot.ready = true
-        if (slot.initial) initialDone()
+        lastReadyAt = clock()
+        if (++readyCount === count) readyAt = lastReadyAt
         hooks?.dispatch(slot)
       } else if (msg.type === "error")
         die(slot, new Error(`query worker failed to start:\n${msg.error}`))
@@ -200,14 +200,13 @@ export function createQueryWorkers(
     let rung = Math.min(dead.rung + 1, top)
     // one worker at the highest limit at a time (several could exhaust the machine's memory)
     if (rung === top && top > 0 && live().some((s) => s.rung === top)) rung = top - 1
-    return spawn(dead.id, rung, false)
+    return spawn(dead.id, rung)
   }
 
   function die(slot: Slot, error: Error) {
     if (slot.dead) return
     slot.dead = true
     if (closed) return
-    if (slot.initial && !slot.ready) initialDone()
     void slot.worker.terminate()
     const oom = (error as NodeJS.ErrnoException).code === OOM
     if (hooks) return hooks.onDeath(slot, error, oom)
@@ -222,7 +221,7 @@ export function createQueryWorkers(
     } else fatal ??= error
   }
 
-  for (let i = 0; i < count; i++) spawn(i, 0, true)
+  for (let i = 0; i < count; i++) spawn(i, 0)
 
   return {
     size: count,
@@ -243,6 +242,10 @@ export function createQueryWorkers(
         const attempt = new Uint8Array(items.length)
         /** heap limits of the workers that ran out of memory with an item (for the error) */
         const tried = new Map<number, number[]>()
+        /** items whose query ran, and how many of those that need one are left (for the timings) */
+        const queried = new Uint8Array(items.length)
+        let toQuery = 0
+        for (const item of items) if (item.resultHash === undefined) toQuery++
         /** items to build again, by attempt */
         const requeue: number[][] = QUERY_BATCH.map(() => [])
         /** the next item never handed out */
@@ -262,7 +265,16 @@ export function createQueryWorkers(
         const done = (unfinished: WorkItem[]) => {
           if (settled) return
           settled = true
-          timings.ready = readyAt || clock()
+          timings.ready = readyAt || lastReadyAt || clock()
+          // (workers that died count, too: their time so far came with each reply)
+          for (const slot of slots) {
+            if (!slot.timings) continue
+            for (const key of ["query", "render"] as const) {
+              timings[key].ms += slot.timings[key].ms
+              timings[key].start = Math.min(timings[key].start, slot.timings[key].start)
+              timings[key].end = Math.max(timings[key].end, slot.timings[key].end)
+            }
+          }
           resolve({
             queryErrors: [...queryErrors.values()].flat(),
             queries: [...queries.values()],
@@ -322,7 +334,16 @@ export function createQueryWorkers(
           }
           if (s.jobSent && s.buffered.length) {
             const fit = Math.floor((heapBytes(s) * BATCH_SHARE) / averageBytes)
-            const chunk = s.buffered.splice(0, Math.max(1, Math.min(FLUSH_CHUNK, fit)))
+            let size = Math.max(1, Math.min(FLUSH_CHUNK, fit))
+            // pages built again in batches no larger than their attempt's (the last time alone)
+            let n = 0
+            for (const i of s.buffered) {
+              const limit = Math.min(size, QUERY_BATCH[attempt[i]!]!)
+              if (n >= limit) break
+              size = limit
+              n++
+            }
+            const chunk = s.buffered.splice(0, n)
             const paths = chunk.map((i) => items[i]!.page.path)
             return post(s, "flush", chunk, { type: "flush", id, paths })
           }
@@ -353,7 +374,6 @@ export function createQueryWorkers(
           Object.assign(render.digests, r.digests)
           render.errors.push(...r.errors)
           progress.onRendered(r.rendered + r.skipped)
-          if (remaining === 0) timings.handled = clock()
         }
         const maybeDone = () => {
           if (remaining !== 0) return
@@ -369,6 +389,8 @@ export function createQueryWorkers(
           for (const i of indices) {
             queries.delete(items[i]!.page.path)
             queryErrors.delete(items[i]!.page.path)
+            if (queried[i] && items[i]!.resultHash === undefined) toQuery++
+            queried[i] = 0
           }
         }
         /** items no worker built (no worker is left) */
@@ -391,13 +413,9 @@ export function createQueryWorkers(
               return
             }
             s.unit = undefined
+            s.timings = msg.timings
             if (msg.type === "finished") {
               s.finished = true
-              for (const key of ["query", "render"] as const) {
-                timings[key].ms += msg.timings[key].ms
-                timings[key].start = Math.min(timings[key].start, msg.timings[key].start)
-                timings[key].end = Math.max(timings[key].end, msg.timings[key].end)
-              }
               return maybeDone()
             }
             for (const q of msg.queries) queries.set(q[0], q)
@@ -409,6 +427,11 @@ export function createQueryWorkers(
             s.bufferedBytes = msg.bufferedBytes
             s.heapRatio = msg.heapRatio
             if (unit.kind === "query") {
+              for (const i of unit.items) {
+                if (queried[i]) continue
+                queried[i] = 1
+                if (items[i]!.resultHash === undefined && --toQuery === 0) timings.handled = clock()
+              }
               if (unit.items.length && msg.bytes) {
                 const perItem = msg.bytes / unit.items.length
                 averageBytes = replies++ ? 0.7 * averageBytes + 0.3 * perItem : perItem
@@ -452,14 +475,18 @@ export function createQueryWorkers(
               if (s.limitMb) limits.push(s.limitMb)
               tried.set(i, limits)
               if (++attempt[i]! >= MAX_ATTEMPTS) {
-                const list = [...new Set(limits)].join(", ")
-                return fail(
-                  new Error(
-                    `The page "${items[i]!.page.path}" ran out of memory in a query worker${
-                      list ? ` (heap limits tried: ${list} MB)` : ""
-                    }. ${outOfMemoryHint(heap)}`,
-                  ),
-                )
+                // (only a page that ran out of memory alone fails: batch mates are tried alone)
+                if (suspects.length > 1) attempt[i] = MAX_ATTEMPTS - 1
+                else {
+                  const list = [...new Set(limits)].join(", ")
+                  return fail(
+                    new Error(
+                      `The page "${items[i]!.page.path}" ran out of memory in a query worker${
+                        list ? ` (heap limits tried: ${list} MB)` : ""
+                      }. ${outOfMemoryHint(heap, Math.max(0, ...limits))}`,
+                    ),
+                  )
+                }
               }
               requeue[attempt[i]!]!.push(i)
             }

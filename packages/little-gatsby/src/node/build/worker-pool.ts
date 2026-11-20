@@ -57,6 +57,8 @@ interface Slot {
   rung: number
   limitMb?: number
   worker: Worker
+  /** the SSR bundle is loaded */
+  ready: boolean
   dead: boolean
   job?: Job
   /** id of the message in flight */
@@ -72,7 +74,8 @@ const pageList = (tasks: RenderTask[]) =>
 /**
  * A pool of worker threads, each holding the SSR bundle. Batches are dispatched to idle workers. A
  * worker that runs out of memory is replaced (with a higher heap limit, unless the user chose one)
- * and its batch is rendered again in smaller batches; any other death fails the batch.
+ * and its batch is rendered again in smaller batches. Any other death of a worker fails the pool:
+ * its batches, later render() calls and – when nothing else reported it – close().
  */
 export function createWorkerPool(
   options: RendererOptions,
@@ -86,27 +89,44 @@ export function createWorkerPool(
   let respawnsLeft = 2 * count + 2
   let nextId = 0
   let closed = false
-  /** no worker is left: render() fails */
-  let stopped: Error | undefined
+  /** the pool failed (a worker died, not out of memory, or none is left) */
+  let failure: Error | undefined
+  /** …and no batch was rejected with that error yet: close() throws it */
+  let unreported: Error | undefined
 
-  const settle = (group: Group, error?: Error, result?: RenderBatchResult) => {
+  const fail = (group: Group, error: Error) => {
     if (group.settled) return
-    if (error) {
-      group.settled = true
-      return group.reject(error)
-    }
-    group.result.rendered += result!.rendered
-    group.result.errors.push(...result!.errors)
-    Object.assign(group.result.staticQueryHashes, result!.staticQueryHashes)
+    group.settled = true
+    if (error === unreported) unreported = undefined
+    group.reject(error)
+  }
+  const settle = (group: Group, result: RenderBatchResult) => {
+    if (group.settled) return
+    group.result.rendered += result.rendered
+    group.result.errors.push(...result.errors)
+    Object.assign(group.result.staticQueryHashes, result.staticQueryHashes)
     if (--group.pending === 0) {
       group.settled = true
       group.resolve(group.result)
     }
   }
+  /** fails every batch, queued or in flight */
+  const stop = (error: Error) => {
+    if (failure) return
+    failure = unreported = error
+    for (const job of queue.splice(0)) fail(job.group, error)
+    for (const slot of slots) {
+      if (!slot.job) continue
+      const { group } = slot.job
+      slot.job = undefined
+      fail(group, error)
+    }
+  }
 
   const dispatch = () => {
+    if (failure || closed) return
     for (const slot of slots) {
-      if (slot.dead || slot.job) continue
+      if (slot.dead || !slot.ready || slot.job) continue
       // batches rendered again go to a worker with a higher limit than the one they failed in
       const i = queue.findIndex(
         (j) =>
@@ -130,15 +150,25 @@ export function createWorkerPool(
       // (worker threads get V8's default limit otherwise – see planWorkerHeap)
       ...(limitMb ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
     })
-    const slot: Slot = { rung, limitMb, worker, dead: false }
-    worker.on("message", (msg: { id: number; result?: RenderBatchResult; error?: string }) => {
-      const job = slot.job
-      if (slot.dead || !job || msg?.id !== slot.messageId) return
-      slot.job = undefined
-      if (msg.error) settle(job.group, new Error(msg.error))
-      else settle(job.group, undefined, msg.result!)
-      dispatch()
-    })
+    const slot: Slot = { rung, limitMb, worker, ready: false, dead: false }
+    worker.on(
+      "message",
+      (msg: { type?: "ready"; id: number; result?: RenderBatchResult; error?: string }) => {
+        if (slot.dead) return
+        // (batches only go to workers that loaded the SSR bundle: running out of memory while
+        // loading it is not the fault of a batch)
+        if (msg?.type === "ready") {
+          slot.ready = true
+          return dispatch()
+        }
+        const job = slot.job
+        if (!job || msg?.id !== slot.messageId) return
+        slot.job = undefined
+        if (msg.error) fail(job.group, new Error(msg.error))
+        else settle(job.group, msg.result!)
+        dispatch()
+      },
+    )
     const die = (error: Error) => {
       if (slot.dead) return
       slot.dead = true
@@ -146,27 +176,33 @@ export function createWorkerPool(
       slot.job = undefined
       if (closed) return
       void worker.terminate()
-      const oom = (error as NodeJS.ErrnoException).code === OOM
+      const loading = !slot.ready ? " while loading the SSR bundle" : ""
+      if ((error as NodeJS.ErrnoException).code !== OOM) {
+        error.message += job
+          ? ` (while rendering ${pageList(job.tasks)})`
+          : loading && ` (${loading.trim()})`
+        if (job) fail(job.group, error)
+        return stop(error)
+      }
       let replacement: Slot | undefined
-      if (oom && respawnsLeft > 0) {
+      if (respawnsLeft > 0) {
         respawnsLeft--
         let next = Math.min(rung + 1, top)
         // one worker at the highest limit at a time (several could exhaust the machine's memory)
         if (next === top && top > 0 && live().some((s) => s.rung === top)) next = top - 1
         replacement = spawn(next)
       }
+      let again = false
       if (job && !job.group.settled) {
-        const attempt = job.attempt + 1
         const tried = limitMb ? [...job.tried, limitMb] : job.tried
-        if (!oom) {
-          error.message += ` (while rendering ${pageList(job.tasks)})`
-          settle(job.group, error)
-        } else if (attempt >= RETRY_BATCH.length) {
+        // (pages are tried again in smaller batches – the last time alone: only then it fails)
+        const attempt = Math.min(job.attempt + 1, RETRY_BATCH.length - 1)
+        if (job.attempt + 1 >= RETRY_BATCH.length && job.tasks.length === 1) {
           const list = [...new Set(tried)].join(", ")
-          settle(
+          fail(
             job.group,
             new Error(
-              `The page "${job.tasks[0]!.pagePath}"${job.tasks.length > 1 ? ` (or ${pageList(job.tasks.slice(1))})` : ""} ran out of memory while it was rendered in a worker thread${list ? ` (heap limits tried: ${list} MB)` : ""}. ${outOfMemoryHint(heap)}`,
+              `The page "${job.tasks[0]!.pagePath}" ran out of memory while it was rendered in a worker thread${list ? ` (heap limits tried: ${list} MB)` : ""}. ${outOfMemoryHint(heap, Math.max(0, ...tried))}`,
             ),
           )
         } else {
@@ -176,25 +212,25 @@ export function createWorkerPool(
             parts.push({ tasks: job.tasks.slice(i, i + size), attempt, group: job.group, tried })
           job.group.pending += parts.length - 1
           queue.unshift(...parts)
+          again = true
         }
       }
-      if (oom)
-        reporter.warn(
-          `A render worker ran out of memory (heap limit ${limitMb ? `${limitMb} MB` : "no limit"})` +
-            (job ? ` while rendering ${pageList(job.tasks)}` : "") +
-            (job && !job.group.settled
-              ? ` – rendering ${job.tasks.length === 1 ? "it" : "them"} again${
-                  replacement?.limitMb
-                    ? ` in a new worker with a heap limit of ${replacement.limitMb} MB`
-                    : ""
-                }`
-              : "") +
-            ".",
+      const left = live().length > 0
+      reporter.warn(
+        `A render worker ran out of memory (heap limit ${limitMb ? `${limitMb} MB` : "none"})` +
+          (job ? ` while rendering ${pageList(job.tasks)}` : loading) +
+          (again && left ? ` – rendering ${job!.tasks.length === 1 ? "it" : "them"} again` : "") +
+          "." +
+          (replacement?.limitMb
+            ? ` Starting a new worker with a heap limit of ${replacement.limitMb} MB.`
+            : ""),
+      )
+      if (!left)
+        stop(
+          new Error(
+            `No render worker is left: the last one ran out of memory${loading} (heap limit ${limitMb ?? "none"} MB). ${outOfMemoryHint(heap, limitMb)}`,
+          ),
         )
-      if (!live().length) {
-        stopped = new Error(`No render worker is left: ${error.message}`)
-        for (const j of queue.splice(0)) settle(j.group, stopped)
-      }
       dispatch()
     }
     worker.on("error", (e) => die(e instanceof Error ? e : new Error(String(e))))
@@ -211,7 +247,7 @@ export function createWorkerPool(
     size: count,
     render(tasks) {
       return new Promise((resolve, reject) => {
-        if (stopped) return reject(stopped)
+        if (failure || closed) return reject(failure ?? new Error("the render pool was closed"))
         const group: Group = {
           pending: 1,
           settled: false,
@@ -227,9 +263,11 @@ export function createWorkerPool(
       closed = true
       // (nothing waits forever for a batch)
       const error = new Error("the render pool was closed")
-      for (const job of queue.splice(0)) settle(job.group, error)
-      for (const slot of slots) if (slot.job) settle(slot.job.group, error)
+      for (const job of queue.splice(0)) fail(job.group, error)
+      for (const slot of slots) if (slot.job) fail(slot.job.group, error)
       await Promise.all(slots.map((s) => s.worker.terminate()))
+      // a worker died while no batch could fail with it (e.g. an exception after its last batch)
+      if (unreported) throw unreported
     },
   }
 }

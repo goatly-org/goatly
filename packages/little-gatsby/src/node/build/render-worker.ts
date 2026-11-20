@@ -165,6 +165,11 @@ if (!isMainThread && parentPort && workerData?.__littleGatsbyRenderWorker) {
         )
         .then(() => createRenderer(options))
     : createRenderer(options)
+  // (the pool sends batches once the bundle is loaded – a failure is reported with each batch)
+  void rendererPromise.then(
+    () => port.postMessage({ type: "ready" }),
+    () => port.postMessage({ type: "ready" }),
+  )
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise

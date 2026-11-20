@@ -18,8 +18,9 @@ function heapLimitMb() {
   const setting = process.env.LITTLE_GATSBY_HEAP_LIMIT
   if (setting === "off" || process.env.LITTLE_GATSBY_RESPAWNED) return 0
   if (typeof process.versions.bun === "string") return 0
+  // (as V8 accepts it: `-` or `_` between the words – the same check as src/node/utils/memory.ts)
   const chosen = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)].some(
-    (arg) => arg.startsWith("--max-old-space-size") || arg.startsWith("--max_old_space_size"),
+    (arg) => /^["']?--max[-_]old[-_]space[-_]size=/.test(arg),
   )
   if (chosen) return 0
   if (setting && Number(setting) > 0) return Math.round(Number(setting))
@@ -52,8 +53,8 @@ if (limit) {
     if (signal === "SIGABRT")
       console.error(
         '\nThe build was aborted. If the output above says "JavaScript heap out of memory", a thread' +
-          " ran out of memory: LITTLE_GATSBY_WORKER_HEAP_MB=<MB> raises the heap limit of worker" +
-          " threads, LITTLE_GATSBY_RENDER_WORKERS=1 builds all pages in the main thread.",
+          " ran out of memory: LITTLE_GATSBY_HEAP_LIMIT=<MB> raises the heap limit of the main" +
+          " thread, LITTLE_GATSBY_WORKER_HEAP_MB=<MB> the one of worker threads.",
       )
     if (signal) {
       process.removeAllListeners(signal)

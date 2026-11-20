@@ -194,7 +194,9 @@ describe("worker heap limits", () => {
   })
 
   it("parses --max-old-space-size and Node's default heap limit", () => {
-    expect(maxOldSpaceSizeArg(["--max-old-space-size", "4096"])).toBe(4096)
+    // spellings V8 accepts: mixed separators, a quoted value in NODE_OPTIONS
+    expect(maxOldSpaceSizeArg(["--max-old_space_size=3000"])).toBe(3000)
+    expect(userHeapLimit({ NODE_OPTIONS: '--max-old-space-size="3000"' }, [])?.mb).toBe(3000)
     expect(maxOldSpaceSizeArg(["--max-old-space-size=1000", "--max_old_space_size=2000"])).toBe(
       2000,
     )
@@ -249,7 +251,10 @@ describe("worker heap limits", () => {
     expect(hint({ NODE_OPTIONS: "--max-old-space-size=3000" })).toMatch(
       /the limit you set with --max-old-space-size/,
     )
-    expect(hint({})).toMatch(/LITTLE_GATSBY_RENDER_WORKERS=1/)
+    // the main thread is only suggested when its limit is higher than what the workers had
+    const heap = planWorkerHeap({ ...machine, workers: 2, availableMb: 9000 })
+    expect(outOfMemoryHint(heap, 100)).toMatch(/`renderWorkers: 1` in gatsby-config/)
+    expect(outOfMemoryHint(heap, 1_000_000)).not.toMatch(/renderWorkers/)
   })
 })
 

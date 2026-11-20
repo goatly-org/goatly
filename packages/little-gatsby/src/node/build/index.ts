@@ -502,9 +502,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     progress.setStatus(
       [
         `${queryWorkers.size} workers`,
-        `${dirty.length} queries`,
+        `${queriesRun} queries`,
         skipped && `${skipped} unchanged`,
         recovered && `${recovered} out of memory`,
+        leftovers.length && `${leftovers.length} left to the main thread`,
       ]
         .filter(Boolean)
         .join(", "),
@@ -624,9 +625,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     let status = ""
     if (outdated.length) {
-      // render workers: at most one per batch, as many as fit into memory
+      // render workers: at most one per batch, as many as fit into memory (pages query workers
+      // left – none could start any more – are rendered here, in the main thread)
       const renderPlan =
-        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1
+        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1 || parallel
           ? undefined
           : planRenderWorkers({
               wanted: workerCount,

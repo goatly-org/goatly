@@ -97,6 +97,8 @@ export type FromWorker =
       bufferedBytes: number
       /** used heap / heap limit after this message (0 under Bun) */
       heapRatio: number
+      /** the worker's query and render time so far */
+      timings: WorkerTimings
       /** the queries that ran (with their dependencies) */
       queries: QueryRecord[]
       queryErrors: QueryError[]
@@ -146,6 +148,8 @@ async function main(data: QueryWorkerData) {
     let job: WorkerRenderJob | undefined
     let renderer: Awaited<ReturnType<typeof createRenderer>> | undefined
     let assets: InstanceType<typeof AssetResolver> | undefined
+    /** the renderer could not be set up: every page fails with this error */
+    let setupError: Error | undefined
     /** results waiting for the renderer bundle, by page path (`resultJson` unset: cached result) */
     const buffered = new Map<string, Item>()
     let bufferedBytes = 0
@@ -208,7 +212,14 @@ async function main(data: QueryWorkerData) {
       errors: QueryError[],
     ): Promise<WorkerRenderResult> {
       const out = emptyResult()
-      if (!job || !renderer || !assets || !items.length) return out
+      if (!job || !items.length) return out
+      if (!renderer || !assets) {
+        for (const { page } of items) {
+          const message = setupError?.message ?? "the renderer is not set up"
+          out.errors.push({ pagePath: page.path, message, stack: setupError?.stack })
+        }
+        return out
+      }
       const start = clock()
       /** queries that ran after all (missing cached results) count as query time */
       let queryMs = 0
@@ -281,6 +292,7 @@ async function main(data: QueryWorkerData) {
         bytes: 0,
         bufferedBytes,
         heapRatio: heapRatio(),
+        timings,
         queries: [],
         queryErrors: [],
         render: emptyResult(),
@@ -325,8 +337,13 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "render") {
         const tSetup = clock()
         job = msg.job
-        assets = new AssetResolver(job.manifest, job.root, job.base)
-        renderer = await createRenderer(job.renderer)
+        try {
+          assets = new AssetResolver(job.manifest, job.root, job.base)
+          renderer = await createRenderer(job.renderer)
+        } catch (e) {
+          // (reported for each page this worker gets – they are not built)
+          setupError = e instanceof Error ? e : new Error(String(e))
+        }
         track(timings.render, tSetup)
         reply(msg.id)
         return

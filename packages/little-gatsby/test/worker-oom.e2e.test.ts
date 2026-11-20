@@ -21,6 +21,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
  *   HOG_CONTEXT_KB=<n>              every page has an n KB page context (two-byte characters)
  *   DIRTY_PAGE=<i>                  /p<i>/ gets another context (an incremental build runs 1 query)
  *   HOG_STARTUP=<n>                 the first n query workers run out of memory while starting
+ *   HOG_LOAD=<n>                    the first n workers to load the SSR bundle run out of memory
+ *   BOOM_AFTER_LOAD=<file>          the first worker to load the SSR bundle throws right after it
+ *   FAIL_LOAD=1                     loading the SSR bundle in a worker fails
  * Every page shows the heap limit of the thread that ran its query and of the one that rendered it.
  * The builds use small heap limits (256 MB): running out of one costs ~300 MB, not ~2 GB.
  */
@@ -108,6 +111,31 @@ export const createPages = ({ actions }) => {
       },
     })
 }
+`,
+  // (part of the SSR bundle's entry: runs when a worker loads the bundle – page modules load lazily)
+  "gatsby-ssr.mjs": `${hogSource}
+{
+  const env = globalThis.process?.env ?? {}
+  const inWorker = typeof window === "undefined" && !globalThis.process.getBuiltinModule("node:worker_threads").isMainThread
+  const first = (file) => {
+    try {
+      globalThis.process.getBuiltinModule("node:fs").writeFileSync(file, "", { flag: "wx" })
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (inWorker && env.HOG_LOAD)
+    for (let n = 1; n <= Number(env.HOG_LOAD); n++)
+      if (first(env.HOG_LOAD_MARKER + "-" + n)) {
+        hog("load the SSR bundle " + n)
+        break
+      }
+  if (inWorker && env.BOOM_AFTER_LOAD && first(env.BOOM_AFTER_LOAD))
+    setTimeout(() => { throw new Error("boom after loading") }, 0)
+  if (inWorker && env.FAIL_LOAD) throw new Error("the SSR bundle failed to load on purpose")
+}
+export const onRenderBody = () => {}
 `,
   "src/templates/page.jsx": `import { graphql } from "gatsby"
 ${hogSource}
@@ -248,8 +276,11 @@ describe("worker heap limits", () => {
     const r = build(dir, { ...mode, NODE_OPTIONS: "--max-old-space-size=3000" })
     expect(r.code, r.out).toBe(0)
     const html = read(dir, "p5/index.html")
-    expect(field(html, "render-heap-limit")).toBeGreaterThanOrEqual(3000)
-    expect(field(html, "query-heap-limit")).toBeGreaterThanOrEqual(3000)
+    // (V8 adds the young generation: 3000 → 3048)
+    for (const id of ["render-heap-limit", "query-heap-limit"]) {
+      expect(field(html, id)).toBeGreaterThanOrEqual(3000)
+      expect(field(html, id)).toBeLessThan(3100)
+    }
   })
 
   it.each([
@@ -370,6 +401,31 @@ describe("recovering from a worker that ran out of memory", () => {
     expect(r.out).toMatch(/in the main thread/)
     expectAllPages(dir)
     expectNothingToDoNext(dir, { ...QUERY_WORKERS, ...SMALL })
+  })
+
+  it("render pool: running out of memory while loading the SSR bundle costs no page a try", () => {
+    // (both workers: none renders a page before the replacements)
+    const env = { ...RENDER_POOL, ...SMALL, HOG_LOAD: "2", HOG_LOAD_MARKER: marker(dir, "load") }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(
+      /render worker ran out of memory \(heap limit 256 MB\) while loading the SSR bundle/,
+    )
+    expect(r.out).not.toMatch(/while rendering/)
+    expectAllPages(dir)
+  })
+
+  it("render pool: fails when a worker throws while it has no batch", () => {
+    const r = build(dir, { ...RENDER_POOL, BOOM_AFTER_LOAD: marker(dir, "boom") })
+    expect(r.code, r.out).toBe(1)
+    expect(r.out).toMatch(/boom after loading/)
+  })
+
+  it("query workers: every page fails when the renderer can't be loaded", () => {
+    const r = build(dir, { ...QUERY_WORKERS, FAIL_LOAD: "1" })
+    expect(r.code, r.out).toBe(1)
+    expect(r.out).toMatch(/the SSR bundle failed to load on purpose/)
+    expect(r.out).toMatch(new RegExp(`Building static HTML failed for ${PAGES} page\\(s\\)`))
   })
 
   it("render pool: fails (no hang) when a render worker exits without an error", () => {
