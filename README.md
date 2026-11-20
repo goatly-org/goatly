@@ -169,8 +169,9 @@ Memory at these sizes:
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
-  limit you set for Node (`--max-old-space-size` in `NODE_OPTIONS` or the node arguments, or
-  `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker too, as in plain Node.
+  limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
+  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
+  too, as in plain Node.
   `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
 - Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of

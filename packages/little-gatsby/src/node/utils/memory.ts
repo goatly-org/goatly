@@ -69,7 +69,10 @@ export function totalMemoryMb(): number {
 
 /** `--max-old-space-size=` as V8 accepts it (`-` or `_` between the words) */
 const MAX_OLD_SPACE_SIZE = /^--max[-_]old[-_]space[-_]size=/
-const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2")
+/** `--max-old-space-size-percentage=` (Node 22.20+: a share of the memory, wins over the size) */
+const MAX_OLD_SPACE_SIZE_PERCENTAGE = /^--max[-_]old[-_]space[-_]size[-_]percentage=/
+// (Node's NODE_OPTIONS parser knows double quotes only – it ignores single-quoted tokens)
+const unquote = (value: string) => value.replace(/^"(.*)"$/, "$1")
 
 /** the value (MB) of the last `--max-old-space-size=<MB>` in `args`, 0: none */
 export function maxOldSpaceSizeArg(args: readonly string[]): number {
@@ -90,7 +93,14 @@ export type WorkerHeapSource =
   | "default"
   | "LITTLE_GATSBY_WORKER_HEAP_MB"
   | "--max-old-space-size"
+  | "--max-old-space-size-percentage"
   | "LITTLE_GATSBY_HEAP_LIMIT"
+
+/** this thread's old generation limit (MB): its heap limit without the young generation (V8 12) */
+function ownOldSpaceMb() {
+  const total = v8.getHeapStatistics().heap_size_limit / MB
+  return Math.round(total >= 2096 ? total - 48 : total / (1 + 3 / 128))
+}
 
 /**
  * The heap limit (MB) the user chose for Node: `--max-old-space-size` in NODE_OPTIONS or the node
@@ -101,9 +111,15 @@ export type WorkerHeapSource =
 export function userHeapLimit(
   env: NodeJS.ProcessEnv = process.env,
   execArgv: readonly string[] = process.execArgv,
-): { mb: number; source: "--max-old-space-size" | "LITTLE_GATSBY_HEAP_LIMIT" } | undefined {
+):
+  | { mb: number; source: Exclude<WorkerHeapSource, "default" | "LITTLE_GATSBY_WORKER_HEAP_MB"> }
+  | undefined {
   if (!env.LITTLE_GATSBY_RESPAWNED) {
-    const flag = maxOldSpaceSizeArg([...nodeOptions(env), ...execArgv])
+    const args = [...nodeOptions(env), ...execArgv]
+    // (it wins over --max-old-space-size: what it gave this thread, it gives every thread)
+    if (args.some((arg) => MAX_OLD_SPACE_SIZE_PERCENTAGE.test(arg)))
+      return { mb: ownOldSpaceMb(), source: "--max-old-space-size-percentage" }
+    const flag = maxOldSpaceSizeArg(args)
     if (flag > 0) return { mb: flag, source: "--max-old-space-size" }
   }
   const setting = Number(env.LITTLE_GATSBY_HEAP_LIMIT)
@@ -122,7 +138,10 @@ export function nodeDefaultHeapMb(
   const measured = Number(env.LITTLE_GATSBY_NODE_HEAP_MB)
   if (measured > 0) return Math.round(measured)
   // without a flag this thread has Node's default (worker threads get the same)
-  if (!env.LITTLE_GATSBY_RESPAWNED && !maxOldSpaceSizeArg([...nodeOptions(env), ...execArgv]))
+  if (
+    !env.LITTLE_GATSBY_RESPAWNED &&
+    !userHeapLimit({ ...env, LITTLE_GATSBY_HEAP_LIMIT: "" }, execArgv)
+  )
     return Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   const total = totalMemoryMb()
   return Math.min(Math.floor(total / 2), total >= 15360 ? 4096 : 2048) + 48
@@ -219,8 +238,10 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
  */
 export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): string {
   const mainMb = Math.round(v8.getHeapStatistics().heap_size_limit / MB)
+  // (a limit the user set for Node is the main thread's, too)
   const mainThread =
-    mainMb > triedMb
+    (heap.source === "default" || heap.source === "LITTLE_GATSBY_WORKER_HEAP_MB") &&
+    ownOldSpaceMb() > triedMb
       ? " `renderWorkers: 1` in gatsby-config (or LITTLE_GATSBY_RENDER_WORKERS=1 when it doesn't set" +
         ` renderWorkers) builds all pages in the main thread instead (heap limit ${mainMb} MB).`
       : ""
@@ -311,12 +332,20 @@ export function heapRatio(): number {
 }
 
 /**
- * Whether a query worker drops its caches (see createHeapGuard): `used` – the heap in use now, `live`
- * – what was left after the last release (shares of the heap limit), `since` – batches since then.
+ * Whether a query worker checks its heap (see createHeapGuard): `used` – the heap in use now, `live`
+ * – what was left after the last check (shares of the heap limit), `since` – batches since then,
+ * `futile` – the last release freed little.
  */
-export function shouldReleaseHeap(used: number, live: number, since: number, spacing: number) {
+export function shouldReleaseHeap(
+  used: number,
+  live: number,
+  since: number,
+  spacing: number,
+  futile = false,
+) {
   const threshold = Math.min(0.85, Math.max(0.7, live + 0.15))
-  return used >= threshold && (since >= spacing || used >= 0.85)
+  // (at 85% at once – unless the last release freed little: nothing is left to free then)
+  return used >= threshold && (since >= spacing || (used >= 0.85 && !futile))
 }
 
 /**
@@ -324,22 +353,26 @@ export function shouldReleaseHeap(used: number, live: number, since: number, spa
  * entries, decoded nodes) when its heap fills up, then collects garbage. Called between batches
  * (nothing in flight): at 70% of the heap limit in use – live + 15% when the last release left more,
  * at most 85% – at most every `spacing` batches (8, doubled up to 64 while releases free less than
- * 10%), always at 85%. Those caches are bounded by entries, not bytes: large nodes or many views of
- * a large type could otherwise run a worker out of memory. Node only.
+ * 10%), at 85% at once (unless the last release freed little). A GC runs first: when it frees
+ * enough, the pressure was garbage and the caches stay (checks are spaced out further). Those caches
+ * are bounded by entries, not bytes: large nodes or many views of a large type could otherwise run a
+ * worker out of memory. Node only.
  * (LITTLE_GATSBY_HEAP_GUARD=off|always: internal, for tests)
  */
 export function createHeapGuard(options: {
   release(): void
   ratio?: () => number
-  gc?: () => void
+  /** `full`: a memory-reducing GC (after a release), else a plain major GC */
+  gc?: (full: boolean) => void
   env?: NodeJS.ProcessEnv
 }) {
   const mode = (options.env ?? process.env).LITTLE_GATSBY_HEAP_GUARD
   const ratio = options.ratio ?? heapRatio
-  const gc = options.gc ?? collectGarbage
+  const gc = options.gc ?? ((full: boolean) => collectGarbage(full))
   let since = Infinity
   let live = 0
   let spacing = 8
+  let futile = false
   let releases = 0
   return {
     get releases() {
@@ -348,12 +381,25 @@ export function createHeapGuard(options: {
     afterBatch() {
       if ((isBun && !options.ratio) || mode === "off") return
       since++
-      const used = ratio()
-      if (mode !== "always" && !shouldReleaseHeap(used, live, since, spacing)) return
+      let used = ratio()
+      if (mode !== "always") {
+        if (!shouldReleaseHeap(used, live, since, spacing, futile)) return
+        // the heap in use includes garbage: collect it first, drop the caches only when that
+        // didn't help (and check less often while it is garbage)
+        gc(false)
+        used = ratio()
+        since = 0
+        if (used < Math.min(0.85, Math.max(0.7, live + 0.15))) {
+          live = used
+          spacing = Math.min(64, spacing * 2)
+          return
+        }
+      }
       options.release()
-      gc()
+      gc(true)
       const after = ratio()
-      spacing = used - after < 0.1 ? Math.min(64, spacing * 2) : 8
+      futile = used - after < 0.1
+      spacing = futile ? Math.min(64, spacing * 2) : 8
       live = after
       since = 0
       releases++
@@ -361,8 +407,11 @@ export function createHeapGuard(options: {
   }
 }
 
-/** A full, memory-reducing GC (releases heap pages, not only objects) – e.g. before workers start. */
-export function collectGarbage() {
+/**
+ * A full, memory-reducing GC (releases heap pages, not only objects) – e.g. before workers start.
+ * `full = false`: a plain major GC.
+ */
+export function collectGarbage(full = true) {
   try {
     if (isBun) {
       ;(globalThis as any).Bun?.gc?.(true)
@@ -373,6 +422,6 @@ export function collectGarbage() {
       v8.setFlagsFromString("--expose-gc")
       gc = vm.runInNewContext("gc")
     }
-    gc!({ type: "major", execution: "sync", flavor: "last-resort" })
+    gc!({ type: "major", execution: "sync", ...(full ? { flavor: "last-resort" } : {}) })
   } catch {}
 }

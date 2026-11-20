@@ -415,6 +415,22 @@ describe("recovering from a worker that ran out of memory", () => {
     expectAllPages(dir)
   })
 
+  it("render pool: names the page when the last worker runs out of memory with it", () => {
+    // 5 workers run out of memory while loading the SSR bundle (5 of the 6 replacements), then
+    // /p200/ on every try: the last try has no worker left – the error still names the page
+    const env = {
+      ...RENDER_POOL,
+      ...SMALL,
+      HOG_LOAD: "5",
+      HOG_LOAD_MARKER: marker(dir, "load-last"),
+      HOG_RENDER: "200",
+      HOG_MB: "1200",
+    }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(1)
+    expect(r.out).toMatch(/The page "\/p200\/" ran out of memory while it was rendered/)
+  })
+
   it("render pool: fails when a worker throws while it has no batch", () => {
     const r = build(dir, { ...RENDER_POOL, BOOM_AFTER_LOAD: marker(dir, "boom") })
     expect(r.code, r.out).toBe(1)

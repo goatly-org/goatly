@@ -338,7 +338,7 @@ export function createQueryWorkers(
             // pages built again in batches no larger than their attempt's (the last time alone)
             let n = 0
             for (const i of s.buffered) {
-              const limit = Math.min(size, QUERY_BATCH[attempt[i]!]!)
+              const limit = attempt[i] ? Math.min(size, QUERY_BATCH[attempt[i]!]!) : size
               if (n >= limit) break
               size = limit
               n++

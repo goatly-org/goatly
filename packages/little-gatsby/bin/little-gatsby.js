@@ -18,9 +18,10 @@ function heapLimitMb() {
   const setting = process.env.LITTLE_GATSBY_HEAP_LIMIT
   if (setting === "off" || process.env.LITTLE_GATSBY_RESPAWNED) return 0
   if (typeof process.versions.bun === "string") return 0
-  // (as V8 accepts it: `-` or `_` between the words – the same check as src/node/utils/memory.ts)
+  // (as V8 accepts it: `-` or `_` between the words, a share of the memory with `-percentage`, and
+  // NODE_OPTIONS may double-quote it – the same check as src/node/utils/memory.ts)
   const chosen = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)].some(
-    (arg) => /^["']?--max[-_]old[-_]space[-_]size=/.test(arg),
+    (arg) => /^"?--max[-_]old[-_]space[-_]size([-_]percentage)?=/.test(arg),
   )
   if (chosen) return 0
   if (setting && Number(setting) > 0) return Math.round(Number(setting))

@@ -197,6 +197,12 @@ describe("worker heap limits", () => {
     // spellings V8 accepts: mixed separators, a quoted value in NODE_OPTIONS
     expect(maxOldSpaceSizeArg(["--max-old_space_size=3000"])).toBe(3000)
     expect(userHeapLimit({ NODE_OPTIONS: '--max-old-space-size="3000"' }, [])?.mb).toBe(3000)
+    // (Node ignores a single-quoted NODE_OPTIONS token)
+    expect(userHeapLimit({ NODE_OPTIONS: "'--max-old-space-size=3000'" }, [])).toBeUndefined()
+    // a share of the memory: what it gave this thread
+    expect(userHeapLimit({ NODE_OPTIONS: "--max-old-space-size-percentage=5" }, [])?.source).toBe(
+      "--max-old-space-size-percentage",
+    )
     expect(maxOldSpaceSizeArg(["--max-old-space-size=1000", "--max_old_space_size=2000"])).toBe(
       2000,
     )
@@ -255,6 +261,13 @@ describe("worker heap limits", () => {
     const heap = planWorkerHeap({ ...machine, workers: 2, availableMb: 9000 })
     expect(outOfMemoryHint(heap, 100)).toMatch(/`renderWorkers: 1` in gatsby-config/)
     expect(outOfMemoryHint(heap, 1_000_000)).not.toMatch(/renderWorkers/)
+    // a limit the user set for Node is the main thread's, too
+    const user = planWorkerHeap({
+      ...machine,
+      env: { NODE_OPTIONS: "--max-old-space-size=600" },
+      workers: 2,
+    })
+    expect(outOfMemoryHint(user, 100)).not.toMatch(/renderWorkers/)
   })
 })
 
@@ -266,45 +279,68 @@ describe("query workers' heap guard", () => {
     expect(shouldReleaseHeap(0.86, 0.6, 0, 8)).toBe(true)
     expect(shouldReleaseHeap(0.75, 0.65, 8, 8)).toBe(false)
     expect(shouldReleaseHeap(0.81, 0.65, 8, 8)).toBe(true)
+    // nothing left to free at 85%: not on every batch
+    expect(shouldReleaseHeap(0.86, 0.8, 0, 16, true)).toBe(false)
+    expect(shouldReleaseHeap(0.86, 0.8, 16, 16, true)).toBe(true)
+    // (checks spaced out because the pressure was garbage: 85% still counts at once)
+    expect(shouldReleaseHeap(0.86, 0.5, 0, 64, false)).toBe(true)
   })
 
-  it("releases, collects garbage and spaces releases out while they free little", () => {
-    let used = 0.72
-    let after = 0.3
+  it("collects garbage first and drops caches only when the heap stays full", () => {
+    /** heap in use; what a plain GC and what a release (+ a full GC) leave */
+    let used = 0.75
+    let afterGc = 0.4
+    let afterRelease = 0.3
     const calls: string[] = []
     const guard = createHeapGuard({
       env: {},
       ratio: () => used,
       release: () => calls.push("release"),
-      gc: () => {
-        calls.push("gc")
-        used = after
+      gc: (full) => {
+        calls.push(full ? "full gc" : "gc")
+        used = full ? afterRelease : afterGc
       },
     })
+    // garbage: a GC frees enough – the caches stay
     guard.afterBatch()
-    expect(calls).toEqual(["release", "gc"])
-    // spaced out by 8 batches (unless at 85%)
-    used = 0.72
+    expect(calls).toEqual(["gc"])
+    expect(guard.releases).toBe(0)
+    // live data fills the heap: the caches are dropped
+    used = 0.75
+    afterGc = 0.74
+    for (let i = 0; i < 16; i++) guard.afterBatch()
+    expect(calls).toEqual(["gc", "gc", "release", "full gc"])
+    expect(guard.releases).toBe(1)
+    // checked again after 8 batches (the release freed enough)
+    used = 0.75
     for (let i = 0; i < 7; i++) guard.afterBatch()
     expect(guard.releases).toBe(1)
     guard.afterBatch()
     expect(guard.releases).toBe(2)
+    // always at 85%
     used = 0.86
+    afterGc = 0.86
     guard.afterBatch()
     expect(guard.releases).toBe(3)
-    // a release that freed little (< 10%): the next one comes after 16 batches, above live + 15%
-    after = 0.65
-    used = 0.72
-    for (let i = 0; i < 8; i++) guard.afterBatch()
-    expect(guard.releases).toBe(4)
-    used = 0.79 // below 0.65 + 15%
-    for (let i = 0; i < 10; i++) guard.afterBatch()
-    expect(guard.releases).toBe(4)
-    used = 0.82
-    for (let i = 0; i < 5; i++) guard.afterBatch()
-    expect(guard.releases).toBe(4)
-    guard.afterBatch() // the 16th batch since the last release
-    expect(guard.releases).toBe(5)
+  })
+
+  it("checks less often while releases or GCs free little", () => {
+    let used = 0.75
+    const guard = createHeapGuard({
+      env: {},
+      ratio: () => used,
+      release: () => {},
+      // (nothing is freed: neither garbage nor caches)
+      gc: () => {},
+    })
+    guard.afterBatch()
+    expect(guard.releases).toBe(1)
+    // the release freed < 10%: the next check after 16 batches – also at 85%
+    used = 0.86
+    for (let i = 0; i < 15; i++) guard.afterBatch()
+    expect(guard.releases).toBe(1)
+    guard.afterBatch()
+    expect(guard.releases).toBe(2)
   })
 
   it("can be switched off or forced (tests)", () => {

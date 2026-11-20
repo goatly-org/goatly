@@ -110,10 +110,14 @@ export function createWorkerPool(
       group.resolve(group.result)
     }
   }
-  /** fails every batch, queued or in flight */
-  const stop = (error: Error) => {
+  /**
+   * fails every batch, queued or in flight (`reported`: the death that caused it already failed a
+   * batch with its own error – close() doesn't throw this one over it)
+   */
+  const stop = (error: Error, reported = false) => {
     if (failure) return
-    failure = unreported = error
+    failure = error
+    unreported = reported ? undefined : error
     for (const job of queue.splice(0)) fail(job.group, error)
     for (const slot of slots) {
       if (!slot.job) continue
@@ -181,8 +185,9 @@ export function createWorkerPool(
         error.message += job
           ? ` (while rendering ${pageList(job.tasks)})`
           : loading && ` (${loading.trim()})`
+        const reported = !!job && !job.group.settled
         if (job) fail(job.group, error)
-        return stop(error)
+        return stop(error, reported)
       }
       let replacement: Slot | undefined
       if (respawnsLeft > 0) {
@@ -193,6 +198,8 @@ export function createWorkerPool(
         replacement = spawn(next)
       }
       let again = false
+      /** the page failed the build (its own error, not "No render worker is left") */
+      let pageFailed = false
       if (job && !job.group.settled) {
         const tried = limitMb ? [...job.tried, limitMb] : job.tried
         // (pages are tried again in smaller batches – the last time alone: only then it fails)
@@ -205,6 +212,7 @@ export function createWorkerPool(
               `The page "${job.tasks[0]!.pagePath}" ran out of memory while it was rendered in a worker thread${list ? ` (heap limits tried: ${list} MB)` : ""}. ${outOfMemoryHint(heap, Math.max(0, ...tried))}`,
             ),
           )
+          pageFailed = true
         } else {
           const size = RETRY_BATCH[attempt]!
           const parts: Job[] = []
@@ -230,6 +238,7 @@ export function createWorkerPool(
           new Error(
             `No render worker is left: the last one ran out of memory${loading} (heap limit ${limitMb ?? "none"} MB). ${outOfMemoryHint(heap, limitMb)}`,
           ),
+          pageFailed,
         )
       dispatch()
     }
