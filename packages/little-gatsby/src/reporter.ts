@@ -7,6 +7,7 @@ export {
   jsonTransport,
   loggerTransport,
   activityEndText,
+  formatTimingBreakdown,
 } from "./node/reporter-transports"
 export type {
   ActivityInfo,
@@ -18,5 +19,7 @@ export type {
   LoggerTransportOptions,
   LogLevel,
   ReporterTransport,
+  TimingBreakdownFormatOptions,
+  TimingSegment,
 } from "./node/reporter-transports"
 export default reporter

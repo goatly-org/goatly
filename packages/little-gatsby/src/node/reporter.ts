@@ -4,11 +4,13 @@ import { BroadcastChannel, isMainThread, threadId } from "node:worker_threads"
 import {
   activityEndText,
   consoleTransport,
+  formatTimingBreakdown,
   type ActivityInfo,
   type LogEntry,
   type LogEntryError,
   type LogLevel,
   type ReporterTransport,
+  type TimingSegment,
 } from "./reporter-transports"
 
 export interface ActivityArgs {
@@ -156,9 +158,9 @@ class Reporter {
     : [consoleTransport()]
   private activityCounter = 0
   /** the activities behind trackers (parents of `activityParts()`, `endActivity()`) */
-  private trackers = new WeakMap<
+  private activities = new WeakMap<
     ActivityTracker,
-    { id: string; end: (outcome?: ActivityInfo["outcome"]) => void }
+    { id: string; elapsed(): number; end(outcome?: ActivityInfo["outcome"]): void }
   >()
   /** (an object: local reporters of plugins, `Object.create(reporter)`, share it) */
   private readonly running = {
@@ -307,6 +309,16 @@ class Reporter {
     // worker threads forward verbose output, the main thread decides
     if (this.isVerbose || BRIDGED) this.emit("verbose", String(text))
   }
+  /**
+   * A line (`title`) with the breakdown of its time below it: a Gantt chart of the segments, one
+   * row each with its time, share and bar (e.g. the build's phases). Other transports get the
+   * `breakdown` field of the log entry.
+   */
+  timingBreakdown(title: string, segments: TimingSegment[], level: "info" | "success" = "info") {
+    this.emit(level, formatTimingBreakdown(segments, { title }), {
+      breakdown: { title, segments: segments.map((s) => ({ ...s })) },
+    })
+  }
   uptime(prefix: string) {
     this.verbose(`${prefix}: ${((performance.now() - this.startTime) / 1000).toFixed(3)}s`)
   }
@@ -442,25 +454,28 @@ class Reporter {
     let current = startCount ?? 0
     let ended = false
     let lastUpdate = 0
+    let endElapsed: number | undefined
+    const elapsed = () => endElapsed ?? (start ? (performance.now() - start) / 1000 : 0)
     const running: RunningActivity = { info: () => info() }
-    const { activities } = this.running
+    const live = this.running.activities
     const info = (outcome?: ActivityInfo["outcome"]): ActivityInfo => ({
       id,
       text,
       type,
       status: status || undefined,
       ...(type === "progress" ? { current, total: state.total } : {}),
-      elapsed: start ? (performance.now() - start) / 1000 : 0,
+      elapsed: elapsed(),
       ...(outcome ? { outcome } : {}),
     })
     const state = {
       id,
+      elapsed,
       total: total ?? 0,
       start: () => {
         start = performance.now()
         this.each((t) => t.activityStart?.(info()))
         if (hidden || !isMainThread || ended) return
-        activities.add(running)
+        live.add(running)
         if (!this.running.timer) {
           this.running.timer = setInterval(() => this.reportRunning(), 1000)
           this.running.timer.unref?.()
@@ -490,7 +505,8 @@ class Reporter {
         if (ended) return
         if (!start) start = performance.now()
         ended = true
-        if (activities.delete(running) && !activities.size) {
+        endElapsed = elapsed()
+        if (live.delete(running) && !live.size) {
           clearInterval(this.running.timer)
           this.running.timer = undefined
         }
@@ -506,12 +522,15 @@ class Reporter {
 
   /**
    * Reports the parts of an ended activity whose times were measured elsewhere, e.g. the phases of
-   * a pipelined step that overlap in worker threads. Each part is an activity end event with
-   * `parentId` set (the console transport prints it indented below its parent).
+   * a pipelined step in worker threads. Each part is an activity end event with `parentId`, its
+   * `share` of the parent's time and `lastPart` set (the console transport prints the parts as a
+   * tree below their parent).
    */
   activityParts(parent: ActivityTracker, parts: ActivityPart[]) {
-    const parentId = this.trackers.get(parent)?.id
-    for (const part of parts) {
+    const activity = this.activities.get(parent)
+    const parentId = activity?.id
+    const parentElapsed = activity?.elapsed() ?? 0
+    parts.forEach((part, i) => {
       const progress = part.current !== undefined || part.total !== undefined
       this.writeActivityEnd({
         id: this.nextActivityId(),
@@ -522,13 +541,15 @@ class Reporter {
         elapsed: part.elapsed,
         outcome: "success",
         ...(parentId ? { parentId } : {}),
+        ...(parentElapsed > 0 ? { share: Math.min(1, part.elapsed / parentElapsed) } : {}),
+        ...(i === parts.length - 1 ? { lastPart: true } : {}),
       })
-    }
+    })
   }
 
   /** Ends an activity with the given outcome (trackers only end successfully, or with a panic). */
   endActivity(tracker: ActivityTracker, outcome: ActivityInfo["outcome"]) {
-    this.trackers.get(tracker)?.end(outcome)
+    this.activities.get(tracker)?.end(outcome)
   }
 
   activityTimer(
@@ -556,7 +577,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
-    this.trackers.set(tracker, activity)
+    this.activities.set(tracker, activity)
     return tracker
   }
 
@@ -595,7 +616,7 @@ class Reporter {
         this.panicOnBuild(meta, err)
       },
     }
-    this.trackers.set(tracker, activity)
+    this.activities.set(tracker, activity)
     return tracker
   }
 
@@ -604,6 +625,6 @@ class Reporter {
 }
 
 export type { Reporter }
-export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport }
+export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport, TimingSegment }
 export const reporter: Reporter = new Reporter()
 export default reporter

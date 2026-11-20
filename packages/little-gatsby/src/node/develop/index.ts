@@ -29,6 +29,15 @@ import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-repo
 import { graphiqlHtml } from "./graphiql"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
+import {
+  isKeptNotFoundMirror,
+  isNotFoundPage,
+  notFoundPagePaths,
+  resolveNotFoundEntries,
+  resolveNotFoundPages,
+  runtimeNotFoundPages,
+} from "../not-found-pages"
+import { notFoundCandidates, notFoundLookupPath } from "../../runtime/not-found"
 
 export interface DevelopOptions {
   directory: string
@@ -65,16 +74,27 @@ function findPageForPath(rawPath: string): Page | undefined {
     const page = pages.get(c)
     if (page) return page
   }
+  // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
+  const notFound = notFoundPagePaths()
   const routes = [...pages.values()]
-    .filter((p) => p.matchPath)
+    .filter((p) => p.matchPath && !notFound.has(p.path))
     .map((p) => ({ path: p.matchPath!, page: p }))
-  const matched = pick(routes, pathname) as any
-  return matched?.route.page
+  try {
+    return (pick(routes, pathname) as any)?.route.page
+  } catch {
+    return undefined // (pick decodes again: a malformed %-escape matches no route)
+  }
 }
 
-function notFoundPage(): Page | undefined {
+/** the page an unknown URL gets: the 404 page of its section (`notFoundPages`) or of the site */
+function notFoundPage(rawPath: string): Page | undefined {
   const { pages } = store.getState()
-  return pages.get("/404.html") ?? pages.get("/404/")
+  const pathname = notFoundLookupPath(rawPath)
+  for (const p of notFoundCandidates(resolveNotFoundEntries(), pathname)) {
+    const page = pages.get(p)
+    if (page) return page
+  }
+  return pages.get("/404/")
 }
 
 function dev404Html(pathname: string): string {
@@ -269,6 +289,9 @@ export async function develop(options: DevelopOptions) {
         const rendered = await mod.renderPage({
           pagePath: page.path,
           url: url.split("?")[0],
+          // the page is the 404 page of another URL (the SSR runner's copy of the list of 404
+          // pages may be older than the browser's)
+          notFound: status === 404 && isNotFoundPage(page.path),
           pageData,
           scripts: [clientScript],
           headHtml: await collectCss(page.componentPath),
@@ -394,7 +417,7 @@ export async function develop(options: DevelopOptions) {
       let status = 200
       if (!page) {
         status = 404
-        page = notFoundPage()
+        page = notFoundPage(pathname)
         if (!page) return res.status(404).type("html").send(dev404Html(pathname))
       }
       const { html } = await renderHtml(req.url ?? pathname, page, status)
@@ -453,15 +476,32 @@ export async function develop(options: DevelopOptions) {
     for (const p of createdBefore) {
       if (touched.has(p)) continue
       // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
-      // existing mirror again: it stays while its page does (Gatsby exempts /404.html here)
-      const mirrored = /^\/(404|500)\.html$/.exec(p)?.[1]
-      if (mirrored && (kept(`/${mirrored}/`) || kept(`/${mirrored}`))) continue
+      // existing mirror again: it stays while its page does (Gatsby exempts /404.html here). The
+      // same for its copies of sections' 404 pages (`<section>/404.html`)
+      const page = store.getState().pages.get(p)
+      if (page && isKeptNotFoundMirror(page, kept)) continue
       deletePage({ path: p })
     }
     const componentsChanged =
       [...getPageComponents().keys()].sort().join() !==
       [...new Set([...before.values()].map((p) => p.componentChunkName))].sort().join()
     if (componentsChanged) await invalidateVirtualModule(vite, VIRTUAL.asyncRequires)
+    await syncNotFoundPages()
+  }
+
+  // the sections' 404 pages (`notFoundPages`) follow the pages: a new list for the browser, and
+  // problems (a missing 404 page) are reported again when they change
+  let notFoundJson = JSON.stringify(runtimeNotFoundPages())
+  let notFoundReport = resolveNotFoundPages().problems.join("\n") // (reported by bootstrap)
+  async function syncNotFoundPages() {
+    const json = JSON.stringify(runtimeNotFoundPages())
+    if (json !== notFoundJson) {
+      notFoundJson = json
+      await invalidateVirtualModule(vite, VIRTUAL.notFoundPages)
+    }
+    const report = resolveNotFoundPages().problems.join("\n")
+    if (report && report !== notFoundReport) reporter.warn(report)
+    notFoundReport = report
   }
 
   async function onDataChange() {
@@ -496,10 +536,11 @@ export async function develop(options: DevelopOptions) {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(onDataChange, 50)
   }
+  // (the payload last: reading a linked parent's payload makes a copy of it)
   const isInternal = (action: any) =>
+    refreshing ||
     action.plugin?.name === "internal-data-bridge" ||
-    action.payload?.internal?.type === "SitePage" ||
-    refreshing
+    action.payload?.internal?.type === "SitePage"
   for (const type of [
     "CREATE_NODE",
     "DELETE_NODE",

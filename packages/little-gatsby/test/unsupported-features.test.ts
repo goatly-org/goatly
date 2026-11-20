@@ -54,6 +54,44 @@ describe("unsupported Gatsby features", () => {
     )
   })
 
+  it("accepts the little-gatsby option notFoundPages, and fails on invalid values", () => {
+    freshState()
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const error = vi.spyOn(reporter, "error").mockImplementation(() => {})
+    expect(normalizeConfig({}).notFoundPages).toBeUndefined()
+    expect(normalizeConfig({ notFoundPages: [] }).notFoundPages).toEqual([])
+    expect(normalizeConfig({ notFoundPages: ["/de"] }).notFoundPages).toEqual([
+      { prefix: "/de", page: "/de/404/", explicit: false },
+    ])
+    expect(
+      normalizeConfig({ notFoundPages: { "/fr": "/fr/introuvable" }, trailingSlash: "never" })
+        .notFoundPages,
+    ).toEqual([{ prefix: "/fr", page: "/fr/introuvable", explicit: true }])
+    expect(warn).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+
+    expect(() => normalizeConfig({ notFoundPages: ["de", "/de/*"] })).toThrow(
+      /^Invalid "notFoundPages" option in gatsby-config:\n- "de": .*\(did you mean "\/de"\?\)\n- "\/de\/\*": only plain path prefixes.*\n- Example: notFoundPages: /,
+    )
+    expect(() => normalizeConfig({ notFoundPages: "/de" })).toThrow(
+      /Invalid "notFoundPages" option in gatsby-config:\n- it must be a list of sections/,
+    )
+    expect(error).toHaveBeenCalledTimes(2)
+    expect(warn).not.toHaveBeenCalled()
+
+    // sections are site paths, without pathPrefix
+    const config = normalizeConfig({ pathPrefix: "/blog", notFoundPages: ["/blog/de"] })
+    expect(config.notFoundPages?.map((s) => s.prefix)).toEqual(["/blog/de"])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]![0])).toMatch(
+      /^notFoundPages: the section "\/blog\/de" starts with the pathPrefix "\/blog"/,
+    )
+    // and it is no ignored option either
+    warn.mockClear()
+    reportIgnoredConfig(normalizeConfig({ notFoundPages: ["/de"] }))
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it("translates Gatsby's proxy option to Vite's server.proxy", () => {
     expect(proxyToVite(undefined)).toBeUndefined()
     const single = proxyToVite({ prefix: "/api", url: "http://localhost:3000/" })!

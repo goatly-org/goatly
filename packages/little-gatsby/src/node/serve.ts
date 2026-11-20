@@ -5,6 +5,8 @@ import sirv from "sirv"
 import { loadConfigFile, normalizeConfig } from "./config"
 import { reporter } from "./reporter"
 import { pick } from "../runtime/router/utils"
+import { matchNotFoundEntries, notFoundLookupPath } from "../runtime/not-found"
+import type { ResolvedNotFoundPage } from "./not-found-pages"
 
 export interface ServeOptions {
   directory: string
@@ -14,7 +16,10 @@ export interface ServeOptions {
   open?: boolean
 }
 
-/** `gatsby serve` – serves `public/` like a static host would (404.html for unknown paths). */
+/**
+ * `gatsby serve` – serves `public/` like a static host would: unknown paths get the 404 page of
+ * their section (`notFoundPages`) or 404.html.
+ */
 export async function serve(options: ServeOptions) {
   const publicDir = path.join(options.directory, "public")
   if (!fs.existsSync(publicDir))
@@ -39,6 +44,14 @@ export async function serve(options: ServeOptions) {
     )
   } catch {}
   const matchRoutes = matchPaths.map((m) => ({ path: m.matchPath, page: m.path }))
+  // the sections' 404 pages, longest prefix first (written by the build, also without notFoundPages)
+  let notFoundPages: ResolvedNotFoundPage[] = []
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(options.directory, ".cache", "not-found-pages.json"), "utf8"),
+    )
+    if (manifest?.version === 1 && Array.isArray(manifest.pages)) notFoundPages = manifest.pages
+  } catch {}
   const server = http.createServer((req, res) => {
     let url = req.url ?? "/"
     if (prefix) {
@@ -52,7 +65,10 @@ export async function serve(options: ServeOptions) {
     }
     assets(req, res, () => {
       // client-only routes: serve the HTML of the page owning the matchPath
-      const matched = matchRoutes.length ? (pick(matchRoutes, url.split("?")[0]!) as any) : null
+      let matched: any = null
+      try {
+        if (matchRoutes.length) matched = pick(matchRoutes, url.split("?")[0]!)
+      } catch {} // (pick decodes: a malformed %-escape is no route)
       if (matched) {
         const file = path.join(
           publicDir,
@@ -66,9 +82,14 @@ export async function serve(options: ServeOptions) {
         }
       }
       res.statusCode = 404
-      if (fs.existsSync(notFound)) {
+      const lookup = notFoundLookupPath(url)
+      const file = [
+        ...matchNotFoundEntries(notFoundPages, lookup).map((e) => path.join(publicDir, e.file)),
+        notFound,
+      ].find((f) => fs.existsSync(f))
+      if (file) {
         res.setHeader("Content-Type", "text/html; charset=utf-8")
-        fs.createReadStream(notFound).pipe(res)
+        fs.createReadStream(file).pipe(res)
       } else res.end("Not found")
     })
   })

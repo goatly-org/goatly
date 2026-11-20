@@ -16,6 +16,22 @@ export interface BuildResult {
   skipped: number
   parallelQueries: boolean
   timings: Record<string, number>
+  /**
+   * wall-clock milliseconds of the predefined build segments (they add up to `timings.total`):
+   * bootstrap, staticQueries, queryWorkers, pageQueries, bundle (time waited for it), render,
+   * postBuild, finalize
+   */
+  breakdown: Record<
+    | "bootstrap"
+    | "staticQueries"
+    | "queryWorkers"
+    | "pageQueries"
+    | "bundle"
+    | "render"
+    | "postBuild"
+    | "finalize",
+    number
+  >
 }
 export declare function build(options: BuildOptions): Promise<BuildResult>
 

@@ -8,6 +8,7 @@ import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConf
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
+import { reportNotFoundPages } from "./not-found-pages"
 import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
@@ -429,6 +430,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     deleteOrphanSitePages()
     activity.setStatus(`${store.getState().pages.size} pages`)
     activity.end()
+    reportNotFoundPages()
 
     activity = reporter.activityTimer("extract queries from components")
     activity.start()

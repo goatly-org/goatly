@@ -16,6 +16,7 @@ import {
 import { runtimeDir } from "./paths"
 import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
+import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -23,6 +24,7 @@ export const VIRTUAL = {
   ssrPlugins: "virtual:little-gatsby/ssr-plugins",
   html: "virtual:little-gatsby/html",
   matchPaths: "virtual:little-gatsby/match-paths",
+  notFoundPages: "virtual:little-gatsby/not-found-pages",
   redirects: "virtual:little-gatsby/redirects",
   runtimeConfig: "virtual:little-gatsby/runtime-config",
   staticQueryPrefix: "virtual:little-gatsby/static-query/",
@@ -66,10 +68,14 @@ export function getPageComponents(): Map<string, string> {
   return map
 }
 
-/** Ranked match paths, plus static pages that would otherwise be shadowed by a matchPath. */
+/**
+ * Ranked match paths, plus static pages that would otherwise be shadowed by a matchPath. (Not those
+ * of sections' 404 pages: unknown URLs of a section get its 404 page anyway, with status 404.)
+ */
 export function computeMatchPaths(): Array<{ path: string; matchPath: string }> {
   const pages = [...store.getState().pages.values()]
-  const withMatch = pages.filter((p) => p.matchPath)
+  const notFound = notFoundPagePaths()
+  const withMatch = pages.filter((p) => p.matchPath && !notFound.has(p.path))
   if (withMatch.length === 0) return []
   const routes = withMatch.map((p) => ({ path: p.matchPath!, page: p.path }))
   const shadowed = pages
@@ -174,6 +180,8 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
       }
       if (name === VIRTUAL.matchPaths)
         return `export default ${JSON.stringify(computeMatchPaths())}\n`
+      if (name === VIRTUAL.notFoundPages)
+        return `export default ${JSON.stringify(runtimeNotFoundPages())}\n`
       if (name === VIRTUAL.redirects) {
         return `export default ${JSON.stringify(state.redirects.filter((r) => r.redirectInBrowser))}\n`
       }
