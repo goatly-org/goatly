@@ -124,8 +124,7 @@ describe("gatsby-core-utils' get-lmdb", () => {
           execFileSync(runtime === "node" ? process.execPath : "bun", [script, root, ...args], {
             cwd: blog,
             encoding: "utf8",
-            // as in a site: pnpm's NODE_PATH (node_modules/.pnpm/node_modules) would let
-            // gatsby-core-utils find the lmdb 3 of little-gatsby-datastore-lmdb
+            // as in a site: without pnpm's NODE_PATH (node_modules/.pnpm/node_modules)
             env: { ...process.env, NODE_PATH: undefined },
           }),
         )

@@ -3,7 +3,7 @@ import type { Node } from "../types"
 /**
  * Pluggable node storage. Gatsby hard-codes LMDB – little-gatsby ships the logfile store (the
  * default: nodes in an append-only file, read through the OS page cache) and lets you plug in your
- * own (e.g. the LMDB and SQLite packages).
+ * own (e.g. the SQLite package).
  */
 export interface DataStore {
   /** human readable name, used in logs */

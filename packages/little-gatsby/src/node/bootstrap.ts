@@ -426,7 +426,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       `The datastore${ds.name ? ` "${ds.name}"` : ""} does not restore nodes (no load()), but ` +
         "the plugin caches of an earlier run are kept: source plugins that keep a sync token in " +
         "their cache can miss content in this run. Use a datastore that restores its nodes (the " +
-        "default logfile store, LMDB or SQLite) or run `gatsby clean` before each run.",
+        "default logfile store or SQLite) or run `gatsby clean` before each run.",
     )
   const cacheRestored =
     previousKey === cacheKey && !cacheIncomplete && ds.load ? await ds.load() : false

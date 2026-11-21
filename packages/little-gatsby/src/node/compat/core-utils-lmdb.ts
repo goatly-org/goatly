@@ -9,7 +9,7 @@ import { openBuiltinSqlite, type SqliteDb, type Statement } from "../cache"
  * `createRemoteFileNode` and gatsby-plugin-utils' remote file resolvers) and its mutexes in an LMDB
  * database, with the `lmdb` 2.5.3 it pins. That version does not load on Bun (its bun:ffi binding
  * throws `Symbol "getByBinary" is missing a "ptr" field`), and a Node.js process that loads it before
- * lmdb 3 (little-gatsby-datastore-lmdb) crashes. Like little-gatsby's plugin cache, this stores the
+ * lmdb 3 crashes. Like little-gatsby's plugin cache, this stores the
  * same data in the runtime's built-in SQLite (shared by all threads and processes of a build), with
  * the part of lmdb's API that gatsby-core-utils uses: `open().openDB()`, `get`, `put`, `remove`,
  * `ifNoExists`, `clearAsync` and `close`. Values are stored as JSON (gatsby-core-utils stores plain

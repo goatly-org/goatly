@@ -1,15 +1,13 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
 import { redact } from "little-gatsby-redact"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-// DATASTORE=lmdb|sqlite (default: the logfile store)
+// DATASTORE=sqlite (default: the logfile store)
 const datastores = {
   sqlite: sqliteDataStore,
-  lmdb: lmdbDataStore,
 }
 
 const config = {
