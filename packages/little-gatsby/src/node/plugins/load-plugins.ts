@@ -222,7 +222,7 @@ function makeSubPluginJoi(subPluginPaths: Set<string>) {
         ),
       )
       .custom((arrayValue: any[], helpers: any) => {
-        const entry = helpers.schema._flags.entry
+        const entry = helpers.schema.$_getFlag("entry")
         const normalizedPath = helpers.state.path
           .map((key: string | number, index: number) =>
             typeof key === "number" &&
@@ -259,16 +259,23 @@ async function validateOptions(
   }
   const J = makeSubPluginJoi(subPluginPaths)
   let schema = gatsbyNode.pluginOptionsSchema({ Joi: J })
-  if (!J.isSchema(schema) || schema.type !== "object") {
+  // A plugin may build its schema with its own copy of Joi (e.g. `import { Joi } from
+  // "gatsby-plugin-utils"`, Joi 17) instead of the one it is passed. Joi throws "Cannot mix
+  // different versions of joi schemas" for those unless `legacy` is set, and the keys we add below
+  // must come from the Joi that built the schema for the same reason.
+  const SchemaJoi = J.isSchema(schema, { legacy: true }) ? schema.$_root : undefined
+  if (!SchemaJoi?.isSchema || schema.type !== "object") {
     reporter.warn(
       `Plugin "${name}" has an invalid options schema so we cannot verify your configuration for it.`,
     )
     return { options, subPluginPaths: [] }
   }
-  if (!schema.describe().keys?.plugins) schema = schema.append({ plugins: J.array() })
+  // As in Gatsby, a plugin whose schema doesn't declare `plugins` takes no sub-plugins
+  if (!schema.describe().keys?.plugins)
+    schema = schema.append({ plugins: SchemaJoi.array().length(0) })
   try {
     const { value, warning } = await schema
-      .pattern(/.*/, J.any().warning("any.unknown"))
+      .pattern(/.*/, SchemaJoi.any().warning("any.unknown"))
       .validateAsync(options, { abortEarly: false, externals: true, warnings: true })
     if (warning?.details?.length) {
       reporter.warn(
