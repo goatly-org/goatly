@@ -417,12 +417,23 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // the cache incomplete)
   fs.mkdirSync(path.join(publicDir, "static"), { recursive: true })
   const ds = await initDataStore(config, cacheDir)
+  // a store without load() starts empty on every run, and the plugin caches are kept for it (the
+  // rule below needs load()): e.g. a source plugin's sync token then makes it fetch only what
+  // changed since. Only when an earlier run's caches are kept: not on a fresh or cleaned .cache,
+  // nor after a changed cache key or an incomplete cache deleted them.
+  if (!ds.load && pluginCacheExisted && !cacheDeleted)
+    reporter.warn(
+      `The datastore${ds.name ? ` "${ds.name}"` : ""} does not restore nodes (no load()), but ` +
+        "the plugin caches of an earlier run are kept: source plugins that keep a sync token in " +
+        "their cache can miss content in this run. Use a datastore that restores its nodes (the " +
+        "default logfile store, LMDB or SQLite) or run `gatsby clean` before each run.",
+    )
   const cacheRestored =
     previousKey === cacheKey && !cacheIncomplete && ds.load ? await ds.load() : false
   // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
   // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
   // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby
-  // deletes both when its plugins hash is missing. Stores without persistence keep the caches.)
+  // deletes both when its plugins hash is missing. Stores without load() keep them, see above.)
   if (!cacheRestored && ds.load && pluginCacheExisted && !cacheDeleted) {
     reporter.info("No nodes were restored from the cache – deleting the plugin caches")
     deleteCaches(cacheDir)

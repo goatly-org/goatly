@@ -825,7 +825,11 @@ may describe nodes that are gone, e.g. a source plugin's sync token. Plugins the
 nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
 (also with a store without `persist()`, at the same points); what a run wrote after it last
 persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
-next start, so the plugin caches match the nodes that are restored.
+next start, so the plugin caches match the nodes that are restored. A datastore without `load()`
+(e.g. a custom in-memory store) starts empty on every run while the plugin caches are kept, so
+source plugins that keep a sync token in their cache can miss content. little-gatsby warns when such
+a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
+`gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 

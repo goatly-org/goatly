@@ -499,3 +499,111 @@ process.exit(0)`,
     expect(entry("d2", "sourceNodes")).toMatchObject({ restored: 1, token: "d1" })
   })
 })
+
+describe("e2e: datastore without load()", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["cache-probe"] }\n`,
+      "plugins/cache-probe/package.json": JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
+      "plugins/cache-probe/gatsby-node.js": PLUGIN,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  /** output lines of a build (not silent); `strip`: the logfile store's methods to remove */
+  const build = (strip = "") => {
+    const result = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CACHE_PROBE_RUN: "1",
+        DATASTORE_STRIP: strip,
+      },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    return `${result.stdout}\n${result.stderr}`.split("\n")
+  }
+  // (the warning's lines, whatever its wording)
+  const warningsIn = (lines: string[]) => lines.filter((line) => line.includes('The datastore "'))
+  const buildWarnings = (strip = "") => warningsIn(build(strip))
+  const clean = () => execFileSync(process.execPath, [bin, "clean"], { cwd: site, stdio: "pipe" })
+  // the site's config: the logfile store without the methods named in DATASTORE_STRIP (picked by an
+  // environment variable, so that switching keeps the cache key)
+  const useStripConfig = () => {
+    const config = path.join(site, "gatsby-config.mjs")
+    if (fs.existsSync(config)) return
+    fs.rmSync(path.join(site, "gatsby-config.js"), { force: true })
+    fs.writeFileSync(
+      config,
+      `import { LogFileDataStore } from "gatsby/node"
+const strip = (process.env.DATASTORE_STRIP ?? "").split(",").filter(Boolean)
+export default {
+  plugins: ["cache-probe"],
+  datastore: strip.length
+    ? ({ cacheDir }) =>
+        Object.assign(new LogFileDataStore({ cacheDir }), {
+          name: "logfile without " + strip.join(" and "),
+          ...Object.fromEntries(strip.map((method) => [method, undefined])),
+        })
+    : undefined,
+}
+`,
+    )
+  }
+
+  it("does not warn with the default store", () => {
+    expect(buildWarnings()).toEqual([])
+    // (plugin caches of the first build)
+    expect(buildWarnings()).toEqual([])
+  })
+
+  it("warns when a store without load() finds the plugin caches of an earlier run", () => {
+    useStripConfig()
+    // the new config file changes the cache key, which deletes the plugin caches of the builds
+    // above: nothing kept
+    expect(buildWarnings("load,persist")).toEqual([])
+    // starts empty, the plugin caches of the previous run are kept
+    const warnings = buildWarnings("load,persist")
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(
+      'The datastore "logfile without load and persist" does not restore nodes',
+    )
+    // a missing cache key, unlike a changed one, keeps them too
+    fs.rmSync(path.join(site, ".cache/little-gatsby-cache.json"))
+    expect(buildWarnings("load,persist")).toHaveLength(1)
+    // persist() alone does not help, the nodes are never loaded; a cleaned .cache keeps nothing
+    clean()
+    expect(buildWarnings("load")).toEqual([])
+    expect(buildWarnings("load")).toHaveLength(1)
+  })
+
+  it("does not warn for a store with load() but without persist()", () => {
+    useStripConfig()
+    clean()
+    expect(buildWarnings("persist")).toEqual([])
+    // load() restores nothing: bootstrap deletes the plugin caches itself
+    const output = build("persist")
+    expect(warningsIn(output)).toEqual([])
+    expect(output.some((line) => line.includes("deleting the plugin caches"))).toBe(true)
+  })
+
+  it("does not warn when an incomplete cache (public/ missing or empty) was deleted", () => {
+    useStripConfig()
+    clean()
+    expect(buildWarnings("load,persist")).toEqual([])
+    for (const emptyPublic of [false, true]) {
+      fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+      if (emptyPublic) fs.mkdirSync(path.join(site, "public"))
+      const output = build("load,persist")
+      expect(output.some((line) => line.includes("an incomplete cache"))).toBe(true)
+      expect(warningsIn(output)).toEqual([])
+      // the caches of that run are kept for the next one
+      expect(buildWarnings("load,persist")).toHaveLength(1)
+    }
+  })
+})
