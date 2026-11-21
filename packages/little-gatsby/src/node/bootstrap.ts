@@ -3,7 +3,15 @@ import path from "node:path"
 import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
-import { closeCaches, getCache, openPluginCache, persistCaches, setCacheRoot } from "./cache"
+import {
+  closeCaches,
+  commitCacheRun,
+  getCache,
+  openPluginCache,
+  setCacheRoot,
+  setCacheRun,
+  startCacheRun,
+} from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -230,6 +238,8 @@ function deleteCaches(cacheDir: string, other: string[] = []) {
   for (const sub of [...other, "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
     fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
+  // (the run's log was deleted with the database: the run starts again in the new one)
+  startCacheRun()
 }
 
 async function initDataStore(
@@ -343,9 +353,20 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
     fs.existsSync(path.join(cacheDir, sub)),
   )
+  // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
+  // not made before a node persist that completed (commitCacheRun). This run's writes become
+  // permanent with its nodes (persistState).
+  const reverted = startCacheRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
+  // (reported once gatsby-config's reporter transports are set)
+  if (reverted) {
+    const entries = reverted === 1 ? "entry" : "entries"
+    reporter.info(
+      `Reverted ${reverted} plugin cache ${entries} written after the last run that saved its nodes`,
+    )
+  }
   await apiRunnerNode("onPreInit", {})
 
   // cache invalidation when plugins / config / gatsby-node changed
@@ -479,6 +500,8 @@ export async function bootstrapWorker(options: {
    * here could give other options (e.g. a random id), and the HTML cache key uses the main thread's
    */
   renderer?: RendererDescriptor | null
+  /** the main thread's plugin cache run: the worker's writes become permanent with it */
+  cacheRun?: number
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -491,6 +514,7 @@ export async function bootstrapWorker(options: {
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
+  setCacheRun(options.cacheRun)
   const quiet = reporter.silent
   reporter.silent = true
   try {
@@ -525,8 +549,9 @@ export async function bootstrapWorker(options: {
 }
 
 /**
- * Persists plugin caches and nodes. `generation`: the marker of a completed build (see
- * `restoredGeneration`), written once the nodes are on disk.
+ * Persists plugin caches and nodes, and makes the run's plugin cache writes permanent with the
+ * nodes. `generation`: the marker of a completed build (see `restoredGeneration`), written once the
+ * nodes are on disk.
  */
 export async function persistState(generation?: string) {
   const { cacheDir } = store.getState().program
@@ -536,8 +561,9 @@ export async function persistState(generation?: string) {
     fs.rmSync(generationFile(cacheDir), { force: true })
     fs.rmSync(inferenceStateFile(cacheDir), { force: true })
   }
-  persistCaches()
-  await getDataStore().persist?.()
+  // (the plugin cache writes made before persist() is called become permanent with its nodes; what
+  // a run writes later is reverted by the next start unless a later persistState commits it)
+  await commitCacheRun(() => getDataStore().persist?.())
   if (generation) {
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
     writeInferenceState(cacheDir, generation)

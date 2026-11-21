@@ -137,6 +137,24 @@ describe("e2e: plugin cache lifecycle", () => {
     expect(entry("6", "onPluginInit").token).toBeUndefined()
     expect(entry("6", "createPages").items).toEqual([1, 2, 3, 4])
   })
+
+  it("reverts the cache writes of a build that did not persist its nodes", async () => {
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    build("7", { CACHE_PROBE_ITEMS: "1,2,3" })
+    expect(entry("7", "createPages").items).toEqual([1, 2, 3])
+    // items 4 and 5 are added upstream: the next build sources them and stores since = 5, then
+    // fails before its nodes are persisted
+    expect(() => build("8", { CACHE_PROBE_ITEMS: "1,2,3,4,5", CACHE_PROBE_FAIL: "1" })).toThrow()
+    expect(entry("8", "createPages").items).toEqual([1, 2, 3, 4, 5])
+    // (the write-behind committed since = 5 before the build failed)
+    setCacheRoot(path.join(site, ".cache"))
+    expect(await getCache("cache-probe").get("since")).toBe(5)
+    closeCaches()
+    // the nodes of build 7 are restored: the source plugin must resume from since = 3
+    build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
+    expect(entry("9", "createPages").items).toEqual([1, 2, 3, 4, 5])
+    expect(entry("9", "onPluginInit").token).toBe("7")
+  })
 })
 
 /** a source plugin that hands data from sourceNodes (main thread) to a resolver (query workers) */
@@ -251,5 +269,108 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
     expect(status, output).not.toBe(0)
     expect(output).toContain("query worker: could not open the plugin cache")
     expect(output).not.toContain("The plugin cache could not be opened")
+  })
+})
+
+/** a plugin that writes to the cache in createPages (main thread) and in a resolver (query workers) */
+const WRITER = `
+const fs = require("fs")
+const path = require("path")
+const { isMainThread } = require("worker_threads")
+const run = process.env.CACHE_PROBE_RUN
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
+
+exports.onPluginInit = async ({ cache }) => {
+  log({ api: "onPluginInit", pages: await cache.get("pages"), resolved: await cache.get("resolved-1") })
+}
+exports.createSchemaCustomization = ({ actions }) => {
+  actions.createTypes("type Query { resolved(i: Int!): String }")
+}
+exports.createResolvers = ({ createResolvers, cache }) => {
+  createResolvers({ Query: { resolved: { resolve: async (_, { i }) => {
+    log({ api: "resolver", mainThread: isMainThread })
+    await cache.set("resolved-" + i, run)
+    return run
+  } } } })
+}
+exports.createPages = async ({ actions, cache }) => {
+  await cache.set("pages", run)
+  // (the run in the context: the page queries run again in every build)
+  const component = path.resolve("src/templates/page.js")
+  for (let i = 1; i <= 4; i++) actions.createPage({ path: "/p/" + i, component, context: { i, run } })
+}
+exports.onPostBuild = () => {
+  if (process.env.CACHE_PROBE_FAIL) throw new Error("cache-probe: failing build")
+}
+`
+
+describe("e2e: plugin cache writes of query workers", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["cache-writer"] }\n`,
+      "plugins/cache-writer/package.json": JSON.stringify({
+        name: "cache-writer",
+        version: "1.0.0",
+      }),
+      "plugins/cache-writer/gatsby-node.js": WRITER,
+      "src/templates/page.js": `import { graphql } from "gatsby"
+export default function Page({ data }) {
+  return <p>{data.resolved}</p>
+}
+export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
+`,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (run: string, env: Record<string, string> = {}) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CI: "1",
+        CACHE_PROBE_RUN: run,
+        LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+        LITTLE_GATSBY_RENDER_WORKERS: "2",
+        ...env,
+      },
+    })
+    return { status, output: stdout + stderr }
+  }
+  const trace = (run: string) =>
+    fs
+      .readFileSync(path.join(site, "trace.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.run === run)
+
+  it("reverts what the query workers of a failed build wrote, keeps what was committed before", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    // the next build fails after its query workers wrote to the cache
+    const failed = build("2", { CACHE_PROBE_FAIL: "1" })
+    expect(failed.status, failed.output).not.toBe(0)
+    const resolvers = trace("2").filter((entry) => entry.api === "resolver")
+    expect(resolvers.map((entry) => entry.mainThread)).toEqual([false, false, false, false])
+
+    const next = build("3")
+    expect(next.status, next.output).toBe(0)
+    // createPages wrote before the nodes for the workers were persisted: committed with them
+    expect(trace("3").find((entry) => entry.api === "onPluginInit")).toEqual({
+      run: "3",
+      api: "onPluginInit",
+      pages: "2",
+      resolved: "1",
+    })
+    expect(next.output).toContain(
+      "Reverted 4 plugin cache entries written after the last run that saved its nodes",
+    )
   })
 })

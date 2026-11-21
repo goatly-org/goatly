@@ -19,6 +19,8 @@ export interface QueryWorkerData {
   inferenceFile?: string
   /** the main thread's resolved renderer (`null`: the built-in one) */
   renderer: RendererDescriptor | null
+  /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
+  cacheRun?: number
 }
 
 export interface WorkerRenderJob {
@@ -141,6 +143,7 @@ async function main(data: QueryWorkerData) {
       prefixPaths: data.prefixPaths,
       inferenceFile: data.inferenceFile,
       renderer: data.renderer,
+      cacheRun: data.cacheRun,
     })
 
     type Item = { page: Page; resultHash: string; resultJson?: string; previous?: string }

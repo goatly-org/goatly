@@ -25,6 +25,13 @@ import { isSerializable, sanitize } from "./utils/serializable"
  * only reads after another thread's commit see its writes, e.g. the main thread's after the query
  * workers finished.
  *
+ * The writes of a run become permanent together with its nodes: they go straight into the cache,
+ * and the state of a key before the run's first write of it is logged (`cache_undo`) until the
+ * nodes persisted after the write are on disk (`commitCacheRun`: what is written while they are
+ * being written is logged under the next run id). The next run reverts what was never committed
+ * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
+ * restores. Query workers log their writes under the main thread's run.
+ *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
  * value comes back with the same types and fields in every thread and run, before and after it was
@@ -48,10 +55,20 @@ function openSqlite(file: string): SqliteDb {
   if (isBun) {
     const { Database } = require("bun:sqlite")
     const db = new Database(file, { create: true })
+    // (finalized on close(): Bun closes the connection only once its statements are, so a deleted
+    // database would stay open, and keep its disk space, until they are garbage collected)
+    const statements: { finalize(): void }[] = []
     return {
       exec: (sql) => db.exec(sql),
-      prepare: (sql) => db.prepare(sql),
-      close: () => db.close(),
+      prepare: (sql) => {
+        const statement = db.prepare(sql)
+        statements.push(statement)
+        return statement
+      },
+      close: () => {
+        for (const statement of statements) statement.finalize()
+        db.close()
+      },
     }
   }
   const originalEmit = process.emitWarning
@@ -84,13 +101,37 @@ interface CacheBackend {
   /** writes buffered entries */
   flush(): void
   close(): void
+  /**
+   * Reverts what runs that were never committed wrote, then starts a run (main thread). Returns
+   * the number of entries reverted.
+   */
+  startRun(): number
+  /**
+   * the run the writes are logged under until it is committed (query workers: the main thread's),
+   * undefined: writes are permanent once written
+   */
+  run: number | undefined
+  /**
+   * Writes the buffered entries, then logs later writes under a new run id, without reverting
+   * anything (main thread). Returns the run the writes so far are logged under (undefined: none).
+   */
+  nextRun(): number | undefined
+  /** makes the writes logged under `run` permanent (main thread) */
+  commitRun(run: number): void
 }
 
 /**
  * The version of the database's tables and of the values in them (`PRAGMA user_version`): a
- * database of another version is emptied when it is opened. 0: values encoded with v8.serialize.
+ * database of another version is emptied when it is opened. 0: values encoded with v8.serialize,
+ * 1: no undo log.
  */
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
+
+/**
+ * The earliest log record of each key: its state before the first write that was not committed.
+ * (A new record gets a larger rowid than all others: rowids are in the order of the writes.)
+ */
+const FIRST_RECORDS = "SELECT min(rowid) FROM cache_undo GROUP BY name, key"
 
 class SqliteBackend implements CacheBackend {
   private db: SqliteDb
@@ -99,6 +140,12 @@ class SqliteBackend implements CacheBackend {
   private delStmt: Statement
   private resetStmt: Statement
   private dataVersionStmt: Statement
+  private logStmt: Statement
+  private logAllStmt: Statement
+  private commitStmt: Statement
+  private newRunStmt: Statement
+  private oldRunsStmt: Statement
+  run: number | undefined
   /**
    * `PRAGMA data_version` when it was last read. It changes when another connection commits, not
    * with this connection's own commits.
@@ -126,6 +173,85 @@ class SqliteBackend implements CacheBackend {
     this.resetStmt = db.prepare("DELETE FROM cache WHERE name = ?")
     this.dataVersionStmt = db.prepare("PRAGMA data_version")
     this.dataVersion = this.readDataVersion()
+    // the key's state before the run's first write of it (OR IGNORE keeps the record of the first
+    // write; checking for a record first, or reading the key with a left join, makes first writes
+    // slower)
+    this.logStmt = db.prepare(
+      `INSERT OR IGNORE INTO cache_undo (run, name, key, existed, value) VALUES (?1, ?2, ?3,
+       EXISTS (SELECT 1 FROM cache WHERE name = ?2 AND key = ?3),
+       (SELECT value FROM cache WHERE name = ?2 AND key = ?3))`,
+    )
+    this.logAllStmt = db.prepare(
+      "INSERT OR IGNORE INTO cache_undo (run, name, key, existed, value) SELECT ?, name, key, 1, value FROM cache WHERE name = ?",
+    )
+    this.commitStmt = db.prepare("DELETE FROM cache_undo WHERE run = ?")
+    this.newRunStmt = db.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
+    // (AUTOINCREMENT keeps the largest id in sqlite_sequence: the rows are not needed)
+    this.oldRunsStmt = db.prepare("DELETE FROM cache_runs WHERE id < ?")
+  }
+
+  /** a new run id, larger than all before (in a transaction) */
+  private allocateRun(): number {
+    const run = Number(this.newRunStmt.get().id)
+    this.oldRunsStmt.run(run)
+    return run
+  }
+
+  startRun(): number {
+    // (buffered writes are logged under the run they belong to)
+    this.flush()
+    let reverted = 0
+    let run: number | undefined
+    // Every run that did not commit is reverted, also one of another process that is still
+    // running (e.g. a build started next to develop): its uncommitted writes go back to older
+    // values, which only makes a plugin fetch or transform again (no locking between processes).
+    // Each key gets the state of its earliest record: as if the records were applied newest first.
+    // (Newest first by rowid, not by run: the records of two runs at the same time interleave.)
+    transaction(this.db, () => {
+      reverted = Number(this.db.prepare(`SELECT count(*) AS n FROM (${FIRST_RECORDS})`).get().n)
+      if (reverted) {
+        this.db.exec(
+          `DELETE FROM cache WHERE (name, key) IN (SELECT name, key FROM cache_undo
+           WHERE existed = 0 AND rowid IN (${FIRST_RECORDS}))`,
+        )
+        this.db.exec(
+          `INSERT OR REPLACE INTO cache (name, key, value) SELECT name, key, value FROM cache_undo
+           WHERE existed = 1 AND rowid IN (${FIRST_RECORDS})`,
+        )
+        this.db.exec("DELETE FROM cache_undo")
+      }
+      run = this.allocateRun()
+    })
+    this.run = run
+    return reverted
+  }
+
+  nextRun(): number | undefined {
+    const run = this.run
+    if (run === undefined) return undefined
+    // (the buffered writes were made before: they belong to `run`)
+    this.flush()
+    let next: number | undefined
+    try {
+      transaction(this.db, () => {
+        next = this.allocateRun()
+      })
+    } catch (e) {
+      // (later writes are logged under `run` as well: the next commit or start takes care of them)
+      warnRotationFailure(e)
+      return undefined
+    }
+    this.run = next
+    return run
+  }
+
+  commitRun(run: number) {
+    try {
+      this.commitStmt.run(run)
+    } catch (e) {
+      // (the next start reverts the run's writes, as after a run that did not persist its nodes)
+      warnWriteFailure(e)
+    }
   }
 
   private readDataVersion(): number {
@@ -176,7 +302,13 @@ class SqliteBackend implements CacheBackend {
 
   reset(name: string) {
     this.flush()
-    this.resetStmt.run(name)
+    const run = this.run
+    if (run === undefined) this.resetStmt.run(name)
+    else
+      transaction(this.db, () => {
+        this.logAllStmt.run(run, name)
+        this.resetStmt.run(name)
+      })
   }
 
   flush() {
@@ -198,8 +330,11 @@ class SqliteBackend implements CacheBackend {
     }
     let failures = 0
     let first: { name: string; key: string; error: unknown } | undefined
+    const run = this.run
     for (const r of rows) {
       try {
+        // (logged first: a write whose previous state could not be logged is not made)
+        if (run !== undefined) this.logStmt.run(run, r.name, r.key)
         if (r.value) this.setStmt.run(r.name, r.key, r.value)
         else this.delStmt.run(r.name, r.key)
       } catch (error) {
@@ -243,20 +378,34 @@ function userVersion(db: SqliteDb): number {
  * version.
  */
 function migrate(db: SqliteDb) {
+  transaction(db, () => {
+    if (userVersion(db) === SCHEMA_VERSION) return
+    for (const table of ["cache", "cache_runs", "cache_undo"])
+      db.exec(`DROP TABLE IF EXISTS ${table}`)
+    // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a
+    // WITHOUT ROWID table they would sit in the primary key's b-tree, so the key comparisons of a
+    // lookup read whole records including their overflow pages (misses take 3-4 times as long),
+    // and depending on the value size the file needs up to 2.3 times the space (1.4 times for
+    // remark ASTs)
+    db.exec(
+      "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
+    )
+    // the runs of all processes (AUTOINCREMENT: a later run gets a larger id, ids are not reused)
+    db.exec("CREATE TABLE cache_runs (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+    // the undo log: the state of each key before a run's first write of it (existed = 0: no entry),
+    // until the run is committed
+    db.exec(
+      "CREATE TABLE cache_undo (run INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, existed INTEGER NOT NULL, value BLOB, PRIMARY KEY (run, name, key))",
+    )
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  })
+}
+
+/** runs `fn` in a write transaction (rolled back when it throws) */
+function transaction(db: SqliteDb, fn: () => void) {
   db.exec("BEGIN IMMEDIATE")
   try {
-    if (userVersion(db) !== SCHEMA_VERSION) {
-      db.exec("DROP TABLE IF EXISTS cache")
-      // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a
-      // WITHOUT ROWID table they would sit in the primary key's b-tree, so the key comparisons of a
-      // lookup read whole records including their overflow pages (misses take 3-4 times as long),
-      // and depending on the value size the file needs up to 2.3 times the space (1.4 times for
-      // remark ASTs)
-      db.exec(
-        "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
-      )
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
-    }
+    fn()
     db.exec("COMMIT")
   } catch (e) {
     try {
@@ -274,6 +423,17 @@ function warnWriteFailure(e: unknown) {
   warnedWriteFailure = true
   reporter.warn(
     `The plugin cache could not be written, cache entries are dropped: ${(e as Error)?.message ?? e}`,
+  )
+}
+
+let warnedRotationFailure = false
+
+/** a node persist could not start a new run (lock timeout …): warns once per thread */
+function warnRotationFailure(e: unknown) {
+  if (warnedRotationFailure) return
+  warnedRotationFailure = true
+  reporter.warn(
+    `The plugin cache could not start a new run: ${(e as Error)?.message ?? e}. This run's cache writes become permanent with a later save of its nodes, or are reverted by the next start.`,
   )
 }
 
@@ -314,6 +474,19 @@ class MemoryBackend implements CacheBackend {
   flush() {}
 
   close() {}
+
+  // (nothing is kept for the next run: nothing to revert or commit)
+  run: number | undefined
+
+  startRun() {
+    return 0
+  }
+
+  nextRun() {
+    return undefined
+  }
+
+  commitRun() {}
 }
 
 let warnedOpenFailure = false
@@ -543,6 +716,65 @@ export function persistCaches() {
   // start – threads that switch a new file to WAL at the same time fail with "database is locked")
   if (caches.size) getBackend(cacheRoot)
   for (const backend of backends.values()) backend.flush()
+}
+
+let warnedRunFailure = false
+
+/** the entries of unfinished runs could not be reverted: warns once per thread */
+function warnRunFailure(e: unknown) {
+  if (warnedRunFailure) return
+  warnedRunFailure = true
+  reporter.warn(
+    `The plugin cache could not revert the entries written after the last run that saved its nodes: ${(e as Error)?.message ?? e}. Source plugins may miss content for this run (until \`gatsby clean\`).`,
+  )
+}
+
+/**
+ * Starts the run of the plugin caches in the current cache root (main thread, before plugins use
+ * them): reverts what was written and never committed, then logs this run's writes until
+ * `commitCacheRun`. Returns the number of entries reverted (the caller reports them).
+ */
+export function startCacheRun(): number {
+  const backend = getBackend(cacheRoot)
+  let reverted: number
+  try {
+    reverted = backend.startRun()
+  } catch (e) {
+    // (e.g. another process held the lock for longer than the busy timeout: this run's writes are
+    // permanent once written then)
+    backend.run = undefined
+    warnRunFailure(e)
+    return 0
+  }
+  // (values read before are outdated)
+  if (reverted) lruGeneration++
+  return reverted
+}
+
+/** query workers: logs their writes under the main thread's run (`getCacheRun()` there) */
+export function setCacheRun(run: number | undefined) {
+  if (run !== undefined) getBackend(cacheRoot).run = run
+}
+
+/** the run the writes to the current cache root are logged under */
+export function getCacheRun(): number | undefined {
+  return backends.get(cacheRoot)?.run
+}
+
+/**
+ * Persists the run's nodes with `persist` and then makes the plugin cache writes made before the
+ * call permanent (main thread). A datastore takes its snapshot when persist() is called, so what is
+ * written while it runs (e.g. by a source plugin's refetch) is not in these nodes: it is logged
+ * under a new run id, like all later writes, until the next commit (or reverted by the next start).
+ * Nothing is committed when `persist` throws.
+ */
+export async function commitCacheRun(persist?: () => unknown): Promise<void> {
+  persistCaches()
+  const run = backends.get(cacheRoot)?.nextRun()
+  await persist?.()
+  // (writes what was buffered meanwhile, under the new run)
+  persistCaches()
+  if (run !== undefined) backends.get(cacheRoot)?.commitRun(run)
 }
 
 /**

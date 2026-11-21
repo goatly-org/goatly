@@ -453,7 +453,10 @@ Plugin cache keys are strings or numbers (`1` and `"1"` are the same key); other
 encodes the value right away, so changing the object afterwards changes nothing, and a value that
 can't be encoded makes `cache.set` reject. Don't change an object that `cache.get` returns either:
 the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache stores JSON, so a
-`Date` comes back as a string there and a `Map` as `{}`.)
+`Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
+`cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
+run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
+[Node datastore](#node-datastore)).
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -707,7 +710,10 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
 When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
 may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
-nodes again too.
+nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
+(also with a store without `persist()`, at the same points); what a run wrote after it last
+persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
+next start, so the plugin caches match the nodes that are restored.
 
 ### Logging (pluggable reporter)
 

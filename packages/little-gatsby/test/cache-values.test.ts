@@ -251,9 +251,10 @@ describe("plugin cache database version", () => {
     return new DatabaseSync(path.join(dir, "caches.sqlite"), options)
   }
 
-  // 0: the database of an earlier little-gatsby, with v8 values; 99: a later version
-  it.each([0, 99])(
-    "empties a database of user_version %i (values in another format)",
+  // 0: the database of an earlier little-gatsby, with v8 values; 1: without the undo log; 99: a
+  // later version
+  it.each([0, 1, 99])(
+    "empties a database of user_version %i (tables or values in another format)",
     async (version) => {
       const db = open()
       db.exec(
@@ -272,7 +273,7 @@ describe("plugin cache database version", () => {
       closeCaches()
 
       const raw = open()
-      expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(1)
+      expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(2)
       const keys = raw.prepare("SELECT key FROM cache").all()
       expect(keys.map((row: { key: string }) => row.key)).toEqual(["new"])
       // (with the current version, a value that can't be decoded is a miss)
