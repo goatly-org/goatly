@@ -1,5 +1,6 @@
 import { cloneElement, createElement, isValidElement, type ReactNode } from "react"
 import * as rendererShared from "./renderer-shared"
+import * as rendererServer from "virtual:little-gatsby/renderer-server"
 import {
   renderBody,
   renderDocument,
@@ -15,6 +16,7 @@ import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
 import type { HtmlAttributeCollector } from "./head-tags"
 import { headMarkupParts } from "./head-markup"
+import type { RenderedMarkup, RendererServer } from "./renderers/types"
 
 export interface RenderPageInput {
   pagePath: string
@@ -42,6 +44,22 @@ export interface RenderPageOutput {
 }
 
 const runner = createApiRunner(ssrPlugins)
+/**
+ * The renderer's fast path (`renderBodySync`), in the build's SSR bundle only: develop renders every
+ * page with `renderBody`. Read from a copy of the module namespace: the optional export may be
+ * missing, which Rolldown would warn about for a direct import.
+ */
+const renderBodySync =
+  typeof __LITTLE_GATSBY_SSR_FAST_PATH__ !== "undefined" && __LITTLE_GATSBY_SSR_FAST_PATH__
+    ? ({ ...rendererServer } as Partial<RendererServer>).renderBodySync
+    : undefined
+/**
+ * Templates whose pages keep needing `renderBody` after the fast path, e.g. with data that suspends
+ * on every page: after this many in a row, their pages skip the fast path. (React.lazy only
+ * suspends the first time.)
+ */
+const FAST_PATH_MISSES = 3
+const fastPathMisses = new Map<string, number>()
 const PREAMBLE_PLACEHOLDER = "__little_gatsby_head__"
 /** `"portal"` head mode: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
 const HEAD_REST_PLACEHOLDER = "__little_gatsby_head_rest__"
@@ -146,15 +164,21 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     state: null,
     key: "initial",
   }
-  const staticQueryUsage = new Set<string>(pageData.staticQueryHashes ?? [])
-  const htmlAttributeCollector: HtmlAttributeCollector = { html: {}, body: {} }
-  const bodyComponent = createElement(Root, {
-    initial: { location, pageResources },
-    runner,
-    staticQueryUsage,
-    htmlAttributes: htmlAttributeCollector,
-    wrapRootPathname: pagePath,
-  })
+  // what rendering the page collects: a render the fast path discards leaves nothing behind
+  let staticQueryUsage!: Set<string>
+  let htmlAttributeCollector!: HtmlAttributeCollector
+  const createBodyComponent = () => {
+    staticQueryUsage = new Set(pageData.staticQueryHashes ?? [])
+    htmlAttributeCollector = { html: {}, body: {} }
+    return createElement(Root, {
+      initial: { location, pageResources },
+      runner,
+      staticQueryUsage,
+      htmlAttributes: htmlAttributeCollector,
+      wrapRootPathname: pagePath,
+    })
+  }
+  const bodyComponent = createBodyComponent()
 
   await runner.apiRunnerAsync("replaceRenderer", {
     bodyComponent,
@@ -174,12 +198,29 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   let body = ""
   if (bodyHtml) ({ html: body, head: preamble } = splitBody(bodyHtml))
   else {
-    try {
-      ;({ html: body, head: preamble } = await renderBody(bodyComponent, {
-        ignoreError: isRedirect,
-      }))
-    } catch (e) {
-      if (!isRedirect(e)) throw e
+    // builds: synchronously first; a page that suspends or throws is rendered again with
+    // `renderBody`, which waits for Suspense and reports errors
+    const chunkName = pageData.componentChunkName
+    const misses = fastPathMisses.get(chunkName) ?? 0
+    let rendered: RenderedMarkup | null = null
+    let element: ReactNode = bodyComponent
+    if (renderBodySync && misses < FAST_PATH_MISSES) {
+      rendered = renderBodySync(bodyComponent)
+      if (rendered) {
+        if (misses) fastPathMisses.delete(chunkName)
+      } else {
+        fastPathMisses.set(chunkName, misses + 1)
+        // wrapRootElement and wrapPageElement run again, e.g. for a new style sheet
+        element = createBodyComponent()
+      }
+    }
+    if (rendered) ({ html: body, head: preamble } = rendered)
+    else {
+      try {
+        ;({ html: body, head: preamble } = await renderBody(element, { ignoreError: isRedirect }))
+      } catch (e) {
+        if (!isRedirect(e)) throw e
+      }
     }
   }
 

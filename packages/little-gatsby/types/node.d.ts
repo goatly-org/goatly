@@ -202,6 +202,12 @@ export interface RendererServer {
     element: import("react").ReactNode,
     options: { ignoreError(error: unknown): boolean },
   ): Promise<RenderedMarkup>
+  /**
+   * Optional fast path of builds: renders the app synchronously, or returns `null` (never throws)
+   * when the page needs `renderBody` – it suspends, throws, or the result would differ from
+   * `renderBody`'s. Core then renders the page again with `renderBody` and a new element.
+   */
+  renderBodySync?(element: import("react").ReactNode): RenderedMarkup | null
   splitBody(html: string): RenderedMarkup
   /**
    * Portal head mode: the `Head` export. Core marks the head elements of `html` with

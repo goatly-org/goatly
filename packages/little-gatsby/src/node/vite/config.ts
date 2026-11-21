@@ -14,6 +14,18 @@ import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
+/**
+ * Builds render each page synchronously first; only a page that suspends or throws is rendered
+ * again, with the renderer's `renderBody` (see runtime/ssr.tsx). The default html.js comes from a
+ * string template. `LITTLE_GATSBY_SSR_FAST_PATH=false` renders every page like develop does: for
+ * sites whose components collect state in module scope while they render, which the discarded
+ * render of a page that suspends would leave behind.
+ */
+function ssrFastPath(): boolean {
+  const value = process.env.LITTLE_GATSBY_SSR_FAST_PATH
+  return value !== "false" && value !== "0"
+}
+
 /** Values exposed to the bundle like Gatsby's DefinePlugin globals. */
 export function getDefines(stage: ViteStage): Record<string, string> {
   const { config, program } = store.getState()
@@ -32,6 +44,8 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     // `sideEffects: false` module. Rolldown drops that setup when bundling (Gatsby's webpack
     // SSR build loads such packages from node_modules instead), so provide it here.
     __DEV__: JSON.stringify(!stage.startsWith("build")),
+    // the build's SSR bundle renders pages on the fast path (see ssrFastPath)
+    __LITTLE_GATSBY_SSR_FAST_PATH__: JSON.stringify(stage === "build-html" && ssrFastPath()),
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)

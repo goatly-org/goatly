@@ -361,6 +361,10 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   derived from the client manifest, so bundles are deterministic.
 - No work, no workers: when few queries are dirty they run in the main thread. Starting query workers
   costs time and memory, so they only start when that pays off.
+- Pages render synchronously (`renderToString`); only pages that suspend or throw (and with React 19
+  some pages with Suspense boundaries) take the slower stream render that waits for Suspense (see "How
+  it works"). With the default `html.js` and React 19 the document around the page is written from a
+  string template instead of being rendered with React.
 
 ## Setup
 
@@ -765,6 +769,16 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
   the bundle.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
+- With react-dom, builds render a page with `renderToString` first. A page that suspends (`React.lazy`,
+  `use()`, data libraries in suspense mode), throws or redirects is rendered again with
+  `renderToPipeableStream`, which waits for every Suspense boundary like Gatsby (develop always renders
+  this way). With react-dom 19 so is a page with a Suspense boundary of more than 500 bytes, with a
+  boundary inside another, or with a stylesheet that has a `precedence`: react-dom 19's stream may move
+  such a boundary to the end of the page. The second render starts with a new tree: `wrapRootElement`
+  and `wrapPageElement` run again, so what plugins collect per page there (style sheets, helmet
+  contexts) is not collected twice. State that components collect in module scope while rendering is
+  not reset: `LITTLE_GATSBY_SSR_FAST_PATH=false` renders every page on the stream path. After three
+  pages in a row that needed it, a template's pages go to the stream render directly.
 - Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastores
   [`little-gatsby-datastore-lmdb`](packages/little-gatsby-datastore-lmdb) and

@@ -2,6 +2,8 @@ declare const __PATH_PREFIX__: string
 declare const __BASE_PATH__: string
 declare const __ASSET_PREFIX__: string
 declare const __TRAILING_SLASH__: "always" | "never" | "ignore"
+/** the build's SSR bundle renders on the fast path (see getDefines in node/vite/config.ts) */
+declare const __LITTLE_GATSBY_SSR_FAST_PATH__: boolean | undefined
 
 declare module "virtual:little-gatsby/async-requires" {
   export const components: Record<string, () => Promise<any>>
@@ -59,6 +61,8 @@ declare module "virtual:little-gatsby/renderer" {
 declare module "virtual:little-gatsby/renderer-server" {
   type Server = import("./renderers/types").RendererServer
   export const renderBody: Server["renderBody"]
+  /** optional: may be missing (read it from a copy of the namespace, see ssr.tsx) */
+  export const renderBodySync: Server["renderBodySync"]
   export const splitBody: Server["splitBody"]
   export const renderHead: Server["renderHead"]
   export const renderDocument: Server["renderDocument"]

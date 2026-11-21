@@ -52,6 +52,15 @@ export interface RendererServer {
     element: ReactNode,
     options: { ignoreError(error: unknown): boolean },
   ): Promise<RenderedMarkup>
+  /**
+   * Optional fast path of builds (develop always uses `renderBody`): renders the app synchronously,
+   * or returns `null` when the page needs `renderBody` – it suspends, throws (also a router
+   * redirect), or the result would differ from `renderBody`'s in any other way. Never throws. When
+   * it returns `null`, core discards the render's side effects it knows of (static query usage,
+   * `<html>`/`<body>` attributes) and calls `renderBody` with a new element, so `wrapRootElement`
+   * and `wrapPageElement` run again; errors are reported by that render.
+   */
+  renderBodySync?(element: ReactNode): RenderedMarkup | null
   /** Body markup a `replaceRenderer` plugin rendered itself: splits off what it hoisted. */
   splitBody(html: string): RenderedMarkup
   /**

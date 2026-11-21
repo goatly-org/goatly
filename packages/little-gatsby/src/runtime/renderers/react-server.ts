@@ -1,11 +1,32 @@
 import { Writable } from "node:stream"
-import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server"
+import {
+  renderToPipeableStream,
+  renderToStaticMarkup,
+  renderToString,
+  version,
+} from "react-dom/server"
+import DefaultHtml, { type HtmlProps } from "../default-html"
 import { escapeRawText } from "../head-markup"
 import { splitPreamble } from "../preamble"
+import { renderDefaultDocument } from "./document-template"
 import { LEGACY_REACT } from "./react"
 import type { RendererServer } from "./types"
 
 const REACT18_VIEW_SIZE = 2048
+/** react-dom 19 never writes a completed boundary of at most this many bytes out of place */
+const INLINE_BOUNDARY_BYTES = 500
+/** the start and end of a completed Suspense boundary */
+const BOUNDARY_MARKERS = /<!--(\/?)\$-->/g
+/** not a prerelease of react-dom (see `boundariesInPlace`) */
+const REACT_RELEASE = /^\d+\.\d+\.\d+$/.test(version)
+/**
+ * The build's SSR bundle (a define; off in develop, in unit tests and with
+ * `LITTLE_GATSBY_SSR_FAST_PATH=false`): the default html.js from a string template.
+ */
+const FAST_PATH =
+  typeof __LITTLE_GATSBY_SSR_FAST_PATH__ !== "undefined" && __LITTLE_GATSBY_SSR_FAST_PATH__
+/** the markup `document-template.ts` writes is react-dom 19's */
+const DOCUMENT_TEMPLATE = FAST_PATH && !LEGACY_REACT && version.startsWith("19.")
 
 /**
  * Renders the whole tree, waiting for every Suspense boundary (React.lazy, suspending data), with
@@ -61,6 +82,71 @@ export const renderBody: RendererServer["renderBody"] = (element, { ignoreError 
     })
   }).then(splitBody)
 
+/**
+ * The fast path of builds: the page in one synchronous `renderToString`, which writes the same
+ * markup as `renderBody`'s stream for a page that does not suspend, at a fraction of the cost (no
+ * stream, and react-dom never enables its AsyncLocalStorage). `null` – render the page with
+ * `renderBody` – when it throws (an error, a router redirect, or a component that suspended
+ * outside of any `<Suspense>`) or its boundaries might not be written as the stream writes them
+ * (see `boundariesInPlace`).
+ */
+export const renderBodySync: NonNullable<RendererServer["renderBodySync"]> = (element) => {
+  let html: string
+  try {
+    html = renderToString(element)
+  } catch {
+    return null
+  }
+  if (html.includes("<!--$") && !boundariesInPlace(html)) return null
+  return splitBody(html)
+}
+
+/**
+ * Whether `renderBody`'s stream writes the Suspense boundaries of `html` (`renderToString`'s
+ * markup) as `renderToString` did: completed, in place. Not when a boundary was left to the client
+ * (`<!--$!-->`): something in it suspended or threw.
+ *
+ * react-dom 18 writes completed boundaries in place. react-dom 19's stream writes one out of place
+ * (at the end, moved in by an inline `$RC` script) when it is eligible – more than 500 bytes, or a
+ * `<link rel="stylesheet">` with a `precedence` inside – and the bytes before it reach
+ * `progressiveChunkSize`. Those bytes include the fallbacks React rendered, which
+ * `renderToString`'s markup does not show, so the size of the page says nothing. Hence, with
+ * react-dom 19, no boundary may be eligible:
+ * - every boundary has at most 500 bytes and no boundary in it (whose fallback would count towards
+ *   its size);
+ * - no stylesheet has a precedence (React writes them at the start, marked `data-precedence`,
+ *   wherever they were rendered);
+ * - a react-dom release: prereleases (canary, experimental) also write boundaries with images out of
+ *   place.
+ *
+ * Unbalanced markers (a marker in `dangerouslySetInnerHTML`): not in place.
+ */
+function boundariesInPlace(html: string): boolean {
+  if (html.includes("<!--$!-->") || html.includes("<!--$?-->")) return false
+  if (LEGACY_REACT) return true
+  if (!REACT_RELEASE || html.includes("data-precedence")) return false
+  let start = -1
+  BOUNDARY_MARKERS.lastIndex = 0
+  for (let match; (match = BOUNDARY_MARKERS.exec(html));) {
+    if (!match[1]) {
+      if (start !== -1) return false
+      start = BOUNDARY_MARKERS.lastIndex
+      continue
+    }
+    if (start === -1) return false
+    // (UTF-8: at least one byte per UTF-16 code unit, at most three)
+    const length = match.index - start
+    if (
+      length > INLINE_BOUNDARY_BYTES ||
+      (length * 3 > INLINE_BOUNDARY_BYTES &&
+        Buffer.byteLength(html.slice(start, match.index)) > INLINE_BOUNDARY_BYTES)
+    )
+      return false
+    start = -1
+  }
+  return start === -1
+}
+
 /** React 19 emits the hoisted Head elements at the start of the body markup; React 18 does not hoist */
 export const splitBody: RendererServer["splitBody"] = (html) => {
   if (LEGACY_REACT) return { html, head: "" }
@@ -98,5 +184,11 @@ export function unescapeLegacyRawText(html: string): string {
   )
 }
 
-export const renderDocument: RendererServer["renderDocument"] = (element) =>
-  renderToStaticMarkup(element)
+export const renderDocument: RendererServer["renderDocument"] = (element) => {
+  // builds of sites without src/html.js: a string template, for what it supports
+  if (DOCUMENT_TEMPLATE && element.type === DefaultHtml) {
+    const html = renderDefaultDocument(element.props as HtmlProps)
+    if (html !== null) return html
+  }
+  return renderToStaticMarkup(element)
+}
