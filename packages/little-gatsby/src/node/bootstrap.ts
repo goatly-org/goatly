@@ -233,6 +233,20 @@ function deleteCaches(cacheDir: string, other: string[] = []) {
   setCacheRoot(cacheDir)
 }
 
+/** Whether `dir` has no entries; also when it is missing or not a readable directory. */
+function isMissingOrEmpty(dir: string): boolean {
+  let handle: fs.Dir | undefined
+  try {
+    // (reads one entry, not the whole listing)
+    handle = fs.opendirSync(dir)
+    return handle.readSync() === null
+  } catch {
+    return true
+  } finally {
+    handle?.closeSync()
+  }
+}
+
 async function initDataStore(
   config: ReturnType<typeof normalizeConfig>,
   cacheDir: string,
@@ -330,47 +344,65 @@ async function loadSiteAndPlugins(
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
   const directory = path.resolve(options.directory)
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  const metaFile = path.join(cacheDir, "little-gatsby-cache.json")
+  // like Gatsby: an earlier run's .cache without public/ (e.g. a CI or Docker cache of .cache
+  // only) is incomplete and deleted below. Plugins skip work on cache hits whose results are files
+  // in public/ (remark sub-plugins writing images and linked files). Unlike Gatsby, an empty
+  // public/ counts as missing: a BuildKit cache mount's directory always exists. Checked before
+  // plugins, Vite or the build can write to public/.
+  const publicDirMissing = isMissingOrEmpty(publicDir)
+  // (before plugins use the cache: plugin caches written by an earlier run)
+  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
+    fs.existsSync(path.join(cacheDir, sub)),
+  )
+  const cacheIncomplete = publicDirMissing && (pluginCacheExisted || fs.existsSync(metaFile))
+
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
   await loadEnvFiles(directory, options.command)
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
-  const cacheDir = path.join(directory, ".cache")
-  const publicDir = path.join(directory, "public")
   fs.mkdirSync(cacheDir, { recursive: true })
   setCacheRoot(cacheDir)
-  // (before plugins use the cache: plugin caches written by an earlier run)
-  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
-    fs.existsSync(path.join(cacheDir, sub)),
-  )
+  // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
   releaseCoreUtilsMutexes(cacheDir)
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
   await apiRunnerNode("onPreInit", {})
 
-  // cache invalidation when plugins / config / gatsby-node changed
+  // cache invalidation when plugins / config / gatsby-node changed or public/ is missing or empty
   activity = reporter.activityTimer("initialize cache")
   activity.start()
-  const metaFile = path.join(cacheDir, "little-gatsby-cache.json")
   const cacheKey = computeCacheKey(directory)
   let previousKey: string | undefined
   try {
     previousKey = JSON.parse(fs.readFileSync(metaFile, "utf8")).cacheKey
   } catch {}
   const keyChanged = !!previousKey && previousKey !== cacheKey
-  if (keyChanged) {
+  if (keyChanged)
     reporter.info("We've detected changes to plugins, config or gatsby-node – deleting the cache")
-    deleteCaches(cacheDir, ["data"])
-  }
+  if (cacheIncomplete)
+    reporter.info(
+      "We've detected an incomplete cache (public is missing or empty) – deleting the cache",
+    )
+  const cacheDeleted = keyChanged || cacheIncomplete
+  if (cacheDeleted) deleteCaches(cacheDir, ["data"])
+  // like Gatsby, for both commands: develop writes nothing to public/, and an empty public/ would
+  // delete the cache on every start. (after the deletion, so a run that stops before it still finds
+  // the cache incomplete)
+  fs.mkdirSync(path.join(publicDir, "static"), { recursive: true })
   const ds = await initDataStore(config, cacheDir)
-  const cacheRestored = previousKey === cacheKey && ds.load ? await ds.load() : false
+  const cacheRestored =
+    previousKey === cacheKey && !cacheIncomplete && ds.load ? await ds.load() : false
   // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
   // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
   // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby
   // deletes both when its plugins hash is missing. Stores without persistence keep the caches.)
-  if (!cacheRestored && ds.load && pluginCacheExisted && !keyChanged) {
+  if (!cacheRestored && ds.load && pluginCacheExisted && !cacheDeleted) {
     reporter.info("No nodes were restored from the cache – deleting the plugin caches")
     deleteCaches(cacheDir)
   }

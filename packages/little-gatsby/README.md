@@ -17,6 +17,7 @@ them instead, opt-in and experimental, with
 
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
+npm pkg set 'overrides.gatsby=$gatsby'   # for the Gatsby plugins' peer dependency (see Setup)
 npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
@@ -28,7 +29,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Bundler                         | webpack (+ Babel)                                                                                            | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                            |
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
-| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                                      |
+| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
 | Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                                                               |
 | Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
@@ -167,10 +168,33 @@ Memory at these sizes:
 - The number of query workers depends on the free memory: each one needs about 512 MB (a custom
   store that is not shared between threads: about 1.25 × the main thread's heap plus 256 MB). If the
   configured number doesn't fit, the build uses fewer workers and says so.
-- Worker heap limits apply to the workers themselves (`LITTLE_GATSBY_WORKER_HEAP_MB` overrides
-  them), and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0`
-  for V8's default). Without that, V8 lets a heap with a limit of 2 GB or more grow to
-  about 4× its live size before collecting.
+- Worker threads (query workers and render workers) get an equal share of the free memory among
+  them and the main thread as their heap limit, never less than Node's default (half the memory,
+  up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
+  limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
+  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
+  too, as in plain Node.
+  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
+- Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
+  default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
+  2 GB or more grow to about 4× its live size before collecting.
+- Until the bundles are built, query workers only run page queries (pages whose query result is
+  still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
+  quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
+  query batches are small, later ones follow the size of the results, and pages are rendered in
+  chunks of at most 64 pages or 8 million characters of page data.
+- A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
+  nodes) and collects garbage.
+- A worker that runs out of memory is replaced and the pages it held are built again, those it was
+  building in smaller batches, the third time alone. The replacement gets twice the heap limit, then
+  the main thread's, unless you set one. A page that runs out of memory alone on its third try fails
+  the build with an error that names it. When no query worker can be started any more, the main
+  thread builds the rest.
+- One allocation that doesn't fit (e.g. a huge string) aborts the whole process instead ("FATAL
+  ERROR … JavaScript heap out of memory"): raise the limit of the thread that ran out
+  (`LITTLE_GATSBY_HEAP_LIMIT` for the main thread, `LITTLE_GATSBY_WORKER_HEAP_MB` for workers), or
+  build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
+  `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
@@ -250,8 +274,9 @@ the files that changed, which is what a new image layer (overlayfs copy-up) carr
 | LMDB              |  701 MB | lazily (memory-mapped) |                        < 1 MB |                     701 MB |
 | SQLite            |  591 MB |                 321 MB |                        < 1 MB |                     591 MB |
 
-With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
-builder that keeps it, the default logfile store fits best: an incremental build loads only its
+With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
+--mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
+builder that keeps them, the default logfile store fits best: an incremental build loads only its
 25 MB index (then reads the records it needs) and usually writes only the changed records and an
 index log entry (all live records and a new index when it compacts the file, and a new index when
 the index log gets long), with no required native dependency and the lowest peak PSS. LMDB comes
@@ -259,7 +284,12 @@ close (it reads lazily through the memory map). When the cache travels with the 
 (`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
 file changes on every build, so (almost) the whole store is transferred: 485 MB with the logfile
 store, 591 MB with SQLite and 701 MB with LMDB. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
+(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
+little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
+skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
+and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
+mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
+adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 ### Data from an API
 
@@ -351,11 +381,40 @@ and the `gatsby` CLI resolve to it:
     "gatsby": "npm:little-gatsby@^0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
+  },
+  "overrides": {
+    "gatsby": "$gatsby"
   }
 }
 ```
 
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
+
+`overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
+little-gatsby's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
+has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
+reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
+`.npmrc`, and it turns off npm's peer dependency handling for the whole tree.)
+
+pnpm 11 and later fail the install (`ERR_PNPM_IGNORED_BUILDS`) while dependencies with install
+scripts are neither allowed nor denied: `msgpackr-extract` (msgpackr's optional native decoder) and
+`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use, and of
+[`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)).
+Both install prebuilt binaries as optional dependencies, so their scripts need not run. In
+`pnpm-workspace.yaml`:
+
+```yaml
+allowBuilds:
+  lmdb: false
+  msgpackr-extract: false
+peerDependencyRules:
+  allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
+```
+
+(pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
+about the peer dependency, Bun skips the install scripts. Yarn 4 needs the version in the alias:
+`yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](../../examples/blog).)
 
@@ -366,7 +425,7 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 
 ### Requirements
 
-- Node.js ≥ 22.18 or Bun (tested with 1.4)
+- Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun (tested with 1.4)
 - React 18 or 19 (`react`, `react-dom`)
 
 ### CLI

@@ -42,6 +42,7 @@ const config = (nodeSuffix: string) => `import { isMainThread } from "node:worke
 export default {
   trailingSlash: "always",
   renderWorkers: 2,
+  plugins: ["./vendor/node_modules/cjs-plugin"],
   renderer: {
     name: "marked",
     // a package "imports" entry with only the "import" condition: resolved like import does
@@ -91,6 +92,16 @@ export const replaceRenderer = ({ pathname, bodyComponent, replaceBodyHTMLString
 }
 `,
   "src/templates/wrong.js": `export default "WRONG-ALIAS"\n`,
+  // a CommonJS plugin from node_modules (imported natively, as gatsby-source-filesystem) that
+  // require()s an ES module with imports of its own while the renderer's Node load hook is
+  // registered: Node.js before 22.22.3, 23.x, 24 before 24.11.1 and 25.0 fail ("request for
+  // './node/gql.js' is not in cache" / "module is not linked", nodejs/node#59679 and its
+  // follow-ups), hence the engines range
+  "vendor/node_modules/cjs-plugin/package.json": JSON.stringify({ name: "cjs-plugin" }),
+  "vendor/node_modules/cjs-plugin/gatsby-node.js": `const fs = require("node:fs")
+const { GraphQLString } = require("gatsby/graphql")
+exports.onPostBuild = () => fs.writeFileSync("public/cjs-plugin.txt", GraphQLString.name)
+`,
   "src/pages/index.jsx": `export default function Index() {
   return <h1>Index</h1>
 }
@@ -270,6 +281,10 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
       '<p id="label">7<!-- -->: <!-- -->from-options (node)+!</p>',
     )
     expect(read("node-label.txt")).toBe("from-options (node)+! | cjs")
+  })
+
+  it("loads a CommonJS plugin that requires an ES module while the Node hooks are registered", () => {
+    expect(read("cjs-plugin.txt")).toBe("String")
   })
 
   it("renders the pages again when only an option of the Node hooks changed", () => {

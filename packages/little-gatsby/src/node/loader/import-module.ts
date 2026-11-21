@@ -1,7 +1,9 @@
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
+import type { Rolldown } from "vite"
 import { isBun } from "../utils/runtime"
 import { threadId } from "node:worker_threads"
 
@@ -67,8 +69,23 @@ export async function importModule<T = any>(
   }
 }
 
+let viteRolldown: Promise<typeof Rolldown> | undefined
+
+/**
+ * The rolldown that Vite runs, resolved from Vite's own location. little-gatsby does not depend on
+ * rolldown itself: Vite pins rolldown with a tilde range, so a dependency of our own would install a
+ * second rolldown (with a second ~21 MB native binding) whenever the two ranges drift apart.
+ */
+export function loadViteRolldown(): Promise<typeof Rolldown> {
+  if (!viteRolldown) {
+    const vitePackage = createRequire(import.meta.url).resolve("vite/package.json")
+    viteRolldown = import(pathToFileURL(createRequire(vitePackage).resolve("rolldown")).href)
+  }
+  return viteRolldown
+}
+
 export async function bundleFile(file: string, options: ImportModuleOptions = {}): Promise<string> {
-  const { rolldown } = await import("rolldown")
+  const { rolldown } = await loadViteRolldown()
   const dirnameVar = "__lg_injected_dirname"
   const filenameVar = "__lg_injected_filename"
   const importMetaUrlVar = "__lg_injected_import_meta_url"

@@ -115,6 +115,11 @@ describe("SqliteDataStore", () => {
     for (const _ of ds.iterateNodes()) count++
     expect(count).toBe(5000)
     expect((ds as any).cache.size).toBe(before)
+    // trimCache drops the decoded nodes, reads are unchanged
+    ds.trimCache()
+    expect((ds as any).cache.size).toBe(0)
+    expect((ds.getNode("n0")!.fields as any).slug).toBe("/zero/")
+    expect(ds.getNode("n4999")).toMatchObject({ i: 4999 })
     ds.close()
   })
 

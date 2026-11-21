@@ -27,6 +27,9 @@ export function readManifest(publicDir: string): Manifest {
   return manifest
 }
 
+/** entries of AssetResolver's cache (MDX pages have a component path each: bounded) */
+const CACHE_ENTRIES = 1000
+
 /** Resolves script/modulepreload/stylesheet URLs for page component chunks from the Vite manifest. */
 export class AssetResolver {
   private cache = new Map<string, PageAssets>()
@@ -84,6 +87,7 @@ export class AssetResolver {
       modulePreloads: preloads.map((f) => this.url(f)),
       stylesheets: [...css].map((f) => this.url(f)),
     }
+    if (this.cache.size >= CACHE_ENTRIES) this.cache.clear()
     this.cache.set(cacheKey, assets)
     return assets
   }
