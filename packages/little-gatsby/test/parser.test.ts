@@ -62,7 +62,9 @@ describe("parser (oxc, from the rolldown that Vite runs)", () => {
     const script = `
       import module from "node:module"
       const urls = []
-      module.registerHooks({ resolve(s, c, next) { const r = next(s, c); urls.push(r.url); return r } })
+      // the modules that are loaded (not just resolved: the parser resolves vite/package.json to
+      // find vite's rolldown, and Node 24's resolve hooks also see require.resolve)
+      module.registerHooks({ load(url, c, next) { urls.push(url); return next(url, c) } })
       await import(${JSON.stringify(`${dist}bootstrap.js`)})
       await import(${JSON.stringify(`${dist}build/render-worker.js`)})
       const { getStaticExports } = await import(${JSON.stringify(`${dist}plugins/static-exports.js`)})
