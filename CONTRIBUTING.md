@@ -4,7 +4,7 @@ Thanks for contributing to little-gatsby!
 
 ## Development setup
 
-Requirements: Node.js ≥ 22.18 and pnpm (the version is pinned in `package.json` via `packageManager`).
+Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
 ```bash
 pnpm install

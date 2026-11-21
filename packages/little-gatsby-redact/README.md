@@ -33,7 +33,7 @@ installed).
 
 ## Installation
 
-Requirements: little-gatsby with the `renderer` option, Node.js ≥ 22.18 or Bun 1.4, and
+Requirements: little-gatsby with the `renderer` option, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and
 `@tanstack/redact` **0.3.1** exactly. This package patches Redact's published files (see
 [Fixed by little-gatsby-redact](#fixed-by-little-gatsby-redact)), and the patches are exact edits of
 that version: with another version, a patch that no longer applies is skipped with a warning.

@@ -38,7 +38,7 @@ export default {
   a build on Bun after Node.js, or on another Node.js major version, rebuilds the cache.)
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
-and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
+and Windows (x64, arm64), for Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun. Without a native dependency, the built-in
 logfile store (the default) was about as fast in the 100k-post builds on Node (1–8% faster on
 average, within the spread between rounds), with a lower peak PSS (its anonymous memory was within
 5% of LMDB's);

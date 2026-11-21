@@ -14,7 +14,7 @@ export default {
 ```
 
 - Nodes live in a SQLite database at `.cache/data/nodes.sqlite`. It uses the runtime's built-in SQLite (`node:sqlite` on
-  Node.js ≥ 22.18, `bun:sqlite` on Bun), so there are no native dependencies.
+  Node.js 22.22.3+ / 24.11.1+, `bun:sqlite` on Bun), so there are no native dependencies.
 - Nodes are encoded, when they are set, with the same msgpackr codec as little-gatsby's own stores
   and shared record structures (kept in the database). Only recently used nodes stay decoded in
   memory (an LRU of `cacheSize` nodes, default 10,000, and 2,000 in query workers, which read most
