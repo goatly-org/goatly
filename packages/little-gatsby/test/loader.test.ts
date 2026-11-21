@@ -2,7 +2,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { importModule, normalizeModuleExports } from "../src/node/loader/import-module"
+import {
+  importModule,
+  loadViteRolldown,
+  normalizeModuleExports,
+} from "../src/node/loader/import-module"
 import { loadConfigFile, normalizeConfig } from "../src/node/config"
 
 function tmp() {
@@ -10,6 +14,16 @@ function tmp() {
 }
 
 describe("module loader (TypeScript / ESM / CommonJS)", () => {
+  // a rolldown dependency of our own would install a second rolldown next to Vite's
+  it("bundles with the rolldown that Vite runs", async () => {
+    const { rolldownVersion } = await import("vite")
+    expect((await loadViteRolldown()).VERSION).toBe(rolldownVersion)
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
+    )
+    expect(pkg.dependencies.rolldown).toBeUndefined()
+  })
+
   it("loads TypeScript with enums, extensionless imports and __dirname", async () => {
     const dir = tmp()
     fs.writeFileSync(

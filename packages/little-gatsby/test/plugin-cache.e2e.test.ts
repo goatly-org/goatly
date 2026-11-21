@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
+import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
 
@@ -46,6 +47,40 @@ exports.createPages = async ({ getNodesByType }) => {
 }
 `
 
+/** a plugin whose cache hits skip writing a file to public/ (like remark sub-plugins) */
+const PUBLIC_PLUGIN = `
+const fs = require("fs")
+const path = require("path")
+const run = process.env.CACHE_PROBE_RUN
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
+
+exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDigest }) => {
+  log({ api: "sourceNodes", restored: getNodesByType("Doc").length, token: await cache.get("token") })
+  await cache.set("token", run)
+  actions.createNode({ id: "doc", internal: { type: "Doc", contentDigest: createContentDigest("doc") } })
+}
+exports.createPages = async ({ cache }) => {
+  const copied = await cache.get("copied")
+  log({ api: "createPages", copied })
+  if (copied) return
+  const file = path.join(process.cwd(), "public/static/doc.txt")
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, run)
+  await cache.set("copied", run)
+}
+`
+
+/** with the nodes outside .cache/data, which the deletion keeps: only skipping load() drops them */
+const PUBLIC_CONFIG = `
+const path = require("path")
+const { logFileDataStore } = require("gatsby/node")
+module.exports = {
+  plugins: ["public-probe"],
+  datastore: logFileDataStore({ dir: path.join(__dirname, ".cache/nodes") }),
+}
+`
+
 function createSite(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-plugin-cache-"))
   const write = (file: string, content: string) => {
@@ -67,6 +102,21 @@ function createSite(files: Record<string, string>): string {
   return dir
 }
 
+const buildSite = (site: string, run: string, env: Record<string, string> = {}) =>
+  execFileSync(process.execPath, [bin, "build"], {
+    cwd: site,
+    stdio: "pipe",
+    encoding: "utf8",
+    env: { ...process.env, LITTLE_GATSBY_SILENT: "1", CACHE_PROBE_RUN: run, ...env },
+  })
+const readTrace = (site: string, run: string) =>
+  fs
+    .readFileSync(path.join(site, "trace.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.run === run)
+
 describe("e2e: plugin cache lifecycle", () => {
   let site: string
   beforeAll(() => {
@@ -80,19 +130,8 @@ describe("e2e: plugin cache lifecycle", () => {
     if (site) fs.rmSync(site, { recursive: true, force: true })
   })
 
-  const build = (run: string, env: Record<string, string> = {}) =>
-    execFileSync(process.execPath, [bin, "build"], {
-      cwd: site,
-      stdio: "pipe",
-      env: { ...process.env, LITTLE_GATSBY_SILENT: "1", CACHE_PROBE_RUN: run, ...env },
-    })
-  const trace = (run: string) =>
-    fs
-      .readFileSync(path.join(site, "trace.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
-      .filter((entry) => entry.run === run)
+  const build = (run: string, env: Record<string, string> = {}) => buildSite(site, run, env)
+  const trace = (run: string) => readTrace(site, run)
   const entry = (run: string, api: string) => trace(run).find((e) => e.api === api)
 
   it("runs onPluginInit after the cache was invalidated (like Gatsby)", () => {
@@ -372,5 +411,91 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     expect(next.output).toContain(
       "Reverted 4 plugin cache entries written after the last run that saved its nodes",
     )
+  })
+})
+
+describe("e2e: plugin cache without public/", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": PUBLIC_CONFIG,
+      "plugins/public-probe/package.json": JSON.stringify({
+        name: "public-probe",
+        version: "1.0.0",
+      }),
+      "plugins/public-probe/gatsby-node.js": PUBLIC_PLUGIN,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const entry = (run: string, api: string) => readTrace(site, run).find((e) => e.api === api)
+  const copiedFile = () => path.join(site, "public/static/doc.txt")
+  const message = "an incomplete cache (public is missing or empty)"
+
+  it("deletes the cache when public/ is missing or empty, a warm build keeps it", () => {
+    buildSite(site, "1")
+    expect(entry("1", "createPages").copied).toBeUndefined()
+    expect(fs.readFileSync(copiedFile(), "utf8")).toBe("1")
+    buildSite(site, "2")
+    expect(entry("2", "sourceNodes")).toMatchObject({ restored: 1, token: "1" })
+    expect(entry("2", "createPages").copied).toBe("1")
+    // e.g. a CI or Docker cache of .cache only: the plugin's cache hit would skip the file
+    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    expect(buildSite(site, "3", { LITTLE_GATSBY_SILENT: "" })).toContain(message)
+    // nodes and plugin caches are gone (as with a changed cache key)
+    expect(entry("3", "sourceNodes")).toMatchObject({ restored: 0 })
+    expect(entry("3", "sourceNodes").token).toBeUndefined()
+    expect(entry("3", "createPages").copied).toBeUndefined()
+    expect(fs.readFileSync(copiedFile(), "utf8")).toBe("3")
+    // and kept again by the next build
+    buildSite(site, "4")
+    expect(entry("4", "sourceNodes")).toMatchObject({ restored: 1, token: "3" })
+    expect(entry("4", "createPages").copied).toBe("3")
+    // an empty public/ counts as missing (e.g. a new or pruned BuildKit cache mount for public)
+    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    fs.mkdirSync(path.join(site, "public"))
+    expect(buildSite(site, "5", { LITTLE_GATSBY_SILENT: "" })).toContain(message)
+    expect(entry("5", "sourceNodes")).toMatchObject({ restored: 0 })
+    expect(entry("5", "sourceNodes").token).toBeUndefined()
+    expect(entry("5", "createPages").copied).toBeUndefined()
+    expect(fs.readFileSync(copiedFile(), "utf8")).toBe("5")
+  })
+
+  it("bootstrap creates public/static, so develop's next start keeps the cache", () => {
+    for (const dir of [".cache", "public"])
+      fs.rmSync(path.join(site, dir), { recursive: true, force: true })
+    // develop's bootstrap and its persistState on close, without the server (no createPages)
+    const start = (run: string) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const { bootstrap, persistState } = await import(${JSON.stringify(
+            pathToFileURL(path.join(pkgDir, "dist/node/bootstrap.js")).href,
+          )})
+await bootstrap({ directory: process.cwd(), command: "develop", skipPages: true })
+await persistState()
+process.exit(0)`,
+        ],
+        {
+          cwd: site,
+          stdio: "pipe",
+          env: {
+            ...process.env,
+            NODE_ENV: "development",
+            LITTLE_GATSBY_SILENT: "1",
+            CACHE_PROBE_RUN: run,
+          },
+        },
+      )
+    start("d1")
+    expect(entry("d1", "sourceNodes").token).toBeUndefined()
+    expect(fs.readdirSync(path.join(site, "public"))).toEqual(["static"])
+    // the next start does not find the cache incomplete
+    start("d2")
+    expect(entry("d2", "sourceNodes")).toMatchObject({ restored: 1, token: "d1" })
   })
 })
