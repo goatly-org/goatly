@@ -124,4 +124,87 @@ describe("pluginOptionsSchema", () => {
       load([{ resolve: "plugin-mdx-like", options: { gatsbyRemarkPlugins: [42] } }]),
     ).rejects.toThrow(/Invalid plugin options for "plugin-mdx-like"[\s\S]*gatsbyRemarkPlugins\[0\]/)
   })
+
+  it("validates schemas built with the plugin's own copy of Joi (another version)", async () => {
+    freshState()
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { plugin, load } = site()
+    // e.g. `import { Joi } from "gatsby-plugin-utils"` (Joi 17) instead of the `Joi` argument
+    const joi17 = createRequire(import.meta.url).resolve("joi-17")
+    plugin(
+      "own-joi",
+      `const Joi = require(${JSON.stringify(joi17)})
+      exports.pluginOptionsSchema = () => Joi.object({ count: Joi.number().default(1), label: Joi.string() })`,
+    )
+
+    const plugins = await load([{ resolve: "own-joi", options: { label: "x", extra: true } }])
+    expect(plugins.find((p) => p.name === "own-joi")!.pluginOptions).toMatchObject({
+      count: 1,
+      label: "x",
+      extra: true,
+    })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/unknown plugin options for "own-joi": extra/),
+    )
+    expect(warn).not.toHaveBeenCalledWith(expect.stringMatching(/invalid options schema/))
+
+    await expect(load([{ resolve: "own-joi", options: { count: "many" } }])).rejects.toThrow(
+      /Invalid plugin options for "own-joi"[\s\S]*"count" must be a number/,
+    )
+    // sub-plugins are rejected as for any schema without `plugins`
+    await expect(load([{ resolve: "own-joi", options: { plugins: ["own-joi"] } }])).rejects.toThrow(
+      /"plugins" must contain 0 items/,
+    )
+  })
+
+  it("warns and skips validation for a schema that isn't a Joi object schema", async () => {
+    const joi17 = createRequire(import.meta.url).resolve("joi-17")
+    const cases = {
+      "returns-nothing": "() => undefined",
+      "returns-plain-object": "() => ({ type: 'object', $_root: {} })",
+      "returns-string-schema": "({ Joi }) => Joi.string()",
+      "returns-own-joi-string": `() => require(${JSON.stringify(joi17)}).string()`,
+    }
+    for (const [name, schema] of Object.entries(cases)) {
+      freshState()
+      const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+      const { plugin, load } = site()
+      plugin(name, `exports.pluginOptionsSchema = ${schema}`)
+      const plugins = await load([{ resolve: name, options: { anything: 1 } }])
+      expect(plugins.find((p) => p.name === name)!.pluginOptions, name).toMatchObject({
+        anything: 1,
+      })
+      expect(warn, name).toHaveBeenCalledWith(
+        `Plugin "${name}" has an invalid options schema so we cannot verify your configuration for it.`,
+      )
+      vi.restoreAllMocks()
+    }
+  })
+
+  it("rejects sub-plugins for a plugin whose schema doesn't declare `plugins`, as Gatsby does", async () => {
+    freshState()
+    vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { plugin, load } = site()
+    plugin("no-sub", `exports.pluginOptionsSchema = ({ Joi }) => Joi.object({ a: Joi.number() })`)
+    plugin(
+      "with-sub",
+      `exports.pluginOptionsSchema = ({ Joi }) => Joi.object({ plugins: Joi.array() })`,
+    )
+    plugin("child")
+
+    await expect(load([{ resolve: "no-sub", options: { plugins: ["child"] } }])).rejects.toThrow(
+      /Invalid plugin options for "no-sub"[\s\S]*"plugins" must contain 0 items/,
+    )
+    // an empty list (what every plugin gets by default) still passes
+    const empty = await load([{ resolve: "no-sub", options: { a: 1 } }])
+    expect(empty.find((p) => p.name === "no-sub")!.pluginOptions).toMatchObject({
+      a: 1,
+      plugins: [],
+    })
+    // a schema that declares `plugins` keeps loading them as sub-plugins
+    const withSub = await load([{ resolve: "with-sub", options: { plugins: ["child"] } }])
+    const parent = withSub.find((p) => p.name === "with-sub")!
+    expect(parent.subPluginPaths).toEqual(["plugins"])
+    expect(parent.pluginOptions.plugins).toMatchObject([{ name: "child", isSubPlugin: true }])
+  })
 })
