@@ -17,6 +17,7 @@ them instead, opt-in and experimental, with
 
 ```bash
 # in an existing Gatsby site: install little-gatsby under the name "gatsby"
+npm pkg set 'overrides.gatsby=$gatsby'   # for the Gatsby plugins' peer dependency (see Setup)
 npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
@@ -28,7 +29,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Bundler                         | webpack (+ Babel)                                                                                            | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                            |
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
-| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js ≥ 22.18 and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                                      |
+| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
 | Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                                                               |
 | Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
@@ -374,11 +375,40 @@ and the `gatsby` CLI resolve to it:
     "gatsby": "npm:little-gatsby@^0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
+  },
+  "overrides": {
+    "gatsby": "$gatsby"
   }
 }
 ```
 
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
+
+`overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
+little-gatsby's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
+has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
+reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
+`.npmrc`, and it turns off npm's peer dependency handling for the whole tree.)
+
+pnpm 11 and later fail the install (`ERR_PNPM_IGNORED_BUILDS`) while dependencies with install
+scripts are neither allowed nor denied: `msgpackr-extract` (msgpackr's optional native decoder) and
+`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use, and of
+[`little-gatsby-datastore-lmdb`](packages/little-gatsby-datastore-lmdb)).
+Both install prebuilt binaries as optional dependencies, so their scripts need not run. In
+`pnpm-workspace.yaml`:
+
+```yaml
+allowBuilds:
+  lmdb: false
+  msgpackr-extract: false
+peerDependencyRules:
+  allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
+```
+
+(pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
+about the peer dependency, Bun skips the install scripts. Yarn 4 needs the version in the alias:
+`yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)
 
@@ -389,7 +419,7 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 
 ### Requirements
 
-- Node.js ≥ 22.18 or Bun (tested with 1.4)
+- Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun (tested with 1.4)
 - React 18 or 19 (`react`, `react-dom`)
 
 ### CLI

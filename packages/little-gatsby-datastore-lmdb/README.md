@@ -38,11 +38,15 @@ export default {
   a build on Bun after Node.js, or on another Node.js major version, rebuilds the cache.)
 
 `lmdb` is a native module with prebuilt binaries for Linux (x64, arm64, arm), macOS (x64, arm64)
-and Windows (x64, arm64), for Node.js ≥ 22.18 and Bun. Without a native dependency, the built-in
+and Windows (x64, arm64), for Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun. Without a native dependency, the built-in
 logfile store (the default) was about as fast in the 100k-post builds on Node (1–8% faster on
 average, within the spread between rounds), with a lower peak PSS (its anonymous memory was within
 5% of LMDB's);
 [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite) is the other option.
+
+`lmdb`'s install script only compiles it when no prebuilt binary matches. pnpm 11 and later fail
+the install while that script is neither allowed nor denied: add `lmdb: false` to `allowBuilds` in
+`pnpm-workspace.yaml` (see [little-gatsby's setup](../../README.md#drop-in-recommended)).
 
 Options: `file` (database path), `cacheSize` (decoded nodes per thread).
 
