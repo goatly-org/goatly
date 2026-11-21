@@ -1,5 +1,5 @@
 import path from "node:path"
-import MagicString from "magic-string"
+import { MagicString } from "magic-string"
 import { parseSync, Visitor } from "oxc-parser"
 import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
