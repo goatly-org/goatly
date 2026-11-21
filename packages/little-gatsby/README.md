@@ -697,7 +697,10 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
 When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
 may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
-nodes again too.
+nodes again too. A datastore without `load()` (e.g. a custom in-memory store) starts empty on every
+run while the plugin caches are kept, so source plugins that keep a sync token in their cache can
+miss content. little-gatsby warns when such a run finds the plugin caches of an earlier run. Use a
+store that restores its nodes or run `gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 
