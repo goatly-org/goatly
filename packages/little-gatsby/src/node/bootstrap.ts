@@ -23,6 +23,13 @@ import {
 import type { TypeMetadata } from "./schema/infer"
 import { clearQueryEngineCaches } from "./schema/query-engine"
 import { deleteNode } from "./actions"
+import {
+  sitePageNodesCreated,
+  startSitePageNodes,
+  startWorkerSitePageNodes,
+  withoutSitePageReads,
+  writeSitePageRecord,
+} from "./site-page-nodes"
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
@@ -206,7 +213,10 @@ function deleteStaleNodes() {
   if (stale.length) reporter.verbose(`Deleted ${stale.length} stale nodes`)
 }
 
-/** SitePage nodes of pages that were not created again (unchanged pages keep their node) */
+/**
+ * SitePage nodes of pages that were not created again (unchanged pages keep their node) – all of
+ * them while SitePage nodes aren't created (the persisted nodes of a build that read them).
+ */
 function deleteOrphanSitePages() {
   const { pages } = store.getState()
   const ds = getDataStore()
@@ -214,13 +224,21 @@ function deleteOrphanSitePages() {
     typeof ds.getNodeIdsByType === "function"
       ? ds.getNodeIdsByType("SitePage")
       : [...ds.iterateNodesByType("SitePage")].map((n) => n.id)
+  const created = sitePageNodesCreated()
   let deleted = 0
-  for (const id of ids) {
-    if (id.startsWith("SitePage ") && pages.has(id.slice("SitePage ".length))) continue
-    deleteNode(id, { name: "internal-data-bridge" })
-    deleted++
-  }
-  if (deleted) reporter.verbose(`Deleted ${deleted} SitePage nodes of removed pages`)
+  withoutSitePageReads(() => {
+    for (const id of ids) {
+      if (created && id.startsWith("SitePage ") && pages.has(id.slice("SitePage ".length))) continue
+      deleteNode(id, { name: "internal-data-bridge" })
+      deleted++
+    }
+  })
+  if (deleted)
+    reporter.verbose(
+      created
+        ? `Deleted ${deleted} SitePage nodes of removed pages`
+        : `Deleted ${deleted} SitePage nodes: the previous build did not read them`,
+    )
 }
 
 /** Deletes the plugin caches (`cache`, `getCache`) and the given other entries of `.cache`. */
@@ -388,6 +406,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     store.getState().status.LAST_NODE_COUNTER = max
     reporter.verbose(`Restored ${ds.countNodes()} nodes from cache`)
   }
+  // SitePage nodes: created from the start when the build that persisted the nodes read them
+  startSitePageNodes({ cacheDir, restored: cacheRestored })
   fs.rmSync(generationFile(cacheDir), { force: true })
   setInferenceBaseline(restoredGeneration ? readInferenceState(cacheDir) : undefined)
   fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
@@ -480,6 +500,8 @@ export async function bootstrapWorker(options: {
    * here could give other options (e.g. a random id), and the HTML cache key uses the main thread's
    */
   renderer?: RendererDescriptor | null
+  /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
+  sitePageNodes?: boolean
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -500,6 +522,7 @@ export async function bootstrapWorker(options: {
     const ds = await initDataStore(config, cacheDir)
     if (!ds.load || !(await ds.load()))
       throw new Error("query worker: could not load the node snapshot")
+    startWorkerSitePageNodes({ available: options.sitePageNodes !== false })
     clearQueryEngineCaches()
     // (as in the main thread: with the nodes restored)
     await apiRunnerNode("onPluginInit", {})
@@ -535,6 +558,7 @@ export async function persistState(generation?: string) {
   }
   persistCaches()
   await getDataStore().persist?.()
+  if (cacheDir) writeSitePageRecord(cacheDir)
   if (generation) {
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
     writeInferenceState(cacheDir, generation)

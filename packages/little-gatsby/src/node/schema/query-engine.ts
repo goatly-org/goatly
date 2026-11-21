@@ -11,7 +11,7 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
 } from "../gql"
-import { getDataStore, getDataStoreGeneration } from "../datastore"
+import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
 import { trackInlineObjects } from "./inline-objects"
 import { emitter, getTypesTick } from "../redux"
@@ -669,6 +669,7 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   if (!type) throw new Error(`Unknown type "${String(args.type)}"`)
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
+  readingNodesOfTypes(typeNames)
   const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
   const { nodes, deps } = await runQueryInternal(args, rc, type, typeNames)
   if (tracked) {
@@ -1273,6 +1274,7 @@ export async function runQueryIds(args: RunQueryArgs, rc: ResolveContext): Promi
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
   if (!isLazyStore()) return (await runQuery(args, rc)).map((n) => n.id)
+  readingNodesOfTypes(typeNames)
   const { ids, deps } = await runLazyQueryIds(args, rc, type, typeNames)
   const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
   if (tracked) {

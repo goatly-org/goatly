@@ -5,11 +5,18 @@ import { afterAll, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
-import { getDataStore, getNode, setDataStore, type DataStore } from "../src/node/datastore"
+import {
+  getDataStore,
+  getNode,
+  getNodesByType,
+  setDataStore,
+  type DataStore,
+} from "../src/node/datastore"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
+import { readSitePageNodes } from "../src/node/site-page-nodes"
 
 /**
  * The query engine's caches (per-type stamps, value indexes, result caches, materialized views)
@@ -202,7 +209,19 @@ function asEager(target: DataStore): DataStore {
   })
 }
 
-async function scenario(storeKind: "eager" | "logfile" | "sqlite", seed: number, fresh: boolean) {
+/**
+ * when the SitePage nodes the queries read are created: by createPage from the start, or in one
+ * batch for the pages created so far by a read before the schema is built (the schema infers their
+ * fields: there is no data bridge here)
+ */
+type SitePages = "up front" | "before the schema"
+
+async function scenario(
+  storeKind: "eager" | "logfile" | "sqlite",
+  seed: number,
+  fresh: boolean,
+  sitePages: SitePages,
+) {
   // (a logfile store of its own)
   freshState([site])
   let sqlite: SqliteDataStore | undefined
@@ -215,6 +234,7 @@ async function scenario(storeKind: "eager" | "logfile" | "sqlite", seed: number,
     setDataStore(sqlite as any)
   } else if (storeKind === "eager") setDataStore(asEager(getDataStore()))
   clearQueryEngineCaches()
+  if (sitePages === "up front") readSitePageNodes("the queries")
   const r = rng(seed)
   const { createNode, deleteNode, createParentChildLink } = actionsFor("src")
   const { createNodeField } = actionsFor("fields", "onCreateNode")
@@ -271,6 +291,10 @@ async function scenario(storeKind: "eager" | "logfile" | "sqlite", seed: number,
     }
     type Note implements Node & Entry { title: String n: Int cat: String tags: [String] }
   `)
+  if (sitePages === "before the schema") {
+    expect(getDataStore().countNodes("SitePage")).toBe(0)
+    expect(getNodesByType("SitePage").length).toBeGreaterThan(0)
+  }
   let schema = await buildSchema()
 
   const exec = (query: string, vars: Record<string, unknown>, dependencies?: QueryDependencies) =>
@@ -344,13 +368,16 @@ async function scenario(storeKind: "eager" | "logfile" | "sqlite", seed: number,
 }
 
 describe("query engine caches", () => {
-  for (const seed of [1, 7]) {
-    it(`give the results and dependencies of a fresh engine (seed ${seed})`, async () => {
-      const eager = await scenario("eager", seed, false)
-      expect(eager).toEqual(await scenario("eager", seed, true))
+  for (const [seed, sitePages] of [
+    [1, "up front"],
+    [7, "before the schema"],
+  ] as const) {
+    it(`give the results and dependencies of a fresh engine (seed ${seed}, SitePage nodes ${sitePages})`, async () => {
+      const eager = await scenario("eager", seed, false, sitePages)
+      expect(eager).toEqual(await scenario("eager", seed, true, sitePages))
       for (const store of ["logfile", "sqlite"] as const) {
-        const lazy = await scenario(store, seed, false)
-        expect(lazy).toEqual(await scenario(store, seed, true))
+        const lazy = await scenario(store, seed, false, sitePages)
+        expect(lazy).toEqual(await scenario(store, seed, true, sitePages))
         // the lazy path returns what the eager path returns
         expect(lazy).toEqual(eager)
       }

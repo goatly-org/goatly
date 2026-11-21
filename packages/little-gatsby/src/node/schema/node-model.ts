@@ -1,5 +1,6 @@
 import { isAbstractType, type GraphQLNamedType, type GraphQLSchema } from "../gql"
-import { getDataStore, getNode } from "../datastore"
+import { getDataStore, getNode, readingAllNodes, readingNodesOfTypes } from "../datastore"
+import { withSitePageType } from "../site-page-nodes"
 import type { Node } from "../types"
 import {
   getNodeTypeNames,
@@ -104,11 +105,13 @@ export class LocalNodeModel {
     const ds = getDataStore()
     if (!args.type) {
       this.dependencies?.addConnection(ALL_TYPES)
+      readingAllNodes("nodeModel.getAllNodes()")
       return ds.getNodes()
     }
     const t = this.resolveType(args.type)
     if (!t) return []
     const typeNames = getNodeTypeNames(t, this.schema)
+    readingNodesOfTypes(typeNames)
     for (const n of typeNames) this.dependencies?.addConnection(n)
     return typeNames.flatMap((n) => ds.getNodesByType(n))
   }
@@ -169,7 +172,7 @@ export class LocalNodeModel {
   }
 
   getTypes(): string[] {
-    return getDataStore().getTypes()
+    return withSitePageType(getDataStore().getTypes())
   }
 
   trackPageDependencies<T>(

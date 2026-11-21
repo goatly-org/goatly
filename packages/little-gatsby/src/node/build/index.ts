@@ -25,10 +25,11 @@ import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import { persistCaches } from "../cache"
-import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
+import { createQueryWorkers, mergeRunResults, type QueryWorkers } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
+  applyNodeChanges,
   classifyPages,
   createQueryState,
   currentNodeStates,
@@ -52,6 +53,13 @@ import {
 } from "../utils/memory"
 import type { Page } from "../types"
 import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
+import {
+  materializedChanges,
+  readSitePageNodes,
+  sitePageNodesCreated,
+  sitePageNodesDependedOn,
+  sitePageNodesWereRead,
+} from "../site-page-nodes"
 
 export interface BuildOptions {
   directory: string
@@ -282,7 +290,26 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })
   const nextQueries = createQueryState(schemaHash, current.states, current.count)
   // nodes changed after this point (resolvers, onPostBuild) are not in these digests
-  const changesAtSnapshot = getNodeChangeCount()
+  let changesAtSnapshot = getNodeChangeCount()
+  let materializedAtSnapshot = materializedChanges()
+  /**
+   * Adds the node changes since the digests were taken to them when they are all SitePage nodes
+   * created for the pages by their first read (e.g. a query in a worker, gatsby-plugin-sitemap in
+   * onPostBuild): no query that ran before read these nodes. False when other nodes changed.
+   */
+  const takeMaterializedChanges = () => {
+    const changes = getNodeChangeCount() - changesAtSnapshot
+    if (changes === 0) return true
+    if (changes !== materializedChanges() - materializedAtSnapshot) return false
+    nextQueries.nodeCount = applyNodeChanges(
+      nextQueries.nodes,
+      nextQueries.nodeCount ?? Object.keys(nextQueries.nodes).length,
+      takeNodeChanges(),
+    )
+    changesAtSnapshot = getNodeChangeCount()
+    materializedAtSnapshot = materializedChanges()
+    return true
+  }
   const { dirty, clean, queryHashes, reason } = classifyPages({
     pages,
     componentQueries,
@@ -334,7 +361,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // (set by both paths – the main-thread path for leftovers of the parallel one uses its setup)
   let setup!: RenderSetup
   let skipped = 0
-  /** pages query workers did not build (no worker could be started any more) */
+  /**
+   * pages query workers did not build (no worker could be started any more, or their queries read
+   * SitePage nodes the workers didn't have)
+   */
   let leftovers: WorkItem[] = []
   let rendered = 0
   let renderErrors: RenderError[] = []
@@ -382,6 +412,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         : `starting ${workerPlan.count} query workers`
     progress.setStatus(liveStatus())
     progress.start()
+    // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
+    // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
+    const sitePageNodes = sitePageNodesCreated()
     await ds.persist!()
     persistCaches()
     // the workers rebuild the schema from the same nodes: give them the inference results
@@ -403,18 +436,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       if (index === undefined) queryIndex.set(query, (index = queryTexts.push(query) - 1))
       workerQueries[componentPath] = index
     }
-    const queryWorkers: QueryWorkers = createQueryWorkers(
-      workerPlan.count,
-      {
-        directory: program.directory,
-        prefixPaths: program.prefixPaths,
-        queryTexts,
-        componentQueries: workerQueries,
-        inferenceFile: inference ? inferenceFile : undefined,
-        renderer: getRendererDescriptor() ?? null,
-      },
-      { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
-    )
     const setupPromise = bundlePromise.then(prepareRender)
     const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
       renderer: s.rendererOptions,
@@ -435,38 +456,73 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         resultHash: nextQueries.pages[page.path]!.r,
         previous: previous?.pages[page.path],
       })
-    let workerTimings: QueryWorkersTimings
-    let queriesRun: number
-    let recovered = 0
-    try {
-      const res = await queryWorkers.run(items, renderJob, {
-        onQueried: (n) => {
-          queried += n
-          progress.setStatus(liveStatus())
+    let startedWorkers = 0
+    /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
+    const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+      const queryWorkers: QueryWorkers = createQueryWorkers(
+        workerPlan.count,
+        {
+          directory: program.directory,
+          prefixPaths: program.prefixPaths,
+          queryTexts,
+          componentQueries: workerQueries,
+          inferenceFile: inference ? inferenceFile : undefined,
+          renderer: getRendererDescriptor() ?? null,
+          sitePageNodes: withSitePages,
         },
-        onRendered: (n) => progress.tick(n),
-      })
-      setup = await setupPromise
-      reportQueryErrors(res.queryErrors)
-      for (const q of res.queries) recordQuery(q)
-      queriesRun = res.queries.length
-      workerTimings = res.timings
-      Object.assign(nextState.pages, res.render.digests)
-      skipped = res.render.skipped
-      rendered = res.render.rendered
-      renderErrors = res.render.errors
-      leftovers = res.unfinished
-      recovered = res.recovered
-    } finally {
-      await queryWorkers.close()
+        { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
+      )
+      startedWorkers ||= queryWorkers.size
+      try {
+        return await queryWorkers.run(work, renderJob, {
+          onQueried: (n) => {
+            queried += n
+            progress.setStatus(liveStatus())
+          },
+          onRendered: (n) => progress.tick(n),
+        })
+      } finally {
+        await queryWorkers.close()
+      }
     }
+    let res = await runWorkers(items, sitePageNodes)
+    // SitePage nodes read in a worker: created now (and up front by the next build)
+    if (res.sitePagesRead || res.deferred.length)
+      readSitePageNodes("a page query in a query worker")
+    // the pages the workers left because their queries read SitePage nodes the workers didn't have:
+    // built again with the nodes – in workers when there are many, else in the main thread (below)
+    const rebuilt = res.deferred.length
+    const again = rebuilt >= parallelQueryThreshold(pages.length)
+    if (rebuilt)
+      reporter.info(
+        `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
+      )
+    if (again) {
+      await ds.persist!()
+      res = mergeRunResults(res, await runWorkers(res.deferred, true))
+    }
+    setup = await setupPromise
+    reportQueryErrors(res.queryErrors)
+    for (const q of res.queries) recordQuery(q)
+    const queriesRun = res.queries.length
+    const workerTimings = res.timings
+    Object.assign(nextState.pages, res.render.digests)
+    skipped = res.render.skipped
+    rendered = res.render.rendered
+    renderErrors = res.render.errors
+    leftovers = res.unfinished
+    const deferredItems = res.deferred
+    // (the pages left to the main thread are counted there)
+    progress.total = pages.length - leftovers.length - deferredItems.length
     progress.setStatus(
       [
-        `${queryWorkers.size} workers`,
+        `${startedWorkers} workers`,
         `${queriesRun} queries`,
         skipped && `${skipped} unchanged`,
-        recovered && `${recovered} out of memory`,
-        leftovers.length && `${leftovers.length} left to the main thread`,
+        res.recovered && `${res.recovered} out of memory`,
+        again && `${rebuilt} again with SitePage nodes`,
+        leftovers.length + deferredItems.length &&
+          `${leftovers.length + deferredItems.length} left to the main thread`,
       ]
         .filter(Boolean)
         .join(", "),
@@ -481,7 +537,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         start,
         end: stepEnd,
         persistMs,
-        workers: queryWorkers.size,
+        workers: startedWorkers,
         timings: workerTimings,
         queries: queriesRun,
         rendered,
@@ -506,10 +562,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       reporter.warn(
         `Building ${leftovers.length} page(s) in the main thread: no query worker could be started any more.`,
       )
+    leftovers = [...leftovers, ...deferredItems]
   }
   if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------
-    // (or the pages query workers left: no worker could be started any more)
+    // (or the pages query workers left)
     const queryPages = parallel
       ? leftovers.filter((item) => item.resultHash === undefined).map((item) => item.page)
       : dirty
@@ -674,8 +731,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
   // the node digests belong to the nodes persisted at the end of this build – unless nodes changed
   // after they were taken (then the next build compares all nodes)
-  let generation: string | undefined =
-    getNodeChangeCount() === changesAtSnapshot ? randomUUID() : undefined
+  let generation: string | undefined = takeMaterializedChanges() ? randomUUID() : undefined
   await writeQueryState(queryStateFile, { ...nextQueries, generation })
   fs.writeFileSync(
     path.join(program.cacheDir, "match-paths.json"),
@@ -703,9 +759,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   segments.until("postBuild")
 
   if (generation && getNodeChangeCount() !== changesAtSnapshot) {
-    generation = undefined
-    await writeQueryState(queryStateFile, nextQueries)
+    // (e.g. gatsby-plugin-sitemap's query of SitePage nodes)
+    if (takeMaterializedChanges())
+      await writeQueryState(queryStateFile, { ...nextQueries, generation })
+    else {
+      generation = undefined
+      await writeQueryState(queryStateFile, nextQueries)
+    }
   }
+  // queries that depend on SitePage nodes want them in the next build, also when they don't run
+  if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
   const tEnd = performance.now()
   timings.total = tEnd - t0
