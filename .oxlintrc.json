@@ -35,6 +35,7 @@
     "**/dist/**",
     "**/public/**",
     "**/.cache/**",
+    "packages/little-gatsby/types/vendor/**",
     "**/node_modules/**",
     "examples/benchmark/content/**",
     "examples/benchmark-api/data/**",
