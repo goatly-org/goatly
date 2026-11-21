@@ -1,14 +1,41 @@
 import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 const site = path.resolve(import.meta.dirname, "../../../examples/blog")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
+const envFile = path.join(site, "src/gatsby-graphql-env.d.ts")
+const tsrs = path.resolve(import.meta.dirname, "../../../node_modules/.bin/tsrs")
+/** the committed GraphQL types of the blog */
+let committedEnv: string | undefined
 
 describe("e2e: building the example blog with real Gatsby plugins", () => {
+  afterAll(() => {
+    // (a build that didn't write it again would leave the committed file deleted)
+    if (committedEnv !== undefined && !fs.existsSync(envFile))
+      fs.writeFileSync(envFile, committedEnv)
+  })
   beforeAll(() => {
+    // the committed file (the one on disk, where git is not available)
+    try {
+      committedEnv = execFileSync(
+        "git",
+        ["show", "HEAD:examples/blog/src/gatsby-graphql-env.d.ts"],
+        {
+          cwd: site,
+          encoding: "utf8",
+          stdio: "pipe",
+        },
+      )
+    } catch {
+      try {
+        committedEnv = fs.readFileSync(envFile, "utf8")
+      } catch {}
+    }
+    // the build writes it again (the test compares it with the committed one)
+    fs.rmSync(envFile, { force: true })
     fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
     fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
     execFileSync(process.execPath, [bin, "build"], {
@@ -67,5 +94,51 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toMatch(/<link rel="modulepreload" href="\/assets\/[^"]+\.js"/)
     expect(html).toMatch(/<script type="module" src="\/assets\/app-[^"]+\.js"/)
     expect(html).toContain('window.pagePath="/"')
+  })
+
+  it("generates the GraphQL types of graphql() documents (gql.tada) into src/gatsby-graphql-env.d.ts", () => {
+    // (written by the build: removed before it)
+    expect(fs.existsSync(envFile)).toBe(true)
+    const env = fs.readFileSync(envFile, "utf8")
+    expect(env).toContain("interface GatsbyGraphQLTypes {")
+    expect(env).toContain("'MarkdownRemarkFrontmatter': { kind: 'OBJECT';")
+    // the fragment of the page query in src/templates/blog-post.tsx, global like in Gatsby
+    expect(env).toMatch(/"PostLink": readonly \["fragment PostLink on MarkdownRemark \{/)
+    // deterministic, and the committed file is up to date (commit it after changing the example)
+    expect(env).toBe(committedEnv)
+  })
+
+  it("type checks the site with the generated types", () => {
+    // a probe of the inferred types, in .cache (outside the site's tsconfig and the dev watcher)
+    const dir = path.join(site, ".cache/typecheck")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "../../tsconfig.json", include: ["probe.ts", "../../src"] }),
+    )
+    fs.writeFileSync(
+      path.join(dir, "probe.ts"),
+      `import type { ResultOf, VariablesOf } from "gatsby"
+import type { pageQuery } from "../../src/templates/blog-post"
+type Data = ResultOf<typeof pageQuery>
+const title: string = ({} as Data).markdownRemark!.frontmatter!.title
+const date: string | null = ({} as Data).markdownRemark!.frontmatter!.date
+const slug: string = ({} as Data).previous!.fields!.slug!
+const variables: VariablesOf<typeof pageQuery> = { id: "1", previousPostId: null }
+// @ts-expect-error the title is a string
+const wrong: number = ({} as Data).markdownRemark!.frontmatter!.title
+`,
+    )
+    for (const project of [site, dir]) {
+      try {
+        execFileSync(tsrs, ["--noEmit", "-p", project], {
+          cwd: site,
+          encoding: "utf8",
+          stdio: "pipe",
+        })
+      } catch (e: any) {
+        throw new Error(`type errors in ${project}:\n${e.stdout}${e.stderr}`, { cause: e })
+      }
+    }
   })
 })

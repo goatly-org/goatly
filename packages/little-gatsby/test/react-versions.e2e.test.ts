@@ -140,6 +140,11 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     expect(js).not.toMatch(new RegExp(`version:\\s*[\`"']${other}\\.\\d+\\.\\d+[\`"']`))
   })
 
+  it("writes no GraphQL types into a site that only uses graphql tags", () => {
+    // (the React 18 fixture has a tsconfig.json: a TypeScript site)
+    expect(fs.existsSync(path.join(site, "src/gatsby-graphql-env.d.ts"))).toBe(false)
+  })
+
   it("puts the Head export into <head>", () => {
     const titles: Record<string, string> = {
       "index.html": `Home | ${SITE_TITLE}`,

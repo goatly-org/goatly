@@ -1,11 +1,12 @@
 import { useId, useState } from "react"
-import { graphql, useStaticQuery, type HeadFC } from "gatsby"
+import { graphql, useStaticQuery, type HeadFC, type QueryResult } from "gatsby"
 import { Seo } from "../components/seo"
 
 export default function AboutPage() {
   const id = useId()
   const [count, setCount] = useState(0)
-  const { site } = useStaticQuery(graphql`
+  // a tag (Gatsby's form) typed by the name of its query
+  const { site } = useStaticQuery<QueryResult<"AboutAuthor">>(graphql`
     query AboutAuthor {
       site {
         siteMetadata {
@@ -20,7 +21,7 @@ export default function AboutPage() {
     <section>
       <h1>About</h1>
       <p>
-        Written by <strong>{site.siteMetadata.author.name}</strong>.
+        Written by <strong>{site!.siteMetadata!.author!.name}</strong>.
       </p>
       <label htmlFor={id}>Your name</label> <input id={id} data-testid="about-input" />
       <p>
