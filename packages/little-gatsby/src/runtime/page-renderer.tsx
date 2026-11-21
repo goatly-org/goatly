@@ -3,6 +3,7 @@ import { wrapElement } from "./api-runner"
 import { ApiRunnerContext } from "./app"
 import { loader, grabMatchParams } from "./loader"
 import { LocationContext, navigate } from "./router"
+import { API_wrapPageElement } from "./build-flags"
 
 /**
  * Gatsby's public `PageRenderer`: renders the page for a given location (e.g. behind a modal).
@@ -28,5 +29,7 @@ export function PageRenderer(props: { location?: any; [key: string]: unknown }) 
     path: resources.page.matchPath || resources.page.path,
   }
   const element = createElement(resources.component, pageProps)
-  return runner ? wrapElement(runner, "wrapPageElement", element, { props: pageProps }) : element
+  return runner && API_wrapPageElement
+    ? wrapElement(runner, "wrapPageElement", element, { props: pageProps })
+    : element
 }

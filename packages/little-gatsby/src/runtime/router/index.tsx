@@ -46,13 +46,13 @@ export function setNavigateImplementation(fn: NavigateFn) {
 
 export const navigate: NavigateFn = (to, options) => navigateImpl(to, options)
 
-export const LocationContext = createContext<LocationContextValue>({
+export const LocationContext = /*#__PURE__*/ createContext<LocationContextValue>({
   location: globalHistory.location,
   navigate,
 })
 LocationContext.displayName = "Location"
 
-export const BaseContext = createContext<{
+export const BaseContext = /*#__PURE__*/ createContext<{
   baseuri: string
   basepath: string
   navigate?: NavigateFn
@@ -319,33 +319,35 @@ function shouldNavigate(event: any) {
   )
 }
 
-export const Link = forwardRef<HTMLAnchorElement, ReachLinkProps>(function Link(props, ref) {
-  const { innerRef, to, state, replace, getProps = () => undefined, ...anchorProps } = props
-  const { baseuri } = useContext(BaseContext)
-  const { location, navigate: nav } = useContext(LocationContext)
-  const href = resolve(to, baseuri)
-  const encodedHref = encodeURI(href)
-  const isCurrent = location.pathname === encodedHref
-  const isPartiallyCurrent = location.pathname.startsWith(encodedHref)
-  return (
-    <a
-      ref={(ref as any) || innerRef}
-      aria-current={isCurrent ? "page" : undefined}
-      {...(anchorProps as any)}
-      {...getProps({ isCurrent, isPartiallyCurrent, href, location })}
-      href={href}
-      onClick={(event) => {
-        ;(anchorProps.onClick as any)?.(event)
-        if (shouldNavigate(event)) {
-          event.preventDefault()
-          let shouldReplace = replace
-          if (typeof replace !== "boolean" && isCurrent) {
-            const { key: _k, ...restState } = { ...location.state }
-            shouldReplace = JSON.stringify(restState) === JSON.stringify(state ?? {})
+export const Link = /*#__PURE__*/ forwardRef<HTMLAnchorElement, ReachLinkProps>(
+  function Link(props, ref) {
+    const { innerRef, to, state, replace, getProps = () => undefined, ...anchorProps } = props
+    const { baseuri } = useContext(BaseContext)
+    const { location, navigate: nav } = useContext(LocationContext)
+    const href = resolve(to, baseuri)
+    const encodedHref = encodeURI(href)
+    const isCurrent = location.pathname === encodedHref
+    const isPartiallyCurrent = location.pathname.startsWith(encodedHref)
+    return (
+      <a
+        ref={(ref as any) || innerRef}
+        aria-current={isCurrent ? "page" : undefined}
+        {...(anchorProps as any)}
+        {...getProps({ isCurrent, isPartiallyCurrent, href, location })}
+        href={href}
+        onClick={(event) => {
+          ;(anchorProps.onClick as any)?.(event)
+          if (shouldNavigate(event)) {
+            event.preventDefault()
+            let shouldReplace = replace
+            if (typeof replace !== "boolean" && isCurrent) {
+              const { key: _k, ...restState } = { ...location.state }
+              shouldReplace = JSON.stringify(restState) === JSON.stringify(state ?? {})
+            }
+            nav(href, { state, replace: shouldReplace })
           }
-          nav(href, { state, replace: shouldReplace })
-        }
-      }}
-    />
-  )
-})
+        }}
+      />
+    )
+  },
+)

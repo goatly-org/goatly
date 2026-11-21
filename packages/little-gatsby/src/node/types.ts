@@ -42,7 +42,13 @@ export interface FlattenedPlugin {
   resolve: string
   pluginOptions: { plugins: any[]; [key: string]: unknown }
   nodeAPIs: string[]
+  /** the browser APIs the gatsby-browser file exports, as far as static analysis sees them */
   browserAPIs: string[]
+  /**
+   * The gatsby-browser file may export browser APIs that static analysis cannot see (`export *`,
+   * `module.exports = require(…)`, …): the browser bundle keeps the code of every API.
+   */
+  browserExportsUnknown?: boolean
   ssrAPIs: string[]
   /** absolute paths of the plugin's API files */
   pluginFilepath: string

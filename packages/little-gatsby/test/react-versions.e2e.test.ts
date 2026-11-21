@@ -126,18 +126,34 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     if (site && site !== fixture) fs.rmSync(site, { recursive: true, force: true })
   })
 
-  it("renders with the site's React on the server and in the browser bundle", () => {
-    expect(expected.startsWith(`${major}.`)).toBe(true)
-    expect(read("index.html")).toContain(`<p id="react-version-ssr">${expected}</p>`)
+  /** all JavaScript of the build */
+  const allJs = () => {
     const assets = path.join(site, "public/assets")
-    const js = fs
+    return fs
       .readdirSync(assets)
       .filter((f) => f.endsWith(".js"))
       .map((f) => fs.readFileSync(path.join(assets, f), "utf8"))
       .join("\n")
+  }
+
+  it("renders with the site's React on the server and in the browser bundle", () => {
+    expect(expected.startsWith(`${major}.`)).toBe(true)
+    expect(read("index.html")).toContain(`<p id="react-version-ssr">${expected}</p>`)
+    const js = allJs()
     expect(js).toMatch(new RegExp(`version:\\s*[\`"']${escapeRe(expected)}[\`"']`))
     const other = major === 18 ? 19 : 18
     expect(js).not.toMatch(new RegExp(`version:\\s*[\`"']${other}\\.\\d+\\.\\d+[\`"']`))
+  })
+
+  it("leaves the runtime code the site does not use out of the browser bundle", () => {
+    const js = allJs()
+    // the Head sync of React 18 (portal head mode): not with React 19, which hoists head elements
+    expect(js.includes("MutationObserver")).toBe(major === 18)
+    // the browser APIs no plugin implements (the fixture's gatsby-browser implements onRouteUpdate)
+    for (const api of ["registerServiceWorker", "onRouteUpdateDelayed", "replaceHydrateFunction"])
+      expect(js).not.toContain(api)
+    expect(js).not.toContain("serviceWorker")
+    expect(js).toMatch(/[`"']onRouteUpdate[`"']/)
   })
 
   it("puts the Head export into <head>", () => {

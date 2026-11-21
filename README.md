@@ -474,6 +474,15 @@ third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `
 `replaceHydrateFunction`, `onPrefetchPathname`, `onPostPrefetchPathname`, `disableCorePrefetching`,
 `registerServiceWorker` + `onServiceWorker*`, `onCaughtError` + `onUncaughtError` (Gatsby 5.16, React 19).
 
+The browser bundle of a build contains only the parts of the runtime the site uses: the code behind a
+browser API when a plugin or the site implements it (found statically in the `gatsby-browser` files;
+a file whose exports cannot be determined that way, e.g. with `export *` or
+`module.exports = require(…)`, counts as implementing every API), client-only routes when a page
+has a `matchPath`, browser redirects when a redirect has `redirectInBrowser`, and the 404 pages of
+site sections with `notFoundPages`. With react-dom 19 it leaves out the `Head` handling of React 18.
+`develop` keeps all of it, and so do builds with `LITTLE_GATSBY_FULL_RUNTIME=true` (e.g. if a
+`gatsby-browser` API is never called because the analysis got its file wrong: please report it).
+
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
 `PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,

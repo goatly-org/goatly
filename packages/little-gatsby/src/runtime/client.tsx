@@ -28,6 +28,25 @@ import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
 import { rootErrorHandlers } from "./root-error-handlers"
+import {
+  ANY_BROWSER_API,
+  API_disableCorePrefetching,
+  API_onCaughtError,
+  API_onClientEntry,
+  API_onInitialClientRender,
+  API_onPostPrefetchPathname,
+  API_onPrefetchPathname,
+  API_onPreRouteUpdate,
+  API_onRouteUpdate,
+  API_onRouteUpdateDelayed,
+  API_onUncaughtError,
+  API_registerServiceWorker,
+  API_replaceHydrateFunction,
+  API_shouldUpdateScroll,
+  BROWSER_REDIRECTS,
+  MATCH_PATHS,
+  NOT_FOUND_SECTIONS,
+} from "./build-flags"
 
 declare global {
   interface Window {
@@ -46,11 +65,19 @@ declare global {
   }
 }
 
-const runner = createApiRunner(browserPlugins, () => ({
-  getResourceURLsForPathname: (p: string) => loader.getResourceURLsForPathname(p),
-  loadPage: (p: string) => loader.loadPage(p),
-  loadPageSync: (p: string) => loader.loadPageSync(p),
-}))
+/**
+ * The runner of the gatsby-browser APIs. Each call is behind its API's flag (build-flags.ts), so
+ * without any API in use the browser bundle leaves the runner out (and `PageRenderer` gets none).
+ */
+const runner = (
+  ANY_BROWSER_API
+    ? createApiRunner(browserPlugins, () => ({
+        getResourceURLsForPathname: (p: string) => loader.getResourceURLsForPathname(p),
+        loadPage: (p: string) => loader.loadPage(p),
+        loadPageSync: (p: string) => loader.loadPageSync(p),
+      }))
+    : null
+) as ReturnType<typeof createApiRunner>
 
 function createEmitter() {
   const listeners = new Map<string, Set<(d: any) => void>>()
@@ -70,10 +97,12 @@ function createEmitter() {
 
 const redirectMap = new Map<string, (typeof redirects)[number]>()
 const redirectIgnoreCaseMap = new Map<string, (typeof redirects)[number]>()
-for (const r of redirects) {
-  if (!r.redirectInBrowser) continue
-  if (r.ignoreCase) redirectIgnoreCaseMap.set(r.fromPath.toLowerCase(), r)
-  else redirectMap.set(r.fromPath, r)
+if (BROWSER_REDIRECTS) {
+  for (const r of redirects) {
+    if (!r.redirectInBrowser) continue
+    if (r.ignoreCase) redirectIgnoreCaseMap.set(r.fromPath.toLowerCase(), r)
+    else redirectMap.set(r.fromPath, r)
+  }
 }
 
 function findRedirect(pathname: string) {
@@ -119,6 +148,7 @@ function scrollToHash(hash: string): boolean {
  * caller should go on with the default scroll behaviour (no plugin answered, or one returned `true`).
  */
 function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation | null): boolean {
+  if (!API_shouldUpdateScroll) return true
   const results = runner.apiRunner("shouldUpdateScroll", {
     prevRouterProps: prev ? { location: prev } : undefined,
     routerProps: { location },
@@ -194,15 +224,18 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
     return
   }
   let { pathname, search, hash } = parsePath(to)
-  const redirect = findRedirect(pathname)
-  if (redirect) {
-    to = redirect.toPath
-    ;({ pathname, search, hash } = parsePath(to))
-    if (/^[a-z]+:/i.test(to)) {
-      window.location.assign(to)
-      return
+  if (BROWSER_REDIRECTS) {
+    const redirect = findRedirect(pathname)
+    if (redirect) {
+      to = redirect.toPath
+      ;({ pathname, search, hash } = parsePath(to))
+      if (/^[a-z]+:/i.test(to)) {
+        window.location.assign(to)
+        return
+      }
     }
   }
+  // (not behind API_registerServiceWorker: sites also set it to make navigation a full page load)
   if (window.___swUpdated) {
     window.location.href = pathname + search + hash
     return
@@ -220,11 +253,16 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
     await globalHistory.navigate(to, options)
     return
   }
-  const target = { ...(current ?? globalHistory.location), pathname, search, hash }
-  runner.apiRunner("onPreRouteUpdate", { location: target, prevLocation: current ?? null })
+  // the location for the route update APIs
+  const target =
+    API_onPreRouteUpdate || API_onRouteUpdateDelayed
+      ? { ...(current ?? globalHistory.location), pathname, search, hash }
+      : undefined
+  if (API_onPreRouteUpdate)
+    runner.apiRunner("onPreRouteUpdate", { location: target, prevLocation: current ?? null })
   const delayTimer = setTimeout(() => {
     window.___emitter?.emit("onDelayedLoadPageResources", { pathname })
-    runner.apiRunner("onRouteUpdateDelayed", { location: target })
+    if (API_onRouteUpdateDelayed) runner.apiRunner("onRouteUpdateDelayed", { location: target })
   }, 1000)
   let resources: PageResources | null = null
   try {
@@ -242,7 +280,12 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
 }
 
 function registerServiceWorker() {
-  if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return
+  if (
+    !API_registerServiceWorker ||
+    process.env.NODE_ENV !== "production" ||
+    !("serviceWorker" in navigator)
+  )
+    return
   if (!runner.apiRunner("registerServiceWorker", {}).some(Boolean)) return
   if (window.location.protocol !== "https:" && window.location.hostname !== "localhost") return
   navigator.serviceWorker.register(`${__BASE_PATH__}/sw.js`).then((reg) => {
@@ -280,13 +323,15 @@ function defaultRenderer(element: ReactElement, container: Element) {
         reportRecoverableError?.(error, info)
       }
     },
-    ...rootErrorHandlers(runner),
+    ...(API_onCaughtError || API_onUncaughtError ? rootErrorHandlers(runner) : undefined),
   })
 }
 
 /** Starts the Gatsby compatible client runtime. */
 export async function startClient() {
-  ;(globalThis as any).___lgBrowserApiRunner = runner
+  // (for the prefetch APIs, see loader.enqueue)
+  if (API_onPrefetchPathname || API_onPostPrefetchPathname || API_disableCorePrefetching)
+    (globalThis as any).___lgBrowserApiRunner = runner
   window.___emitter = createEmitter()
   window.___loader = loader
   window.___navigate = (to, options) => void navigateImpl(to, options)
@@ -296,12 +341,14 @@ export async function startClient() {
   loader.setBuildHash(window.___buildHash ?? runtimeConfig.buildHash)
   if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"
 
-  runner.apiRunner("onClientEntry")
+  if (API_onClientEntry) runner.apiRunner("onClientEntry")
 
-  const redirect = findRedirect(window.location.pathname)
-  if (redirect) {
-    window.location.replace(redirect.toPath)
-    return
+  if (BROWSER_REDIRECTS) {
+    const redirect = findRedirect(window.location.pathname)
+    if (redirect) {
+      window.location.replace(redirect.toPath)
+      return
+    }
   }
 
   const browserLoc = globalHistory.location
@@ -309,13 +356,16 @@ export async function startClient() {
   const pagePath = window.pagePath
   // the page of the URL: a client-only route's (production), else the URL's path
   const urlPage = normalizePagePath(findPath(browserLoc.pathname))
-  const urlPath = normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
   // the server answered the URL with a 404 page (not a visit of one of the 404 page's own URLs)
   const servedNotFound = isNotFoundPagePath(pagePath) && !isNotFoundPageOwnUrl(pagePath!, urlPage)
   // what the URL shows instead: a client-only route the server didn't know (a 404.html served for
   // a matchPath), or its section's 404 page (a host that serves another one, e.g. only /404.html)
-  const toRoute = servedNotFound && urlPage !== urlPath
-  const toSection = servedNotFound && !toRoute && !isNotFoundPageForUrl(pagePath!, here)
+  const toRoute =
+    MATCH_PATHS &&
+    servedNotFound &&
+    urlPage !== normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
+  const toSection =
+    NOT_FOUND_SECTIONS && servedNotFound && !toRoute && !isNotFoundPageForUrl(pagePath!, here)
   const loadServed = async () => {
     const served = window.___pageData
       ? await loader.resourcesFromPageData(window.___pageData, servedNotFound)
@@ -422,11 +472,11 @@ export async function startClient() {
       if (!initialRenderDone) {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
-        runner.apiRunner("onInitialClientRender")
+        if (API_onInitialClientRender) runner.apiRunner("onInitialClientRender")
         initialScroll(loc)
         return
       }
-      runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
+      if (API_onRouteUpdate) runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },
@@ -436,10 +486,12 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
-  const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
-  const renderer =
-    (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??
-    defaultRenderer
+  const replaced = API_replaceHydrateFunction
+    ? (runner
+        .apiRunner("replaceHydrateFunction", {}, undefined)
+        .find((r) => typeof r === "function") as typeof defaultRenderer | undefined)
+    : undefined
+  const renderer = replaced ?? defaultRenderer
   renderer(element, container)
   registerServiceWorker()
 

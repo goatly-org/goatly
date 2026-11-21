@@ -11,6 +11,7 @@ import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
 import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
+import { buildFlagDefines, headModeAliasPlugin } from "./build-flags"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -32,6 +33,8 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     // `sideEffects: false` module. Rolldown drops that setup when bundling (Gatsby's webpack
     // SSR build loads such packages from node_modules instead), so provide it here.
     __DEV__: JSON.stringify(!stage.startsWith("build")),
+    // builds: which optional parts of the runtime the site uses
+    ...buildFlagDefines(stage),
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)
@@ -215,6 +218,8 @@ export async function createViteConfig({
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
       ...(rendererConfig.plugins ?? []),
+      // builds: the head mode define, unless an alias replaces react-dom
+      ...(isBuild ? [headModeAliasPlugin()] : []),
     ],
     optimizeDeps: {
       // (the renderer's modules are scanned as entries instead, see develop/index.ts)

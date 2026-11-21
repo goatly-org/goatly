@@ -11,7 +11,7 @@ import {
   resolvePluginModulePath,
   type ResolvedPluginInfo,
 } from "./resolve-plugin"
-import { getStaticExports } from "./static-exports"
+import { analyzeStaticExports, getStaticExports } from "./static-exports"
 import { slash } from "../utils/paths"
 import { loadConfigFile } from "../config"
 
@@ -23,6 +23,19 @@ export interface InternalPluginDefinition {
   options?: Record<string, unknown>
   browserPath?: string
   ssrPath?: string
+}
+
+/**
+ * The browser APIs a gatsby-browser file implements, found statically (the file is bundled, not
+ * run in Node). The browser bundle only contains the code of the APIs some plugin implements.
+ */
+function browserApis(
+  file: string | undefined,
+): Pick<FlattenedPlugin, "browserAPIs" | "browserExportsUnknown"> {
+  if (!file) return { browserAPIs: [] }
+  const { names, unknown } = analyzeStaticExports(file)
+  const browserAPIs = names.filter((k) => BROWSER_APIS.includes(k))
+  return unknown ? { browserAPIs, browserExportsUnknown: true } : { browserAPIs }
 }
 
 interface ResolvedPluginRef {
@@ -377,9 +390,7 @@ async function loadPlugin(
     resolve: info.resolve,
     pluginOptions: options as FlattenedPlugin["pluginOptions"],
     nodeAPIs,
-    browserAPIs: gatsbyBrowserPath
-      ? getStaticExports(gatsbyBrowserPath).filter((k) => BROWSER_APIS.includes(k))
-      : [],
+    ...browserApis(gatsbyBrowserPath),
     ssrAPIs: gatsbySSRPath
       ? getStaticExports(gatsbySSRPath).filter((k) => SSR_APIS.includes(k))
       : [],
@@ -442,9 +453,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
       resolve: def.resolve,
       pluginOptions: options as FlattenedPlugin["pluginOptions"],
       nodeAPIs: Object.keys(def.module).filter((k) => NODE_APIS.includes(k)),
-      browserAPIs: def.browserPath
-        ? getStaticExports(def.browserPath).filter((k) => BROWSER_APIS.includes(k))
-        : [],
+      ...browserApis(def.browserPath),
       ssrAPIs: def.ssrPath ? getStaticExports(def.ssrPath).filter((k) => SSR_APIS.includes(k)) : [],
       pluginFilepath: def.resolve,
       gatsbyBrowserPath: def.browserPath,
@@ -496,9 +505,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
     nodeAPIs: Object.keys(siteNode).filter(
       (k) => NODE_APIS.includes(k) && typeof siteNode[k] === "function",
     ),
-    browserAPIs: siteBrowser
-      ? getStaticExports(siteBrowser).filter((k) => BROWSER_APIS.includes(k))
-      : [],
+    ...browserApis(siteBrowser),
     ssrAPIs: siteSSR ? getStaticExports(siteSSR).filter((k) => SSR_APIS.includes(k)) : [],
     pluginFilepath: rootDir,
     gatsbyNodePath: siteNodePath,

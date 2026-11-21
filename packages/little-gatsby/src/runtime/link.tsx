@@ -223,9 +223,11 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
   )
 }
 
-export const Link = forwardRef<HTMLAnchorElement, GatsbyLinkProps>(function Link(props, ref) {
-  return <GatsbyLinkImpl {...props} forwardedRef={ref} />
-})
+export const Link = /*#__PURE__*/ forwardRef<HTMLAnchorElement, GatsbyLinkProps>(
+  function Link(props, ref) {
+    return <GatsbyLinkImpl {...props} forwardedRef={ref} />
+  },
+)
 
 export function navigate(to: string | number, options?: { state?: unknown; replace?: boolean }) {
   window.___navigate?.(rewriteLinkPath(to, window.location.pathname), options)

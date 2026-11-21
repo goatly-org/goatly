@@ -6,11 +6,11 @@ export interface StaticQueryDataModule {
   data: any
 }
 
-export const StaticQueryContext = createContext<Record<string, { data: any }>>({})
+export const StaticQueryContext = /*#__PURE__*/ createContext<Record<string, { data: any }>>({})
 StaticQueryContext.displayName = "StaticQueryContext"
 
 /** Collects static query hashes used while rendering a page (SSR) */
-export const StaticQueryUsageContext = createContext<Set<string> | null>(null)
+export const StaticQueryUsageContext = /*#__PURE__*/ createContext<Set<string> | null>(null)
 
 function isDataModule(q: unknown): q is StaticQueryDataModule {
   return !!q && typeof q === "object" && "data" in (q as any) && "hash" in (q as any)

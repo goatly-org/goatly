@@ -8,7 +8,16 @@ import {
   isNotFoundPageUrl,
   notFoundCandidates,
   notFoundLookupPath,
+  ROOT_NOT_FOUND_PAGE,
 } from "./not-found"
+import type { createApiRunner } from "./api-runner"
+import {
+  API_disableCorePrefetching,
+  API_onPostPrefetchPathname,
+  API_onPrefetchPathname,
+  MATCH_PATHS,
+  NOT_FOUND_SECTIONS,
+} from "./build-flags"
 
 export interface PageData {
   componentChunkName: string
@@ -35,7 +44,7 @@ export interface PageResources {
 const isDev = process.env.NODE_ENV !== "production"
 let componentLoaders: Record<string, () => Promise<any>> = components
 /** the 404 pages of site sections (gatsby-config `notFoundPages`), longest prefix first */
-let notFoundEntries = notFoundPages
+let notFoundEntries = NOT_FOUND_SECTIONS ? notFoundPages : []
 const notFoundListeners = new Set<() => void>()
 
 // Stop HMR propagation here: new page components / match paths must never re-instantiate the runtime.
@@ -84,7 +93,7 @@ function decode(path: string) {
   }
 }
 
-const rankedMatchPaths = [...matchPaths]
+const rankedMatchPaths = MATCH_PATHS ? [...matchPaths] : []
 const pathCache = new Map<string, string>()
 
 /** `pick` for a decoded pathname: it decodes params again, which throws for e.g. "/a/100%" */
@@ -102,7 +111,7 @@ export function findPath(rawPathname: string): string {
   const cached = pathCache.get(pathname)
   if (cached) return cached
   let found: string | undefined
-  if (!isDev && rankedMatchPaths.length) {
+  if (MATCH_PATHS && !isDev && rankedMatchPaths.length) {
     const result = safePick(
       rankedMatchPaths.map((m) => ({ path: m.matchPath, page: m.path })),
       pathname,
@@ -115,6 +124,7 @@ export function findPath(rawPathname: string): string {
 }
 
 export function findMatchPath(rawPathname: string): string | null {
+  if (!MATCH_PATHS) return null
   const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
   const result = safePick(
     rankedMatchPaths.map((m) => ({ path: m.matchPath })),
@@ -125,7 +135,7 @@ export function findMatchPath(rawPathname: string): string | null {
 
 /** Params of the current matchPath (Gatsby's grabMatchParams) */
 export function grabMatchParams(rawPathname: string, matchPath?: string): Record<string, string> {
-  if (!matchPath) return {}
+  if (!MATCH_PATHS || !matchPath) return {}
   const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
   const result = safePick([{ path: matchPath }], pathname)
   return result ? result.params : {}
@@ -135,16 +145,19 @@ const lookupPath = (rawPath: string) => notFoundLookupPath(rawPath, __BASE_PATH_
 
 /** the 404 page unknown URLs like `rawPath` get: their section's (`notFoundPages`) or "/404.html" */
 export function findNotFoundPath(rawPath: string): string {
+  if (!NOT_FOUND_SECTIONS) return ROOT_NOT_FOUND_PAGE
   return notFoundCandidates(notFoundEntries, lookupPath(rawPath))[0]!
 }
 
 /** whether the page is a 404 page: "/404.html" or the 404 page of a site section */
 export function isNotFoundPagePath(pagePath: string | undefined): boolean {
+  if (!NOT_FOUND_SECTIONS) return pagePath === ROOT_NOT_FOUND_PAGE
   return !!pagePath && isNotFoundPageIn(notFoundEntries, pagePath)
 }
 
 /** whether the page is the 404 page unknown URLs like `rawPath` get */
 export function isNotFoundPageForUrl(pagePath: string, rawPath: string): boolean {
+  if (!NOT_FOUND_SECTIONS) return pagePath === ROOT_NOT_FOUND_PAGE
   return isNotFoundPageFor(notFoundEntries, pagePath, lookupPath(rawPath))
 }
 
@@ -155,7 +168,7 @@ export function isNotFoundPageOwnUrl(pagePath: string, urlPage: string): boolean
 
 /** whether site sections have their own 404 pages (`notFoundPages`) */
 export function hasNotFoundSections(): boolean {
-  return notFoundEntries.length > 0
+  return NOT_FOUND_SECTIONS && notFoundEntries.length > 0
 }
 
 /** develop: calls `listener` after the list of 404 pages changed (HMR) */
@@ -180,6 +193,10 @@ async function fetchJson<T>(url: string): Promise<T | null> {
     return null
   }
 }
+
+/** the gatsby-browser API runner: client.tsx sets it when a plugin implements a prefetch API */
+const browserApiRunner = (): ReturnType<typeof createApiRunner> | undefined =>
+  (globalThis as any).___lgBrowserApiRunner
 
 type Status = { promise: Promise<PageResources | null>; value?: PageResources | null }
 type LoadedPageData = { pageData: PageData | null; notFound: boolean }
@@ -263,7 +280,10 @@ class PageLoader {
 
   /** page-data of the 404 page for `rawPath`: its section's, else the site's – never `requested`'s */
   private async notFoundPageData(rawPath: string, requested?: string): Promise<PageData | null> {
-    for (const candidate of notFoundCandidates(notFoundEntries, lookupPath(rawPath))) {
+    const candidates = NOT_FOUND_SECTIONS
+      ? notFoundCandidates(notFoundEntries, lookupPath(rawPath))
+      : [ROOT_NOT_FOUND_PAGE]
+    for (const candidate of candidates) {
       if (requested !== undefined && normalizePagePath(candidate) === normalizePagePath(requested))
         continue
       const pageData = await this.fetchNotFoundPageData(candidate)
@@ -365,13 +385,19 @@ class PageLoader {
   /** gatsby-link API: prefetch when a link becomes visible */
   enqueue(rawPath: string): { abort(): void } {
     const prefetchArgs = { pathname: rawPath }
-    const plugins = (globalThis as any).___lgBrowserApiRunner
-    if (plugins?.apiRunner("disableCorePrefetching").some(Boolean)) return { abort() {} }
-    plugins?.apiRunner("onPrefetchPathname", prefetchArgs)
+    if (
+      API_disableCorePrefetching &&
+      browserApiRunner()?.apiRunner("disableCorePrefetching").some(Boolean)
+    )
+      return { abort() {} }
+    if (API_onPrefetchPathname) browserApiRunner()?.apiRunner("onPrefetchPathname", prefetchArgs)
     if (this.prefetch(rawPath)) {
-      this.loadPage(rawPath)
-        .then(() => plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs))
-        .catch(() => {})
+      const loaded = this.loadPage(rawPath)
+      if (API_onPostPrefetchPathname)
+        loaded
+          .then(() => browserApiRunner()?.apiRunner("onPostPrefetchPathname", prefetchArgs))
+          .catch(() => {})
+      else loaded.catch(() => {})
     }
     return { abort() {} }
   }

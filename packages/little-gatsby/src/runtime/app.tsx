@@ -20,11 +20,12 @@ import { grabMatchParams, isNotFoundPagePath, stripPrefix, type PageResources } 
 import { wrapElement, type createApiRunner } from "./api-runner"
 import { headMode } from "./renderer-shared"
 import { HeadPortal } from "./head-sync"
+import { API_wrapPageElement, API_wrapRootElement } from "./build-flags"
 
 export type ApiRunner = ReturnType<typeof createApiRunner>
 
 /** The browser/SSR plugin API runner of the current render (used by the public PageRenderer). */
-export const ApiRunnerContext = createContext<ApiRunner | null>(null)
+export const ApiRunnerContext = /*#__PURE__*/ createContext<ApiRunner | null>(null)
 
 export const RouteAnnouncerProps = {
   id: "gatsby-announcer",
@@ -104,7 +105,7 @@ function PageRenderer({
 }) {
   const props = pageProps(location, pageResources, nav)
   const element = createElement(pageResources.component, props as any)
-  return wrapElement(runner, "wrapPageElement", element, { props })
+  return API_wrapPageElement ? wrapElement(runner, "wrapPageElement", element, { props }) : element
 }
 
 /**
@@ -174,9 +175,12 @@ function withAppContexts(props: AppRootProps, children: ReactNode) {
       </BaseContext.Provider>
     </LocationContext.Provider>
   )
-  const wrapped: ReactNode = wrapElement(runner, "wrapRootElement", inner, {
-    pathname: props.wrapRootPathname ?? location.pathname,
-  })
+  // (on the server: gatsby-ssr's wrapRootElement, which the flags never leave out)
+  const wrapped: ReactNode = API_wrapRootElement
+    ? wrapElement(runner, "wrapRootElement", inner, {
+        pathname: props.wrapRootPathname ?? location.pathname,
+      })
+    : inner
   return (
     <ApiRunnerContext.Provider value={runner}>
       <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>

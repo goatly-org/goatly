@@ -1,9 +1,11 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { createRequire } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import v8 from "node:v8"
 import type { PluginOption } from "vite"
+import type { HeadMode } from "../runtime/renderers/types"
 import { setRendererNodeHooks } from "./compat/module-hooks"
 import { importModule } from "./loader/import-module"
 import { runtimeDir } from "./vite/paths"
@@ -72,6 +74,13 @@ export interface Renderer {
   /** For modules Node (or Bun) loads itself: gatsby-node files, externals of the SSR bundle. */
   nodeHooks?: RendererNodeHooks
   /**
+   * The `headMode` the runtime's shared module exports, when it is the same in every build. Builds
+   * then get it as a constant and leave out the code of the other head mode (e.g. the browser's
+   * `Head` sync of "portal" mode). It must match the shared module's. Without it, the runtime reads
+   * `headMode` from the shared module.
+   */
+  headMode?: HeadMode
+  /**
    * Changes whenever the renderer's HTML can change while the bundles stay the same: its version,
    * the version of what its Node hooks load, the patches they apply. Part of the HTML cache key
    * (with the descriptor), so that pages are rendered again.
@@ -129,6 +138,38 @@ export const reactRenderer: Renderer = {
       ? ["react", "react-dom", "react-dom/server", "react/jsx-runtime", "react/jsx-dev-runtime"]
       : undefined,
   }),
+}
+
+/**
+ * The head mode of react-dom, resolved from the site like the bundles resolve it: "portal" for
+ * react-dom 18, "hoist" for 19 (see runtime/renderers/react.ts). Undefined when react-dom cannot
+ * be resolved.
+ */
+function reactDomHeadMode(root: string): HeadMode | undefined {
+  try {
+    const require = createRequire(path.join(root, "package.json"))
+    const entry = require.resolve("react-dom")
+    const { version } = JSON.parse(
+      fs.readFileSync(path.join(path.dirname(entry), "package.json"), "utf8"),
+    )
+    const release = /^(\d+)\.\d+\.\d+$/.exec(version)
+    if (release) return Number(release[1]) >= 19 ? "hoist" : "portal"
+    // a prerelease (e.g. 18.3.0-canary-…, which has react-dom 19's features): what the runtime checks
+    return typeof require(entry).preinit === "function" ? "hoist" : "portal"
+  } catch {
+    return undefined
+  }
+}
+
+const HEAD_MODES: readonly unknown[] = ["portal", "hoist"] satisfies HeadMode[]
+
+const reactHeadModes = new Map<string, HeadMode | undefined>()
+
+/** `Renderer.headMode` of this thread's renderer (for the built-in one: of the site's react-dom). */
+export function getRendererHeadMode(root: string): HeadMode | undefined {
+  if (current !== reactRenderer) return current.headMode
+  if (!reactHeadModes.has(root)) reactHeadModes.set(root, reactDomHeadMode(root))
+  return reactHeadModes.get(root)
 }
 
 /** Problems of a `renderer` option in gatsby-config (empty when it is valid). */
@@ -265,6 +306,11 @@ export async function useRenderer(
       throw new Error(
         `The renderer "${descriptor.name}" (${resolved.module}) must return runtime.${key}: the path of a module`,
       )
+  // (a constant in the bundles of builds: another value would silently select the wrong head handling)
+  if (renderer.headMode !== undefined && !HEAD_MODES.includes(renderer.headMode))
+    throw new Error(
+      `The renderer "${descriptor.name}" (${resolved.module}) returned headMode ${JSON.stringify(renderer.headMode)}: it must be "portal", "hoist" or left out`,
+    )
   setRendererNodeHooks(renderer.nodeHooks)
   current = renderer
   currentDescriptor = resolved

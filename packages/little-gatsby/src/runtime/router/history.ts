@@ -1,4 +1,5 @@
 // A small history implementation compatible with @reach/router's `globalHistory`
+import { BROWSER_BUNDLE } from "../build-flags"
 
 export interface HistoryLocation {
   pathname: string
@@ -169,7 +170,7 @@ export function createMemorySource(initialPath = "/"): HistorySource {
   }
 }
 
-const globalSource: HistorySource = canUseDOM
-  ? (window as unknown as HistorySource)
-  : createMemorySource()
+// (the browser bundle leaves createMemorySource out, unless the site imports it)
+const globalSource: HistorySource =
+  BROWSER_BUNDLE || canUseDOM ? (window as unknown as HistorySource) : createMemorySource()
 export const globalHistory = createHistory(globalSource)

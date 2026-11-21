@@ -60,6 +60,8 @@ const createRedactRenderer: RendererFactory = (options, { root, reporter }): Ren
       server: runtimeModule("server"),
       client: runtimeModule("client"),
     },
+    // the head mode of runtime/shared.ts, a constant in the bundles of builds
+    headMode: "portal",
     vite: async ({ isBuild }) => ({
       plugins: await (
         await import("./vite.js")

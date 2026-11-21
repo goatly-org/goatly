@@ -134,6 +134,11 @@ export interface Renderer {
   vite?(context: RendererViteContext): RendererViteConfig | Promise<RendererViteConfig>
   /** For modules Node (or Bun) loads itself: gatsby-node files, externals of the SSR bundle. */
   nodeHooks?: RendererNodeHooks
+  /**
+   * The `headMode` of `runtime.shared`, when it is the same in every build: builds then leave out the
+   * code of the other head mode. It must match the shared module's.
+   */
+  headMode?: HeadMode
   /** Changes whenever the HTML can change while the bundles stay the same (part of the HTML cache key). */
   cacheKey?: string
 }

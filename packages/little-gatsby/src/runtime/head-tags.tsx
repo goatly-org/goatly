@@ -11,7 +11,8 @@ export interface HtmlAttributeCollector {
   body: Record<string, any>
 }
 
-export const HtmlAttributeCollectorContext = createContext<HtmlAttributeCollector | null>(null)
+export const HtmlAttributeCollectorContext =
+  /*#__PURE__*/ createContext<HtmlAttributeCollector | null>(null)
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
