@@ -17,6 +17,14 @@ import { isSerializable, sanitize } from "./utils/serializable"
  * persisted nor shared with the other threads – the page queries then run in the main thread, and
  * a query worker that cannot open it fails to start.
  *
+ * Between threads and processes: a thread sees the writes of the others once they are committed
+ * (all its decoded values are dropped whenever another connection has committed: `PRAGMA
+ * data_version`). Writes are buffered for up to 2 s (or until `persistCaches`) before they are
+ * committed: until then, only the thread that wrote them sees them. So a read-modify-write of one
+ * key by several query workers at the same time still loses updates (write-behind, no locking):
+ * only reads after another thread's commit see its writes, e.g. the main thread's after the query
+ * workers finished.
+ *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
  * value comes back with the same types and fields in every thread and run, before and after it was
@@ -64,6 +72,11 @@ function openSqlite(file: string): SqliteDb {
 interface CacheBackend {
   /** the encoded value, valid until the backend's next write or flush (decode it right away) */
   get(name: string, key: string): Buffer | undefined
+  /**
+   * whether another connection (another thread or process) committed since the last call: values
+   * read before may be outdated. The backend's own commits don't count.
+   */
+  othersCommitted(): boolean
   /** `value`: the encoded value, copied before set() returns (may be msgpackr's reused buffer) */
   set(name: string, key: string, value: Uint8Array): void
   del(name: string, key: string): void
@@ -85,9 +98,16 @@ class SqliteBackend implements CacheBackend {
   private setStmt: Statement
   private delStmt: Statement
   private resetStmt: Statement
+  private dataVersionStmt: Statement
+  /**
+   * `PRAGMA data_version` when it was last read. It changes when another connection commits, not
+   * with this connection's own commits.
+   */
+  private dataVersion: number
   /**
    * buffered writes (`value`: a view of `bytes`, null: deleted) – flushed in short transactions so
-   * concurrent workers rarely wait for the lock
+   * concurrent workers rarely wait for the lock. Other threads and processes see them once they
+   * are committed.
    */
   private pending = new Map<string, { name: string; key: string; value: Buffer | null }>()
   /** the encoded values of the buffered writes (created on the first write) */
@@ -104,6 +124,25 @@ class SqliteBackend implements CacheBackend {
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
     this.delStmt = db.prepare("DELETE FROM cache WHERE name = ? AND key = ?")
     this.resetStmt = db.prepare("DELETE FROM cache WHERE name = ?")
+    this.dataVersionStmt = db.prepare("PRAGMA data_version")
+    this.dataVersion = this.readDataVersion()
+  }
+
+  private readDataVersion(): number {
+    return Number(this.dataVersionStmt.get().data_version)
+  }
+
+  othersCommitted(): boolean {
+    let version: number
+    try {
+      version = this.readDataVersion()
+    } catch {
+      // (e.g. an I/O error: as if something changed, the reads that follow report it)
+      return true
+    }
+    if (version === this.dataVersion) return false
+    this.dataVersion = version
+    return true
   }
 
   get(name: string, key: string): Buffer | undefined {
@@ -252,6 +291,11 @@ class MemoryBackend implements CacheBackend {
     return this.entries.get(`${name}\0${key}`)
   }
 
+  // (a single thread's entries)
+  othersCommitted() {
+    return false
+  }
+
   set(name: string, key: string, value: Uint8Array) {
     // (a copy of its own: `value` may be msgpackr's reused buffer)
     this.entries.set(`${name}\0${key}`, Buffer.from(value))
@@ -326,6 +370,13 @@ const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 
  */
 const codec = createSelfContainedNodeCodec()
 
+/**
+ * Incremented when the decoded values of all caches of the thread may be outdated (another
+ * connection committed, the database was closed): a cache whose LRU was filled in an older
+ * generation drops it at its next get.
+ */
+let lruGeneration = 0
+
 export class GatsbyCache {
   readonly name: string
   readonly directory: string
@@ -334,6 +385,8 @@ export class GatsbyCache {
    * this thread, like the node stores' decoded nodes)
    */
   private memory = new Map<string, unknown>()
+  /** the `lruGeneration` the LRU's values belong to */
+  private generation = lruGeneration
   private readonly rootDir: string
 
   constructor(name: string, rootDir: string) {
@@ -378,15 +431,34 @@ export class GatsbyCache {
     throw new TypeError(`cache "${this.name}": keys must be strings or numbers, got ${type}`)
   }
 
+  /**
+   * Drops the LRU when its values may be outdated. With `backend`: when another connection (a query
+   * worker, another process) committed since a cache of the same database last asked. Asked before
+   * every LRU hit (`PRAGMA data_version`, about 1 µs, a few µs when several threads contend): a
+   * check once per macrotask, with a flag reset by setImmediate, would miss a worker's commit
+   * announced by another callback of the same event loop iteration. Writes another thread still
+   * buffers can't be seen until they are committed.
+   */
+  private dropOutdated(backend?: CacheBackend) {
+    if (backend?.othersCommitted()) lruGeneration++
+    if (this.generation !== lruGeneration) {
+      this.memory.clear()
+      this.generation = lruGeneration
+    }
+  }
+
   // (async: an invalid key or a value that can't be encoded rejects the returned promise)
   async get<T = any>(rawKey: string | number): Promise<T | undefined> {
     const key = this.toKey(rawKey)
+    const backend = this.backend
+    // (checked before a hit only: a value read from the backend is current)
+    if (this.memory.has(key)) this.dropOutdated(backend)
     if (this.memory.has(key)) {
       const hit = this.memory.get(key)
       this.remember(key, hit)
       return hit as T
     }
-    const bytes = this.backend.get(this.name, key)
+    const bytes = backend.get(this.name, key)
     if (!bytes) return undefined
     let value: unknown
     try {
@@ -395,7 +467,10 @@ export class GatsbyCache {
       // not a value of this codec: a miss
       return undefined
     }
-    if (value !== undefined) this.remember(key, value)
+    if (value !== undefined) {
+      this.dropOutdated()
+      this.remember(key, value)
+    }
     return value as T | undefined
   }
 
@@ -482,4 +557,6 @@ export function releaseCaches() {
 export function closeCaches() {
   for (const backend of backends.values()) backend.close()
   backends.clear()
+  // (a new connection can't tell what other connections committed in the meantime)
+  lruGeneration++
 }
