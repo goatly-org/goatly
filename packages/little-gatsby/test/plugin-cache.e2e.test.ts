@@ -267,6 +267,21 @@ export default {
     expect(warningsIn(output)).toEqual([])
     expect(output.some((line) => line.includes("deleting the plugin caches"))).toBe(true)
   })
+
+  it("does not warn when an incomplete cache (public/ missing or empty) was deleted", () => {
+    useStripConfig()
+    clean()
+    expect(buildWarnings("load,persist")).toEqual([])
+    for (const emptyPublic of [false, true]) {
+      fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+      if (emptyPublic) fs.mkdirSync(path.join(site, "public"))
+      const output = build("load,persist")
+      expect(output.some((line) => line.includes("an incomplete cache"))).toBe(true)
+      expect(warningsIn(output)).toEqual([])
+      // the caches of that run are kept for the next one
+      expect(buildWarnings("load,persist")).toHaveLength(1)
+    }
+  })
 })
 
 describe("e2e: plugin cache without public/", () => {
