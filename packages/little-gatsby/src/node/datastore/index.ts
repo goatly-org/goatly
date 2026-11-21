@@ -5,7 +5,13 @@ import type { DataStore } from "./types"
 import { LogFileDataStore } from "./logfile"
 
 export type { DataStore }
-export { LogFileDataStore, logFileDataStore, type LogFileDataStoreOptions } from "./logfile"
+export {
+  LogFileDataStore,
+  logFileDataStore,
+  type LogFileDataStoreOptions,
+  type LogFileInspection,
+  type LogFileRecordInfo,
+} from "./logfile"
 
 // (replaced by the configured store during bootstrap; the constructor touches no files)
 let current: DataStore = new LogFileDataStore()

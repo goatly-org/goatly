@@ -122,6 +122,48 @@ interface PendingWrite {
   /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
   work?: Node
 }
+/** see `LogFileDataStore.inspect()` */
+export interface LogFileRecordInfo {
+  /** offset of the node's latest record in the data file; null: not written yet (pending) */
+  offset: number | null
+  /** index into `types` of the record (or of the pending write) */
+  typeIndex: number | null
+  /** record size in bytes, header included; null: not written */
+  size: number | null
+  header: Header | null
+  /** a newer version of the node waits in memory (not in the data file yet) */
+  pending: boolean
+}
+/** see `LogFileDataStore.inspect()` */
+export interface LogFileInspection {
+  dir: string
+  readonly: boolean
+  /** changes whenever the store's state changes (writes, flushes, persist, load, compaction) */
+  version: number
+  /** the data file (`data-<dataId>`) and the persisted index snapshot */
+  dataId: string | null
+  snapshotId: string | null
+  /** bytes written to the data file (including records the persisted index does not cover yet) */
+  fileEnd: number
+  /** bytes of superseded and deleted records in the data file */
+  garbage: number
+  /** writes buffered in memory, not in the data file yet */
+  pendingWrites: number
+  /** ids set or deleted since the last persist() */
+  changed: number
+  /** changed since the last persist() or load() */
+  dirty: boolean
+  /** entries in the index log after the last snapshot */
+  logEntries: number
+  /** msgpackr shared record structures */
+  structures: number
+  /** the type table: `typeIndex` of records and addresses indexes it */
+  types: string[]
+  cache: { size: number; max: number }
+  /** all node ids in insertion order (a live iterator: consume it before the store changes) */
+  ids(): IterableIterator<string>
+  record(id: string): LogFileRecordInfo | undefined
+}
 /** the file starts with these bytes */
 function logHeaderIs(file: string, header: Buffer) {
   let fd: number
@@ -185,6 +227,8 @@ export class LogFileDataStore implements DataStore {
   /** writer: ids set or deleted since the last persist(); ids (re)appended, in insertion order */
   private changed = new Set<string>()
   private appended = new Set<string>()
+  /** counts changes of the store's state (see inspect()) */
+  private version = 0
   private readBuffer = Buffer.allocUnsafe(64 * 1024)
   /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
@@ -341,6 +385,7 @@ export class LogFileDataStore implements DataStore {
   /** encodes buffered writes and appends them to the data file (one write) */
   private flush() {
     if (!this.pending.size || this.readonly) return
+    this.version++
     this.openForAppend()
     const written: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
@@ -377,6 +422,7 @@ export class LogFileDataStore implements DataStore {
 
   /** copies the live records into a new data file, in insertion order */
   private compact() {
+    this.version++
     const oldFd = this.fd!
     const oldEnd = this.fileEnd
     this.fd = undefined
@@ -459,6 +505,7 @@ export class LogFileDataStore implements DataStore {
     pending.node = undefined
     this.changed.add(id)
     this.dirty = true
+    this.version++
     return pending.work
   }
 
@@ -603,6 +650,7 @@ export class LogFileDataStore implements DataStore {
       if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
       this.changed.add(id)
       this.dirty = true
+      this.version++
       return
     }
     // (encoded first: a node the codec can't encode changes nothing; copied right away: the
@@ -639,6 +687,7 @@ export class LogFileDataStore implements DataStore {
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
     this.pending.set(id, { data, type, parent, digest })
     this.dirty = true
+    this.version++
     if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
@@ -658,6 +707,7 @@ export class LogFileDataStore implements DataStore {
     this.digests.delete(id)
     this.cache.delete(id)
     this.dirty = true
+    this.version++
   }
 
   async ready(): Promise<void> {
@@ -689,6 +739,7 @@ export class LogFileDataStore implements DataStore {
     this.changed.clear()
     this.appended.clear()
     this.dirty = true
+    this.version++
   }
 
   private closeFile() {
@@ -749,6 +800,7 @@ export class LogFileDataStore implements DataStore {
     for (const frame of frames) for (const entry of frame.entries) this.replay(entry)
     this.logEntries = frames.reduce((n, f) => n + f.entries.length, 0)
     this.dirty = this.readonly
+    this.version++
     return this.addresses.size > 0
   }
 
@@ -872,8 +924,10 @@ export class LogFileDataStore implements DataStore {
       // (not written: the next persist() writes a snapshot, which does not need the marks)
       this.snapshotId = undefined
       this.dirty = true
+      this.version++
       throw e
     }
+    this.version++
     // data files of earlier runs or compactions, temporary files of runs that did not finish
     for (const name of await fs.promises.readdir(this.dir))
       if (
@@ -957,6 +1011,57 @@ export class LogFileDataStore implements DataStore {
       await fs.promises.appendFile(logFile, Buffer.concat([u32(bytes.length), bytes]))
     else await fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes]))
     this.logEntries += entries.length
+  }
+
+  /**
+   * A read-only view of the store's internal state, for inspection tools (e.g. a devtools panel).
+   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode, read
+   * nodes or use the node cache.
+   */
+  inspect(): LogFileInspection {
+    return {
+      dir: this.dir,
+      readonly: this.readonly,
+      version: this.version,
+      dataId: this.dataId ?? null,
+      snapshotId: this.snapshotId ?? null,
+      fileEnd: this.fileEnd,
+      garbage: this.garbage,
+      pendingWrites: this.pending.size,
+      changed: this.changed.size,
+      dirty: this.dirty,
+      logEntries: this.logEntries,
+      structures: this.structures.length,
+      types: this.types.slice(),
+      cache: { size: this.cache.size, max: this.cache.max },
+      ids: () => this.addresses.keys(),
+      record: (id) => this.recordInfo(id),
+    }
+  }
+
+  private recordInfo(id: string): LogFileRecordInfo | undefined {
+    const address = this.addresses.get(id)
+    if (address === undefined) return undefined
+    const pending = this.pending.get(id)
+    if (address === PENDING)
+      return {
+        offset: null,
+        typeIndex: this.typeIndexes.get(pending!.type) ?? null,
+        size: null,
+        header: null,
+        pending: true,
+      }
+    const offset = offsetOf(address)
+    let header: Header | null = null
+    if (this.fd !== undefined && offset + HEADER_BYTES <= this.fileEnd)
+      header = { ...readHeader(this.readAt(offset, HEADER_BYTES)) }
+    return {
+      offset,
+      typeIndex: address % TYPE_SLOTS,
+      size: header ? recordSize(header) : null,
+      header,
+      pending: pending !== undefined,
+    }
   }
 
   /** flushes buffered writes and closes the data file */

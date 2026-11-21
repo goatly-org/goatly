@@ -97,6 +97,73 @@ export declare class LogFileDataStore implements DataStore {
   load(): Promise<boolean>
   persist(): Promise<void>
   close(): void
+  /**
+   * A read-only view of the store's internal state, for inspection tools (e.g. a devtools panel).
+   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode, read
+   * nodes or use the node cache.
+   */
+  inspect(): LogFileInspection
+}
+/** A record header in the logfile store's data file (see `LogFileDataStore.inspect()`) */
+export interface LogFileRecordHeader {
+  dataLength: number
+  typeIndex: number
+  idLength: number
+  parentLength: number
+  digestLength: number
+}
+/** see `LogFileDataStore.inspect()` */
+export interface LogFileRecordInfo {
+  /** offset of the node's latest record in the data file; null: not written yet (pending) */
+  offset: number | null
+  /** index into `types` of the record (or of the pending write) */
+  typeIndex: number | null
+  /** record size in bytes, header included; null: not written */
+  size: number | null
+  header: LogFileRecordHeader | null
+  /** a newer version of the node waits in memory (not in the data file yet) */
+  pending: boolean
+}
+/** Experimental (not covered by semver): see `LogFileDataStore.inspect()` */
+export interface LogFileInspection {
+  dir: string
+  readonly: boolean
+  /** changes whenever the store's state changes (writes, flushes, persist, load, compaction) */
+  version: number
+  /** the data file (`data-<dataId>`) and the persisted index snapshot */
+  dataId: string | null
+  snapshotId: string | null
+  /** bytes written to the data file (including records the persisted index does not cover yet) */
+  fileEnd: number
+  /** bytes of superseded and deleted records in the data file */
+  garbage: number
+  /** writes buffered in memory, not in the data file yet */
+  pendingWrites: number
+  /** ids set or deleted since the last persist() */
+  changed: number
+  /** changed since the last persist() or load() */
+  dirty: boolean
+  /** entries in the index log after the last snapshot */
+  logEntries: number
+  /** msgpackr shared record structures */
+  structures: number
+  /** the type table: `typeIndex` of records and addresses indexes it */
+  types: string[]
+  cache: { size: number; max: number }
+  /** all node ids in insertion order (a live iterator: consume it before the store changes) */
+  ids(): IterableIterator<string>
+  record(id: string): LogFileRecordInfo | undefined
+}
+/**
+ * `api` of the `little-gatsby` Vite plugin (in develop and build): other Vite plugins of the same
+ * server reach the running instance through it, e.g.
+ * `config.plugins.find((p) => p.name === "little-gatsby")?.api`.
+ */
+export interface LittleGatsbyVitePluginApi {
+  /** increases when a member is added */
+  apiVersion: 1
+  /** the datastore of this process (the configured one once bootstrap ran) */
+  getDataStore(): DataStore
 }
 /** The logfile datastore (the default) with options: `datastore: logFileDataStore({ cacheSize })` */
 export declare function logFileDataStore(
