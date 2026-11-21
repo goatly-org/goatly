@@ -157,6 +157,30 @@ describe("pluginOptionsSchema", () => {
     )
   })
 
+  it("warns and skips validation for a schema that isn't a Joi object schema", async () => {
+    const joi17 = createRequire(import.meta.url).resolve("joi-17")
+    const cases = {
+      "returns-nothing": "() => undefined",
+      "returns-plain-object": "() => ({ type: 'object', $_root: {} })",
+      "returns-string-schema": "({ Joi }) => Joi.string()",
+      "returns-own-joi-string": `() => require(${JSON.stringify(joi17)}).string()`,
+    }
+    for (const [name, schema] of Object.entries(cases)) {
+      freshState()
+      const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+      const { plugin, load } = site()
+      plugin(name, `exports.pluginOptionsSchema = ${schema}`)
+      const plugins = await load([{ resolve: name, options: { anything: 1 } }])
+      expect(plugins.find((p) => p.name === name)!.pluginOptions, name).toMatchObject({
+        anything: 1,
+      })
+      expect(warn, name).toHaveBeenCalledWith(
+        `Plugin "${name}" has an invalid options schema so we cannot verify your configuration for it.`,
+      )
+      vi.restoreAllMocks()
+    }
+  })
+
   it("rejects sub-plugins for a plugin whose schema doesn't declare `plugins`, as Gatsby does", async () => {
     freshState()
     vi.spyOn(reporter, "warn").mockImplementation(() => {})
