@@ -5,6 +5,7 @@ import { store, type Action } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
 import { createContentDigest } from "../utils/content-digest"
+import { isSerializable, sanitize } from "../utils/serializable"
 import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
 import { runOnCreateNode, trackCascade, apiRunnerNode } from "../api-runner"
@@ -61,37 +62,6 @@ function findDescendants(ids: string[], acc: Node[] = []): Node[] {
     if (child.children?.length) findDescendants(child.children, acc)
   }
   return acc
-}
-
-function isSerializable(value: unknown, seen = new Set<unknown>()): boolean {
-  if (value === null) return true
-  const t = typeof value
-  if (t === "function" || t === "symbol") return false
-  if (t !== "object") return true
-  if (seen.has(value)) return false
-  if (value instanceof Date || value instanceof RegExp || Buffer.isBuffer(value)) return true
-  seen.add(value)
-  for (const v of Array.isArray(value) ? value : Object.values(value as object)) {
-    if (v !== undefined && !isSerializable(v, seen)) return false
-  }
-  seen.delete(value)
-  return true
-}
-
-function sanitize(value: any, seen = new WeakSet<object>()): any {
-  if (value === null || typeof value !== "object") {
-    return typeof value === "function" || typeof value === "symbol" ? undefined : value
-  }
-  if (value instanceof Date || value instanceof RegExp || Buffer.isBuffer(value)) return value
-  if (seen.has(value)) return undefined
-  seen.add(value)
-  if (Array.isArray(value)) return value.map((v) => sanitize(v, seen))
-  const out: Record<string, any> = {}
-  for (const [k, v] of Object.entries(value)) {
-    const s = sanitize(v, seen)
-    if (s !== undefined) out[k] = s
-  }
-  return out
 }
 
 const ALLOWED_INTERNAL = new Set([
