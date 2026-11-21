@@ -170,7 +170,7 @@ class SqliteBackend implements CacheBackend {
     }
     this.pending.clear()
     // nothing may throw from here (flush() also runs in a timer), and an entry SQLite cannot store
-    // (e.g. a key it cannot bind) must not discard the other writes of the batch
+    // (e.g. a constraint or trigger rejects the row) must not discard the other writes of the batch
     try {
       this.db.exec("BEGIN IMMEDIATE")
     } catch (e) {
@@ -200,7 +200,7 @@ class SqliteBackend implements CacheBackend {
     }
     if (first && process.env.LITTLE_GATSBY_VERBOSE)
       console.warn(
-        `could not write ${failures} of ${rows.length} cache entries (first: key ${String(first.key)} of cache "${first.name}")`,
+        `could not write ${failures} of ${rows.length} cache entries (first: key ${first.key} of cache "${first.name}")`,
         first.error,
       )
   }
@@ -331,7 +331,30 @@ export class GatsbyCache {
     if (this.memory.size > MEMORY_ENTRIES) this.memory.delete(this.memory.keys().next().value!)
   }
 
-  async get<T = any>(key: string): Promise<T | undefined> {
+  /**
+   * The key as stored: a number becomes its string form, so `1` and `"1"` are the same entry in the
+   * LRU, the write buffer and SQLite (bound as a number, SQLite would store it in a
+   * runtime-dependent text form: "1.0" with node:sqlite). Other types are rejected: SQLite cannot
+   * store most of them, and the plugin that passed one gets the error instead of a write that is
+   * dropped later.
+   */
+  private toKey(key: unknown): string {
+    if (typeof key === "string") return key
+    if (typeof key === "number") return String(key)
+    let type: string = typeof key
+    if (key === null) type = "null"
+    else if (Array.isArray(key)) type = "array"
+    else if (ArrayBuffer.isView(key) || key instanceof ArrayBuffer) {
+      // Buffer, Uint8Array, ArrayBuffer … (a class without a name: typeof)
+      const name: unknown = key.constructor?.name
+      if (typeof name === "string" && name) type = name
+    }
+    throw new TypeError(`cache "${this.name}": keys must be strings or numbers, got ${type}`)
+  }
+
+  // (async: an invalid key rejects the returned promise)
+  async get<T = any>(rawKey: string | number): Promise<T | undefined> {
+    const key = this.toKey(rawKey)
     if (this.memory.has(key)) {
       const hit = this.memory.get(key)
       this.remember(key, hit)
@@ -342,13 +365,15 @@ export class GatsbyCache {
     return value as T | undefined
   }
 
-  async set<T>(key: string, value: T): Promise<T> {
+  async set<T>(rawKey: string | number, value: T): Promise<T> {
+    const key = this.toKey(rawKey)
     this.remember(key, value)
     this.backend.set(this.name, key, value)
     return value
   }
 
-  async del(key: string): Promise<void> {
+  async del(rawKey: string | number): Promise<void> {
+    const key = this.toKey(rawKey)
     this.memory.delete(key)
     this.backend.del(this.name, key)
   }
