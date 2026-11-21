@@ -17,11 +17,11 @@ import { isBun } from "./utils/runtime"
  * a query worker that cannot open it fails to start.
  */
 
-interface Statement {
+export interface Statement {
   get(...args: unknown[]): any
   run(...args: unknown[]): unknown
 }
-interface SqliteDb {
+export interface SqliteDb {
   exec(sql: string): void
   prepare(sql: string): Statement
   close(): void
@@ -51,6 +51,15 @@ function openSqlite(file: string): SqliteDb {
     process.emitWarning = originalEmit
   }
   return new DatabaseSync(file) as SqliteDb
+}
+
+/** a database of the runtime's built-in SQLite (`bun:sqlite` / `node:sqlite`), or null */
+export function openBuiltinSqlite(file: string): SqliteDb | null {
+  try {
+    return openSqlite(file)
+  } catch {
+    return null
+  }
 }
 
 /** where a thread's plugin caches keep their entries (one per cache root) */
