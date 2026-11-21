@@ -455,7 +455,15 @@ With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by
 `createNodeId` (same UUIDs as Gatsby), `createContentDigest` (same digests), `pathPrefix`, `basePath`,
 `schema.build*Type`, `tracing`, `parentSpan`, `traceId`, `graphql` (where Gatsby provides it).
 Plugin cache keys are strings or numbers (`1` and `"1"` are the same key); other keys make
-`cache.get`/`set`/`del` reject with a `TypeError`.
+`cache.get`/`set`/`del` reject with a `TypeError`. Plugin cache values are stored like node values
+("Every store gives a node the same values" under [Node datastore](#node-datastore)): `cache.set`
+encodes the value right away, so changing the object afterwards changes nothing, and a value that
+can't be encoded makes `cache.set` reject. Don't change an object that `cache.get` returns either:
+the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache stores JSON, so a
+`Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
+`cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
+run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
+[Node datastore](#node-datastore)).
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -784,7 +792,10 @@ it was written:
   in sparse arrays come back as `0` and `undefined`. A class instance with a `toJSON()` method is
   stored as what that method returns, e.g. a `URL` as its `href` (a plain object keeps its fields);
   Gatsby's LMDB store encodes nodes with msgpackr too. Functions, symbols and cyclic references
-  don't reach the store: `createNode` and `createNodeField` drop them, like Gatsby.
+  don't reach the store: `createNode` and `createNodeField` drop them, like Gatsby. A value that
+  contains one is rebuilt as plain data first: objects other than arrays, `Date`, `RegExp` and
+  `Buffer` become plain objects of their own fields (a `Map`, `Set` or `URL` becomes `{}`, a typed
+  array an object of its elements), and repeated references are dropped.
 
 Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
 (they start empty after a run that did not persist):
@@ -805,7 +816,10 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
 When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
 may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
-nodes again too.
+nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
+(also with a store without `persist()`, at the same points); what a run wrote after it last
+persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
+next start, so the plugin caches match the nodes that are restored.
 
 ### Logging (pluggable reporter)
 

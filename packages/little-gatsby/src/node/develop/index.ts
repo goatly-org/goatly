@@ -654,7 +654,8 @@ export async function develop(options: DevelopOptions) {
       httpServer.closeAllConnections?.()
       await closed
       // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
-      // settled state: nodes of a refresh still running would be restored half-transformed
+      // settled state: nodes of a refresh still running would be restored half-transformed (not
+      // kept: the next start reverts the session's plugin cache writes)
       if (!refreshing && activeSourcing === 0 && cascadeIdle()) await persistState()
       else
         reporter.warn(

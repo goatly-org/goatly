@@ -24,7 +24,7 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { openPluginCache, persistCaches } from "../cache"
+import { commitCacheRun, getCacheRun, openPluginCache } from "../cache"
 import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
@@ -391,8 +391,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         : `starting ${workerPlan.count} query workers`
     progress.setStatus(liveStatus())
     progress.start()
-    await ds.persist!()
-    persistCaches()
+    // the plugin cache writes so far become permanent with these nodes (later ones, also the
+    // workers', are logged under the next run id and committed by the final persistState)
+    await commitCacheRun(() => ds.persist!())
     // the workers rebuild the schema from the same nodes: give them the inference results
     const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
     const inference = getInferenceMetadata()
@@ -421,6 +422,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         componentQueries: workerQueries,
         inferenceFile: inference ? inferenceFile : undefined,
         renderer: getRendererDescriptor() ?? null,
+        cacheRun: getCacheRun(),
       },
       { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
     )
