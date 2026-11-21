@@ -502,44 +502,31 @@ export const reporter: Resolved<Exclude<GatsbyConfig["reporter"], unknown[] | un
       expect(errors).toBe("")
     })
 
-    it("falls back to untyped documents (and Gatsby's types) with TypeScript < 5.0", async () => {
-      const tsc49 = path.join(pkgDir, "node_modules/typescript-4.9/bin/tsc")
-      const files = {
-        "src/gatsby-graphql-env.d.ts": await env(),
-        "src/index.ts": `import { graphql, useStaticQuery, type PageProps, type ResultOf, type GatsbyNode } from "gatsby"
+    it("resolves the subpaths' declaration files with moduleResolution node10 (tsc)", async () => {
+      const tsc = path.join(pkgDir, "node_modules/typescript/bin/tsc")
+      const errors = typecheck(
+        {
+          "src/gatsby-graphql-env.d.ts": await env(),
+          "src/index.ts": `import { graphql, useStaticQuery } from "gatsby"
 import { GraphQLString } from "gatsby/graphql"
-type IsAny<T> = 0 extends 1 & T ? true : false
-const tagged = graphql\`{ site { id } }\`
+import type { DataStore } from "gatsby/node"
+type Resolved<T> = "__notAKey" extends keyof T ? "unresolved" : "resolved"
 const data = useStaticQuery(graphql(\`{ site { siteMetadata { title } } }\`))
-const isAny: IsAny<typeof data> = true
-const typed: { x: number } = useStaticQuery<{ x: number }>(tagged)
-export const query = graphql(\`{ site { id } }\`)
-export const page = (props: PageProps<ResultOf<typeof query>>) => null
-export const createPages: GatsbyNode["createPages"] = async ({ graphql }) => {
-  const result = await graphql<{ a: string }>(\`{ a }\`)
-  const a: string = result.data!.a
-  const annotated: { errors?: any; data?: { b: number } } = await graphql(\`{ b }\`)
-}
-export const s = GraphQLString
+export const document: Resolved<typeof data> = "resolved"
+export const scalar: Resolved<typeof GraphQLString> = "resolved"
+export const node: Resolved<DataStore> = "resolved"
 `,
-      }
-      for (const options of [
-        { module: "node16", moduleResolution: "node16", jsx: undefined, skipLibCheck: true },
-        { module: "commonjs", moduleResolution: "node", jsx: undefined, skipLibCheck: true },
-      ]) {
-        const dir = site(files, options)
-        let out = ""
-        try {
-          execFileSync(tsc49, ["--noEmit", "-p", "."], {
-            cwd: dir,
-            encoding: "utf8",
-            stdio: "pipe",
-          })
-        } catch (e: any) {
-          out = String(e.stdout)
-        }
-        expect(out, JSON.stringify(options)).toBe("")
-      }
+        },
+        tsc,
+        {
+          module: "commonjs",
+          moduleResolution: "node",
+          jsx: undefined,
+          skipLibCheck: true,
+          ignoreDeprecations: "6.0",
+        },
+      )
+      expect(errors).toBe("")
     })
   })
 })

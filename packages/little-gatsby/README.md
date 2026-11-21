@@ -610,8 +610,7 @@ function Seo() {
 
 - gql.tada types fields that don't exist as `unknown` (the build reports the invalid query); a
   document it can't parse is a type error at the `graphql()` call.
-- The types need TypeScript ≥ 5.0. With older versions, `graphql()` documents are typed `any` (the
-  rest of the types are as before). gql.tada is not a dependency: its type definitions are included
+- The types need TypeScript ≥ 5.0. gql.tada is not a dependency: its type definitions are included
   (MIT, `types/vendor/`).
 - Gatsby's `graphqlTypegen` (`Queries.*` types) is not generated.
 

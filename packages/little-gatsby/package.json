@@ -16,14 +16,6 @@
   "main": "./dist/runtime/index.js",
   "types": "./types/index.d.ts",
   "typesVersions": {
-    "<5.0": {
-      "types/index.d.ts": [
-        "dist/types-ts4/index.d.ts"
-      ],
-      "*": [
-        "dist/types-ts4/*"
-      ]
-    },
     "*": {
       "graphql": [
         "types/graphql.d.ts"
@@ -41,22 +33,18 @@
   },
   "exports": {
     ".": {
-      "types@<5.0": "./dist/types-ts4/index.d.ts",
       "types": "./types/index.d.ts",
       "default": "./dist/runtime/index.js"
     },
     "./graphql": {
-      "types@<5.0": "./dist/types-ts4/graphql.d.ts",
       "types": "./types/graphql.d.ts",
       "default": "./dist/graphql.js"
     },
     "./node": {
-      "types@<5.0": "./dist/types-ts4/node.d.ts",
       "types": "./types/node.d.ts",
       "default": "./dist/node/index.js"
     },
     "./reporter": {
-      "types@<5.0": "./dist/types-ts4/reporter.d.ts",
       "types": "./types/reporter.d.ts",
       "default": "./dist/reporter.js"
     },
@@ -64,7 +52,6 @@
       "default": "./dist/utils.js"
     },
     "./router": {
-      "types@<5.0": "./dist/types-ts4/router.d.ts",
       "types": "./types/router.d.ts",
       "default": "./dist/runtime/router/index.js"
     },
@@ -73,7 +60,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsdown && node scripts/gen-ts4-types.mjs",
+    "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsrs --noEmit -p ."
   },
@@ -106,7 +93,6 @@
     "react-dom": "^19.3.1",
     "tsdown": "^0.23.7",
     "typescript": "^6.0.3",
-    "typescript-4.9": "npm:typescript@4.9.5",
     "winston": "^3.19.0"
   },
   "peerDependencies": {

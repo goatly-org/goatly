@@ -1,5 +1,5 @@
-// gql.tada typing of `graphql()` documents (see `graphql` in ./index.d.ts and the README), for
-// TypeScript >= 5.0. TypeScript < 5.0 gets ./graphql-tada.ts4.d.ts instead (see package.json).
+// gql.tada typing of `graphql()` documents (see `graphql` in ./index.d.ts and the README). Needs
+// TypeScript >= 5.0, like gql.tada's types.
 import type { StaticQueryDocument } from "./index.js"
 import type {
   DefinitionDecoration,
