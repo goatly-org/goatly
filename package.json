@@ -22,15 +22,5 @@
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
   },
-  "packageManager": "pnpm@10.28.0",
-  "pnpm": {
-    "peerDependencyRules": {
-      "allowAny": [
-        "gatsby"
-      ]
-    },
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
-  }
+  "packageManager": "pnpm@10.34.9"
 }
