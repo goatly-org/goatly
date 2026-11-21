@@ -333,7 +333,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }.${
         ds.sharedAcrossThreads
           ? ""
-          : " A datastore shared between threads (the default logfile store, LMDB or SQLite) needs less memory."
+          : " A datastore shared between threads (the default logfile store or SQLite) needs less memory."
       }`,
     )
   }

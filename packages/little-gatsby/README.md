@@ -30,7 +30,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
 | Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
-| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                                                               |
+| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                     |
 | Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                 |
@@ -117,16 +117,10 @@ process tree:
 | 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
 | logfile (default) |  **318 s** | **2.3 GB** | **34.6 s** | **1.3 GB** |      **52.0 s** | **2.0 GB** |
-| LMDB              |      344 s |     3.0 GB |     35.9 s |     2.0 GB |          52.5 s |     2.8 GB |
 | SQLite            |      335 s |     2.7 GB |     35.5 s |     1.5 GB |          63.2 s |     2.7 GB |
 
 - **logfile** (the default) has the lowest peak memory in every build and the lowest mean build
-  times. Against LMDB, and against SQLite's cold and warm builds, its lead is within the spread
-  between rounds.
-- **LMDB** was 1–8% slower than logfile on average, within the spread between its two rounds (up to
-  29%; in one round its warm build and its build with one post edited were faster than logfile's).
-  Its peak PSS also counts the database pages mapped into the process, which the kernel can drop;
-  its anonymous memory is within 5% of logfile's.
+  times. Against SQLite's cold and warm builds, its lead is within the spread between rounds.
 - **SQLite** peaks at 17–32% more PSS than logfile (up to 11% more anonymous memory). Its cold and
   warm builds were 3–5% slower on average (within the spread between rounds), its build with one
   post edited 22% slower (19–24% per round).
@@ -142,9 +136,7 @@ store existed (older code, on the same machine type: compare within this table):
 
 | Posts | Datastore | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
 | ----: | --------- | ------- | ---------: | -------: | ---------: | -------: |
-|  200k | LMDB      | Node    |      552 s |   5.2 GB |     52.8 s |   3.6 GB |
 |  200k | SQLite    | Node    |      546 s |   3.4 GB |     64.2 s |   2.4 GB |
-|  100k | LMDB      | Bun     |      220 s |   4.1 GB |     16.7 s |   2.2 GB |
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
 In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
@@ -154,13 +146,13 @@ reads every node of a type (e.g. `createPages` listing every post), because they
 
 How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
-|                   | logfile (default)                                       | [LMDB](../little-gatsby-datastore-lmdb) | [SQLite](../little-gatsby-datastore-sqlite)                   |
-| ----------------- | ------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache     | a memory-mapped file                    | a SQLite file                                                 |
-| Query workers     | load the index, read the same file                      | read the same file                      | read the same file                                            |
-| Warm build start  | reads the index                                         | reads a small index                     | reads the index columns of every row (321 MB with 100k posts) |
-| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.35 KB per node      | an index of about 0.3 KB per node                             |
-| Native dependency | none required (msgpackr's prebuilt decoder is optional) | `lmdb` (prebuilt binaries)              | – (built-in SQLite)                                           |
+|                   | logfile (default)                                       | [SQLite](../little-gatsby-datastore-sqlite)                   |
+| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
+| Query workers     | load the index, read the same file                      | read the same file                                            |
+| Warm build start  | reads the index                                         | reads the index columns of every row (321 MB with 100k posts) |
+| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
+| Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
 
 Memory at these sizes:
 
@@ -201,21 +193,30 @@ The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
 operation varied by up to 70%, so differences under about a third are within noise):
 
-|                                  | logfile |    LMDB |  SQLite |
-| -------------------------------- | ------: | ------: | ------: |
-| Write all nodes + persist        |   4.4 s |   3.9 s |   5.5 s |
-| Load (warm build start)          |  0.66 s |  0.75 s |   2.0 s |
-| 100k random `getNode`            |  0.96 s |  0.95 s |   2.5 s |
-| Scan 100k `MarkdownRemark` nodes |   1.1 s |  0.92 s |   1.6 s |
-| 3 query workers loaded           |   1.1 s |   1.5 s |   2.9 s |
-| Heap after load                  | 0.09 GB | 0.10 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  | 0.40 GB | 0.50 GB |  1.5 GB |
+|                                  | logfile |  SQLite |
+| -------------------------------- | ------: | ------: |
+| Write all nodes + persist        |   4.4 s |   5.5 s |
+| Load (warm build start)          |  0.66 s |   2.0 s |
+| 100k random `getNode`            |  0.96 s |   2.5 s |
+| Scan 100k `MarkdownRemark` nodes |   1.1 s |   1.6 s |
+| 3 query workers loaded           |   1.1 s |   2.9 s |
+| Heap after load                  | 0.09 GB | 0.08 GB |
+| Memory added by 3 workers (RSS)  | 0.40 GB |  1.5 GB |
 
-All three stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
+Both stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
 the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
 version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
-store and the plugin cache.) logfile and LMDB keep recently used nodes decoded in a two-generation
-cache, SQLite in an LRU cache.
+store and the plugin cache.) logfile keeps recently used nodes decoded in a two-generation cache,
+SQLite in an LRU cache.
+
+**LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
+datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
+logfile store and needs a native module. In the 100k-post builds above it was 1–8% slower than
+logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
+rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
+anonymous memory was within 5% of logfile's). Of the store operations above it was about as fast as
+logfile at writes, random reads and scans (within noise) and slower to start query workers (1.5 s),
+and its database took 701 MB on disk (logfile: 510 MB).
 
 Engines that were measured and not packaged, in an earlier run with an earlier version of the same
 harness and the same nodes (older store code: compare within this table):
@@ -253,13 +254,13 @@ Other limits that large sites hit, and what little-gatsby does about them:
   (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
 - **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
   `gatsby-transformer-remark` opening all of them at once.
-- **Warm builds** with the logfile, LMDB and SQLite stores don't decode every node. Node changes
+- **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
   recorded by actions are applied to the previous build's node digests, inference results of
   unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
   answer from their digest indexes), and stale nodes are found through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
   `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (`DATASTORE=lmdb|sqlite` for the other stores). For the store operations, build the site
+  (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
   once (`node generate.mjs 2000 && FAST_HASH=1 pnpm build`) and run `node datastores.mjs [--posts N]`.
 
 ### Incremental builds in Docker (buildx)
@@ -269,22 +270,20 @@ What an incremental build reads and rewrites of the node datastore, with the 305
 in a new process, one node is changed and the store is persisted. "Changed files" is the size of
 the files that changed, which is what a new image layer (overlayfs copy-up) carries.
 
-| Datastore         | On disk |           Read at load | Written per incremental build | Changed files (layer diff) |
-| ----------------- | ------: | ---------------------: | ----------------------------: | -------------------------: |
-| logfile (default) |  510 MB |                  25 MB |                        < 1 MB |                     485 MB |
-| LMDB              |  701 MB | lazily (memory-mapped) |                        < 1 MB |                     701 MB |
-| SQLite            |  591 MB |                 321 MB |                        < 1 MB |                     591 MB |
+| Datastore         | On disk | Read at load | Written per incremental build | Changed files (layer diff) |
+| ----------------- | ------: | -----------: | ----------------------------: | -------------------------: |
+| logfile (default) |  510 MB |        25 MB |                        < 1 MB |                     485 MB |
+| SQLite            |  591 MB |       321 MB |                        < 1 MB |                     591 MB |
 
 With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
 --mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
 builder that keeps them, the default logfile store fits best: an incremental build loads only its
 25 MB index (then reads the records it needs) and usually writes only the changed records and an
 index log entry (all live records and a new index when it compacts the file, and a new index when
-the index log gets long), with no required native dependency and the lowest peak PSS. LMDB comes
-close (it reads lazily through the memory map). When the cache travels with the layers
-(`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
-file changes on every build, so (almost) the whole store is transferred: 485 MB with the logfile
-store, 591 MB with SQLite and 701 MB with LMDB. Either way, the plugin cache
+the index log gets long), with no required native dependency and the lowest peak PSS. When the
+cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
+archive), each store's single data file changes on every build, so (almost) the whole store is
+transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
 (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
 little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
 skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
@@ -342,7 +341,7 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
   `public` on a tmpfs.)
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
-  (add `--runtime bun` for Bun, `--datastore lmdb|sqlite` for the other stores). It
+  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store). It
   generates the posts for both sites, starts the API, runs the four builds per site through
   `measure.mjs`, undoes its edits, and prints these tables.
 
@@ -400,8 +399,7 @@ reject. (`--legacy-peer-deps` works too, but it has to be given on every install
 
 pnpm 11 and later fail the install (`ERR_PNPM_IGNORED_BUILDS`) while dependencies with install
 scripts are neither allowed nor denied: `msgpackr-extract` (msgpackr's optional native decoder) and
-`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use, and of
-[`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb)).
+`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use).
 Both install prebuilt binaries as optional dependencies, so their scripts need not run. In
 `pnpm-workspace.yaml`:
 
@@ -569,7 +567,7 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   // ... all Gatsby options ...
-  datastore: lmdbDataStore(), // node storage (see "Node datastore"), default: logFileDataStore()
+  datastore: sqliteDataStore(), // node storage (see "Node datastore"), default: logFileDataStore()
   reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
@@ -744,12 +742,10 @@ prebuilt decoder when it is installed), Node.js and Bun.
 ```ts
 // gatsby-config.ts
 import { logFileDataStore } from "gatsby/node"
-import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
 
 export default {
   datastore: logFileDataStore({ cacheSize: 20_000 }), // the default, with options
-  // datastore: lmdbDataStore(),   // LMDB (native module)
   // datastore: sqliteDataStore(), // the runtime's built-in SQLite
 }
 ```
@@ -779,7 +775,7 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
-**Every store gives a node the same values.** The logfile, LMDB and SQLite stores take a
+**Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
 (structured clone), whether the node is read in the main thread or a query worker, before or after
 it was written:
@@ -797,8 +793,8 @@ it was written:
   `Buffer` become plain objects of their own fields (a `Map`, `Set` or `URL` becomes `{}`, a typed
   array an object of its elements), and repeated references are dropped.
 
-Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
-(they start empty after a run that did not persist):
+Things to know about the logfile store. All but the last apply to the SQLite store too
+(it starts empty after a run that did not persist):
 
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
@@ -813,7 +809,7 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
   little-gatsby's cache is invalidated and when the format version changes.
 
-When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
+When a store restores no nodes (before its first `persist()`, and with the SQLite store
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
 may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
 nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
@@ -886,8 +882,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   the bundle.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
-  runtime, the logfile datastore), the datastores
-  [`little-gatsby-datastore-lmdb`](../little-gatsby-datastore-lmdb) and
+  runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
   [`little-gatsby-redact`](../little-gatsby-redact) (TanStack Redact as the renderer),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),

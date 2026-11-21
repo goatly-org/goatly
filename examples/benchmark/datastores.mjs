@@ -2,7 +2,7 @@
 // Micro-benchmark of the node datastores with this site's real nodes.
 //
 //   node generate.mjs 2000 && gatsby build   # once: the logfile store's nodes (the node samples)
-//   node datastores.mjs [--posts 100000] [logfile lmdb sqlite]
+//   node datastores.mjs [--posts 100000] [logfile sqlite]
 //
 // Builds `posts` × (File, MarkdownRemark, SitePage) nodes from the samples in .cache/data/logfile
 // and measures, each phase in a fresh process:
@@ -35,8 +35,6 @@ async function createStore(name, cacheDir) {
       return new (await core("logfile/index.js")).LogFileDataStore({ cacheDir })
     case "sqlite":
       return new (await import("little-gatsby-datastore-sqlite")).SqliteDataStore({ cacheDir })
-    case "lmdb":
-      return new (await import("little-gatsby-datastore-lmdb")).LmdbDataStore({ cacheDir })
   }
   throw new Error(`unknown datastore ${name}`)
 }
@@ -211,7 +209,7 @@ if (!isMainThread) {
   const args = process.argv.slice(2)
   const postsAt = args.indexOf("--posts")
   const posts = postsAt === -1 ? 100_000 : Number(args.splice(postsAt, 2)[1])
-  const stores = args.length ? args : ["logfile", "lmdb", "sqlite"]
+  const stores = args.length ? args : ["logfile", "sqlite"]
   const runtime = isBun ? ["bun"] : [process.execPath, "--expose-gc", "--max-old-space-size=8000"]
   const results = {}
   for (const store of stores) {
