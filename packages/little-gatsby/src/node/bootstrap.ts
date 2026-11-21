@@ -12,6 +12,7 @@ import {
   setCacheRun,
   startCacheRun,
 } from "./cache"
+import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -376,6 +377,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 
   fs.mkdirSync(cacheDir, { recursive: true })
   setCacheRoot(cacheDir)
+  // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
+  releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState).
