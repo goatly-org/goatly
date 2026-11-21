@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { createRequire } from "node:module"
+import { isMainThread } from "node:worker_threads"
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 
@@ -10,8 +11,10 @@ import { isBun } from "./utils/runtime"
  *
  * Storage backend: the runtime's built-in SQLite (`node:sqlite` / `bun:sqlite`) – similar to
  * Gatsby's LMDB cache it is shared by the main process and all query workers, reads are lazy
- * (per key) and writes are incremental (batched transactions). When SQLite is not available,
- * caches fall back to v8-serialized snapshot files.
+ * (per key) and writes are incremental (batched transactions). When the database cannot be opened,
+ * the entries are kept in memory instead (with a warning): correct within the thread, but neither
+ * persisted nor shared with the other threads – the page queries then run in the main thread, and
+ * a query worker that cannot open it fails to start.
  */
 
 interface Statement {
@@ -26,37 +29,42 @@ interface SqliteDb {
 
 const require = createRequire(import.meta.url)
 
-function openSqlite(file: string): SqliteDb | null {
-  if (process.env.LITTLE_GATSBY_CACHE === "v8") return null
-  try {
-    if (isBun) {
-      const { Database } = require("bun:sqlite")
-      const db = new Database(file, { create: true })
-      return {
-        exec: (sql) => db.exec(sql),
-        prepare: (sql) => db.prepare(sql),
-        close: () => db.close(),
-      }
+function openSqlite(file: string): SqliteDb {
+  if (isBun) {
+    const { Database } = require("bun:sqlite")
+    const db = new Database(file, { create: true })
+    return {
+      exec: (sql) => db.exec(sql),
+      prepare: (sql) => db.prepare(sql),
+      close: () => db.close(),
     }
-    const originalEmit = process.emitWarning
-    process.emitWarning = ((warning: unknown, ...args: unknown[]) => {
-      if (String((warning as Error)?.message ?? warning).includes("SQLite")) return
-      return (originalEmit as any).call(process, warning, ...args)
-    }) as typeof process.emitWarning
-    let DatabaseSync: any
-    try {
-      ;({ DatabaseSync } = require("node:sqlite"))
-    } finally {
-      process.emitWarning = originalEmit
-    }
-    const db = new DatabaseSync(file)
-    return db as SqliteDb
-  } catch {
-    return null
   }
+  const originalEmit = process.emitWarning
+  process.emitWarning = ((warning: unknown, ...args: unknown[]) => {
+    if (String((warning as Error)?.message ?? warning).includes("SQLite")) return
+    return (originalEmit as any).call(process, warning, ...args)
+  }) as typeof process.emitWarning
+  let DatabaseSync: any
+  try {
+    ;({ DatabaseSync } = require("node:sqlite"))
+  } finally {
+    process.emitWarning = originalEmit
+  }
+  return new DatabaseSync(file) as SqliteDb
 }
 
-class SqliteBackend {
+/** where a thread's plugin caches keep their entries (one per cache root) */
+interface CacheBackend {
+  get(name: string, key: string): unknown
+  set(name: string, key: string, value: unknown): void
+  del(name: string, key: string): void
+  reset(name: string): void
+  /** writes buffered entries */
+  flush(): void
+  close(): void
+}
+
+class SqliteBackend implements CacheBackend {
   private db: SqliteDb
   private getStmt: Statement
   private setStmt: Statement
@@ -205,22 +213,84 @@ function warnWriteFailure(e: unknown) {
   )
 }
 
-let backend: SqliteBackend | null | undefined
-let backendRoot = ""
+/**
+ * The backend when the database cannot be opened: keeps the entries in memory until `closeCaches`
+ * (nothing is persisted, and the other threads don't see them)
+ */
+class MemoryBackend implements CacheBackend {
+  private entries = new Map<string, unknown>()
 
-function getBackend(rootDir: string): SqliteBackend | null {
-  if (backend !== undefined && backendRoot === rootDir) return backend
-  backendRoot = rootDir
-  fs.mkdirSync(rootDir, { recursive: true })
-  const db = openSqlite(path.join(rootDir, "caches.sqlite"))
-  backend = db ? new SqliteBackend(db) : null
+  /** `error`: why the database could not be opened */
+  constructor(readonly error: string) {}
+
+  get(name: string, key: string): unknown {
+    return this.entries.get(`${name}\0${key}`)
+  }
+
+  set(name: string, key: string, value: unknown) {
+    this.entries.set(`${name}\0${key}`, value)
+  }
+
+  del(name: string, key: string) {
+    this.entries.delete(`${name}\0${key}`)
+  }
+
+  reset(name: string) {
+    for (const id of this.entries.keys()) {
+      if (id.startsWith(`${name}\0`)) this.entries.delete(id)
+    }
+  }
+
+  flush() {}
+
+  close() {}
+}
+
+let warnedOpenFailure = false
+
+/** the database could not be opened: warns once (a query worker fails to start instead) */
+function warnOpenFailure(error: string) {
+  if (warnedOpenFailure || !isMainThread) return
+  warnedOpenFailure = true
+  reporter.warn(
+    `The plugin cache could not be opened, cache entries are kept in memory for this run only: ${error}`,
+  )
+}
+
+/** the backend of each cache root (also a memory backend: opening is not retried on every call) */
+const backends = new Map<string, CacheBackend>()
+
+function getBackend(rootDir: string): CacheBackend {
+  let backend = backends.get(rootDir)
+  if (!backend) {
+    backend = openBackend(rootDir)
+    backends.set(rootDir, backend)
+  }
   return backend
 }
 
+function openBackend(rootDir: string): CacheBackend {
+  let db: SqliteDb | undefined
+  try {
+    fs.mkdirSync(rootDir, { recursive: true })
+    db = openSqlite(path.join(rootDir, "caches.sqlite"))
+    // (its statements fail e.g. for a file that is not a database: opening it succeeds)
+    return new SqliteBackend(db)
+  } catch (e) {
+    try {
+      db?.close()
+    } catch {}
+    // (caches.sqlite is left as it is)
+    const error = String((e as Error)?.message ?? e)
+    warnOpenFailure(error)
+    return new MemoryBackend(error)
+  }
+}
+
 /**
- * Recently used values kept deserialized in memory per cache (SQLite backend). Everything is
- * persisted, so evicted values are read back when needed again – this keeps memory flat even
- * when plugins cache large values (e.g. remark ASTs) for every node.
+ * Recently used values kept deserialized in memory per cache. Everything is in the backend, so
+ * evicted values are read back when needed again – with SQLite this keeps memory flat even when
+ * plugins cache large values (e.g. remark ASTs) for every node.
  */
 const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 500)
 
@@ -229,8 +299,6 @@ export class GatsbyCache {
   readonly directory: string
   /** LRU of recently used values (avoids repeated deserialization) */
   private memory = new Map<string, unknown>()
-  private snapshot: Map<string, unknown> | null = null
-  private dirty = false
   private readonly rootDir: string
 
   constructor(name: string, rootDir: string) {
@@ -244,23 +312,8 @@ export class GatsbyCache {
     return this
   }
 
-  private get sqlite() {
+  private get backend() {
     return getBackend(this.rootDir)
-  }
-
-  private snapshotFile() {
-    return path.join(this.directory, "__cache.v8")
-  }
-
-  private loadSnapshot(): Map<string, unknown> {
-    if (!this.snapshot) {
-      try {
-        this.snapshot = v8.deserialize(fs.readFileSync(this.snapshotFile())) as Map<string, unknown>
-      } catch {
-        this.snapshot = new Map()
-      }
-    }
-    return this.snapshot
   }
 
   private remember(key: string, value: unknown) {
@@ -270,81 +323,40 @@ export class GatsbyCache {
   }
 
   async get<T = any>(key: string): Promise<T | undefined> {
-    const db = this.sqlite
-    // snapshot fallback: the snapshot itself is the in-memory store
-    if (!db) return this.loadSnapshot().get(key) as T | undefined
     if (this.memory.has(key)) {
       const hit = this.memory.get(key)
       this.remember(key, hit)
       return hit as T
     }
-    const value = db.get(this.name, key)
+    const value = this.backend.get(this.name, key)
     if (value !== undefined) this.remember(key, value)
     return value as T | undefined
   }
 
   async set<T>(key: string, value: T): Promise<T> {
-    const db = this.sqlite
-    if (db) {
-      this.remember(key, value)
-      db.set(this.name, key, value)
-    } else {
-      this.loadSnapshot().set(key, value)
-      this.dirty = true
-    }
+    this.remember(key, value)
+    this.backend.set(this.name, key, value)
     return value
   }
 
   async del(key: string): Promise<void> {
     this.memory.delete(key)
-    const db = this.sqlite
-    if (db) db.del(this.name, key)
-    else if (this.loadSnapshot().delete(key)) this.dirty = true
+    this.backend.del(this.name, key)
   }
 
   async reset(): Promise<void> {
     this.memory.clear()
-    const db = this.sqlite
-    if (db) db.reset(this.name)
-    else {
-      this.snapshot = new Map()
-      this.dirty = true
-    }
+    this.backend.reset(this.name)
   }
 
-  persist() {
-    const db = this.sqlite
-    if (db) {
-      db.flush()
-      return
-    }
-    if (!this.dirty || !this.snapshot) return
-    try {
-      fs.mkdirSync(this.directory, { recursive: true })
-      fs.writeFileSync(this.snapshotFile(), v8.serialize(this.snapshot))
-      this.dirty = false
-    } catch (e) {
-      if (process.env.LITTLE_GATSBY_VERBOSE)
-        console.warn(`Could not persist cache "${this.name}":`, e)
-    }
-  }
-
-  /**
-   * persist and drop in-memory values (SQLite backend: with the snapshot fallback the snapshot is the
-   * store – dropping it would mean reading it again, and workers would overwrite each other's file)
-   */
+  /** drops the in-memory values (the backend keeps them) */
   release() {
-    if (!this.sqlite) return
-    this.persist()
     this.memory.clear()
   }
 }
 
 const caches = new Map<string, GatsbyCache>()
 let cacheRoot = path.join(process.cwd(), ".cache")
-
-/** @deprecated kept for API stability – SQLite caches are shared by all workers */
-export function setCacheSuffix(_suffix: string) {}
 
 export function setCacheRoot(dir: string) {
   cacheRoot = dir
@@ -360,25 +372,34 @@ export function getCache(name: string): GatsbyCache {
   return cache
 }
 
+/**
+ * Opens the backend of the current cache root. `shared`: its caches are in the database the other
+ * threads use – not when it could not be opened (`error`), then they are kept in memory.
+ */
+export function openPluginCache(): { shared: boolean; error?: string } {
+  const backend = getBackend(cacheRoot)
+  return backend instanceof MemoryBackend
+    ? { shared: false, error: backend.error }
+    : { shared: true }
+}
+
 export function persistCaches() {
-  for (const cache of caches.values()) cache.persist()
-  backend?.flush()
+  // (opens the database of the caches in use: the main thread creates it before the query workers
+  // start – threads that switch a new file to WAL at the same time fail with "database is locked")
+  if (caches.size) getBackend(cacheRoot)
+  for (const backend of backends.values()) backend.flush()
 }
 
 /**
- * Flushes the caches and drops their in-memory values (SQLite backend) – the query workers' heap
- * guard calls it under memory pressure
+ * Flushes the caches and drops their in-memory values – the query workers' heap guard calls it
+ * under memory pressure (a memory backend keeps its entries)
  */
 export function releaseCaches() {
+  persistCaches()
   for (const cache of caches.values()) cache.release()
-  backend?.flush()
 }
 
-/** With the SQLite backend there is nothing to merge (kept for the snapshot fallback). */
-export function mergeWorkerCaches(_rootDir: string) {}
-
 export function closeCaches() {
-  persistCaches()
-  backend?.close()
-  backend = undefined
+  for (const backend of backends.values()) backend.close()
+  backends.clear()
 }

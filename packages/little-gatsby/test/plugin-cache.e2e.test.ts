@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
 
@@ -46,19 +46,14 @@ exports.createPages = async ({ getNodesByType }) => {
 }
 `
 
-function createSite(): string {
+function createSite(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-plugin-cache-"))
   const write = (file: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     fs.writeFileSync(path.join(dir, file), content)
   }
   write("package.json", JSON.stringify({ name: "plugin-cache-site", private: true }))
-  write("gatsby-config.js", `module.exports = { plugins: ["cache-probe"] }\n`)
-  write(
-    "plugins/cache-probe/package.json",
-    JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
-  )
-  write("plugins/cache-probe/gatsby-node.js", PLUGIN)
+  for (const [file, content] of Object.entries(files)) write(file, content)
   write("src/pages/index.js", `export default function Index() {\n  return <h1>Home</h1>\n}\n`)
   const modules = path.join(dir, "node_modules")
   fs.mkdirSync(modules)
@@ -75,7 +70,11 @@ function createSite(): string {
 describe("e2e: plugin cache lifecycle", () => {
   let site: string
   beforeAll(() => {
-    site = createSite()
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["cache-probe"] }\n`,
+      "plugins/cache-probe/package.json": JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
+      "plugins/cache-probe/gatsby-node.js": PLUGIN,
+    })
   })
   afterAll(() => {
     if (site) fs.rmSync(site, { recursive: true, force: true })
@@ -137,5 +136,120 @@ describe("e2e: plugin cache lifecycle", () => {
     build("6", { CACHE_PROBE_ITEMS: "1,2,3,4" })
     expect(entry("6", "onPluginInit").token).toBeUndefined()
     expect(entry("6", "createPages").items).toEqual([1, 2, 3, 4])
+  })
+})
+
+/** a source plugin that hands data from sourceNodes (main thread) to a resolver (query workers) */
+const SHARER = `
+const path = require("path")
+exports.sourceNodes = async ({ actions, createContentDigest, cache }) => {
+  await cache.set("authors", { a1: "Ada", a2: "Grace" })
+  for (let i = 0; i < 4; i++) {
+    const author = i % 2 ? "a1" : "a2"
+    const internal = { type: "Post", contentDigest: createContentDigest({ i }) }
+    actions.createNode({ id: "post-" + i, author, internal })
+  }
+}
+exports.createResolvers = ({ createResolvers, cache }) => {
+  createResolvers({ Post: { authorName: { type: "String", resolve: async (node) => {
+    const authors = await cache.get("authors")
+    return authors ? authors[node.author] : "MISSING"
+  } } } })
+}
+exports.createPages = ({ actions }) => {
+  const component = path.resolve("src/templates/post.js")
+  for (let i = 0; i < 4; i++)
+    actions.createPage({ path: "/p/" + i, component, context: { id: "post-" + i } })
+}
+`
+
+describe("e2e: plugin cache that cannot be opened", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      // (BREAK_PLUGIN_CACHE: caches.sqlite becomes a directory after the main thread opened it,
+      // when it persists the nodes for the query workers)
+      "gatsby-config.mjs": `
+import fs from "node:fs"
+import path from "node:path"
+import { isMainThread } from "node:worker_threads"
+import { logFileDataStore } from "gatsby/node"
+const logFile = logFileDataStore()
+export default {
+  plugins: ["sharer"],
+  datastore: (options) => {
+    const store = logFile(options)
+    const persist = store.persist.bind(store)
+    store.persist = async () => {
+      await persist()
+      const file = path.join(options.cacheDir, "caches.sqlite")
+      if (!isMainThread || !process.env.BREAK_PLUGIN_CACHE || !fs.statSync(file).isFile()) return
+      fs.rmSync(file)
+      fs.mkdirSync(file)
+    }
+    return store
+  },
+}
+`,
+      "plugins/sharer/package.json": JSON.stringify({ name: "sharer", version: "1.0.0" }),
+      "plugins/sharer/gatsby-node.js": SHARER,
+      "src/templates/post.js": `import { graphql } from "gatsby"
+export default function Post({ data }) {
+  return <p>{"author: " + data.post.authorName}</p>
+}
+export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { authorName } }\`
+`,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (env: Record<string, string> = {}) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", ...env },
+    })
+    return { status, output: stdout + stderr }
+  }
+  /** the page queries run again (the nodes are restored: the plugin caches are kept) */
+  const forgetQueries = () => {
+    for (const file of ["data/query-state.json", "html-state.json"])
+      fs.rmSync(path.join(site, ".cache", file), { force: true })
+  }
+  const queryWorkers = {
+    LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+    LITTLE_GATSBY_RENDER_WORKERS: "2",
+  }
+  const authors = () =>
+    [0, 1, 2, 3].map(
+      (i) =>
+        fs
+          .readFileSync(path.join(site, `public/p/${i}/index.html`), "utf8")
+          .match(/author: (\w+)/)?.[1],
+    )
+
+  it("runs the page queries in the main thread when its entries are kept in memory", () => {
+    expect(build({ LITTLE_GATSBY_PARALLEL_QUERIES: "false" }).status).toBe(0)
+    const file = path.join(site, ".cache/caches.sqlite")
+    for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true })
+    fs.mkdirSync(file)
+    forgetQueries()
+    const { status, output } = build({ ...queryWorkers, LITTLE_GATSBY_VERBOSE: "1" })
+    expect(status, output).toBe(0)
+    expect(authors()).toEqual(["Grace", "Ada", "Grace", "Ada"])
+    expect(output.match(/The plugin cache could not be opened/g)).toHaveLength(1)
+    expect(output).toContain("plugin cache not shared between threads")
+    expect(fs.statSync(file).isDirectory()).toBe(true)
+  })
+
+  it("fails the build when a query worker cannot open the plugin cache", () => {
+    fs.rmSync(path.join(site, ".cache/caches.sqlite"), { recursive: true, force: true })
+    forgetQueries()
+    const { status, output } = build({ ...queryWorkers, BREAK_PLUGIN_CACHE: "1" })
+    expect(status, output).not.toBe(0)
+    expect(output).toContain("query worker: could not open the plugin cache")
+    expect(output).not.toContain("The plugin cache could not be opened")
   })
 })

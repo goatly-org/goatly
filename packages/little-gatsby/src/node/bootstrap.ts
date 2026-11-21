@@ -3,7 +3,7 @@ import path from "node:path"
 import v8 from "node:v8"
 import { isMainThread } from "node:worker_threads"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
-import { closeCaches, getCache, persistCaches, setCacheRoot, setCacheSuffix } from "./cache"
+import { closeCaches, getCache, openPluginCache, persistCaches, setCacheRoot } from "./cache"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -472,7 +472,6 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 export async function bootstrapWorker(options: {
   directory: string
   prefixPaths?: boolean
-  workerId: number
   /** inference results of the main thread (v8 serialized) */
   inferenceFile?: string
   /**
@@ -486,8 +485,12 @@ export async function bootstrapWorker(options: {
   registerGatsbyModuleHooks({ build: true })
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
-  setCacheSuffix(`worker-${options.workerId}`)
   setCacheRoot(cacheDir)
+  // (the main thread only starts workers when it could open the plugin cache: a worker that keeps
+  // its entries in memory would not see the main thread's – it fails to start instead)
+  const pluginCache = openPluginCache()
+  if (!pluginCache.shared)
+    throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
   const quiet = reporter.silent
   reporter.silent = true
   try {
