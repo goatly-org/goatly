@@ -274,8 +274,9 @@ the files that changed, which is what a new image layer (overlayfs copy-up) carr
 | LMDB              |  701 MB | lazily (memory-mapped) |                        < 1 MB |                     701 MB |
 | SQLite            |  591 MB |                 321 MB |                        < 1 MB |                     591 MB |
 
-With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
-builder that keeps it, the default logfile store fits best: an incremental build loads only its
+With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
+--mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
+builder that keeps them, the default logfile store fits best: an incremental build loads only its
 25 MB index (then reads the records it needs) and usually writes only the changed records and an
 index log entry (all live records and a new index when it compacts the file, and a new index when
 the index log gets long), with no required native dependency and the lowest peak PSS. LMDB comes
@@ -283,7 +284,12 @@ close (it reads lazily through the memory map). When the cache travels with the 
 (`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
 file changes on every build, so (almost) the whole store is transferred: 485 MB with the logfile
 store, 591 MB with SQLite and 701 MB with LMDB. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
+(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
+little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
+skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
+and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
+mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
+adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 ### Data from an API
 

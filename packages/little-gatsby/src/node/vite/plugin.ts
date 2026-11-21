@@ -1,7 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { transformWithOxc, type Plugin, type ViteDevServer } from "vite"
-import type { Plugin as RolldownPlugin } from "rolldown"
+import { transformWithOxc, type Plugin, type Rolldown, type ViteDevServer } from "vite"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { isCommonJsSource } from "../plugins/static-exports"
@@ -104,7 +103,7 @@ const JSX_RE = /<\/?[A-Za-z]|<>/
  */
 export function scanJsxInJsPlugin(
   jsx: Pick<LittleGatsbyPluginContext, "jsxRuntime" | "jsxImportSource">,
-): RolldownPlugin {
+): Rolldown.Plugin {
   const pluginDirs = nodeModulesPluginDirs()
   return {
     name: "little-gatsby:scan-jsx-in-js",
