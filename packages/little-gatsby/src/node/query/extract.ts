@@ -1,9 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
-import { parseSync } from "oxc-parser"
 import { glob } from "tinyglobby"
 import { murmurhash } from "../utils/murmurhash"
 import { slash } from "../utils/paths"
+import { parseSync } from "../utils/parser"
 import { sourceLang } from "../plugins/static-exports"
 
 export type GraphQLTagKind = "page" | "static" | "fragment"
@@ -81,7 +81,7 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   if (!code.includes("graphql")) return { file, tags: [] }
   let program: any
   try {
-    const result = parseSync(file, code, { lang: sourceLang(file) } as any)
+    const result = parseSync(file, code, { lang: sourceLang(file) })
     if (result.errors?.length && !result.program?.body?.length) {
       return {
         file,
