@@ -4,7 +4,7 @@ import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/
 import { reporter } from "../reporter"
 import type { FlattenedPlugin, PluginRef } from "../types"
 import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
-import { Joi } from "./joi"
+import Joi from "joi"
 import {
   createPluginId,
   resolvePlugin,
@@ -203,6 +203,11 @@ async function loadGatsbyNode(file: string | undefined): Promise<Record<string, 
   }
 }
 
+/**
+ * The Joi instance passed to a plugin's `pluginOptionsSchema({ Joi })`: Joi plus `subPlugins()`
+ * (`Joi.subPlugins({ entry })`), which records where the plugin's sub-plugins are. As in Gatsby,
+ * whose `gatsby-plugin-utils` Joi has no `subPlugins()` at runtime, it is only defined here.
+ */
 function makeSubPluginJoi(subPluginPaths: Set<string>) {
   return Joi.extend((joi: any) => ({
     type: "subPlugins",

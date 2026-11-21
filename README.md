@@ -167,10 +167,33 @@ Memory at these sizes:
 - The number of query workers depends on the free memory: each one needs about 512 MB (a custom
   store that is not shared between threads: about 1.25 × the main thread's heap plus 256 MB). If the
   configured number doesn't fit, the build uses fewer workers and says so.
-- Worker heap limits apply to the workers themselves (`LITTLE_GATSBY_WORKER_HEAP_MB` overrides
-  them), and builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0`
-  for V8's default). Without that, V8 lets a heap with a limit of 2 GB or more grow to
-  about 4× its live size before collecting.
+- Worker threads (query workers and render workers) get an equal share of the free memory among
+  them and the main thread as their heap limit, never less than Node's default (half the memory,
+  up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
+  limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
+  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
+  too, as in plain Node.
+  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
+- Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
+  default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
+  2 GB or more grow to about 4× its live size before collecting.
+- Until the bundles are built, query workers only run page queries (pages whose query result is
+  still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
+  quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
+  query batches are small, later ones follow the size of the results, and pages are rendered in
+  chunks of at most 64 pages or 8 million characters of page data.
+- A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
+  nodes) and collects garbage.
+- A worker that runs out of memory is replaced and the pages it held are built again, those it was
+  building in smaller batches, the third time alone. The replacement gets twice the heap limit, then
+  the main thread's, unless you set one. A page that runs out of memory alone on its third try fails
+  the build with an error that names it. When no query worker can be started any more, the main
+  thread builds the rest.
+- One allocation that doesn't fit (e.g. a huge string) aborts the whole process instead ("FATAL
+  ERROR … JavaScript heap out of memory"): raise the limit of the thread that ran out
+  (`LITTLE_GATSBY_HEAP_LIMIT` for the main thread, `LITTLE_GATSBY_WORKER_HEAP_MB` for workers), or
+  build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
+  `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same

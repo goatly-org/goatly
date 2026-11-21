@@ -13,7 +13,7 @@
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture typecheck"
   },
   "devDependencies": {
-    "@types/node": "^24.10.0",
+    "@types/node": "~22.18.0",
     "oxfmt": "^0.78.0",
     "oxlint": "^1.93.0",
     "tsrs": "7.1.0-beta.tsrs3",
