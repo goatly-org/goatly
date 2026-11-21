@@ -43,4 +43,22 @@ describe("plugin cache writes", () => {
     expect(await next.get("deleted")).toBeUndefined()
     expect(await getCache("plugin-b").get("bad")).toBeUndefined()
   })
+
+  it("writes the buffered entries once 32 MB of values were added", async () => {
+    const a = getCache("plugin-a")
+    persistCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    const stored = () => db.prepare("SELECT count(*) AS n FROM cache").get().n
+    try {
+      // (no timer runs between the awaits: only the size of the buffered values writes them)
+      await a.set("1", Buffer.alloc(12 * 2 ** 20, 1))
+      await a.set("2", Buffer.alloc(12 * 2 ** 20, 2))
+      expect(stored()).toBe(0)
+      await a.set("3", Buffer.alloc(12 * 2 ** 20, 3))
+      expect(stored()).toBe(3)
+    } finally {
+      db.close()
+    }
+  })
 })

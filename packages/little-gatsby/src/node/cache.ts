@@ -1,10 +1,11 @@
 import fs from "node:fs"
 import path from "node:path"
-import v8 from "node:v8"
 import { createRequire } from "node:module"
 import { isMainThread } from "node:worker_threads"
+import { createSelfContainedNodeCodec, encodeReused, PendingBytes } from "./datastore/codec"
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
+import { isSerializable, sanitize } from "./utils/serializable"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
@@ -15,6 +16,12 @@ import { isBun } from "./utils/runtime"
  * the entries are kept in memory instead (with a warning): correct within the thread, but neither
  * persisted nor shared with the other threads – the page queries then run in the main thread, and
  * a query worker that cannot open it fails to start.
+ *
+ * Values are stored like node values: `set()` encodes them right away with the node stores'
+ * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
+ * value comes back with the same types and fields in every thread and run, before and after it was
+ * written, and changing an object after `set()` changes nothing. Values read recently stay decoded
+ * and are shared by the thread's readers (like nodes from `getNode()`, they must not be changed).
  */
 
 interface Statement {
@@ -53,10 +60,12 @@ function openSqlite(file: string): SqliteDb {
   return new DatabaseSync(file) as SqliteDb
 }
 
-/** where a thread's plugin caches keep their entries (one per cache root) */
+/** where a thread's plugin caches keep their encoded entries (one per cache root) */
 interface CacheBackend {
-  get(name: string, key: string): unknown
-  set(name: string, key: string, value: unknown): void
+  /** the encoded value, valid until the backend's next write or flush (decode it right away) */
+  get(name: string, key: string): Buffer | undefined
+  /** `value`: the encoded value, copied before set() returns (may be msgpackr's reused buffer) */
+  set(name: string, key: string, value: Uint8Array): void
   del(name: string, key: string): void
   reset(name: string): void
   /** writes buffered entries */
@@ -64,78 +73,69 @@ interface CacheBackend {
   close(): void
 }
 
+/**
+ * The version of the database's tables and of the values in them (`PRAGMA user_version`): a
+ * database of another version is emptied when it is opened. 0: values encoded with v8.serialize.
+ */
+const SCHEMA_VERSION = 1
+
 class SqliteBackend implements CacheBackend {
   private db: SqliteDb
   private getStmt: Statement
   private setStmt: Statement
   private delStmt: Statement
   private resetStmt: Statement
-  /** buffered writes – flushed in short transactions so concurrent workers rarely wait for the lock */
-  private pending = new Map<
-    string,
-    { name: string; key: string; value: unknown; deleted: boolean }
-  >()
+  /**
+   * buffered writes (`value`: a view of `bytes`, null: deleted) – flushed in short transactions so
+   * concurrent workers rarely wait for the lock
+   */
+  private pending = new Map<string, { name: string; key: string; value: Buffer | null }>()
+  /** the encoded values of the buffered writes (created on the first write) */
+  private bytes: PendingBytes | undefined
   private timer: NodeJS.Timeout | undefined
-  /** values that cannot be serialized (functions, native handles …) stay in memory for the process lifetime */
-  private memoryOnly = new Map<string, unknown>()
 
   constructor(db: SqliteDb) {
     this.db = db
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = OFF")
-    // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a WITHOUT
-    // ROWID table they would sit in the primary key's b-tree, so the key comparisons of a lookup read
-    // whole records including their overflow pages (misses take 3-4 times as long), and depending on
-    // the value size the file needs up to 2.3 times the space (1.4 times for remark ASTs)
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
-    )
+    if (userVersion(db) !== SCHEMA_VERSION) migrate(db)
     this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
     this.delStmt = db.prepare("DELETE FROM cache WHERE name = ? AND key = ?")
     this.resetStmt = db.prepare("DELETE FROM cache WHERE name = ?")
   }
 
-  get(name: string, key: string): unknown {
-    const id = `${name}\0${key}`
-    const p = this.pending.get(id)
-    if (p) return p.deleted ? undefined : p.value
-    if (this.memoryOnly.has(id)) return this.memoryOnly.get(id)
+  get(name: string, key: string): Buffer | undefined {
+    const p = this.pending.get(`${name}\0${key}`)
+    if (p) return p.value ?? undefined
     const row = this.getStmt.get(name, key)
     if (!row || row.value == null) return undefined
-    try {
-      return v8.deserialize(Buffer.from(row.value))
-    } catch {
-      // written by another runtime (Node vs Bun) or version: a cache miss
-      return undefined
-    }
+    const value = row.value as Uint8Array
+    // (a Buffer, not a copy: Buffers in the value are decoded as Buffers then)
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength)
   }
 
   private schedule() {
-    if (this.pending.size >= 500) this.flush()
+    if (this.pending.size >= 500 || this.bytes?.full) this.flush()
     else if (!this.timer) {
       this.timer = setTimeout(() => this.flush(), 2000)
       this.timer.unref?.()
     }
   }
 
-  set(name: string, key: string, value: unknown) {
-    this.memoryOnly.delete(`${name}\0${key}`)
-    this.pending.set(`${name}\0${key}`, { name, key, value, deleted: false })
+  set(name: string, key: string, value: Uint8Array) {
+    const bytes = (this.bytes ??= new PendingBytes()).add(value)
+    this.pending.set(`${name}\0${key}`, { name, key, value: bytes })
     this.schedule()
   }
 
   del(name: string, key: string) {
-    this.memoryOnly.delete(`${name}\0${key}`)
-    this.pending.set(`${name}\0${key}`, { name, key, value: undefined, deleted: true })
+    this.pending.set(`${name}\0${key}`, { name, key, value: null })
     this.schedule()
   }
 
   reset(name: string) {
-    for (const id of this.memoryOnly.keys()) {
-      if (id.startsWith(`${name}\0`)) this.memoryOnly.delete(id)
-    }
     this.flush()
     this.resetStmt.run(name)
   }
@@ -146,25 +146,14 @@ class SqliteBackend implements CacheBackend {
       this.timer = undefined
     }
     if (this.pending.size === 0) return
-    // serialize outside of the transaction to keep the write lock short
-    const rows: Array<{ name: string; key: string; buf: Buffer | null }> = []
-    for (const p of this.pending.values()) {
-      if (p.deleted) rows.push({ name: p.name, key: p.key, buf: null })
-      else {
-        try {
-          rows.push({ name: p.name, key: p.key, buf: v8.serialize(p.value) })
-        } catch {
-          // not serializable (functions…) – keep it in memory for the lifetime of the process
-          this.memoryOnly.set(`${p.name}\0${p.key}`, p.value)
-        }
-      }
-    }
+    const rows = [...this.pending.values()]
     this.pending.clear()
     // nothing may throw from here (flush() also runs in a timer), and an entry SQLite cannot store
     // (e.g. a constraint or trigger rejects the row) must not discard the other writes of the batch
     try {
       this.db.exec("BEGIN IMMEDIATE")
     } catch (e) {
+      this.bytes?.clear()
       warnWriteFailure(e)
       return
     }
@@ -172,13 +161,15 @@ class SqliteBackend implements CacheBackend {
     let first: { name: string; key: string; error: unknown } | undefined
     for (const r of rows) {
       try {
-        if (r.buf) this.setStmt.run(r.name, r.key, r.buf)
+        if (r.value) this.setStmt.run(r.name, r.key, r.value)
         else this.delStmt.run(r.name, r.key)
       } catch (error) {
         failures++
         first ??= { name: r.name, key: r.key, error }
       }
     }
+    // (the rows' views of the pending bytes are not used any more: SQLite copied them)
+    this.bytes?.clear()
     try {
       this.db.exec("COMMIT")
     } catch (e) {
@@ -202,6 +193,40 @@ class SqliteBackend implements CacheBackend {
   }
 }
 
+function userVersion(db: SqliteDb): number {
+  return Number(db.prepare("PRAGMA user_version").get().user_version)
+}
+
+/**
+ * Creates the tables of a new database, or empties a database of another version (e.g. v8 values:
+ * msgpackr can't decode them, so every read would be a miss, and their rows would stay). In one
+ * transaction: a thread that opens the database at the same time waits, then finds the current
+ * version.
+ */
+function migrate(db: SqliteDb) {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    if (userVersion(db) !== SCHEMA_VERSION) {
+      db.exec("DROP TABLE IF EXISTS cache")
+      // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a
+      // WITHOUT ROWID table they would sit in the primary key's b-tree, so the key comparisons of a
+      // lookup read whole records including their overflow pages (misses take 3-4 times as long),
+      // and depending on the value size the file needs up to 2.3 times the space (1.4 times for
+      // remark ASTs)
+      db.exec(
+        "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
+      )
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+    }
+    db.exec("COMMIT")
+  } catch (e) {
+    try {
+      db.exec("ROLLBACK")
+    } catch {}
+    throw e
+  }
+}
+
 let warnedWriteFailure = false
 
 /** a batch that could not be written (lock timeout, full disk …): warns once per thread */
@@ -214,21 +239,22 @@ function warnWriteFailure(e: unknown) {
 }
 
 /**
- * The backend when the database cannot be opened: keeps the entries in memory until `closeCaches`
- * (nothing is persisted, and the other threads don't see them)
+ * The backend when the database cannot be opened: keeps the encoded entries in memory until
+ * `closeCaches` (nothing is persisted, and the other threads don't see them)
  */
 class MemoryBackend implements CacheBackend {
-  private entries = new Map<string, unknown>()
+  private entries = new Map<string, Buffer>()
 
   /** `error`: why the database could not be opened */
   constructor(readonly error: string) {}
 
-  get(name: string, key: string): unknown {
+  get(name: string, key: string): Buffer | undefined {
     return this.entries.get(`${name}\0${key}`)
   }
 
-  set(name: string, key: string, value: unknown) {
-    this.entries.set(`${name}\0${key}`, value)
+  set(name: string, key: string, value: Uint8Array) {
+    // (a copy of its own: `value` may be msgpackr's reused buffer)
+    this.entries.set(`${name}\0${key}`, Buffer.from(value))
   }
 
   del(name: string, key: string) {
@@ -288,16 +314,25 @@ function openBackend(rootDir: string): CacheBackend {
 }
 
 /**
- * Recently used values kept deserialized in memory per cache. Everything is in the backend, so
- * evicted values are read back when needed again – with SQLite this keeps memory flat even when
- * plugins cache large values (e.g. remark ASTs) for every node.
+ * Recently read values kept decoded in memory per cache. Everything is in the backend, so evicted
+ * values are read back when needed again – with SQLite this keeps memory flat even when plugins
+ * cache large values (e.g. remark ASTs) for every node.
  */
 const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 500)
+
+/**
+ * How values are encoded: the node stores' codec (structured clone, decoded Buffers are copies),
+ * without shared record structures (every value carries its own: nothing else to store)
+ */
+const codec = createSelfContainedNodeCodec()
 
 export class GatsbyCache {
   readonly name: string
   readonly directory: string
-  /** LRU of recently used values (avoids repeated deserialization) */
+  /**
+   * LRU of recently read values, decoded (avoids decoding them again; shared by the readers in
+   * this thread, like the node stores' decoded nodes)
+   */
   private memory = new Map<string, unknown>()
   private readonly rootDir: string
 
@@ -343,7 +378,7 @@ export class GatsbyCache {
     throw new TypeError(`cache "${this.name}": keys must be strings or numbers, got ${type}`)
   }
 
-  // (async: an invalid key rejects the returned promise)
+  // (async: an invalid key or a value that can't be encoded rejects the returned promise)
   async get<T = any>(rawKey: string | number): Promise<T | undefined> {
     const key = this.toKey(rawKey)
     if (this.memory.has(key)) {
@@ -351,15 +386,35 @@ export class GatsbyCache {
       this.remember(key, hit)
       return hit as T
     }
-    const value = this.backend.get(this.name, key)
+    const bytes = this.backend.get(this.name, key)
+    if (!bytes) return undefined
+    let value: unknown
+    try {
+      value = codec.unpack(bytes)
+    } catch {
+      // not a value of this codec: a miss
+      return undefined
+    }
     if (value !== undefined) this.remember(key, value)
     return value as T | undefined
   }
 
   async set<T>(rawKey: string | number, value: T): Promise<T> {
     const key = this.toKey(rawKey)
-    this.remember(key, value)
-    this.backend.set(this.name, key, value)
+    // encoded now (sanitized like createNode's nodes first): changing the object later changes
+    // nothing, and a value that can't be encoded rejects this call, not a later write
+    let bytes: Buffer
+    try {
+      bytes = encodeReused(codec, isSerializable(value) ? value : sanitize(value))
+    } catch (e) {
+      throw new Error(
+        `cache "${this.name}": could not encode the value of key "${key}": ${(e as Error)?.message ?? e}`,
+        { cause: e },
+      )
+    }
+    // (copied by the backend before anything else can encode; the next get decodes that copy)
+    this.backend.set(this.name, key, bytes)
+    this.memory.delete(key)
     return value
   }
 
