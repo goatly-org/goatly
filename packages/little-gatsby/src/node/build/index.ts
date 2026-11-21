@@ -24,7 +24,7 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { persistCaches } from "../cache"
+import { openPluginCache, persistCaches } from "../cache"
 import { createQueryWorkers, type QueryWorkers, type QueryWorkersTimings } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
@@ -300,13 +300,22 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const unchangedQueries = clean.length ? `${clean.length} unchanged` : ""
 
   const workerCount = defaultWorkerCount(config.renderWorkers)
-  const wantParallel =
+  let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
     config.parallelQueryRunning !== false &&
     process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&
     typeof ds.persist === "function" &&
     typeof ds.load === "function"
+  // resolvers in the workers read what the main thread put into the plugin cache: only when it is
+  // in the database (opened here, so the main thread creates it before the workers start). When it
+  // could not be opened, its entries are in this thread's memory (that was warned).
+  if (wantParallel && !openPluginCache().shared) {
+    reporter.verbose(
+      "plugin cache not shared between threads – running the page queries in the main thread",
+    )
+    wantParallel = false
+  }
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,

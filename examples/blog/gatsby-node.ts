@@ -24,9 +24,8 @@ export const createSchemaCustomization: GatsbyNode["createSchemaCustomization"] 
 }
 
 export const createPages: GatsbyNode["createPages"] = async ({ graphql, actions, reporter }) => {
-  const result = await graphql<{
-    allMarkdownRemark: { nodes: Array<{ id: string; fields: { slug: string } }> }
-  }>(`
+  // the type of result.data follows from the query (with the types little-gatsby generates)
+  const result = await graphql(`
     {
       allMarkdownRemark(sort: { frontmatter: { date: ASC } }) {
         nodes {
@@ -45,7 +44,7 @@ export const createPages: GatsbyNode["createPages"] = async ({ graphql, actions,
   const posts = result.data!.allMarkdownRemark.nodes
   posts.forEach((post, index) => {
     actions.createPage({
-      path: post.fields.slug,
+      path: post.fields!.slug!,
       component: path.resolve(Templates.BlogPost),
       context: {
         id: post.id,
