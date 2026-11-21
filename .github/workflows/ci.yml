@@ -77,3 +77,6 @@ jobs:
           packages/little-gatsby-redact/test/redact-class-components.e2e.test.ts
           packages/little-gatsby-redact/test/redact-document-metadata.e2e.test.ts
           -t Bun
+      # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
+      - name: gatsby-core-utils tests with Bun
+        run: pnpm vitest run packages/little-gatsby/test/core-utils-lmdb.test.ts -t "on bun"
