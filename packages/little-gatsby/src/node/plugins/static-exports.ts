@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { parseSync } from "oxc-parser"
+import { parseSync } from "../utils/parser"
 
 /**
  * oxc language of a source file. JavaScript files may contain JSX (as in Gatsby), which oxc only
@@ -29,7 +29,7 @@ export function getStaticExports(file: string, code?: string): string[] {
   const names = new Set<string>()
   let result
   try {
-    result = parseSync(file, code, { lang: sourceLang(file) } as any)
+    result = parseSync(file, code, { lang: sourceLang(file) })
   } catch {
     return []
   }
