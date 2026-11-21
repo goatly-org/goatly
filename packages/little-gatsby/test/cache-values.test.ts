@@ -1,0 +1,289 @@
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import os from "node:os"
+import path from "node:path"
+import v8 from "node:v8"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  closeCaches,
+  getCache,
+  persistCaches,
+  releaseCaches,
+  setCacheRoot,
+} from "../src/node/cache"
+import { reporter } from "../src/node/reporter"
+
+const require = createRequire(import.meta.url)
+
+class Money {
+  #cents: number
+  constructor(cents: number) {
+    this.#cents = cents
+  }
+  toJSON() {
+    return { cents: this.#cents }
+  }
+}
+
+class Doc {
+  title = "t"
+  render() {
+    return this.title
+  }
+}
+
+describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend) => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-values-"))
+    // (a directory can't be opened as a database: the entries are kept in memory)
+    if (backend === "memory") fs.mkdirSync(path.join(dir, "caches.sqlite"))
+    vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    setCacheRoot(dir)
+  })
+  afterEach(() => {
+    closeCaches()
+    vi.restoreAllMocks()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // the next reads come from the backend (SQLite, or the memory backend's entries), not from the
+  // decoded copies
+  const fromBackend = () => {
+    persistCaches()
+    releaseCaches()
+  }
+  // (the memory backend keeps nothing between runs: there, the next reads come from its entries)
+  const nextRun = () => {
+    if (backend === "memory") return releaseCaches()
+    closeCaches()
+    setCacheRoot(dir)
+  }
+
+  it("changing an object after set() does not change what get() returns", async () => {
+    const a = getCache("plugin-a")
+    const value = { ids: [1], nested: { n: 1 } }
+    const expected = { ids: [1], nested: { n: 1 } }
+    expect(await a.set("key", value)).toBe(value)
+    value.ids.push(2)
+    // before the write (from the write buffer)
+    const read = await a.get("key")
+    expect(read).toEqual(expected)
+    expect(read).not.toBe(value)
+    // (decoded once: the thread's readers share the decoded value, like getNode())
+    expect(await a.get("key")).toBe(read)
+    value.nested.n = 2
+    persistCaches()
+    expect(await a.get("key")).toEqual(expected)
+    fromBackend()
+    expect(await a.get("key")).toEqual(expected)
+    nextRun()
+    expect(await getCache("plugin-a").get("key")).toEqual(expected)
+    // a set() replaces the decoded value
+    await getCache("plugin-a").set("key", value)
+    expect(await getCache("plugin-a").get("key")).toEqual({ ids: [1, 2], nested: { n: 2 } })
+  })
+
+  it("stores a URL and class instances like the node stores do", async () => {
+    const a = getCache("plugin-a")
+    await a.set("key", {
+      url: new URL("https://example.com/a?b=1"),
+      money: new Money(1999),
+      doc: new Doc(),
+    })
+    const check = (value: any) => {
+      // what toJSON() returns, class instances without it lose their prototype (and methods)
+      expect(value).toStrictEqual({
+        url: "https://example.com/a?b=1",
+        money: { cents: 1999 },
+        doc: { title: "t" },
+      })
+    }
+    check(await a.get("key"))
+    fromBackend()
+    check(await a.get("key"))
+    nextRun()
+    check(await getCache("plugin-a").get("key"))
+    expect(new URL((await getCache("plugin-a").get("key")).url).searchParams.get("b")).toBe("1")
+  })
+
+  it("keeps Map, Set, Date, Buffer and BigInt values (as copies)", async () => {
+    const a = getCache("plugin-a")
+    const value = {
+      map: new Map<string, unknown>([["a", { n: 1 }]]),
+      set: new Set([1, "2"]),
+      date: new Date(0),
+      buffer: Buffer.from("hey"),
+      bigint: 10n,
+      large: 2n ** 70n,
+      typed: new Float64Array([1.5]),
+      regexp: /a+/g,
+    }
+    await a.set("key", value)
+    value.map.set("b", 2)
+    value.set.add(3)
+    value.date.setTime(1000)
+    value.buffer.write("HEY")
+    const check = (read: any) => {
+      expect(read.map).toBeInstanceOf(Map)
+      expect([...read.map]).toEqual([["a", { n: 1 }]])
+      expect(read.set).toBeInstanceOf(Set)
+      expect([...read.set]).toEqual([1, "2"])
+      expect(read.date).toBeInstanceOf(Date)
+      expect(read.date.getTime()).toBe(0)
+      expect(Buffer.isBuffer(read.buffer)).toBe(true)
+      expect(read.buffer.toString()).toBe("hey")
+      expect(read.bigint).toBe(10n)
+      expect(read.large).toBe(2n ** 70n)
+      expect(read.typed).toBeInstanceOf(Float64Array)
+      expect([...read.typed]).toEqual([1.5])
+      expect(read.regexp).toEqual(/a+/g)
+    }
+    check(await a.get("key"))
+    fromBackend()
+    check(await a.get("key"))
+    nextRun()
+    const read = await getCache("plugin-a").get("key")
+    check(read)
+    // (not a view of a shared buffer)
+    expect(read.buffer.buffer.byteLength).toBe(read.buffer.byteLength)
+  })
+
+  it("stores large typed arrays without walking their elements", async () => {
+    const a = getCache("plugin-a")
+    // 12 MB each (checked element by element before encoding, they took up to a second), 24 MB in
+    // all: below the 32 MB that make the write buffer be written, so the first reads come from it
+    const bytes = new Uint8Array(12 * 2 ** 20)
+    for (let i = 0; i < bytes.length; i += 4096) bytes[i] = (i / 4096) % 256
+    const floats = new Float32Array(3 * 2 ** 20)
+    for (let i = 0; i < floats.length; i += 1024) floats[i] = i / 1024 + 0.5
+    // (a field of their own that counts how often their fields are read: the encoder ignores it)
+    let reads = 0
+    for (const array of [bytes, floats])
+      Object.defineProperty(array, "probe", { enumerable: true, get: () => (reads++, 0) })
+    const expected = { bytes: bytes.slice(), floats: floats.slice() }
+    await a.set("bytes", bytes)
+    await a.set("index", { embeddings: floats })
+    expect(reads).toBe(0)
+    bytes[0] = 255
+    floats[0] = -1
+    const sameBytes = (read: ArrayBufferView, other: ArrayBufferView) =>
+      Buffer.from(read.buffer, read.byteOffset, read.byteLength).equals(
+        Buffer.from(other.buffer, other.byteOffset, other.byteLength),
+      )
+    const check = async (cache: ReturnType<typeof getCache>) => {
+      const read = await cache.get("bytes")
+      expect(read).toBeInstanceOf(Uint8Array)
+      expect(sameBytes(read, expected.bytes)).toBe(true)
+      const { embeddings } = await cache.get("index")
+      expect(embeddings).toBeInstanceOf(Float32Array)
+      expect(sameBytes(embeddings, expected.floats)).toBe(true)
+    }
+    await check(a)
+    fromBackend()
+    await check(a)
+    nextRun()
+    await check(getCache("plugin-a"))
+  })
+
+  it("drops functions, symbols and cycles like createNode", async () => {
+    const a = getCache("plugin-a")
+    const value: any = { id: 1, resolve: () => 1, nested: { keep: "x", fn() {}, s: Symbol("s") } }
+    value.nested.self = value
+    await a.set("key", value)
+    await a.set("fn", () => 1)
+    const expected = { id: 1, nested: { keep: "x" } }
+    const check = async (cache: ReturnType<typeof getCache>) => {
+      const read = await cache.get("key")
+      // (no keys with undefined values either)
+      expect(read).toStrictEqual(expected)
+      expect(await cache.get("fn")).toBeUndefined()
+    }
+    await check(a)
+    fromBackend()
+    await check(a)
+    nextRun()
+    await check(getCache("plugin-a"))
+  })
+
+  it("rejects set() for a value that can't be encoded and keeps the previous value", async () => {
+    const a = getCache("plugin-a")
+    await a.set("key", "old")
+    persistCaches()
+    await a.set("before", 1)
+    // (a symbol in a Map: createNode's sanitizing doesn't look into Maps, msgpackr can't encode it)
+    await expect(a.set("key", new Map([["k", Symbol("s")]]))).rejects.toThrow(
+      'cache "plugin-a": could not encode the value of key "key": Unknown type: symbol',
+    )
+    const unencodable = new (class {
+      toJSON() {
+        throw new Error("no JSON")
+      }
+    })()
+    await expect(a.set("key", { nested: unencodable })).rejects.toThrow(
+      'cache "plugin-a": could not encode the value of key "key": no JSON',
+    )
+    await a.set("after", 2)
+    expect(await a.get("key")).toBe("old")
+    fromBackend()
+    expect(await a.get("key")).toBe("old")
+    nextRun()
+    const next = getCache("plugin-a")
+    expect(await next.get("key")).toBe("old")
+    expect(await next.get("before")).toBe(1)
+    expect(await next.get("after")).toBe(2)
+  })
+})
+
+describe("plugin cache database version", () => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-version-"))
+    setCacheRoot(dir)
+  })
+  afterEach(() => {
+    closeCaches()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const open = (options = {}) => {
+    const { DatabaseSync } = require("node:sqlite")
+    return new DatabaseSync(path.join(dir, "caches.sqlite"), options)
+  }
+
+  // 0: the database of an earlier little-gatsby, with v8 values; 99: a later version
+  it.each([0, 99])(
+    "empties a database of user_version %i (values in another format)",
+    async (version) => {
+      const db = open()
+      db.exec(
+        "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
+      )
+      const insert = db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
+      insert.run("plugin-a", "key", v8.serialize({ html: "<p>old</p>" }))
+      insert.run("plugin-b", "key", v8.serialize("b"))
+      db.exec(`PRAGMA user_version = ${version}`)
+      db.close()
+
+      const a = getCache("plugin-a")
+      expect(await a.get("key")).toBeUndefined()
+      expect(await getCache("plugin-b").get("key")).toBeUndefined()
+      await a.set("new", { html: "<p>new</p>" })
+      closeCaches()
+
+      const raw = open()
+      expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(1)
+      const keys = raw.prepare("SELECT key FROM cache").all()
+      expect(keys.map((row: { key: string }) => row.key)).toEqual(["new"])
+      // (with the current version, a value that can't be decoded is a miss)
+      raw
+        .prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
+        .run("plugin-a", "truncated", v8.serialize("x".repeat(100)).subarray(0, 50))
+      raw.close()
+      // the current version is kept
+      setCacheRoot(dir)
+      expect(await getCache("plugin-a").get("new")).toEqual({ html: "<p>new</p>" })
+      expect(await getCache("plugin-a").get("truncated")).toBeUndefined()
+    },
+  )
+})
