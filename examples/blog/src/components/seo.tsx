@@ -10,22 +10,25 @@ export function Seo({
   description?: string
   children?: ReactNode
 }) {
-  const { site } = useStaticQuery(graphql`
-    query SeoSiteMetadata {
-      site {
-        siteMetadata {
-          title
-          description
+  const { site } = useStaticQuery(
+    graphql(`
+      query SeoSiteMetadata {
+        site {
+          siteMetadata {
+            title
+            description
+          }
         }
       }
-    }
-  `)
-  const fullTitle = title ? `${title} | ${site.siteMetadata.title}` : site.siteMetadata.title
+    `),
+  )
+  const siteTitle = site!.siteMetadata!.title!
+  const fullTitle = title ? `${title} | ${siteTitle}` : siteTitle
   return (
     <>
       <html lang="en" />
       <title>{fullTitle}</title>
-      <meta name="description" content={description ?? site.siteMetadata.description} />
+      <meta name="description" content={description ?? site!.siteMetadata!.description!} />
       <meta property="og:title" content={fullTitle} />
       {children}
     </>
