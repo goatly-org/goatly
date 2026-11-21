@@ -55,6 +55,11 @@ export interface DataStore {
   ready(): Promise<void>
   clear(): void | Promise<void>
   /**
+   * Drops decoded nodes kept for reuse (memory pressure in read-only query workers): what reads
+   * return is unchanged
+   */
+  trimCache?(): void
+  /**
    * Load persisted nodes (called once on startup). Returns true when a cache was restored. When it
    * returns false, the plugin caches (`cache`, `getCache`) are deleted as well.
    */

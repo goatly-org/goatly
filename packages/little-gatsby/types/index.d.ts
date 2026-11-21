@@ -559,6 +559,11 @@ export interface DataStore {
   deleteNode(node: Node): void
   ready(): Promise<void>
   clear(): void | Promise<void>
+  /**
+   * Drop decoded nodes kept for reuse: query workers call it when their heap fills up. What reads
+   * return must not change.
+   */
+  trimCache?(): void
   /** Restore persisted nodes. Required for parallel query running. */
   load?(): Promise<boolean>
   /** Persist nodes. Required for parallel query running. */
