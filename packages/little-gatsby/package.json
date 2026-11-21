@@ -15,22 +15,6 @@
   "type": "module",
   "main": "./dist/runtime/index.js",
   "types": "./types/index.d.ts",
-  "typesVersions": {
-    "*": {
-      "graphql": [
-        "types/graphql.d.ts"
-      ],
-      "node": [
-        "types/node.d.ts"
-      ],
-      "reporter": [
-        "types/reporter.d.ts"
-      ],
-      "router": [
-        "types/router.d.ts"
-      ]
-    }
-  },
   "exports": {
     ".": {
       "types": "./types/index.d.ts",

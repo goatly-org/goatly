@@ -501,32 +501,5 @@ export const reporter: Resolved<Exclude<GatsbyConfig["reporter"], unknown[] | un
       )
       expect(errors).toBe("")
     })
-
-    it("resolves the subpaths' declaration files with moduleResolution node10 (tsc)", async () => {
-      const tsc = path.join(pkgDir, "node_modules/typescript/bin/tsc")
-      const errors = typecheck(
-        {
-          "src/gatsby-graphql-env.d.ts": await env(),
-          "src/index.ts": `import { graphql, useStaticQuery } from "gatsby"
-import { GraphQLString } from "gatsby/graphql"
-import type { DataStore } from "gatsby/node"
-type Resolved<T> = "__notAKey" extends keyof T ? "unresolved" : "resolved"
-const data = useStaticQuery(graphql(\`{ site { siteMetadata { title } } }\`))
-export const document: Resolved<typeof data> = "resolved"
-export const scalar: Resolved<typeof GraphQLString> = "resolved"
-export const node: Resolved<DataStore> = "resolved"
-`,
-        },
-        tsc,
-        {
-          module: "commonjs",
-          moduleResolution: "node",
-          jsx: undefined,
-          skipLibCheck: true,
-          ignoreDeprecations: "6.0",
-        },
-      )
-      expect(errors).toBe("")
-    })
   })
 })
