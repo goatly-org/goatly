@@ -1,4 +1,4 @@
-import type { DataStore, GatsbyConfig, Node, Page } from "./index"
+import type { DataStore, GatsbyConfig, Node, Page } from "./index.js"
 export type { DataStore, Node }
 
 export interface BuildOptions {
@@ -6,7 +6,9 @@ export interface BuildOptions {
   prefixPaths?: boolean
   verbose?: boolean
   /** reporter transports (override `reporter` in gatsby-config) */
-  reporter?: import("./reporter").ReporterTransport | Array<import("./reporter").ReporterTransport>
+  reporter?:
+    | import("./reporter.js").ReporterTransport
+    | Array<import("./reporter.js").ReporterTransport>
 }
 export interface BuildResult {
   pages: number
@@ -43,7 +45,9 @@ export interface DevelopOptions {
   open?: boolean
   prefixPaths?: boolean
   /** reporter transports (override `reporter` in gatsby-config) */
-  reporter?: import("./reporter").ReporterTransport | Array<import("./reporter").ReporterTransport>
+  reporter?:
+    | import("./reporter.js").ReporterTransport
+    | Array<import("./reporter.js").ReporterTransport>
 }
 export declare function develop(
   options: DevelopOptions,
@@ -106,7 +110,7 @@ export type { Page }
 
 // ---- renderers (gatsby-config `renderer`) – experimental, the interface may change ------------
 
-export type { RendererDescriptor } from "./index"
+export type { RendererDescriptor } from "./index.js"
 
 /** The default export of a renderer module (`RendererDescriptor.module`). */
 export type RendererFactory = (

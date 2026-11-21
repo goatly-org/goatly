@@ -460,6 +460,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     pageQueries: new Map(),
     staticQueries: new Map(),
     staticQueriesByFile: new Map(),
+    fragments: new Map(),
+    queries: new Map(),
+    usesGraphqlTypes: false,
     errors: 0,
   }
   if (!options.skipPages) {

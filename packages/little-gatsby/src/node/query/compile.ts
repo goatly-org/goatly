@@ -18,6 +18,7 @@ import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
+import { updateGraphQLEnv } from "./graphql-env"
 
 /** files warned about an exported query outside a page component (once per process) */
 const warnedNonPageQueries = new Set<string>()
@@ -38,6 +39,18 @@ export interface CompiledQueries {
   staticQueries: Map<string, StaticQueryInfo>
   /** static query hashes used directly in each file */
   staticQueriesByFile: Map<string, string[]>
+  /** all fragments by name (global, like in Gatsby), from tags and `graphql()` calls */
+  fragments: Map<string, { def: FragmentDefinitionNode; file: string }>
+  /**
+   * the named queries by name (printed), for `QueryResult<"Name">`; `null` for a name used by
+   * different queries
+   */
+  queries: Map<string, string | null>
+  /**
+   * whether the site uses the typed forms: `graphql()` calls (gql.tada's form) or the name-keyed
+   * types (`QueryResult<"Name">`, …), not just tags
+   */
+  usesGraphqlTypes: boolean
   errors: number
 }
 
@@ -86,20 +99,25 @@ export async function extractAndCompileQueries(): Promise<CompiledQueries> {
   const componentPaths = [...state.components.keys()].map((c) => c.split("?")[0]!)
   await apiRunnerNode("onPreExtractQueries", {})
   const files = await findQueryFiles(siteDir, pluginDirs, componentPaths)
-  return compileFiles(files, componentPaths)
+  const result = await compileFiles(files, componentPaths)
+  await updateGraphQLEnv(result)
+  return result
 }
 
 export async function compileFiles(
   files: string[],
   componentPaths: string[],
 ): Promise<CompiledQueries> {
+  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
   const result: CompiledQueries = {
     pageQueries: new Map(),
     staticQueries: new Map(),
     staticQueriesByFile: new Map(),
+    fragments,
+    queries: new Map(),
+    usesGraphqlTypes: false,
     errors: 0,
   }
-  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
 
@@ -131,7 +149,15 @@ export async function compileFiles(
       } else reporter.verbose(`Skipping query extraction for ${file}: ${extraction.error.message}`)
       continue
     }
+    // gatsby's graphql() with a query that can't be extracted: an error in any file (unlike
+    // Gatsby's tags, whose extraction errors only count in page components)
+    for (const message of extraction.callErrors ?? []) {
+      reporter.panicOnBuild({ id: "85911", context: { sourceMessage: message } })
+      result.errors++
+    }
+    if (extraction.usesRegistry) result.usesGraphqlTypes = true
     for (const tag of extraction.tags) {
+      if (tag.call) result.usesGraphqlTypes = true
       const entry: ParsedTag = { ...tag, file }
       try {
         entry.document = parse(tag.text)
@@ -144,6 +170,14 @@ export async function compileFiles(
         continue
       }
       for (const def of entry.document.definitions) {
+        if (def.kind === Kind.OPERATION_DEFINITION && def.operation === "query" && def.name) {
+          const printed = print(def)
+          const existing = result.queries.get(def.name.value)
+          result.queries.set(
+            def.name.value,
+            existing === undefined || existing === printed ? printed : null,
+          )
+        }
         if (def.kind === Kind.FRAGMENT_DEFINITION) {
           const existing = fragments.get(def.name.value)
           if (existing && print(existing.def) !== print(def)) {
