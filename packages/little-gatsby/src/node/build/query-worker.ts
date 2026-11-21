@@ -139,7 +139,6 @@ async function main(data: QueryWorkerData) {
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
-      workerId: data.workerId,
       inferenceFile: data.inferenceFile,
       renderer: data.renderer,
     })
