@@ -421,6 +421,18 @@ async function loadPlugin(
   return plugin
 }
 
+let uncomparableOptions = 0
+/** compares plugin options (functions and regexes by their source; circular ones never match) */
+function safeOptionsKey(options: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(options, (_k, v) =>
+      typeof v === "function" || v instanceof RegExp ? String(v) : v,
+    )
+  } catch {
+    return `\0${uncomparableOptions++}`
+  }
+}
+
 export interface LoadPluginsOptions {
   rootDir: string
   plugins: PluginRef[]
@@ -464,27 +476,64 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
-  const themeDirs: string[] = []
+  const isPageCreator = (ref: ResolvedPluginRef) =>
+    ref.info.name === "gatsby-plugin-page-creator" && ref.info.version === "built-in"
+
+  // Page creators of the same pages directory with the same options run once. The pages
+  // directories of themes and of the site get one automatically (below), unless page creators are
+  // configured for them (e.g. a theme listing one for its own src/pages): those replace it, like
+  // Gatsby gives the site's src/pages page creator the configured options – instead of a second
+  // page creator that ignores them (`ignore`, `slugify`).
+  const pagesDirKey = (dir: unknown) => {
+    const abs = path.resolve(rootDir, String(dir ?? "src/pages"))
+    try {
+      return fs.realpathSync(abs)
+    } catch {
+      return abs
+    }
+  }
+  const configuredPageCreators = new Map<string, Map<string, Record<string, any>>>()
+  for (const ref of refs) {
+    if (!isPageCreator(ref)) continue
+    const dir = pagesDirKey(ref.options.path)
+    const byOptions = configuredPageCreators.get(dir) ?? new Map()
+    configuredPageCreators.set(dir, byOptions)
+    const optionsKey = safeOptionsKey({ ...ref.options, path: undefined })
+    if (!byOptions.has(optionsKey)) byOptions.set(optionsKey, ref.options)
+  }
+  const automaticPagesDirs = [
+    ...refs
+      .filter((ref) => ref.isTheme)
+      .map((ref) => path.join(ref.info.resolve, "src/pages"))
+      .filter((dir) => fs.existsSync(dir)),
+    path.join(rootDir, "src/pages"),
+  ]
+  const automaticKeys = new Set(automaticPagesDirs.map(pagesDirKey))
+  const pushedDirs = new Set<string>()
+  /** the page creators of a pages directory: the configured ones, else `fallback` */
+  const pushPageCreators = async (dir: string, fallback?: Record<string, unknown>) => {
+    if (pushedDirs.has(dir)) return
+    pushedDirs.add(dir)
+    const configured = configuredPageCreators.get(dir)
+    for (const options of configured?.size ? configured.values() : fallback ? [fallback] : [])
+      await pushInternal(opts.createPageCreator(options))
+  }
+
   for (const ref of refs) {
     if (BUILT_IN_REPLACEMENTS.has(ref.info.name) && ref.info.version === "built-in") {
-      if (ref.info.name === "gatsby-plugin-page-creator")
-        await pushInternal(opts.createPageCreator(ref.options))
+      if (isPageCreator(ref)) {
+        const dir = pagesDirKey(ref.options.path)
+        if (!automaticKeys.has(dir)) await pushPageCreators(dir)
+      }
       continue
     }
     const plugin = await loadPlugin(ref, rootDir, flattened)
     flattened.push(plugin)
-    if (ref.isTheme) themeDirs.push(ref.info.resolve)
   }
 
   // pages directories of themes and the site itself
-  for (const dir of themeDirs) {
-    const pagesDir = path.join(dir, "src/pages")
-    if (fs.existsSync(pagesDir))
-      await pushInternal(opts.createPageCreator({ path: pagesDir, pathCheck: false }))
-  }
-  await pushInternal(
-    opts.createPageCreator({ path: path.join(rootDir, "src/pages"), pathCheck: false }),
-  )
+  for (const dir of automaticPagesDirs)
+    await pushPageCreators(pagesDirKey(dir), { path: dir, pathCheck: false })
 
   // the site itself ("default-site-plugin")
   const siteNodePath = resolveApiFile(rootDir, "gatsby-node")
