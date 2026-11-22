@@ -91,4 +91,26 @@ export class AssetResolver {
     this.cache.set(cacheKey, assets)
     return assets
   }
+
+  /**
+   * Gatsby's chunk-map.json: the JS and CSS files each page component needs beyond the client entry,
+   * by component chunk name. The client prefetches them (`<link rel=prefetch>`) for visible links,
+   * without running page code.
+   */
+  chunkMap(components: Map<string, string>): Record<string, string[]> {
+    const entryJs = new Set<string>()
+    const entryCss = new Set<string>()
+    const seen = new Set<string>()
+    this.collect(this.entryKey, entryJs, entryCss, seen)
+    const map: Record<string, string[]> = {}
+    for (const [chunkName, componentPath] of components) {
+      const key = this.keyFor(componentPath)
+      if (!key) continue
+      const js = new Set<string>()
+      const css = new Set<string>()
+      this.collect(key, js, css, new Set(seen))
+      map[chunkName] = [...js, ...[...css].filter((c) => !entryCss.has(c))].map((f) => this.url(f))
+    }
+    return map
+  }
 }

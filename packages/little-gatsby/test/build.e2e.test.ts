@@ -96,6 +96,17 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toContain('window.pagePath="/"')
   })
 
+  it("writes chunk-map.json: the JS and CSS page components need beyond the client entry", () => {
+    const chunkMap = JSON.parse(read("chunk-map.json")) as Record<string, string[]>
+    const files = chunkMap["component---src-templates-blog-post-tsx"]!
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      expect(file).toMatch(/^\/assets\/.+\.(js|css)$/)
+      expect(file).not.toMatch(/\/app-[^/]+\.js$/)
+      expect(fs.existsSync(path.join(site, "public", file))).toBe(true)
+    }
+  })
+
   it("generates the GraphQL types of graphql() documents (gql.tada) into src/gatsby-graphql-env.d.ts", () => {
     // (written by the build: removed before it)
     expect(fs.existsSync(envFile)).toBe(true)

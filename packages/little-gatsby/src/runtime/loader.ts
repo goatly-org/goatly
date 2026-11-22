@@ -183,10 +183,42 @@ async function fetchJson<T>(url: string): Promise<T | null> {
 
 type Status = { promise: Promise<PageResources | null>; value?: PageResources | null }
 type LoadedPageData = { pageData: PageData | null; notFound: boolean }
+type QueuedPrefetch = { rawPath: string; aborted: boolean }
+
+/** like Gatsby: prefetch a few pages at a time, with a pause in between, when the browser is idle */
+export const PREFETCH_BATCH_SIZE = 4
+export const PREFETCH_DELAY_MS = 3000
+
+function whenIdle(cb: () => void) {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(() => cb())
+  else setTimeout(cb, 0)
+}
+
+/** a low priority download the browser keeps in its cache, without running anything */
+function prefetchUrl(url: string) {
+  if (typeof document === "undefined") return
+  // (e.g. a modulepreload of the current page)
+  for (const existing of document.getElementsByTagName("link"))
+    if (existing.getAttribute("href") === url) return
+  const link = document.createElement("link")
+  link.rel = "prefetch"
+  link.href = url
+  // module scripts are fetched in CORS mode: the prefetched response must match it
+  if (!url.endsWith(".css")) link.crossOrigin = ""
+  document.head.appendChild(link)
+}
 
 class PageLoader {
   private resources = new Map<string, Status>()
   private prefetched = new Set<string>()
+  /** page-data loaded by prefetching, by page path (until the page is loaded) */
+  private prefetchedPageData = new Map<string, Promise<LoadedPageData>>()
+  private prefetchQueue: QueuedPrefetch[] = []
+  private prefetchRunning = false
+  private prefetchDisabled: boolean | undefined
+  /** chunk-map.json (build): the JS and CSS files of each page component */
+  private chunkMap: Promise<Record<string, string[]> | null> | undefined
+  private prefetchedUrls = new Set<string>()
   private componentPromises = new Map<string, Promise<any>>()
   /** page-data of 404 pages by page path (production) */
   private notFoundData = new Map<string, Promise<PageData | null>>()
@@ -273,7 +305,20 @@ class PageLoader {
   }
 
   loadPage(rawPath: string): Promise<PageResources | null> {
-    return this.loadOnce(findPath(rawPath), () => this.loadPageDataJson(rawPath))
+    return this.load(rawPath)
+  }
+
+  /**
+   * loadPage for the loader itself (prefetching, hovering): `loadPage` is window.___loader.loadPage,
+   * which sites may override (gatsby-browser) – like Gatsby, only navigation goes through it
+   */
+  private load(rawPath: string): Promise<PageResources | null> {
+    const pagePath = findPath(rawPath)
+    return this.loadOnce(pagePath, () => {
+      const prefetched = this.prefetchedPageData.get(pagePath)
+      this.prefetchedPageData.delete(pagePath)
+      return prefetched ?? this.loadPageDataJson(rawPath)
+    })
   }
 
   /** the 404 page for `rawPath`, a URL known to have no page (the server answered it with a 404 page) */
@@ -322,16 +367,19 @@ class PageLoader {
   invalidate(rawPath?: string) {
     if (!rawPath) {
       this.resources.clear()
+      this.prefetchedPageData.clear()
       this.notFoundData.clear()
       pathCache.clear()
       return
     }
     this.resources.delete(findPath(rawPath))
+    this.prefetchedPageData.delete(findPath(rawPath))
   }
 
   /** drops what was loaded for unknown URLs (develop: the list of 404 pages changed) */
   forgetNotFound() {
     this.notFoundData.clear()
+    this.prefetchedPageData.clear()
     for (const [pagePath, status] of this.resources) {
       if (status.value === null || status.value?.notFound) {
         this.resources.delete(pagePath)
@@ -353,32 +401,98 @@ class PageLoader {
     return true
   }
 
+  /**
+   * Queues prefetching a page (like Gatsby): its page-data is fetched and its component's JS and CSS
+   * are prefetched with `<link rel=prefetch>`, a few pages at a time when the browser is idle. No page
+   * code runs before the page is needed.
+   */
   prefetch(rawPath: string): boolean {
-    if (!this.shouldPrefetch()) return false
-    const pagePath = findPath(rawPath)
-    if (this.prefetched.has(pagePath)) return true
-    this.prefetched.add(pagePath)
-    this.loadPage(rawPath).catch(() => {})
-    return true
+    return this.queuePrefetch(rawPath) !== undefined
   }
 
-  /** gatsby-link API: prefetch when a link becomes visible */
+  /** gatsby-link API: prefetch when a link becomes visible (aborted once it is hidden again) */
   enqueue(rawPath: string): { abort(): void } {
-    const prefetchArgs = { pathname: rawPath }
-    const plugins = (globalThis as any).___lgBrowserApiRunner
-    if (plugins?.apiRunner("disableCorePrefetching").some(Boolean)) return { abort() {} }
-    plugins?.apiRunner("onPrefetchPathname", prefetchArgs)
-    if (this.prefetch(rawPath)) {
-      this.loadPage(rawPath)
-        .then(() => plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs))
-        .catch(() => {})
+    const queued = this.queuePrefetch(rawPath)
+    return {
+      abort() {
+        if (queued) queued.aborted = true
+      },
     }
-    return { abort() {} }
   }
 
-  /** gatsby-link API: user hovers a link – load with high priority */
+  /** gatsby-link API: user hovers a link – load the page right away */
   hovering(rawPath: string) {
-    this.loadPage(rawPath).catch(() => {})
+    this.load(rawPath).catch(() => {})
+  }
+
+  private queuePrefetch(rawPath: string): QueuedPrefetch | null | undefined {
+    if (!this.shouldPrefetch()) return undefined
+    const pagePath = findPath(rawPath)
+    if (this.prefetched.has(pagePath) || this.resources.has(pagePath)) return null
+    const queued = { rawPath, aborted: false }
+    this.prefetchQueue.push(queued)
+    if (!this.prefetchRunning) {
+      this.prefetchRunning = true
+      setTimeout(() => this.prefetchNextBatch(), PREFETCH_DELAY_MS)
+    }
+    return queued
+  }
+
+  private prefetchNextBatch() {
+    whenIdle(() => {
+      this.prefetchQueue = this.prefetchQueue.filter((q) => !q.aborted)
+      const batch = this.prefetchQueue.splice(0, PREFETCH_BATCH_SIZE)
+      void Promise.all(batch.map((q) => this.runPrefetch(q.rawPath))).then(() => {
+        if (this.prefetchQueue.length) setTimeout(() => this.prefetchNextBatch(), PREFETCH_DELAY_MS)
+        else this.prefetchRunning = false
+      })
+    })
+  }
+
+  private async runPrefetch(rawPath: string) {
+    const pagePath = findPath(rawPath)
+    if (this.prefetched.has(pagePath)) return
+    this.prefetched.add(pagePath)
+    const plugins = (globalThis as any).___lgBrowserApiRunner
+    const prefetchArgs = { pathname: rawPath }
+    plugins?.apiRunner("onPrefetchPathname", prefetchArgs)
+    // plugins that take over prefetching (Gatsby asks once)
+    this.prefetchDisabled ??= !!plugins?.apiRunner("disableCorePrefetching").some(Boolean)
+    if (this.prefetchDisabled) return
+    try {
+      await this.prefetchResources(rawPath, pagePath)
+      plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs)
+    } catch {
+      // (a failed prefetch is retried when the page is loaded)
+    }
+  }
+
+  private async prefetchResources(rawPath: string, pagePath: string) {
+    // already loaded (e.g. hovered meanwhile): nothing to prefetch
+    if (this.resources.has(pagePath)) return
+    let pageData = this.prefetchedPageData.get(pagePath)
+    if (!pageData) {
+      pageData = this.loadPageDataJson(rawPath)
+      this.prefetchedPageData.set(pagePath, pageData)
+      pageData.catch(() => {
+        if (this.prefetchedPageData.get(pagePath) === pageData)
+          this.prefetchedPageData.delete(pagePath)
+      })
+    }
+    const loaded = (await pageData).pageData
+    if (!loaded || this.componentPromises.has(loaded.componentChunkName)) return
+    for (const url of (await this.loadChunkMap())?.[loaded.componentChunkName] ?? []) {
+      if (this.prefetchedUrls.has(url)) continue
+      this.prefetchedUrls.add(url)
+      prefetchUrl(url)
+    }
+  }
+
+  private loadChunkMap() {
+    // (develop serves modules on demand: there are no chunks)
+    if (isDev) return Promise.resolve(null)
+    this.chunkMap ??= fetchJson<Record<string, string[]>>(`${__PATH_PREFIX__}/chunk-map.json`)
+    return this.chunkMap
   }
 
   getResourceURLsForPathname(rawPath: string): string[] {
