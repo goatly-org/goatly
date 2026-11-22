@@ -213,10 +213,23 @@ describe("gatsby-plugin-page-creator in gatsby-config", () => {
   // as in Gatsby, it replaces the default page creator of src/pages, so `ignore` applies to it
   it("replaces the default page creator of the same directory", async () => {
     freshState()
-    const { dir, load } = site()
+    const { dir, plugin, load } = site()
+    plugin("x")
     const options = { path: path.join(dir, "src/pages"), ignore: ["drafts/**"] }
-    const plugins = await load([{ resolve: "gatsby-plugin-page-creator", options }])
+    const plugins = await load([{ resolve: "gatsby-plugin-page-creator", options }, "x"])
     const creators = plugins.filter((p) => p.name === "page-creator")
     expect(creators.map((p) => p.pluginOptions)).toEqual([expect.objectContaining(options)])
+    // where the default one runs: after the plugins of gatsby-config
+    expect(plugins.map((p) => p.name).slice(-3)).toEqual([
+      "x",
+      "page-creator",
+      "default-site-plugin",
+    ])
+    // without `path`, it is src/pages too (resolved from the site directory, the cwd of a build)
+    vi.spyOn(process, "cwd").mockReturnValue(dir)
+    const noPath = await load([
+      { resolve: "gatsby-plugin-page-creator", options: { ignore: ["a"] } },
+    ])
+    expect(noPath.filter((p) => p.name === "page-creator")).toHaveLength(1)
   })
 })

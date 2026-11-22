@@ -180,7 +180,7 @@ export function validatePathQuery(filePath: string): string | undefined {
     return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit the file extension\nPlease change ${filePath} to "${filePath.replace(/\.[a-z]+$/i, "")}"`
   if (filePath.includes("src/pages"))
     return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit the src/pages prefix.\nPlease change this to: "${filePath.replace(/\/?src\/pages\//, "")}"`
-  if (/index$/.test(filePath))
+  if (filePath.endsWith("index"))
     return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit index.\nPlease change this to: "${filePath.replace(/index$/, "")}"`
   return undefined
 }
@@ -260,7 +260,7 @@ export function createPageCreatorPlugin(
 ): InternalPluginDefinition {
   const pagesPath = path.resolve(String(options.path ?? "src/pages"))
   const collectionTypes = new Map<string, string[]>() // collection query -> files
-  const state = { files: new Set<string>() }
+  const state = { files: new Set<string>(), pathChecked: false }
 
   const createFilePage = (filePath: string, actions: any) => {
     if (!validatePath(filePath) || ignorePath(filePath, options.ignore)) return
@@ -292,14 +292,17 @@ export function createPageCreatorPlugin(
         }
       },
       async createPagesStatefully({ actions, reporter }: any) {
-        // the default page creators of src/pages pass pathCheck: false, a configured one checks
-        if (options.pathCheck !== false && !fs.existsSync(pagesPath)) {
+        // the default page creators of src/pages pass pathCheck: false, a configured one checks.
+        // Only on the first run, as Gatsby: develop re-runs this when page files are added or
+        // removed, and a pages directory that is removed then just has no pages
+        if (!state.pathChecked && options.pathCheck !== false && !fs.existsSync(pagesPath)) {
           reporter.panic({
             context: {
               sourceMessage: `The path passed to gatsby-plugin-page-creator does not exist on your file system:\n${pagesPath}\nPlease pick a path to an existing directory.`,
             },
           })
         }
+        state.pathChecked = true
         const files = await findPageFiles(pagesPath)
         state.files = new Set(files)
         for (const file of files) createFilePage(file, actions)
