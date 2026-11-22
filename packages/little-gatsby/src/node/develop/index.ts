@@ -389,6 +389,9 @@ export async function develop(options: DevelopOptions) {
           } catch {}
           activeSourcing++
           try {
+            // like Gatsby's data reload: the schema customization again (e.g. types a source
+            // plugin declares from the remote content model), then sourcing
+            await customizeSchemaAgain()
             await apiRunnerNode("sourceNodes", {
               traceId: "refresh-sourceNodes",
               waitForCascadingActions: true,
@@ -397,6 +400,8 @@ export async function develop(options: DevelopOptions) {
           } finally {
             activeSourcing--
           }
+          // (the new customization also applies when no node changed)
+          scheduleRefresh()
           return res.status(200).send("ok")
         }
         return res
@@ -530,15 +535,45 @@ export async function develop(options: DevelopOptions) {
     notFoundReport = report
   }
 
+  /** the running refresh (onDataChange), resolved when it ends */
+  let runningRefresh: Promise<void> | undefined
+  /** createSchemaCustomization running again (/__refresh): no schema is built meanwhile */
+  let customizingSchema: Promise<unknown> | undefined
+
+  /**
+   * Runs createSchemaCustomization again on a cleared customization, like Gatsby's data reload
+   * (`createSchemaCustomization({ refresh: true })`). Not while a refresh builds the schema with
+   * the current customization, nor while another /__refresh customizes it.
+   */
+  async function customizeSchemaAgain() {
+    while (runningRefresh || customizingSchema)
+      await Promise.all([runningRefresh, customizingSchema?.catch(() => {})])
+    const run = (async () => {
+      store.dispatch({ type: "CLEAR_SCHEMA_CUSTOMIZATION" })
+      await apiRunnerNode("createSchemaCustomization", {
+        traceId: "refresh-createSchemaCustomization",
+      })
+    })()
+    customizingSchema = run
+    try {
+      await run
+    } finally {
+      if (customizingSchema === run) customizingSchema = undefined
+    }
+  }
+
   async function onDataChange() {
     if (refreshing) {
       queued = true
       return
     }
     refreshing = true
+    let refreshEnded!: () => void
+    runningRefresh = new Promise((resolve) => (refreshEnded = resolve))
     let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
       await waitForCascade()
+      while (customizingSchema) await customizingSchema.catch(() => {})
       activity = reporter.activityTimer("refreshing data")
       activity.start()
       await buildSchema()
@@ -552,6 +587,8 @@ export async function develop(options: DevelopOptions) {
       reporter.error(e)
     } finally {
       refreshing = false
+      runningRefresh = undefined
+      refreshEnded()
       if (queued) {
         queued = false
         scheduleRefresh()
