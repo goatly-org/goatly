@@ -419,6 +419,37 @@ describe("e2e: kitchen sink in develop", () => {
     expect(pageData.result.data.product.priceLabel).toBe("$10")
   })
 
+  it("serves files in public/, also ones written while it runs (not HTML or page-data)", async () => {
+    const get = (p: string, accept = "*/*") =>
+      fetch(`http://localhost:${port}${p}`, { headers: { accept } })
+    // e.g. an image a remark plugin copies to public/static while develop runs
+    const dir = path.join(site, "public/static/develop-test")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, "linked.txt"), "linked file")
+    fs.writeFileSync(path.join(dir, ".well-known.json"), "{}")
+    try {
+      let res = await get("/static/develop-test/linked.txt")
+      expect(res.status).toBe(200)
+      expect(res.headers.get("content-type")).toMatch(/^text\/plain/)
+      expect(await res.text()).toBe("linked file")
+      expect((await get("/static/develop-test/.well-known.json")).status).toBe(200)
+      expect((await get("/static/develop-test/missing.txt")).status).toBe(404)
+      // HTML and page-data of an earlier build are not served: develop renders them itself
+      fs.writeFileSync(path.join(dir, "page.html"), "stale build output")
+      res = await get("/static/develop-test/page.html")
+      expect(await res.text()).not.toContain("stale build output")
+      fs.mkdirSync(path.join(site, "public/page-data/develop-test"), { recursive: true })
+      fs.writeFileSync(path.join(site, "public/page-data/develop-test/page-data.json"), "{}")
+      expect((await get("/page-data/develop-test/page-data.json")).status).toBe(404)
+      // pages are still rendered by develop
+      const html = await (await get("/about", "text/html")).text()
+      expect(html).toContain('<p id="greeting">hi from cjs</p>')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(path.join(site, "public/page-data/develop-test"), { recursive: true, force: true })
+    }
+  })
+
   it("server-renders ES modules that require() CommonJS files of the site", async () => {
     const html = await (await fetch(`http://localhost:${port}/about`)).text()
     expect(html).toContain('<p id="greeting">hi from cjs</p>')
