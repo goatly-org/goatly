@@ -82,6 +82,81 @@ describe("schema", () => {
     expect(data.allRemote.nodes).toEqual([{ id: "r1" }])
   })
 
+  it("picks one key for keys that become the same field, like Gatsby, and warns", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(
+      node("Clash", "c1", {
+        // the key that needs no sanitizing wins (whatever the order)
+        __typename: "proxied",
+        _xtypename: "canonical",
+        // neither: the first in sorted order ("x-y" < "x.y")
+        "x.y": "dot",
+        "x-y": "dash",
+        // a ___NODE link wins over a plain value
+        author: "Ada",
+        author___NODE: "w1",
+        nested: { "a-b": 1, a_b: 2 },
+      }),
+    )
+    const data = await q(
+      `{ clash(id: { eq: "c1" }) { _xtypename x_y author { name } nested { a_b } } }`,
+    )
+    expect(data.clash).toEqual({
+      _xtypename: "canonical",
+      x_y: "dash",
+      author: { name: "Ada" },
+      nested: { a_b: 2 },
+    })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash._xtypename` - [`__typename`, `_xtypename`]. The field uses `_xtypename`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.x_y` - [`x.y`, `x-y`]. The field uses `x-y`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.author` - [`author___NODE`, `author`]. The field uses `author___NODE`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.nested.a_b` - [`a-b`, `a_b`]. The field uses `a_b`.",
+    )
+    // (no conflicting types warning for author: its value and its link are separate candidates)
+    expect(messages.some((m) => m.includes("conflicting field types"))).toBe(false)
+  })
+
+  it("looks up mapping by GraphQL field names, like Gatsby (and by data keys, as before)", async () => {
+    store.dispatch({
+      type: "SET_SITE_CONFIG",
+      payload: {
+        ...store.getState().config,
+        mapping: {
+          "Book.meta._xauthor": "Writer.name",
+          "Book.co_editor": "Writer",
+          // a selector of data keys still works
+          "Book.meta.re-viewer": "Writer.name",
+        },
+      },
+    })
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(node("Writer", "w2", { name: "Grace" }))
+    await createNode(
+      node("Book", "b1", {
+        meta: { __author: "Ada", "re-viewer": "Grace" },
+        "co-editor": "w2",
+      }),
+    )
+    const data = await q(
+      `{ book(id: { eq: "b1" }) { meta { _xauthor { id } re_viewer { id } } co_editor { name } } }`,
+    )
+    expect(data.book).toEqual({
+      meta: { _xauthor: { id: "w1" }, re_viewer: { id: "w2" } },
+      co_editor: { name: "Grace" },
+    })
+  })
+
   it("links ___NODE fields whose names are sanitized", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Writer", "w1", { name: "Ada" }))

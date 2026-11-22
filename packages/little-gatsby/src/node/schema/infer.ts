@@ -287,14 +287,21 @@ function relatedNodeConfig(desc: NonNullable<Descriptor["relatedNode"]>, ctx: In
   }
 }
 
+/**
+ * `selector`: the field's path of GraphQL names (`MarkdownRemark.frontmatter._xauthor`), as Gatsby
+ * looks up `mapping` and names inferred object types; `dataPath`: its path of data keys
+ * (`MarkdownRemark.frontmatter.__author`), for messages.
+ */
 function fieldConfigFor(
   desc: Descriptor,
   selector: string,
+  dataPath: string,
   typeNameForObjects: string,
   ctx: InferContext,
   existingTC?: any,
 ): any {
-  const mapped = ctx.mapping[selector]
+  // (a selector of data keys still works, as before: Gatsby only knows the GraphQL names)
+  const mapped = ctx.mapping[selector] ?? ctx.mapping[dataPath]
   if (mapped) {
     const [linkedType, ...by] = mapped.split(".")
     const isList = !!desc.array
@@ -303,7 +310,7 @@ function fieldConfigFor(
       extensions: { link: { by: by.length ? by.join(".") : "id" } },
     }
   }
-  const kind = resolveKind(desc, selector, ctx)
+  const kind = resolveKind(desc, dataPath, ctx)
   if (!kind) return undefined
   if (kind === "relatedNode") return relatedNodeConfig(desc.relatedNode!, ctx)
   if (kind === "object") {
@@ -313,12 +320,19 @@ function fieldConfigFor(
         : ctx.sc.getOrCreateOTC(typeNameForObjects, (t) =>
             t.setExtension("createdFrom", "inference"),
           )
-    addInferredFieldsToTC(tc, desc.object!.fields, selector, ctx)
+    addInferredFieldsToTC(tc, desc.object!.fields, selector, ctx, dataPath)
     if (tc.getFieldNames().length === 0) return undefined
     return { type: tc }
   }
   if (kind === "array") {
-    const item = fieldConfigFor(desc.array!.item, selector, typeNameForObjects, ctx, existingTC)
+    const item = fieldConfigFor(
+      desc.array!.item,
+      selector,
+      dataPath,
+      typeNameForObjects,
+      ctx,
+      existingTC,
+    )
     if (!item) return undefined
     return { ...item, type: [item.type] }
   }
@@ -330,36 +344,88 @@ function fieldConfigFor(
   return { type: scalarFor(kind) }
 }
 
+/** a data key that becomes a field: `key` without `___NODE`, `unsanitizedKey` with it */
+interface FieldCandidate {
+  key: string
+  unsanitizedKey: string
+  desc: Descriptor
+}
+
+/**
+ * The data keys that become one GraphQL field (e.g. `__typename` and `_xtypename`, `foo-bar` and
+ * `foo_bar`, or `author` and `author___NODE`), by field name. A descriptor holds both the values of
+ * a key and its `___NODE` link: they are two candidates, as in Gatsby.
+ */
+function groupByFieldName(fields: Record<string, Descriptor>): Map<string, FieldCandidate[]> {
+  const groups = new Map<string, FieldCandidate[]>()
+  const add = (candidate: FieldCandidate) => {
+    const fieldName = createFieldName(candidate.key)
+    const group = groups.get(fieldName)
+    if (group) group.push(candidate)
+    else groups.set(fieldName, [candidate])
+  }
+  for (const [key, desc] of Object.entries(fields)) {
+    if (!desc.relatedNode) {
+      add({ key, unsanitizedKey: key, desc })
+      continue
+    }
+    const { relatedNode, ...values } = desc
+    add({ key, unsanitizedKey: relatedNode.key, desc: { relatedNode } })
+    if (kinds(values).length) add({ key, unsanitizedKey: key, desc: values })
+  }
+  return groups
+}
+
+/** like Gatsby's resolveMultipleFields: a `___NODE` link, else the unsanitized key, else the first */
+function pickField(fieldName: string, candidates: FieldCandidate[]): FieldCandidate {
+  return (
+    candidates.find((c) => c.unsanitizedKey.endsWith("___NODE")) ??
+    candidates.find((c) => c.unsanitizedKey === fieldName) ??
+    [...candidates].sort((a, b) =>
+      a.unsanitizedKey < b.unsanitizedKey ? -1 : a.unsanitizedKey > b.unsanitizedKey ? 1 : 0,
+    )[0]!
+  )
+}
+
 export function addInferredFieldsToTC(
   tc: ObjectTypeComposer<any, any>,
   fields: Record<string, Descriptor>,
   selectorPrefix: string,
   ctx: InferContext,
+  dataPathPrefix = selectorPrefix,
 ) {
-  for (const [key, desc] of Object.entries(fields)) {
-    const fieldName = createFieldName(key)
-    const selector = `${selectorPrefix}.${key}`
+  for (const [fieldName, candidates] of groupByFieldName(fields)) {
+    const selector = `${selectorPrefix}.${fieldName}`
+    const { key, unsanitizedKey, desc } =
+      candidates.length > 1 ? pickField(fieldName, candidates) : candidates[0]!
+    if (candidates.length > 1 && !ctx.warned.has(`fields:${selector}`)) {
+      ctx.warned.add(`fields:${selector}`)
+      const names = candidates.map((c) => `\`${c.unsanitizedKey}\``).join(", ")
+      reporter.warn(
+        `Multiple node fields resolve to the same GraphQL field \`${selector}\` - [${names}]. The field uses \`${unsanitizedKey}\`.`,
+      )
+    }
+    const dataPath = `${dataPathPrefix}.${unsanitizedKey}`
     if (tc.hasField(fieldName)) {
       // explicitly defined: only recurse into nested object types to add missing fields
       const ftc = tc.getFieldTC(fieldName)
       if (ftc instanceof ObjectTypeComposer && desc.object && ftc.getExtension("infer") !== false) {
-        addInferredFieldsToTC(ftc, desc.object.fields, selector, ctx)
+        addInferredFieldsToTC(ftc, desc.object.fields, selector, ctx, dataPath)
       } else if (
         ftc instanceof ObjectTypeComposer &&
         desc.array?.item.object &&
         ftc.getExtension("infer") !== false
       ) {
-        addInferredFieldsToTC(ftc, desc.array.item.object.fields, selector, ctx)
+        addInferredFieldsToTC(ftc, desc.array.item.object.fields, selector, ctx, dataPath)
       }
       continue
     }
-    const config = fieldConfigFor(desc, selector, createTypeName(selector), ctx)
+    const config = fieldConfigFor(desc, selector, dataPath, createTypeName(selector), ctx)
     if (!config) continue
     if (fieldName !== key) {
       // (a `___NODE` link reads its full key, like Gatsby's proxy of the unsanitized key: the link
       // calls the proxied resolver, which would otherwise read the key without `___NODE`)
-      const from = desc.relatedNode?.key ?? key
-      config.extensions = { ...config.extensions, proxy: { from } }
+      config.extensions = { ...config.extensions, proxy: { from: unsanitizedKey } }
     }
     tc.addFields({ [fieldName]: config })
   }
