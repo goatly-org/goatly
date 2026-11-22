@@ -1,4 +1,4 @@
-import { createContext, memo, type ReactNode } from "react"
+import { createContext, memo, useEffect, type ReactNode } from "react"
 import { graphql, useStaticQuery } from "gatsby"
 
 export const RootContext = createContext("missing")
@@ -17,10 +17,11 @@ const StaticQueryProbe = memo(function StaticQueryProbe() {
       }
     }
   `)
-  if (typeof window !== "undefined") {
+  // no dependencies: runs after every committed render
+  useEffect(() => {
     const w = window as any
     w.__staticQueryProbeRenders = (w.__staticQueryProbeRenders ?? 0) + 1
-  }
+  })
   return (
     <span hidden data-testid="sq-probe">
       {data.site.siteMetadata.title}

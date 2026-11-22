@@ -37,7 +37,12 @@ const location = (pathname: string, key = pathname) => ({
 
 function resources(component: any, head?: any): any {
   return {
-    page: { path: "/a/", matchPath: undefined, componentChunkName: "c", webpackCompilationHash: "" },
+    page: {
+      path: "/a/",
+      matchPath: undefined,
+      componentChunkName: "c",
+      webpackCompilationHash: "",
+    },
     json: { data: {}, pageContext: {} },
     component,
     head,
@@ -100,14 +105,21 @@ describe("runtime contexts", () => {
       htmlAttributes: createHtmlAttributeCollector(),
     }
     const loc = location("/a/")
-    renderToString(createElement(app.Root, { initial: { location: loc, pageResources }, runner, ssr }))
+    renderToString(
+      createElement(app.Root, { initial: { location: loc, pageResources }, runner, ssr }),
+    )
     expect(wrapCalls).toBe(1)
     expect([...ssr.staticQueryUsage].sort()).toEqual(["body-hash", "head-hash", "seeded"])
     expect(ssr.htmlAttributes.html).toEqual({ lang: "de" })
 
     // portal head mode renders the Head export on its own – into the same sinks
-    const headOnly = { staticQueryUsage: new Set<string>(), htmlAttributes: createHtmlAttributeCollector() }
-    renderToString(createElement(app.HeadRoot, { location: loc, pageResources, runner, ssr: headOnly }))
+    const headOnly = {
+      staticQueryUsage: new Set<string>(),
+      htmlAttributes: createHtmlAttributeCollector(),
+    }
+    renderToString(
+      createElement(app.HeadRoot, { location: loc, pageResources, runner, ssr: headOnly }),
+    )
     expect([...headOnly.staticQueryUsage]).toEqual(["head-hash"])
     expect(headOnly.htmlAttributes.html).toEqual({ lang: "de" })
   })
@@ -155,7 +167,9 @@ describe("runtime contexts", () => {
     )
     expect(render(inner)).toContain("inner")
     expect(() =>
-      renderToString(createElement(app.AppRoot, { location: location("/a/"), pageResources, runner: plain })),
+      renderToString(
+        createElement(app.AppRoot, { location: location("/a/"), pageResources, runner: plain }),
+      ),
     ).toThrow(/could not be fetched/)
   })
 
@@ -172,7 +186,13 @@ describe("runtime import graph", () => {
     graph = new Map()
     const resolve = (from: string, spec: string) => {
       const base = path.resolve(path.dirname(from), spec)
-      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`])
+      for (const candidate of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}/index.ts`,
+        `${base}/index.tsx`,
+      ])
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate
       return undefined
     }
@@ -182,7 +202,9 @@ describe("runtime import graph", () => {
         if (entry.isDirectory()) walk(file)
         else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
           const source = fs.readFileSync(file, "utf8")
-          const specs = [...source.matchAll(/(?:from|import)\s+"(\.{1,2}\/[^"]+)"/g)].map((m) => m[1]!)
+          const specs = [...source.matchAll(/(?:from|import)\s+"(\.{1,2}\/[^"]+)"/g)].map(
+            (m) => m[1]!,
+          )
           graph.set(
             file,
             specs.map((s) => resolve(file, s)).filter((f): f is string => !!f),
