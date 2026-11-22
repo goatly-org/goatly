@@ -2,9 +2,12 @@ import type { GatsbyBrowser } from "gatsby"
 import { PageWrapper, RootWrapper } from "./src/wrappers"
 import "./src/global.css"
 
-export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => (
-  <RootWrapper>{element}</RootWrapper>
-)
+// called once, like Gatsby: a store or client created here must survive navigations
+export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => {
+  const w = window as any
+  w.__wrapRootCalls = (w.__wrapRootCalls ?? 0) + 1
+  return <RootWrapper>{element}</RootWrapper>
+}
 
 export const wrapPageElement: GatsbyBrowser["wrapPageElement"] = ({ element, props }) => (
   <PageWrapper path={props.location.pathname}>{element}</PageWrapper>

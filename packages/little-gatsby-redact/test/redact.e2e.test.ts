@@ -365,6 +365,8 @@ describe("e2e: Redact", () => {
         await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
         expectCleanHead(await headState(page))
       }
+      // wrapRootElement ran once (hydration), not again on each of the 8 navigations
+      expect(await page.evaluate(() => (window as any).__wrapRootCalls)).toBe(1)
       expect(await page.isVisible("[data-testid=header]")).toBe(true)
       expect(errors).toEqual([])
       await page.close()
