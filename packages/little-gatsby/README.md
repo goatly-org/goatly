@@ -787,6 +787,11 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
+Inspection tools open a store with `new LogFileDataStore({ dir, readonly: true })` (experimental,
+not covered by semver): `load()` restores the persisted state without changing a file (no truncated
+tails, no new directory), and writes throw. [`little-gatsby-devtools`](../little-gatsby-devtools)
+reads stores saved on disk this way.
+
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
 (structured clone), whether the node is read in the main thread or a query worker, before or after
@@ -898,7 +903,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
   [`little-gatsby-redact`](../little-gatsby-redact) (TanStack Redact as the renderer),
   [`little-gatsby-devtools`](../little-gatsby-devtools) (a Vite DevTools panel that shows
-  the live datastore in develop),
+  the live datastore in develop, and a CLI and MCP server for stores saved on disk),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
 

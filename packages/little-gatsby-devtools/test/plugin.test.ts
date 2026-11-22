@@ -9,7 +9,7 @@ import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile
 import type { Node } from "../../little-gatsby/src/node/types"
 import { createDatastoreDevframe } from "../src/devframe"
 import { datastoreInspector } from "../src/index"
-import { ID, RPC, STATE_KEY, type LiveState } from "../src/protocol"
+import { ID, RPC, STATE_KEY, type LiveState, type SourceInfo } from "../src/protocol"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-devtools-plugin-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -150,7 +150,11 @@ describe("datastoreInspector (the Vite plugin)", () => {
       expect(fn).toMatchObject({ type: "query", jsonSerializable: true })
     // every call gets the store anew
     const calls = getDataStore.mock.calls.length
-    expect(functions.get(RPC.summary)!.handler()).toMatchObject({ nodes: 1, store: "logfile" })
+    expect(functions.get(RPC.summary)!.handler()).toMatchObject({
+      nodes: 1,
+      store: "logfile",
+      source: { mode: "live" },
+    })
     expect(functions.get(RPC.nodes)!.handler({})).toMatchObject({ total: 1 })
     expect(functions.get(RPC.node)!.handler({ id: "a" })).toMatchObject({ id: "a", type: "T" })
     expect(getDataStore.mock.calls.length).toBe(calls + 3)
@@ -201,6 +205,35 @@ describe("datastoreInspector (the Vite plugin)", () => {
     expect(vi.getTimerCount()).toBe(1)
     hook(plugin, "closeBundle")
     expect(vi.getTimerCount()).toBe(0)
+    ds.close()
+  })
+
+  it("passes the store's source to the summary, and does not poll with pollInterval 0", async () => {
+    const ds = new LogFileDataStore({ dir: tmpDir() })
+    await ds.load()
+    ds.setNode(node("a", "T"))
+    const source: SourceInfo = {
+      mode: "offline",
+      input: "/site/.cache",
+      archive: "/site/cache.tgz",
+      location: "/tmp/lg-devtools-x/data/logfile",
+      readonly: true,
+      writerVersion: "1.2.3",
+      buildPersisted: true,
+      unpersistedBytes: 0,
+      notes: [],
+      openedAt: 1,
+    }
+    const frame = createDatastoreDevframe(() => ds as object as DataStore, {
+      pollInterval: 0,
+      source: () => source,
+    })
+    const { ctx, functions, states } = fakeContext([])
+    await frame.setup(ctx as any)
+    expect(functions.get(RPC.summary)!.handler()).toMatchObject({ nodes: 1, source })
+    expect(states.get(STATE_KEY)!.value.stamp).toMatchObject({ nodes: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+    frame.dispose()
     ds.close()
   })
 

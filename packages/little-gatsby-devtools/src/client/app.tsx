@@ -19,6 +19,7 @@ import { NodesView } from "./nodes"
 import { OverviewView } from "./overview"
 import { connect, errorMessage, watchLiveState, type Connection } from "./rpc"
 import { lastNodesHref, nodesHref, parseHash, useHash } from "./router"
+import { offlineSource, storeTitle } from "./source"
 import { Badge, ErrorBoundary, ErrorNotice, Notice } from "./ui"
 
 type Phase =
@@ -39,14 +40,16 @@ export function App() {
     }
   }, [])
 
-  if (phase.name === "connecting") return <Splash>Connecting to the dev server…</Splash>
+  if (phase.name === "connecting") return <Splash>Connecting to the server…</Splash>
   if (phase.name === "failed") {
     return (
       <Splash>
         <Notice tone="bad">
           <p>
-            <strong>Could not reach Vite DevTools.</strong> Open this panel from the DevTools dock
-            while <code>little-gatsby develop</code> runs with the <code>DevTools()</code> plugin.
+            <strong>Could not reach the server of this panel.</strong> Open it from the Vite
+            DevTools dock while <code>little-gatsby develop</code> runs with the{" "}
+            <code>DevTools()</code> plugin, or from the URL that{" "}
+            <code>little-gatsby-devtools serve</code> prints.
           </p>
           <p className="muted">{errorMessage(phase.error)}</p>
         </Notice>
@@ -100,7 +103,7 @@ function Gate({ connection }: { connection: Connection }) {
     return (
       <Splash>
         <Notice tone="bad">
-          Disconnected from the dev server
+          Disconnected from the server
           {client.connectionError ? `: ${client.connectionError.message}` : "."}
         </Notice>
         <button type="button" onClick={() => location.reload()}>
@@ -120,7 +123,7 @@ function Gate({ connection }: { connection: Connection }) {
   return (
     <Splash>
       <p className="muted loading">
-        {slow ? "Authorizing… (the dev server is busy, still waiting for it)" : "Authorizing…"}
+        {slow ? "Authorizing… (the server is busy, still waiting for it)" : "Authorizing…"}
       </p>
     </Splash>
   )
@@ -154,8 +157,9 @@ function AuthForm({ connection }: { connection: Connection }) {
   return (
     <form className="auth" onSubmit={submit}>
       <p>
-        This browser is not authorized for Vite DevTools yet. Enter the one-time code printed in the
-        terminal that runs <code>little-gatsby develop</code>.
+        This browser is not authorized for this panel yet. Enter the one-time code printed in the
+        terminal that started it (<code>little-gatsby develop</code>, or{" "}
+        <code>little-gatsby-devtools serve</code>).
       </p>
       <div className="auth-row">
         <label htmlFor="auth-code">Code</label>
@@ -241,18 +245,22 @@ function Main({
     setTick((t) => t + 1)
   }, [])
 
+  const summary = useQuery("summary", () => call(RPC.summary), tick, true)
+  // a store opened from disk does not change: no live updates, only Refresh
+  const offline = offlineSource(summary.data)
+  const isOffline = offline !== null
+
   // refetch at most every 500 ms while changes arrive (live, and the page is visible)
   useEffect(() => {
-    if (!behind || !live || !visible) return
+    if (!behind || !live || !visible || isOffline) return
     const timer = setTimeout(refetch, 500)
     return () => clearTimeout(timer)
-  }, [behind, live, visible, refetch])
+  }, [behind, live, visible, isOffline, refetch])
 
-  const summary = useQuery("summary", () => call(RPC.summary), tick, true)
   const panel = useMemo(() => ({ call, tick, refresh: refetch }), [call, tick, refetch])
   // pausing while a refetch is due counts that change too: the view has not shown it
   const pausedChanges =
-    !live && behind && feed && shown
+    !live && !offline && behind && feed && shown
       ? changesSince(shown.state.stamp, feed.state.stamp, feed.updates - shown.updates)
       : 0
 
@@ -262,9 +270,9 @@ function Main({
       route.name === "node"
         ? `${route.id} · Datastore`
         : store
-          ? `Datastore (${store})`
+          ? `Datastore (${store}${isOffline ? ", offline" : ""})`
           : "Datastore"
-  }, [route, summary.data?.store])
+  }, [route, summary.data?.store, isOffline])
 
   return (
     <PanelContext.Provider value={panel}>
@@ -287,15 +295,20 @@ function Main({
           <div className="topbar-info">
             {summary.data && (
               <>
-                <Badge tone="accent" title="the datastore of this develop process">
+                <Badge tone="accent" title={storeTitle(offline)}>
                   {summary.data.store}
                 </Badge>
+                {offline && (
+                  <Badge tone="warn" title={`opened read-only: ${offline.input}`}>
+                    offline
+                  </Badge>
+                )}
                 <span className="muted" title="nodes in the store">
                   {num(liveState?.stamp.nodes ?? summary.data.nodes)} nodes
                 </span>
               </>
             )}
-            {liveState && (
+            {liveState && !offline && (
               <span
                 className="muted hide-narrow"
                 title={`version ${liveState.stamp.version ?? "–"}, data ${liveState.stamp.dataId ?? "–"}`}
@@ -310,16 +323,18 @@ function Main({
                 {num(pausedChanges)} {pausedChanges === 1 ? "change" : "changes"} since paused
               </span>
             )}
-            <label className="switch" title="refetch the view when the store changes">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={live}
-                onChange={(event) => setLive(event.target.checked)}
-              />
-              <span className="switch-track" aria-hidden="true" />
-              Live
-            </label>
+            {!offline && (
+              <label className="switch" title="refetch the view when the store changes">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={live}
+                  onChange={(event) => setLive(event.target.checked)}
+                />
+                <span className="switch-track" aria-hidden="true" />
+                Live
+              </label>
+            )}
             <button type="button" onClick={refetch} title="refetch the view now">
               Refresh
             </button>
@@ -333,7 +348,7 @@ function Main({
         </header>
         {status !== "connected" && status !== "connecting" && (
           <Notice tone="bad">
-            Disconnected from the dev server ({status}); the data below may be out of date.{" "}
+            Disconnected from the server ({status}); the data below may be out of date.{" "}
             <button type="button" className="link" onClick={() => location.reload()}>
               Reload
             </button>

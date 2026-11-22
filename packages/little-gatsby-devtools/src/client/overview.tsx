@@ -1,7 +1,8 @@
 import type { FileRow, LogFileSummary, Summary } from "../protocol"
 import type { Query } from "./hooks"
-import { bytes, num, percent } from "./format"
+import { bytes, num, percent, time } from "./format"
 import { nodesHref } from "./router"
+import { offlineLines, offlineSource, type OfflineSource } from "./source"
 import { Badge, ErrorNotice, Field, Fields, Loading, Mono, Notice, Section, rowClick } from "./ui"
 
 export function OverviewView({ summary }: { summary: Query<Summary> }) {
@@ -12,15 +13,18 @@ export function OverviewView({ summary }: { summary: Query<Summary> }) {
     ) : (
       <Loading what="the store" />
     )
+  // opened from disk: the persisted state, nothing pending, no live cache worth showing
+  const offline = offlineSource(data)
   return (
     <div className="stack">
       {error !== undefined && <ErrorNotice error={error} what="the latest summary" />}
+      {offline && <OfflineNote source={offline} />}
       <div className="cards">
         <Card label="Store" value={data.store} />
         <Card label="Nodes" value={num(data.nodes)} />
         <Card label="Types" value={num(data.types.length)} />
         <Card label="Max counter" value={num(data.maxCounter)} />
-        {data.logfile && (
+        {data.logfile && !offline && (
           <>
             <Card label="Pending writes" value={num(data.logfile.pendingWrites)} />
             <Card label="Changed since persist" value={num(data.logfile.changed)} />
@@ -28,7 +32,7 @@ export function OverviewView({ summary }: { summary: Query<Summary> }) {
         )}
       </div>
       {data.logfile ? (
-        <LogFile logfile={data.logfile} />
+        <LogFile logfile={data.logfile} offline={offline !== null} />
       ) : (
         <Notice tone="info">
           The <strong>{data.store}</strong> store has no records view: record offsets, bytes,
@@ -49,7 +53,28 @@ function Card({ label, value }: { label: string; value: string }) {
   )
 }
 
-function LogFile({ logfile }: { logfile: LogFileSummary }) {
+function OfflineNote({ source }: { source: OfflineSource }) {
+  return (
+    <Notice tone="warn">
+      <p>
+        <strong>Offline:</strong>{" "}
+        <Mono title={`opened ${time(source.openedAt)}`}>{source.input}</Mono>, opened read-only, as
+        saved by the build (the persisted state).
+        {source.writerVersion !== null && (
+          <>
+            {" "}
+            Writer: little-gatsby <Mono>{source.writerVersion}</Mono>.
+          </>
+        )}
+      </p>
+      {offlineLines(source).map((line, index) => (
+        <p key={index}>{line}</p>
+      ))}
+    </Notice>
+  )
+}
+
+function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boolean }) {
   const live = logfile.fileEnd > 0 ? logfile.liveBytes / logfile.fileEnd : 0
   const structuresShare = logfile.maxStructures > 0 ? logfile.structures / logfile.maxStructures : 0
   return (
@@ -76,17 +101,21 @@ function LogFile({ logfile }: { logfile: LogFileSummary }) {
               <span className="muted">{percent(logfile.garbageShare)}</span>
             </span>
             <span>
-              Written{" "}
+              {offline ? "Persisted" : "Written"}{" "}
               <strong title={`${num(logfile.fileEnd)} bytes`}>{bytes(logfile.fileEnd)}</strong>
             </span>
           </div>
         </div>
         <Fields>
-          <Field label="Pending writes">{num(logfile.pendingWrites)}</Field>
-          <Field label="Changed since persist">{num(logfile.changed)}</Field>
-          <Field label="Dirty">
-            {logfile.dirty ? <Badge tone="warn">yes</Badge> : <Badge tone="good">no</Badge>}
-          </Field>
+          {!offline && (
+            <>
+              <Field label="Pending writes">{num(logfile.pendingWrites)}</Field>
+              <Field label="Changed since persist">{num(logfile.changed)}</Field>
+              <Field label="Dirty">
+                {logfile.dirty ? <Badge tone="warn">yes</Badge> : <Badge tone="good">no</Badge>}
+              </Field>
+            </>
+          )}
           <Field label="Log entries">{num(logfile.logEntries)}</Field>
           <Field label="Structures">
             {num(logfile.structures)} of {num(logfile.maxStructures)}{" "}
@@ -96,15 +125,17 @@ function LogFile({ logfile }: { logfile: LogFileSummary }) {
               </Badge>
             )}
           </Field>
-          <Field label="Cache">
-            {num(logfile.cache.size)} of {num(logfile.cache.max)}{" "}
-            <span
-              className="muted small"
-              title="reads fill the cache of decoded nodes without changing the store's version: this figure updates with the next change or Refresh"
-            >
-              at last refresh
-            </span>
-          </Field>
+          {!offline && (
+            <Field label="Cache">
+              {num(logfile.cache.size)} of {num(logfile.cache.max)}{" "}
+              <span
+                className="muted small"
+                title="reads fill the cache of decoded nodes without changing the store's version: this figure updates with the next change or Refresh"
+              >
+                at last refresh
+              </span>
+            </Field>
+          )}
           <Field label="Data id">
             <Mono>{logfile.dataId ?? "–"}</Mono>
           </Field>
@@ -118,8 +149,9 @@ function LogFile({ logfile }: { logfile: LogFileSummary }) {
       </Section>
       <Section title="Files">
         <Notice tone="info">
-          Develop persists on exit: the index files on disk describe the last persisted state; this
-          panel shows the live store.
+          {offline
+            ? "The index files describe the persisted state, which this panel shows; records past the persisted length are not read."
+            : "Develop persists on exit: the index files on disk describe the last persisted state; this panel shows the live store."}
         </Notice>
         {logfile.files.length === 0 ? (
           <p className="muted">The store directory does not exist yet.</p>
@@ -157,7 +189,7 @@ function LogFile({ logfile }: { logfile: LogFileSummary }) {
 }
 
 const ROLES: Record<FileRow["role"], { tone: "accent" | "neutral" | "warn"; title: string }> = {
-  data: { tone: "accent", title: "the data file of the live store" },
+  data: { tone: "accent", title: "the data file of the store" },
   "stale-data": {
     tone: "warn",
     title: "another data file (an earlier run's or a compaction's), removed by the next persist",

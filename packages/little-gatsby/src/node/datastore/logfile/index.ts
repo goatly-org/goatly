@@ -138,6 +138,8 @@ export interface LogFileRecordInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
+  /** the on-disk format version this store reads (an index of another version is not restored) */
+  formatVersion: number
   /**
    * changes whenever the store's data or files change (writes, flushes, persist, load, compaction,
    * new record structures); not when reads fill or use the node cache
@@ -146,7 +148,10 @@ export interface LogFileInspection {
   /** the data file (`data-<dataId>`) and the persisted index snapshot */
   dataId: string | null
   snapshotId: string | null
-  /** bytes written to the data file (including records the persisted index does not cover yet) */
+  /**
+   * bytes written to the data file (including records the persisted index does not cover yet);
+   * read-only: the persisted length (the data file can be longer)
+   */
   fileEnd: number
   /** bytes of superseded and deleted records in the data file */
   garbage: number
@@ -205,6 +210,8 @@ export class LogFileDataStore implements DataStore {
 
   private readonly dir: string
   private readonly readonly: boolean
+  /** the writer and main-thread readers keep the index digests; query workers read the record's */
+  private readonly withDigests: boolean
   private readonly cache: NodeCache<Node>
   /** id → address (record offset × TYPE_SLOTS + type index; PENDING: not written), insertion order */
   private readonly addresses = new Map<string, number>()
@@ -246,11 +253,13 @@ export class LogFileDataStore implements DataStore {
   private windowEnd = 0
   private writeBuffer = Buffer.allocUnsafe(1024 * 1024)
 
-  constructor(options: LogFileDataStoreOptions & { cacheDir?: string } = {}) {
+  constructor(options: LogFileDataStoreOptions & { cacheDir?: string; readonly?: boolean } = {}) {
     this.dir = path.resolve(
       options.dir ?? path.join(options.cacheDir ?? ".cache", "data", "logfile"),
     )
-    this.readonly = !isMainThread
+    // (query workers are always read-only; the main thread when asked: inspection tools)
+    this.readonly = options.readonly === true || !isMainThread
+    this.withDigests = isMainThread
     // (query workers read most nodes once per page: a small cache is enough there)
     this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
     this.codec = this.createCodec([])
@@ -591,7 +600,7 @@ export class LogFileDataStore implements DataStore {
     if (pending) return pending.digest ?? undefined
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
-    if (!this.readonly) return this.digests.get(id)
+    if (this.withDigests) return this.digests.get(id)
     const header = this.readHead(address)
     if (!header.digestLength) return undefined
     const start = digestStart(header)
@@ -644,7 +653,10 @@ export class LogFileDataStore implements DataStore {
   }
 
   setNode(node: Node, oldNode?: Node): void {
-    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    if (this.readonly)
+      throw new Error(
+        "The logfile datastore is read-only (a query worker, or opened with readonly: true)",
+      )
     const { id } = node
     const type = node.internal.type
     const current = this.pending.get(id)
@@ -704,7 +716,10 @@ export class LogFileDataStore implements DataStore {
   }
 
   deleteNode(node: Node): void {
-    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    if (this.readonly)
+      throw new Error(
+        "The logfile datastore is read-only (a query worker, or opened with readonly: true)",
+      )
     const { id } = node
     const address = this.addresses.get(id)
     if (address === undefined) return
@@ -836,7 +851,7 @@ export class LogFileDataStore implements DataStore {
     this.idsOf(this.types[typeIndex]!).add(id)
     if (parent) this.parents.set(id, parent)
     else this.parents.delete(id)
-    if (this.readonly) return
+    if (!this.withDigests) return
     if (digest) this.digests.set(id, digest)
     else this.digests.delete(id)
   }
@@ -858,7 +873,7 @@ export class LogFileDataStore implements DataStore {
       const mainLength = raw.readUInt32LE(at)
       const main = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength)) as IndexMain
       at += 4 + mainLength
-      if (this.readonly) return { main }
+      if (!this.withDigests) return { main }
       const writerLength = raw.readUInt32LE(at)
       const writer = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength)) as IndexWriter
       return { main, writer }
@@ -1034,6 +1049,7 @@ export class LogFileDataStore implements DataStore {
     return {
       dir: this.dir,
       readonly: this.readonly,
+      formatVersion: FORMAT_VERSION,
       version: this.version,
       dataId: this.dataId ?? null,
       snapshotId: this.snapshotId ?? null,

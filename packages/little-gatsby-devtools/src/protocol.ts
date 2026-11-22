@@ -107,6 +107,34 @@ export interface LogFileSummary {
   files: FileRow[]
 }
 
+/**
+ * Where the store comes from: the datastore of a develop process (live), or a logfile store saved
+ * on disk and opened read-only by the `little-gatsby-devtools` CLI (offline)
+ */
+export type SourceInfo =
+  | { mode: "live" }
+  | {
+      mode: "offline"
+      /** the path given on the command line (resolved) */
+      input: string
+      /** the archive the store was extracted from (null: a directory or file) */
+      archive: string | null
+      /** the logfile store directory opened (for an archive: in a temporary copy) */
+      location: string
+      /** always true: opened read-only, never written */
+      readonly: true
+      /** `version` of .cache/little-gatsby-cache.json (null: unknown, or not in the input) */
+      writerVersion: string | null
+      /** .cache/nodes-generation exists: the last build completed and persisted (null: unknown) */
+      buildPersisted: boolean | null
+      /** bytes of the data file past the persisted length: a run that did not persist (null: unknown) */
+      unpersistedBytes: number | null
+      /** notes from opening (e.g. "two stores found, opened the newer") */
+      notes: string[]
+      /** Date.now() when opened */
+      openedAt: number
+    }
+
 export interface Summary {
   stamp: Stamp
   /** the datastore's `name` (e.g. "logfile", "sqlite"), or "custom" when it has none */
@@ -120,6 +148,7 @@ export interface Summary {
   logfile: LogFileSummary | null
   /** what the store supports: listing node ids (needs `getNodeIdsByType`) */
   canListNodes: boolean
+  source: SourceInfo
 }
 
 // ---- nodes --------------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import { usePanel } from "./context"
 import { bytes, num, shortDigest } from "./format"
 import { useQuery, type Query } from "./hooks"
 import { errorCode } from "./rpc"
+import { offlineSource } from "./source"
 import {
   navigate,
   nodeHref,
@@ -21,11 +22,13 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   const { call, tick } = usePanel()
   const ids = useId()
   const inspectable = summary.data?.inspectable ?? false
+  // a store opened from disk has nothing pending: no status filter or column
+  const statuses = inspectable && !offlineSource(summary.data)
   const limit = Math.min(Math.max(params.limit, 1), MAX_PAGE)
   const query: NodesQuery = {
     type: params.type || undefined,
     search: params.q || undefined,
-    status: inspectable ? params.status : "all",
+    status: statuses ? params.status : "all",
     offset: params.offset,
     limit,
   }
@@ -99,7 +102,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        {inspectable && (
+        {statuses && (
           <>
             <label htmlFor={`${ids}-status`}>Status</label>
             <select
@@ -174,7 +177,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
                       <>
                         <th className="num">Offset</th>
                         <th className="num">Size</th>
-                        <th>Status</th>
+                        {statuses && <th>Status</th>}
                       </>
                     )}
                   </tr>
@@ -224,15 +227,17 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
                             >
                               {bytes(row.size)}
                             </td>
-                            <td>
-                              {row.pending ? (
-                                <Badge tone="warn" title="a newer version waits in memory">
-                                  pending
-                                </Badge>
-                              ) : (
-                                <span className="muted">written</span>
-                              )}
-                            </td>
+                            {statuses && (
+                              <td>
+                                {row.pending ? (
+                                  <Badge tone="warn" title="a newer version waits in memory">
+                                    pending
+                                  </Badge>
+                                ) : (
+                                  <span className="muted">written</span>
+                                )}
+                              </td>
+                            )}
                           </>
                         )}
                       </tr>

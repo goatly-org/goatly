@@ -20,6 +20,7 @@ import {
   type PathSegment,
   type RecordInfo,
   type Shown,
+  type SourceInfo,
   type Stamp,
   type Summary,
   type ValueQuery,
@@ -27,8 +28,9 @@ import {
 import { bytesOf, dataProperty, describe, isError, isoDate, regexpString, show } from "./show"
 
 /**
- * The RPC handlers: synchronous functions of the live datastore (each response is a consistent
- * snapshot, stamped with the store's version).
+ * The RPC handlers: synchronous functions of the datastore (the live one of develop, or a store
+ * opened read-only from disk: see `HandlersOptions.source`); each response is a consistent
+ * snapshot, stamped with the store's version.
  *
  * Read-only: the logfile store's nodes are read with `inspect().value(id)` (no flush, no encode, no
  * cache fill; other stores: `getNodesByIds([id], { cache: false })` or `getNode`), records and bytes
@@ -50,13 +52,18 @@ export interface DatastoreHandlers {
 export interface HandlersOptions {
   /** the files of the store directory (default: readdir + stat) */
   listFiles?: (dir: string, dataId: string | null) => FileRow[]
+  /** where the store comes from, for `Summary.source` (default: live) */
+  source?: () => SourceInfo
 }
+
+const LIVE: () => SourceInfo = () => ({ mode: "live" })
 
 export function createHandlers(
   getStore: () => DataStore,
   options: HandlersOptions = {},
 ): DatastoreHandlers {
   const listFiles = options.listFiles ?? listStoreFiles
+  const source = options.source ?? LIVE
   // filtered id lists of `nodes`, by (version, type, search, status): paging through one filter
   // filters once
   let cacheStore: DataStore | undefined
@@ -91,7 +98,7 @@ export function createHandlers(
 
   return {
     summary() {
-      return summary(getStore(), listFiles)
+      return summary(getStore(), listFiles, source())
     },
     nodes(query = {}) {
       const store: InspectableStore = getStore()
@@ -167,7 +174,11 @@ function storeName(store: DataStore) {
   return typeof store.name === "string" && store.name ? store.name : "custom"
 }
 
-function summary(store: InspectableStore, listFiles: NonNullable<HandlersOptions["listFiles"]>) {
+function summary(
+  store: InspectableStore,
+  listFiles: NonNullable<HandlersOptions["listFiles"]>,
+  source: SourceInfo,
+) {
   const inspection = store.inspect?.()
   const typeIndexes = new Map(inspection?.types.map((type, i) => [type, i]))
   const result: Summary = {
@@ -186,6 +197,7 @@ function summary(store: InspectableStore, listFiles: NonNullable<HandlersOptions
       })),
     logfile: null,
     canListNodes: typeof store.getNodeIdsByType === "function",
+    source,
   }
   if (inspection)
     result.logfile = {
@@ -464,8 +476,26 @@ function recordInfo(record: NonNullable<ReturnType<LogFileInspection["record"]>>
 
 // ---- value --------------------------------------------------------------------------------------
 
+class NotFound extends Error {}
+
 function notFound(segments: PathSegment[], at: number): never {
-  throw new Error(`NOT_FOUND: no value at ${JSON.stringify(segments.slice(0, at + 1))}`)
+  throw new NotFound(`NOT_FOUND: no value at ${JSON.stringify(segments.slice(0, at + 1))}`)
+}
+
+/**
+ * The value at `path` in a node value (see `PathSegment`), read as the panel reads it (own
+ * enumerable data properties, no getters)
+ */
+export function walkValue(
+  value: unknown,
+  path: PathSegment[],
+): { found: true; value: unknown } | { found: false } {
+  try {
+    return { found: true, value: walk(value, path, new Map()) }
+  } catch (e) {
+    if (e instanceof NotFound) return { found: false }
+    throw e
+  }
 }
 
 /**
@@ -536,7 +566,18 @@ const MAX_KEY = 1024
  * the work is bounded by the output (a value holding one object by many paths stays small).
  */
 export function nodeJson(value: unknown): NodeJson {
-  const w = jsonWriter(MAX_JSON, "  ")
+  return toJson(value, MAX_JSON, "  ")
+}
+
+/** `nodeJson` as compact JSON (one line), cut at `maxBytes` bytes */
+export function nodeJsonLine(value: unknown, maxBytes: number): NodeJson {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
+    throw new RangeError(`maxBytes must be a non-negative integer (got ${maxBytes})`)
+  return toJson(value, maxBytes, "")
+}
+
+function toJson(value: unknown, limit: number, indent: string): NodeJson {
+  const w = jsonWriter(limit, indent)
   let truncated = false
   try {
     if (!writeJson(w, value, "$", 0)) emit(w, "null")
@@ -545,11 +586,11 @@ export function nodeJson(value: unknown): NodeJson {
     truncated = true
   }
   let json = w.out.join("")
-  if (truncated || json.length > MAX_JSON / 4) {
+  if (truncated || json.length > limit / 4) {
     const buffer = Buffer.from(json)
-    if (buffer.length > MAX_JSON) {
+    if (buffer.length > limit) {
       // (cut at a character boundary)
-      let end = MAX_JSON
+      let end = limit
       while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end--
       json = buffer.toString("utf8", 0, end)
       truncated = true

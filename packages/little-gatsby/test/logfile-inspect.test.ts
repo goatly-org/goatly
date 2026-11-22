@@ -39,6 +39,7 @@ describe("LogFileDataStore.inspect()", () => {
     let view = ds.inspect()
     expect(view.dir).toBe(path.resolve(dir))
     expect(view.readonly).toBe(false)
+    expect(view.formatVersion).toBe(3)
     expect(view.dataId).toBeNull()
     expect(view.pendingWrites).toBe(2)
     expect(view.fileEnd).toBe(0)

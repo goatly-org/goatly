@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -11,6 +12,23 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 let n = 0
 const tmpDir = () => path.join(root, `store-${++n}`)
 const dataFiles = (dir: string) => fs.readdirSync(dir).filter((f) => f.startsWith("data-"))
+
+/** the directory's listing, and each file's size, times and sha256 (and the directory's times) */
+function snapshot(dir: string) {
+  const stat = fs.statSync(dir)
+  return {
+    dir: [stat.mtimeMs, stat.ctimeMs],
+    files: fs
+      .readdirSync(dir)
+      .sort()
+      .map((name) => {
+        const file = path.join(dir, name)
+        const s = fs.statSync(file)
+        const sha256 = createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+        return [name, s.size, s.mtimeMs, s.ctimeMs, sha256]
+      }),
+  }
+}
 
 function node(id: string, type: string, data: Record<string, unknown> = {}): Node {
   return { id, parent: null, children: [], internal: { type, contentDigest: id }, ...data }
@@ -598,7 +616,7 @@ describe("LogFileDataStore (the default datastore)", () => {
         loaded, count: ds.countNodes(), node: ds.getNode("n999"), late: ds.getNode("late") ?? null,
         writeError, ids: ds.getNodeIdsByType("T").slice(0, 2), parent: ds.getNodeParent("n999"),
         digest: ds.getNodeDigest("n999"), scanned: [...ds.iterateNodesByType("T")].length,
-        cacheSize: ds.cache.half * 2,
+        cacheSize: ds.cache.half * 2, digests: ds.digests.size, readonly: ds.inspect().readonly,
       })`,
       { dir },
     )
@@ -614,8 +632,173 @@ describe("LogFileDataStore (the default datastore)", () => {
       scanned: 1000,
       // (query workers read most nodes once per page: a smaller cache)
       cacheSize: 2000,
+      // (the index digests are not loaded: read from the record header)
+      digests: 0,
+      readonly: true,
     })
     expect(result.writeError).toMatch(/read-only/)
     ds.close()
+  })
+
+  it("opens read-only on the main thread without changing a byte", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 3000; i++)
+      ds.setNode({ ...node(`n${i}`, "T", { i }), parent: i ? `n${i - 1}` : null })
+    await ds.persist()
+    // a log frame with a new type and new record structures
+    ds.setNode(node("logged", "U", { title: "x", tags: ["a"], nested: { deep: true } }))
+    await ds.persist()
+    // a run that wrote and did not persist
+    for (let i = 0; i < 50; i++) ds.setNode(node(`u${i}`, "T", { i }))
+    await ds.ready()
+    ds.close()
+    // a torn index-log frame, and files of runs that did not finish
+    fs.appendFileSync(path.join(dir, "index-log"), Buffer.from("torn!!!"))
+    fs.writeFileSync(path.join(dir, "data-old-deadbeef"), "old")
+    fs.writeFileSync(path.join(dir, "index.123.tmp"), "tmp")
+    const before = snapshot(dir)
+    await new Promise((r) => setTimeout(r, 20))
+
+    const writes = [
+      ...(
+        [
+          "writeSync",
+          "writeFileSync",
+          "appendFileSync",
+          "truncateSync",
+          "ftruncateSync",
+          "mkdirSync",
+          "rmSync",
+          "renameSync",
+          "unlinkSync",
+        ] as const
+      ).map((name) => [name, vi.spyOn(fs, name)] as const),
+      ...(["writeFile", "appendFile", "rename", "rm"] as const).map(
+        (name) => [`promises.${name}`, vi.spyOn(fs.promises, name)] as const,
+      ),
+    ]
+    const opens = vi.spyOn(fs, "openSync")
+    let loaded = false
+    let ro!: LogFileDataStore
+    let writeError = ""
+    const read: Array<[string, string | undefined, string | undefined, number | null]> = []
+    // (taken before mockRestore(), which clears them)
+    let written: string[] = []
+    let openFlags: unknown[] = []
+    try {
+      ro = new LogFileDataStore({ dir, readonly: true })
+      loaded = await ro.load()
+      const view = ro.inspect()
+      for (const id of view.ids())
+        read.push([
+          id,
+          view.value(id)?.internal.contentDigest,
+          ro.getNodeDigest(id),
+          view.record(id)!.typeIndex,
+        ])
+      expect([...ro.iterateNodes()]).toHaveLength(3001)
+      try {
+        ro.setNode(node("x", "T"))
+      } catch (e) {
+        writeError = (e as Error).message
+      }
+      await ro.persist()
+      await ro.ready()
+    } finally {
+      written = writes.filter(([, spy]) => spy.mock.calls.length).map(([name]) => name)
+      openFlags = opens.mock.calls.map(([, flags]) => flags)
+      for (const [, spy] of writes) spy.mockRestore()
+      opens.mockRestore()
+    }
+    expect(written).toEqual([])
+    expect(openFlags.length).toBeGreaterThan(0)
+    expect(openFlags.every((flags) => flags === "r")).toBe(true)
+    expect(writeError).toMatch(/read-only/)
+    expect(loaded).toBe(true)
+    const view = ro.inspect()
+    expect(view.readonly).toBe(true)
+    // the persisted state: the logged node, not the unpersisted ones
+    expect(read).toHaveLength(3001)
+    expect(ro.getNode("logged")).toMatchObject({ title: "x", nested: { deep: true } })
+    expect(ro.getNode("u0")).toBeUndefined()
+    expect(ro.getNodeParent("n2999")).toBe("n2998")
+    // digests and record types agree with the values and the index
+    for (const [id, contentDigest, digest, typeIndex] of read) {
+      expect(digest).toBe(contentDigest)
+      expect(view.types[typeIndex!]).toBe(id === "logged" ? "U" : "T")
+    }
+    const dataFile = path.join(dir, `data-${view.dataId}`)
+    expect(view.fileEnd).toBeLessThan(fs.statSync(dataFile).size)
+    ro.close()
+    expect(snapshot(dir)).toEqual(before)
+
+    // negative control: a writer's load() on a copy changes it (the snapshot sees it)
+    const copy = tmpDir()
+    fs.cpSync(dir, copy, { recursive: true })
+    const copied = snapshot(copy)
+    const writer = new LogFileDataStore({ dir: copy })
+    expect(await writer.load()).toBe(true)
+    writer.close()
+    expect(snapshot(copy)).not.toEqual(copied)
+  })
+
+  it("keeps the index digests in read-only main-thread stores", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    ds.setNode(node("a", "T", { v: 1 }))
+    ds.setNode({
+      id: "plain",
+      parent: null,
+      children: [],
+      internal: { type: "T" },
+    } as unknown as Node)
+    await ds.persist()
+    // the new digest is only in the index log
+    ds.setNode({ ...node("a", "T", { v: 2 }), internal: { type: "T", contentDigest: "a2" } })
+    await ds.persist()
+    ds.close()
+    const ro = new LogFileDataStore({ dir, readonly: true })
+    expect(await ro.load()).toBe(true)
+    expect((ro as any).digests.get("a")).toBe("a2")
+    expect(ro.getNodeDigest("a")).toBe("a2")
+    expect(ro.getNodeDigest("plain")).toBeUndefined()
+    expect(ro.getNodeDigest("missing")).toBeUndefined()
+    ro.close()
+  })
+
+  it("does not create a missing directory when read-only", async () => {
+    const dir = tmpDir()
+    const ro = new LogFileDataStore({ dir, readonly: true })
+    expect(await ro.load()).toBe(false)
+    expect(() => ro.setNode(node("a", "T"))).toThrow(/read-only/)
+    await ro.persist()
+    await ro.ready()
+    ro.close()
+    expect(fs.existsSync(dir)).toBe(false)
+    expect(ro.inspect()).toMatchObject({ readonly: true, dataId: null, fileEnd: 0 })
+  })
+
+  it("ignores an index of another format version when read-only", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (let i = 0; i < 10; i++) ds.setNode(node(`n${i}`, "T", { i }))
+    await ds.persist()
+    ds.close()
+    const index = path.join(dir, "index")
+    const raw = fs.readFileSync(index)
+    // (after the magic "LGLOG")
+    raw.writeUInt32LE(2, 5)
+    fs.writeFileSync(index, raw)
+    const before = snapshot(dir)
+    const ro = new LogFileDataStore({ dir, readonly: true })
+    expect(await ro.load()).toBe(false)
+    expect(ro.inspect()).toMatchObject({ formatVersion: 3, dataId: null })
+    expect(ro.countNodes()).toBe(0)
+    ro.close()
+    expect(snapshot(dir)).toEqual(before)
   })
 })

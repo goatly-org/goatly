@@ -6,8 +6,14 @@ import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile
 import type { Node } from "../../little-gatsby/src/node/types"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
 import type { DataStore } from "little-gatsby/node"
-import { createHandlers, listStoreFiles, nodeJson } from "../src/handlers"
-import { MAX_CHILDREN, MAX_PAGE, MAX_STRUCTURES, type Shown } from "../src/protocol"
+import { createHandlers, listStoreFiles, nodeJson, nodeJsonLine, walkValue } from "../src/handlers"
+import {
+  MAX_CHILDREN,
+  MAX_PAGE,
+  MAX_STRUCTURES,
+  type Shown,
+  type SourceInfo,
+} from "../src/protocol"
 
 /** the handlers over a store of the sources (typed as the public DataStore) */
 const handlers = (store: object) => createHandlers(() => store as DataStore)
@@ -88,6 +94,7 @@ describe("handlers over the logfile store", () => {
       inspectable: true,
       nodes: 255,
       canListNodes: true,
+      source: { mode: "live" },
     })
     expect(s.types.map((t) => [t.type, t.count])).toEqual([
       ["Child", 3],
@@ -118,6 +125,40 @@ describe("handlers over the logfile store", () => {
     ])
     expect(JSON.parse(JSON.stringify(s))).toStrictEqual(s)
     ds.close()
+  })
+
+  it("names where the store comes from, asked anew for each summary", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    ds.setNode(node("a", "T"))
+    await ds.persist()
+    ds.close()
+    const ro = new LogFileDataStore({ dir, readonly: true })
+    await ro.load()
+    let notes: string[] = []
+    const source = (): SourceInfo => ({
+      mode: "offline",
+      input: dir,
+      archive: null,
+      location: dir,
+      readonly: true,
+      writerVersion: null,
+      buildPersisted: null,
+      unpersistedBytes: 0,
+      notes,
+      openedAt: 1,
+    })
+    const h = createHandlers(() => ro as object as DataStore, { source })
+    const s = h.summary()
+    expect(s).toMatchObject({ nodes: 1, store: "logfile", source: source() })
+    expect(JSON.parse(JSON.stringify(s))).toStrictEqual(s)
+    notes = ["a note"]
+    expect(h.summary().source).toMatchObject({ mode: "offline", notes: ["a note"] })
+    // (the other handlers are the same over a read-only store)
+    expect(h.nodes({}).rows.map((r) => r.id)).toEqual(["a"])
+    expect(h.node({ id: "a" })).toMatchObject({ digest: "digest-a", contentDigest: "digest-a" })
+    ro.close()
   })
 
   it("names the roles of the store's files", () => {
@@ -406,6 +447,69 @@ describe("handlers over the logfile store", () => {
     expect(wide.json).not.toContain("�")
   })
 
+  it("writes compact JSON cut at a byte limit (nodeJsonLine)", () => {
+    const value = {
+      a: 1,
+      b: [1, "two", { c: null, d: [] }, {}],
+      e: { f: { g: true, h: -0, i: 1e21, j: 'q"\n\u2028' } },
+      "not an identifier": [[]],
+    }
+    const full = JSON.stringify(value)
+    expect(nodeJsonLine(value, 1024)).toEqual({ json: full, truncated: false })
+    // (a limit in bytes: U+2028 is 3)
+    const bytes = Buffer.byteLength(full)
+    expect(bytes).toBe(full.length + 2)
+    expect(nodeJsonLine(value, bytes)).toEqual({ json: full, truncated: false })
+    expect(nodeJsonLine(value, bytes - 1)).toMatchObject({ truncated: true })
+    const cut = nodeJsonLine(value, 10)
+    expect(cut).toEqual({ json: full.slice(0, 10), truncated: true })
+    expect(nodeJsonLine(value, 0)).toEqual({ json: "", truncated: true })
+    // the same conversion as nodeJson, one line
+    const shared = { s: 1n, m: new Map([["k", new Set([1])]]) }
+    const line = nodeJsonLine({ x: shared, y: shared }, 1024)
+    expect(line.json).not.toContain("\n")
+    expect(JSON.parse(line.json)).toEqual(JSON.parse(nodeJson({ x: shared, y: shared }).json))
+    expect(JSON.parse(line.json)).toEqual({ x: { s: "1", m: { k: [1] } }, y: "[Shared: $.x]" })
+    // cut at a character boundary, in bytes
+    const wide = nodeJsonLine({ s: "€".repeat(100) }, 50)
+    expect(wide.truncated).toBe(true)
+    expect(Buffer.byteLength(wide.json)).toBeLessThanOrEqual(50)
+    expect(Buffer.byteLength(wide.json)).toBeGreaterThan(47)
+    expect(wide.json).not.toContain("�")
+    for (const bad of [-1, 1.5, NaN, Infinity])
+      expect(() => nodeJsonLine(value, bad), String(bad)).toThrow(RangeError)
+  })
+
+  it("walks a value along a path like value() (walkValue)", async () => {
+    const ds = await fixture()
+    const value = ds.inspect().value("thing-5")!
+    expect(walkValue(value, [])).toEqual({ found: true, value })
+    expect(walkValue(value, ["list", 149])).toEqual({ found: true, value: 149 })
+    expect(walkValue(value, ["tags", 1])).toEqual({ found: true, value: "b" })
+    expect(walkValue(value, ["meta", 0, 1, "deep", 2])).toEqual({ found: true, value: 3 })
+    expect(walkValue(value, ["meta", 1, 0])).toEqual({ found: true, value: { objectKey: true } })
+    expect(walkValue(value, ["internal", "type"])).toEqual({ found: true, value: "Thing" })
+    expect(walkValue({ u: undefined }, ["u"])).toEqual({ found: true, value: undefined })
+    for (const bad of [
+      ["nope"],
+      ["list", 150],
+      ["list", "0"],
+      ["tags", 2],
+      ["meta", 0],
+      ["meta", 0, 2],
+      ["long", 0],
+      ["date", "x"],
+      ["bytes", 0],
+    ])
+      expect(walkValue(value, bad), JSON.stringify(bad)).toEqual({ found: false })
+    // own enumerable data properties only: no getters, no inherited keys
+    const getter = Object.defineProperty({}, "g", { get: () => 1, enumerable: true })
+    expect(walkValue(getter, ["g"])).toEqual({ found: false })
+    expect(walkValue({}, ["toString"])).toEqual({ found: false })
+    expect(walkValue(null, ["a"])).toEqual({ found: false })
+    ds.close()
+  })
+
   it("writes JSON as JSON.stringify(value, null, 2) does for plain data", () => {
     const value = {
       a: 1,
@@ -617,6 +721,7 @@ describe("handlers over other stores", () => {
       nodes: 3,
       logfile: null,
       canListNodes: true,
+      source: { mode: "live" },
     })
     expect(s.types).toEqual([
       { type: "Child", count: 2, typeIndex: null },
@@ -663,6 +768,7 @@ describe("handlers over other stores", () => {
       inspectable: false,
       maxCounter: null,
       canListNodes: false,
+      source: { mode: "live" },
       types: [{ type: "T", count: 2, typeIndex: null }],
     })
     expect(() => h.nodes({})).toThrow(/^UNSUPPORTED: /)

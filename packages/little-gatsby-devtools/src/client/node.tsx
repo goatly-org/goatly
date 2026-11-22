@@ -27,8 +27,8 @@ export function NodeDetailView({ id, dataId }: { id: string; dataId?: string | n
         <Back />
         <Notice tone="warn">
           <p>
-            <strong>Not found:</strong> there is no node with the id <Mono>{id}</Mono> in the live
-            store. It may have been deleted.
+            <strong>Not found:</strong> there is no node with the id <Mono>{id}</Mono> in the store.
+            It may have been deleted.
           </p>
           <p>
             <a href={nodesHref({ q: id })}>Search for similar ids</a>

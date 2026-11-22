@@ -72,7 +72,18 @@ export interface LogFileDataStoreOptions {
  * thread. Query workers read the same file.
  */
 export declare class LogFileDataStore implements DataStore {
-  constructor(options?: LogFileDataStoreOptions & { cacheDir?: string })
+  constructor(
+    options?: LogFileDataStoreOptions & {
+      cacheDir?: string
+      /**
+       * Open the store without changing its files (inspection tools): load() restores the persisted
+       * state without truncating a torn index-log tail or unpersisted data, writes throw, persist()
+       * and close() write nothing, and a missing directory is not created. Query workers are always
+       * read-only. Experimental (not covered by semver).
+       */
+      readonly?: boolean
+    },
+  )
   readonly name: "logfile"
   readonly sharedAcrossThreads: true
   readonly lazy: true
@@ -128,6 +139,8 @@ export interface LogFileRecordInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
+  /** the on-disk format version this store reads (an index of another version is not restored) */
+  formatVersion: number
   /**
    * changes whenever the store's data or files change (writes, flushes, persist, load, compaction,
    * new record structures); not when reads fill or use the node cache
@@ -136,7 +149,10 @@ export interface LogFileInspection {
   /** the data file (`data-<dataId>`) and the persisted index snapshot */
   dataId: string | null
   snapshotId: string | null
-  /** bytes written to the data file (including records the persisted index does not cover yet) */
+  /**
+   * bytes written to the data file (including records the persisted index does not cover yet);
+   * read-only: the persisted length (the data file can be longer)
+   */
   fileEnd: number
   /** bytes of superseded and deleted records in the data file */
   garbage: number

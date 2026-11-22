@@ -3,11 +3,13 @@ import type { DevframeDefinition, DevframeNodeContext } from "devframe"
 import type { DataStore } from "little-gatsby/node"
 import pkg from "../package.json" with { type: "json" }
 import { createHandlers, stampOf, type InspectableStore } from "./handlers"
-import { ID, RPC, STATE_KEY, type LiveState, type Stamp } from "./protocol"
+import { ID, RPC, STATE_KEY, type LiveState, type SourceInfo, type Stamp } from "./protocol"
 
 export interface DatastoreDevframeOptions {
   /** milliseconds between checks for changes of the store (default: 1000; 0: no polling) */
   pollInterval?: number
+  /** where the store comes from, for `Summary.source` (default: live) */
+  source?: () => SourceInfo
 }
 
 /** the devframe and the disposal of its poller */
@@ -58,7 +60,7 @@ export function createDatastoreDevframe(
     async setup(ctx: DevframeNodeContext) {
       dispose()
       disposed = false
-      const handlers = createHandlers(getStore)
+      const handlers = createHandlers(getStore, { source: options.source })
       const functions = [
         [RPC.summary, handlers.summary],
         [RPC.nodes, handlers.nodes],
