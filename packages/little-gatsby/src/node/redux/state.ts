@@ -44,11 +44,16 @@ export interface State {
   statefulSourcePlugins: Set<string>
   /** node ids touched during the current sourcing run (stale node GC) */
   nodesTouched: Set<string>
-  /** Kept for plugins poking at legacy state */
-  nodes?: Map<string, Node>
+  /**
+   * Every node, for plugins poking at legacy (Gatsby < 3) state: made from the datastore when it is
+   * read (see legacy-nodes.ts), a snapshot that doesn't change with later node actions.
+   * @deprecated read nodes from the datastore (`getNode`, `getNodes`, `getNodesByType`)
+   */
+  readonly nodes: ReadonlyMap<string, Node>
 }
 
-export function initialState(): State {
+/** the state as the process starts, without `nodes` (a getter, see withLegacyNodes) */
+export function initialState(): Omit<State, "nodes"> {
   return {
     program: {
       directory: process.cwd(),

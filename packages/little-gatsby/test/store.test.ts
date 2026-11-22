@@ -138,4 +138,20 @@ describe("store", () => {
     expect(getTypesTick(["Old"])).toBeGreaterThan(before)
     expect(getDataStore().getNode("n")?.internal.type).toBe("New")
   })
+
+  it("has a legacy state.nodes made from the datastore when it is read", () => {
+    store.dispatch({ type: "CREATE_NODE", payload: node("A", "a") })
+    const state = store.getState()
+    expect(Object.keys(state)).not.toContain("nodes")
+    expect(JSON.stringify(state)).not.toContain('"a"')
+    const first = state.nodes
+    expect([...first.keys()]).toEqual(["a"])
+    expect(first.get("a")?.internal.type).toBe("A")
+    expect(state.nodes).toBe(first)
+    store.dispatch({ type: "CREATE_NODE", payload: node("B", "b") })
+    store.dispatch({ type: "DELETE_NODE", payload: node("A", "a") })
+    expect([...state.nodes.keys()]).toEqual(["b"])
+    freshState()
+    expect(store.getState().nodes.size).toBe(0)
+  })
 })

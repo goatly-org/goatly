@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events"
 import { resetNodeChanges } from "./node-changes"
 import { reduce } from "./reducers"
 import type { Action, ActionOf, ActionType, PluginAction } from "./actions"
+import { withLegacyNodes } from "./legacy-nodes"
 import { listenerAction } from "./listener-action"
 import { initialState, type State } from "./state"
 
@@ -26,7 +27,7 @@ export {
   takeNodeChanges,
 } from "./node-changes"
 
-let state: State = initialState()
+let state: State = withLegacyNodes(initialState())
 
 /**
  * Internal event emitter – every dispatched action is also emitted under its type,
@@ -137,7 +138,7 @@ export const store = {
  * `store.subscribe`) are detached; those of little-gatsby itself (`onAction`) stay.
  */
 export function resetStore() {
-  state = initialState()
+  state = withLegacyNodes(initialState())
   resetNodeChanges()
   emitter.removeAllListeners()
   for (const [type, listener] of internalActionListeners) emitter.on(type, listener)
