@@ -10,10 +10,10 @@ import { components } from "virtual:little-gatsby/async-requires"
 import ssrPlugins from "virtual:little-gatsby/ssr-plugins"
 import Html from "virtual:little-gatsby/html"
 import { createApiRunner } from "./api-runner"
-import { HeadRoot, Root } from "./app"
+import { HeadRoot, Root, type SsrSinks } from "./app"
 import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
-import type { HtmlAttributeCollector } from "./head-tags"
+import { createHtmlAttributeCollector } from "./head-tags"
 import { headMarkupParts } from "./head-markup"
 
 export interface RenderPageInput {
@@ -146,13 +146,14 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     state: null,
     key: "initial",
   }
-  const staticQueryUsage = new Set<string>(pageData.staticQueryHashes ?? [])
-  const htmlAttributeCollector: HtmlAttributeCollector = { html: {}, body: {} }
+  const ssr: SsrSinks = {
+    staticQueryUsage: new Set<string>(pageData.staticQueryHashes ?? []),
+    htmlAttributes: createHtmlAttributeCollector(),
+  }
   const bodyComponent = createElement(Root, {
     initial: { location, pageResources },
     runner,
-    staticQueryUsage,
-    htmlAttributes: htmlAttributeCollector,
+    ssr,
     wrapRootPathname: pagePath,
   })
 
@@ -208,8 +209,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
         location,
         pageResources,
         runner,
-        staticQueryUsage,
-        htmlAttributes: htmlAttributeCollector,
+        ssr,
         wrapRootPathname: pagePath,
       }),
     )
@@ -220,8 +220,8 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   }
 
   // attributes from <html>/<body> rendered in the Head export win over onRenderBody ones
-  setHtmlAttributes(htmlAttributeCollector.html)
-  setBodyAttributes(htmlAttributeCollector.body)
+  setHtmlAttributes(ssr.htmlAttributes.html)
+  setBodyAttributes(ssr.htmlAttributes.body)
   headComponents.push(
     createElement("meta", { name: PREAMBLE_PLACEHOLDER, key: PREAMBLE_PLACEHOLDER }),
   )
@@ -313,7 +313,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
   // (a renderer may write the doctype itself when it renders <html>)
   const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
-  return { html, staticQueryHashes: [...staticQueryUsage].sort() }
+  return { html, staticQueryHashes: [...ssr.staticQueryUsage].sort() }
 }
 
 export { components, runner as ssrApiRunner }

@@ -6,11 +6,19 @@ export interface StaticQueryDataModule {
   data: any
 }
 
-export const StaticQueryContext = createContext<Record<string, { data: any }>>({})
+const NO_RESULTS: Record<string, { data: any }> = Object.freeze({})
+
+/**
+ * Results of uncompiled (string/number id) static queries, Gatsby compatible – e.g. provided by
+ * tests or mocks. Not provided by the runtime: compiled queries carry their data (see
+ * `useStaticQuery`), and the stable default keeps `React.memo` consumers from re-rendering.
+ */
+export const StaticQueryContext = createContext(NO_RESULTS)
 StaticQueryContext.displayName = "StaticQueryContext"
 
-/** Collects static query hashes used while rendering a page (SSR) */
+/** SSR only: collects the static query hashes used while rendering a page (null in the browser) */
 export const StaticQueryUsageContext = createContext<Set<string> | null>(null)
+StaticQueryUsageContext.displayName = "StaticQueryUsageContext"
 
 function isDataModule(q: unknown): q is StaticQueryDataModule {
   return !!q && typeof q === "object" && "data" in (q as any) && "hash" in (q as any)

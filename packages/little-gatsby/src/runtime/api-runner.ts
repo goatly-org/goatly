@@ -1,3 +1,5 @@
+import { createContext } from "react"
+
 export interface RuntimePlugin {
   name: string
   plugin: Record<string, any>
@@ -73,3 +75,13 @@ export function wrapElement(
     .apiRunner(api, { element, ...extra }, element, ({ result }) => ({ element: result, ...extra }))
     .pop()
 }
+
+export type ApiRunner = ReturnType<typeof createApiRunner>
+
+/**
+ * The browser/SSR plugin API runner of the current root (provided by `AppRoot`/`HeadRoot`, read by
+ * the page body and the public `PageRenderer`). Lives here, next to the runner, so feature modules
+ * never import `./app`.
+ */
+export const ApiRunnerContext = createContext<ApiRunner | null>(null)
+ApiRunnerContext.displayName = "ApiRunnerContext"
