@@ -1,8 +1,10 @@
 import fs from "node:fs"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
+import { stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
@@ -16,7 +18,9 @@ import { afterAll, describe, expect, it } from "vitest"
  *   SP_CONTEXT=<i>     /p<i>/ gets another page context (its SitePage node changes)
  * Each test builds the site in a sequence of builds (cold, warm, edited) with lazy SitePage nodes,
  * then again with LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false (created by createPage, as before), and
- * expects the same files and the same number of page queries after every build.
+ * expects the same files and the same number of page queries after every build. The develop tests
+ * compare develop sessions the same way: the schema, `allSitePage`, and pages added and removed
+ * while the server runs.
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -311,4 +315,189 @@ describe("SitePage nodes in builds", () => {
     )
     expect(record(dir)).toEqual({ version: 1, wanted: true })
   })
+})
+
+/** a free TCP port for a develop server */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+/** a running `develop` (verbose) of the site in `dir` */
+async function develop(dir: string, env: Record<string, string> = {}) {
+  const port = await freePort()
+  const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
+    cwd: dir,
+    stdio: "pipe",
+    env: { ...cleanEnv(), LITTLE_GATSBY_VERBOSE: "1", ...env },
+  })
+  let out = ""
+  child.stdout!.on("data", (d) => (out += String(d)))
+  child.stderr!.on("data", (d) => (out += String(d)))
+  await waitForOutput(child, "/___graphql", "dev server")
+  const url = (pathname: string) => `http://127.0.0.1:${port}${pathname}`
+  const graphql = async (query: string) => {
+    const res = await fetch(url("/___graphql"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query }),
+    })
+    const body = await res.json()
+    expect(body.errors, JSON.stringify(body.errors)).toBeUndefined()
+    return body.data
+  }
+  return {
+    // eslint-disable-next-line no-control-regex -- ANSI color codes
+    output: () => out.replace(/\x1b\[[0-9;]*m/g, ""),
+    graphql,
+    page: async (pathname: string) => (await fetch(url(pathname))).text(),
+    /** runs `query` until `done` holds for its result (develop refreshes pages asynchronously) */
+    async waitFor(query: string, done: (data: any) => boolean) {
+      const until = Date.now() + 30_000
+      for (;;) {
+        const data = await graphql(query)
+        if (done(data)) return data
+        if (Date.now() > until)
+          throw new Error(`timed out waiting for ${query}: ${JSON.stringify(data)}\n${out}`)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+    },
+    /** stops it like Ctrl+C: it persists its nodes and the SitePage record */
+    stop: () => stopProcess(child),
+  }
+}
+
+/** what GraphiQL asks for (its schema explorer and autocompletion) */
+const INTROSPECTION = `{
+  __type(name: "SitePage") { fields { name } }
+  __schema { queryType { fields { name } } }
+}`
+const ALL_SITE_PAGES = `{
+  allSitePage(sort: { path: ASC }) {
+    totalCount
+    nodes { path matchPath componentChunkName pageContext pluginCreator { name } }
+  }
+}`
+const NODES_READ = /SitePage nodes are read/
+const NODES_CREATED = /Created the SitePage nodes of \d+ pages/
+const UP_FRONT = /SitePage nodes are created up front/
+const restoredNodes = (output: string) =>
+  Number(/Restored (\d+) nodes from cache/.exec(output)?.[1])
+
+describe("SitePage nodes in develop", () => {
+  const index = {
+    "src/pages/index.jsx": "export default function Index() { return <h1>Home</h1> }\n",
+  }
+  const added = "src/pages/added.jsx"
+  const hasAdded = (data: any) =>
+    data.allSitePage.nodes.some((node: { path: string }) => node.path === "/added/")
+
+  /** GraphiQL's introspection, a page, allSitePage, then a page added and removed */
+  async function session(dir: string, env: Record<string, string> = {}) {
+    const dev = await develop(dir, env)
+    try {
+      const schema = await dev.graphql(INTROSPECTION)
+      await dev.page("/p1/")
+      const outputBeforeQuery = dev.output()
+      const before = await dev.graphql(ALL_SITE_PAGES)
+      fs.writeFileSync(
+        path.join(dir, added),
+        "export default function Added() { return <h1>Added</h1> }\n",
+      )
+      const withPage = await dev.waitFor(ALL_SITE_PAGES, hasAdded)
+      fs.rmSync(path.join(dir, added))
+      const withoutPage = await dev.waitFor(ALL_SITE_PAGES, (data) => !hasAdded(data))
+      return { schema, outputBeforeQuery, before, withPage, withoutPage, output: dev.output() }
+    } finally {
+      fs.rmSync(path.join(dir, added), { force: true })
+      await dev.stop()
+    }
+  }
+
+  it("keep the SitePage type in the schema; a query creates them; pages added and removed while it runs get and lose theirs", async () => {
+    const dir = createSite(index)
+    const lazy = await session(dir)
+    // GraphiQL's introspection and a page request read no SitePage nodes; allSitePage creates them
+    // before it is answered
+    expect(lazy.outputBeforeQuery).not.toMatch(NODES_READ)
+    expect(lazy.outputBeforeQuery).not.toMatch(NODES_CREATED)
+    expect(lazy.output).toMatch(NODES_CREATED)
+    expect(lazy.schema.__type.fields.map((f: { name: string }) => f.name)).toEqual(
+      expect.arrayContaining(["path", "component", "matchPath", "pageContext", "pluginCreator"]),
+    )
+    expect(lazy.schema.__schema.queryType.fields.map((f: { name: string }) => f.name)).toEqual(
+      expect.arrayContaining(["sitePage", "allSitePage"]),
+    )
+    expect(lazy.before.allSitePage.nodes.map((n: { path: string }) => n.path)).toEqual(
+      expect.arrayContaining(["/", "/p1/", "/m1/"]),
+    )
+    expect(lazy.withPage.allSitePage.totalCount).toBe(lazy.before.allSitePage.totalCount + 1)
+    expect(record(dir)).toEqual({ version: 1, wanted: true })
+
+    // the same as with SitePage nodes created by createPage
+    fs.rmSync(path.join(dir, ".cache"), { recursive: true, force: true })
+    const eager = await session(dir, EAGER)
+    expect(eager.outputBeforeQuery).not.toMatch(NODES_CREATED)
+    expect(lazy.schema).toEqual(eager.schema)
+    expect(lazy.before).toEqual(eager.before)
+    expect(lazy.withPage).toEqual(eager.withPage)
+    expect(lazy.withoutPage).toEqual(eager.withoutPage)
+  }, 120_000)
+
+  it("not read in a session: none are stored, the next session is lazy too", async () => {
+    /** a session that only introspects the schema and requests a page */
+    const browse = async (dir: string, env: Record<string, string> = {}) => {
+      const dev = await develop(dir, env)
+      try {
+        await dev.graphql(INTROSPECTION)
+        await dev.page("/p1/")
+        return dev.output()
+      } finally {
+        await dev.stop()
+      }
+    }
+    const dir = createSite(index)
+    const eagerDir = createSite(index)
+    expect(await browse(dir)).not.toMatch(NODES_READ)
+    expect(record(dir)).toEqual({ version: 1, wanted: false })
+    await browse(eagerDir, EAGER)
+
+    // the next session restores no SitePage nodes (one per page fewer than with createPage) and
+    // creates them only when something reads them
+    const eagerAgain = await develop(eagerDir, EAGER)
+    let pages: number
+    let eagerRestored: number
+    try {
+      eagerRestored = restoredNodes(eagerAgain.output())
+      pages = (await eagerAgain.graphql("{ allSitePage { totalCount } }")).allSitePage.totalCount
+    } finally {
+      await eagerAgain.stop()
+    }
+    const again = await develop(dir)
+    try {
+      expect(again.output()).not.toMatch(UP_FRONT)
+      expect(eagerRestored - restoredNodes(again.output())).toBe(pages)
+      expect(pages).toBeGreaterThan(PAGES)
+      expect((await again.graphql("{ allSitePage { totalCount } }")).allSitePage.totalCount).toBe(
+        pages,
+      )
+      expect(again.output()).toMatch(NODES_CREATED)
+    } finally {
+      await again.stop()
+    }
+    // that session read them: the next one creates them up front
+    expect(record(dir)).toEqual({ version: 1, wanted: true })
+    const third = await develop(dir)
+    try {
+      expect(third.output()).toMatch(UP_FRONT)
+    } finally {
+      await third.stop()
+    }
+  }, 120_000)
 })
