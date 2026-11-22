@@ -2,10 +2,9 @@ import { parseArgs, type ParseArgsConfig } from "node:util"
 import pkg from "../../package.json" with { type: "json" }
 import { bytes, num, percent } from "../client/format"
 import type { NodeRow, RecordInfo } from "../protocol"
-import { check, type CheckReport } from "./check"
 import { OpenError } from "./errors"
 import { isClosedPipe, writeExport, writeLines } from "./export"
-import { closeAllOffline, openOffline, type OfflineStore } from "./open"
+import { openOffline, type OfflineStore } from "./open"
 import {
   DEFAULT_MAX_BYTES,
   allNodes,
@@ -26,7 +25,7 @@ const NAME = "little-gatsby-devtools"
 /** exit codes */
 export const EXIT = {
   OK: 0,
-  /** the query found a problem: check errors, no such node or path, a value that cannot be read */
+  /** the query found a problem: no such node or path, a value that cannot be read */
   PROBLEM: 1,
   /** the input could not be opened */
   OPEN: 2,
@@ -38,10 +37,8 @@ const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const
 export interface CliIo {
   stdout: NodeJS.WritableStream & { isTTY?: boolean }
   stderr: NodeJS.WritableStream
-  /** handle SIGINT, SIGTERM and SIGHUP (clean up, exit with 128 + n) (default true) */
+  /** handle SIGINT, SIGTERM and SIGHUP (exit with 128 + n) (default true) */
   signals?: boolean
-  /** where archives are extracted (default: the OS temp dir) */
-  tmpDir?: string
 }
 
 class UsageError extends Error {}
@@ -129,24 +126,24 @@ function nodeRows(rows: NodeRow[]): string[][] {
 const NODE_HEADER = ["ID", "TYPE", "PARENT", "DIGEST", "OFFSET", "SIZE"]
 
 /** notes from opening, on stderr (human output) */
-function printNotes(ctx: Context, opened: OfflineStore, unpersisted = true) {
+function printNotes(ctx: Context, opened: OfflineStore) {
   if (ctx.json) return
   for (const note of opened.source.notes) ctx.err(`note: ${note}\n`)
-  if (unpersisted && opened.source.unpersistedBytes)
+  if (opened.source.unpersistedBytes)
     ctx.err(
       `note: ${num(opened.source.unpersistedBytes)} bytes past the persisted length are not shown (a run wrote without persisting)\n`,
     )
 }
 
-/** opens the input, runs fn, closes it; notes: print the notes of opening (unpersisted: theirs too) */
+/** opens the input, runs fn, closes it; notes: print the notes of opening */
 async function withStore(
   ctx: Context,
   fn: (opened: OfflineStore) => Promise<number> | number,
-  notes: "all" | "opening" | "none" = "all",
+  notes = true,
 ): Promise<number> {
   const opened = await ctx.open(ctx.args[0]!)
   try {
-    if (notes !== "none") printNotes(ctx, opened, notes === "all")
+    if (notes) printNotes(ctx, opened)
     return await fn(opened)
   } finally {
     opened.close()
@@ -160,7 +157,6 @@ function formatStats(summary: OfflineSummary): string {
     out += "Source\n"
     out += fields([
       ["input", source.input],
-      ["archive", source.archive],
       ["location", source.location],
       ["writer", source.writerVersion && `little-gatsby ${source.writerVersion}`],
       [
@@ -201,7 +197,7 @@ function formatStats(summary: OfflineSummary): string {
       out += table(
         ["NAME", "SIZE", "ROLE"],
         lf.files.map((f) => [f.name, bytes(f.size), f.role]),
-      ).replace(/^/gm, "  ")
+      ).replace(/^(?=.)/gm, "  ")
     }
   }
   return out
@@ -236,23 +232,6 @@ function formatGet(result: GetResult): string {
     ],
     "",
   )
-}
-
-function formatCheck(report: CheckReport): string {
-  let out =
-    report.errors || report.warnings
-      ? `${plural(report.errors, "error")}, ${plural(report.warnings, "warning")}\n`
-      : "ok\n"
-  for (const issue of report.issues) {
-    out += `\n${issue.severity}  ${issue.code}  ${num(issue.count)}\n  ${issue.message}\n`
-    if (issue.ids.length) {
-      const shown = issue.ids.slice(0, 5)
-      const more = issue.count - shown.length
-      out += `  ${shown.join(", ")}${more > 0 ? ` (+${num(more)} more)` : ""}\n`
-    }
-  }
-  out += `\nchecked ${num(report.nodes)} nodes (level ${report.level}${report.level === 1 ? "; --decode reads every value" : ""})\n`
-  return out
 }
 
 const COMMANDS: Record<string, Command> = {
@@ -332,7 +311,7 @@ const COMMANDS: Record<string, Command> = {
           else ctx.out(formatStats(summary))
           return EXIT.OK
         },
-        "none",
+        false,
       ),
   },
 
@@ -499,34 +478,6 @@ const COMMANDS: Record<string, Command> = {
       })
     },
   },
-
-  check: {
-    usage: "check <input>",
-    summary: "the store's consistency: files, index and record headers (--decode: values too)",
-    options: {
-      decode: { type: "boolean" },
-      strict: { type: "boolean" },
-    },
-    help: [
-      ["--decode", "also read every value and compare it with the index"],
-      ["--strict", "warnings fail too (exit 1)"],
-    ],
-    positionals: [1, 1],
-    store: true,
-    run(ctx) {
-      const { flags } = ctx
-      return withStore(
-        ctx,
-        (opened) => {
-          const report = check(opened, { decode: flags.decode === true })
-          if (ctx.json) ctx.print(report)
-          else ctx.out(formatCheck(report))
-          return !report.ok || (flags.strict && report.warnings) ? EXIT.PROBLEM : EXIT.OK
-        },
-        "opening",
-      )
-    },
-  },
 }
 
 /** an error: {"error"} on stdout with --json, a message on stderr */
@@ -538,7 +489,7 @@ function fail(ctx: Context, code: string, message: string) {
 /** a node whose value cannot be read: what the index says of it, and DECODE_FAILED (exit 1) */
 function failUnreadable(ctx: Context, error: UnreadableNode): number {
   const { id, meta } = error
-  const message = `${error.message.replace(/^DECODE_FAILED: /, "")} (check --decode lists every such node)`
+  const message = error.message.replace(/^DECODE_FAILED: /, "")
   if (ctx.json) ctx.print({ error: { code: error.code, message }, id, ...meta })
   else
     ctx.out(
@@ -573,19 +524,18 @@ export const USAGE = `${NAME} ${pkg.version}: inspect a little-gatsby logfile no
 
 Usage: ${NAME} <command> <input> [flags]
 
-<input> is a site, its .cache directory, a logfile store directory or file, or a .tar,
-.tar.gz/.tgz or .zip archive of one (read from a temporary copy). Nothing is written to it: the
-store is read as the last persist left it.
+<input> is a site, its .cache directory, or a logfile store directory or file (an archive: unpack
+it first). Nothing is written: the store is read as the last persist left it.
 
 Commands:
 ${fields(Object.values(COMMANDS).map((c) => [c.usage, c.summary]))}
 Flags of the commands that read a store:
 ${fields([...STORE_HELP, ["-h, --help", "a command's flags"]])}
-Exit codes: 0 ok; 1 a problem found (check errors, no such node or path, a value that cannot be
-read); 2 the input could not be opened; 64 a usage error; 130 / 143 interrupted (SIGINT / SIGTERM).
+Exit codes: 0 ok; 1 a problem found (no such node or path, a value that cannot be read); 2 the
+input could not be opened; 64 a usage error; 130 / 143 interrupted (SIGINT / SIGTERM).
 
 Examples:
-  ${NAME} stats ./staging-cache.tgz
+  ${NAME} stats ./staging-cache
   ${NAME} get .cache 'SitePage /about/' --path pageContext
   ${NAME} export .cache --type MarkdownRemark > nodes.ndjson
   ${NAME} serve .
@@ -605,7 +555,6 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
     stdout: io.stdout ?? process.stdout,
     stderr: io.stderr ?? process.stderr,
     signals: io.signals ?? true,
-    tmpDir: io.tmpDir,
   }
   // the reader of stdout went away (EPIPE, e.g. `| head`): the rest of the output is dropped and
   // the command ends as it would (the listener stays: the error can come after main returns)
@@ -695,24 +644,17 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
     out,
     err,
     print: (value) => out(`${JSON.stringify(value, null, 2)}\n`),
-    open: (input) =>
-      openOffline(input, {
-        core: flags.core as string | undefined,
-        tmpDir: cli.tmpDir,
-      }),
+    open: (input) => openOffline(input, { core: flags.core as string | undefined }),
   }
 
-  // (a command with `stop` stops itself; else, on a second signal or after 3 s: clean up and exit)
+  // (a command with `stop` stops itself; else, on a second signal or after 3 s: exit)
   const handlers = new Map<string, () => void>()
   if (cli.signals)
     for (const [signal, n] of Object.entries(SIGNALS)) {
       const handler = () => {
         const stop = ctx.stop
         ctx.stop = undefined
-        if (!stop) {
-          closeAllOffline()
-          process.exit(128 + n)
-        }
+        if (!stop) process.exit(128 + n)
         // (a connection that keeps the process alive after closing: exit anyway)
         setTimeout(handler, 3000).unref()
         stop(128 + n)

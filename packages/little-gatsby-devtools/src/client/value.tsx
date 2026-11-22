@@ -1,8 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from "react"
 import type { PathSegment, Shown } from "../protocol"
 import { MAX_STRING, RPC, SHOW_LIMITS } from "../protocol"
-import { usePanel } from "./context"
 import { IDENTIFIER, formatPath, num, pathKey } from "./format"
+import { usePanel } from "./hooks"
 import { errorCode, errorMessage } from "./rpc"
 
 // a lazy tree of a `Shown` node value: elided values, long strings and further items of containers
@@ -10,27 +10,21 @@ import { errorCode, errorMessage } from "./rpc"
 
 type Container = Extract<Shown, { t: "arr" | "obj" | "map" | "set" }>
 
-interface Tree {
-  /** what `loaded` and `pages` belong to (a new data file or node version drops them) */
-  key: string
-  /** a value loaded in place of what the node response showed at a path */
-  loaded: Map<string, Shown>
+/** what happened at a path of the value */
+interface PathState {
+  /** a value loaded in place of what the node response showed */
+  loaded?: Shown
   /** further pages of a container, in order */
-  pages: Map<string, Container[]>
-  /** explicitly opened (true) or closed (false) containers */
-  open: Map<string, boolean>
-  errors: Map<string, PathProblem>
-  busy: Set<string>
-}
-
-interface PathProblem {
-  message: string
-  /** the node changed since the shown revision: offer a reload */
-  stale?: boolean
+  pages?: Container[]
+  /** explicitly opened (true) or closed (false) */
+  open?: boolean
+  busy?: boolean
+  /** stale: the node changed since the shown revision (offer a reload) */
+  error?: { message: string; stale?: boolean }
 }
 
 interface TreeApi {
-  tree: Tree
+  at: (path: PathSegment[]) => PathState
   load: (path: PathSegment[], offset?: number) => void
   isOpen: (path: PathSegment[], depth: number, count: number) => boolean
   setOpen: (path: PathSegment[], open: boolean) => void
@@ -45,110 +39,61 @@ function useTree(): TreeApi {
   return api
 }
 
-function emptyTree(key: string, open = new Map<string, boolean>()): Tree {
-  return { key, loaded: new Map(), pages: new Map(), open, errors: new Map(), busy: new Set() }
-}
-
 /** open by default: the node, and its fields of at most this many items */
 const OPEN_ITEMS = 20
 
-export function ValueTree({
-  id,
-  revision,
-  value,
-  resetKey,
-}: {
-  id: string
-  /** the NodeDetail's revision: parts load from it or fail with STALE */
-  revision: string
-  value: Shown
-  /** what loads for one key is never shown with another */
-  resetKey: string
-}) {
+/** `revision`: the NodeDetail's; parts load from it (or fail with STALE) and are dropped with it */
+export function ValueTree({ id, revision, value }: { id: string; revision: string; value: Shown }) {
   const { call } = usePanel()
-  const [tree, setTree] = useState(() => emptyTree(resetKey))
-  // drop loaded values of an earlier node version (keep what is open)
-  let current = tree
-  if (tree.key !== resetKey) {
-    current = emptyTree(resetKey, tree.open)
-    setTree(current)
+  const [tree, setTree] = useState({ revision, paths: new Map<string, PathState>() })
+  let { paths } = tree
+  if (tree.revision !== revision) {
+    // a new version of the node: drop what was loaded, keep what is open
+    paths = new Map()
+    for (const [key, { open }] of tree.paths) if (open !== undefined) paths.set(key, { open })
+    setTree({ revision, paths })
   }
 
-  const update = (key: string, fn: (draft: Tree) => void) =>
+  /** merges `patch` into the state at `path` (dropped once the revision changed) */
+  const update = (path: PathSegment[], patch: PathState | ((state: PathState) => PathState)) => {
+    const key = pathKey(path)
     setTree((prev) => {
-      if (prev.key !== key) return prev
-      const next: Tree = {
-        ...prev,
-        loaded: new Map(prev.loaded),
-        pages: new Map(prev.pages),
-        open: new Map(prev.open),
-        errors: new Map(prev.errors),
-        busy: new Set(prev.busy),
-      }
-      fn(next)
-      return next
+      if (prev.revision !== revision) return prev
+      const next = new Map(prev.paths)
+      const state = next.get(key) ?? {}
+      next.set(key, { ...state, ...(typeof patch === "function" ? patch(state) : patch) })
+      return { revision, paths: next }
     })
+  }
 
   const api: TreeApi = {
-    tree: current,
+    at: (path) => paths.get(pathKey(path)) ?? {},
     load(path, offset) {
-      const key = pathKey(path)
-      const treeKey = current.key
-      update(treeKey, (draft) => {
-        draft.busy.add(key)
-        draft.errors.delete(key)
-      })
+      update(path, { busy: true, error: undefined })
       call(RPC.value, { id, path, offset, revision }).then(
         (result) =>
-          update(treeKey, (draft) => {
-            draft.busy.delete(key)
-            if (!result) {
-              draft.errors.set(key, { message: "The node no longer exists.", stale: true })
-            } else if (offset === undefined) {
-              draft.loaded.set(key, result.value)
-            } else if (isContainer(result.value)) {
-              draft.pages.set(key, [...(draft.pages.get(key) ?? []), result.value])
-            }
+          update(path, (state) => {
+            if (!result) return { busy: false, error: { message: GONE, stale: true } }
+            if (offset === undefined) return { busy: false, loaded: result.value }
+            const page = isContainer(result.value) ? [result.value] : []
+            return { busy: false, pages: [...(state.pages ?? []), ...page] }
           }),
-        (error: unknown) =>
-          update(treeKey, (draft) => {
-            draft.busy.delete(key)
-            const code = errorCode(error)
-            draft.errors.set(
-              key,
-              code === "STALE"
-                ? { message: "This node changed since it was loaded.", stale: true }
-                : code === "NOT_FOUND"
-                  ? { message: "This path no longer exists in the node (it changed).", stale: true }
-                  : { message: errorMessage(error) },
-            )
-          }),
+        (error: unknown) => update(path, { busy: false, error: problem(error) }),
       )
     },
-    isOpen(path, depth, count) {
-      return (
-        current.open.get(pathKey(path)) ?? (depth === 0 || (depth === 1 && count <= OPEN_ITEMS))
-      )
-    },
-    setOpen(path, open) {
-      update(current.key, (draft) => draft.open.set(pathKey(path), open))
-    },
+    isOpen: (path, depth, count) =>
+      paths.get(pathKey(path))?.open ?? (depth === 0 || (depth === 1 && count <= OPEN_ITEMS)),
+    setOpen: (path, open) => update(path, { open }),
     goTo(target, from) {
       // open the target and everything above it, then scroll to it once rendered
-      update(current.key, (draft) => {
-        for (let i = 0; i <= target.length; i++) draft.open.set(pathKey(target.slice(0, i)), true)
-      })
-      const key = pathKey(target)
+      for (let i = 0; i <= target.length; i++) update(target.slice(0, i), { open: true })
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          const element = document.querySelector<HTMLElement>(`[data-path="${CSS.escape(key)}"]`)
+          const selector = `[data-path="${CSS.escape(pathKey(target))}"]`
+          const element = document.querySelector<HTMLElement>(selector)
           if (!element) {
-            update(current.key, (draft) =>
-              draft.errors.set(pathKey(from), {
-                message: "The target is not on screen (in an unloaded part).",
-              }),
-            )
-            return
+            const message = "The target is not on screen (in an unloaded part)."
+            return update(from, { error: { message } })
           }
           element.scrollIntoView({ block: "center", behavior: "smooth" })
           element.querySelector<HTMLElement>("button")?.focus({ preventScroll: true })
@@ -166,45 +111,58 @@ export function ValueTree({
   )
 }
 
+const GONE = "The node no longer exists."
+
+function problem(error: unknown): PathState["error"] {
+  const code = errorCode(error)
+  if (code === "STALE") return { message: "This node changed since it was loaded.", stale: true }
+  if (code === "NOT_FOUND")
+    return { message: "This path no longer exists in the node (it changed).", stale: true }
+  return { message: errorMessage(error) }
+}
+
 function isContainer(value: Shown): value is Container {
   return value.t === "arr" || value.t === "obj" || value.t === "map" || value.t === "set"
 }
 
-/** one row: a label and a value (a container opens below) */
-function Entry({
-  label,
+/** a line of the tree: `toggle` (a container's) or the space for one */
+function Row({
   path,
-  value,
-  depth,
+  toggle,
+  children,
 }: {
-  label: ReactNode
-  path: PathSegment[]
-  value: Shown
-  depth: number
+  path?: string
+  toggle?: ReactNode
+  children: ReactNode
 }) {
-  const { tree } = useTree()
-  const key = pathKey(path)
-  const shown = tree.loaded.get(key) ?? value
-  if (isContainer(shown)) {
-    return <ContainerEntry label={label} path={path} value={shown} depth={depth} />
-  }
   return (
-    <div className="vrow" data-path={key}>
-      <span className="vtoggle-space" aria-hidden="true" />
-      {label !== null && <span className="vkey">{label}</span>}
-      <Leaf path={path} value={shown} />
-      <PathError path={path} />
+    <div className="vrow" data-path={path}>
+      {toggle ?? <span className="vtoggle" aria-hidden="true" />}
+      {children}
     </div>
   )
 }
 
+/** one row: a label and a value (a container opens below) */
+function Entry(props: { label: ReactNode; path: PathSegment[]; value: Shown; depth: number }) {
+  const { label, path } = props
+  const value = useTree().at(path).loaded ?? props.value
+  if (isContainer(value)) return <ContainerEntry {...props} value={value} />
+  return (
+    <Row path={pathKey(path)}>
+      {label !== null && <span className="vkey">{label}</span>}
+      <Leaf path={path} value={value} />
+      <PathError path={path} />
+    </Row>
+  )
+}
+
 function PathError({ path }: { path: PathSegment[] }) {
-  const { tree } = useTree()
   const { refresh } = usePanel()
-  const problem = tree.errors.get(pathKey(path))
+  const problem = useTree().at(path).error
   if (!problem) return null
   return (
-    <span className="verror">
+    <span className="error">
       {problem.message}
       {problem.stale && (
         <>
@@ -218,46 +176,41 @@ function PathError({ path }: { path: PathSegment[] }) {
   )
 }
 
-function LoadButton({
-  path,
-  offset,
-  children,
-}: {
-  path: PathSegment[]
-  offset?: number
-  children: ReactNode
-}) {
-  const { tree, load } = useTree()
-  const busy = tree.busy.has(pathKey(path))
+function LoadButton(props: { path: PathSegment[]; offset?: number; children: ReactNode }) {
+  const { at, load } = useTree()
+  const busy = at(props.path).busy
   return (
-    <button type="button" className="vload" disabled={busy} onClick={() => load(path, offset)}>
-      {busy ? "loading…" : children}
+    <button
+      type="button"
+      className="vload"
+      disabled={busy}
+      onClick={() => load(props.path, props.offset)}
+    >
+      {busy ? "loading…" : props.children}
     </button>
   )
 }
 
 function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Container> }) {
-  const { tree, goTo } = useTree()
+  const { at, goTo } = useTree()
+  const state = at(path)
   switch (value.t) {
     case "null":
     case "undefined":
-      return <span className="v-kw">{value.t}</span>
+      return <i className="v-kw">{value.t}</i>
     case "bool":
-      return <span className="v-kw">{String(value.v)}</span>
+      return <i className="v-kw">{String(value.v)}</i>
     case "num":
       return <span className="v-num">{"special" in value ? value.special : String(value.v)}</span>
     case "bigint":
       return <span className="v-num">{value.v}n</span>
     case "str": {
       const rest = value.len - value.v.length
-      // loaded at its path: as much as value() sends (MAX_STRING), loading again gets no more
-      const cut = rest > 0 && tree.loaded.get(pathKey(path))?.t === "str"
       return (
-        <span
-          className={value.v.length > SHOW_LIMITS.string ? "v-str-wrap v-str-long" : "v-str-wrap"}
-        >
+        <span className={value.v.length > SHOW_LIMITS.string ? "v-str-box v-long" : "v-str-box"}>
           <span className="v-str">{JSON.stringify(value.v)}</span>
-          {cut ? (
+          {/* loaded at its path: as much as value() sends (MAX_STRING), loading again gets no more */}
+          {rest > 0 && state.loaded?.t === "str" ? (
             <span
               className="muted"
               title={`the panel loads at most ${num(MAX_STRING)} characters of a string`}
@@ -269,9 +222,7 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
             rest > 0 && (
               <>
                 <span className="muted"> …({num(rest)} more chars)</span>
-                {!tree.errors.has(pathKey(path)) && (
-                  <LoadButton path={path}>load full string</LoadButton>
-                )}
+                {!state.error && <LoadButton path={path}>load full string</LoadButton>}
               </>
             )
           )}
@@ -280,20 +231,17 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
     }
     case "date":
       return (
-        <span className="v-special">
+        <span>
           <span className="muted">Date</span> {value.v ?? "Invalid Date"}
         </span>
       )
     case "regexp":
-      return <span className="v-special">{value.v}</span>
+      return <span>{value.v}</span>
     case "bytes":
       return (
-        <span className="v-special">
-          <span className="muted">
-            {value.ctor}({num(value.len)})
-          </span>{" "}
-          <span className="muted">{value.hex.replace(/(..)(?!$)/g, "$1 ")}</span>
-          {value.len * 2 > value.hex.length && <span className="muted"> …</span>}
+        <span className="muted">
+          {value.ctor}({num(value.len)}) {value.hex.replace(/(..)(?!$)/g, "$1 ")}
+          {value.len * 2 > value.hex.length && " …"}
         </span>
       )
     case "error":
@@ -304,21 +252,21 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
       )
     case "ref":
       return (
-        <span className="v-ref">
+        <span>
           <button
             type="button"
-            className="vload"
+            className="vload vref"
             title="a value shown earlier in this node (a cycle or a shared reference)"
             onClick={() => goTo(value.path, path)}
           >
             ↗ {formatPath(value.path)}
           </button>
-          {tree.errors.has(pathKey(path)) && <LoadButton path={path}>show here</LoadButton>}
+          {state.error && <LoadButton path={path}>show here</LoadButton>}
         </span>
       )
     case "elided":
       return (
-        <span className="v-elided">
+        <span>
           <span
             className="muted"
             title={value.kind === "depth" ? "nested too deep to show" : "the response was full"}
@@ -329,7 +277,7 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
         </span>
       )
     case "other":
-      return <span className="v-other">{value.v}</span>
+      return <i className="muted">{value.v}</i>
   }
 }
 
@@ -346,107 +294,99 @@ function describe(value: Container): string {
   }
 }
 
-function ContainerEntry({
-  label,
-  path,
-  value,
-  depth,
-}: {
+function ContainerEntry(props: {
   label: ReactNode
   path: PathSegment[]
   value: Container
   depth: number
 }) {
-  const { tree, isOpen, setOpen } = useTree()
-  const key = pathKey(path)
+  const { label, path, value } = props
+  const { at, isOpen, setOpen } = useTree()
   const count = value.t === "arr" ? value.len : value.size
-  const open = isOpen(path, depth, count)
-  const pages = [value, ...(tree.pages.get(key) ?? [])]
+  const open = isOpen(path, props.depth, count)
+  const depth = props.depth + 1
+  const pages = [value, ...(at(path).pages ?? [])]
   const last = pages[pages.length - 1]
-  const nextOffset =
-    last.offset + (last.t === "obj" || last.t === "map" ? last.entries.length : last.items.length)
+  const items = (page: Container) =>
+    page.t === "obj" || page.t === "map" ? page.entries : page.items
 
-  const children: ReactNode[] = []
-  for (const page of pages) {
-    if (page.t === "arr" || page.t === "set") {
-      page.items.forEach((item, i) => {
-        const index = page.offset + i
-        children.push(
-          <Entry
-            key={index}
-            label={<span className="muted">{index}</span>}
-            path={[...path, index]}
-            value={item}
-            depth={depth + 1}
-          />,
-        )
-      })
-    } else if (page.t === "obj") {
-      for (const [name, item] of page.entries) {
-        children.push(
+  const children = pages.flatMap((page) =>
+    page.t === "obj"
+      ? page.entries.map(([name, item]) => (
           <Entry
             key={`k${name}`}
             label={IDENTIFIER.test(name) ? name : JSON.stringify(name)}
             path={[...path, name]}
             value={item}
-            depth={depth + 1}
-          />,
-        )
-      }
-    } else {
-      // a Map entry: its index, with the key and the value below
-      page.entries.forEach(([entryKey, entryValue], i) => {
-        const index = page.offset + i
-        children.push(
-          <div key={index} className="vgroup">
-            <div className="vrow">
-              <span className="vtoggle-space" aria-hidden="true" />
-              <span className="muted">{index}</span>
+            depth={depth}
+          />
+        ))
+      : page.t === "map"
+        ? // a Map entry: its index, with the key and the value below
+          page.entries.map(([key, item], i) => (
+            <div key={page.offset + i} className="vgroup">
+              <Row>
+                <span className="muted">{page.offset + i}</span>
+              </Row>
+              <div className="vchildren">
+                <Entry
+                  label="key"
+                  path={[...path, page.offset + i, 0]}
+                  value={key}
+                  depth={depth + 1}
+                />
+                <Entry
+                  label="value"
+                  path={[...path, page.offset + i, 1]}
+                  value={item}
+                  depth={depth + 1}
+                />
+              </div>
             </div>
-            <div className="vchildren">
-              <Entry label="key" path={[...path, index, 0]} value={entryKey} depth={depth + 2} />
-              <Entry
-                label="value"
-                path={[...path, index, 1]}
-                value={entryValue}
-                depth={depth + 2}
-              />
-            </div>
-          </div>,
-        )
-      })
-    }
-  }
+          ))
+        : page.items.map((item, i) => (
+            <Entry
+              key={page.offset + i}
+              label={<span className="muted">{page.offset + i}</span>}
+              path={[...path, page.offset + i]}
+              value={item}
+              depth={depth}
+            />
+          )),
+  )
 
+  const toggle = () => setOpen(path, !open)
   return (
-    <div className="vgroup" data-path={key}>
-      <div className="vrow">
-        <button
-          type="button"
-          className="vtoggle"
-          aria-label={open ? "collapse" : "expand"}
-          aria-expanded={open}
-          onClick={() => setOpen(path, !open)}
-        >
-          {open ? "▾" : "▸"}
-        </button>
+    <div className="vgroup" data-path={pathKey(path)}>
+      <Row
+        toggle={
+          <button
+            type="button"
+            className="vtoggle bare"
+            aria-label={open ? "collapse" : "expand"}
+            aria-expanded={open}
+            onClick={toggle}
+          >
+            {open ? "▾" : "▸"}
+          </button>
+        }
+      >
         {label !== null && <span className="vkey">{label}</span>}
-        <button type="button" className="vsummary" onClick={() => setOpen(path, !open)}>
+        <button type="button" className="bare" onClick={toggle}>
           {describe(value)}
         </button>
         <PathError path={path} />
-      </div>
+      </Row>
       {open && (
         <div className="vchildren">
           {children}
           {count === 0 && <div className="vrow muted">(empty)</div>}
           {last.more > 0 && (
-            <div className="vrow">
-              <span className="vtoggle-space" aria-hidden="true" />
-              <LoadButton path={path} offset={nextOffset}>
+            <Row>
+              <LoadButton path={path} offset={last.offset + items(last).length}>
                 {num(last.more)} more…
               </LoadButton>
-            </div>
+            </Row>
           )}
         </div>
       )}

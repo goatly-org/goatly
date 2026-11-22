@@ -107,7 +107,7 @@ export class UnreadableNode extends Error {
 
 /**
  * A node's value (undefined: no such node). Throws UnreadableNode when its record lies past the
- * persisted length or does not decode, as check reports it.
+ * persisted length or does not decode.
  */
 export function readValue(target: QueryTarget, id: string): unknown {
   const { store } = target

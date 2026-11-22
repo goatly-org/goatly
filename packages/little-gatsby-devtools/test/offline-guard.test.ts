@@ -11,15 +11,13 @@ import {
   stripComments,
 } from "./guard-helpers"
 
-// a static scan of the offline tools (src/offline): they open the store read-only and never write
-// to it nor next to it (only to their own temp dirs), load devframe only for the commands that
-// serve, and stay out of the Vite plugin's dist (the plugin path is guarded by guard.test.ts)
+// a static scan of the offline tools (src/offline): they open the store read-only and write no
+// file at all, load devframe only for the commands that serve, and stay out of the Vite plugin's
+// dist (the plugin path is guarded by guard.test.ts)
 
 const offline = path.join(pkgDir, "src/offline")
 
-/** the only modules that write files: the archive extractor and the temp dirs */
-const WRITERS = new Set(["extract.ts", "temp.ts"])
-/** fs members that read (any module) */
+/** the only fs members used (all of them read) */
 const READ_FS = new Set([
   "existsSync",
   "statSync",
@@ -35,9 +33,6 @@ const READ_FS = new Set([
   "Stats",
   "Dirent",
 ])
-/** fs members that write (writers only) */
-const WRITE_FS =
-  /^(write|append|mkdir|mkdtemp|rm|rename|copyFile|cp|truncate|ftruncate|unlink|createWriteStream|symlink|link|chmod|chown|lchown|utimes|futimes|lutimes)/
 /** store methods that write, flush or drop state */
 const STORE_WRITES = [
   "setNode",
@@ -85,7 +80,6 @@ function violations(name: string, source: string): string[] {
   const code = stripComments(source)
   const found: string[] = []
   const report = (index: number, what: string) => found.push(`${lineOf(code, index)}: ${what}`)
-  const writer = WRITERS.has(name)
 
   // stores: one read-only logfile store, opened in open.ts
   for (const m of code.matchAll(/\bnew\s+((?:[\w$]+\s*\??\.\s*)*)(\w*DataStore)\b\s*(\()?/g)) {
@@ -102,8 +96,8 @@ function violations(name: string, source: string): string[] {
   for (const m of code.matchAll(/["'`]little-gatsby-datastore-sqlite["'`]/g))
     report(m.index, "the SQLite store (logfile only)")
 
-  // files: fs as `import fs from "node:fs"` used as fs.member, members read-only outside the
-  // writers; no other way to fs or to other processes
+  // files: fs as `import fs from "node:fs"` used as fs.member, members that read only; no other way
+  // to fs or to other processes
   for (const ref of importsOf(code)) {
     const { index, typeOnly, specifier } = ref
     if (
@@ -129,12 +123,8 @@ function violations(name: string, source: string): string[] {
       (name === "open.ts" && /^(["']little-gatsby\/node["']|pathToFileURL\()/.test(arg))
     if (!ok) report(m.index, `import(${arg})`)
   }
-  for (const m of code.matchAll(/(?<![\w$.])fs\s*\.\s*(\w+)/g)) {
-    const member = m[1]!
-    if (READ_FS.has(member)) continue
-    if (!WRITE_FS.test(member)) report(m.index, `fs.${member}`)
-    else if (!writer) report(m.index, `fs.${member} outside the writers`)
-  }
+  for (const m of code.matchAll(/(?<![\w$.])fs\s*\.\s*(\w+)/g))
+    if (!READ_FS.has(m[1]!)) report(m.index, `fs.${m[1]}`)
   return found
 }
 
@@ -154,6 +144,9 @@ describe("guard: the offline tools only read the store", () => {
     ["open.ts", 'const req = createRequire(import.meta.url); req("node:fs").rmSync(dir)'],
     ["queries.ts", 'import { spawn } from "node:child_process"'],
     ["queries.ts", 'import { open } from "node:fs/promises"'],
+    ["resolve.ts", 'fs.writeFileSync("/x", "")'],
+    ["open.ts", 'fs.mkdtempSync("/tmp/x")'],
+    ["open.ts", "fs.rmSync(dir, { recursive: true })"],
   ]
   it.each(BYPASSES)("finds what it guards against: %s + %s", (name, line) => {
     const source = fs.readFileSync(path.join(offline, name), "utf8")

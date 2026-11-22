@@ -1,22 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { OpenError, SQLITE_MESSAGE } from "../src/offline/errors"
-import {
-  MAX_DEPTH,
-  pickStore,
-  resolveStoreInput,
-  sniffFile,
-  type StoreHit,
-} from "../src/offline/resolve"
+import { pickStore, resolveStoreInput, sniffFile, type StoreHit } from "../src/offline/resolve"
 import {
   expectUnchanged,
   makeSite,
   makeStore,
   type MadeStore,
-  packTar,
-  packTgz,
-  packZip,
   scratch,
   snapshot,
 } from "./offline-helpers"
@@ -56,29 +48,27 @@ const logfile = (dir: string, cacheRoot: string | null) =>
 describe("resolveStoreInput", () => {
   it("finds the store of a site, a .cache directory and a store directory", () => {
     const cache = path.join(site.site, ".cache")
-    const expected = { hits: [logfile(site.dir, cache)] }
+    const expected = [logfile(site.dir, cache)]
     expect(resolveStoreInput(site.site)).toEqual(expected)
     expect(resolveStoreInput(cache)).toEqual(expected)
     expect(resolveStoreInput(site.dir)).toEqual(expected)
     // (relative paths resolve against the cwd)
     expect(resolveStoreInput(path.relative(process.cwd(), site.site))).toEqual(expected)
-    const hit = resolveStoreInput(site.site).hits![0]!
+    const hit = resolveStoreInput(site.site)[0]!
     const index = fs.statSync(path.join(site.dir, "index")).mtimeMs
     expect(hit.mtimeMs).toBeGreaterThanOrEqual(index)
   })
 
   it("finds the store of its index, index-log and data files", () => {
-    const expected = { hits: [logfile(site.dir, path.join(site.site, ".cache"))] }
+    const expected = [logfile(site.dir, path.join(site.site, ".cache"))]
     for (const name of ["index", "index-log", `data-${site.dataId}`])
       expect(resolveStoreInput(path.join(site.dir, name)), name).toEqual(expected)
   })
 
   it("finds a store in a custom directory (no cache root)", async () => {
     const made = await makeStore(fresh("custom-store"), { nodes: 5 })
-    expect(resolveStoreInput(made.dir)).toEqual({ hits: [logfile(made.dir, null)] })
-    expect(resolveStoreInput(path.join(made.dir, "index"))).toEqual({
-      hits: [logfile(made.dir, null)],
-    })
+    expect(resolveStoreInput(made.dir)).toEqual([logfile(made.dir, null)])
+    expect(resolveStoreInput(path.join(made.dir, "index"))).toEqual([logfile(made.dir, null)])
   })
 
   it("finds a store that was never persisted (data files and an index log, no index)", () => {
@@ -86,27 +76,37 @@ describe("resolveStoreInput", () => {
     fs.mkdirSync(dir)
     fs.writeFileSync(path.join(dir, "data-abc-12345678"), "x")
     fs.writeFileSync(path.join(dir, "index-log"), "LGLOGD")
-    expect(resolveStoreInput(dir)).toEqual({ hits: [logfile(dir, null)] })
+    expect(resolveStoreInput(dir)).toEqual([logfile(dir, null)])
     // (data files alone, or an index that is not one, are not a store)
     fs.rmSync(path.join(dir, "index-log"))
     fs.writeFileSync(path.join(dir, "index"), "not an index")
     expect(openError(() => resolveStoreInput(dir)).code).toBe("NOT_A_STORE")
   })
 
-  it("tells archives by their magic bytes (and old tars by the name)", () => {
+  it("refuses archives, told by their magic bytes or their name, with how to unpack them", () => {
+    const ustar = Buffer.alloc(1024)
+    ustar.write("ustar", 257, "latin1")
     const files: [string, Buffer, string][] = [
-      ["a.bin", packTgz([{ name: "index", data: "x" }]), "gzip"],
-      ["b.bin", packZip([{ name: "index", data: "x" }]), "zip"],
-      ["e.bin", packZip([]), "zip"],
-      ["c.bin", packTar([{ name: "index", data: "x" }]), "tar"],
+      ["a.bin", zlib.gzipSync("x"), "gzip"],
+      ["b.bin", Buffer.from("PK\x03\x04rest"), "zip"],
+      ["e.bin", Buffer.from("PK\x05\x06"), "zip"],
+      ["c.bin", ustar, "tar"],
       ["d.tar", Buffer.alloc(1024), "tar"],
+      ["f.tgz", Buffer.alloc(0), "gzip"],
+      ["g.tar.gz", Buffer.from("x"), "gzip"],
+      ["h.ZIP", Buffer.from("x"), "zip"],
+      ["data-backup.tgz", zlib.gzipSync("x"), "gzip"],
     ]
     for (const [name, bytes, kind] of files) {
       const file = path.join(fresh("archives"), name)
       fs.mkdirSync(path.dirname(file))
       fs.writeFileSync(file, bytes)
       expect(sniffFile(file), name).toBe(kind)
-      expect(resolveStoreInput(file), name).toEqual({ archive: file })
+      const error = openError(() => resolveStoreInput(file))
+      expect(error.code, name).toBe("ARCHIVE")
+      expect(error.message, name).toBe(
+        `${file}: an archive (${kind}): the offline tools read a directory or store file: unpack it first (e.g. ${kind === "zip" ? "unzip" : kind === "tar" ? "tar xf" : "tar xzf"} ${JSON.stringify(name)}) and pass the folder`,
+      )
     }
   })
 
@@ -118,7 +118,7 @@ describe("resolveStoreInput", () => {
     const bytes = fs.readFileSync(data)
     bytes.set([0x1f, 0x8b, 0, 0])
     fs.writeFileSync(data, bytes)
-    expect(resolveStoreInput(data)).toEqual({ hits: [logfile(dir, null)] })
+    expect(resolveStoreInput(data)).toEqual([logfile(dir, null)])
   })
 
   it("refuses an unreadable index (EACCES) as NOT_FOUND, not a crash", () => {
@@ -148,15 +148,15 @@ describe("resolveStoreInput", () => {
     }
     for (const input of [dir, path.join(dir, ".cache"), file]) {
       const resolved = resolveStoreInput(input)
-      expect(resolved, input).toEqual({ hits: [expected] })
-      const error = openError(() => pickStore(resolved.hits!))
+      expect(resolved, input).toEqual([expected])
+      const error = openError(() => pickStore(resolved))
       expect(error.code).toBe("SQLITE")
       expect(error.message).toBe(`${file}: ${SQLITE_MESSAGE}`)
       expect(error.message).toContain("sqlite3 nodes.sqlite")
     }
     // (any name: told by the magic)
     const other = sqliteFile(path.join(fresh("sqlite"), "renamed.db"))
-    expect(openError(() => pickStore(resolveStoreInput(other).hits!)).code).toBe("SQLITE")
+    expect(openError(() => pickStore(resolveStoreInput(other))).code).toBe("SQLITE")
   })
 
   it("refuses the plugin cache (caches.sqlite)", () => {
@@ -202,67 +202,24 @@ describe("resolveStoreInput", () => {
     const dir = fresh("both")
     fs.cpSync(site.site, dir, { recursive: true })
     const file = sqliteFile(path.join(dir, ".cache", "data", "nodes.sqlite"))
-    const { hits } = resolveStoreInput(dir)
-    expect(hits!.map((h) => h.kind)).toEqual(["logfile", "sqlite"])
-    const picked = pickStore(hits!)
+    const hits = resolveStoreInput(dir)
+    expect(hits.map((h) => h.kind)).toEqual(["logfile", "sqlite"])
+    const picked = pickStore(hits)
     expect(picked.hit.dir).toBe(path.join(dir, ".cache", "data", "logfile"))
     expect(picked.notes).toEqual([
       `a SQLite node store was also found (${file}): the offline tools read logfile stores only`,
     ])
   })
 
-  describe("deep (an extracted archive)", () => {
-    it("searches subdirectories up to MAX_DEPTH, skipping node_modules", async () => {
-      const dir = fresh("deep")
-      const near = path.join(dir, "a", "b", "c")
-      fs.cpSync(site.dir, near, { recursive: true })
-      const far = path.join(dir, ...Array.from({ length: MAX_DEPTH + 1 }, (_, i) => `x${i}`))
-      fs.cpSync(site.dir, far, { recursive: true })
-      fs.cpSync(site.dir, path.join(dir, "node_modules", "pkg"), { recursive: true })
-      expect(resolveStoreInput(dir, { deep: true })).toEqual({ hits: [logfile(near, null)] })
-      // (not deep: only the known places)
-      expect(openError(() => resolveStoreInput(dir)).code).toBe("NOT_A_STORE")
-    })
-
-    it("keeps the cache root of a .cache layout", () => {
-      const dir = fresh("deep-cache")
-      fs.cpSync(site.site, path.join(dir, "site"), { recursive: true })
-      expect(resolveStoreInput(dir, { deep: true })).toEqual({
-        hits: [
-          logfile(
-            path.join(dir, "site", ".cache", "data", "logfile"),
-            path.join(dir, "site", ".cache"),
-          ),
-        ],
-      })
-    })
-
-    it("never follows symlinks (directories or files)", () => {
-      const dir = fresh("deep-links")
-      fs.mkdirSync(dir)
-      fs.symlinkSync(site.dir, path.join(dir, "linked-store"))
-      const files = path.join(dir, "linked-files")
-      fs.mkdirSync(files)
-      fs.symlinkSync(path.join(site.dir, "index"), path.join(files, "index"))
-      const error = openError(() => resolveStoreInput(dir, { deep: true }))
-      expect(error.code).toBe("NOT_A_STORE")
-      expect(error.message).toContain(`${dir} and its subdirectories`)
-      // (the user's own paths are followed)
-      expect(resolveStoreInput(path.join(dir, "linked-store")).hits).toHaveLength(1)
-    })
-
-    it("lists the stores found in several places", () => {
-      const dir = fresh("deep-two")
-      fs.cpSync(site.dir, path.join(dir, "one"), { recursive: true })
-      fs.cpSync(site.dir, path.join(dir, "two"), { recursive: true })
-      sqliteFile(path.join(dir, "three", "nodes.sqlite"))
-      // (breadth first, by name: one, three, two)
-      expect(resolveStoreInput(dir, { deep: true }).hits!.map((h) => h.kind)).toEqual([
-        "logfile",
-        "sqlite",
-        "logfile",
-      ])
-    })
+  it("follows the user's own symlinks, and searches only the known places", () => {
+    const dir = fresh("links")
+    fs.mkdirSync(dir)
+    fs.symlinkSync(site.dir, path.join(dir, "linked-store"))
+    expect(resolveStoreInput(path.join(dir, "linked-store"))).toEqual([
+      logfile(path.join(dir, "linked-store"), null),
+    ])
+    fs.cpSync(site.dir, path.join(dir, "deeper", "store"), { recursive: true })
+    expect(openError(() => resolveStoreInput(dir)).code).toBe("NOT_A_STORE")
   })
 })
 

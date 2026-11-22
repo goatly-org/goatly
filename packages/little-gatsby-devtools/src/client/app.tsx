@@ -10,40 +10,35 @@ import {
 import type { DevframeConnectionStatus } from "devframe/client"
 import type { LiveState } from "../protocol"
 import { RPC } from "../protocol"
-import { PanelContext } from "./context"
 import icon from "./icon.svg"
 import { num, time } from "./format"
-import { usePageVisible, useQuery } from "./hooks"
+import { PanelContext, usePageVisible, useQuery } from "./hooks"
 import { NodeDetailView } from "./node"
 import { NodesView } from "./nodes"
 import { OverviewView } from "./overview"
 import { connect, errorMessage, watchLiveState, type Connection } from "./rpc"
 import { lastNodesHref, nodesHref, parseHash, useHash } from "./router"
-import { offlineSource } from "./source"
 import { Badge, ErrorBoundary, ErrorNotice, Notice } from "./ui"
 
-type Phase =
-  | { name: "connecting" }
-  | { name: "failed"; error: unknown }
-  | { name: "ready"; connection: Connection }
+const reload = () => location.reload()
 
 export function App() {
-  const [phase, setPhase] = useState<Phase>({ name: "connecting" })
+  const [phase, setPhase] = useState<Connection | { error: unknown } | null>(null)
   useEffect(() => {
     let cancelled = false
     connect().then(
-      (connection) => !cancelled && setPhase({ name: "ready", connection }),
-      (error: unknown) => !cancelled && setPhase({ name: "failed", error }),
+      (connection) => !cancelled && setPhase(connection),
+      (error: unknown) => !cancelled && setPhase({ error }),
     )
     return () => {
       cancelled = true
     }
   }, [])
 
-  if (phase.name === "connecting") return <Splash>Connecting to the server…</Splash>
-  if (phase.name === "failed") {
+  if (!phase) return <Splash>Connecting to the server…</Splash>
+  if ("error" in phase) {
     return (
-      <Splash>
+      <Splash action="Retry">
         <Notice tone="bad">
           <p>
             <strong>Could not reach the server of this panel.</strong> Open it from the Vite
@@ -53,22 +48,25 @@ export function App() {
           </p>
           <p className="muted">{errorMessage(phase.error)}</p>
         </Notice>
-        <button type="button" onClick={() => location.reload()}>
-          Retry
-        </button>
       </Splash>
     )
   }
-  return <Gate connection={phase.connection} />
+  return <Gate connection={phase} />
 }
 
-function Splash({ children }: { children: ReactNode }) {
+/** `action`: a button that reloads the page */
+function Splash({ action, children }: { action?: string; children: ReactNode }) {
   return (
-    <main className="splash">
+    <main className="splash stack">
       <h1 className="brand">
         <img src={icon} alt="" width={18} height={18} /> Datastore
       </h1>
       {children}
+      {action && (
+        <button type="button" onClick={reload}>
+          {action}
+        </button>
+      )}
     </main>
   )
 }
@@ -100,39 +98,30 @@ function Gate({ connection }: { connection: Connection }) {
     }
   }, [connection])
 
-  if (trusted) {
-    return <Main connection={connection} status={status} />
-  }
+  if (trusted) return <Main connection={connection} status={status} />
   if (status === "disconnected" || status === "error") {
     return (
-      <Splash>
+      <Splash action="Reload">
         <Notice tone="bad">
           Disconnected from the server
           {client.connectionError ? `: ${client.connectionError.message}` : "."}
         </Notice>
-        <button type="button" onClick={() => location.reload()}>
-          Reload
-        </button>
-      </Splash>
-    )
-  }
-  // the code form only once the server refused this browser's token (or it had none)
-  if (status === "unauthorized" && !authorizing) {
-    return (
-      <Splash>
-        <AuthForm connection={connection} />
       </Splash>
     )
   }
   return (
     <Splash>
-      <p className="muted loading">Authorizing…</p>
+      {/* the code form only once the server refused this browser's token (or it had none) */}
+      {status === "unauthorized" && !authorizing ? (
+        <AuthForm connection={connection} />
+      ) : (
+        <p className="muted loading">Authorizing…</p>
+      )}
     </Splash>
   )
 }
 
-function AuthForm({ connection }: { connection: Connection }) {
-  const { client } = connection
+function AuthForm({ connection: { client } }: { connection: Connection }) {
   const [code, setCode] = useState("")
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -155,37 +144,35 @@ function AuthForm({ connection }: { connection: Connection }) {
       setBusy(false)
     }
   }
+  const reissue = () =>
+    client.requestAuthCode({ reissue: true }).then(
+      () => setMessage("A new code was printed in the terminal."),
+      (error: unknown) => setMessage(errorMessage(error)),
+    )
 
   return (
-    <form className="auth" onSubmit={submit}>
+    <form className="stack auth" onSubmit={submit}>
       <p>
         This browser is not authorized for this panel yet. Enter the one-time code printed in the
         terminal that started it (<code>little-gatsby develop</code>, or{" "}
         <code>little-gatsby-devtools serve</code>).
       </p>
-      <div className="auth-row">
-        <label htmlFor="auth-code">Code</label>
-        <input
-          id="auth-code"
-          className="mono"
-          autoComplete="one-time-code"
-          inputMode="numeric"
-          autoFocus
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-        />
+      <div className="row">
+        <label>
+          Code
+          <input
+            className="mono"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </label>
         <button type="submit" className="primary" disabled={busy || !code.trim()}>
           Authorize
         </button>
-        <button
-          type="button"
-          onClick={() =>
-            client.requestAuthCode({ reissue: true }).then(
-              () => setMessage("A new code was printed in the terminal."),
-              (error: unknown) => setMessage(errorMessage(error)),
-            )
-          }
-        >
+        <button type="button" onClick={reissue}>
           Print a new code
         </button>
       </div>
@@ -195,13 +182,12 @@ function AuthForm({ connection }: { connection: Connection }) {
 }
 
 function Main({
-  connection,
+  connection: { call, client },
   status,
 }: {
   connection: Connection
   status: DevframeConnectionStatus
 }) {
-  const { call, client } = connection
   const hash = useHash()
   const route = parseHash(hash)
   const visible = usePageVisible()
@@ -227,129 +213,129 @@ function Main({
   }, [])
 
   const summary = useQuery("summary", () => call(RPC.summary), tick, true)
+  const store = summary.data?.store
+  const source = summary.data?.source
   // a store opened from disk does not change: no live updates, only Refresh
-  const offline = offlineSource(summary.data)
-  const isOffline = offline !== null
+  const offline = source?.mode === "offline" ? source : null
 
   // refetch at most every 500 ms while changes arrive (live, and the page is visible)
   useEffect(() => {
-    if (!behind || !live || !visible || isOffline) return
+    if (!behind || !live || !visible || offline) return
     const timer = setTimeout(refetch, 500)
     return () => clearTimeout(timer)
-  }, [behind, live, visible, isOffline, refetch])
+  }, [behind, live, visible, offline, refetch])
 
   const panel = useMemo(() => ({ call, tick, refresh: refetch }), [call, tick, refetch])
-  const storeTitle = !offline
-    ? "the datastore of this develop process"
-    : offline.archive === null
-      ? `the store saved at ${offline.location}`
-      : `the store saved in ${offline.archive} (read from a temporary copy at ${offline.location})`
 
+  const title =
+    route.name === "node"
+      ? `${route.id} · Datastore`
+      : store
+        ? `Datastore (${store}${offline ? ", offline" : ""})`
+        : "Datastore"
   useEffect(() => {
-    const store = summary.data?.store
-    document.title =
-      route.name === "node"
-        ? `${route.id} · Datastore`
-        : store
-          ? `Datastore (${store}${isOffline ? ", offline" : ""})`
-          : "Datastore"
-  }, [route, summary.data?.store, isOffline])
+    document.title = title
+  }, [title])
 
+  const nodesTab = route.name === "nodes" || route.name === "node"
   return (
     <PanelContext.Provider value={panel}>
-      <div className="app">
-        <header className="topbar">
-          <a className="brand" href="#/">
-            <img src={icon} alt="" width={16} height={16} /> Datastore
+      <header className="row topbar">
+        <a className="brand" href="#/">
+          <img src={icon} alt="" width={16} height={16} /> Datastore
+        </a>
+        <nav className="tabs" aria-label="Views">
+          <a href="#/" aria-current={route.name === "overview" ? "page" : undefined}>
+            Overview
           </a>
-          <nav className="tabs" aria-label="Views">
-            <a href="#/" aria-current={route.name === "overview" ? "page" : undefined}>
-              Overview
-            </a>
-            <a
-              href={route.name === "nodes" ? nodesHref() : lastNodesHref()}
-              aria-current={route.name === "nodes" || route.name === "node" ? "page" : undefined}
+          <a
+            href={route.name === "nodes" ? nodesHref() : lastNodesHref()}
+            aria-current={nodesTab ? "page" : undefined}
+          >
+            Nodes
+          </a>
+        </nav>
+        {summary.data && (
+          <>
+            <Badge
+              tone="accent"
+              title={
+                offline
+                  ? `the store saved at ${offline.location}`
+                  : "the datastore of this develop process"
+              }
             >
-              Nodes
-            </a>
-          </nav>
-          <div className="topbar-info">
-            {summary.data && (
-              <>
-                <Badge tone="accent" title={storeTitle}>
-                  {summary.data.store}
-                </Badge>
-                {offline && (
-                  <Badge tone="warn" title={`opened read-only: ${offline.input}`}>
-                    offline
-                  </Badge>
-                )}
-                <span className="muted" title="nodes in the store">
-                  {num(liveState?.stamp.nodes ?? summary.data.nodes)} nodes
-                </span>
-              </>
+              {store}
+            </Badge>
+            {offline && (
+              <Badge tone="warn" title={`opened read-only: ${offline.input}`}>
+                offline
+              </Badge>
             )}
-            {liveState && !offline && (
-              <span
-                className="muted hide-narrow"
-                title={`version ${liveState.stamp.version ?? "–"}, data ${liveState.stamp.dataId ?? "–"}`}
-              >
-                changed {time(liveState.changedAt)}
-              </span>
-            )}
-          </div>
-          <div className="topbar-actions">
-            {!live && !offline && behind && (
-              <span className="paused-count" role="status">
-                changes since paused
-              </span>
-            )}
-            {!offline && (
-              <label className="live" title="refetch the view when the store changes">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={live}
-                  onChange={(event) => setLive(event.target.checked)}
-                />
-                Live
-              </label>
-            )}
-            <button type="button" onClick={refetch} title="refetch the view now">
-              Refresh
-            </button>
-            <span
-              className={`status-dot status-${status}`}
-              role="img"
-              aria-label={`connection: ${status}`}
-              title={`connection: ${status}`}
-            />
-          </div>
-        </header>
+            <span className="muted" title="nodes in the store">
+              {num(liveState?.stamp.nodes ?? summary.data.nodes)} nodes
+            </span>
+          </>
+        )}
+        {liveState && !offline && (
+          <span
+            className="muted wide-only"
+            title={`version ${liveState.stamp.version ?? "–"}, data ${liveState.stamp.dataId ?? "–"}`}
+          >
+            changed {time(liveState.changedAt)}
+          </span>
+        )}
+        <div className="row actions">
+          {!live && !offline && behind && (
+            <span className="small warn" role="status">
+              changes since paused
+            </span>
+          )}
+          {!offline && (
+            <label className="live" title="refetch the view when the store changes">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={live}
+                onChange={(event) => setLive(event.target.checked)}
+              />
+              Live
+            </label>
+          )}
+          <button type="button" onClick={refetch} title="refetch the view now">
+            Refresh
+          </button>
+          <span
+            className={`dot dot-${status}`}
+            role="img"
+            aria-label={`connection: ${status}`}
+            title={`connection: ${status}`}
+          />
+        </div>
+      </header>
+      <main className="stack content">
         {status !== "connected" && status !== "connecting" && (
           <Notice tone="bad">
             Disconnected from the server ({status}); the data below may be out of date.{" "}
-            <button type="button" className="link" onClick={() => location.reload()}>
+            <button type="button" className="link" onClick={reload}>
               Reload
             </button>
           </Notice>
         )}
-        <main className="content">
-          <ErrorBoundary resetKey={hash}>
-            {route.name === "overview" && <OverviewView summary={summary} />}
-            {route.name === "nodes" && <NodesView params={route} summary={summary} />}
-            {route.name === "node" && <NodeDetailView id={route.id} />}
-            {route.name === "unknown" && (
-              <Notice tone="warn">
-                Unknown page <code>{route.hash}</code>. <a href="#/">Go to the overview</a>
-              </Notice>
-            )}
-            {summary.error !== undefined && route.name !== "overview" && !summary.data && (
-              <ErrorNotice error={summary.error} what="the store summary" />
-            )}
-          </ErrorBoundary>
-        </main>
-      </div>
+        <ErrorBoundary resetKey={hash}>
+          {route.name === "overview" && <OverviewView summary={summary} />}
+          {route.name === "nodes" && <NodesView params={route} summary={summary} />}
+          {route.name === "node" && <NodeDetailView id={route.id} />}
+          {route.name === "unknown" && (
+            <Notice tone="warn">
+              Unknown page <code>{route.hash}</code>. <a href="#/">Go to the overview</a>
+            </Notice>
+          )}
+          {summary.error !== undefined && route.name !== "overview" && !summary.data && (
+            <ErrorNotice error={summary.error} what="the store summary" />
+          )}
+        </ErrorBoundary>
+      </main>
     </PanelContext.Provider>
   )
 }

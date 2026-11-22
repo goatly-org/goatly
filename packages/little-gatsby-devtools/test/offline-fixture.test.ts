@@ -3,20 +3,19 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import type { NodesPage, Summary } from "../src/protocol"
-import type { CheckReport } from "../src/offline/check"
 import { coreBin, devtoolsFixtureCopy } from "./e2e-helpers"
 import { built, cli, runCli } from "./offline-cli-helpers"
 import { expectUnchanged, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
 // The CLI over the store a real `little-gatsby build` of test/fixtures/devtools saved: the site and
-// its .cache open, check --decode finds nothing wrong, and nodes come back as the fixture's
-// gatsby-node made them. The build's files are never changed.
+// its .cache open, every value reads, and nodes come back as the fixture's gatsby-node made them.
+// The build's files are never changed.
 
-const { root, tmpDir, tempDirs } = scratch("fixture")
+const { root } = scratch("fixture")
 let site: string
 let cache: string
 const watched = new Map<string, Snapshot>()
-const run = (args: string[]) => cli(args, { tmpDir })
+const run = cli
 const json = <T>(result: { stdout: string }) => JSON.parse(result.stdout) as T
 
 beforeAll(() => {
@@ -39,7 +38,6 @@ afterAll(() => {
 
 afterEach(() => {
   for (const [target, before] of watched) expectUnchanged(before, target)
-  expect(tempDirs()).toEqual([])
 })
 
 describe("a store saved by little-gatsby build", () => {
@@ -58,7 +56,6 @@ describe("a store saved by little-gatsby build", () => {
     expect(summary.source).toMatchObject({
       mode: "offline",
       input: site,
-      archive: null,
       location: path.join(cache, "data", "logfile"),
       writerVersion: core.version,
       buildPersisted: true,
@@ -70,12 +67,12 @@ describe("a store saved by little-gatsby build", () => {
     expect(human).toMatch(/unpersisted\s+none\n/)
   })
 
-  it("finds nothing wrong with check --decode --strict", async () => {
-    const result = await run(["check", site, "--decode", "--strict", "--json"])
-    const report = json<CheckReport>(result)
-    expect(report).toMatchObject({ ok: true, level: 2, errors: 0, warnings: 0, issues: [] })
-    expect(report.nodes).toBeGreaterThan(1240)
-    expect(result.code).toBe(0)
+  it("reads every value (export)", async () => {
+    const result = await run(["export", site])
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+    const lines = result.stdout.trimEnd().split("\n")
+    expect(lines.length).toBeGreaterThan(1240)
+    expect(lines.filter((line) => line.includes('"$error"'))).toEqual([])
   })
 
   it("reads the fixture's nodes through the .cache", async () => {

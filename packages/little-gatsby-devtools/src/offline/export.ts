@@ -32,7 +32,7 @@ export async function writeExport(target: QueryTarget, options: ExportOptions): 
       } catch (error) {
         if (!(error instanceof UnreadableNode)) throw error
         unreadable++
-        options.error(`${id}: ${error.reason}: written as a stub with "$error" (check --decode)`)
+        options.error(`${id}: ${error.reason}: written as a stub with "$error"`)
         yield JSON.stringify({
           id,
           internal: { type: error.meta.type },

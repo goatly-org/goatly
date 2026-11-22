@@ -207,8 +207,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     const source: SourceInfo = {
       mode: "offline",
       input: "/site/.cache",
-      archive: "/site/cache.tgz",
-      location: "/tmp/lg-devtools-x/data/logfile",
+      location: "/site/.cache/data/logfile",
       readonly: true,
       writerVersion: "1.2.3",
       buildPersisted: true,

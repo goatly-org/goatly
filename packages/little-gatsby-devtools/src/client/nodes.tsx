@@ -1,11 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { NodeStatus, NodesPage, NodesQuery, Summary } from "../protocol"
 import { MAX_PAGE, RPC } from "../protocol"
-import { usePanel } from "./context"
 import { bytes, num, shortDigest } from "./format"
-import { useQuery, type Query } from "./hooks"
+import { usePanel, useQuery, type Query } from "./hooks"
 import { errorCode } from "./rpc"
-import { offlineSource } from "./source"
 import {
   navigate,
   nodeHref,
@@ -14,16 +12,15 @@ import {
   searchHref,
   type NodesParams,
 } from "./router"
-import { Dash, ErrorNotice, Loading, Mono, NodeLink, Notice, PendingBadge, rowClick } from "./ui"
+import { Dash, ErrorNotice, NodeLink, Notice, Pending, PendingBadge, Table, rowClick } from "./ui"
 
 const LIMITS = [50, 100, 200, MAX_PAGE]
 
 export function NodesView({ params, summary }: { params: NodesParams; summary: Query<Summary> }) {
   const { call, tick } = usePanel()
-  const ids = useId()
   const inspectable = summary.data?.inspectable ?? false
   // a store opened from disk has nothing pending: no status filter or column
-  const statuses = inspectable && !offlineSource(summary.data)
+  const statuses = inspectable && summary.data?.source.mode !== "offline"
   const limit = Math.min(Math.max(params.limit, 1), MAX_PAGE)
   const query: NodesQuery = {
     type: params.type || undefined,
@@ -68,45 +65,41 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   }
 
   const types = summary.data?.types ?? []
-  const unsupported =
-    summary.data?.canListNodes === false || errorCode(page.error) === "UNSUPPORTED"
   const data = page.data
   const pager = data && <Pager page={data} onOffset={(offset) => go({ offset })} />
 
   return (
     <div className="stack">
-      <form className="toolbar" role="search" onSubmit={(event) => event.preventDefault()}>
-        <label htmlFor={`${ids}-type`}>Type</label>
-        <select
-          id={`${ids}-type`}
-          value={params.type}
-          onChange={(event) => go({ type: event.target.value })}
-        >
-          <option value="">All types</option>
-          {params.type && !types.some((row) => row.type === params.type) && (
-            <option value={params.type}>{params.type} (none)</option>
-          )}
-          {types.map((row) => (
-            <option key={row.type} value={row.type}>
-              {row.type} ({num(row.count)})
-            </option>
-          ))}
-        </select>
-        <label htmlFor={`${ids}-q`}>Id</label>
-        <input
-          id={`${ids}-q`}
-          type="search"
-          className="mono search"
-          placeholder="contains…"
-          spellCheck={false}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+      <form className="row toolbar" role="search" onSubmit={(event) => event.preventDefault()}>
+        <label>
+          Type
+          <select value={params.type} onChange={(event) => go({ type: event.target.value })}>
+            <option value="">All types</option>
+            {params.type && !types.some((row) => row.type === params.type) && (
+              <option value={params.type}>{params.type} (none)</option>
+            )}
+            {types.map((row) => (
+              <option key={row.type} value={row.type}>
+                {row.type} ({num(row.count)})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Id
+          <input
+            type="search"
+            className="mono"
+            placeholder="contains…"
+            spellCheck={false}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
         {statuses && (
-          <>
-            <label htmlFor={`${ids}-status`}>Status</label>
+          <label>
+            Status
             <select
-              id={`${ids}-status`}
               value={params.status}
               onChange={(event) => go({ status: event.target.value as NodeStatus })}
             >
@@ -114,33 +107,28 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
               <option value="pending">Pending</option>
               <option value="written">Written</option>
             </select>
-          </>
+          </label>
         )}
-        <label htmlFor={`${ids}-limit`}>Rows</label>
-        <select
-          id={`${ids}-limit`}
-          value={limit}
-          onChange={(event) => go({ limit: Number(event.target.value), offset: params.offset })}
-        >
-          {LIMITS.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </select>
+        <label>
+          Rows
+          <select
+            value={limit}
+            onChange={(event) => go({ limit: Number(event.target.value), offset: params.offset })}
+          >
+            {LIMITS.map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
         {page.loading && data && <span className="muted">updating…</span>}
       </form>
 
-      {unsupported ? (
-        <Notice tone="info">
+      {summary.data?.canListNodes === false || errorCode(page.error) === "UNSUPPORTED" ? (
+        <Notice>
           This store cannot list node ids (it has no <code>getNodeIdsByType</code>).
         </Notice>
       ) : !data ? (
-        page.error ? (
-          <ErrorNotice error={page.error} what="nodes" />
-        ) : (
-          <Loading what="nodes" />
-        )
+        <Pending error={page.error} what="nodes" />
       ) : (
         <>
           {page.error !== undefined && <ErrorNotice error={page.error} what="nodes" />}
@@ -159,77 +147,64 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
               )}
             </p>
           ) : (
-            <div className={`table-wrap${page.stale ? " is-stale" : ""}`}>
-              <table className="rows-link nodes">
-                <thead>
-                  <tr>
-                    <th>Id</th>
-                    <th>Type</th>
-                    <th>Parent</th>
-                    <th>Digest</th>
-                    {inspectable && (
-                      <>
-                        <th className="num">Offset</th>
-                        <th className="num">Size</th>
-                        {statuses && <th>Status</th>}
-                      </>
+            <Table
+              link
+              stale={page.stale}
+              head={
+                <>
+                  <th>Id</th>
+                  <th>Type</th>
+                  <th>Parent</th>
+                  <th>Digest</th>
+                  {inspectable && (
+                    <>
+                      <th className="num">Offset</th>
+                      <th className="num">Size</th>
+                      {statuses && <th>Status</th>}
+                    </>
+                  )}
+                </>
+              }
+            >
+              {data.rows.map((row) => (
+                <tr key={row.id} onClick={(event) => rowClick(event, nodeHref(row.id))}>
+                  <td className="id">
+                    <NodeLink id={row.id} />
+                  </td>
+                  <td>
+                    {row.type === null ? (
+                      <Dash />
+                    ) : (
+                      <a href={nodesHref({ type: row.type })} title={`only ${row.type} nodes`}>
+                        {row.type}
+                      </a>
                     )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rows.map((row) => {
-                    const href = nodeHref(row.id)
-                    return (
-                      <tr key={row.id} onClick={(event) => rowClick(event, href)}>
-                        <td className="cell-id">
-                          <NodeLink id={row.id} />
-                        </td>
+                  </td>
+                  <td className="id">
+                    {row.parent === null ? <Dash /> : <NodeLink id={row.parent} />}
+                  </td>
+                  <td>
+                    <code title={row.digest ?? undefined}>{shortDigest(row.digest)}</code>
+                  </td>
+                  {inspectable && (
+                    <>
+                      <td className="num mono">{num(row.offset)}</td>
+                      <td
+                        className="num"
+                        title={row.size === null ? undefined : `${num(row.size)} bytes`}
+                      >
+                        {bytes(row.size)}
+                      </td>
+                      {statuses && (
                         <td>
-                          {row.type === null ? (
-                            <Dash />
-                          ) : (
-                            <a
-                              href={nodesHref({ type: row.type })}
-                              title={`only ${row.type} nodes`}
-                            >
-                              {row.type}
-                            </a>
-                          )}
+                          {row.pending ? <PendingBadge /> : <span className="muted">written</span>}
                         </td>
-                        <td className="cell-id">
-                          {row.parent === null ? <Dash /> : <NodeLink id={row.parent} />}
-                        </td>
-                        <td>
-                          <Mono title={row.digest ?? undefined}>{shortDigest(row.digest)}</Mono>
-                        </td>
-                        {inspectable && (
-                          <>
-                            <td className="num mono">
-                              {row.offset === null ? "–" : num(row.offset)}
-                            </td>
-                            <td
-                              className="num"
-                              title={row.size === null ? undefined : `${num(row.size)} bytes`}
-                            >
-                              {bytes(row.size)}
-                            </td>
-                            {statuses && (
-                              <td>
-                                {row.pending ? (
-                                  <PendingBadge />
-                                ) : (
-                                  <span className="muted">written</span>
-                                )}
-                              </td>
-                            )}
-                          </>
-                        )}
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                      )}
+                    </>
+                  )}
+                </tr>
+              ))}
+            </Table>
           )}
           {data.rows.length > 20 && pager}
         </>
@@ -242,31 +217,22 @@ function Pager({ page, onOffset }: { page: NodesPage; onOffset: (offset: number)
   const { offset, limit, total } = page
   const shown = page.rows.length
   const last = total > 0 ? Math.floor((total - 1) / limit) * limit : 0
+  const buttons: Array<[label: string, to: number, disabled: boolean]> = [
+    ["First", 0, offset === 0],
+    ["Previous", Math.max(0, offset - limit), offset === 0],
+    ["Next", offset + limit, offset + limit >= total],
+    ["Last", last, offset >= last],
+  ]
   return (
-    <nav className="pager" aria-label="Pages">
+    <nav className="row pager" aria-label="Pages">
       <span className="muted">
         {shown === 0 ? "0" : `${num(offset + 1)}–${num(offset + shown)}`} of {num(total)}
       </span>
-      <button type="button" disabled={offset === 0} onClick={() => onOffset(0)}>
-        First
-      </button>
-      <button
-        type="button"
-        disabled={offset === 0}
-        onClick={() => onOffset(Math.max(0, offset - limit))}
-      >
-        Previous
-      </button>
-      <button
-        type="button"
-        disabled={offset + limit >= total}
-        onClick={() => onOffset(offset + limit)}
-      >
-        Next
-      </button>
-      <button type="button" disabled={offset >= last} onClick={() => onOffset(last)}>
-        Last
-      </button>
+      {buttons.map(([label, to, disabled]) => (
+        <button key={label} type="button" disabled={disabled} onClick={() => onOffset(to)}>
+          {label}
+        </button>
+      ))}
     </nav>
   )
 }

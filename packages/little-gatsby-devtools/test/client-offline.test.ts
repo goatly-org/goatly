@@ -2,20 +2,18 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, test } from "vitest"
 import type { SourceInfo, Summary } from "../src/protocol"
-import { PanelContext } from "../src/client/context"
+import { PanelContext } from "../src/client/hooks"
 import { NodesView } from "../src/client/nodes"
 import { OverviewView } from "../src/client/overview"
 import { parseHash } from "../src/client/router"
 import { authorizeWithCode } from "../src/client/rpc"
-import type { OfflineSource } from "../src/client/source"
 
 // the panel's offline view (Summary.source), rendered to HTML, and the one-time code of the URL
 // `serve` opens
 
-const OFFLINE: OfflineSource = {
+const OFFLINE: SourceInfo = {
   mode: "offline",
   input: "/sites/blog/.cache",
-  archive: null,
   location: "/sites/blog/.cache/data/datastore",
   readonly: true,
   writerVersion: "1.2.3",
@@ -107,7 +105,6 @@ describe("overview", () => {
     const html = overview(
       summary({
         ...OFFLINE,
-        archive: "/x/cache.tgz",
         writerVersion: null,
         unpersistedBytes: 10,
         buildPersisted: false,
@@ -115,9 +112,6 @@ describe("overview", () => {
       }),
     )
     expect(html).not.toContain("Writer:")
-    expect(html).toContain(
-      "Extracted from /x/cache.tgz to a temporary copy: /sites/blog/.cache/data",
-    )
     expect(html).toContain("10 B past the persisted length")
     expect(html).toContain("The last build did not finish persisting.")
     // text, not markup

@@ -72,20 +72,27 @@ Bun 1.4, and `@vitejs/devtools` 0.8.x.
 
 ```bash
 npx little-gatsby-devtools stats .                # the site in the current directory
-npx little-gatsby-devtools serve ./staging-cache.tgz
+npx little-gatsby-devtools serve ./staging/.cache
 ```
 
-`<input>` is a site, its `.cache`, a logfile store directory or file, or a `.tar`, `.tgz` or `.zip`
-of one.
+`<input>` is a site, its `.cache`, the logfile store directory or a store file. An archive (`.tar`,
+`.tgz`, `.zip`) exits 2 with a hint to unpack it first:
 
-- **Read-only:** the store is opened with `new LogFileDataStore({ dir, readonly: true })`. Archives
-  are extracted (store files only, no links or paths that leave the directory, at most 8 GiB) to a
-  temporary directory removed on exit.
+```bash
+mkdir staging && tar xzf staging-cache.tgz -C staging
+little-gatsby-devtools serve staging
+
+unzip cache-artifact.zip -d artifact   # a GitHub Actions artifact
+little-gatsby-devtools stats artifact
+```
+
+- **Read-only:** the store is opened with `new LogFileDataStore({ dir, readonly: true })`, and the
+  CLI writes nothing.
 - **The persisted state:** the tools show what the last persist left; a longer data file is
   reported, not read.
 - **Logfile stores only:** a SQLite store exits 2. little-gatsby is loaded from next to the CLI,
-  else from the site's or the current directory's installation (also when installed as `gatsby`;
-  never from an archive); `--core <dir>` loads the version that wrote the store.
+  else from the site's or the current directory's installation (also when installed as `gatsby`);
+  `--core <dir>` loads the version that wrote the store.
 
 | Command            | Prints                                                    |
 | ------------------ | --------------------------------------------------------- |
@@ -95,7 +102,6 @@ of one.
 | `nodes <input>`    | node rows, paged (`--all`: every row as NDJSON)           |
 | `get <input> <id>` | a node's metadata and its value as JSON (`--path a.b[0]`) |
 | `export <input>`   | every node as NDJSON on stdout, in insertion order        |
-| `check <input>`    | the store's consistency (`--decode`: every value too)     |
 
 ```bash
 little-gatsby-devtools get .cache 'SitePage /about/' --path pageContext
@@ -107,8 +113,8 @@ but is walked by entry: `m[n][0]` is the key of its entry `n`, `m[n][1]` its val
 record cannot be read fails `get`, and `export` writes it as a stub with `"$error"` and exits 1.
 
 `little-gatsby-devtools <command> --help` lists the flags; `--json` prints machine output. Exit
-codes: `0` ok, `1` a problem found (check errors, a missing id, a node that cannot be read), `2` the
-input could not be opened, `64` a usage error.
+codes: `0` ok, `1` a problem found (a missing id or path, a node that cannot be read), `2` the input
+could not be opened (also an archive), `64` a usage error.
 
 ### serve
 

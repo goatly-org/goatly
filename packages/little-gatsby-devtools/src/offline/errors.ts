@@ -5,7 +5,7 @@
  *   never persisted store)
  * - SQLITE: a SQLite node store (the offline tools read logfile stores only)
  * - FORMAT: an index of another format version than the installed little-gatsby reads
- * - ARCHIVE: an archive that could not be read or is over the size cap
+ * - ARCHIVE: an archive (.tar, .tgz/.tar.gz, .zip): to be unpacked first
  * - NO_CORE: little-gatsby could not be loaded
  */
 export type OpenErrorCode =

@@ -105,9 +105,7 @@ export type SourceInfo =
   | {
       mode: "offline"
       input: string
-      /** the archive the store was extracted from (null: a directory or file) */
-      archive: string | null
-      /** the logfile store directory opened (for an archive: in a temporary copy) */
+      /** the logfile store directory opened */
       location: string
       readonly: true
       /** `version` of .cache/little-gatsby-cache.json (null: unknown, or not in the input) */

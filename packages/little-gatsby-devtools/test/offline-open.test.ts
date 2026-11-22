@@ -1,27 +1,23 @@
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, type OpenErrorCode } from "../src/offline/errors"
-import { closeAllOffline, loadCore, openOffline, type OpenOptions } from "../src/offline/open"
+import { loadCore, openOffline, type OpenOptions } from "../src/offline/open"
 import {
   expectUnchanged,
   makeSite,
   makeStore,
   type MadeStore,
-  membersOf,
-  packTar,
-  packTgz,
-  packZip,
   scratch,
   snapshot,
 } from "./offline-helpers"
 
-const { fresh, tmpDir, tempDirs } = scratch("open")
+const { fresh } = scratch("open")
 const corePkg = path.resolve(import.meta.dirname, "../../little-gatsby")
 const coreVersion = JSON.parse(fs.readFileSync(path.join(corePkg, "package.json"), "utf8")).version
 
-const open = (input: string, options: OpenOptions = {}) =>
-  openOffline(input, { tmpDir, ...options })
+const open = openOffline
 
 async function openError(input: string, options: OpenOptions = {}): Promise<OpenError> {
   const error = await open(input, options).then(
@@ -42,7 +38,6 @@ async function expectRefused(input: string, code: OpenErrorCode, message: RegExp
   if (typeof message === "string") expect(error.message).toBe(message)
   else expect(error.message).toMatch(message)
   expectUnchanged(before, input)
-  expect(tempDirs()).toEqual([])
   return error
 }
 
@@ -66,10 +61,7 @@ beforeAll(async () => {
   siteBefore = snapshot(site.site)
 })
 
-afterAll(() => {
-  expectUnchanged(siteBefore, site.site)
-  expect(tempDirs()).toEqual([])
-})
+afterAll(() => expectUnchanged(siteBefore, site.site))
 
 describe("openOffline", () => {
   it("opens the persisted state read-only without changing a byte", async () => {
@@ -89,7 +81,6 @@ describe("openOffline", () => {
     expect(source).toEqual({
       mode: "offline",
       input: site.site,
-      archive: null,
       location: site.dir,
       readonly: true,
       writerVersion: "9.8.7",
@@ -99,7 +90,6 @@ describe("openOffline", () => {
       openedAt: expect.any(Number),
     })
     expect(source.unpersistedBytes).toBeGreaterThan(0)
-    expect(opened.tempDir).toBeNull()
     expect(opened.coreVersion).toBe(coreVersion)
     opened.close()
     opened.close()
@@ -151,89 +141,22 @@ describe("openOffline", () => {
   })
 
   it.each([
-    [".tgz", () => packTgz(membersOf(site.site))],
-    [".tar", () => packTar(membersOf(site.site, "site/"))],
-    [".zip", () => packZip(membersOf(site.cache, ".cache/"))],
-  ])("opens a %s archive from a temp copy and removes it on close", async (ext, pack) => {
-    const file = `${fresh("archive")}${ext}`
-    fs.writeFileSync(file, pack())
-    const before = snapshot(file)
-    const opened = await open(file)
-    expect(opened.store.countNodes()).toBe(301)
-    expect(opened.tempDir).not.toBeNull()
-    expect(path.dirname(opened.tempDir!)).toBe(tmpDir)
-    expect(tempDirs()).toEqual([path.basename(opened.tempDir!)])
-    expect(opened.source).toMatchObject({
-      input: file,
-      archive: file,
-      writerVersion: "9.8.7",
-      buildPersisted: true,
-      unpersistedBytes: expect.any(Number),
-    })
-    expect(opened.source.unpersistedBytes).toBeGreaterThan(0)
-    expect(opened.source.location.startsWith(opened.tempDir! + path.sep)).toBe(true)
-    expect(opened.source.location.endsWith(path.join(".cache", "data", "logfile"))).toBe(true)
-    expect(opened.source.notes[0]).toBe(
-      "extracted 6 store files from the archive into a temporary directory",
-    )
-    // (the extracted store: nothing but store files)
-    expect(fs.readdirSync(opened.source.location).sort()).toEqual(
-      ["data-old-deadbeef", `data-${site.dataId}`, "index", "index-log"].sort(),
-    )
-    opened.close()
-    expect(tempDirs()).toEqual([])
-    expectUnchanged(before, file)
-  })
-
-  it("notes skipped links in an archive, and refuses archives without a logfile store", async () => {
-    const file = `${fresh("links")}.tgz`
-    fs.writeFileSync(
-      file,
-      packTgz([
-        ...membersOf(site.dir, "s/"),
-        { name: "s/lnk", type: "2", linkname: "/etc/passwd" },
-      ]),
-    )
-    const opened = await open(file)
-    expect(opened.source.notes[0]).toBe(
-      "extracted 4 store files from the archive into a temporary directory (1 members skipped: links, devices or unsafe paths)",
-    )
-    opened.close()
-
-    const none = `${fresh("none")}.zip`
-    fs.writeFileSync(none, packZip([{ name: "readme.txt", data: "hi" }]))
-    await expectRefused(none, "NOT_A_STORE", `${none}: the archive holds no logfile store`)
-    const sqlite = `${fresh("sqlite")}.tgz`
-    fs.writeFileSync(
-      sqlite,
-      packTgz([{ name: ".cache/data/nodes.sqlite", data: "SQLite format 3\0" }]),
-    )
-    const error = await expectRefused(sqlite, "SQLITE", /nodes\.sqlite in the archive/)
-    expect(error.message).toContain("sqlite3 nodes.sqlite")
-  })
-
-  it("closeAllOffline closes every store and removes the temp dirs (also on exit)", async () => {
-    const file = `${fresh("all")}.tgz`
-    fs.writeFileSync(file, packTgz(membersOf(site.site)))
-    const a = await open(file)
-    const b = await open(site.dir)
-    expect(tempDirs()).toHaveLength(1)
-    expect(process.listeners("exit")).toContain(closeAllOffline)
-    closeAllOffline()
-    expect(tempDirs()).toEqual([])
-    expect(() => a.store.inspect().value(site.ids[0]!)).toThrow()
-    a.close()
-    b.close()
-  })
-
-  it("closeAllOffline removes the temp dir of an archive being extracted (a signal)", async () => {
-    const file = `${fresh("signal")}.tgz`
-    fs.writeFileSync(file, packTgz(membersOf(site.site)))
-    const opening = open(file).catch((e: unknown) => e)
-    expect(tempDirs()).toHaveLength(1)
-    closeAllOffline()
-    expect(tempDirs()).toEqual([])
-    expect(await opening).toBeInstanceOf(OpenError)
+    ["cache.tgz", () => zlib.gzipSync("x"), 'tar xzf "cache.tgz"'],
+    ["cache.tar.gz", () => Buffer.alloc(0), 'tar xzf "cache.tar.gz"'],
+    ["cache.tar", () => Buffer.alloc(10), 'tar xf "cache.tar"'],
+    ["cache.zip", () => Buffer.from("PK\x05\x06"), 'unzip "cache.zip"'],
+    ["renamed.bin", () => Buffer.from("PK\x03\x04"), 'unzip "renamed.bin"'],
+  ])("ARCHIVE: refuses %s (unpack it first), writing nothing", async (name, bytes, command) => {
+    const dir = fresh("archive")
+    fs.mkdirSync(dir)
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, bytes())
+    const before = snapshot(dir)
+    const error = await openError(file)
+    expect(error.code).toBe("ARCHIVE")
+    expect(error.message).toMatch(/^.+: an archive \(\w+\): .+: unpack it first \(e\.g\. /)
+    expect(error.message).toContain(`(e.g. ${command}) and pass the folder`)
+    expectUnchanged(before, dir)
   })
 
   describe("refusals (exit 2), the input unchanged", () => {
@@ -354,19 +277,16 @@ export class LogFileDataStore {
       expect(fs.existsSync(fake.loaded)).toBe(false)
     })
 
-    it("NOT_A_STORE: load() throwing (a corrupt index or index log), the temp dir removed", async () => {
+    it("NOT_A_STORE: load() throwing (a corrupt index or index log)", async () => {
       const fake = fakeCore(
         { readonly: true, formatVersion: 3, dataId: null },
         { load: 'throw new TypeError("bad")' },
       )
-      const file = `${fresh("throws")}.tgz`
-      fs.writeFileSync(file, packTgz(membersOf(site.site)))
-      const error = await openError(file, { core: fake.dir })
+      const error = await openError(site.site, { core: fake.dir })
       expect(error.code).toBe("NOT_A_STORE")
-      expect(error.message).toMatch(
-        /: the store could not be restored: a corrupt index or .+ \(bad\)$/,
+      expect(error.message).toBe(
+        `${site.dir}: the store could not be restored: a corrupt index or index log (bad)`,
       )
-      expect(tempDirs()).toEqual([])
     })
 
     it("finds little-gatsby installed as gatsby (--core <site>, or the site's)", async () => {

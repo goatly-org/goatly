@@ -77,7 +77,7 @@ jobs:
           packages/little-gatsby-redact/test/redact-class-components.e2e.test.ts
           packages/little-gatsby-redact/test/redact-document-metadata.e2e.test.ts
           -t Bun
-      # the Bun cases of the devtools: the panel in develop, the CLI and serve
+      # the Bun cases of the devtools: the panel in develop, the CLI and serve (on a site directory)
       - name: DevTools tests with Bun
         run: >-
           pnpm vitest run

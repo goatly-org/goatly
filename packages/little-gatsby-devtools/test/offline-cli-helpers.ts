@@ -30,11 +30,11 @@ class Collect extends Writable {
   }
 }
 
-/** main() in this process: no signal handlers, archives extracted below `tmpDir` */
-export async function cli(args: string[], options: { tmpDir?: string } = {}): Promise<CliResult> {
+/** main() in this process (no signal handlers) */
+export async function cli(args: string[]): Promise<CliResult> {
   const stdout = new Collect()
   const stderr = new Collect()
-  const code = await main(args, { stdout, stderr, signals: false, tmpDir: options.tmpDir })
+  const code = await main(args, { stdout, stderr, signals: false })
   return { code, stdout: stdout.text, stderr: stderr.text }
 }
 

@@ -2,18 +2,14 @@ import { Component, type ErrorInfo, type MouseEvent, type ReactNode } from "reac
 import { errorMessage } from "./rpc"
 import { navigate, nodeHref } from "./router"
 
-export function Badge({
-  tone = "neutral",
-  title,
-  children,
-}: {
-  tone?: "neutral" | "accent" | "warn" | "bad" | "good"
+export function Badge(props: {
+  tone: "accent" | "good" | "warn" | "bad"
   title?: string
   children: ReactNode
 }) {
   return (
-    <span className={`badge badge-${tone}`} title={title}>
-      {children}
+    <span className={`badge badge-${props.tone}`} title={props.title}>
+      {props.children}
     </span>
   )
 }
@@ -40,49 +36,50 @@ export function ErrorNotice({ error, what }: { error: unknown; what: string }) {
   )
 }
 
-export function Loading({ what }: { what: string }) {
+/** before a query's first answer: its error, or a loading line */
+export function Pending({ error, what }: { error: unknown; what: string }) {
+  if (error !== undefined) return <ErrorNotice error={error} what={what} />
   return <p className="muted loading">Loading {what}…</p>
 }
 
-export function Section({
-  title,
-  aside,
-  children,
-}: {
-  title: ReactNode
-  aside?: ReactNode
-  children: ReactNode
-}) {
+export function Section(props: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="section">
-      <header className="section-head">
-        <h2>{title}</h2>
-        {aside}
+      <header className="row head">
+        <h2>{props.title}</h2>
+        {props.aside}
       </header>
-      {children}
+      {props.children}
     </section>
   )
 }
 
-/** a definition list of `Field`s */
-export function Fields({ children }: { children: ReactNode }) {
-  return <dl className="fields">{children}</dl>
-}
-
+/** a row of a `<dl className="fields">` */
 export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="field">
+    <div>
       <dt>{label}</dt>
       <dd>{children}</dd>
     </div>
   )
 }
 
-export function Mono({ children, title }: { children: ReactNode; title?: string }) {
+/** `head`: the header cells; `link`: a click on a row follows its link (see `rowClick`) */
+export function Table(props: {
+  head: ReactNode
+  link?: boolean
+  stale?: boolean
+  children: ReactNode
+}) {
   return (
-    <code className="mono" title={title}>
-      {children}
-    </code>
+    <div className={props.stale ? "table-wrap stale" : "table-wrap"}>
+      <table className={props.link ? "link-rows" : undefined}>
+        <thead>
+          <tr>{props.head}</tr>
+        </thead>
+        <tbody>{props.children}</tbody>
+      </table>
+    </div>
   )
 }
 
@@ -99,12 +96,7 @@ export function PendingBadge() {
 }
 
 /** a node's id as a link, its type, and whether it is missing or (a child) has another parent */
-export function NodeLink({
-  id,
-  type = null,
-  exists = true,
-  parentMatches = true,
-}: {
+export function NodeLink(props: {
   id: string
   type?: string | null
   exists?: boolean
@@ -112,16 +104,16 @@ export function NodeLink({
 }) {
   return (
     <>
-      <a className="mono" href={nodeHref(id)} title={id}>
-        {id}
+      <a className="mono" href={nodeHref(props.id)} title={props.id}>
+        {props.id}
       </a>{" "}
-      {type && <span className="muted">{type}</span>}{" "}
-      {!exists ? (
+      {props.type && <span className="muted">{props.type}</span>}{" "}
+      {props.exists === false ? (
         <Badge tone="bad" title="no node with this id is in the store">
           missing
         </Badge>
       ) : (
-        !parentMatches && (
+        props.parentMatches === false && (
           <Badge tone="warn" title="the child's parent is another node">
             parent mismatch
           </Badge>

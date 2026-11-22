@@ -1,4 +1,21 @@
-import { useEffect, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useRef, useState } from "react"
+import type { Call } from "./rpc"
+
+export interface Panel {
+  call: Call
+  /** bumped to refetch the visible view (a live change or Refresh) */
+  tick: number
+  /** refetch the visible view now (the Refresh button) */
+  refresh: () => void
+}
+
+export const PanelContext = createContext<Panel | null>(null)
+
+export function usePanel(): Panel {
+  const panel = useContext(PanelContext)
+  if (!panel) throw new Error("usePanel outside PanelContext")
+  return panel
+}
 
 export interface Query<T> {
   data: T | undefined
@@ -6,14 +23,6 @@ export interface Query<T> {
   loading: boolean
   /** data is of an earlier key (kept while the new one loads) */
   stale: boolean
-}
-
-interface QueryState<T> {
-  /** the key and tick of the last answer */
-  key: string
-  tick: number
-  data?: T
-  error?: unknown
 }
 
 /**
@@ -26,18 +35,19 @@ export function useQuery<T>(
   tick: number,
   keep = false,
 ): Query<T> {
-  const [state, setState] = useState<QueryState<T>>({ key, tick: -1 })
+  // the key and tick of the last answer
+  const [state, setState] = useState<{ key: string; tick: number; data?: T; error?: unknown }>({
+    key,
+    tick: -1,
+  })
   const seq = useRef(0)
   useEffect(() => {
     const id = ++seq.current
     fetch().then(
-      (data) => {
-        if (id === seq.current) setState({ key, tick, data })
-      },
-      (error: unknown) => {
-        if (id !== seq.current) return
-        setState((prev) => ({ key, tick, data: prev.key === key ? prev.data : undefined, error }))
-      },
+      (data) => id === seq.current && setState({ key, tick, data }),
+      (error: unknown) =>
+        id === seq.current &&
+        setState((prev) => ({ key, tick, data: prev.key === key ? prev.data : undefined, error })),
     )
   }, [key, tick])
   const current = state.key === key

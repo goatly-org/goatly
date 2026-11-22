@@ -2,18 +2,15 @@ import fs from "node:fs"
 import path from "node:path"
 import { OpenError, SQLITE_MESSAGE } from "./errors"
 
-// Finding the logfile store a path names: a store file, a store directory, a .cache directory, a
-// site, or an archive of any of those. Reads only (magic bytes through "r" fds, stat, readdir);
-// gatsby-config is never executed (a custom `logFileDataStore({ dir })` is reached by its dir).
+// Finding the logfile store a path names: a store file, a store directory, a .cache directory or a
+// site. Reads only (magic bytes through "r" fds, stat, readdir); gatsby-config is never executed
+// (a custom `logFileDataStore({ dir })` is reached by its dir). Archives are refused.
 
 export type StoreHit =
   | { kind: "logfile"; dir: string; cacheRoot: string | null; mtimeMs: number }
   /** recognised to say so: the offline tools read logfile stores only */
   | { kind: "sqlite"; file: string; cacheRoot: string | null; mtimeMs: number }
 export type LogFileHit = Extract<StoreHit, { kind: "logfile" }>
-export type ResolvedInput =
-  | { archive: string; hits?: never }
-  | { archive?: never; hits: StoreHit[] }
 
 export type FileKind =
   | "gzip"
@@ -24,9 +21,6 @@ export type FileKind =
   | "logfile-log"
   | "logfile-data"
   | null
-
-/** depth of the search in an extracted archive */
-export const MAX_DEPTH = 6
 
 const INDEX_MAGIC = "LGLOG"
 const LOG_MAGIC = "LGLOGD"
@@ -50,25 +44,27 @@ const startsWith = (head: Buffer, magic: string | number[]) =>
     ? head.toString("latin1", 0, magic.length) === magic
     : magic.every((b, i) => head[i] === b))
 
-/** a data file's name (as the extractor writes them) */
+/** a data file's name (core's `data-<id>`: no dots) */
 const DATA_NAME = /^data-[0-9a-z][0-9a-z-]*$/i
 
 /**
- * what a file is, by its name for data files (their first bytes are a record's length: anything,
- * archive magic too), then by its magic bytes (and the name for old tars)
+ * what a file is: a data file by its name (its first bytes are a record's length: anything,
+ * archive magic too), then by its magic bytes, then by its name
  */
 export function sniffFile(file: string): FileKind {
   const head = readHead(file, 512 + 8)
-  if (DATA_NAME.test(path.basename(file))) return "logfile-data"
+  const name = path.basename(file)
+  if (DATA_NAME.test(name)) return "logfile-data"
   if (startsWith(head, [0x1f, 0x8b])) return "gzip"
   if (startsWith(head, "PK\x03\x04") || startsWith(head, "PK\x05\x06")) return "zip"
   if (head.toString("latin1", 257, 262) === "ustar") return "tar"
   if (startsWith(head, SQLITE_MAGIC)) return "sqlite"
   if (startsWith(head, LOG_MAGIC)) return "logfile-log"
   if (startsWith(head, INDEX_MAGIC)) return "logfile-index"
-  const name = path.basename(file)
-  if (/^data-./.test(name)) return "logfile-data"
+  if (/\.(tgz|gz)$/i.test(name)) return "gzip"
+  if (/\.zip$/i.test(name)) return "zip"
   if (/\.tar$/i.test(name)) return "tar"
+  if (/^data-./.test(name)) return "logfile-data"
   return null
 }
 
@@ -79,9 +75,9 @@ function cacheRootOf(dir: string) {
     : null
 }
 
-const isFile = (file: string, follow: boolean) => {
+const isFile = (file: string) => {
   try {
-    return (follow ? fs.statSync(file) : fs.lstatSync(file)).isFile()
+    return fs.statSync(file).isFile()
   } catch {
     return false
   }
@@ -105,7 +101,7 @@ function unreadable(file: string, error: unknown): OpenError {
 }
 
 /** a logfile store directory: an index file, or data files and an index log (never persisted) */
-function logfileHit(dir: string, follow: boolean) {
+function logfileHit(dir: string) {
   let names: string[]
   try {
     names = fs.readdirSync(dir)
@@ -114,14 +110,14 @@ function logfileHit(dir: string, follow: boolean) {
   }
   const index = path.join(dir, "index")
   let head: Buffer | null = null
-  if (names.includes("index") && isFile(index, follow))
+  if (names.includes("index") && isFile(index))
     try {
       head = readHead(index, 6)
     } catch (error) {
       throw unreadable(index, error)
     }
   const hasIndex = !!head && startsWith(head, INDEX_MAGIC) && !startsWith(head, LOG_MAGIC)
-  const data = names.filter((n) => /^data-./.test(n) && isFile(path.join(dir, n), follow))
+  const data = names.filter((n) => /^data-./.test(n) && isFile(path.join(dir, n)))
   if (!hasIndex && !(data.length && names.includes("index-log"))) return null
   let mtimeMs = 0
   for (const name of [hasIndex ? "index" : "", "index-log", ...data]) {
@@ -133,8 +129,8 @@ function logfileHit(dir: string, follow: boolean) {
   return { kind: "logfile", dir, cacheRoot: cacheRootOf(dir), mtimeMs } satisfies StoreHit
 }
 
-function sqliteHit(file: string, follow: boolean) {
-  if (!isFile(file, follow)) return null
+function sqliteHit(file: string) {
+  if (!isFile(file)) return null
   const dir = path.dirname(file)
   return {
     kind: "sqlite",
@@ -144,12 +140,8 @@ function sqliteHit(file: string, follow: boolean) {
   } satisfies StoreHit
 }
 
-/**
- * The store(s) an input names, or the archive to extract first. `deep`: also search
- * subdirectories (an extracted archive: depth ≤ MAX_DEPTH, symlinks never followed, node_modules
- * skipped). Throws OpenError NOT_FOUND / NOT_A_STORE.
- */
-export function resolveStoreInput(input: string, options: { deep?: boolean } = {}): ResolvedInput {
+/** the store(s) an input names. Throws OpenError NOT_FOUND / NOT_A_STORE / ARCHIVE. */
+export function resolveStoreInput(input: string): StoreHit[] {
   const abs = path.resolve(input)
   let stat: fs.Stats
   try {
@@ -162,13 +154,16 @@ export function resolveStoreInput(input: string, options: { deep?: boolean } = {
       { cause: error },
     )
   }
-  if (stat.isDirectory()) return { hits: findInDirectory(abs, options.deep === true) }
+  if (stat.isDirectory()) return findInDirectory(abs)
   if (!stat.isFile())
     throw new OpenError("NOT_A_STORE", `${abs}: not a file or directory (a device, socket or pipe)`)
   return resolveFile(abs)
 }
 
-function resolveFile(file: string): ResolvedInput {
+/** how to unpack an archive (for the ARCHIVE message) */
+const UNPACK = { gzip: "tar xzf", tar: "tar xf", zip: "unzip" } as const
+
+function resolveFile(file: string): StoreHit[] {
   let kind: FileKind
   try {
     kind = sniffFile(file)
@@ -180,86 +175,64 @@ function resolveFile(file: string): ResolvedInput {
     case "gzip":
     case "zip":
     case "tar":
-      return { archive: file }
+      throw new OpenError(
+        "ARCHIVE",
+        `${file}: an archive (${kind}): the offline tools read a directory or store file: unpack it first (e.g. ${UNPACK[kind]} ${JSON.stringify(path.basename(file))}) and pass the folder`,
+      )
     case "sqlite":
       if (path.basename(file) === "caches.sqlite")
         throw new OpenError(
           "NOT_A_STORE",
           `${file}: this is little-gatsby's plugin cache (caches.sqlite), not the node store`,
         )
-      return { hits: [sqliteHit(file, true)!] }
+      return [sqliteHit(file)!]
     case "logfile-index":
     case "logfile-log":
     case "logfile-data":
-      return {
-        hits: [
-          logfileHit(dir, true) ?? {
-            kind: "logfile",
-            dir,
-            cacheRoot: cacheRootOf(dir),
-            mtimeMs: fs.statSync(file).mtimeMs,
-          },
-        ],
-      }
+      return [
+        logfileHit(dir) ?? {
+          kind: "logfile",
+          dir,
+          cacheRoot: cacheRootOf(dir),
+          mtimeMs: fs.statSync(file).mtimeMs,
+        },
+      ]
   }
   throw new OpenError(
     "NOT_A_STORE",
-    `${file}: not a logfile store file (index, index-log, data-*) or a .tar, .tar.gz/.tgz or .zip archive`,
+    `${file}: not a logfile store file (index, index-log, data-*), a store directory, a .cache or a site`,
   )
 }
 
-function findInDirectory(dir: string, deep: boolean): StoreHit[] {
+/** the stores in the known places of a directory (symlinks followed: the user's own paths) */
+function findInDirectory(dir: string): StoreHit[] {
+  const places = [
+    dir,
+    path.join(dir, "data", "logfile"),
+    path.join(dir, ".cache", "data", "logfile"),
+  ]
   const hits: StoreHit[] = []
-  const add = (hit: StoreHit | null) => {
-    if (!hit) return
-    const key = hit.kind === "logfile" ? hit.dir : hit.file
-    if (!hits.some((h) => (h.kind === "logfile" ? h.dir : h.file) === key)) hits.push(hit)
-  }
-  // the given directory follows symlinks (the user's own paths); the search of an extraction never
-  if (!deep) {
-    add(logfileHit(dir, true))
-    add(logfileHit(path.join(dir, "data", "logfile"), true))
-    add(logfileHit(path.join(dir, ".cache", "data", "logfile"), true))
-    add(sqliteHit(path.join(dir, "nodes.sqlite"), true))
-    add(sqliteHit(path.join(dir, "data", "nodes.sqlite"), true))
-    add(sqliteHit(path.join(dir, ".cache", "data", "nodes.sqlite"), true))
-  } else {
-    const queue: [string, number][] = [[dir, 0]]
-    for (let next = 0; next < queue.length; next++) {
-      const [current, depth] = queue[next]!
-      add(logfileHit(current, false))
-      add(sqliteHit(path.join(current, "nodes.sqlite"), false))
-      if (depth >= MAX_DEPTH) continue
-      let entries: fs.Dirent[]
-      try {
-        entries = fs.readdirSync(current, { withFileTypes: true })
-      } catch {
-        continue
-      }
-      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name)))
-        if (entry.isDirectory() && entry.name !== "node_modules")
-          queue.push([path.join(current, entry.name), depth + 1])
-    }
-  }
+  for (const hit of [
+    ...places.map(logfileHit),
+    ...[dir, path.join(dir, "data"), path.join(dir, ".cache", "data")].map((d) =>
+      sqliteHit(path.join(d, "nodes.sqlite")),
+    ),
+  ])
+    if (hit) hits.push(hit)
   if (hits.length) return hits
   const cache = [path.join(dir, ".cache"), dir].find(
     (d) =>
       isDir(d) &&
-      (path.basename(d) === ".cache" || isFile(path.join(d, "little-gatsby-cache.json"), true)),
+      (path.basename(d) === ".cache" || isFile(path.join(d, "little-gatsby-cache.json"))),
   )
   if (cache)
     throw new OpenError(
       "NOT_A_STORE",
       `${cache}: the cache holds no node store (cleaned, or a store without files)`,
     )
-  const looked = deep
-    ? `${dir} and its subdirectories (depth ≤ ${MAX_DEPTH})`
-    : [dir, path.join(dir, "data", "logfile"), path.join(dir, ".cache", "data", "logfile")].join(
-        ", ",
-      )
   throw new OpenError(
     "NOT_A_STORE",
-    `no logfile store found: looked for an index file (or data-* and index-log files) in ${looked}`,
+    `no logfile store found: looked for an index file (or data-* and index-log files) in ${places.join(", ")}`,
   )
 }
 

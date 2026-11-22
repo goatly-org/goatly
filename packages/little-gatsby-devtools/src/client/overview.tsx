@@ -1,34 +1,35 @@
-import type { LogFileSummary, Summary } from "../protocol"
+import type { LogFileSummary, SourceInfo, Summary } from "../protocol"
 import type { Query } from "./hooks"
 import { bytes, num, percent, time } from "./format"
 import { nodesHref } from "./router"
-import { offlineSource, type OfflineSource } from "./source"
-import { Badge, ErrorNotice, Field, Fields, Loading, Mono, Notice, Section, rowClick } from "./ui"
+import { Badge, ErrorNotice, Field, Notice, Pending, Section, Table, rowClick } from "./ui"
 
-export function OverviewView({ summary }: { summary: Query<Summary> }) {
-  const { data, error } = summary
-  if (!data)
-    return error ? (
-      <ErrorNotice error={error} what="the store summary" />
-    ) : (
-      <Loading what="the store" />
-    )
+export function OverviewView({ summary: { data, error } }: { summary: Query<Summary> }) {
+  if (!data) return <Pending error={error} what="the store summary" />
   // opened from disk: the persisted state, nothing pending, no live cache worth showing
-  const offline = offlineSource(data)
+  const offline = data.source.mode === "offline" ? data.source : null
+  const cards = [
+    ["Store", data.store],
+    ["Nodes", num(data.nodes)],
+    ["Types", num(data.types.length)],
+    ["Max counter", num(data.maxCounter)],
+  ]
   return (
     <div className="stack">
       {error !== undefined && <ErrorNotice error={error} what="the latest summary" />}
       {offline && <OfflineNote source={offline} />}
       <div className="cards">
-        <Card label="Store" value={data.store} />
-        <Card label="Nodes" value={num(data.nodes)} />
-        <Card label="Types" value={num(data.types.length)} />
-        <Card label="Max counter" value={num(data.maxCounter)} />
+        {cards.map(([label, value]) => (
+          <div key={label} className="card">
+            <div className="label">{label}</div>
+            <div className="value">{value}</div>
+          </div>
+        ))}
       </div>
       {data.logfile ? (
         <LogFile logfile={data.logfile} offline={offline !== null} />
       ) : (
-        <Notice tone="info">
+        <Notice>
           The <strong>{data.store}</strong> store has no records view: record offsets, bytes,
           garbage and pending writes are shown for the logfile store only.
         </Notice>
@@ -38,37 +39,21 @@ export function OverviewView({ summary }: { summary: Query<Summary> }) {
   )
 }
 
-function Card({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card">
-      <div className="card-label">{label}</div>
-      <div className="card-value">{value}</div>
-    </div>
-  )
-}
-
-function OfflineNote({ source }: { source: OfflineSource }) {
+function OfflineNote({ source }: { source: Extract<SourceInfo, { mode: "offline" }> }) {
   return (
     <Notice tone="warn">
       <p>
         <strong>Offline:</strong>{" "}
-        <Mono title={`opened ${time(source.openedAt)}`}>{source.input}</Mono>, opened read-only, as
+        <code title={`opened ${time(source.openedAt)}`}>{source.input}</code>, opened read-only, as
         saved by the build (the persisted state).
         {source.writerVersion !== null && (
           <>
             {" "}
-            Writer: little-gatsby <Mono>{source.writerVersion}</Mono>.
+            Writer: little-gatsby <code>{source.writerVersion}</code>.
           </>
         )}
       </p>
-      {source.archive !== null && (
-        <p>
-          {source.archive === source.input
-            ? `Read from a temporary copy: ${source.location}`
-            : `Extracted from ${source.archive} to a temporary copy: ${source.location}`}
-        </p>
-      )}
-      {source.unpersistedBytes !== null && source.unpersistedBytes > 0 && (
+      {!!source.unpersistedBytes && (
         <p>
           {bytes(source.unpersistedBytes)} past the persisted length: a run wrote without persisting
           (crashed or still running); they are not shown.
@@ -82,39 +67,46 @@ function OfflineNote({ source }: { source: OfflineSource }) {
   )
 }
 
+/** a part of the data file: a swatch, its size and its share */
+function Part(props: { label: string; size: number; share?: number; swatch?: string }) {
+  return (
+    <span>
+      {props.swatch && (
+        <>
+          <i className={`swatch ${props.swatch}`} />{" "}
+        </>
+      )}
+      {props.label} <strong title={`${num(props.size)} bytes`}>{bytes(props.size)}</strong>
+      {props.share !== undefined && <span className="muted"> {percent(props.share)}</span>}
+    </span>
+  )
+}
+
 function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boolean }) {
   const live = logfile.fileEnd > 0 ? logfile.liveBytes / logfile.fileEnd : 0
   const structuresShare = logfile.maxStructures > 0 ? logfile.structures / logfile.maxStructures : 0
   return (
     <>
       <Section title="Data file">
-        <div className="bytes">
-          <div
-            className="bar"
-            role="img"
-            aria-label={`${percent(live)} live, ${percent(logfile.garbageShare)} garbage`}
-          >
-            <span className="bar-live" style={{ width: `${live * 100}%` }} />
-            <span className="bar-garbage" style={{ width: `${logfile.garbageShare * 100}%` }} />
-          </div>
-          <div className="legend">
-            <span>
-              <i className="swatch swatch-live" /> Live{" "}
-              <strong title={`${num(logfile.liveBytes)} bytes`}>{bytes(logfile.liveBytes)}</strong>{" "}
-              <span className="muted">{percent(live)}</span>
-            </span>
-            <span>
-              <i className="swatch swatch-garbage" /> Garbage{" "}
-              <strong title={`${num(logfile.garbage)} bytes`}>{bytes(logfile.garbage)}</strong>{" "}
-              <span className="muted">{percent(logfile.garbageShare)}</span>
-            </span>
-            <span>
-              {offline ? "Persisted" : "Written"}{" "}
-              <strong title={`${num(logfile.fileEnd)} bytes`}>{bytes(logfile.fileEnd)}</strong>
-            </span>
-          </div>
+        <div
+          className="bar"
+          role="img"
+          aria-label={`${percent(live)} live, ${percent(logfile.garbageShare)} garbage`}
+        >
+          <span className="live-bytes" style={{ width: `${live * 100}%` }} />
+          <span className="garbage" style={{ width: `${logfile.garbageShare * 100}%` }} />
         </div>
-        <Fields>
+        <div className="row legend">
+          <Part swatch="live-bytes" label="Live" size={logfile.liveBytes} share={live} />
+          <Part
+            swatch="garbage"
+            label="Garbage"
+            size={logfile.garbage}
+            share={logfile.garbageShare}
+          />
+          <Part label={offline ? "Persisted" : "Written"} size={logfile.fileEnd} />
+        </div>
+        <dl className="fields">
           {!offline && (
             <>
               <Field label="Pending writes">{num(logfile.pendingWrites)}</Field>
@@ -145,18 +137,18 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
             </Field>
           )}
           <Field label="Data id">
-            <Mono>{logfile.dataId ?? "–"}</Mono>
+            <code>{logfile.dataId ?? "–"}</code>
           </Field>
           <Field label="Snapshot id">
-            <Mono>{logfile.snapshotId ?? "–"}</Mono>
+            <code>{logfile.snapshotId ?? "–"}</code>
           </Field>
           <Field label="Directory">
-            <Mono>{logfile.dir}</Mono>
+            <code>{logfile.dir}</code>
           </Field>
-        </Fields>
+        </dl>
       </Section>
       <Section title="Files">
-        <Notice tone="info">
+        <Notice>
           {offline
             ? "The index files describe the persisted state, which this panel shows; records past the persisted length are not read."
             : "Develop persists on exit: the index files on disk describe the last persisted state; this panel shows the live store."}
@@ -164,68 +156,63 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
         {logfile.files.length === 0 ? (
           <p className="muted">The store directory does not exist yet.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Role</th>
-                  <th className="num">Size</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logfile.files.map((file) => (
-                  <tr key={file.name}>
-                    <td>
-                      <Mono>{file.name}</Mono>
-                    </td>
-                    <td>{file.role}</td>
-                    <td className="num" title={`${num(file.size)} bytes`}>
-                      {bytes(file.size)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table
+            head={
+              <>
+                <th>Name</th>
+                <th>Role</th>
+                <th className="num">Size</th>
+              </>
+            }
+          >
+            {logfile.files.map((file) => (
+              <tr key={file.name}>
+                <td>
+                  <code>{file.name}</code>
+                </td>
+                <td>{file.role}</td>
+                <td className="num" title={`${num(file.size)} bytes`}>
+                  {bytes(file.size)}
+                </td>
+              </tr>
+            ))}
+          </Table>
         )}
       </Section>
     </>
   )
 }
 
-function Types({ summary }: { summary: Summary }) {
-  const showIndex = summary.types.some((row) => row.typeIndex !== null)
+function Types({ summary: { types } }: { summary: Summary }) {
+  const showIndex = types.some((row) => row.typeIndex !== null)
   return (
-    <Section title={`Types (${num(summary.types.length)})`}>
-      {summary.types.length === 0 ? (
+    <Section title={`Types (${num(types.length)})`}>
+      {types.length === 0 ? (
         <p className="muted">No nodes yet.</p>
       ) : (
-        <div className="table-wrap">
-          <table className="rows-link">
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th className="num">Count</th>
-                {showIndex && <th className="num">Type index</th>}
+        <Table
+          link
+          head={
+            <>
+              <th>Type</th>
+              <th className="num">Count</th>
+              {showIndex && <th className="num">Type index</th>}
+            </>
+          }
+        >
+          {types.map((row) => {
+            const href = nodesHref({ type: row.type })
+            return (
+              <tr key={row.type} onClick={(event) => rowClick(event, href)}>
+                <td>
+                  <a href={href}>{row.type}</a>
+                </td>
+                <td className="num">{num(row.count)}</td>
+                {showIndex && <td className="num mono">{row.typeIndex ?? "–"}</td>}
               </tr>
-            </thead>
-            <tbody>
-              {summary.types.map((row) => {
-                const href = nodesHref({ type: row.type })
-                return (
-                  <tr key={row.type} onClick={(event) => rowClick(event, href)}>
-                    <td>
-                      <a href={href}>{row.type}</a>
-                    </td>
-                    <td className="num">{num(row.count)}</td>
-                    {showIndex && <td className="num mono">{row.typeIndex ?? "–"}</td>}
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+            )
+          })}
+        </Table>
       )}
     </Section>
   )

@@ -1,14 +1,13 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
 import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile"
 import pkg from "../package.json" with { type: "json" }
 import type { NodeRow, NodesPage, Summary, TypeRow } from "../src/protocol"
-import type { CheckReport } from "../src/offline/check"
 import { listenFailure } from "../src/offline/cli"
 import { parsePath } from "../src/offline/queries"
-import { TEMP_PREFIX } from "../src/offline/temp"
 import {
   binCommand,
   built,
@@ -21,9 +20,6 @@ import {
 import {
   expectUnchanged,
   makeSite,
-  makeStore,
-  membersOf,
-  packTgz,
   scratch,
   snapshot,
   testNode,
@@ -32,18 +28,17 @@ import {
 } from "./offline-helpers"
 
 // The little-gatsby-devtools commands over a store saved on disk (with an unpersisted tail, a torn
-// index-log tail and leftover files), as a site and as a .tgz: their human output, their --json
-// output, exit codes, and inputs that are never changed (checked after every case).
+// index-log tail and leftover files): their human output, their --json output, exit codes, and
+// inputs that are never changed (checked after every case).
 
-const { root, fresh, tmpDir, tempDirs } = scratch("cli")
+const { root, fresh } = scratch("cli")
 
 let site: Awaited<ReturnType<typeof makeSite>>
-let tgz: string
 /** inputs and their snapshots, compared after every case */
 const watched = new Map<string, Snapshot>()
 const watch = (target: string) => watched.set(target, snapshot(target))
 
-const run = (args: string[]) => cli(args, { tmpDir })
+const run = cli
 const json = <T>(result: CliResult): T => JSON.parse(result.stdout) as T
 
 beforeAll(async () => {
@@ -53,14 +48,11 @@ beforeAll(async () => {
     tornLog: true,
     leftovers: true,
   })
-  tgz = path.join(root, "cache.tgz")
-  fs.writeFileSync(tgz, packTgz(membersOf(site.cache, ".cache/")))
-  for (const input of [site.site, tgz]) watch(input)
+  watch(site.site)
 })
 
 afterEach(() => {
   for (const [target, before] of watched) expectUnchanged(before, target)
-  expect(tempDirs()).toEqual([])
 })
 
 /** a copy of the site's store, to break (watched) */
@@ -84,6 +76,7 @@ describe("stats", () => {
     expect(result.stdout).toMatch(new RegExp(`data-${site.dataId}\\s+\\S+ \\S+\\s+data`))
     expect(result.stdout).toMatch(/data-old-deadbeef\s+\S+ B\s+stale-data/)
     expect(result.stdout).toMatch(/index\.123\.tmp\s+\S+ B\s+temp/)
+    expect(result.stdout).toMatch(/\S\n$/)
   })
 
   it("prints the summary with --json", async () => {
@@ -99,7 +92,6 @@ describe("stats", () => {
     expect(summary.source).toEqual({
       mode: "offline",
       input: site.site,
-      archive: null,
       location: site.dir,
       readonly: true,
       writerVersion: "9.8.7",
@@ -285,7 +277,10 @@ describe("records that cannot be read", () => {
     const get = await run(["get", made.dir, "n150"])
     expect(get.code).toBe(1)
     expect(get.stdout).toMatch(/^id\s+n150\ntype\s+B\ndigest\s+digest-n150\nparent\s+n149\n/)
-    expect(get.stderr).toMatch(/^error: the value of "n150" cannot be read: .+ \(check --decode/m)
+    expect(get.stderr).toMatch(/^error: the value of "n150" cannot be read: .+$/m)
+    const getJson = await run(["get", made.dir, "n150", "--json"])
+    expect(getJson.code).toBe(1)
+    expect(json(getJson)).toMatchObject({ error: { code: "DECODE_FAILED" }, id: "n150", type: "B" })
 
     const exported = await run(["export", made.dir])
     expect(exported.code).toBe(1)
@@ -357,111 +352,6 @@ describe("export", () => {
   })
 })
 
-describe("check", () => {
-  it("reports the files' warnings and exits with 0 (1 with --strict)", async () => {
-    const result = await run(["check", site.site])
-    expect(result.code).toBe(0)
-    expect(result.stdout).toMatch(/^0 errors, 3 warnings\n/)
-    expect(result.stdout).toMatch(
-      /warning {2}LEFTOVER_FILES {2}2\n.*\n {2}data-old-deadbeef, index\.123\.tmp\n/,
-    )
-    expect(result.stdout).toMatch(/warning {2}UNPERSISTED_DATA {2}1\n/)
-    expect(result.stdout).toMatch(/checked 301 nodes \(level 1; --decode reads every value\)/)
-    expect((await run(["check", site.site, "--strict"])).code).toBe(1)
-
-    const report = json<CheckReport>(await run(["check", site.site, "--decode", "--json"]))
-    expect(report).toEqual({
-      ok: true,
-      level: 2,
-      nodes: 301,
-      errors: 0,
-      warnings: 3,
-      issues: [
-        {
-          code: "LEFTOVER_FILES",
-          severity: "warning",
-          message: expect.any(String),
-          ids: ["data-old-deadbeef", "index.123.tmp"],
-          count: 2,
-        },
-        expect.objectContaining({ code: "UNPERSISTED_DATA", severity: "warning", count: 1 }),
-      ],
-    })
-  })
-
-  it("passes a clean store, with --decode and --strict", async () => {
-    const clean = await makeStore(fresh("clean"), { nodes: 200 })
-    watch(clean.dir)
-    const result = await run(["check", clean.dir, "--decode", "--strict"])
-    expect(result.code).toBe(0)
-    expect(result.stdout).toMatch(/^ok\n\nchecked 201 nodes \(level 2\)/)
-  })
-
-  it("finds a missing parent (exit 1)", async () => {
-    const made = copyStore()
-    const writer = new LogFileDataStore({ dir: made.dir })
-    await writer.load()
-    writer.deleteNode(writer.getNode("n99")!)
-    await writer.persist()
-    writer.close()
-    watch(made.dir)
-    const result = await run(["check", made.dir, "--json"])
-    expect(result.code).toBe(1)
-    const report = json<CheckReport>(result)
-    expect(report.ok).toBe(false)
-    expect(report.issues[0]).toEqual({
-      code: "MISSING_PARENT",
-      severity: "error",
-      message: "nodes name a parent that does not exist (first: n100 → n99)",
-      ids: ["n100"],
-      count: 1,
-    })
-    const human = await run(["check", made.dir])
-    expect(human.stdout).toMatch(/^1 error, \d+ warnings\n\nerror {2}MISSING_PARENT {2}1\n/)
-  })
-
-  it("finds a value whose digest differs from the index with --decode", async () => {
-    const made = copyStore()
-    const reader = new LogFileDataStore({ dir: made.dir, readonly: true })
-    await reader.load()
-    const record = reader.inspect().record("n150")!
-    reader.close()
-    const file = path.join(made.dir, `data-${made.dataId}`)
-    const data = fs.readFileSync(file)
-    const bytes = data.subarray(record.offset!, record.offset! + record.size!)
-    // (the value's contentDigest: the last copy in the record, after the header's)
-    const at = bytes.lastIndexOf("digest-n150")
-    expect(at).toBeGreaterThan(bytes.indexOf("digest-n150"))
-    bytes.write("digest-x150", at)
-    fs.writeFileSync(file, data)
-    watch(made.dir)
-
-    expect((await run(["check", made.dir])).code).toBe(0)
-    const result = await run(["check", made.dir, "--decode", "--json"])
-    expect(result.code).toBe(1)
-    expect(json<CheckReport>(result).issues[0]).toMatchObject({
-      code: "DIGEST_MISMATCH",
-      severity: "error",
-      ids: ["n150"],
-      count: 1,
-      message: expect.stringContaining("n150: digest-x150 ≠ digest-n150"),
-    })
-  })
-})
-
-describe("archives", () => {
-  it("reads a .tgz from a temporary copy (stats, get, check)", async () => {
-    const summary = json<Summary>(await run(["stats", tgz, "--json"]))
-    expect(summary.nodes).toBe(301)
-    expect(summary.source).toMatchObject({ input: tgz, archive: tgz, writerVersion: "9.8.7" })
-    const source = summary.source as Extract<Summary["source"], { mode: "offline" }>
-    expect(source.location.startsWith(path.join(tmpDir, TEMP_PREFIX))).toBe(true)
-    const node = json<{ value: { i: number } }>(await run(["get", tgz, "n51", "--json"]))
-    expect(node.value.i).toBe(51)
-    expect((await run(["check", tgz, "--decode"])).code).toBe(0)
-  })
-})
-
 describe("inputs that cannot be opened", () => {
   it("exits with 2, the error as JSON with --json", async () => {
     const missing = fresh("nothing")
@@ -474,6 +364,24 @@ describe("inputs that cannot be opened", () => {
       error: { code: "NOT_FOUND", message: `${missing}: no such file or directory` },
     })
   })
+
+  it("exits with 2 for an archive: unpack it first", async () => {
+    const dir = fresh("archive")
+    fs.mkdirSync(dir)
+    const tgz = path.join(dir, "cache.tgz")
+    fs.writeFileSync(tgz, zlib.gzipSync("not unpacked"))
+    watch(dir)
+    for (const command of ["stats", "export"]) {
+      const result = await run([command, tgz, "--json"])
+      expect(result.code, command).toBe(2)
+      expect(json(result)).toEqual({
+        error: {
+          code: "ARCHIVE",
+          message: `${tgz}: an archive (gzip): the offline tools read a directory or store file: unpack it first (e.g. tar xzf "cache.tgz") and pass the folder`,
+        },
+      })
+    }
+  })
 })
 
 describe("usage", () => {
@@ -481,8 +389,9 @@ describe("usage", () => {
     const help = await run(["--help"])
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: little-gatsby-devtools <command> <input> [flags]")
-    for (const command of ["serve", "stats", "types", "nodes", "get", "export", "check"])
+    for (const command of ["serve", "stats", "types", "nodes", "get", "export"])
       expect(help.stdout).toMatch(new RegExp(`^  ${command} `, "m"))
+    expect(help.stdout).not.toMatch(/\bcheck\b|\.tgz|archive of/)
     const get = await run(["get", "--help"])
     expect(get.code).toBe(0)
     expect(get.stdout).toMatch(/^Usage: little-gatsby-devtools get <input> <id> \[flags\]/)
@@ -497,6 +406,7 @@ describe("usage", () => {
     expect(none.stderr).toContain("Usage: little-gatsby-devtools")
     for (const args of [
       ["frob", site.site],
+      ["check", site.site],
       ["stats"],
       ["stats", site.site, "--bogus"],
       ["serve", site.site, "--open", "--no-open"],
@@ -540,18 +450,18 @@ describe("usage", () => {
 })
 
 describe.runIf(built && hasBun)("CLI with Bun", () => {
-  it("runs stats, get and check, also on a .tgz (Bun)", async () => {
+  it("runs stats, get and export on a directory (Bun)", async () => {
     const home = fresh("bun-home")
     const options = { runtime: "Bun" as const, home }
     const stats = await runCli(["stats", site.site, "--json"], options)
     expect(stats.code).toBe(0)
     expect(JSON.parse(stats.stdout)).toMatchObject({ nodes: 301, source: { mode: "offline" } })
-    const node = await runCli(["get", tgz, "n51", "--json"], options)
+    const node = await runCli(["get", site.cache, "n51", "--json"], options)
     expect(node.code).toBe(0)
     expect(JSON.parse(node.stdout).value).toMatchObject({ id: "n51", i: 51 })
-    const check = await runCli(["check", tgz, "--decode", "--json"], options)
-    expect(check.code).toBe(0)
-    expect(JSON.parse(check.stdout)).toMatchObject({ ok: true, level: 2, nodes: 301 })
+    const exported = await runCli(["export", site.dir, "--type", "C"], options)
+    expect(exported.code).toBe(0)
+    expect(JSON.parse(exported.stdout)).toMatchObject({ id: "late" })
     expect((await runCli(["get", site.site, "u0"], options)).code).toBe(1)
     expect(fs.readdirSync(path.join(home, "tmp"))).toEqual([])
   })
