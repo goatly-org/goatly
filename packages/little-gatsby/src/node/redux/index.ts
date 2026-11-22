@@ -3,9 +3,19 @@ import { createSelfContainedNodeCodec } from "../datastore/codec"
 import type { Node } from "../types"
 import { resetNodeChanges } from "./node-changes"
 import { reduce } from "./reducers"
-import { initialState, type Action, type State } from "./state"
+import type { Action, ActionOf, ActionType, PluginAction } from "./actions"
+import { initialState, type State } from "./state"
 
-export type { Action, SchemaCustomizationState, State } from "./state"
+export type {
+  Action,
+  ActionBase,
+  ActionMap,
+  ActionOf,
+  ActionPlugin,
+  ActionType,
+  PluginAction,
+} from "./actions"
+export type { SchemaCustomizationState, State } from "./state"
 export { deepMerge } from "./reducers"
 export {
   clearChangedNodeTypes,
@@ -28,15 +38,14 @@ class GatsbyEmitter extends EventEmitter {}
 export const emitter = new GatsbyEmitter()
 emitter.setMaxListeners(1000)
 
-type ActionListener = (action: Action) => void
 /** listeners of little-gatsby itself, which stay attached when the store is reset */
-const internalActionListeners: Array<[type: string, listener: ActionListener]> = []
+const internalActionListeners: Array<[type: string, listener: (action: any) => void]> = []
 
 /**
  * Listens to actions of a type for as long as the process runs: unlike `emitter.on`, the listener
  * stays attached when the store is reset (`resetStore` detaches the listeners plugins added).
  */
-export function onAction(type: string, listener: ActionListener) {
+export function onAction<T extends ActionType>(type: T, listener: (action: ActionOf<T>) => void) {
   internalActionListeners.push([type, listener])
   emitter.on(type, listener)
 }
@@ -49,12 +58,19 @@ type Listener = () => void
 let listeners: readonly Listener[] = []
 
 type Thunk<R = unknown> = (dispatch: Dispatch, getState: () => State) => R
+/**
+ * Like Gatsby's store (redux-thunk and redux-multi): an action, an array of actions or a thunk.
+ * The payload and fields of little-gatsby's action types are checked; other types (plugins' own)
+ * only reach listeners.
+ */
 interface Dispatch {
   <R>(thunk: Thunk<R>): R
-  <A extends Action | Action[]>(action: A): A
+  (action: Action): Action
+  (actions: Action[]): Action[]
+  <T extends string>(action: PluginAction<T>): PluginAction<T>
 }
 
-function assertAction(action: unknown): asserts action is Action {
+function assertAction(action: unknown): asserts action is Action | PluginAction {
   if (action === null || typeof action !== "object")
     throw new TypeError(`Actions must be objects, arrays of actions or functions, got ${action}`)
   if (typeof (action as Action).type !== "string")
@@ -66,7 +82,12 @@ function assertAction(action: unknown): asserts action is Action {
 function dispatchOne(action: unknown) {
   assertAction(action)
   reduce(state, action)
-  emitter.emit(action.type, action.deferDigest === true ? listenerAction(action) : action)
+  emitter.emit(
+    action.type,
+    action.type === "ADD_CHILD_NODE_TO_PARENT_NODE" && action.deferDigest === true
+      ? listenerAction(action as ActionOf<"ADD_CHILD_NODE_TO_PARENT_NODE">)
+      : action,
+  )
   const current = listeners
   for (let i = 0; i < current.length; i++) current[i]()
 }
@@ -77,11 +98,13 @@ function dispatchOne(action: unknown) {
  * object made when it is first read, never the working copy itself (that one changes with later
  * links, and changing it would change the stored node).
  */
-function listenerAction(action: Action): Action {
-  const { payload: work, deferDigest: _, ...rest } = action as Action & { payload: Node }
+function listenerAction(
+  action: ActionOf<"ADD_CHILD_NODE_TO_PARENT_NODE">,
+): ActionOf<"ADD_CHILD_NODE_TO_PARENT_NODE"> {
+  const { payload: work, deferDigest: _, ...rest } = action
   const linked = work.children.length
   let node: Node | undefined
-  return Object.defineProperty(rest, "payload", {
+  return Object.defineProperty(rest as typeof action, "payload", {
     enumerable: true,
     configurable: true,
     get: () => (node ??= snapshotOf(work, linked)),
@@ -120,15 +143,16 @@ function snapshotOf(work: Node, linked: number): Node {
  * A tiny redux compatible store. Supports dispatching arrays of actions and thunks,
  * like Gatsby's store (which uses redux-thunk + multi middleware).
  */
-const dispatch: Dispatch = (action: Action | Action[] | Thunk): any => {
+const dispatch = ((action: Action | PluginAction | Action[] | Thunk): unknown => {
   if (typeof action === "function") return action(dispatch, getState)
   if (Array.isArray(action)) {
+    // (each dispatched on its own: also nested arrays and thunks, like redux-multi)
     for (const a of action) dispatch(a)
     return action
   }
   dispatchOne(action)
   return action
-}
+}) as Dispatch
 
 function getState(): State {
   return state

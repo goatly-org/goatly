@@ -1,10 +1,10 @@
 import { getDataStore } from "../datastore"
-import type { Node, Page } from "../types"
+import type { Action, ActionOf, ActionType, PluginAction } from "./actions"
 import { recordNodeChange, recordNodeDelete } from "./node-changes"
-import { initialState, type Action, type State } from "./state"
+import { initialState, type State } from "./state"
 
-/** Changes the state in place for one action type. */
-type Reducer = (s: State, action: Action) => void
+/** Changes the state in place for actions of these types. */
+type Reducer<T extends ActionType> = (s: State, action: ActionOf<T>) => void
 
 /** fromPath → JSON of the redirects stored for it, per state (identical redirects are stored once) */
 const redirectIndexes = new WeakMap<State, Map<string, Set<string>>>()
@@ -13,23 +13,29 @@ const redirectIndexes = new WeakMap<State, Map<string, Set<string>>>()
 const storedTypeOf = (id: string | undefined) =>
   id === undefined ? undefined : getDataStore().getNodeType?.(id)
 
-const setNodeField: Reducer = (s, action) => {
-  const node = action.payload as Node
+const setNodeField: Reducer<"ADD_FIELD_TO_NODE" | "ADD_CHILD_NODE_TO_PARENT_NODE"> = (
+  _s,
+  action,
+) => {
+  const node = action.payload
   const previousType = storedTypeOf(node?.id)
   getDataStore().setNode(node)
   // (deferDigest: the payload is the store's working copy)
-  recordNodeChange(node, previousType, action.deferDigest === true)
+  recordNodeChange(node, previousType, "deferDigest" in action && action.deferDigest === true)
 }
 
-const setBabel: Reducer = (s, action) => {
-  const stage = (action.payload?.stage as string) ?? "develop"
+const setBabel: Reducer<"SET_BABEL_OPTIONS" | "SET_BABEL_PLUGIN" | "SET_BABEL_PRESET"> = (
+  s,
+  action,
+) => {
+  const stage = action.payload?.stage ?? "develop"
   const entry = (s.babelrc.stages[stage] ??= { plugins: [], presets: [], options: {} })
   if (action.type === "SET_BABEL_OPTIONS") Object.assign(entry.options, action.payload.options)
   else if (action.type === "SET_BABEL_PLUGIN") entry.plugins.push(action.payload)
   else entry.presets.push(action.payload)
 }
 
-const reducers: Record<string, Reducer> = {
+const reducers: { [T in ActionType]?: Reducer<T> } = {
   SET_PROGRAM(s, action) {
     s.program = { ...s.program, ...action.payload }
   },
@@ -41,8 +47,8 @@ const reducers: Record<string, Reducer> = {
   },
 
   CREATE_NODE(s, action) {
-    const node = action.payload as Node
-    const oldNode = action.oldNode as Node | undefined
+    const node = action.payload
+    const oldNode = action.oldNode
     // (a retyped node leaves its old type too, also when dispatched without oldNode)
     const previousType = oldNode?.internal?.type ?? storedTypeOf(node?.id)
     getDataStore().setNode(node, oldNode)
@@ -54,7 +60,7 @@ const reducers: Record<string, Reducer> = {
   ADD_FIELD_TO_NODE: setNodeField,
   ADD_CHILD_NODE_TO_PARENT_NODE: setNodeField,
   DELETE_NODE(s, action) {
-    const node = action.payload as Node | undefined
+    const node = action.payload
     if (!node) return
     // the stored type counts (the payload may be a copy), read before the delete
     const storedType = storedTypeOf(node.id)
@@ -63,11 +69,11 @@ const reducers: Record<string, Reducer> = {
     s.nodesTouched.delete(node.id)
   },
   TOUCH_NODE(s, action) {
-    s.nodesTouched.add(action.payload as string)
+    s.nodesTouched.add(action.payload)
   },
 
   CREATE_PAGE(s, action) {
-    const page = action.payload as Page
+    const page = action.payload
     s.pages.set(page.path, page)
     let component = s.components.get(page.componentPath)
     if (!component) {
@@ -110,7 +116,7 @@ const reducers: Record<string, Reducer> = {
   },
 
   CREATE_TYPES(s, action) {
-    const types = Array.isArray(action.payload) ? action.payload : [action.payload]
+    const types: unknown[] = Array.isArray(action.payload) ? action.payload : [action.payload]
     for (const typeOrTypeDef of types)
       s.schemaCustomization.types.push({ typeOrTypeDef, plugin: action.plugin ?? undefined })
   },
@@ -181,8 +187,11 @@ const reducers: Record<string, Reducer> = {
  * Applies an action to the state (in place). Actions without a reducer (e.g. BOOTSTRAP_FINISHED,
  * or plugins' own) only reach listeners.
  */
-export function reduce(s: State, action: Action) {
-  if (Object.hasOwn(reducers, action.type)) reducers[action.type](s, action)
+export function reduce(s: State, action: Action | PluginAction) {
+  if (!Object.hasOwn(reducers, action.type)) return
+  // (the action has the reducer's type: a known type's action is checked when it is dispatched)
+  const reducer = reducers[action.type as ActionType] as Reducer<ActionType>
+  reducer(s, action as Action)
 }
 
 export function deepMerge(target: any, source: any): any {

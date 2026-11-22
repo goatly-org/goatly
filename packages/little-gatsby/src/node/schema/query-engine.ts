@@ -65,7 +65,7 @@ const NODE_ACTIONS = [
   "DELETE_NODE",
   "ADD_FIELD_TO_NODE",
   "ADD_CHILD_NODE_TO_PARENT_NODE",
-]
+] as const
 // (onAction: they stay attached when the store is reset)
 for (const t of NODE_ACTIONS) onAction(t, bump)
 onAction("SET_SCHEMA", bumpAll)

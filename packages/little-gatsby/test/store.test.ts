@@ -8,6 +8,7 @@ import {
   onAction,
   resetStore,
   store,
+  type Action,
 } from "../src/node/redux"
 import { freshState } from "./helpers"
 
@@ -24,7 +25,7 @@ describe("store", () => {
   it("dispatches arrays of actions and thunks", () => {
     const seen: string[] = []
     const unsubscribe = store.subscribe(() => seen.push("tick"))
-    const actions = [
+    const actions: Action[] = [
       { type: "SET_PROGRAM", payload: { port: 1 } },
       { type: "SET_PROGRAM", payload: { host: "h" } },
     ]
@@ -44,6 +45,23 @@ describe("store", () => {
     expect(() => store.dispatch({ payload: 1 } as any)).toThrow(/string "type"/)
     expect(() => store.dispatch([{ type: 1 }] as any)).toThrow(TypeError)
     expect(() => store.subscribe("nope" as any)).toThrow(TypeError)
+  })
+
+  it("checks the payload and fields of little-gatsby's action types", () => {
+    // (type checks only: never called)
+    const typeChecks = (type: string) => {
+      // @ts-expect-error a misspelled payload field
+      store.dispatch({ type: "END_JOB_V2", payload: { jobContentDigst: "x", result: 1 } })
+      // @ts-expect-error a misspelled action field
+      store.dispatch({ type: "TOUCH_NODE", payload: "id", typName: "X" })
+      // @ts-expect-error a type only known as a string could be one of little-gatsby's
+      store.dispatch({ type, payload: 1 })
+      // @ts-expect-error the state has no index signature
+      void store.getState().redirect
+      // plugins' own action types are not checked
+      store.dispatch({ type: "MY_PLUGIN_ACTION", anything: 1 })
+    }
+    expect(typeChecks).toBeTypeOf("function")
   })
 
   it("passes actions without a reducer on to listeners", () => {
@@ -89,11 +107,11 @@ describe("store", () => {
     const internal = vi.fn()
     const plugin = vi.fn()
     const subscriber = vi.fn()
-    onAction("RESET_TEST", internal)
-    emitter.on("RESET_TEST", plugin)
+    onAction("BOOTSTRAP_FINISHED", internal)
+    emitter.on("BOOTSTRAP_FINISHED", plugin)
     store.subscribe(subscriber)
     resetStore()
-    store.dispatch({ type: "RESET_TEST" })
+    store.dispatch({ type: "BOOTSTRAP_FINISHED" })
     expect(internal).toHaveBeenCalledTimes(1)
     expect(plugin).not.toHaveBeenCalled()
     expect(subscriber).not.toHaveBeenCalled()

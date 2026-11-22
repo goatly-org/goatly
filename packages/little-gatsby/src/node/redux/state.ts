@@ -46,14 +46,6 @@ export interface State {
   nodesTouched: Set<string>
   /** Kept for plugins poking at legacy state */
   nodes?: Map<string, Node>
-  [key: string]: unknown
-}
-
-export interface Action {
-  type: string
-  payload?: any
-  plugin?: { name: string; [key: string]: unknown } | null
-  [key: string]: unknown
 }
 
 export function initialState(): State {

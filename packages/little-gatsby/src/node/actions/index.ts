@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { getDataStore, getNode, nodeTypeOf } from "../datastore"
-import { store, type Action } from "../redux"
+import { store, type Action, type ActionMap, type ActionOf } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
 import { createContentDigest } from "../utils/content-digest"
@@ -601,20 +601,25 @@ export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlu
 // Misc actions
 // ---------------------------------------------------------------------------
 
-const simple = (type: string) => (payload: unknown, plugin?: ActionPlugin | null) =>
-  store.dispatch({ type, plugin, payload })
+/** an action plugins dispatch with just a payload (unchecked: it comes from a plugin) */
+const simple =
+  <T extends "SET_PLUGIN_STATUS" | "SET_WEBPACK_CONFIG" | "REPLACE_WEBPACK_CONFIG">(type: T) =>
+  (payload: ActionMap[T]["payload"], plugin?: ActionPlugin | null) =>
+    store.dispatch({ type, plugin, payload } as ActionOf<T> as Action)
 
 const babelStageWarned = new Set<string>()
-const babelAction = (type: string) => (payload: any, plugin?: ActionPlugin | null) => {
-  const key = `${plugin?.name}:${type}`
-  if (!babelStageWarned.has(key)) {
-    babelStageWarned.add(key)
-    reporter.verbose(
-      `${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`,
-    )
+const babelAction =
+  <T extends "SET_BABEL_OPTIONS" | "SET_BABEL_PLUGIN" | "SET_BABEL_PRESET">(type: T) =>
+  (payload: ActionMap[T]["payload"], plugin?: ActionPlugin | null) => {
+    const key = `${plugin?.name}:${type}`
+    if (!babelStageWarned.has(key)) {
+      babelStageWarned.add(key)
+      reporter.verbose(
+        `${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`,
+      )
+    }
+    store.dispatch({ type, plugin, payload } as ActionOf<T> as Action)
   }
-  store.dispatch({ type, plugin, payload })
-}
 
 const jobsV1Reported = new Set<string>()
 /** Gatsby's Jobs API v1 (deprecated since Gatsby 2 for createJobV2) only reported progress: a no-op here */
