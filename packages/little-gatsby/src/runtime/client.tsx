@@ -422,6 +422,9 @@ export async function startClient() {
       if (!initialRenderDone) {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
+        // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
+        // a previous location, before onInitialClientRender
+        runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
         initialScroll(loc)
         return

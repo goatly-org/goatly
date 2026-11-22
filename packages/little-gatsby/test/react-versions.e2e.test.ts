@@ -354,7 +354,8 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
             noReload: w.__noReload,
           }
         })
-        expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 1, noReload: true })
+        // (the first page's onRouteUpdate, then the navigation's)
+        expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 2, noReload: true })
         await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
         // back: the previous Head again, the about attributes are gone
         await page.goBack()
