@@ -194,9 +194,6 @@ importers:
 
   packages/little-gatsby-devtools:
     dependencies:
-      '@devframes/agentic':
-        specifier: 1.4.0
-        version: 1.4.0(crossws@0.4.17(srvx@1.0.8))(devframe@1.4.0)
       devframe:
         specifier: 1.4.0
         version: 1.4.0(@devframes/agentic@1.4.0)(cac@7.1.0)(srvx@1.0.8)

@@ -3,8 +3,8 @@
 A [Vite DevTools](https://github.com/vitejs/devtools) "Datastore" panel for `little-gatsby develop`:
 the live node store's counts, types, nodes, each node's record, parent, children and value, and for
 the built-in logfile store also records, bytes, pending writes and the decoded-node cache. For
-logfile stores saved on disk it adds a CLI, the same panel without develop and an MCP server. Both
-read the store and never change it.
+logfile stores saved on disk it adds a CLI and the same panel without develop. Both read the store
+and never change it.
 
 ## Install and wire up
 
@@ -96,7 +96,6 @@ of one.
 | `get <input> <id>` | a node's metadata and its value as JSON (`--path a.b[0]`) |
 | `export <input>`   | every node as NDJSON on stdout, in insertion order        |
 | `check <input>`    | the store's consistency (`--decode`: every value too)     |
-| `mcp <input>`      | an MCP server on stdio ([below](#mcp))                    |
 
 ```bash
 little-gatsby-devtools get .cache 'SitePage /about/' --path pageContext
@@ -117,21 +116,3 @@ The panel of develop over the saved store, with an "offline" badge and no live u
 `localhost:9871` (`--port`). It asks for the one-time code; the browser it opens gets the code in
 its URL. devframe keeps trusted browsers in `~/.lg-datastore` and registers the running server in
 `~/.devframe/instances`.
-
-### MCP
-
-```bash
-claude mcp add lg-datastore -- npx little-gatsby-devtools mcp ./staging-cache
-```
-
-```json
-{
-  "mcpServers": {
-    "lg-datastore": { "command": "npx", "args": ["little-gatsby-devtools", "mcp", ".cache"] }
-  }
-}
-```
-
-Read-only tools on the store given at startup: `lg-datastore_stats`, `lg-datastore_nodes`,
-`lg-datastore_node` and `lg-datastore_check`. Node values are JSON cut at `maxBytes`. stdout carries
-only JSON-RPC; the server stops when its stdin closes.

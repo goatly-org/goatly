@@ -14,7 +14,7 @@ import {
 } from "../protocol"
 import type { OfflineSource } from "./open"
 
-// The queries of the CLI and the MCP server over a store opened offline: plain JSON results, built
+// The queries of the CLI over a store opened offline: plain JSON results, built
 // on the panel's handlers (src/handlers.ts). Bad arguments throw `BAD_INPUT: …` errors, a missing
 // path `NOT_FOUND: …`, as the handlers do, a value that cannot be read an `UnreadableNode`.
 

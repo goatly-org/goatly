@@ -481,7 +481,7 @@ describe("usage", () => {
     const help = await run(["--help"])
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: little-gatsby-devtools <command> <input> [flags]")
-    for (const command of ["serve", "stats", "types", "nodes", "get", "export", "check", "mcp"])
+    for (const command of ["serve", "stats", "types", "nodes", "get", "export", "check"])
       expect(help.stdout).toMatch(new RegExp(`^  ${command} `, "m"))
     const get = await run(["get", "--help"])
     expect(get.code).toBe(0)

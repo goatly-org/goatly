@@ -52,7 +52,7 @@ const STORE_WRITES = [
   "pendingNode",
 ]
 /** modules that may load devframe at runtime (reached from cli.ts by a dynamic import only) */
-const DEVFRAME_USERS = new Set(["serve.ts", "mcp.ts"])
+const DEVFRAME_USERS = new Set(["serve.ts"])
 
 /** a createRequire() of open.ts only resolves (`createRequire(…).resolve(` or a const of it) */
 function onlyResolves(source: string, index: number): boolean {
@@ -115,7 +115,7 @@ function violations(name: string, source: string): string[] {
       report(index, `runtime import of "${specifier}"`)
     if (/^little-gatsby(\/|$)/.test(specifier) && !typeOnly)
       report(index, `static runtime import of "${specifier}" (core is loaded by open.ts)`)
-    if (/^\.\/(serve|mcp)$/.test(specifier) && !typeOnly)
+    if (specifier === "./serve" && !typeOnly)
       report(index, `static import of "${specifier}" (devframe for every command)`)
   }
   for (const { index, what } of indirectFs(code))
@@ -125,7 +125,7 @@ function violations(name: string, source: string): string[] {
   for (const m of code.matchAll(/\bimport\s*\(/g)) {
     const arg = argsAt(code, m.index + m[0].length - 1).trim()
     const ok =
-      (name === "cli.ts" && /^["']\.\/(serve|mcp)["']$/.test(arg)) ||
+      (name === "cli.ts" && /^["']\.\/serve["']$/.test(arg)) ||
       (name === "open.ts" && /^(["']little-gatsby\/node["']|pathToFileURL\()/.test(arg))
     if (!ok) report(m.index, `import(${arg})`)
   }
@@ -190,7 +190,6 @@ describe.runIf(built)("guard: the built package", () => {
     for (const [file, code] of chunks)
       for (const banned of [
         "createDevServer",
-        "createMcpServer",
         "new LogFileDataStore",
         "openOffline",
         "devframe/adapters",
@@ -200,20 +199,19 @@ describe.runIf(built)("guard: the built package", () => {
         expect(code, `${file}: ${banned}`).not.toContain(banned)
   })
 
-  it("loads devframe in the CLI only for serve and mcp (dynamic imports)", () => {
+  it("loads devframe in the CLI only for serve (a dynamic import)", () => {
     const eager = graph("cli.js", false)
     const modules = [...eager.values()].flatMap(modulesOf)
     expect(modules).toEqual(expect.arrayContaining(["src/offline/cli.ts", "src/offline/open.ts"]))
-    expect(modules.filter((m) => /offline\/(serve|mcp)\.ts$/.test(m))).toEqual([])
+    expect(modules).not.toContain("src/offline/serve.ts")
     for (const [file, code] of eager) {
       expect(code, file).not.toMatch(/from\s*"(devframe|@devframes\/)/)
-      expect(code, file).not.toMatch(/createDevServer|createMcpServer/)
+      expect(code, file).not.toMatch(/createDevServer/)
     }
     const all = [...graph("cli.js", true).values()]
     expect(all.flatMap(modulesOf)).toEqual(
-      expect.arrayContaining(["src/offline/serve.ts", "src/offline/mcp.ts", "src/devframe.ts"]),
+      expect.arrayContaining(["src/offline/serve.ts", "src/devframe.ts"]),
     )
     expect(all.some((code) => code.includes('from "devframe/adapters/dev"'))).toBe(true)
-    expect(all.some((code) => code.includes('from "devframe/adapters/mcp"'))).toBe(true)
   })
 })

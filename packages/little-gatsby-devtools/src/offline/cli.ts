@@ -527,21 +527,6 @@ const COMMANDS: Record<string, Command> = {
       )
     },
   },
-
-  mcp: {
-    usage: "mcp <input>",
-    summary: "an MCP server on stdio for coding agents (read-only tools)",
-    options: { core: { type: "string" } },
-    help: [["--core <dir>", "load little-gatsby from this installation"]],
-    positionals: [1, 1],
-    store: false,
-    async run(ctx) {
-      // stdout belongs to JSON-RPC: everything else goes to stderr (before anything is loaded)
-      console.log = console.info = console.debug = console.error
-      const { runMcp } = await import("./mcp")
-      return runMcp(ctx.args[0]!, { core: ctx.flags.core as string | undefined })
-    },
-  },
 }
 
 /** an error: {"error"} on stdout with --json, a message on stderr */
@@ -610,10 +595,7 @@ function commandUsage(name: string, command: Command): string {
   const flags = command.store ? [...command.help, ...STORE_HELP] : command.help
   return (
     `Usage: ${NAME} ${command.usage}${flags.length ? " [flags]" : ""}\n\n${command.summary}\n` +
-    (flags.length ? `\nFlags:\n${fields(flags)}` : "") +
-    (name === "mcp"
-      ? `\nE.g. claude mcp add lg-datastore -- npx ${NAME} mcp ./staging-cache\n`
-      : "")
+    (flags.length ? `\nFlags:\n${fields(flags)}` : "")
   )
 }
 
