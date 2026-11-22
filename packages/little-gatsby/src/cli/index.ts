@@ -16,15 +16,74 @@ Commands:
   build              Build the site for production
   serve              Serve the production build
   clean              Wipe the .cache and public directories
+  info               Print environment details for bug reports
 
 Options:
   -H, --host <host>  Host (develop/serve)          [default: localhost]
   -p, --port <port>  Port (develop: 8000, serve: 9000)
       --prefix-paths Build/serve with the configured pathPrefix
       --verbose      Verbose logging
+      --json         Print "info" as JSON
   -o, --open         Open the site in the browser (develop/serve)
   -h, --help         Show help
+  -v, --version      Show the version
 `
+
+const OPTIONS = {
+  host: { type: "string", short: "H" },
+  port: { type: "string", short: "p" },
+  "prefix-paths": { type: "boolean" },
+  verbose: { type: "boolean" },
+  open: { type: "boolean", short: "o" },
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "v" },
+  json: { type: "boolean" },
+  https: { type: "boolean", short: "S" },
+} as const
+
+const COMMANDS = ["develop", "build", "serve", "clean", "info"]
+
+/** options parseArgs collected although nobody declared them (it runs with `strict: false`) */
+export function unknownOptions(values: Record<string, unknown>): string[] {
+  return Object.keys(values)
+    .filter((name) => !(name in OPTIONS))
+    .map((name) => (name.length === 1 ? `-${name}` : `--${name}`))
+}
+
+/** the closest command to a mistyped one (at most 2 edits away), for "did you mean" hints */
+export function suggestCommand(input: string): string | undefined {
+  let best: { command: string; distance: number } | undefined
+  for (const command of COMMANDS) {
+    const distance = editDistance(input.toLowerCase(), command)
+    if (distance <= 2 && (!best || distance < best.distance)) best = { command, distance }
+  }
+  return best?.command
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i]
+    for (let j = 1; j <= b.length; j++)
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      )
+    previous = current
+  }
+  return previous[b.length]
+}
+
+function packageVersion(): string {
+  // src/cli/index.ts and dist/cli/index.js are both two directories below the package root
+  const file = new URL("../../package.json", import.meta.url)
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")).version
+  } catch {
+    return "unknown"
+  }
+}
 
 async function loadReporterModule(directory: string, specifier: string) {
   const { importModule, normalizeModuleExports } = await import("../node/loader/import-module")
@@ -44,21 +103,26 @@ export async function run(argv: string[]) {
     args: argv,
     allowPositionals: true,
     strict: false,
-    options: {
-      host: { type: "string", short: "H" },
-      port: { type: "string", short: "p" },
-      "prefix-paths": { type: "boolean" },
-      verbose: { type: "boolean" },
-      open: { type: "boolean", short: "o" },
-      help: { type: "boolean", short: "h" },
-      https: { type: "boolean", short: "S" },
-    },
+    options: OPTIONS,
   })
   const command = positionals[0]
+  if (values.version) {
+    console.log(packageVersion())
+    process.exit(0)
+  }
   if (values.help || !command) {
     console.log(HELP)
     process.exit(command ? 0 : 1)
   }
+  if (!COMMANDS.includes(command)) {
+    const suggestion = suggestCommand(command)
+    console.error(
+      `Unknown command "${command}".${suggestion ? ` Did you mean "${suggestion}"?` : ""} Run "little-gatsby --help" for the list of commands.`,
+    )
+    process.exit(1)
+  }
+  for (const option of unknownOptions(values))
+    reporter.warn(`Unknown option ${option}. It will be ignored.`)
   const directory = process.cwd()
   const verbose = !!values.verbose
   if (verbose) reporter.setVerbose(true)
@@ -140,9 +204,12 @@ export async function run(argv: string[]) {
         reporter.success("Deleted .cache and public directories")
         break
       }
-      default:
-        console.log(HELP)
-        process.exit(1)
+      case "info": {
+        const { collectInfo, formatInfo } = await import("../node/info")
+        const info = collectInfo(directory)
+        process.stdout.write(values.json ? JSON.stringify(info, null, 2) + "\n" : formatInfo(info))
+        break
+      }
     }
   } catch (e) {
     reporter.panic(e)
