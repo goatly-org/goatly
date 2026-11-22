@@ -55,6 +55,11 @@ type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
 let currentSchema: GraphQLSchema | null = null
 let currentComposer: SchemaComposer<any> | null = null
+/**
+ * The resolver context (createResolverContext) the current schema was built with: queries keep it
+ * while createSchemaCustomization runs again (develop's /__refresh clears the customization first)
+ */
+let currentContext: Record<string, unknown> | null = null
 
 export function getSchema(): GraphQLSchema {
   if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
@@ -519,6 +524,7 @@ export function setInferenceBaseline(metadata: Map<string, TypeMetadata> | undef
 export async function buildSchema(): Promise<GraphQLSchema> {
   resetInferenceMemo()
   const state = store.getState()
+  const context = state.schemaCustomization.context
   const sc = new SchemaComposer<any>()
   addBuiltInTypes(sc)
   const extensions: Record<string, FieldExtension> = {
@@ -646,6 +652,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   const schema = sc.buildSchema()
   currentSchema = schema
   currentComposer = sc
+  currentContext = context
   store.dispatch({ type: "SET_SCHEMA", payload: schema })
   store.dispatch({ type: "SET_SCHEMA_COMPOSER", payload: sc })
   return schema
@@ -653,7 +660,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
 
 /** Creates the GraphQL context passed to resolvers. */
 export function createGraphQLContext(path?: string, dependencies?: QueryDependencies) {
-  const customContext = store.getState().schemaCustomization.context
+  const customContext = currentContext ?? store.getState().schemaCustomization.context
   const nodeModel = new LocalNodeModel({ schema: getSchema, customContext }).withContext({
     path,
     dependencies,
