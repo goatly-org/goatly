@@ -366,8 +366,8 @@ async function loadSiteAndPlugins(
 
 /**
  * Runs Gatsby's bootstrap sequence:
- * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap → sourceNodes →
- * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
+ * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap →
+ * createSchemaCustomization → sourceNodes → schema (setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
@@ -489,6 +489,14 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
 
+  // Like Gatsby: before sourcing, so plugins define their types (createTypes, field extensions,
+  // third-party schemas) before any node is created – e.g. a source plugin reading them in
+  // sourceNodes, or onCreateNode of a transformer that relies on them.
+  activity = reporter.activityTimer("createSchemaCustomization")
+  activity.start()
+  await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
+  activity.end()
+
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
   store.getState().nodesTouched.clear()
@@ -504,7 +512,6 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 
   activity = reporter.activityTimer("building schema")
   activity.start()
-  await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
   await buildSchema()
   activity.end()
 
