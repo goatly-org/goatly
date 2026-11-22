@@ -57,6 +57,31 @@ describe("schema", () => {
     expect(scanned.filter((t) => t === "A" || t === "B")).toEqual([])
   })
 
+  it("sanitizes field names that start with __ (e.g. __typename), like Gatsby", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(
+      node("Remote", "r1", {
+        __typename: "RemotePost",
+        __meta_info: "m",
+        author: { __typename: "RemoteAuthor", name: "Ada" },
+        "1st": 1,
+      }),
+    )
+    const data = await q(`{
+      remote(id: { eq: "r1" }) { _xtypename _xmetaxinfo _1st author { _xtypename name } }
+      allRemote(filter: { _xtypename: { eq: "RemotePost" } }, sort: { author: { _xtypename: ASC } }) {
+        nodes { id }
+      }
+    }`)
+    expect(data.remote).toEqual({
+      _xtypename: "RemotePost",
+      _xmetaxinfo: "m",
+      _1st: 1,
+      author: { _xtypename: "RemoteAuthor", name: "Ada" },
+    })
+    expect(data.allRemote.nodes).toEqual([{ id: "r1" }])
+  })
+
   it("filters interface queries with the implementing types' resolvers (own cache entries)", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Author", "a1", { name: "Ada" }))

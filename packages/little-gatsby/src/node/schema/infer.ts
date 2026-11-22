@@ -146,10 +146,15 @@ export function collectTypeMetadata(typeName: string): TypeMetadata {
   return meta
 }
 
-const VALID_NAME = /^[_a-zA-Z][_a-zA-Z0-9]*$/
+/**
+ * A GraphQL field name for a data key, like Gatsby's `createFieldName`: invalid characters become
+ * `_`, a leading digit gets a `_` prefix, and names starting with `__` (reserved for GraphQL's
+ * introspection, e.g. `__typename` in data from a GraphQL API) keep one `_` and the other `_` become
+ * `x` (`__typename` → `_xtypename`).
+ */
 export function createFieldName(key: string): string {
-  if (VALID_NAME.test(key)) return key
   let name = key.replace(/[^_a-zA-Z0-9]/g, "_")
+  if (name.startsWith("__")) name = name.replace(/_/g, (char, index) => (index === 0 ? char : "x"))
   if (/^[0-9]/.test(name)) name = `_${name}`
   return name
 }
