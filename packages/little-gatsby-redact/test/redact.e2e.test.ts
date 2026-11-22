@@ -338,11 +338,13 @@ describe("e2e: Redact", () => {
           noReload: w.__noReload,
         }
       })
-      expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 1, noReload: true })
+      // (the first page's onRouteUpdate, then the navigation's)
+      expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 2, noReload: true })
       // Gatsby's browser APIs run after the effects of the page
       expect(await page.evaluate(() => (window as any).__order)).toEqual([
         "home effect",
         "after page effect",
+        "onRouteUpdate",
         "onInitialClientRender",
         "about effect",
         "onRouteUpdate",

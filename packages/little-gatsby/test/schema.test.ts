@@ -57,6 +57,39 @@ describe("schema", () => {
     expect(scanned.filter((t) => t === "A" || t === "B")).toEqual([])
   })
 
+  it("does not scan the nodes of @dontInfer types", async () => {
+    const { createNode, createParentChildLink } = actionsFor("source")
+    const parent = node("Folder", "f1", { name: "x" })
+    await createNode(parent)
+    const post = node("Post", "p1", { title: "Hi", extra: 1 }, "f1")
+    await createNode(post)
+    createParentChildLink({ parent: parent as any, child: post as any })
+    const { createTypes } = actionsFor("source", "createSchemaCustomization")
+    createTypes(`type Post implements Node @dontInfer { title: String! }`)
+    const ds = getDataStore() as any
+    const scanned: string[] = []
+    const iterate = ds.iterateNodesByType.bind(ds)
+    ds.iterateNodesByType = (t: string) => (scanned.push(t), iterate(t))
+    const schema = await buildSchema()
+    expect(scanned).not.toContain("Post")
+    expect(Object.keys((schema.getType("Post") as any).getFields())).not.toContain("extra")
+    // like Gatsby: no inferred childOf for a @dontInfer type (it needs @childOf)
+    expect(Object.keys((schema.getType("Folder") as any).getFields())).not.toContain("childPost")
+    const data = await q(`{ allPost { totalCount nodes { title } } }`)
+    expect(data.allPost).toEqual({ totalCount: 1, nodes: [{ title: "Hi" }] })
+  })
+
+  it("scans a type again when it is inferred after a @dontInfer build", async () => {
+    const { createNode } = actionsFor("source")
+    await createNode(node("Post", "p1", { title: "Hi", extra: 1 }))
+    const { createTypes } = actionsFor("source", "createSchemaCustomization")
+    createTypes(`type Post implements Node @dontInfer { title: String! }`)
+    await buildSchema()
+    store.getState().schemaCustomization.types.length = 0
+    const schema = await buildSchema()
+    expect(Object.keys((schema.getType("Post") as any).getFields())).toContain("extra")
+  })
+
   it("filters interface queries with the implementing types' resolvers (own cache entries)", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Author", "a1", { name: "Ada" }))

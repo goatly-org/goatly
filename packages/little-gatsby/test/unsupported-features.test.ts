@@ -222,6 +222,59 @@ describe("unsupported Gatsby features", () => {
     ])
   })
 
+  it("runs page creators of the same directory and options once, the configured ones instead of the automatic one", async () => {
+    freshState()
+    const { dir, write } = siteDir()
+    const theme = "node_modules/gatsby-theme-y"
+    const themeDir = path.join(dir, theme)
+    write(`${theme}/package.json`, `{ "name": "gatsby-theme-y", "version": "1.0.0" }`)
+    // a theme listing a page creator for its own src/pages (common in Gatsby themes)
+    write(
+      `${theme}/gatsby-config.js`,
+      `const path = require("path")
+module.exports = { plugins: [{ resolve: "gatsby-plugin-page-creator", options: { path: path.join(__dirname, "src/pages"), ignore: ["drafts/**"] } }] }`,
+    )
+    write(`${theme}/src/pages/from-theme.js`, `export default () => null`)
+    write("src/pages/index.js", `export default () => null`)
+    write("content/pages/extra.js", `export default () => null`)
+
+    const pageCreators = async (plugins: any[]) =>
+      (await loadSitePlugins(dir, plugins))
+        .filter((p) => p.name === "page-creator")
+        .map((p) => ({ path: p.pluginOptions.path, ignore: p.pluginOptions.ignore }))
+    expect(
+      await pageCreators([
+        "gatsby-theme-y",
+        // another directory twice (absolute and relative): the same page creator
+        {
+          resolve: "gatsby-plugin-page-creator",
+          options: { path: path.join(dir, "content/pages") },
+        },
+        { resolve: "gatsby-plugin-page-creator", options: { path: "content/pages/" } },
+        // the site's own src/pages
+        { resolve: "gatsby-plugin-page-creator", options: { path: "src/pages", ignore: ["a/**"] } },
+      ]),
+    ).toEqual([
+      { path: path.join(dir, "content/pages"), ignore: undefined },
+      { path: path.join(fs.realpathSync(themeDir), "src/pages"), ignore: ["drafts/**"] },
+      { path: "src/pages", ignore: ["a/**"] },
+    ])
+    // other options for the same directory: both run (as in Gatsby)
+    freshState()
+    expect(
+      await pageCreators([
+        { resolve: "gatsby-plugin-page-creator", options: { path: "src/pages", ignore: ["a/**"] } },
+        {
+          resolve: "gatsby-plugin-page-creator",
+          options: { path: path.join(dir, "src/pages"), ignore: ["b/**"] },
+        },
+      ]),
+    ).toEqual([
+      { path: "src/pages", ignore: ["a/**"] },
+      { path: path.join(dir, "src/pages"), ignore: ["b/**"] },
+    ])
+  })
+
   it("fails with migration steps when files shadow a theme (component shadowing)", async () => {
     freshState()
     const { dir, write } = siteDir()

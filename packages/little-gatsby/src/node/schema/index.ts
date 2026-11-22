@@ -35,6 +35,7 @@ import {
 import {
   collectParentTypes,
   collectTypeMetadata,
+  countTypeMetadata,
   inferTypeFields,
   resetInferenceMemo,
   type TypeMetadata,
@@ -539,7 +540,8 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   const reusable = (typeName: string) => {
     if (!baseline || changed.has(typeName)) return undefined
     const meta = baseline.get(typeName)
-    if (!meta || meta.nodeCount !== ds.countNodes(typeName)) return undefined
+    // (a count-only result of a type that was `@dontInfer` then is no use when it is inferred now)
+    if (!meta || meta.countOnly || meta.nodeCount !== ds.countNodes(typeName)) return undefined
     // the parent types depend on other nodes (a parent created or retyped later)
     return { ...meta, parentTypes: collectParentTypes(typeName) }
   }
@@ -551,10 +553,16 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     if (!tc.hasInterface("Node")) tc.addInterfaces(["Node"])
     // query workers get the main thread's inference results (no scan over all nodes per worker)
     // (and types without node changes keep their results: no scan over unchanged nodes)
-    const meta =
-      inferenceSnapshot?.get(typeName) ?? reusable(typeName) ?? collectTypeMetadata(typeName)
+    // `@dontInfer` types: no scan over their nodes at all (only the count is needed)
+    const infer = tc.getExtension("infer") !== false
+    const snapshot = inferenceSnapshot?.get(typeName)
+    const meta = !infer
+      ? countTypeMetadata(typeName)
+      : ((snapshot && !snapshot.countOnly ? snapshot : undefined) ??
+        reusable(typeName) ??
+        collectTypeMetadata(typeName))
     metadata.set(typeName, meta)
-    if (tc.getExtension("infer") !== false && meta.nodeCount > 0) {
+    if (infer && meta.nodeCount > 0) {
       inferTypeFields(sc, tc, meta, state.config.mapping ?? {})
     }
     addNodeInterfaceFields(tc)

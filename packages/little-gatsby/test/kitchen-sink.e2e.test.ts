@@ -286,6 +286,47 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     await page.close()
   })
 
+  it("remounts a template shared by pages, and runs the route update APIs for the first page", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(url("/products/product-1"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    // like Gatsby: the first page is a route update (onPreRouteUpdate and onRouteUpdate) without a
+    // previous location, before onInitialClientRender
+    const first = [
+      {
+        api: "onPreRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+      {
+        api: "onRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+    ]
+    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual(first)
+    await page.evaluate(() => ((window as any).__noReload = true))
+    await page.click("#to-other-product")
+    await expect.poll(() => page.textContent("h1")).toBe("Product 2")
+    // a new instance of the page component: no state of product 1
+    expect(await page.textContent("#first-name")).toBe("Product 2")
+    expect(await page.evaluate(() => (window as any).__ksProductMounts)).toEqual([
+      "Product 1",
+      "Product 2",
+    ])
+    const navigation = { from: "/prefix/products/product-1", initialRendered: true }
+    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual([
+      ...first,
+      { api: "onPreRouteUpdate", to: "/prefix/products/product-2", ...navigation },
+      { api: "onRouteUpdate", to: "/prefix/products/product-2", ...navigation },
+    ])
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
   it("asks shouldUpdateScroll before restoring the scroll position on the initial render", async () => {
     const { page, errors } = await newPage(browser)
     const scrollY = () => page.evaluate(() => Math.round(window.scrollY))
@@ -376,6 +417,37 @@ describe("e2e: kitchen sink in develop", () => {
       await fetch(`http://localhost:${port}/page-data/products/product-1/page-data.json`)
     ).json()
     expect(pageData.result.data.product.priceLabel).toBe("$10")
+  })
+
+  it("serves files in public/, also ones written while it runs (not HTML or page-data)", async () => {
+    const get = (p: string, accept = "*/*") =>
+      fetch(`http://localhost:${port}${p}`, { headers: { accept } })
+    // e.g. an image a remark plugin copies to public/static while develop runs
+    const dir = path.join(site, "public/static/develop-test")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, "linked.txt"), "linked file")
+    fs.writeFileSync(path.join(dir, ".well-known.json"), "{}")
+    try {
+      let res = await get("/static/develop-test/linked.txt")
+      expect(res.status).toBe(200)
+      expect(res.headers.get("content-type")).toMatch(/^text\/plain/)
+      expect(await res.text()).toBe("linked file")
+      expect((await get("/static/develop-test/.well-known.json")).status).toBe(200)
+      expect((await get("/static/develop-test/missing.txt")).status).toBe(404)
+      // HTML and page-data of an earlier build are not served: develop renders them itself
+      fs.writeFileSync(path.join(dir, "page.html"), "stale build output")
+      res = await get("/static/develop-test/page.html")
+      expect(await res.text()).not.toContain("stale build output")
+      fs.mkdirSync(path.join(site, "public/page-data/develop-test"), { recursive: true })
+      fs.writeFileSync(path.join(site, "public/page-data/develop-test/page-data.json"), "{}")
+      expect((await get("/page-data/develop-test/page-data.json")).status).toBe(404)
+      // pages are still rendered by develop
+      const html = await (await get("/about", "text/html")).text()
+      expect(html).toContain('<p id="greeting">hi from cjs</p>')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(path.join(site, "public/page-data/develop-test"), { recursive: true, force: true })
+    }
   })
 
   it("server-renders ES modules that require() CommonJS files of the site", async () => {
