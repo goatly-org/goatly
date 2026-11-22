@@ -356,7 +356,10 @@ export function addInferredFieldsToTC(
     const config = fieldConfigFor(desc, selector, createTypeName(selector), ctx)
     if (!config) continue
     if (fieldName !== key) {
-      config.extensions = { ...config.extensions, proxy: { from: key } }
+      // (a `___NODE` link reads its full key, like Gatsby's proxy of the unsanitized key: the link
+      // calls the proxied resolver, which would otherwise read the key without `___NODE`)
+      const from = desc.relatedNode?.key ?? key
+      config.extensions = { ...config.extensions, proxy: { from } }
     }
     tc.addFields({ [fieldName]: config })
   }

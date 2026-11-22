@@ -82,6 +82,20 @@ describe("schema", () => {
     expect(data.allRemote.nodes).toEqual([{ id: "r1" }])
   })
 
+  it("links ___NODE fields whose names are sanitized", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(node("Writer", "w2", { name: "Grace" }))
+    await createNode(
+      node("Letter", "l1", { __writer___NODE: "w1", "co-writers___NODE": ["w1", "w2"] }),
+    )
+    const data = await q(`{ letter(id: { eq: "l1" }) { _xwriter { name } co_writers { name } } }`)
+    expect(data.letter).toEqual({
+      _xwriter: { name: "Ada" },
+      co_writers: [{ name: "Ada" }, { name: "Grace" }],
+    })
+  })
+
   it("filters interface queries with the implementing types' resolvers (own cache entries)", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Author", "a1", { name: "Ada" }))
