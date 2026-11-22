@@ -49,6 +49,128 @@ describe("window.___loader (page loader)", () => {
   })
 })
 
+describe("page loader: prefetching", () => {
+  async function setup({ production = false } = {}) {
+    vi.resetModules()
+    vi.useFakeTimers()
+    const component = vi.fn(() => Promise.resolve({ default: () => null }))
+    vi.doMock("virtual:little-gatsby/async-requires", () => ({
+      components: { "component---page": component },
+    }))
+    vi.doMock("virtual:little-gatsby/match-paths", () => ({ default: [] }))
+    vi.doMock("virtual:little-gatsby/not-found-pages", () => ({ default: [] }))
+    vi.stubGlobal("__BASE_PATH__", "")
+    vi.stubGlobal("__PATH_PREFIX__", "")
+    vi.stubGlobal("navigator", {})
+    vi.stubEnv("NODE_ENV", production ? "production" : "development")
+    const requests: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requests.push(url)
+        if (url === "/chunk-map.json")
+          return Response.json({
+            "component---page": ["/assets/page-1.js", "/assets/preloaded.js", "/assets/page-2.css"],
+          })
+        const path = /\/page-data(.*)\/page-data\.json/.exec(url)![1]!
+        return Response.json(pageData(path || "/"))
+      }),
+    )
+    const links: Array<{ rel: string; href: string; crossOrigin?: string | null }> = []
+    vi.stubGlobal("document", {
+      createElement: () => ({}),
+      getElementsByTagName: () => [{ getAttribute: () => "/assets/preloaded.js" }],
+      head: { appendChild: (link: any) => links.push(link) },
+    })
+    const apis: string[] = []
+    vi.stubGlobal("___lgBrowserApiRunner", {
+      apiRunner: (api: string, args?: any) => {
+        apis.push(args ? `${api} ${args.pathname}` : api)
+        return []
+      },
+    })
+    const mod = await import("../src/runtime/loader")
+    // what a site's gatsby-browser can do: it must apply to navigation only
+    const override = vi.fn(mod.loader.loadPage)
+    mod.loader.loadPage = override
+    const runBatches = async () => {
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(mod.PREFETCH_DELAY_MS)
+    }
+    return { ...mod, component, requests, links, apis, override, runBatches }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("fetches page-data in idle batches without running page code or the public loadPage", async () => {
+    const { loader, component, requests, override, apis, runBatches, PREFETCH_DELAY_MS } =
+      await setup()
+    for (const p of ["/a", "/b", "/c", "/d", "/e"]) loader.enqueue(p)
+    expect(requests).toEqual([])
+    await vi.advanceTimersByTimeAsync(PREFETCH_DELAY_MS + 1)
+    expect(requests).toHaveLength(4)
+    await runBatches()
+    expect(requests).toHaveLength(5)
+    expect(component).not.toHaveBeenCalled()
+    expect(override).not.toHaveBeenCalled()
+    expect(apis).toContain("onPrefetchPathname /a")
+    expect(apis).toContain("onPostPrefetchPathname /e")
+
+    // navigating uses the prefetched page-data
+    expect((await loader.loadPage("/a"))?.page.path).toBe("/a")
+    expect(requests).toHaveLength(5)
+    expect(component).toHaveBeenCalledTimes(1)
+  })
+
+  it("prefetches each page once, and not when the link was hidden again", async () => {
+    const { loader, requests, runBatches } = await setup()
+    loader.enqueue("/a")
+    loader.prefetch("/a/")
+    loader.enqueue("/b").abort()
+    await runBatches()
+    expect(requests).toEqual(["/page-data/a/page-data.json"])
+    loader.enqueue("/a")
+    await runBatches()
+    expect(requests).toEqual(["/page-data/a/page-data.json"])
+  })
+
+  it("production: prefetches the component's JS and CSS with <link rel=prefetch>", async () => {
+    const { loader, links, component, runBatches } = await setup({ production: true })
+    loader.enqueue("/a")
+    loader.enqueue("/b")
+    await runBatches()
+    expect(links).toEqual([
+      { rel: "prefetch", href: "/assets/page-1.js", crossOrigin: "" },
+      { rel: "prefetch", href: "/assets/page-2.css" },
+    ])
+    expect(component).not.toHaveBeenCalled()
+  })
+
+  it("hovering loads the page right away, without the public loadPage", async () => {
+    const { loader, component, override } = await setup()
+    loader.hovering("/a")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(component).toHaveBeenCalledTimes(1)
+    expect(override).not.toHaveBeenCalled()
+    expect(loader.loadPageSync("/a")?.page.path).toBe("/a")
+  })
+
+  it("disableCorePrefetching: only runs onPrefetchPathname", async () => {
+    const { loader, requests, apis, runBatches } = await setup()
+    ;(globalThis as any).___lgBrowserApiRunner.apiRunner = (api: string, args?: any) => {
+      apis.push(args ? `${api} ${args.pathname}` : api)
+      return api === "disableCorePrefetching" ? [true] : []
+    }
+    loader.enqueue("/a")
+    await runBatches()
+    expect(requests).toEqual([])
+    expect(apis).toEqual(["onPrefetchPathname /a", "disableCorePrefetching"])
+  })
+})
+
 describe("page loader: 404 pages of site sections (notFoundPages)", () => {
   const DE = [{ prefix: "/de", path: "/de/404.html", source: "/de/404/" }]
   const url = (pagePath: string) => `/page-data/${pagePath.replace(/^\//, "")}/page-data.json`

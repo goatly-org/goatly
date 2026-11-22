@@ -11,7 +11,7 @@ import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
 import { createViteConfig } from "../vite/config"
-import { computeMatchPaths } from "../vite/plugin"
+import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, readManifest } from "./assets"
@@ -236,6 +236,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
+    fs.writeFileSync(
+      path.join(publicDir, "chunk-map.json"),
+      JSON.stringify(
+        new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
+      ),
+    )
     const buildHash = hashString(JSON.stringify(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
     const ssrHash = hashString(
