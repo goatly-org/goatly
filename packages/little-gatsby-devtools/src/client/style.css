@@ -1,72 +1,34 @@
-/* light by default; dark from the system, or from a "dark" class on <html> (the DevTools host) */
+/* light or dark from the system, or from a "light"/"dark" class on <html> (the DevTools host) */
 :root {
-  color-scheme: light;
-  --bg: #ffffff;
-  --bg-soft: #f6f7f9;
-  --bg-hover: #eef1f5;
-  --border: #e3e6eb;
-  --text: #1f2328;
-  --muted: #687080;
-  --accent: #6b4fe8;
-  --accent-soft: #6b4fe81a;
-  --link: #5b3fd6;
-  --good: #1a7f37;
-  --good-soft: #1a7f371a;
-  --warn: #9a6700;
-  --warn-soft: #d4a72c26;
-  --bad: #cf222e;
-  --bad-soft: #cf222e1a;
-  --live: #7c5cff;
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #151517);
+  --bg-soft: light-dark(#f6f7f9, #1d1d21);
+  --bg-hover: light-dark(#eef1f5, #26262c);
+  --border: light-dark(#e3e6eb, #2f2f36);
+  --text: light-dark(#1f2328, #e6e6ea);
+  --muted: light-dark(#687080, #9a9aa6);
+  --accent: light-dark(#6b4fe8, #9d86ff);
+  --accent-soft: light-dark(#6b4fe81a, #9d86ff24);
+  --link: light-dark(#5b3fd6, #b09cff);
+  --good: light-dark(#1a7f37, #4ac26b);
+  --good-soft: light-dark(#1a7f371a, #4ac26b1f);
+  --warn: light-dark(#9a6700, #d4a72c);
+  --warn-soft: light-dark(#d4a72c26, #d4a72c24);
+  --bad: light-dark(#cf222e, #ff6b6b);
+  --bad-soft: light-dark(#cf222e1a, #ff6b6b1f);
+  --num: light-dark(#0a7ea4, #6cb6ff);
+  --live: light-dark(#7c5cff, #8b6dff);
   --garbage: #e5534b;
-  --focus: #6b4fe8;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) {
-    color-scheme: dark;
-    --bg: #151517;
-    --bg-soft: #1d1d21;
-    --bg-hover: #26262c;
-    --border: #2f2f36;
-    --text: #e6e6ea;
-    --muted: #9a9aa6;
-    --accent: #9d86ff;
-    --accent-soft: #9d86ff24;
-    --link: #b09cff;
-    --good: #4ac26b;
-    --good-soft: #4ac26b1f;
-    --warn: #d4a72c;
-    --warn-soft: #d4a72c24;
-    --bad: #ff6b6b;
-    --bad-soft: #ff6b6b1f;
-    --live: #8b6dff;
-    --garbage: #e5534b;
-    --focus: #9d86ff;
-  }
+:root.light {
+  color-scheme: light;
 }
 
 :root.dark {
   color-scheme: dark;
-  --bg: #151517;
-  --bg-soft: #1d1d21;
-  --bg-hover: #26262c;
-  --border: #2f2f36;
-  --text: #e6e6ea;
-  --muted: #9a9aa6;
-  --accent: #9d86ff;
-  --accent-soft: #9d86ff24;
-  --link: #b09cff;
-  --good: #4ac26b;
-  --good-soft: #4ac26b1f;
-  --warn: #d4a72c;
-  --warn-soft: #d4a72c24;
-  --bad: #ff6b6b;
-  --bad-soft: #ff6b6b1f;
-  --live: #8b6dff;
-  --garbage: #e5534b;
-  --focus: #9d86ff;
 }
 
 * {
@@ -91,7 +53,7 @@ a:hover {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-radius: 3px;
 }
@@ -162,21 +124,30 @@ button.primary:hover:not(:disabled) {
   filter: brightness(1.1);
 }
 
-button.link {
+/* bare buttons: a link, the value tree's toggles */
+button.link,
+.vtoggle,
+.vsummary {
   background: none;
   border: 0;
   padding: 0;
+}
+
+:is(button.link, .vtoggle, .vsummary):hover:not(:disabled) {
+  background: none;
+}
+
+button.link {
   color: var(--link);
   line-height: inherit;
 }
 
 button.link:hover {
-  background: none;
   text-decoration: underline;
 }
 
 select,
-input {
+input:not([type="checkbox"]) {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -264,53 +235,16 @@ input.search {
   color: var(--warn);
 }
 
-.switch {
+.live {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   cursor: pointer;
-  user-select: none;
 }
 
-.switch input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.switch-track {
-  position: relative;
-  width: 28px;
-  height: 16px;
-  border-radius: 8px;
-  background: var(--border);
-  transition: background 0.15s;
-}
-
-.switch-track::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.15s;
-}
-
-.switch input:checked + .switch-track {
-  background: var(--good);
-}
-
-.switch input:checked + .switch-track::after {
-  transform: translateX(12px);
-}
-
-.switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.live input {
+  margin: 0;
+  accent-color: var(--good);
 }
 
 .status-dot {
@@ -638,10 +572,6 @@ tbody tr:last-child td {
   text-overflow: ellipsis;
 }
 
-.section table {
-  border-radius: 0 0 6px 6px;
-}
-
 /* nodes toolbar and pager */
 
 .toolbar {
@@ -740,31 +670,13 @@ tbody tr:last-child td {
   width: 14px;
 }
 
-.vtoggle {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--muted);
-  line-height: 20px;
-}
-
-.vtoggle:hover:not(:disabled) {
-  background: none;
-  color: var(--text);
-}
-
+.vtoggle,
 .vsummary {
-  border: 0;
-  background: none;
-  padding: 0;
   color: var(--muted);
-  line-height: 20px;
-  font-family: var(--mono);
-  font-size: 12px;
 }
 
-.vsummary:hover:not(:disabled) {
-  background: none;
+.vtoggle:hover,
+.vsummary:hover {
   color: var(--text);
 }
 
@@ -778,32 +690,13 @@ tbody tr:last-child td {
   color: var(--muted);
 }
 
-.vindex {
-  color: var(--muted);
-}
-
-.vmapkey {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* a long (loaded) map key wraps like a string value */
-.vkey:has(> .vmapkey) {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 60%;
-}
-
 .v-kw {
   color: var(--accent);
   font-style: italic;
 }
 
 .v-num {
-  color: #0a7ea4;
+  color: var(--num);
 }
 
 .v-str {
@@ -835,17 +728,9 @@ tbody tr:last-child td {
   color: var(--bad);
 }
 
-.v-hex {
-  color: var(--muted);
-}
-
 .v-other {
   color: var(--muted);
   font-style: italic;
-}
-
-.vtype {
-  color: var(--muted);
 }
 
 .vload {
@@ -868,31 +753,6 @@ tbody tr:last-child td {
   font-size: 12px;
 }
 
-.flash {
-  animation: flash 1.2s ease-out;
-}
-
-@keyframes flash {
-  from {
-    background: var(--accent-soft);
-    box-shadow: 0 0 0 2px var(--accent);
-  }
-  to {
-    background: transparent;
-    box-shadow: 0 0 0 2px transparent;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) .v-num {
-    color: #6cb6ff;
-  }
-}
-
-:root.dark .v-num {
-  color: #6cb6ff;
-}
-
 @media (max-width: 640px) {
   .hide-narrow {
     display: none;
@@ -901,20 +761,4 @@ tbody tr:last-child td {
   input.search {
     width: 140px;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flash {
-    animation: none;
-    outline: 2px solid var(--accent);
-  }
-
-  .switch-track,
-  .switch-track::after {
-    transition: none;
-  }
-}
-
-.vkey:has(> .vmapkey)::after {
-  content: none;
 }

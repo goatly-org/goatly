@@ -31,13 +31,6 @@ export const MAX_DEPTH = 6
 const INDEX_MAGIC = "LGLOG"
 const LOG_MAGIC = "LGLOGD"
 const SQLITE_MAGIC = "SQLite format 3\0"
-/** other compressions, refused with a hint */
-const OTHER_COMPRESSION: [magic: number[], name: string][] = [
-  [[0x42, 0x5a, 0x68], "bzip2"],
-  [[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], "xz"],
-  [[0x28, 0xb5, 0x2f, 0xfd], "zstd"],
-  [[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], "7z"],
-]
 
 /** the first bytes of a file (fewer when it is shorter) */
 export function readHead(file: string, length: number): Buffer {
@@ -132,7 +125,7 @@ function sqliteHit(file: string, follow: boolean) {
 /**
  * The store(s) an input names, or the archive to extract first. `deep`: also search
  * subdirectories (an extracted archive: depth ≤ MAX_DEPTH, symlinks never followed, node_modules
- * skipped). Throws OpenError NOT_FOUND / NOT_A_STORE (an archive in another compression: ARCHIVE).
+ * skipped). Throws OpenError NOT_FOUND / NOT_A_STORE.
  */
 export function resolveStoreInput(input: string, options: { deep?: boolean } = {}): ResolvedInput {
   const abs = path.resolve(input)
@@ -191,13 +184,6 @@ function resolveFile(file: string): ResolvedInput {
         ],
       }
   }
-  const head = readHead(file, 8)
-  const other = OTHER_COMPRESSION.find(([magic]) => startsWith(head, magic))
-  if (other)
-    throw new OpenError(
-      "ARCHIVE",
-      `${file}: compressed with ${other[1]}: unpack it first (.tar, .tar.gz/.tgz and .zip are read directly)`,
-    )
   throw new OpenError(
     "NOT_A_STORE",
     `${file}: not a logfile store file (index, index-log, data-*) or a .tar, .tar.gz/.tgz or .zip archive`,

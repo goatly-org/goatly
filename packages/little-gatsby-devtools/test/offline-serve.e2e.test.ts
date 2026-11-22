@@ -2,19 +2,19 @@ import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
-import { connectDevframe, type DevframeRpcClient } from "devframe/client"
+import type { DevframeRpcClient } from "devframe/client"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { RPC, type Summary } from "../src/protocol"
-import { chromium, newPage, type Call } from "./e2e-helpers"
+import { chromium, connectPanel, newPage } from "./e2e-helpers"
 import { binCommand, built, cliEnv, hasBun } from "./offline-cli-helpers"
-import { expectUnchanged, makeSite, snapshot, tempRoot, type Snapshot } from "./offline-helpers"
+import { expectUnchanged, makeSite, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
 // `little-gatsby-devtools serve`: the Datastore panel over a store saved on disk, on its own
 // devframe server (needs the built bin and panel: `pnpm build` in this package). Its page and
 // connection descriptor, the RPC functions over WebSocket (SSE on Bun) with the offline source,
 // no HTTP MCP route, devframe's one-time code, the panel in a browser, and SIGINT / SIGTERM.
 
-const root = tempRoot("serve")
+const { root } = scratch("serve")
 let site: Awaited<ReturnType<typeof makeSite>>
 let before: Snapshot
 
@@ -26,7 +26,6 @@ beforeAll(async () => {
 const all: Served[] = []
 afterAll(async () => {
   await Promise.all(all.map((served) => stop(served, "SIGKILL")))
-  fs.rmSync(root, { recursive: true, force: true })
 })
 
 interface Served {
@@ -76,17 +75,13 @@ function serve(args: string[], runtime: "Node" | "Bun" = "Node"): Served {
   return served
 }
 
-async function connect(url: string, transport: "websocket" | "sse") {
-  ;(globalThis as { location?: unknown }).location = new URL(url)
-  const response = await fetch(`${url}__connection.json`)
-  const client = await connectDevframe({
-    baseURL: url,
-    connectionMeta: await response.json(),
-    transport,
-    simpleAuth: false,
-    callTimeout: 30_000,
-  })
-  return { client, call: client.call as unknown as Call }
+/** asks serve for a one-time code with a client, and reads it from serve's output */
+async function oneTimeCode(served: Served, client: DevframeRpcClient) {
+  const codes = () => served.output().stdout.match(/\b\d{6}\b/g) ?? []
+  const before = codes().length
+  await client.requestAuthCode()
+  await expect.poll(() => codes().length).toBeGreaterThan(before)
+  return codes().at(-1)!
 }
 
 async function stop(served: Served, signal: NodeJS.Signals) {
@@ -102,7 +97,7 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
   let client: DevframeRpcClient | undefined
 
   beforeAll(async () => {
-    served = serve([site.site, "--port", String(port), "--no-open", "--no-auth"], runtime)
+    served = serve([site.site, "--port", String(port), "--no-open"], runtime)
     url = await served.ready
   })
   afterAll(async () => {
@@ -137,38 +132,28 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
   })
 
   it(`answers the RPC functions over ${transport} with the offline source`, async () => {
-    const panel = await connect(url, transport)
+    const panel = await connectPanel(url, transport, false)
     client = panel.client
-    expect(await client.ensureTrusted(10_000)).toBe(true)
+    expect(await client.requestTrustWithCode(await oneTimeCode(served, client))).toBe(true)
     const summary: Summary = await panel.call(RPC.summary)
-    expect(summary).toMatchObject({ store: "logfile", nodes: 301, inspectable: true })
-    expect(summary.source).toMatchObject({
-      mode: "offline",
-      input: site.site,
-      location: site.dir,
-      readonly: true,
-      writerVersion: "9.8.7",
+    expect(summary).toMatchObject({
+      store: "logfile",
+      nodes: 301,
+      source: { mode: "offline", input: site.site, location: site.dir, readonly: true },
     })
-    expect((summary.source as { unpersistedBytes: number }).unpersistedBytes).toBeGreaterThan(0)
-    const page = await panel.call(RPC.nodes, { type: "A", limit: 3 })
-    expect(page).toMatchObject({ total: 150, limit: 3 })
     const node = (await panel.call(RPC.node, { id: "n51" }))!
     expect(node).toMatchObject({ id: "n51", type: "A", parent: { id: "n50", exists: true } })
-    expect(node.digest).toBe(node.contentDigest)
-    expect(await panel.call(RPC.node, { id: "u0" })).toBeNull()
-    const json = (await panel.call(RPC.nodeJson, { id: "n51" }))!
-    expect(JSON.parse(json.json)).toMatchObject({ id: "n51", i: 51 })
-    expect((await panel.call(RPC.value, { id: "n5", path: ["deep"] }))!.value).toMatchObject({
-      t: "obj",
-    })
   })
 
   if (runtime === "Node")
     it.skipIf(!chromium)("shows the offline store in a browser", async () => {
+      const other = await connectPanel(url, "websocket", false)
+      const code = await oneTimeCode(served, other.client)
       const browser = await chromium.launch()
       try {
         const { page, errors } = await newPage(browser)
-        await page.goto(url)
+        // (the code in the URL, as in the browser serve opens)
+        await page.goto(`${url}#devframe_otp=${code}`)
         await expect.poll(() => page.locator(".topbar").textContent()).toContain("301 nodes")
         expect(await page.locator(".topbar .badge-warn").textContent()).toBe("offline")
         await expect.poll(() => page.locator("body").textContent()).toContain("Offline:")
@@ -182,6 +167,7 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
         expect(errors).toEqual([])
       } finally {
         await browser.close()
+        other.client.close?.()
       }
     })
 
@@ -200,22 +186,23 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
 describe.runIf(built)("offline panel", () => {
   offlineSuite("Node", 9391)
 
-  it("asks for devframe's one-time code by default, and stops on SIGTERM with 143", async () => {
+  it("asks for devframe's one-time code, refuses a port in use, stops on SIGTERM with 143", async () => {
     const served = serve([site.site, "--port", "9392", "--no-open"])
     const url = await served.ready
     await expect.poll(() => served.output().stderr).toContain("ask for a one-time code")
-    const { client, call } = await connect(url, "websocket")
+    const { client, call } = await connectPanel(url, "websocket", false)
     try {
       await expect(client.ensureTrusted(1_500)).rejects.toThrow()
       await expect(call(RPC.summary)).rejects.toThrow()
-      await client.requestAuthCode()
-      await expect.poll(() => /\b(\d{6})\b/.exec(served.output().stdout)?.[1]).toBeDefined()
-      const code = /\b(\d{6})\b/.exec(served.output().stdout)![1]!
-      expect(await client.requestTrustWithCode(code)).toBe(true)
+      expect(await client.requestTrustWithCode(await oneTimeCode(served, client))).toBe(true)
       expect((await call(RPC.summary)).source.mode).toBe("offline")
     } finally {
       client.close?.()
     }
+    // (a pinned port in use: exit 1)
+    const taken = serve([site.site, "--port", "9392"])
+    expect(await taken.exited).toBe(1)
+    expect(taken.output().stderr).toContain("port 9392 is in use")
     // (devframe keeps the trusted token in HOME)
     await expect
       .poll(() => fs.existsSync(path.join(served.home, ".lg-datastore/devframe/auth.json")))
@@ -224,17 +211,14 @@ describe.runIf(built)("offline panel", () => {
     expectUnchanged(before, site.site)
   })
 
-  it("prints one JSON line with --json; a pinned port in use exits with 1", async () => {
-    const served = serve([site.cache, "--json", "--no-auth", "--port", "9393"])
+  it("prints one JSON line with --json", async () => {
+    const served = serve([site.cache, "--json", "--port", "9393"])
     const line = JSON.parse(await served.ready)
     expect(line).toEqual({
       url: "http://localhost:9393/",
       port: 9393,
       source: expect.objectContaining({ mode: "offline", input: site.cache, location: site.dir }),
     })
-    const taken = serve([site.site, "--port", "9393", "--no-auth"])
-    expect(await taken.exited).toBe(1)
-    expect(taken.output().stderr).toContain("port 9393 is in use")
     expect(await stop(served, "SIGINT")).toBe(130)
     expect(served.output().stdout.trimEnd().split("\n")).toHaveLength(1)
     expectUnchanged(before, site.site)

@@ -4,28 +4,17 @@ import path from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import type { NodesPage, Summary } from "../src/protocol"
 import type { CheckReport } from "../src/offline/check"
-import { TEMP_PREFIX } from "../src/offline/temp"
 import { coreBin, devtoolsFixtureCopy } from "./e2e-helpers"
 import { built, cli, runCli } from "./offline-cli-helpers"
-import {
-  expectUnchanged,
-  membersOf,
-  packTgz,
-  snapshot,
-  tempRoot,
-  type Snapshot,
-} from "./offline-helpers"
+import { expectUnchanged, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
-// The CLI over the store a real `little-gatsby build` of test/fixtures/devtools saved: the site,
-// its .cache and a .tgz of the .cache open, check --decode finds nothing wrong, and nodes come back
-// as the fixture's gatsby-node made them. The build's files are never changed.
+// The CLI over the store a real `little-gatsby build` of test/fixtures/devtools saved: the site and
+// its .cache open, check --decode finds nothing wrong, and nodes come back as the fixture's
+// gatsby-node made them. The build's files are never changed.
 
-const root = tempRoot("fixture")
-const tmpDir = path.join(root, "tmp")
-fs.mkdirSync(tmpDir)
+const { root, tmpDir, tempDirs } = scratch("fixture")
 let site: string
 let cache: string
-let tgz: string
 const watched = new Map<string, Snapshot>()
 const run = (args: string[]) => cli(args, { tmpDir })
 const json = <T>(result: { stdout: string }) => JSON.parse(result.stdout) as T
@@ -41,19 +30,16 @@ beforeAll(() => {
   })
   expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0)
   cache = path.join(site, ".cache")
-  tgz = path.join(root, "cache.tgz")
-  fs.writeFileSync(tgz, packTgz(membersOf(cache, ".cache/")))
-  for (const target of [cache, tgz]) watched.set(target, snapshot(target))
+  watched.set(cache, snapshot(cache))
 })
 
 afterAll(() => {
-  fs.rmSync(root, { recursive: true, force: true })
   if (site) fs.rmSync(site, { recursive: true, force: true })
 })
 
 afterEach(() => {
   for (const [target, before] of watched) expectUnchanged(before, target)
-  expect(fs.readdirSync(tmpDir).filter((f) => f.startsWith(TEMP_PREFIX))).toEqual([])
+  expect(tempDirs()).toEqual([])
 })
 
 describe("a store saved by little-gatsby build", () => {
@@ -93,11 +79,8 @@ describe("a store saved by little-gatsby build", () => {
     expect(result.code).toBe(0)
   })
 
-  it.each([
-    [".cache", () => cache],
-    ["a .tgz of .cache", () => tgz],
-  ])("reads the fixture's nodes through %s", async (_, input) => {
-    const target = input()
+  it("reads the fixture's nodes through the .cache", async () => {
+    const target = cache
     const [parentId] = json<NodesPage>(
       await run(["nodes", target, "--type", "Parent", "--json"]),
     ).rows.map((row) => row.id)
@@ -123,15 +106,13 @@ describe("a store saved by little-gatsby build", () => {
     )
     expect(text.value).toBe("0123456789".repeat(500))
 
-    const found = json<{ matches: { id: string }[]; complete: boolean }>(
-      await run(["find", target, "--type", "Thing", "--where", "index=42", "--json"]),
+    const things = json<NodesPage>(
+      await run(["nodes", target, "--type", "Thing", "--offset", "41", "--limit", "1", "--json"]),
     )
-    expect(found.matches).toHaveLength(1)
-    expect(found.complete).toBe(true)
-    const thing = json<{ value: { title: string } }>(
-      await run(["get", target, found.matches[0]!.id, "--json"]),
+    const thing = json<{ value: { title: string; index: number } }>(
+      await run(["get", target, things.rows[0]!.id, "--json"]),
     )
-    expect(thing.value.title).toBe("Thing 42")
+    expect(thing.value).toMatchObject({ title: "Thing 42", index: 42 })
   })
 
   it.runIf(built)("exports every node with the bin", async () => {

@@ -1,11 +1,10 @@
 /**
  * why a saved store could not be opened (the CLI exits with 2 for every code):
  * - NOT_FOUND: the input does not exist
- * - NOT_A_STORE: no logfile store there (or a corrupt index, the plugin cache, a never persisted store)
+ * - NOT_A_STORE: no logfile store there (or one that could not be restored, the plugin cache, a
+ *   never persisted store)
  * - SQLITE: a SQLite node store (the offline tools read logfile stores only)
  * - FORMAT: an index of another format version than the installed little-gatsby reads
- * - NO_DATA: the data file the index names is missing
- * - SHORT_DATA: the data file is shorter than the persisted length
  * - ARCHIVE: an archive that could not be read or is over the size cap
  * - NO_CORE: little-gatsby could not be loaded
  */
@@ -14,8 +13,6 @@ export type OpenErrorCode =
   | "NOT_A_STORE"
   | "SQLITE"
   | "FORMAT"
-  | "NO_DATA"
-  | "SHORT_DATA"
   | "ARCHIVE"
   | "NO_CORE"
 

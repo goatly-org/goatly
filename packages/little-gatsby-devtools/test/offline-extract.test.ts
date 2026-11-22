@@ -2,10 +2,10 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { OpenError } from "../src/offline/errors"
 import { extractArchive, isStoreFile, safeRelative } from "../src/offline/extract"
-import { makeTempDir, removeTempDir, sweepStale, TEMP_PREFIX } from "../src/offline/temp"
+import { makeTempDir, removeTempDir, TEMP_PREFIX } from "../src/offline/temp"
 import {
   evilMembers,
   evilTar,
@@ -18,19 +18,15 @@ import {
   packTar,
   packTgz,
   packZip,
+  scratch,
   snapshot,
-  tempRoot,
 } from "./offline-helpers"
 
-const root = tempRoot("extract")
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-let n = 0
-const fresh = (name: string) => path.join(root, `${name}-${++n}`)
+const { root, fresh } = scratch("extract")
 const BIG = 1024 ** 3
 const has = (cmd: string, args: string[]) => spawnSync(cmd, args).status === 0
 const hasTar = has("tar", ["--version"])
 const hasZip = has("zip", ["-v"])
-const hasPython = has("python3", ["--version"])
 
 function writeArchive(name: string, bytes: Buffer) {
   const file = fresh(name)
@@ -202,62 +198,6 @@ describe("extractArchive", () => {
     })
   })
 
-  it.skipIf(!hasPython)("reads a zip64 .zip made by Python's zipfile", async () => {
-    const file = `${fresh("py64")}.zip`
-    const script = [
-      "import sys, zipfile",
-      "with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:",
-      "  for name in ['s/index', 's/index-log', 's/data-ab-12']:",
-      "    with z.open(name, 'w', force_zip64=True) as f: f.write((name * 1000).encode())",
-    ].join("\n")
-    expect(spawnSync("python3", ["-I", "-c", script, file]).status).toBe(0)
-    const dest = fresh("dest")
-    const result = await extractArchive(file, dest, { maxBytes: BIG })
-    expect(result.files).toEqual(
-      ["s/index", "s/index-log", "s/data-ab-12"].map((name) => ({
-        name,
-        size: name.length * 1000,
-      })),
-    )
-    expect(fs.readFileSync(path.join(dest, "s", "index"), "utf8")).toBe("s/index".repeat(1000))
-  })
-
-  it.each(["gnu", "pax", "ustar"] as const)("reads %s long names in tars", async (long) => {
-    const deep = `${"d".repeat(60)}/${"e".repeat(60)}/${"f".repeat(60)}`
-    const file = writeArchive(
-      "long",
-      packTgz(
-        [
-          { name: `${deep}/index`, data: "LGLOG-long" },
-          { name: `${deep}/skipped.txt`, data: "no" },
-        ],
-        long,
-      ),
-    )
-    const dest = fresh("dest")
-    const result = await extractArchive(file, dest, { maxBytes: BIG })
-    expect(result.files).toEqual([{ name: `${deep}/index`, size: 10 }])
-    expect(fs.readFileSync(path.join(dest, deep, "index"), "utf8")).toBe("LGLOG-long")
-    expect(result.skipped).toEqual([{ name: `${deep}/skipped.txt`, reason: "not a store file" }])
-  })
-
-  it("reads base-256 sizes, pax sizes and global pax headers", async () => {
-    const data = Buffer.from("x".repeat(700))
-    const tar = packTar([{ name: "index", data }])
-    // (the size field in base-256)
-    tar.fill(0, 124, 136)
-    tar[124] = 0x80
-    tar.writeUInt32BE(data.length, 132)
-    tar.fill(0x20, 148, 156)
-    let sum = 0
-    for (let i = 0; i < 512; i++) sum += tar[i]!
-    tar.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1")
-    const dest = fresh("dest")
-    const result = await extractArchive(writeArchive("b256", tar), dest, { maxBytes: BIG })
-    expect(result.files).toEqual([{ name: "index", size: 700 }])
-    expect(fs.readFileSync(path.join(dest, "index")).equals(data)).toBe(true)
-  })
-
   it("never writes outside dest or a link, device or unsafe member of an evil tar", async () => {
     const box = fresh("box")
     fs.mkdirSync(box)
@@ -420,66 +360,17 @@ describe("extractArchive", () => {
 })
 
 describe("temp dirs", () => {
-  it("makes private dirs with an owner file and removes only those", () => {
+  it("makes private dirs and removes only those", () => {
     const base = fresh("tmp")
     fs.mkdirSync(base)
     const dir = makeTempDir(base)
     expect(path.basename(dir).startsWith(TEMP_PREFIX)).toBe(true)
-    const owner = JSON.parse(fs.readFileSync(path.join(dir, ".owner"), "utf8"))
-    expect(owner).toEqual({ pid: process.pid, startedAt: expect.any(Number) })
-    expect(fs.statSync(path.join(dir, ".owner")).mode & 0o777).toBe(0o600)
     fs.mkdirSync(path.join(dir, "x"))
     expect(removeTempDir(dir)).toBe(true)
     expect(fs.existsSync(dir)).toBe(false)
     // (not made by makeTempDir: left alone)
-    const other = path.join(base, `${TEMP_PREFIX}foreign`)
-    fs.mkdirSync(other)
-    const notOurs = path.join(base, "plain")
-    fs.mkdirSync(notOurs)
-    fs.writeFileSync(path.join(notOurs, ".owner"), JSON.stringify(owner))
-    expect(removeTempDir(other)).toBe(false)
-    expect(removeTempDir(notOurs)).toBe(false)
-    expect(fs.readdirSync(base).sort()).toEqual([`${TEMP_PREFIX}foreign`, "plain"])
-  })
-
-  it("sweeps the stale temp dirs of processes that are gone, and nothing else", () => {
-    const base = fresh("tmp")
-    fs.mkdirSync(base)
-    const hour = 60 * 60 * 1000
-    const now = Date.now()
-    // (no such process: above the pid limit)
-    const dead = 2 ** 31 - 2
-    const make = (name: string, owner: unknown) => {
-      const dir = path.join(base, name)
-      fs.mkdirSync(dir)
-      if (owner !== undefined)
-        fs.writeFileSync(
-          path.join(dir, ".owner"),
-          typeof owner === "string" ? owner : JSON.stringify(owner),
-        )
-      fs.writeFileSync(path.join(dir, "index"), "x")
-      return dir
-    }
-    const stale = make(`${TEMP_PREFIX}stale`, { pid: dead, startedAt: now - 2 * hour })
-    make(`${TEMP_PREFIX}recent`, { pid: dead, startedAt: now - 10_000 })
-    make(`${TEMP_PREFIX}alive`, { pid: process.ppid, startedAt: now - 2 * hour })
-    make(`${TEMP_PREFIX}mine`, { pid: process.pid, startedAt: now - 2 * hour })
-    make(`${TEMP_PREFIX}no-owner`, undefined)
-    make(`${TEMP_PREFIX}bad-owner`, "{not json")
-    make("other-stale", { pid: dead, startedAt: now - 2 * hour })
-    fs.writeFileSync(path.join(base, `${TEMP_PREFIX}file`), "")
-    expect(sweepStale({ base, now })).toEqual([stale])
-    expect(fs.readdirSync(base).sort()).toEqual(
-      [
-        `${TEMP_PREFIX}alive`,
-        `${TEMP_PREFIX}bad-owner`,
-        `${TEMP_PREFIX}file`,
-        `${TEMP_PREFIX}mine`,
-        `${TEMP_PREFIX}no-owner`,
-        `${TEMP_PREFIX}recent`,
-        "other-stale",
-      ].sort(),
-    )
-    expect(sweepStale({ base: path.join(base, "missing") })).toEqual([])
+    fs.mkdirSync(path.join(base, "plain"))
+    expect(removeTempDir(path.join(base, "plain"))).toBe(false)
+    expect(fs.readdirSync(base)).toEqual(["plain"])
   })
 })

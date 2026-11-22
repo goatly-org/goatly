@@ -45,17 +45,16 @@ export interface PanelClient {
 }
 
 /**
- * Connects to the Datastore devframe of a develop server as the panel does, without a browser:
- * devframe's client under Node (global fetch and WebSocket; its SSE reads a fetch stream). It
- * resolves the side-car port and SSE path against `location`, the only browser global it needs.
- * The connection descriptor is passed in, so a client of an earlier server is never reused. It
- * resolves once the server trusts the client (before that, shared state reads come back empty).
+ * Connects to the Datastore devframe at `baseURL` (develop's `/__lg-datastore/`, or serve's root)
+ * as the panel does, without a browser: devframe's client under Node, with `location` set (the only
+ * browser global it needs). With `trusted`, it resolves once the server trusts the client (before
+ * that, shared state reads come back empty).
  */
 export async function connectPanel(
-  origin: string,
+  baseURL: string,
   transport: "websocket" | "sse",
+  trusted = true,
 ): Promise<PanelClient> {
-  const baseURL = `${origin}/__lg-datastore/`
   ;(globalThis as { location?: unknown }).location = new URL(baseURL)
   const response = await fetch(`${baseURL}__connection.json`)
   if (!response.ok) throw new Error(`__connection.json: ${response.status}`)
@@ -66,7 +65,9 @@ export async function connectPanel(
     simpleAuth: false,
     callTimeout: 30_000,
   })
-  if (!(await client.ensureTrusted(30_000))) throw new Error("the devframe client is not trusted")
+  if (trusted && !(await client.ensureTrusted(30_000))) {
+    throw new Error("the devframe client is not trusted")
+  }
   return { client, call: client.call as unknown as Call }
 }
 

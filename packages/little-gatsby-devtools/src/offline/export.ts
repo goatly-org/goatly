@@ -1,135 +1,43 @@
 import { once } from "node:events"
-import fs from "node:fs"
-import path from "node:path"
-import type { OfflineSource } from "./open"
-import { exportLines, type QueryTarget } from "./queries"
+import { nodeJsonLine, readNode } from "../handlers"
+import type { QueryTarget } from "./queries"
 
-// `export`: the nodes as NDJSON, to stdout or to a new file (never next to the store or inside the
-// input: the target is checked on its real path before it is created, with "wx" unless --force).
-
-/** an export target that is refused (the CLI exits with 2) */
-export class ExportError extends Error {
-  override name = "ExportError"
-}
-
-/** realpath of a path that may not exist yet (its directory must) */
-function realTarget(file: string): string {
-  const abs = path.resolve(file)
-  let dir: string
-  try {
-    dir = fs.realpathSync(path.dirname(abs))
-  } catch {
-    throw new ExportError(`${file}: the directory ${path.dirname(abs)} does not exist`)
-  }
-  const target = path.join(dir, path.basename(abs))
-  try {
-    // (an existing link: where it points)
-    return fs.realpathSync(target)
-  } catch {
-    return target
-  }
-}
-
-function realOr(file: string): string {
-  try {
-    return fs.realpathSync(file)
-  } catch {
-    return path.resolve(file)
-  }
-}
-
-const inside = (file: string, dir: string) => {
-  const rel = path.relative(dir, file)
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
-}
-
-/**
- * The real path an export may write to: not inside the store's directory, not inside the input
- * (a directory) and not the input itself (a file). Throws ExportError.
- */
-export function exportTarget(file: string, source: OfflineSource): string {
-  const target = realTarget(file)
-  const location = realOr(source.location)
-  const input = realOr(source.input)
-  let inputIsDir = false
-  try {
-    inputIsDir = fs.statSync(input).isDirectory()
-  } catch {}
-  if (inside(target, location))
-    throw new ExportError(`${file}: refusing to write inside the store's directory (${location})`)
-  if (inputIsDir ? inside(target, input) : target === input)
-    throw new ExportError(
-      `${file}: refusing to write ${inputIsDir ? "inside " : "over "}the input (${input})`,
-    )
-  return target
-}
+// `export`: the nodes as NDJSON on stdout (a redirect writes the file).
 
 export interface ExportOptions {
   type?: string
-  /** a node's JSON over this is written as a stub (default 5 MB) */
-  maxBytes?: number
-  /** a file (null: `stdout`) */
-  out: string | null
-  /** overwrite an existing `out` */
-  force?: boolean
+  /** a node's JSON over this is written as a stub with "$truncated" (valid JSON) */
+  maxBytes: number
   stdout: NodeJS.WritableStream
   /** diagnostics: a stub for a node over maxBytes */
   warn: (message: string) => void
 }
 
-export interface ExportResult {
-  lines: number
-  truncated: number
-  /** the file written (null: stdout) */
-  file: string | null
-}
-
-/** writes the nodes as NDJSON (throws ExportError for a refused or existing target) */
-export async function writeExport(
-  target: QueryTarget,
-  options: ExportOptions,
-): Promise<ExportResult> {
-  let stream = options.stdout
-  let file: string | null = null
-  if (options.out !== null) {
-    file = exportTarget(options.out, target.source)
-    let fd: number
-    try {
-      fd = fs.openSync(file, options.force ? "w" : "wx", 0o644)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      throw new ExportError(
-        code === "EEXIST"
-          ? `${options.out}: the file exists (--force overwrites it)`
-          : `${options.out}: ${(error as Error).message}`,
-      )
-    }
-    stream = fs.createWriteStream(file, { fd })
-  }
-  let lines = 0
-  let truncated = 0
-  const rows = (function* () {
-    for (const line of exportLines(target, { type: options.type, maxBytes: options.maxBytes })) {
-      lines++
-      if (line.truncated) {
-        truncated++
-        options.warn(
-          `${line.id}: the node's JSON is over ${options.maxBytes ?? "5 MB"} bytes: written as a stub with "$truncated" (--max-node-bytes)`,
-        )
+/** writes the nodes (of a type) as JSON lines, in the store's order (insertion order) */
+export async function writeExport(target: QueryTarget, options: ExportOptions): Promise<void> {
+  const { store } = target
+  const { maxBytes } = options
+  const ids = options.type ? store.getNodeIdsByType(options.type) : store.inspect().ids()
+  const lines = function* () {
+    for (const id of ids) {
+      const value = readNode(store, id)
+      if (value === undefined) continue
+      const { json, truncated } = nodeJsonLine(value, maxBytes)
+      if (!truncated) {
+        yield json
+        continue
       }
-      yield line.line
-    }
-  })()
-  try {
-    await writeLines(stream, rows)
-  } finally {
-    if (file !== null) {
-      const ended = once(stream, "close")
-      stream.end()
-      await ended
+      options.warn(
+        `${id}: the node's JSON is over ${maxBytes} bytes: written as a stub with "$truncated" (--max-node-bytes)`,
+      )
+      yield JSON.stringify({
+        id,
+        internal: { type: store.getNodeType(id) ?? null },
+        $truncated: `the node's JSON is over ${maxBytes} bytes`,
+      })
     }
   }
-  return { lines, truncated, file }
+  await writeLines(options.stdout, lines())
 }
 
 /** the most bytes buffered before a write */

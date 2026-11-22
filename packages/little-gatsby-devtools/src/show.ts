@@ -164,8 +164,6 @@ function showNumber(value: number): Shown {
   return { t: "num", v: value }
 }
 
-// ---- reading without side effects ---------------------------------------------------------------
-
 const getter = (target: object, key: string) =>
   Object.getOwnPropertyDescriptor(target, key)!.get as (this: unknown) => unknown
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object
@@ -182,11 +180,7 @@ const intrinsic = {
   viewBuffer: getter(typedArrayPrototype, "buffer"),
   viewOffset: getter(typedArrayPrototype, "byteOffset"),
   viewLength: getter(typedArrayPrototype, "byteLength"),
-  dataViewBuffer: getter(DataView.prototype, "buffer"),
-  dataViewOffset: getter(DataView.prototype, "byteOffset"),
-  dataViewLength: getter(DataView.prototype, "byteLength"),
   bufferLength: getter(ArrayBuffer.prototype, "byteLength"),
-  sharedBufferLength: getter(SharedArrayBuffer.prototype, "byteLength"),
 }
 const regexpFlags: Array<[flag: string, get: (this: unknown) => unknown]> = (
   [
@@ -214,7 +208,7 @@ export function regexpString(re: object): string {
   return `/${intrinsic.regexpSource.call(re) as string}/${flags}`
 }
 
-/** the bytes of a Buffer, typed array, DataView or (Shared)ArrayBuffer */
+/** the bytes of a Buffer, typed array or ArrayBuffer */
 export function bytesOf(value: object): Uint8Array | undefined {
   if (types.isTypedArray(value))
     return new Uint8Array(
@@ -222,20 +216,8 @@ export function bytesOf(value: object): Uint8Array | undefined {
       intrinsic.viewOffset.call(value) as number,
       intrinsic.viewLength.call(value) as number,
     )
-  if (types.isDataView(value))
-    return new Uint8Array(
-      intrinsic.dataViewBuffer.call(value) as ArrayBufferLike,
-      intrinsic.dataViewOffset.call(value) as number,
-      intrinsic.dataViewLength.call(value) as number,
-    )
   if (types.isArrayBuffer(value))
     return new Uint8Array(value as ArrayBuffer, 0, intrinsic.bufferLength.call(value) as number)
-  if (types.isSharedArrayBuffer(value))
-    return new Uint8Array(
-      value as SharedArrayBuffer,
-      0,
-      intrinsic.sharedBufferLength.call(value) as number,
-    )
   return undefined
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react"
-import type { NodeStatus, NodesQuery, Summary } from "../protocol"
+import type { NodeStatus, NodesPage, NodesQuery, Summary } from "../protocol"
 import { MAX_PAGE, RPC } from "../protocol"
 import { usePanel } from "./context"
 import { bytes, num, shortDigest } from "./format"
@@ -14,7 +14,7 @@ import {
   searchHref,
   type NodesParams,
 } from "./router"
-import { Badge, ErrorNotice, Loading, Mono, Notice, rowClick } from "./ui"
+import { Dash, ErrorNotice, Loading, Mono, NodeLink, Notice, PendingBadge, rowClick } from "./ui"
 
 const LIMITS = [50, 100, 200, MAX_PAGE]
 
@@ -59,12 +59,11 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   }, [search])
 
   // another control sends a pending search along (a new search starts at the first row)
-  const go = (next: Partial<NodesParams>, replace = false) => {
+  const go = (next: Partial<NodesParams>) => {
     const pending = search !== sent.current
     sent.current = search
     navigate(
       nodesHref({ ...params, offset: 0, ...next, q: search, ...(pending ? { offset: 0 } : {}) }),
-      replace,
     )
   }
 
@@ -72,6 +71,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   const unsupported =
     summary.data?.canListNodes === false || errorCode(page.error) === "UNSUPPORTED"
   const data = page.data
+  const pager = data && <Pager page={data} onOffset={(offset) => go({ offset })} />
 
   return (
     <div className="stack">
@@ -144,13 +144,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
       ) : (
         <>
           {page.error !== undefined && <ErrorNotice error={page.error} what="nodes" />}
-          <Pager
-            offset={data.offset}
-            limit={data.limit}
-            total={data.total}
-            shown={data.rows.length}
-            onOffset={(offset) => go({ offset })}
-          />
+          {pager}
           {data.rows.length === 0 ? (
             <p className="muted">
               {data.total === 0 ? (
@@ -188,13 +182,11 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
                     return (
                       <tr key={row.id} onClick={(event) => rowClick(event, href)}>
                         <td className="cell-id">
-                          <a className="mono" href={href} title={row.id}>
-                            {row.id}
-                          </a>
+                          <NodeLink id={row.id} />
                         </td>
                         <td>
                           {row.type === null ? (
-                            <span className="muted">–</span>
+                            <Dash />
                           ) : (
                             <a
                               href={nodesHref({ type: row.type })}
@@ -205,13 +197,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
                           )}
                         </td>
                         <td className="cell-id">
-                          {row.parent === null ? (
-                            <span className="muted">–</span>
-                          ) : (
-                            <a className="mono" href={nodeHref(row.parent)} title={row.parent}>
-                              {row.parent}
-                            </a>
-                          )}
+                          {row.parent === null ? <Dash /> : <NodeLink id={row.parent} />}
                         </td>
                         <td>
                           <Mono title={row.digest ?? undefined}>{shortDigest(row.digest)}</Mono>
@@ -230,9 +216,7 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
                             {statuses && (
                               <td>
                                 {row.pending ? (
-                                  <Badge tone="warn" title="a newer version waits in memory">
-                                    pending
-                                  </Badge>
+                                  <PendingBadge />
                                 ) : (
                                   <span className="muted">written</span>
                                 )}
@@ -247,34 +231,16 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
               </table>
             </div>
           )}
-          {data.rows.length > 20 && (
-            <Pager
-              offset={data.offset}
-              limit={data.limit}
-              total={data.total}
-              shown={data.rows.length}
-              onOffset={(offset) => go({ offset })}
-            />
-          )}
+          {data.rows.length > 20 && pager}
         </>
       )}
     </div>
   )
 }
 
-function Pager({
-  offset,
-  limit,
-  total,
-  shown,
-  onOffset,
-}: {
-  offset: number
-  limit: number
-  total: number
-  shown: number
-  onOffset: (offset: number) => void
-}) {
+function Pager({ page, onOffset }: { page: NodesPage; onOffset: (offset: number) => void }) {
+  const { offset, limit, total } = page
+  const shown = page.rows.length
   const last = total > 0 ? Math.floor((total - 1) / limit) * limit : 0
   return (
     <nav className="pager" aria-label="Pages">

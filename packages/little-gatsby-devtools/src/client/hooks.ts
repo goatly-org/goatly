@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 export interface Query<T> {
   data: T | undefined
@@ -47,31 +47,6 @@ export function useQuery<T>(
     loading: !current || state.tick !== tick,
     stale: !current && state.data !== undefined,
   }
-}
-
-/** a per-viewer setting (storage can be unavailable: then it lasts for the page) */
-export function useStoredBoolean(
-  key: string,
-  initial: boolean,
-): [boolean, (value: boolean) => void] {
-  const [value, setValue] = useState(() => {
-    try {
-      const stored = localStorage.getItem(key)
-      return stored === null ? initial : stored === "1"
-    } catch {
-      return initial
-    }
-  })
-  const set = useCallback(
-    (next: boolean) => {
-      setValue(next)
-      try {
-        localStorage.setItem(key, next ? "1" : "0")
-      } catch {}
-    },
-    [key],
-  )
-  return [value, set]
 }
 
 export function usePageVisible(): boolean {

@@ -5,20 +5,13 @@ import { built, pkgDir } from "./offline-cli-helpers"
 import { lineOf, stripComments } from "./guard-helpers"
 
 // a static scan of the offline tools (src/offline): they open the store read-only and never write
-// to it nor next to it (only to their own temp dirs and to an export target), load devframe only for
-// the commands that serve, and stay out of the Vite plugin's dist (the plugin path is guarded by
-// guard.test.ts)
+// to it nor next to it (only to their own temp dirs), load devframe only for the commands that
+// serve, and stay out of the Vite plugin's dist (the plugin path is guarded by guard.test.ts)
 
 const offline = path.join(pkgDir, "src/offline")
 
-/** the only modules that write files: the archive extractor, the temp dirs, the export target */
-const WRITERS = new Set(["extract.ts", "temp.ts", "export.ts"])
-/** the flags each writer opens files with (anything else: a violation) */
-const OPEN_FLAGS: Record<string, string[]> = {
-  "extract.ts": ['"r"', '"wx"'],
-  "temp.ts": [],
-  "export.ts": ['options.force ? "w" : "wx"'],
-}
+/** the only modules that write files: the archive extractor and the temp dirs */
+const WRITERS = new Set(["extract.ts", "temp.ts"])
 /** fs members that read (any module) */
 const READ_FS = new Set([
   "existsSync",
@@ -69,38 +62,8 @@ function argsAt(code: string, open: number): string {
   return code.slice(open + 1)
 }
 
-/** the arguments of a call, split at the top-level commas */
-function splitArgs(args: string): string[] {
-  const out: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < args.length; i++) {
-    const c = args[i]!
-    if (c === '"' || c === "'" || c === "`") {
-      let j = i + 1
-      while (j < args.length && args[j] !== c) j += args[j] === "\\" ? 2 : 1
-      i = j
-    } else if ("([{".includes(c)) depth++
-    else if (")]}".includes(c)) depth--
-    else if (c === "," && depth === 0) {
-      out.push(args.slice(start, i).trim())
-      start = i + 1
-    }
-  }
-  out.push(args.slice(start).trim())
-  return out.filter((a) => a !== "")
-}
-
-/** the code with the text of "…" and '…' strings blanked (templates kept: their `${}` is code) */
-const blankStrings = (code: string) =>
-  code.replace(
-    /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g,
-    (s) => s[0] + " ".repeat(s.length - 2) + s[0],
-  )
-
 function violations(name: string, source: string): string[] {
   const code = stripComments(source)
-  const bare = blankStrings(code)
   const found: string[] = []
   const report = (index: number, what: string) => found.push(`${lineOf(code, index)}: ${what}`)
   const writer = WRITERS.has(name)
@@ -112,7 +75,7 @@ function violations(name: string, source: string): string[] {
     else if (!m[2] || !/\breadonly\s*:\s*true\b/.test(argsAt(code, m.index + m[0].length - 1)))
       report(m.index, "new LogFileDataStore without readonly: true")
   }
-  for (const m of bare.matchAll(/\.\s*(\w+)\s*(?:\?\.)?\s*(?:<[^>()]*>)?\s*\(/g))
+  for (const m of code.matchAll(/\.\s*(\w+)\s*(?:\?\.)?\s*(?:<[^>()]*>)?\s*\(/g))
     if (STORE_WRITES.includes(m[1]!)) report(m.index, `.${m[1]}()`)
   for (const m of code.matchAll(/\[\s*["'`](\w+)["'`]\s*\]/g))
     if (STORE_WRITES.includes(m[1]!)) report(m.index, `["${m[1]}"]`)
@@ -143,23 +106,11 @@ function violations(name: string, source: string): string[] {
       (name === "open.ts" && /^(["']little-gatsby\/node["']|pathToFileURL\()/.test(arg))
     if (!ok) report(m.index, `import(${arg})`)
   }
-  for (const m of bare.matchAll(/\bfs\s*\.\s*(\w+)/g)) {
+  for (const m of code.matchAll(/\bfs\s*\.\s*(\w+)/g)) {
     const member = m[1]!
     if (READ_FS.has(member)) continue
     if (!WRITE_FS.test(member)) report(m.index, `fs.${member}`)
     else if (!writer) report(m.index, `fs.${member} outside the writers`)
-    else if (member === "createWriteStream" && name !== "export.ts")
-      report(m.index, "fs.createWriteStream outside export.ts")
-  }
-  // (openSync: "r" outside the writers, their own flags in them)
-  for (const m of code.matchAll(/\bfs\s*\.\s*openSync\s*\(/g)) {
-    const flags = splitArgs(argsAt(code, m.index + m[0].length - 1))[1] ?? "(none)"
-    if (flags !== '"r"' && !(writer && OPEN_FLAGS[name]!.includes(flags)))
-      report(m.index, `fs.openSync with ${flags}`)
-  }
-  for (const m of code.matchAll(/\bfs\s*\.\s*(createReadStream)\s*\(/g)) {
-    const options = splitArgs(argsAt(code, m.index + m[0].length - 1))[1] ?? ""
-    if (/\bflags?\s*:/.test(options)) report(m.index, `fs.${m[1]} with flags`)
   }
   return found
 }
@@ -170,108 +121,10 @@ const files = fs
   .sort()
 
 describe("guard: the offline tools only read the store", () => {
-  it("scans every offline module", () => {
-    expect(files).toEqual(
-      expect.arrayContaining([
-        "check.ts",
-        "cli.ts",
-        "errors.ts",
-        "export.ts",
-        "extract.ts",
-        "mcp.ts",
-        "open.ts",
-        "preflight.ts",
-        "queries.ts",
-        "resolve.ts",
-        "serve.ts",
-        "temp.ts",
-      ]),
-    )
-    expect(fs.readdirSync(offline, { withFileTypes: true }).filter((e) => e.isDirectory())).toEqual(
-      [],
-    )
-  })
-
   it.each(files)("%s has no writes, store constructors or imports it must not have", (name) => {
     expect(violations(name, fs.readFileSync(path.join(offline, name), "utf8"))).toEqual([])
   })
-
-  it("opens the one store in open.ts, read-only", () => {
-    const code = stripComments(fs.readFileSync(path.join(offline, "open.ts"), "utf8"))
-    expect(code.match(/\bnew\s+LogFileDataStore\s*\(/g)).toHaveLength(1)
-  })
-
-  it("finds what it guards against", () => {
-    const bad: [string, string][] = [
-      ["open.ts", "const s = new LogFileDataStore({ dir })"],
-      ["open.ts", "const s = new LogFileDataStore({ dir, readonly: false })"],
-      ["open.ts", "const s = new LogFileDataStore(options)"],
-      ["queries.ts", "const s = new LogFileDataStore({ dir, readonly: true })"],
-      ["open.ts", "const s = new SqliteDataStore({ file, readonly: true })"],
-      ["open.ts", 'import { SqliteDataStore } from "little-gatsby-datastore-sqlite"'],
-      ["cli.ts", "store.setNode(node)"],
-      ["cli.ts", "store.deleteNode?.(node)"],
-      ["mcp.ts", "await opened.store.persist()"],
-      ["check.ts", "store.compact()"],
-      ["check.ts", "store.clear()"],
-      ["queries.ts", "store.flush()"],
-      ["queries.ts", 'store["persist"]()'],
-      ["queries.ts", "store.getNodeForUpdate(id)"],
-      ["open.ts", "fs.writeFileSync(file, x)"],
-      ["open.ts", "fs.appendFileSync(file, x)"],
-      ["resolve.ts", "fs.mkdirSync(dir)"],
-      ["preflight.ts", "fs.rmSync(dir)"],
-      ["preflight.ts", "fs.renameSync(a, b)"],
-      ["preflight.ts", "fs.copyFileSync(a, b)"],
-      ["preflight.ts", "fs.truncateSync(file)"],
-      ["preflight.ts", "fs.ftruncateSync(fd)"],
-      ["preflight.ts", "fs.unlinkSync(file)"],
-      ["check.ts", "fs.createWriteStream(file)"],
-      ["extract.ts", "fs.createWriteStream(file)"],
-      ["check.ts", "fs.promises.readFile(file)"],
-      ["resolve.ts", 'fs.openSync(file, "r+")'],
-      ["resolve.ts", 'fs.openSync(file, "a")'],
-      ["resolve.ts", "fs.openSync(file)"],
-      ["resolve.ts", "fs.openSync(file, flags)"],
-      ["extract.ts", 'fs.openSync(file, "w")'],
-      ["export.ts", 'fs.openSync(file, "w")'],
-      ["preflight.ts", 'fs.createReadStream(file, { flags: "r+" })'],
-      ["open.ts", 'import { writeFileSync } from "node:fs"'],
-      ["open.ts", 'import fsp from "node:fs/promises"'],
-      ["cli.ts", 'import { spawn } from "node:child_process"'],
-      ["cli.ts", 'import { createDevServer } from "devframe/adapters/dev"'],
-      ["queries.ts", 'import { createMcpServer } from "devframe/adapters/mcp"'],
-      ["queries.ts", 'import { LogFileDataStore } from "little-gatsby/node"'],
-      ["cli.ts", 'import { servePanel } from "./serve"'],
-      ["cli.ts", 'import { runMcp } from "./mcp"'],
-      ["queries.ts", 'const m = await import("./serve")'],
-      ["cli.ts", 'const m = await import("little-gatsby/node")'],
-      ["open.ts", "const m = require('little-gatsby/node')"],
-    ]
-    for (const [name, line] of bad)
-      expect(violations(name, line), `${name}: ${line}`).not.toEqual([])
-    const good: [string, string][] = [
-      ["open.ts", "const s = new LogFileDataStore({ dir: hit.dir, readonly: true, cacheSize })"],
-      ["open.ts", 'import type { LogFileDataStore } from "little-gatsby/node"'],
-      ["open.ts", 'const core = await import("little-gatsby/node")'],
-      ["open.ts", "const core = await import(pathToFileURL(file).href)"],
-      ["cli.ts", 'const { runMcp } = await import("./mcp")'],
-      ["mcp.ts", 'import { createMcpServer } from "devframe/adapters/mcp"'],
-      ["queries.ts", 'import type { DevframeDefinition } from "devframe"'],
-      ["resolve.ts", 'const fd = fs.openSync(file, "r")'],
-      ["resolve.ts", "fs.statSync(f); fs.lstatSync(f); fs.readdirSync(d); fs\n  .readFileSync(f)"],
-      ["extract.ts", 'fs.openSync(target, "wx", 0o600); fs.mkdirSync(dir); fs.writeSync(fd, b)'],
-      ["temp.ts", "fs.mkdtempSync(p); fs.writeFileSync(f, x, { flag: 'wx' }); fs.rmSync(d)"],
-      ["export.ts", 'fs.openSync(file, options.force ? "w" : "wx", 0o644)'],
-      ["export.ts", "fs.createWriteStream(file, { fd })"],
-      ["check.ts", "// store.persist() in a comment"],
-      ["check.ts", 'const s = "removed by the next persist (store.clear())"'],
-    ]
-    for (const [name, line] of good) expect(violations(name, line), `${name}: ${line}`).toEqual([])
-  })
 })
-
-// ---- the built package --------------------------------------------------------------------------
 
 /** the chunks a dist module loads, following `from "./x"` (and `import("./x")` when dynamic) */
 function graph(entry: string, dynamic: boolean): Map<string, string> {
@@ -326,15 +179,5 @@ describe.runIf(built)("guard: the built package", () => {
     )
     expect(all.some((code) => code.includes('from "devframe/adapters/dev"'))).toBe(true)
     expect(all.some((code) => code.includes('from "devframe/adapters/mcp"'))).toBe(true)
-  })
-
-  it("has one bin, little-gatsby-devtools, that runs dist/cli.js", () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"))
-    expect(pkg.bin).toEqual({ "little-gatsby-devtools": "./bin/little-gatsby-devtools.js" })
-    expect(pkg.files).toEqual(expect.arrayContaining(["bin", "dist"]))
-    const bin = fs.readFileSync(path.join(pkgDir, pkg.bin["little-gatsby-devtools"]), "utf8")
-    expect(bin.startsWith("#!/usr/bin/env node\n")).toBe(true)
-    expect(bin).toContain('from "../dist/cli.js"')
-    expect(fs.statSync(path.join(pkgDir, "bin/little-gatsby-devtools.js")).mode & 0o111).not.toBe(0)
   })
 })

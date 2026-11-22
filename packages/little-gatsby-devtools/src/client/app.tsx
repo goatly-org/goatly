@@ -2,24 +2,24 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react"
 import type { DevframeConnectionStatus } from "devframe/client"
-import type { LiveState, Stamp } from "../protocol"
+import type { LiveState } from "../protocol"
 import { RPC } from "../protocol"
 import { PanelContext } from "./context"
 import icon from "./icon.svg"
 import { num, time } from "./format"
-import { usePageVisible, useQuery, useStoredBoolean } from "./hooks"
+import { usePageVisible, useQuery } from "./hooks"
 import { NodeDetailView } from "./node"
 import { NodesView } from "./nodes"
 import { OverviewView } from "./overview"
 import { connect, errorMessage, watchLiveState, type Connection } from "./rpc"
 import { lastNodesHref, nodesHref, parseHash, useHash } from "./router"
-import { offlineSource, storeTitle } from "./source"
+import { offlineSource } from "./source"
 import { Badge, ErrorBoundary, ErrorNotice, Notice } from "./ui"
 
 type Phase =
@@ -76,25 +76,20 @@ function Splash({ children }: { children: ReactNode }) {
 /** waits for trust: inherited in the dock, a one-time code in a tab of its own */
 function Gate({ connection }: { connection: Connection }) {
   const { client } = connection
-  const [status, setStatus] = useState<DevframeConnectionStatus>(client.status)
-  const [trusted, setTrusted] = useState<boolean | null>(client.isTrusted)
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    const offStatus = client.events.on("connection:status", (next) => setStatus(next))
-    const offTrust = client.events.on("rpc:is-trusted:updated", (next) => setTrusted(next))
-    // a busy dev server (sourcing) can take a while to answer the token: say so, and pick up
-    // what changed before the subscription
-    const timer = setTimeout(() => {
-      setSlow(true)
-      setStatus(client.status)
-      setTrusted(client.isTrusted)
-    }, 2000)
-    return () => {
-      offStatus()
-      offTrust()
-      clearTimeout(timer)
-    }
-  }, [client])
+  // read from the client on each event: nothing that changed before the subscription is missed
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const offStatus = client.events.on("connection:status", onChange)
+      const offTrust = client.events.on("rpc:is-trusted:updated", onChange)
+      return () => {
+        offStatus()
+        offTrust()
+      }
+    },
+    [client],
+  )
+  const status = useSyncExternalStore(subscribe, () => client.status)
+  const trusted = useSyncExternalStore(subscribe, () => client.isTrusted)
 
   if (trusted) {
     return <Main connection={connection} status={status} />
@@ -122,9 +117,7 @@ function Gate({ connection }: { connection: Connection }) {
   }
   return (
     <Splash>
-      <p className="muted loading">
-        {slow ? "Authorizing… (the server is busy, still waiting for it)" : "Authorizing…"}
-      </p>
+      <p className="muted loading">Authorizing…</p>
     </Splash>
   )
 }
@@ -192,18 +185,6 @@ function AuthForm({ connection }: { connection: Connection }) {
   )
 }
 
-/** changes between two stamps (`updates`: live states received in between, for unversioned stores) */
-function changesSince(from: Stamp, to: Stamp, updates: number): number {
-  if (from.version === null || to.version === null || from.dataId !== to.dataId) return updates
-  return Math.max(to.version - from.version, updates > 0 ? 1 : 0)
-}
-
-/** the live state as received: `updates` counts the states after the first */
-interface Feed {
-  state: LiveState
-  updates: number
-}
-
 function Main({
   connection,
   status,
@@ -215,33 +196,24 @@ function Main({
   const hash = useHash()
   const route = parseHash(hash)
   const visible = usePageVisible()
-  const [live, setLive] = useStoredBoolean("lg-datastore:live", true)
+  const [live, setLive] = useState(true)
   const [tick, setTick] = useState(0)
-  const [feed, setFeed] = useState<Feed | null>(null)
-  const latest = useRef<Feed | null>(null)
-  // the live state the view was last refetched at: what "changes since paused" counts from
-  const [shown, setShown] = useState<Feed | null>(null)
+  const [liveState, setLiveState] = useState<LiveState | null>(null)
   // a change the view has not been refetched for
   const [behind, setBehind] = useState(false)
-  const liveState = feed?.state ?? null
 
-  useEffect(
-    () =>
-      watchLiveState(client, (state) => {
-        const prev = latest.current
-        const next = { state, updates: prev ? prev.updates + 1 : 0 }
-        latest.current = next
-        setFeed(next)
-        // the first state is what the initial fetch shows
-        if (!prev) setShown(next)
-        else setBehind(true)
-      }),
-    [client],
-  )
+  useEffect(() => {
+    let first = true
+    return watchLiveState(client, (state) => {
+      setLiveState(state)
+      // the first state is what the initial fetch shows
+      if (first) first = false
+      else setBehind(true)
+    })
+  }, [client])
 
   const refetch = useCallback(() => {
     setBehind(false)
-    setShown(latest.current)
     setTick((t) => t + 1)
   }, [])
 
@@ -258,11 +230,11 @@ function Main({
   }, [behind, live, visible, isOffline, refetch])
 
   const panel = useMemo(() => ({ call, tick, refresh: refetch }), [call, tick, refetch])
-  // pausing while a refetch is due counts that change too: the view has not shown it
-  const pausedChanges =
-    !live && !offline && behind && feed && shown
-      ? changesSince(shown.state.stamp, feed.state.stamp, feed.updates - shown.updates)
-      : 0
+  const storeTitle = !offline
+    ? "the datastore of this develop process"
+    : offline.archive === null
+      ? `the store saved at ${offline.location}`
+      : `the store saved in ${offline.archive} (read from a temporary copy at ${offline.location})`
 
   useEffect(() => {
     const store = summary.data?.store
@@ -295,7 +267,7 @@ function Main({
           <div className="topbar-info">
             {summary.data && (
               <>
-                <Badge tone="accent" title={storeTitle(offline)}>
+                <Badge tone="accent" title={storeTitle}>
                   {summary.data.store}
                 </Badge>
                 {offline && (
@@ -318,20 +290,19 @@ function Main({
             )}
           </div>
           <div className="topbar-actions">
-            {pausedChanges > 0 && (
+            {!live && !offline && behind && (
               <span className="paused-count" role="status">
-                {num(pausedChanges)} {pausedChanges === 1 ? "change" : "changes"} since paused
+                changes since paused
               </span>
             )}
             {!offline && (
-              <label className="switch" title="refetch the view when the store changes">
+              <label className="live" title="refetch the view when the store changes">
                 <input
                   type="checkbox"
                   role="switch"
                   checked={live}
                   onChange={(event) => setLive(event.target.checked)}
                 />
-                <span className="switch-track" aria-hidden="true" />
                 Live
               </label>
             )}
@@ -358,9 +329,7 @@ function Main({
           <ErrorBoundary resetKey={hash}>
             {route.name === "overview" && <OverviewView summary={summary} />}
             {route.name === "nodes" && <NodesView params={route} summary={summary} />}
-            {route.name === "node" && (
-              <NodeDetailView id={route.id} dataId={liveState?.stamp.dataId} />
-            )}
+            {route.name === "node" && <NodeDetailView id={route.id} />}
             {route.name === "unknown" && (
               <Notice tone="warn">
                 Unknown page <code>{route.hash}</code>. <a href="#/">Go to the overview</a>

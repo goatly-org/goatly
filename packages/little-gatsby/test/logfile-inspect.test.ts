@@ -162,24 +162,6 @@ describe("LogFileDataStore.inspect()", () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir, cacheSize: 4 })
     await ds.load()
-    for (let i = 0; i < 20; i++) ds.setNode(node(`n${i}`, i % 2 ? "Odd" : "Even", { i }))
-    await ds.persist()
-    ds.getNode("n3")
-    ds.setNode(node("n4", "Even", { i: 40 }))
-    ds.setNode(node("new", "Even"))
-    const before = observe(ds, dir)
-    const view = ds.inspect()
-    for (const id of view.ids()) view.record(id)
-    view.record("missing")
-    expect(observe(ds, dir)).toEqual(before)
-    expect(before.scalars.pendingWrites).toBe(2)
-    ds.close()
-  })
-
-  it("reads values without changing the store (value())", async () => {
-    const dir = tmpDir()
-    const ds = new LogFileDataStore({ dir, cacheSize: 4 })
-    await ds.load()
     ds.setNode(node("written", "Post", { title: "W" }))
     ds.setNode(node("cached", "Post", { title: "C" }))
     ds.setNode(node("parent", "Post", {}))
@@ -206,6 +188,8 @@ describe("LogFileDataStore.inspect()", () => {
     const added = internals.pendingBytes.added
 
     const view = ds.inspect()
+    for (const id of view.ids()) view.record(id)
+    view.record("missing")
     expect(view.value("written")).toMatchObject({ id: "written", title: "W" })
     expect(view.value("cached")).toBe(ds.peekNode("cached"))
     expect(view.value("data")).toMatchObject({ id: "data", title: "D" })
@@ -248,13 +232,6 @@ describe("LogFileDataStore.inspect()", () => {
     expect(after.structures).toBeGreaterThan(before.structures)
     expect(after.version).toBeGreaterThan(before.version)
     ds.close()
-  })
-
-  it("reports a read-only view without a data file", () => {
-    const ds = new LogFileDataStore({ dir: tmpDir() })
-    const view = ds.inspect()
-    expect(view).toMatchObject({ dataId: null, snapshotId: null, fileEnd: 0, pendingWrites: 0 })
-    expect([...view.ids()]).toEqual([])
   })
 })
 

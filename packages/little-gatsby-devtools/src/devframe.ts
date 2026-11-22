@@ -18,8 +18,6 @@ export interface DatastoreDevframe extends DevframeDefinition {
   dispose(): void
 }
 
-const HOMEPAGE = "https://github.com/Pyrax/little-gatsby/tree/main/packages/little-gatsby-devtools"
-
 // a database (offline-safe: no Iconify lookup)
 const ICON = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8b8b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>',
@@ -48,7 +46,7 @@ export function createDatastoreDevframe(
     name: "Datastore",
     version: pkg.version,
     packageName: pkg.name,
-    homepage: HOMEPAGE,
+    homepage: pkg.homepage,
     description: pkg.description,
     importMetaUrl: import.meta.url,
     icon: ICON,
@@ -109,7 +107,7 @@ interface Fingerprint {
  * Identifies the store's state in O(1): the logfile store's change counter (and data file),
  * otherwise the node count and the highest node counter
  */
-export function fingerprint(store: InspectableStore): Fingerprint {
+function fingerprint(store: InspectableStore): Fingerprint {
   const inspection = store.inspect?.()
   const stamp = stampOf(store, inspection)
   const key = inspection

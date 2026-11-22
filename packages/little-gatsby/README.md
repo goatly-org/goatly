@@ -787,10 +787,8 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
-Inspection tools open a store with `new LogFileDataStore({ dir, readonly: true })` (experimental,
-not covered by semver): `load()` restores the persisted state without changing a file (no truncated
-tails, no new directory), and writes throw. [`little-gatsby-devtools`](../little-gatsby-devtools)
-reads stores saved on disk this way.
+`new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
+throw (experimental); [`little-gatsby-devtools`](../little-gatsby-devtools) uses it.
 
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec

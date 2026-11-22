@@ -18,7 +18,6 @@ import {
   type NodesQuery,
   type NodeStatus,
   type PathSegment,
-  type RecordInfo,
   type Shown,
   type SourceInfo,
   type Stamp,
@@ -27,16 +26,9 @@ import {
 } from "./protocol"
 import { bytesOf, dataProperty, describe, isError, isoDate, regexpString, show } from "./show"
 
-/**
- * The RPC handlers: synchronous functions of the datastore (the live one of develop, or a store
- * opened read-only from disk: see `HandlersOptions.source`); each response is a consistent
- * snapshot, stamped with the store's version.
- *
- * Read-only: the logfile store's nodes are read with `inspect().value(id)` (no flush, no encode, no
- * cache fill; other stores: `getNodesByIds([id], { cache: false })` or `getNode`), records and bytes
- * come from `inspect()`, and the store directory is only listed (never opened). Node values are
- * only read, never changed (a pending one can be the store's working copy).
- */
+// The RPC handlers: synchronous functions of the datastore (live, or opened read-only from disk),
+// each response stamped with the store's version. Read-only (see `readNode`); the store directory
+// is only listed, never opened.
 
 /** a datastore, maybe the logfile store with `inspect()` */
 export type InspectableStore = DataStore & { inspect?(): LogFileInspection }
@@ -50,8 +42,6 @@ export interface DatastoreHandlers {
 }
 
 export interface HandlersOptions {
-  /** the files of the store directory (default: readdir + stat) */
-  listFiles?: (dir: string, dataId: string | null) => FileRow[]
   /** where the store comes from, for `Summary.source` (default: live) */
   source?: () => SourceInfo
 }
@@ -62,12 +52,10 @@ export function createHandlers(
   getStore: () => DataStore,
   options: HandlersOptions = {},
 ): DatastoreHandlers {
-  const listFiles = options.listFiles ?? listStoreFiles
   const source = options.source ?? LIVE
-  // filtered id lists of `nodes`, by (version, type, search, status): paging through one filter
-  // filters once
-  let cacheStore: DataStore | undefined
-  let cache = new Map<string, string[]>()
+  // the last filtered id list of `nodes`, by (store, version, type, search, status): paging through
+  // one filter filters once
+  let last: { store: DataStore; key: string; ids: string[] } | undefined
 
   function matchingIds(
     store: InspectableStore,
@@ -75,30 +63,15 @@ export function createHandlers(
     q: Query,
   ) {
     const key = inspection && JSON.stringify([inspection.version, q.type, q.search, q.status])
-    if (cacheStore !== store) {
-      cache = new Map()
-      cacheStore = store
-    }
-    if (key) {
-      const hit = cache.get(key)
-      if (hit) {
-        // (most recently used last)
-        cache.delete(key)
-        cache.set(key, hit)
-        return hit
-      }
-    }
+    if (key && last?.store === store && last.key === key) return last.ids
     const ids = filterIds(store, inspection, q)
-    if (key) {
-      cache.set(key, ids)
-      if (cache.size > 8) cache.delete(cache.keys().next().value!)
-    }
+    if (key) last = { store, key, ids }
     return ids
   }
 
   return {
     summary() {
-      return summary(getStore(), listFiles, source())
+      return summary(getStore(), source())
     },
     nodes(query = {}) {
       const store: InspectableStore = getStore()
@@ -130,7 +103,7 @@ export function createHandlers(
       const store: InspectableStore = getStore()
       const id = idOf(query)
       const input = query as unknown as Record<string, unknown>
-      const segments = pathOf(input)
+      const segments = pathOf(input.path)
       const offset = optionalCount(input, "offset") ?? 0
       const revision = input.revision ?? undefined
       if (revision !== undefined && typeof revision !== "string")
@@ -160,8 +133,6 @@ export function createHandlers(
   }
 }
 
-// ---- stamp, summary -----------------------------------------------------------------------------
-
 export function stampOf(store: DataStore, inspection: LogFileInspection | undefined): Stamp {
   return {
     version: inspection?.version ?? null,
@@ -174,11 +145,7 @@ function storeName(store: DataStore) {
   return typeof store.name === "string" && store.name ? store.name : "custom"
 }
 
-function summary(
-  store: InspectableStore,
-  listFiles: NonNullable<HandlersOptions["listFiles"]>,
-  source: SourceInfo,
-) {
+function summary(store: InspectableStore, source: SourceInfo) {
   const inspection = store.inspect?.()
   const typeIndexes = new Map(inspection?.types.map((type, i) => [type, i]))
   const result: Summary = {
@@ -215,7 +182,7 @@ function summary(
       structures: inspection.structures,
       maxStructures: MAX_STRUCTURES,
       cache: { size: inspection.cache.size, max: inspection.cache.max },
-      files: listFiles(inspection.dir, inspection.dataId),
+      files: listStoreFiles(inspection.dir, inspection.dataId),
     }
   return result
 }
@@ -250,8 +217,6 @@ function fileRole(name: string, dataId: string | null): FileRow["role"] {
   if (name.startsWith("index.") && name.endsWith(".tmp")) return "temp"
   return "other"
 }
-
-// ---- nodes --------------------------------------------------------------------------------------
 
 interface Query {
   type: string
@@ -333,16 +298,14 @@ function nodeRow(store: DataStore, inspection: LogFileInspection | undefined, id
   }
 }
 
-// ---- node ---------------------------------------------------------------------------------------
-
 function idOf(query: unknown): string {
   if (!isObject(query)) badInput("the query must be an object")
   if (typeof query.id !== "string" || !query.id) badInput("id must be a non-empty string")
   return query.id
 }
 
-function pathOf(query: Record<string, unknown>): PathSegment[] {
-  const segments = query.path ?? []
+export function pathOf(path: unknown): PathSegment[] {
+  const segments = path ?? []
   if (!Array.isArray(segments)) badInput("path must be an array")
   for (const segment of segments)
     if (
@@ -355,15 +318,12 @@ function pathOf(query: Record<string, unknown>): PathSegment[] {
 
 /**
  * A node as the store returns it to a read, without changing the store: the logfile store's
- * `inspect().value()` (a read there neither encodes a pending working copy nor keeps what it
- * decoded); other stores: without filling a node cache. Read only: never change what it returns.
+ * `inspect().value()` (no flush, no encode of a pending working copy, no cache fill); other stores:
+ * without filling a node cache. Read only: never change what it returns.
  */
 export function readNode(store: InspectableStore, id: string): Node | undefined {
   const inspection = store.inspect?.()
-  if (inspection) {
-    if (typeof inspection.value === "function") return inspection.value(id)
-    // (a little-gatsby without `inspect().value`: may encode a pending working copy)
-  }
+  if (inspection) return inspection.value(id)
   if (typeof store.getNodesByIds === "function")
     return store.getNodesByIds([id], { cache: false })[0]
   return store.getNode(id)
@@ -392,14 +352,11 @@ export function revisionOf(
 }
 
 function ownString(object: unknown, key: string): string | null {
-  if (typeof object !== "object" || object === null) return null
-  const descriptor = Object.getOwnPropertyDescriptor(object, key)
-  return descriptor && "value" in descriptor && typeof descriptor.value === "string"
-    ? descriptor.value
-    : null
+  const value = own(object, key)
+  return typeof value === "string" ? value : null
 }
 
-function own(object: unknown, key: string): unknown {
+export function own(object: unknown, key: string): unknown {
   if (typeof object !== "object" || object === null) return undefined
   const descriptor = Object.getOwnPropertyDescriptor(object, key)
   return descriptor && "value" in descriptor ? descriptor.value : undefined
@@ -452,55 +409,23 @@ function nodeDetail(
     parent: parentId === null ? null : nodeRef(store, parentId),
     children,
     childrenTotal,
-    record: record ? recordInfo(record) : null,
+    record: record ? { ...record } : null,
     revision: revisionOf(store, inspection, id, value),
     value: show(value),
   }
 }
 
-function recordInfo(record: NonNullable<ReturnType<LogFileInspection["record"]>>): RecordInfo {
-  return {
-    offset: record.offset,
-    size: record.size,
-    typeIndex: record.typeIndex,
-    header: record.header && {
-      dataLength: record.header.dataLength,
-      typeIndex: record.header.typeIndex,
-      idLength: record.header.idLength,
-      parentLength: record.header.parentLength,
-      digestLength: record.header.digestLength,
-    },
-    pending: record.pending,
-  }
-}
-
-// ---- value --------------------------------------------------------------------------------------
-
-class NotFound extends Error {}
-
 function notFound(segments: PathSegment[], at: number): never {
-  throw new NotFound(`NOT_FOUND: no value at ${JSON.stringify(segments.slice(0, at + 1))}`)
+  throw new Error(`NOT_FOUND: no value at ${JSON.stringify(segments.slice(0, at + 1))}`)
 }
 
-/**
- * The value at `path` in a node value (see `PathSegment`), read as the panel reads it (own
- * enumerable data properties, no getters)
- */
-export function walkValue(
-  value: unknown,
-  path: PathSegment[],
-): { found: true; value: unknown } | { found: false } {
-  try {
-    return { found: true, value: walk(value, path, new Map()) }
-  } catch (e) {
-    if (e instanceof NotFound) return { found: false }
-    throw e
-  }
-}
+/** the value at `path` in a node value, read as `walk` reads it; throws NOT_FOUND */
+export const valueAt = (value: unknown, path: PathSegment[]) => walk(value, path, new Map())
 
 /**
- * The value at `segments` (see `PathSegment`), read like `show` reads (own data properties only);
- * `seen` gets the containers on the way (for the `ref`s of the value shown).
+ * The value at `segments` (see `PathSegment`), read like `show` reads (own enumerable data
+ * properties, no getters); `seen` gets the containers on the way (for the `ref`s of the value
+ * shown).
  */
 function walk(value: unknown, segments: PathSegment[], seen: Map<object, PathSegment[]>) {
   let current = value
@@ -553,17 +478,9 @@ function nth<T>(iterator: Iterator<T>, n: number): [T] | undefined {
   }
 }
 
-// ---- nodeJson -----------------------------------------------------------------------------------
-
-/** the most characters of a Map key that is not a string (written as compact JSON) */
-const MAX_KEY = 1024
-
 /**
- * The node value as JSON: BigInt as a string, Map as an object, Set as an array, bytes as base64
- * (read like `show` reads: own enumerable data properties, no getters). An object that appeared
- * earlier is written once: later as "[Shared: <path>]", or "[Circular: <path>]" inside itself
- * (`$` is the node, e.g. `$.a[0]`). Written as it is converted and stopped after MAX_JSON bytes, so
- * the work is bounded by the output (a value holding one object by many paths stays small).
+ * The node value as JSON (see `NodeJson`; read like `walk` reads). Written as it is converted and
+ * stopped after MAX_JSON bytes, so the work is bounded by the output.
  */
 export function nodeJson(value: unknown): NodeJson {
   return toJson(value, MAX_JSON, "  ")
@@ -571,8 +488,6 @@ export function nodeJson(value: unknown): NodeJson {
 
 /** `nodeJson` as compact JSON (one line), cut at `maxBytes` bytes */
 export function nodeJsonLine(value: unknown, maxBytes: number): NodeJson {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
-    throw new RangeError(`maxBytes must be a non-negative integer (got ${maxBytes})`)
   return toJson(value, maxBytes, "")
 }
 
@@ -610,16 +525,14 @@ interface JsonWriter {
   seen: Map<object, string>
   /** the objects being written (a cycle) */
   open: Set<object>
-  /** writes a Map key (keys in it are described, not written: no nesting) */
-  key: boolean
 }
 
 /** thrown when the writer has more than `limit` characters */
 class JsonFull extends Error {}
 const FULL = new JsonFull("full")
 
-function jsonWriter(limit: number, indent: string, key = false): JsonWriter {
-  return { out: [], size: 0, limit, indent, seen: new Map(), open: new Set(), key }
+function jsonWriter(limit: number, indent: string): JsonWriter {
+  return { out: [], size: 0, limit, indent, seen: new Map(), open: new Set() }
 }
 
 function emit(w: JsonWriter, text: string) {
@@ -697,7 +610,7 @@ function writeJson(w: JsonWriter, value: unknown, path: string, level: number): 
   try {
     if (types.isMap(value)) {
       const entries = Map.prototype.entries.call(value) as IterableIterator<[unknown, unknown]>
-      const keyOf = (k: unknown) => (typeof k === "string" ? k : w.key ? describe(k) : keyText(k))
+      const keyOf = (k: unknown) => (typeof k === "string" ? k : describe(k))
       writeObject(w, entries, keyOf, path, level)
     } else if (types.isSet(value)) {
       writeArray(w, Set.prototype.values.call(value) as IterableIterator<unknown>, path, level)
@@ -764,17 +677,4 @@ function writeObject(
     writeJson(w, v, childPath(path, key), level + 1)
   }
   emit(w, any && w.indent ? `\n${w.indent.repeat(level)}}` : "}")
-}
-
-/** a Map key that is not a string: compact JSON (cut at MAX_KEY characters) */
-function keyText(key: unknown): string {
-  if (typeof key === "symbol") return String(key)
-  if (typeof key === "function") return describe(key)
-  const w = jsonWriter(MAX_KEY, "", true)
-  try {
-    if (!writeJson(w, key, "$", 0)) return String(key)
-  } catch (e) {
-    if (e !== FULL) throw e
-  }
-  return w.out.join("").slice(0, MAX_KEY)
 }

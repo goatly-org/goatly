@@ -3,16 +3,31 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
-import { expect } from "vitest"
+import { afterAll, expect } from "vitest"
 import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile"
 import type { Node } from "../../little-gatsby/src/node/types"
+import { TEMP_PREFIX } from "../src/offline/temp"
 
 // Helpers of the offline tests: stores written by core's writer, snapshots of their files, and
 // test-only archive writers (tar, zip) including hostile ones.
 
-/** a temp root removed by the caller: fs.rmSync(root, { recursive: true, force: true }) */
-export function tempRoot(name: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `lg-devtools-test-${name}-`))
+/**
+ * A temp root of a test file, removed after its tests (call it first: hooks after it run before):
+ * `fresh(name)` is a new path below it, `tmpDir` a directory for the tools' temp dirs, `tempDirs()`
+ * the ones left there.
+ */
+export function scratch(name: string) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `lg-devtools-test-${name}-`))
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  const tmpDir = path.join(root, "tmp")
+  fs.mkdirSync(tmpDir)
+  let n = 0
+  return {
+    root,
+    tmpDir,
+    fresh: (base: string) => path.join(root, `${base}-${++n}`),
+    tempDirs: () => fs.readdirSync(tmpDir).filter((f) => f.startsWith(TEMP_PREFIX)),
+  }
 }
 
 export function testNode(
@@ -20,11 +35,12 @@ export function testNode(
   type: string,
   data: Record<string, unknown> = {},
   parent: string | null = null,
+  children: string[] = [],
 ): Node {
   return {
     id,
     parent,
-    children: [],
+    children,
     internal: { type, contentDigest: `digest-${id}`, owner: "test-plugin", counter: 1 },
     ...data,
   }
@@ -108,8 +124,6 @@ export async function makeSite(
   return { ...made, site: root, cache }
 }
 
-// ---- snapshots ----------------------------------------------------------------------------------
-
 export type Snapshot = Record<string, string>
 
 /** every file and directory below `target` (or the file itself): size, mtime, ctime, sha256 */
@@ -135,8 +149,6 @@ export function snapshot(target: string): Snapshot {
 export function expectUnchanged(before: Snapshot, target: string): void {
   expect(snapshot(target)).toEqual(before)
 }
-
-// ---- archives -----------------------------------------------------------------------------------
 
 export interface Member {
   name: string
@@ -167,7 +179,7 @@ export function membersOf(dir: string, prefix = ""): Member[] {
   return out
 }
 
-function tarHeader(name: string, size: number, type: string, linkname = "", prefix = "") {
+function tarHeader(name: string, size: number, type: string, linkname = "") {
   const h = Buffer.alloc(512)
   h.write(name, 0, 100, "utf8")
   h.write("0000644\0", 100, "latin1")
@@ -185,7 +197,6 @@ function tarHeader(name: string, size: number, type: string, linkname = "", pref
   h.write(linkname, 157, 100, "utf8")
   h.write("ustar\0", 257, "latin1")
   h.write("00", 263, "latin1")
-  h.write(prefix, 345, 155, "utf8")
   h.fill(0x20, 148, 156)
   let sum = 0
   for (const b of h) sum += b
@@ -196,46 +207,20 @@ function tarHeader(name: string, size: number, type: string, linkname = "", pref
 const pad512 = (data: Buffer) =>
   Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)])
 
-/**
- * A tar archive. Names over 100 bytes: a GNU long name ("gnu", default), a pax header ("pax") or
- * the ustar prefix ("ustar", names up to 255 bytes split at a slash).
- */
-export function packTar(members: Member[], long: "gnu" | "pax" | "ustar" = "gnu"): Buffer {
+/** a tar archive (names up to 100 bytes) */
+export function packTar(members: Member[]): Buffer {
   const blocks: Buffer[] = []
   for (const m of members) {
     const data = Buffer.from(m.data ?? "")
     const type = m.type ?? "0"
-    let name = m.name
-    let prefix = ""
-    if (Buffer.byteLength(name) > 100) {
-      if (long === "gnu") {
-        const longName = Buffer.from(`${name}\0`)
-        blocks.push(tarHeader("././@LongLink", longName.length, "L"), pad512(longName))
-      } else if (long === "pax") {
-        const record = (key: string, value: string) => {
-          const body = ` ${key}=${value}\n`
-          let length = body.length + 1
-          while (`${length}${body}`.length !== length) length++
-          return `${length}${body}`
-        }
-        const pax = Buffer.from(record("path", name))
-        blocks.push(tarHeader("PaxHeader", pax.length, "x"), pad512(pax))
-      } else {
-        const cut = name.lastIndexOf("/", 155)
-        prefix = name.slice(0, cut)
-        name = name.slice(cut + 1)
-      }
-      if (long !== "ustar") name = name.slice(0, 99)
-    }
-    blocks.push(tarHeader(name, type === "0" ? data.length : 0, type, m.linkname, prefix))
+    blocks.push(tarHeader(m.name, type === "0" ? data.length : 0, type, m.linkname))
     if (type === "0") blocks.push(pad512(data))
   }
   blocks.push(Buffer.alloc(1024))
   return Buffer.concat(blocks)
 }
 
-export const packTgz = (members: Member[], long?: "gnu" | "pax" | "ustar") =>
-  zlib.gzipSync(packTar(members, long))
+export const packTgz = (members: Member[]) => zlib.gzipSync(packTar(members))
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n

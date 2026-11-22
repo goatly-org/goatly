@@ -1,24 +1,16 @@
-import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DevframeDefinition } from "devframe"
 import type { DataStore } from "little-gatsby/node"
 import type { Plugin } from "vite"
 import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile"
-import type { Node } from "../../little-gatsby/src/node/types"
 import { createDatastoreDevframe } from "../src/devframe"
 import { datastoreInspector } from "../src/index"
 import { ID, RPC, STATE_KEY, type LiveState, type SourceInfo } from "../src/protocol"
+import { scratch, testNode as node } from "./offline-helpers"
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-devtools-plugin-"))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-let n = 0
-const tmpDir = () => path.join(root, `store-${++n}`)
-
-function node(id: string, type: string): Node {
-  return { id, parent: null, children: [], internal: { type, contentDigest: id } }
-}
+const { fresh } = scratch("plugin")
+const tmpDir = () => fresh("store")
 
 interface FakeRegistration {
   name: string
@@ -76,8 +68,8 @@ const corePlugin = (getDataStore: () => DataStore, apiVersion = 1): Partial<Plug
 async function setup(plugin: Plugin, ctx: unknown) {
   await plugin.devtools!.setup(ctx as any)
 }
-const hook = (plugin: Plugin, name: "buildEnd" | "closeBundle") =>
-  (plugin[name] as () => void).call({})
+/** the server closes */
+const close = (plugin: Plugin) => (plugin.closeBundle as () => void).call({})
 
 describe("datastoreInspector (the Vite plugin)", () => {
   beforeEach(() => {
@@ -161,7 +153,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     expect(states.get(STATE_KEY)!.value).toMatchObject({
       stamp: { version: ds.inspect().version, nodes: 1, dataId: null },
     })
-    hook(plugin, "closeBundle")
+    close(plugin)
     ds.close()
   })
 
@@ -187,7 +179,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     vi.advanceTimersByTime(5000)
     expect(state.mutations).toBe(mutations + 1)
     // the server closes: no more polling
-    hook(plugin, "buildEnd")
+    close(plugin)
     ds.setNode(node("b", "T"))
     vi.advanceTimersByTime(5000)
     expect(state.mutations).toBe(mutations + 1)
@@ -203,7 +195,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     expect(vi.getTimerCount()).toBe(1)
     await setup(plugin, fakeContext([corePlugin(() => ds as object as DataStore)]).ctx)
     expect(vi.getTimerCount()).toBe(1)
-    hook(plugin, "closeBundle")
+    close(plugin)
     expect(vi.getTimerCount()).toBe(0)
     ds.close()
   })

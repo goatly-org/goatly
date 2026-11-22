@@ -31,26 +31,14 @@ export function watchLiveState(
     .get<LiveState>(STATE_KEY)
     .then((state) => {
       if (disposed) return
-      const emit = (value: unknown) => {
-        if (isLiveState(value)) onState(value)
-      }
-      emit(state.value())
-      off = state.on("updated", emit)
+      onState(state.value())
+      off = state.on("updated", onState)
     })
     .catch((error) => console.warn("[lg-datastore] shared state", error))
   return () => {
     disposed = true
     off?.()
   }
-}
-
-function isLiveState(value: unknown): value is LiveState {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as LiveState).stamp === "object" &&
-    (value as LiveState).stamp !== null
-  )
 }
 
 export type ErrorCode = "NOT_FOUND" | "UNSUPPORTED" | "BAD_INPUT" | "STALE"

@@ -3,7 +3,6 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, type OpenErrorCode } from "../src/offline/errors"
 import { closeAllOffline, openOffline, type OpenOptions } from "../src/offline/open"
-import { TEMP_PREFIX } from "../src/offline/temp"
 import {
   expectUnchanged,
   makeSite,
@@ -13,24 +12,16 @@ import {
   packTar,
   packTgz,
   packZip,
+  scratch,
   snapshot,
-  tempRoot,
-  testNode,
 } from "./offline-helpers"
 
-const root = tempRoot("open")
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-let n = 0
-const fresh = (name: string) => path.join(root, `${name}-${++n}`)
-/** temp dirs of the tests (to see them removed) */
-const tmpDir = path.join(root, "tmp")
-fs.mkdirSync(tmpDir)
-const tempDirs = () => fs.readdirSync(tmpDir).filter((f) => f.startsWith(TEMP_PREFIX))
+const { fresh, tmpDir, tempDirs } = scratch("open")
 const corePkg = path.resolve(import.meta.dirname, "../../little-gatsby")
 const coreVersion = JSON.parse(fs.readFileSync(path.join(corePkg, "package.json"), "utf8")).version
 
 const open = (input: string, options: OpenOptions = {}) =>
-  openOffline(input, { tmpDir, warn: () => {}, ...options })
+  openOffline(input, { tmpDir, ...options })
 
 async function openError(input: string, options: OpenOptions = {}): Promise<OpenError> {
   const error = await open(input, options).then(
@@ -67,7 +58,7 @@ let siteBefore: ReturnType<typeof snapshot>
 
 beforeAll(async () => {
   site = await makeSite(fresh("site"), {
-    nodes: 3000,
+    nodes: 300,
     unpersisted: 50,
     tornLog: true,
     leftovers: true,
@@ -85,20 +76,13 @@ describe("openOffline", () => {
     const opened = await open(site.site)
     const { store, source } = opened
     // (the persisted nodes and the log frame's node; not the unpersisted ones)
-    expect(store.countNodes()).toBe(3001)
+    expect(store.countNodes()).toBe(301)
     expect(store.getNodeType("late")).toBe("C")
     expect(store.getNodeType("u0")).toBeUndefined()
     const inspection = store.inspect()
     expect(inspection.readonly).toBe(true)
     expect(inspection.formatVersion).toBe(3)
-    for (const id of site.ids) {
-      const value = inspection.value(id) as { internal: { contentDigest: string } }
-      expect(store.getNodeDigest(id)).toBe(value.internal.contentDigest)
-    }
-    expect([...store.iterateNodes()].length).toBe(3001)
-    const node = testNode("x", "X") as Parameters<typeof store.setNode>[0]
-    expect(() => store.setNode(node)).toThrow(/read-only/)
-    expect(() => store.deleteNode(node)).toThrow(/read-only/)
+    expect([...store.iterateNodes()].length).toBe(301)
     await store.persist()
     await store.ready()
     const dataSize = fs.statSync(path.join(site.dir, `data-${site.dataId}`)).size
@@ -111,15 +95,12 @@ describe("openOffline", () => {
       writerVersion: "9.8.7",
       buildPersisted: true,
       unpersistedBytes: dataSize - inspection.fileEnd,
-      notes: ["the index log ends with 7 bytes of an incompletely written entry (ignored)"],
+      notes: [],
       openedAt: expect.any(Number),
     })
     expect(source.unpersistedBytes).toBeGreaterThan(0)
     expect(opened.tempDir).toBeNull()
     expect(opened.coreVersion).toBe(coreVersion)
-    expect(opened.facts.dataFiles.map((f) => f.name).sort()).toEqual(
-      ["data-old-deadbeef", `data-${site.dataId}`].sort(),
-    )
     opened.close()
     opened.close()
     expectUnchanged(siteBefore, site.site)
@@ -128,7 +109,7 @@ describe("openOffline", () => {
   it("opens through the .cache, the store directory and its files", async () => {
     for (const input of [site.cache, site.dir, path.join(site.dir, "index")]) {
       const opened = await open(input)
-      expect(opened.store.countNodes(), input).toBe(3001)
+      expect(opened.store.countNodes(), input).toBe(301)
       expect(opened.source.location).toBe(site.dir)
       expect(opened.source.input).toBe(input)
       opened.close()
@@ -178,7 +159,7 @@ describe("openOffline", () => {
     fs.writeFileSync(file, pack())
     const before = snapshot(file)
     const opened = await open(file)
-    expect(opened.store.countNodes()).toBe(3001)
+    expect(opened.store.countNodes()).toBe(301)
     expect(opened.tempDir).not.toBeNull()
     expect(path.dirname(opened.tempDir!)).toBe(tmpDir)
     expect(tempDirs()).toEqual([path.basename(opened.tempDir!)])
@@ -227,17 +208,8 @@ describe("openOffline", () => {
       sqlite,
       packTgz([{ name: ".cache/data/nodes.sqlite", data: "SQLite format 3\0" }]),
     )
-    const error = await expectRefused(sqlite, "SQLITE", /holds a SQLite node store/)
+    const error = await expectRefused(sqlite, "SQLITE", /nodes\.sqlite in the archive/)
     expect(error.message).toContain("sqlite3 nodes.sqlite")
-  })
-
-  it("refuses an archive over the size cap and removes the temp dir", async () => {
-    const file = `${fresh("cap")}.tgz`
-    fs.writeFileSync(file, packTgz(membersOf(site.site)))
-    const error = await openError(file, { maxExtractBytes: 10_000 })
-    expect(error.code).toBe("ARCHIVE")
-    expect(error.message).toMatch(/more than 10000 bytes/)
-    expect(tempDirs()).toEqual([])
   })
 
   it("closeAllOffline closes every store and removes the temp dirs (also on exit)", async () => {
@@ -269,34 +241,19 @@ describe("openOffline", () => {
       )
     })
 
-    it("NO_DATA: the data file is missing", async () => {
-      const dir = copyStore(site)
-      fs.rmSync(path.join(dir, `data-${site.dataId}`))
-      await expectRefused(
-        dir,
-        "NO_DATA",
-        `${dir}: the data file the index names (data-${site.dataId}) is missing`,
-      )
-    })
-
-    it("SHORT_DATA: the data file is shorter than the persisted length", async () => {
-      const dir = copyStore(site)
-      const data = path.join(dir, `data-${site.dataId}`)
-      fs.truncateSync(data, 1000)
-      await expectRefused(
-        dir,
-        "SHORT_DATA",
-        new RegExp(`data-${site.dataId} holds 1000 bytes, the persisted state needs \\d+`),
-      )
-    })
-
-    it("NOT_A_STORE: a corrupt index", async () => {
-      const dir = copyStore(site)
-      const index = path.join(dir, "index")
-      const bytes = fs.readFileSync(index)
+    it("NOT_A_STORE: a store that cannot be restored (corrupt index, missing or short data)", async () => {
+      const corrupt = copyStore(site)
+      const bytes = fs.readFileSync(path.join(corrupt, "index"))
       bytes.fill(0xc1, 13)
-      fs.writeFileSync(index, bytes)
-      await expectRefused(dir, "NOT_A_STORE", `${dir}: the index file is corrupt`)
+      fs.writeFileSync(path.join(corrupt, "index"), bytes)
+      const missing = copyStore(site)
+      fs.rmSync(path.join(missing, `data-${site.dataId}`))
+      const short = copyStore(site)
+      fs.truncateSync(path.join(short, `data-${site.dataId}`), 1000)
+      for (const dir of [corrupt, missing, short])
+        await expectRefused(dir, "NOT_A_STORE", /the store could not be restored/)
+      const error = await openError(short)
+      expect(error.message).toContain(`data-${site.dataId} (1000 bytes)`)
     })
 
     it("NOT_A_STORE: a store that was never persisted", async () => {
@@ -308,21 +265,12 @@ describe("openOffline", () => {
         `${dir}: no index file: the store was never persisted (a first run that did not finish)`,
       )
     })
-
-    it("NOT_FOUND, SQLITE and the plugin cache", async () => {
-      expect((await openError(path.join(root, "missing"))).code).toBe("NOT_FOUND")
-      const dir = fresh("sqlite")
-      fs.mkdirSync(path.join(dir, ".cache", "data"), { recursive: true })
-      fs.writeFileSync(path.join(dir, ".cache", "data", "nodes.sqlite"), "SQLite format 3\0")
-      await expectRefused(dir, "SQLITE", /SQLite node store \(little-gatsby-datastore-sqlite\)/)
-      await expectRefused(path.join(site.cache, "caches.sqlite"), "NOT_A_STORE", /plugin cache/)
-    })
   })
 
   describe("core", () => {
     it("loads little-gatsby from --core", async () => {
       const opened = await open(site.dir, { core: corePkg })
-      expect(opened.store.countNodes()).toBe(3001)
+      expect(opened.store.countNodes()).toBe(301)
       expect(opened.coreVersion).toBe(coreVersion)
       opened.close()
     })

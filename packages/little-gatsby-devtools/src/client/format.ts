@@ -29,7 +29,7 @@ export function shortDigest(digest: string | null | undefined): string {
   return digest.length > 10 ? `${digest.slice(0, 10)}…` : digest
 }
 
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 
 /** `$.a[3]["b c"]` */
 export function formatPath(path: readonly PathSegment[]): string {

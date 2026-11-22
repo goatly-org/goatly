@@ -1,8 +1,8 @@
-import type { FileRow, LogFileSummary, Summary } from "../protocol"
+import type { LogFileSummary, Summary } from "../protocol"
 import type { Query } from "./hooks"
 import { bytes, num, percent, time } from "./format"
 import { nodesHref } from "./router"
-import { offlineLines, offlineSource, type OfflineSource } from "./source"
+import { offlineSource, type OfflineSource } from "./source"
 import { Badge, ErrorNotice, Field, Fields, Loading, Mono, Notice, Section, rowClick } from "./ui"
 
 export function OverviewView({ summary }: { summary: Query<Summary> }) {
@@ -24,12 +24,6 @@ export function OverviewView({ summary }: { summary: Query<Summary> }) {
         <Card label="Nodes" value={num(data.nodes)} />
         <Card label="Types" value={num(data.types.length)} />
         <Card label="Max counter" value={num(data.maxCounter)} />
-        {data.logfile && !offline && (
-          <>
-            <Card label="Pending writes" value={num(data.logfile.pendingWrites)} />
-            <Card label="Changed since persist" value={num(data.logfile.changed)} />
-          </>
-        )}
       </div>
       {data.logfile ? (
         <LogFile logfile={data.logfile} offline={offline !== null} />
@@ -67,8 +61,22 @@ function OfflineNote({ source }: { source: OfflineSource }) {
           </>
         )}
       </p>
-      {offlineLines(source).map((line, index) => (
-        <p key={index}>{line}</p>
+      {source.archive !== null && (
+        <p>
+          {source.archive === source.input
+            ? `Read from a temporary copy: ${source.location}`
+            : `Extracted from ${source.archive} to a temporary copy: ${source.location}`}
+        </p>
+      )}
+      {source.unpersistedBytes !== null && source.unpersistedBytes > 0 && (
+        <p>
+          {bytes(source.unpersistedBytes)} past the persisted length: a run wrote without persisting
+          (crashed or still running); they are not shown.
+        </p>
+      )}
+      {source.buildPersisted === false && <p>The last build did not finish persisting.</p>}
+      {source.notes.map((note, index) => (
+        <p key={index}>{note}</p>
       ))}
     </Notice>
   )
@@ -171,9 +179,7 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
                     <td>
                       <Mono>{file.name}</Mono>
                     </td>
-                    <td>
-                      <RoleBadge role={file.role} />
-                    </td>
+                    <td>{file.role}</td>
                     <td className="num" title={`${num(file.size)} bytes`}>
                       {bytes(file.size)}
                     </td>
@@ -185,27 +191,6 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
         )}
       </Section>
     </>
-  )
-}
-
-const ROLES: Record<FileRow["role"], { tone: "accent" | "neutral" | "warn"; title: string }> = {
-  data: { tone: "accent", title: "the data file of the store" },
-  "stale-data": {
-    tone: "warn",
-    title: "another data file (an earlier run's or a compaction's), removed by the next persist",
-  },
-  index: { tone: "neutral", title: "the persisted index (last persist)" },
-  "index-log": { tone: "neutral", title: "the persisted index log (last persist)" },
-  temp: { tone: "warn", title: "a temporary file of a snapshot write" },
-  other: { tone: "neutral", title: "not a file of the store" },
-}
-
-function RoleBadge({ role }: { role: FileRow["role"] }) {
-  const { tone, title } = ROLES[role] ?? ROLES.other
-  return (
-    <Badge tone={tone} title={title}>
-      {role}
-    </Badge>
   )
 }
 

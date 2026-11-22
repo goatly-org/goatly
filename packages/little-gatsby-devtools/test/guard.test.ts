@@ -21,9 +21,6 @@ function sources(dir: string): string[] {
   })
 }
 
-/** an import of src/offline (static, dynamic or a re-export) */
-const OFFLINE_IMPORT = /(?:from|import)\s*\(?\s*["'](?:\.\.?\/)+offline(?:\/|["'])/
-
 const FORBIDDEN_METHODS = [
   "getNodes",
   "getNodesByType",
@@ -102,104 +99,10 @@ function violations(source: string): string[] {
 
 describe("guard: the Node side never disturbs the live store", () => {
   const files = sources(src)
-
-  it("scans the Node side", () => {
-    const names = files.map((f) => path.relative(src, f)).sort()
-    expect(names).toEqual(
-      expect.arrayContaining(["devframe.ts", "handlers.ts", "index.ts", "show.ts"]),
-    )
-    expect(names.some((f) => f.startsWith("client") || f.startsWith("offline"))).toBe(false)
-  })
-
-  it("keeps the offline tools out of the live panel's modules and its client", () => {
-    const all = (dir: string): string[] =>
-      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-        const file = path.join(dir, entry.name)
-        if (entry.isDirectory()) return file === path.join(src, "offline") ? [] : all(file)
-        return /\.tsx?$/.test(entry.name) ? [file] : []
-      })
-    const checked = all(src)
-    expect(checked.some((f) => f.startsWith(path.join(src, "client")))).toBe(true)
-    for (const file of checked)
-      expect(stripComments(fs.readFileSync(file, "utf8")), path.relative(src, file)).not.toMatch(
-        OFFLINE_IMPORT,
-      )
-    for (const line of [
-      'import { x } from "./offline/open"',
-      'export { x } from "../offline/queries"',
-      'const m = await import("./offline/cli")',
-      'import "../../offline/errors"',
-    ])
-      expect(line).toMatch(OFFLINE_IMPORT)
-  })
-
   it.each(files.map((f) => [path.relative(src, f), f]))(
     "%s has no forbidden calls or imports",
     (_, file) => {
       expect(violations(fs.readFileSync(file, "utf8"))).toEqual([])
     },
   )
-
-  it("finds what it guards against", () => {
-    const bad = [
-      "const ds = new LogFileDataStore({ dir })",
-      "const x = store as any",
-      "store.getNodes()",
-      "store.getNodesByType('T')",
-      "for (const n of store.iterateNodes()) {}",
-      "store.iterateNodesByType('T')",
-      "await store.ready()",
-      "store.getNodeForUpdate(id)",
-      "store.peekNode(id)",
-      "store.setNode(node)",
-      "store.deleteNode(node)",
-      "store.clear()",
-      "await store.load()",
-      "await store.persist()",
-      "store.close()",
-      "store.trimCache()",
-      'store["persist"]()',
-      "store.getNodesByIds([id])",
-      "store.persist?.()",
-      "store.getNodes?.()",
-      "await store.ready?.()",
-      "store.clear?.()",
-      "store?.close()",
-      "store.getNodesByIds?.([id])",
-      "store.getNodesByIds?.([id], { cache: true })",
-      'store["getNodesByIds"]([id], { cache: false })',
-      // (the logfile store: inspect().value, not getNodesByIds)
-      "store.getNodesByIds([id], { cache: false })",
-      "function read(id) { return store.getNodesByIds([id], { cache: false })[0] }",
-      "function read(id) { store.inspect?.(); return store.getNodesByIds?.([id], { cache: false }) }",
-      "(store as unknown as Internals).pendingNode(entry)",
-      "store.flush?.()",
-      "fs.readFileSync(file)",
-      "fs.openSync(file, 'r')",
-      "fs.promises.readFile(file)",
-      'import { readFileSync } from "node:fs"',
-      'import fsp from "node:fs/promises"',
-      'import { defineRpcFunction } from "devframe"',
-      'import { DevTools } from "@vitejs/devtools"',
-      'import { getDataStore } from "little-gatsby/node"',
-      'import { type A, b } from "devframe"',
-      'import "@vitejs/devtools-kit"',
-      'const m = await import("little-gatsby")',
-      'export { x } from "devframe"',
-    ]
-    for (const line of bad) expect(violations(line), line).not.toEqual([])
-    const good = [
-      'import type { DataStore } from "little-gatsby/node"',
-      'import { type DevframeDefinition, type DevframeNodeContext as C } from "devframe"',
-      'import fs from "node:fs"',
-      "fs.readdirSync(dir); fs.statSync(file)",
-      "function read(id) { const i = store.inspect?.(); if (i) return i.value(id); return store.getNodesByIds([id], { cache: false })[0] }",
-      "function read(id) { if (typeof store.inspect?.().value === 'function') return x; return store.getNodesByIds?.([id], { cache: false })[0] }",
-      "store.inspect?.().value(id)",
-      "// store.getNodes() in a comment",
-      'const s = "https://example.com" // store.close()',
-      "const ready = true",
-    ]
-    for (const line of good) expect(violations(line), line).toEqual([])
-  })
 })

@@ -1,15 +1,14 @@
 import fs from "node:fs"
 import { createRequire } from "node:module"
-import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { LogFileDataStore } from "little-gatsby/node"
+import { createHandlers, listStoreFiles, type DatastoreHandlers } from "../handlers"
 import type { SourceInfo } from "../protocol"
-import { OpenError } from "./errors"
+import { OpenError, SQLITE_MESSAGE } from "./errors"
 import { extractArchive } from "./extract"
-import { preflight, type StoreFacts } from "./preflight"
-import { pickStore, resolveStoreInput, type ResolvedInput } from "./resolve"
-import { makeTempDir, removeTempDir, sweepStale } from "./temp"
+import { pickStore, readHead, resolveStoreInput, type ResolvedInput } from "./resolve"
+import { makeTempDir, removeTempDir } from "./temp"
 
 // Opening a logfile store saved on disk, read-only: the store's files are never written (core's
 // `readonly: true`: no truncation of a torn index-log tail or unpersisted data, no writes); an
@@ -18,24 +17,20 @@ import { makeTempDir, removeTempDir, sweepStale } from "./temp"
 export type OfflineSource = Extract<SourceInfo, { mode: "offline" }>
 
 export interface OpenOptions {
-  /** cap on the bytes extracted from an archive (default 8 GiB) */
-  maxExtractBytes?: number
   /** decoded nodes kept in memory (default 2,000) */
   cacheSize?: number
   /** load `little-gatsby/node` from this directory's installation instead of next to this package */
   core?: string
   /** where temp dirs are made (default: the OS temp dir) */
   tmpDir?: string
-  /** diagnostics (default: stderr) */
-  warn?: (message: string) => void
 }
 
 export interface OfflineStore {
   /** the read-only store */
   store: LogFileDataStore
   source: OfflineSource
-  /** the files of the store directory as found before loading */
-  facts: StoreFacts
+  /** the panel's handlers over the store */
+  handlers: DatastoreHandlers
   /** the temp dir of an extracted archive (null: none) */
   tempDir: string | null
   /** the version of the little-gatsby that opened it */
@@ -44,14 +39,14 @@ export interface OfflineStore {
   close(): void
 }
 
-export const DEFAULT_MAX_EXTRACT_BYTES = 8 * 1024 ** 3
-export const DEFAULT_CACHE_SIZE = 2_000
-/** an extraction that takes longer gets a hint to extract once */
-const SLOW_EXTRACT_MS = 1_000
+/** cap on the bytes extracted from an archive */
+const MAX_EXTRACT_BYTES = 8 * 1024 ** 3
+const DEFAULT_CACHE_SIZE = 2_000
+const INDEX_MAGIC = "LGLOG"
+const LOG_MAGIC = "LGLOGD"
 
 const opened = new Set<OfflineStore>()
 let exitHook = false
-const swept = new Set<string>()
 
 /** closes every store opened in this process and removes the temp dirs */
 export function closeAllOffline(): void {
@@ -133,22 +128,20 @@ function readWriterVersion(cacheRoot: string | null): string | null {
   }
 }
 
-/** why load() restored nothing, from the files (an empty valid store is not an error) */
-function loadError(facts: StoreFacts): OpenError {
-  const { dir, index, dataFile, persistedLength } = facts
-  if (!index?.dataId || index.length === null)
-    return new OpenError("NOT_A_STORE", `${dir}: the index file is corrupt`)
-  if (!dataFile?.exists)
-    return new OpenError(
-      "NO_DATA",
-      `${dir}: the data file the index names (data-${index.dataId}) is missing`,
-    )
-  if (persistedLength !== null && dataFile.size !== null && dataFile.size < persistedLength)
-    return new OpenError(
-      "SHORT_DATA",
-      `${dir}: ${dataFile.name} holds ${dataFile.size} bytes, the persisted state needs ${persistedLength} (truncated, or copied while a run was compacting it)`,
-    )
-  return new OpenError("NOT_A_STORE", `${dir}: the store could not be restored (a corrupt index?)`)
+/** the format version in the index's header (null: not a logfile store index) */
+function indexVersion(dir: string): number | null {
+  let head: Buffer
+  try {
+    head = readHead(path.join(dir, "index"), INDEX_MAGIC.length + 4)
+  } catch {
+    return null
+  }
+  const magic =
+    head.toString("latin1", 0, INDEX_MAGIC.length) === INDEX_MAGIC &&
+    head.toString("latin1", 0, LOG_MAGIC.length) !== LOG_MAGIC
+  return magic && head.length === INDEX_MAGIC.length + 4
+    ? head.readUInt32LE(INDEX_MAGIC.length)
+    : null
 }
 
 /**
@@ -156,12 +149,6 @@ function loadError(facts: StoreFacts): OpenError {
  * or a .tar, .tar.gz/.tgz or .zip archive of one), read-only. Throws OpenError.
  */
 export async function openOffline(input: string, options: OpenOptions = {}): Promise<OfflineStore> {
-  const warn = options.warn ?? ((message: string) => process.stderr.write(`${message}\n`))
-  const base = options.tmpDir ?? os.tmpdir()
-  if (!swept.has(base)) {
-    swept.add(base)
-    sweepStale({ base })
-  }
   const abs = path.resolve(input)
   const notes: string[] = []
   let resolved: ResolvedInput = resolveStoreInput(abs)
@@ -171,16 +158,9 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
   try {
     if (resolved.archive) {
       archive = resolved.archive
-      tempDir = makeTempDir(base)
+      tempDir = makeTempDir(options.tmpDir)
       const dest = path.join(tempDir, "archive")
-      const started = Date.now()
-      const result = await extractArchive(archive, dest, {
-        maxBytes: options.maxExtractBytes ?? DEFAULT_MAX_EXTRACT_BYTES,
-      })
-      if (Date.now() - started > SLOW_EXTRACT_MS)
-        warn(
-          `re-running commands on an archive extracts it each time: little-gatsby-devtools extract ${archive} <dir>`,
-        )
+      const result = await extractArchive(archive, dest, { maxBytes: MAX_EXTRACT_BYTES })
       try {
         resolved = resolveStoreInput(dest, { deep: true })
       } catch (error) {
@@ -188,7 +168,7 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
         if (result.skipped.some((s) => /(^|[\\/])nodes\.sqlite$/.test(s.name)))
           throw new OpenError(
             "SQLITE",
-            `${archive}: the archive holds a SQLite node store (little-gatsby-datastore-sqlite): the offline tools read logfile stores only; extract it and open nodes.sqlite with any SQLite tool (e.g. sqlite3 nodes.sqlite)`,
+            `${archive}: nodes.sqlite in the archive: ${SQLITE_MESSAGE}`,
           )
         throw new OpenError("NOT_A_STORE", `${archive}: the archive holds no logfile store`)
       }
@@ -201,16 +181,17 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     const picked = pickStore(resolved.hits!)
     notes.push(...picked.notes)
     const { hit } = picked
-    const facts = preflight(hit.dir)
     const writerVersion = readWriterVersion(hit.cacheRoot)
-    if (!facts.index)
+    const files = listStoreFiles(hit.dir, null)
+    if (!files.some((f) => f.name === "index"))
       throw new OpenError(
         "NOT_A_STORE",
-        facts.dataFiles.length
+        files.some((f) => f.name.startsWith("data-"))
           ? `${hit.dir}: no index file: the store was never persisted (a first run that did not finish)`
           : `${hit.dir}: no index file`,
       )
-    if (!facts.index.magic || facts.index.version === null)
+    const version = indexVersion(hit.dir)
+    if (version === null)
       throw new OpenError("NOT_A_STORE", `${hit.dir}: the index file is not a logfile store index`)
 
     const core = await loadCore(options.core)
@@ -227,24 +208,26 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
         "NO_CORE",
         `little-gatsby ${core.version ?? "(unknown version)"} cannot open a store read-only: install a little-gatsby with the inspection API (LogFileDataStore readonly)`,
       )
-    if (facts.index.version !== inspection.formatVersion)
+    if (version !== inspection.formatVersion)
       throw new OpenError(
         "FORMAT",
-        `store format ${facts.index.version}; this little-gatsby (${core.version ?? "unknown version"}) reads format ${inspection.formatVersion}: inspect it with the little-gatsby version that wrote it` +
+        `store format ${version}; this little-gatsby (${core.version ?? "unknown version"}) reads format ${inspection.formatVersion}: inspect it with the little-gatsby version that wrote it` +
           (writerVersion ? ` (writer: ${writerVersion})` : "") +
           " (--core <dir>)",
       )
-    if (!(await store.load()) && store.inspect().dataId === null) throw loadError(facts)
+    if (!(await store.load()) && store.inspect().dataId === null) {
+      const data = files.filter((f) => f.name.startsWith("data-"))
+      throw new OpenError(
+        "NOT_A_STORE",
+        `${hit.dir}: the store could not be restored: a corrupt index, or its data file missing or short (truncated, or copied while a run was compacting it); data files: ${data.map((f) => `${f.name} (${f.size} bytes)`).join(", ") || "none"}`,
+      )
+    }
 
     const after = store.inspect()
     let dataSize: number | null = null
     try {
       dataSize = fs.statSync(path.join(hit.dir, `data-${after.dataId}`)).size
     } catch {}
-    if (facts.log && facts.log.tornBytes > 0 && facts.log.snapshotMatches)
-      notes.push(
-        `the index log ends with ${facts.log.tornBytes} bytes of an incompletely written entry (ignored)`,
-      )
     const source: OfflineSource = {
       mode: "offline",
       input: abs,
@@ -266,7 +249,7 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     const offline: OfflineStore = {
       store: loaded,
       source,
-      facts,
+      handlers: createHandlers(() => loaded, { source: () => source }),
       tempDir: dir,
       coreVersion: core.version,
       close() {

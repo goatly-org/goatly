@@ -6,9 +6,9 @@ import { PanelContext } from "../src/client/context"
 import { NodesView } from "../src/client/nodes"
 import { OverviewView } from "../src/client/overview"
 import { parseHash } from "../src/client/router"
-import { offlineLines, offlineSource, storeTitle, type OfflineSource } from "../src/client/source"
+import type { OfflineSource } from "../src/client/source"
 
-// the panel's offline view (Summary.source): helpers, and the views rendered to HTML
+// the panel's offline view (Summary.source), rendered to HTML
 
 const OFFLINE: OfflineSource = {
   mode: "offline",
@@ -76,51 +76,6 @@ const nodes = (data: Summary, hash: string) => {
   )
 }
 
-describe("offline source helpers", () => {
-  test("offlineSource: only an offline summary", () => {
-    expect(offlineSource(undefined)).toBeNull()
-    expect(offlineSource(summary({ mode: "live" }))).toBeNull()
-    expect(offlineSource(summary(OFFLINE))).toBe(OFFLINE)
-  })
-
-  test("storeTitle: develop, a store dir, an archive", () => {
-    expect(storeTitle(null)).toBe("the datastore of this develop process")
-    expect(storeTitle(OFFLINE)).toBe("the store saved at /sites/blog/.cache/data/datastore")
-    expect(
-      storeTitle({ ...OFFLINE, archive: "/x/cache.tgz", location: "/tmp/lg-devtools-1" }),
-    ).toBe("the store saved in /x/cache.tgz (read from a temporary copy at /tmp/lg-devtools-1)")
-  })
-
-  test("offlineLines: an archive given on the command line", () => {
-    expect(
-      offlineLines({ ...OFFLINE, input: "/x/c.tgz", archive: "/x/c.tgz", location: "/tmp/l/d" }),
-    ).toEqual(["Read from a temporary copy: /tmp/l/d"])
-  })
-
-  test("offlineLines: none for a clean, persisted store", () => {
-    expect(offlineLines(OFFLINE)).toEqual([])
-    // unknown is not a warning
-    expect(offlineLines({ ...OFFLINE, buildPersisted: null, unpersistedBytes: null })).toEqual([])
-  })
-
-  test("offlineLines: each line when it applies, notes last", () => {
-    const lines = offlineLines({
-      ...OFFLINE,
-      archive: "/x/cache.tgz",
-      location: "/tmp/lg-devtools-1/datastore",
-      unpersistedBytes: 3 * 1024,
-      buildPersisted: false,
-      notes: ["two stores found, opened the newer"],
-    })
-    expect(lines).toEqual([
-      "Extracted from /x/cache.tgz to a temporary copy: /tmp/lg-devtools-1/datastore",
-      "3.00 KiB past the persisted length: a run wrote without persisting (crashed or still running); they are not shown.",
-      "The last build did not finish persisting.",
-      "two stores found, opened the newer",
-    ])
-  })
-})
-
 describe("overview", () => {
   test("live: the develop fields, no Offline note", () => {
     const html = overview(summary({ mode: "live" }))
@@ -150,6 +105,7 @@ describe("overview", () => {
     const html = overview(
       summary({
         ...OFFLINE,
+        archive: "/x/cache.tgz",
         writerVersion: null,
         unpersistedBytes: 10,
         buildPersisted: false,
@@ -157,6 +113,9 @@ describe("overview", () => {
       }),
     )
     expect(html).not.toContain("Writer:")
+    expect(html).toContain(
+      "Extracted from /x/cache.tgz to a temporary copy: /sites/blog/.cache/data",
+    )
     expect(html).toContain("10 B past the persisted length")
     expect(html).toContain("The last build did not finish persisting.")
     // text, not markup

@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react"
 import type { PathSegment, Shown } from "../protocol"
 import { MAX_STRING, RPC, SHOW_LIMITS } from "../protocol"
 import { usePanel } from "./context"
-import { formatPath, num, pathKey } from "./format"
+import { IDENTIFIER, formatPath, num, pathKey } from "./format"
 import { errorCode, errorMessage } from "./rpc"
 
 // a lazy tree of a `Shown` node value: elided values, long strings and further items of containers
@@ -25,9 +25,8 @@ interface Tree {
 
 interface PathProblem {
   message: string
-  /** the node changed since the shown revision: offer a reload (shown until the node is refetched:
-   * `of` is the node response it was found for) */
-  stale?: { of: Shown }
+  /** the node changed since the shown revision: offer a reload */
+  stale?: boolean
 }
 
 interface TreeApi {
@@ -63,19 +62,17 @@ export function ValueTree({
   /** the NodeDetail's revision: parts load from it or fail with STALE */
   revision: string
   value: Shown
-  /** includes the revision: what loads for one revision is never shown in another */
+  /** what loads for one key is never shown with another */
   resetKey: string
 }) {
   const { call } = usePanel()
   const [tree, setTree] = useState(() => emptyTree(resetKey))
-  // drop loaded values of an earlier data file or node version (keep what is open)
+  // drop loaded values of an earlier node version (keep what is open)
   let current = tree
   if (tree.key !== resetKey) {
     current = emptyTree(resetKey, tree.open)
     setTree(current)
   }
-  // a refetch of the same revision (e.g. after "reload") retries what was stale
-  const errors = withoutStale(current.errors, value)
 
   const update = (key: string, fn: (draft: Tree) => void) =>
     setTree((prev) => {
@@ -93,7 +90,7 @@ export function ValueTree({
     })
 
   const api: TreeApi = {
-    tree: errors === current.errors ? current : { ...current, errors },
+    tree: current,
     load(path, offset) {
       const key = pathKey(path)
       const treeKey = current.key
@@ -106,19 +103,9 @@ export function ValueTree({
           update(treeKey, (draft) => {
             draft.busy.delete(key)
             if (!result) {
-              draft.errors.set(key, { message: "The node no longer exists.", stale: { of: value } })
+              draft.errors.set(key, { message: "The node no longer exists.", stale: true })
             } else if (offset === undefined) {
-              const before = draft.loaded.get(key) ?? find(value, path)
-              if (
-                result.value.t === "str" &&
-                before?.t === "str" &&
-                result.value.v.length <= before.v.length
-              ) {
-                // (no more than shown: keep it, not a "cut" note)
-                draft.errors.set(key, { message: "The full string is not available." })
-              } else {
-                draft.loaded.set(key, result.value)
-              }
+              draft.loaded.set(key, result.value)
             } else if (isContainer(result.value)) {
               draft.pages.set(key, [...(draft.pages.get(key) ?? []), result.value])
             }
@@ -130,12 +117,9 @@ export function ValueTree({
             draft.errors.set(
               key,
               code === "STALE"
-                ? { message: "This node changed since it was loaded.", stale: { of: value } }
+                ? { message: "This node changed since it was loaded.", stale: true }
                 : code === "NOT_FOUND"
-                  ? {
-                      message: "This path no longer exists in the node (it changed).",
-                      stale: { of: value },
-                    }
+                  ? { message: "This path no longer exists in the node (it changed).", stale: true }
                   : { message: errorMessage(error) },
             )
           }),
@@ -167,9 +151,6 @@ export function ValueTree({
             return
           }
           element.scrollIntoView({ block: "center", behavior: "smooth" })
-          element.classList.remove("flash")
-          void element.offsetWidth
-          element.classList.add("flash")
           element.querySelector<HTMLElement>("button")?.focus({ preventScroll: true })
         }),
       )
@@ -183,43 +164,6 @@ export function ValueTree({
       </div>
     </TreeContext.Provider>
   )
-}
-
-function withoutStale(errors: Map<string, PathProblem>, value: Shown): Map<string, PathProblem> {
-  let out = errors
-  for (const [key, problem] of errors) {
-    if (!problem.stale || problem.stale.of === value) continue
-    if (out === errors) out = new Map(errors)
-    out.delete(key)
-  }
-  return out
-}
-
-/** the value at a path of a node response (as far as it was shown) */
-function find(root: Shown, path: PathSegment[]): Shown | undefined {
-  let value: Shown | undefined = root
-  for (let i = 0; i < path.length && value; i++) {
-    const segment = path[i]
-    switch (value.t) {
-      case "arr":
-      case "set":
-        value = typeof segment === "number" ? value.items[segment - value.offset] : undefined
-        break
-      case "obj":
-        value = value.entries.find(([key]) => key === segment)?.[1]
-        break
-      case "map": {
-        const entry =
-          typeof segment === "number" ? value.entries[segment - value.offset] : undefined
-        const side = path[++i]
-        value = entry && (side === 0 || side === 1) ? entry[side] : undefined
-        break
-      }
-      default:
-        value = undefined
-    }
-  }
-  return value
 }
 
 function isContainer(value: Shown): value is Container {
@@ -319,7 +263,7 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
               title={`the panel loads at most ${num(MAX_STRING)} characters of a string`}
             >
               {" "}
-              …cut at {MAX_STRING_LABEL} ({num(value.len)} chars)
+              …cut at {num(MAX_STRING)} chars ({num(value.len)} chars)
             </span>
           ) : (
             rest > 0 && (
@@ -337,7 +281,7 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
     case "date":
       return (
         <span className="v-special">
-          <span className="vtype">Date</span> {value.v ?? "Invalid Date"}
+          <span className="muted">Date</span> {value.v ?? "Invalid Date"}
         </span>
       )
     case "regexp":
@@ -345,17 +289,17 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
     case "bytes":
       return (
         <span className="v-special">
-          <span className="vtype">
+          <span className="muted">
             {value.ctor}({num(value.len)})
           </span>{" "}
-          <span className="v-hex">{value.hex.replace(/(..)(?!$)/g, "$1 ")}</span>
+          <span className="muted">{value.hex.replace(/(..)(?!$)/g, "$1 ")}</span>
           {value.len * 2 > value.hex.length && <span className="muted"> …</span>}
         </span>
       )
     case "error":
       return (
         <span className="v-error">
-          <span className="vtype">{value.name}</span> {value.message}
+          <span className="muted">{value.name}</span> {value.message}
         </span>
       )
     case "ref":
@@ -389,16 +333,6 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
   }
 }
 
-/** a Map entry's leaf key, inline before its value: loads, ref targets and errors at the key path */
-function MapKey({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Container> }) {
-  return (
-    <span className="vmapkey" data-path={pathKey(path)}>
-      <Leaf path={path} value={value} />
-      <PathError path={path} /> =&gt;
-    </span>
-  )
-}
-
 function describe(value: Container): string {
   switch (value.t) {
     case "arr":
@@ -411,11 +345,6 @@ function describe(value: Container): string {
       return `${value.ctor ? `${value.ctor} ` : ""}{${num(value.size)} ${value.size === 1 ? "key" : "keys"}}`
   }
 }
-
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
-
-const MAX_STRING_LABEL =
-  MAX_STRING % (1024 * 1024) === 0 ? `${MAX_STRING / 1024 / 1024} MiB` : `${num(MAX_STRING)} chars`
 
 function ContainerEntry({
   label,
@@ -445,7 +374,7 @@ function ContainerEntry({
         children.push(
           <Entry
             key={index}
-            label={<span className="vindex">{index}</span>}
+            label={<span className="muted">{index}</span>}
             path={[...path, index]}
             value={item}
             depth={depth + 1}
@@ -465,37 +394,25 @@ function ContainerEntry({
         )
       }
     } else {
+      // a Map entry: its index, with the key and the value below
       page.entries.forEach(([entryKey, entryValue], i) => {
         const index = page.offset + i
-        const keyPath = [...path, index, 0]
-        // a key loaded in place (an elided key, or a ref's "show here") counts, not the shown one
-        const keyShown = tree.loaded.get(pathKey(keyPath)) ?? entryKey
         children.push(
-          isContainer(keyShown) || keyShown.t === "elided" ? (
-            <div key={index} className="vgroup">
-              <div className="vrow">
-                <span className="vtoggle-space" aria-hidden="true" />
-                <span className="vindex">{index}</span>
-              </div>
-              <div className="vchildren">
-                <Entry label="key" path={keyPath} value={entryKey} depth={depth + 2} />
-                <Entry
-                  label="value"
-                  path={[...path, index, 1]}
-                  value={entryValue}
-                  depth={depth + 2}
-                />
-              </div>
+          <div key={index} className="vgroup">
+            <div className="vrow">
+              <span className="vtoggle-space" aria-hidden="true" />
+              <span className="muted">{index}</span>
             </div>
-          ) : (
-            <Entry
-              key={index}
-              label={<MapKey path={keyPath} value={keyShown} />}
-              path={[...path, index, 1]}
-              value={entryValue}
-              depth={depth + 1}
-            />
-          ),
+            <div className="vchildren">
+              <Entry label="key" path={[...path, index, 0]} value={entryKey} depth={depth + 2} />
+              <Entry
+                label="value"
+                path={[...path, index, 1]}
+                value={entryValue}
+                depth={depth + 2}
+              />
+            </div>
+          </div>,
         )
       })
     }

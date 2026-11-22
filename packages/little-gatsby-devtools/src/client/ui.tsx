@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type MouseEvent, type ReactNode } from "react"
 import { errorMessage } from "./rpc"
-import { navigate } from "./router"
+import { navigate, nodeHref } from "./router"
 
 export function Badge({
   tone = "neutral",
@@ -83,6 +83,51 @@ export function Mono({ children, title }: { children: ReactNode; title?: string 
     <code className="mono" title={title}>
       {children}
     </code>
+  )
+}
+
+export function Dash() {
+  return <span className="muted">–</span>
+}
+
+export function PendingBadge() {
+  return (
+    <Badge tone="warn" title="a newer version waits in memory">
+      pending
+    </Badge>
+  )
+}
+
+/** a node's id as a link, its type, and whether it is missing or (a child) has another parent */
+export function NodeLink({
+  id,
+  type = null,
+  exists = true,
+  parentMatches = true,
+}: {
+  id: string
+  type?: string | null
+  exists?: boolean
+  parentMatches?: boolean
+}) {
+  return (
+    <>
+      <a className="mono" href={nodeHref(id)} title={id}>
+        {id}
+      </a>{" "}
+      {type && <span className="muted">{type}</span>}{" "}
+      {!exists ? (
+        <Badge tone="bad" title="no node with this id is in the store">
+          missing
+        </Badge>
+      ) : (
+        !parentMatches && (
+          <Badge tone="warn" title="the child's parent is another node">
+            parent mismatch
+          </Badge>
+        )
+      )}
+    </>
   )
 }
 

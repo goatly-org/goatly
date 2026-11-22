@@ -88,8 +88,6 @@ export async function extractArchive(
   return out.result
 }
 
-// ---- output -------------------------------------------------------------------------------------
-
 class Output {
   readonly result: ExtractResult = { files: [], skipped: [], bytes: 0 }
 
@@ -105,10 +103,7 @@ class Output {
   /** refuses (ARCHIVE) a member that would take the total over the cap */
   reserve(size: number) {
     if (this.result.bytes + size > this.maxBytes)
-      throw new OpenError(
-        "ARCHIVE",
-        `the archive extracts to more than ${this.maxBytes} bytes (the cap: --max-extract-size)`,
-      )
+      throw new OpenError("ARCHIVE", `the archive extracts to more than ${this.maxBytes} bytes`)
   }
 
   /** the open target of a member (null: skipped, reported) */
@@ -172,8 +167,6 @@ class Output {
     return true
   }
 }
-
-// ---- tar ----------------------------------------------------------------------------------------
 
 /** exact reads from a stream of chunks */
 class Reader {
@@ -358,8 +351,6 @@ async function extractTar(file: string, gzip: boolean, out: Output) {
     gunzip?.destroy()
   }
 }
-
-// ---- zip ----------------------------------------------------------------------------------------
 
 function readExact(fd: number, position: number, length: number) {
   const buffer = Buffer.alloc(length)

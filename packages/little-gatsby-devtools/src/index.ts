@@ -3,18 +3,13 @@ import type { DataStore, LittleGatsbyVitePluginApi } from "little-gatsby/node"
 import type { Plugin } from "vite"
 import { createDatastoreDevframe, type DatastoreDevframe } from "./devframe"
 
-export interface DatastoreInspectorOptions {
-  /** milliseconds between checks for changes of the store (default: 1000; 0: no live updates) */
-  pollInterval?: number
-}
-
 const PREFIX = "[little-gatsby-devtools]"
 
 /**
  * A Vite DevTools dock ("Datastore") that inspects little-gatsby's live node datastore during
  * `little-gatsby develop`. Needs `DevTools()` of `@vitejs/devtools` in the same Vite config.
  */
-export function datastoreInspector(options: DatastoreInspectorOptions = {}): Plugin {
+export function datastoreInspector(): Plugin {
   let current: DatastoreDevframe | undefined
   let warned = false
   const dispose = () => {
@@ -45,7 +40,7 @@ export function datastoreInspector(options: DatastoreInspectorOptions = {}): Plu
             )
             return
           }
-          const frame = createDatastoreDevframe(getStore, { pollInterval: options.pollInterval })
+          const frame = createDatastoreDevframe(getStore)
           current = frame
           await ctx.install(frame, { dock: { category: "data" } })
         } catch (e) {
@@ -57,12 +52,7 @@ export function datastoreInspector(options: DatastoreInspectorOptions = {}): Plu
       },
     },
     // (the server closes)
-    buildEnd() {
-      dispose()
-    },
-    closeBundle() {
-      dispose()
-    },
+    closeBundle: dispose,
   }
 }
 

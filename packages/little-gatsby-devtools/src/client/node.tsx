@@ -1,15 +1,27 @@
 import { useState } from "react"
-import type { ChildRef, NodeDetail, NodeRef, RecordInfo } from "../protocol"
+import type { NodeDetail, RecordInfo } from "../protocol"
 import { RPC } from "../protocol"
 import { usePanel } from "./context"
 import { bytes, num } from "./format"
 import { useQuery } from "./hooks"
 import { errorMessage } from "./rpc"
-import { lastNodesHref, nodeHref, nodesHref } from "./router"
-import { Badge, ErrorNotice, Field, Fields, Loading, Mono, Notice, Section } from "./ui"
+import { lastNodesHref, nodesHref } from "./router"
+import {
+  Badge,
+  Dash,
+  ErrorNotice,
+  Field,
+  Fields,
+  Loading,
+  Mono,
+  NodeLink,
+  Notice,
+  PendingBadge,
+  Section,
+} from "./ui"
 import { ValueTree } from "./value"
 
-export function NodeDetailView({ id, dataId }: { id: string; dataId?: string | null }) {
+export function NodeDetailView({ id }: { id: string }) {
   const { call, tick } = usePanel()
   const query = useQuery(id, () => call(RPC.node, { id }), tick)
   const detail = query.data
@@ -37,7 +49,7 @@ export function NodeDetailView({ id, dataId }: { id: string; dataId?: string | n
       </div>
     )
   }
-  return <Detail detail={detail} dataId={dataId} refreshError={query.error} />
+  return <Detail detail={detail} refreshError={query.error} />
 }
 
 function Back() {
@@ -48,21 +60,11 @@ function Back() {
   )
 }
 
-function Detail({
-  detail,
-  dataId,
-  refreshError,
-}: {
-  detail: NodeDetail
-  dataId?: string | null
-  refreshError: unknown
-}) {
+function Detail({ detail, refreshError }: { detail: NodeDetail; refreshError: unknown }) {
   const digestMismatch =
     detail.digest !== null &&
     detail.contentDigest !== null &&
     detail.digest !== detail.contentDigest
-  // loaded parts of the value belong to one data file and one revision of the node
-  const resetKey = `${dataId ?? detail.stamp.dataId}|${detail.revision}`
   return (
     <div className="stack">
       <Back />
@@ -76,12 +78,12 @@ function Detail({
           <Fields>
             <Field label="Type">
               {detail.type === null ? (
-                <span className="muted">–</span>
+                <Dash />
               ) : (
                 <a href={nodesHref({ type: detail.type })}>{detail.type}</a>
               )}
             </Field>
-            <Field label="Owner">{detail.owner ?? <span className="muted">–</span>}</Field>
+            <Field label="Owner">{detail.owner ?? <Dash />}</Field>
             <Field label="Digest">
               <Mono>{detail.digest ?? "–"}</Mono>
             </Field>
@@ -94,7 +96,11 @@ function Detail({
               )}
             </Field>
             <Field label="Parent">
-              <Parent parent={detail.parent} />
+              {detail.parent ? (
+                <NodeLink {...detail.parent} />
+              ) : (
+                <span className="muted">none</span>
+              )}
             </Field>
           </Fields>
         </Section>
@@ -106,27 +112,10 @@ function Detail({
           id={detail.id}
           revision={detail.revision}
           value={detail.value}
-          resetKey={resetKey}
+          resetKey={detail.revision}
         />
       </Section>
     </div>
-  )
-}
-
-function Parent({ parent }: { parent: NodeRef | null }) {
-  if (!parent) return <span className="muted">none</span>
-  return (
-    <>
-      <a className="mono" href={nodeHref(parent.id)}>
-        {parent.id}
-      </a>{" "}
-      {parent.type && <span className="muted">{parent.type}</span>}{" "}
-      {!parent.exists && (
-        <Badge tone="bad" title="no node with this id is in the store">
-          missing
-        </Badge>
-      )}
-    </>
   )
 }
 
@@ -136,13 +125,7 @@ function Record({ record }: { record: RecordInfo }) {
     <Section title="Record">
       <Fields>
         <Field label="Status">
-          {record.pending ? (
-            <Badge tone="warn" title="a newer version waits in memory">
-              pending
-            </Badge>
-          ) : (
-            <Badge tone="good">written</Badge>
-          )}
+          {record.pending ? <PendingBadge /> : <Badge tone="good">written</Badge>}
         </Field>
         <Field label="Offset">
           {record.offset === null ? (
@@ -153,7 +136,7 @@ function Record({ record }: { record: RecordInfo }) {
         </Field>
         <Field label="Size">
           {record.size === null ? (
-            <span className="muted">–</span>
+            <Dash />
           ) : (
             <span title={`${num(record.size)} bytes`}>{bytes(record.size)}</span>
           )}
@@ -216,33 +199,13 @@ function Children({ detail }: { detail: NodeDetail }) {
       ) : (
         <ul className="children">
           {detail.children.map((child, i) => (
-            <Child key={`${i}:${child.id}`} child={child} />
+            <li key={`${i}:${child.id}`}>
+              <NodeLink {...child} />
+            </li>
           ))}
         </ul>
       )}
     </Section>
-  )
-}
-
-function Child({ child }: { child: ChildRef }) {
-  return (
-    <li>
-      <a className="mono" href={nodeHref(child.id)} title={child.id}>
-        {child.id}
-      </a>{" "}
-      {child.type && <span className="muted">{child.type}</span>}{" "}
-      {!child.exists ? (
-        <Badge tone="bad" title="no node with this id is in the store">
-          missing
-        </Badge>
-      ) : (
-        !child.parentMatches && (
-          <Badge tone="warn" title="the child's parent is another node">
-            parent mismatch
-          </Badge>
-        )
-      )}
-    </li>
   )
 }
 
@@ -265,7 +228,7 @@ function CopyJson({ id }: { id: string }) {
         return
       }
       json = result.json
-      await writeClipboard(json)
+      await navigator.clipboard.writeText(json)
       setState({ name: "done", truncated: result.truncated })
     } catch (error) {
       setState({ name: "failed", message: errorMessage(error), json })
@@ -298,25 +261,6 @@ function CopyJson({ id }: { id: string }) {
       </span>
     </div>
   )
-}
-
-async function writeClipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return
-  } catch {
-    // a frame without clipboard-write permission: the old way
-  }
-  const area = document.createElement("textarea")
-  area.value = text
-  area.setAttribute("readonly", "")
-  area.style.position = "fixed"
-  area.style.opacity = "0"
-  document.body.append(area)
-  area.select()
-  const ok = document.execCommand("copy")
-  area.remove()
-  if (!ok) throw new Error("the browser refused clipboard access")
 }
 
 function download(id: string, json: string) {

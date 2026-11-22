@@ -2,6 +2,7 @@
   "name": "little-gatsby-devtools",
   "version": "0.1.0",
   "description": "A Vite DevTools panel for little-gatsby develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI and MCP server for logfile stores saved on disk",
+  "homepage": "https://github.com/Pyrax/little-gatsby/tree/main/packages/little-gatsby-devtools",
   "license": "MIT",
   "bin": {
     "little-gatsby-devtools": "./bin/little-gatsby-devtools.js"

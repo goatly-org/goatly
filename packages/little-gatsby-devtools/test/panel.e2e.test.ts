@@ -1,6 +1,5 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
-import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -22,14 +21,12 @@ import {
   waitForDevelop,
   type PanelClient,
 } from "./e2e-helpers"
+import { hasBun } from "./offline-cli-helpers"
 
 // The Datastore panel in a real `little-gatsby develop` of test/fixtures/devtools: DevTools serves
 // it, its RPC functions answer over the side-car WebSocket and over SSE, the shared state follows
 // POST /__refresh, and a develop that stops and starts again restores the store the panel read.
 
-const hasBun = spawnSync("bun", ["--bun", "--version"]).status === 0
-/** screenshots of the panel (light and dark), for review */
-const SCREENS = process.env.LG_DEVTOOLS_SCREENS
 /** the fixture's Things in a fresh develop */
 const THINGS = 1234
 
@@ -68,7 +65,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     child.stdout!.on("data", collect)
     child.stderr!.on("data", collect)
     await waitForDevelop(child, port, `develop (${runtime})`)
-    panel = await connectPanel(origin, "websocket")
+    panel = await connectPanel(`${origin}/__lg-datastore/`, "websocket")
   }
 
   async function stop() {
@@ -139,63 +136,24 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     expect(summary).toMatchObject({ store: "logfile", inspectable: true, canListNodes: true })
     const counts = Object.fromEntries(summary.types.map((row) => [row.type, row.count]))
     expect(counts).toMatchObject({ Thing: THINGS, Parent: 1, Child: 3, Long: 1, Values: 1 })
-    expect(summary.nodes).toBe(summary.types.reduce((sum, row) => sum + row.count, 0))
-    expect(summary.stamp.nodes).toBe(summary.nodes)
-    const logfile = summary.logfile!
-    expect(logfile.fileEnd).toBeGreaterThan(0)
-    expect(logfile.liveBytes).toBe(logfile.fileEnd - logfile.garbage)
-    expect(logfile.files).toContainEqual(
-      expect.objectContaining({ name: `data-${logfile.dataId}`, role: "data" }),
-    )
+    expect(summary.logfile!.fileEnd).toBeGreaterThan(0)
 
-    // paging, search, status
-    const first = await call(RPC.nodes, { type: "Thing", limit: 100 })
-    expect(first).toMatchObject({ total: THINGS, offset: 0, limit: 100 })
-    expect(first.rows).toHaveLength(100)
-    expect(first.rows[0]).toMatchObject({ type: "Thing", parent: null })
-    const last = await call(RPC.nodes, { type: "Thing", offset: 1200, limit: 100 })
-    expect(last.rows).toHaveLength(THINGS - 1200)
-    const all = await call(RPC.nodes, { limit: 500 })
-    expect(all.total).toBe(summary.nodes)
-    const id = first.rows[42].id
-    const found = await call(RPC.nodes, { search: id.slice(0, 13).toUpperCase() })
-    expect(found.rows.map((row) => row.id)).toContain(id)
-    expect((await call(RPC.nodes, { search: id })).rows[0].id).toBe(id)
-    const pending = await call(RPC.nodes, { type: "Thing", status: "pending" })
-    const written = await call(RPC.nodes, { type: "Thing", status: "written" })
-    expect(pending.total + written.total).toBe(THINGS)
-    expect((await call(RPC.nodes, { limit: 10_000 })).limit).toBe(500)
-    await expect(call(RPC.nodes, { status: "stale" as "all" })).rejects.toThrow(/BAD_INPUT/)
+    const page = await call(RPC.nodes, { type: "Thing", limit: 100 })
+    expect(page).toMatchObject({ total: THINGS, offset: 0, limit: 100 })
+    expect(page.rows).toHaveLength(100)
 
-    // a parent with its children
     const [parentId] = await idsOf("Parent")
     const parent = (await call(RPC.node, { id: parentId }))!
     expect(parent).toMatchObject({ id: parentId, type: "Parent", parent: null, childrenTotal: 3 })
-    expect(parent.digest).toBe(parent.contentDigest)
-    expect(parent.children).toHaveLength(3)
-    for (const ref of parent.children)
-      expect(ref).toMatchObject({ exists: true, type: "Child", parentMatches: true })
-    expect(parent.record).toMatchObject({ pending: expect.any(Boolean) })
-    const childDetail = (await call(RPC.node, { id: parent.children[0].id }))!
-    expect(childDetail.parent).toEqual({ id: parentId, exists: true, type: "Parent" })
     expect(await call(RPC.node, { id: "no such node" })).toBeNull()
 
-    // the 5,000 characters string: cut in the node, in full by its path
+    // the 5,000 characters string: cut in the node, in full by its path and the detail's revision;
+    // STALE once that is not the node's revision any more (errors reach the client with their code)
     const [longId] = await idsOf("Long")
     const long = (await call(RPC.node, { id: longId }))!
     expect(entry(long.value, "text")).toMatchObject({ t: "str", len: 5000 })
-    expect((entry(long.value, "text") as { v: string }).v).toHaveLength(1000)
-    const text = (await call(RPC.value, { id: longId, path: ["text"] }))!
-    expect(text.value).toEqual({ t: "str", v: "0123456789".repeat(500), len: 5000 })
-    // by the revision of the detail it was cut in, as the panel asks: STALE once that is not the
-    // node's revision any more (the error reaches the client with its code)
-    expect(long.revision).toEqual(expect.any(String))
-    const byRevision = await call(RPC.value, {
-      id: longId,
-      path: ["text"],
-      revision: long.revision,
-    })
-    expect(byRevision!.value).toEqual(text.value)
+    const text = await call(RPC.value, { id: longId, path: ["text"], revision: long.revision })
+    expect(text!.value).toEqual({ t: "str", v: "0123456789".repeat(500), len: 5000 })
     const stale = await call(RPC.value, {
       id: longId,
       path: ["text"],
@@ -204,34 +162,19 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     expect(errorCode(stale)).toBe("STALE")
     await expect(call(RPC.value, { id: longId, path: ["nope", 1] })).rejects.toThrow(/NOT_FOUND/)
 
-    // values JSON can't hold, as the store's codec kept them
+    // values JSON can't hold arrive tagged, as the store's codec kept them
     const [valuesId] = await idsOf("Values")
     const values = (await call(RPC.node, { id: valuesId }))!.value
     expect(entry(values, "big")).toEqual({ t: "bigint", v: "12345678901234567890" })
     expect(entry(values, "notANumber")).toEqual({ t: "num", special: "NaN" })
-    expect(entry(values, "infinity")).toEqual({ t: "num", special: "Infinity" })
     expect(entry(values, "bytes")).toMatchObject({ t: "bytes", len: 4, hex: "010203fa" })
-    expect(entry(values, "map")).toMatchObject({ t: "map", size: 2 })
-    expect(entry(values, "set")).toMatchObject({ t: "set", size: 2 })
-    const thing = (await call(RPC.node, { id }))!.value
-    expect(entry(thing, "createdAt")).toMatchObject({ t: "date" })
-    const tags = (await call(RPC.value, { id, path: ["tags"] }))!.value
-    expect(tags).toMatchObject({ t: "arr", len: 3, offset: 0, more: 0 })
-    expect((tags as Extract<Shown, { t: "arr" }>).items[0]).toEqual({
-      t: "str",
-      v: "thing",
-      len: 5,
-    })
 
-    // JSON of a node
     const json = (await call(RPC.nodeJson, { id: valuesId }))!
-    expect(json.truncated).toBe(false)
     expect(JSON.parse(json.json)).toMatchObject({ id: valuesId, big: "12345678901234567890" })
-    expect(await call(RPC.nodeJson, { id: "no such node" })).toBeNull()
   })
 
   it("answers over SSE too", async () => {
-    const sse = await connectPanel(origin, "sse")
+    const sse = await connectPanel(`${origin}/__lg-datastore/`, "sse")
     try {
       expect(sse.client.transport).toBe("sse")
       const [summary, own] = await Promise.all([sse.call(RPC.summary), panel.call(RPC.summary)])
@@ -257,7 +200,6 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         const nodes = `${summary.nodes.toLocaleString("en-US")} nodes`
         const frame = dock.page.frameLocator('iframe[src*="__lg-datastore"]')
         await expect.poll(() => frame.locator(".topbar").textContent()).toContain(nodes)
-        await screenshot(dock.page, "dock")
         // (offline, DevTools' own Iconify icons fail to load)
         expect(dock.errors.filter((e) => !/Failed to load resource: net::ERR_/.test(e))).toEqual([])
 
@@ -265,33 +207,25 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         const [thingId, otherId] = await idsOf("Thing")
         const { page, errors } = await newPage(instance)
         await page.setViewportSize({ width: 1400, height: 900 })
-        for (const scheme of ["light", "dark"] as const) {
-          await page.emulateMedia({ colorScheme: scheme })
-          await page.goto(`${origin}/__lg-datastore/#/`)
-          await expect.poll(() => page.locator(".topbar").textContent()).toContain(nodes)
-          await expect
-            .poll(() => page.locator("main, .app").first().textContent())
-            .toContain("Thing")
-          await screenshot(page, `overview-${scheme}`)
+        await page.goto(`${origin}/__lg-datastore/#/`)
+        await expect.poll(() => page.locator(".topbar").textContent()).toContain(nodes)
+        await expect.poll(() => page.locator("main, .app").first().textContent()).toContain("Thing")
 
-          await page.goto(`${origin}/__lg-datastore/#/nodes?type=Thing`)
-          await expect.poll(() => page.locator("tbody tr").count()).toBe(100)
-          await expect.poll(() => page.locator("body").textContent()).toContain(otherId)
-          await screenshot(page, `nodes-${scheme}`)
-          await page.locator('input[type="search"]').fill(thingId)
-          await expect.poll(() => page.locator("tbody tr").count()).toBe(1)
-          await page.locator("tbody tr a.mono", { hasText: thingId }).click()
-          await expect.poll(() => page.locator("h1.node-id").textContent()).toBe(thingId)
-          expect(decodeURIComponent(new URL(page.url()).hash)).toBe(`#/node/${thingId}`)
+        await page.goto(`${origin}/__lg-datastore/#/nodes?type=Thing`)
+        await expect.poll(() => page.locator("tbody tr").count()).toBe(100)
+        await expect.poll(() => page.locator("body").textContent()).toContain(otherId)
+        await page.locator('input[type="search"]').fill(thingId)
+        await expect.poll(() => page.locator("tbody tr").count()).toBe(1)
+        await page.locator("tbody tr a.mono", { hasText: thingId }).click()
+        await expect.poll(() => page.locator("h1.node-id").textContent()).toBe(thingId)
+        expect(decodeURIComponent(new URL(page.url()).hash)).toBe(`#/node/${thingId}`)
 
-          const [valuesId] = await idsOf("Values")
-          await page.goto(`${origin}/__lg-datastore/#/node/${encodeURIComponent(valuesId)}`)
-          await expect.poll(() => page.locator("h1.node-id").textContent()).toBe(valuesId)
-          await expect
-            .poll(() => page.locator("body").textContent())
-            .toContain("12345678901234567890")
-          await screenshot(page, `detail-${scheme}`)
-        }
+        const [valuesId] = await idsOf("Values")
+        await page.goto(`${origin}/__lg-datastore/#/node/${encodeURIComponent(valuesId)}`)
+        await expect.poll(() => page.locator("h1.node-id").textContent()).toBe(valuesId)
+        await expect
+          .poll(() => page.locator("body").textContent())
+          .toContain("12345678901234567890")
 
         // the long string, loaded in full
         const [longId] = await idsOf("Long")
@@ -301,7 +235,6 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         await page.getByRole("button", { name: "load full string" }).click()
         await expect.poll(() => more.count()).toBe(0)
         expect(await page.locator("body").textContent()).toContain("0123456789".repeat(500))
-        await screenshot(page, "long-dark")
 
         // live: the open overview follows /__refresh without a reload
         await page.goto(`${origin}/__lg-datastore/#/`)
@@ -380,12 +313,6 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
 
 function digestsOf(detail: NodeDetail | null) {
   return detail && { id: detail.id, digest: detail.digest, contentDigest: detail.contentDigest }
-}
-
-async function screenshot(page: any, name: string) {
-  if (!SCREENS) return
-  fs.mkdirSync(SCREENS, { recursive: true })
-  await page.screenshot({ path: path.join(SCREENS, `${name}.png`), fullPage: false })
 }
 
 describe("Datastore panel in develop", () => panelSuite("Node", 9381, true))

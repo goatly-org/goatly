@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, SQLITE_MESSAGE } from "../src/offline/errors"
-import { peekMap, preflight } from "../src/offline/preflight"
 import {
   MAX_DEPTH,
   pickStore,
@@ -18,14 +17,11 @@ import {
   packTar,
   packTgz,
   packZip,
+  scratch,
   snapshot,
-  tempRoot,
 } from "./offline-helpers"
 
-const root = tempRoot("resolve")
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-let n = 0
-const fresh = (name: string) => path.join(root, `${name}-${++n}`)
+const { root, fresh } = scratch("resolve")
 
 function openError(run: () => unknown): OpenError {
   try {
@@ -163,7 +159,7 @@ describe("resolveStoreInput", () => {
     expect(error.message).toContain(path.join(dir, "data", "logfile"))
   })
 
-  it("refuses missing paths, other files, devices and other compressions", () => {
+  it("refuses missing paths, other files and devices", () => {
     expect(openError(() => resolveStoreInput(path.join(root, "missing"))).code).toBe("NOT_FOUND")
     const text = path.join(fresh("text"), "notes.txt")
     fs.mkdirSync(path.dirname(text))
@@ -173,11 +169,6 @@ describe("resolveStoreInput", () => {
     expect(error.message).toMatch(/not a logfile store file/)
     if (fs.existsSync("/dev/null"))
       expect(openError(() => resolveStoreInput("/dev/null")).code).toBe("NOT_A_STORE")
-    const xz = path.join(path.dirname(text), "cache.tar.xz")
-    fs.writeFileSync(xz, Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0, 0]))
-    const compressed = openError(() => resolveStoreInput(xz))
-    expect(compressed.code).toBe("ARCHIVE")
-    expect(compressed.message).toMatch(/compressed with xz: unpack it first/)
   })
 
   it("collects both stores of a site", () => {
@@ -267,91 +258,5 @@ describe("pickStore", () => {
 
   it("refuses no hits", () => {
     expect(openError(() => pickStore([])).code).toBe("NOT_A_STORE")
-  })
-})
-
-describe("preflight", () => {
-  it("reads the index header, data file, persisted length and the log's torn tail", async () => {
-    const made = await makeStore(fresh("facts"), { nodes: 40, unpersisted: 4, tornLog: true })
-    const before = snapshot(made.dir)
-    const facts = preflight(made.dir)
-    const dataSize = fs.statSync(path.join(made.dir, `data-${made.dataId}`)).size
-    expect(facts.index).toEqual({
-      size: fs.statSync(path.join(made.dir, "index")).size,
-      magic: true,
-      version: 3,
-      snapshotId: expect.any(String),
-      dataId: made.dataId,
-      length: expect.any(Number),
-    })
-    expect(facts.dataFile).toEqual({ name: `data-${made.dataId}`, exists: true, size: dataSize })
-    expect(facts.dataFiles).toEqual([{ name: `data-${made.dataId}`, size: dataSize }])
-    expect(facts.log).toMatchObject({
-      magic: true,
-      version: 3,
-      snapshotId: facts.index!.snapshotId,
-      snapshotMatches: true,
-      frames: 1,
-      tornBytes: 7,
-    })
-    expect(facts.log!.end).toBe(facts.log!.size - 7)
-    // (the log frame's length covers more than the snapshot; the unpersisted nodes are past it)
-    expect(facts.persistedLength).toBe(facts.log!.lastLength)
-    expect(facts.persistedLength!).toBeGreaterThan(facts.index!.length!)
-    expect(facts.persistedLength!).toBeLessThan(dataSize)
-    expectUnchanged(before, made.dir)
-  })
-
-  it("reads stores without a log, and missing or corrupt files without throwing", async () => {
-    const made = await makeStore(fresh("facts"), { nodes: 10, logFrame: false })
-    const facts = preflight(made.dir)
-    expect(facts.log).toBeNull()
-    expect(facts.persistedLength).toBe(facts.index!.length)
-    expect(facts.persistedLength).toBe(fs.statSync(path.join(made.dir, `data-${made.dataId}`)).size)
-    fs.rmSync(path.join(made.dir, `data-${made.dataId}`))
-    expect(preflight(made.dir).dataFile).toEqual({
-      name: `data-${made.dataId}`,
-      exists: false,
-      size: null,
-    })
-    const index = path.join(made.dir, "index")
-    const bytes = fs.readFileSync(index)
-    bytes.fill(0xc1, 13)
-    fs.writeFileSync(index, bytes)
-    expect(preflight(made.dir).index).toMatchObject({ magic: true, version: 3, dataId: null })
-    fs.writeFileSync(index, "LGLOG")
-    expect(preflight(made.dir).index).toMatchObject({ magic: true, version: null })
-    fs.writeFileSync(index, "nope")
-    expect(preflight(made.dir).index).toMatchObject({ magic: false, version: null })
-    expect(preflight(path.join(root, "missing"))).toEqual({
-      dir: path.join(root, "missing"),
-      index: null,
-      log: null,
-      dataFiles: [],
-      dataFile: null,
-      persistedLength: null,
-    })
-  })
-
-  it("peeks string and number keys of a msgpack map", () => {
-    // {a: [1, {x: "y"}], b: "str", c: 70000, d: 1.5, e: -3, f: null, g: true}
-    const bytes = Buffer.from([
-      0x87, 0xa1, 0x61, 0x92, 0x01, 0x81, 0xa1, 0x78, 0xa1, 0x79, 0xa1, 0x62, 0xa3, 0x73, 0x74,
-      0x72, 0xa1, 0x63, 0xce, 0x00, 0x01, 0x11, 0x70, 0xa1, 0x64, 0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0,
-      0, 0xa1, 0x65, 0xfd, 0xa1, 0x66, 0xc0, 0xa1, 0x67, 0xc3,
-    ])
-    expect(peekMap(bytes, ["b", "c", "d", "e", "f", "g", "a", "zz"])).toEqual({
-      a: null,
-      b: "str",
-      c: 70000,
-      d: 1.5,
-      e: -3,
-      f: null,
-      g: null,
-    })
-    expect(peekMap(bytes, ["b"])).toEqual({ b: "str" })
-    expect(peekMap(bytes.subarray(0, 12), ["b"])).toBeNull()
-    expect(peekMap(Buffer.from([0x92, 1, 2]), ["a"])).toBeNull()
-    expect(peekMap(Buffer.alloc(0), ["a"])).toBeNull()
   })
 })

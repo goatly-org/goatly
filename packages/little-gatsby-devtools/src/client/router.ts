@@ -19,18 +19,20 @@ export type Route =
   | { name: "unknown"; hash: string }
 
 export const DEFAULT_LIMIT = 100
-const ROUTE_EVENT = "lg-datastore:route"
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "")
   if (raw === "") return { name: "overview" }
   if (raw.startsWith("node/")) {
-    const id = decodeNodeId(raw.slice(5))
-    return id === null ? { name: "unknown", hash } : { name: "node", id }
+    try {
+      return { name: "node", id: decodeURIComponent(raw.slice(5)) }
+    } catch {
+      return { name: "unknown", hash }
+    }
   }
-  const [path, query = ""] = splitOnce(raw, "?")
+  const [path, ...query] = raw.split("?")
   if (path !== "nodes") return { name: "unknown", hash }
-  const params = new URLSearchParams(query)
+  const params = new URLSearchParams(query.join("?"))
   const status = params.get("status")
   return {
     name: "nodes",
@@ -64,37 +66,9 @@ export function rememberNodesHref(href: string) {
   lastNodes = href
 }
 
+// (a lone surrogate, from an id cut inside a surrogate pair, becomes U+FFFD)
 export function nodeHref(id: string): string {
-  return `#/node/${encodeNodeId(id)}`
-}
-
-// a lone surrogate (an id cut inside a surrogate pair)
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
-
-/**
- * An id as a hash segment, losslessly: percent-encoded (a leading "~" as %7E), or for an id that
- * is not well-formed UTF-16 (encodeURIComponent throws on it) "~" + its JSON, percent-encoded.
- */
-export function encodeNodeId(id: string): string {
-  if (LONE_SURROGATE.test(id)) return `~${encodeURIComponent(JSON.stringify(id))}`
-  const encoded = encodeURIComponent(id)
-  return encoded.startsWith("~") ? `%7E${encoded.slice(1)}` : encoded
-}
-
-/** the id of an `encodeNodeId` segment (null: malformed) */
-export function decodeNodeId(segment: string): string | null {
-  if (segment.startsWith("~")) {
-    try {
-      const id: unknown = JSON.parse(decodeURIComponent(segment.slice(1)))
-      if (typeof id === "string") return id
-    } catch {}
-    // not JSON: a plain "~" (typed, or a link from before the escape)
-  }
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return null
-  }
+  return `#/node/${encodeURIComponent(id.toWellFormed())}`
 }
 
 /**
@@ -108,30 +82,17 @@ export function searchHref(hash: string, q: string): string | null {
 
 /** replace: no history entry (typing in the search box) */
 export function navigate(href: string, replace = false) {
-  if (replace) {
-    history.replaceState(history.state, "", href)
-    window.dispatchEvent(new Event(ROUTE_EVENT))
-  } else {
-    location.hash = href
-  }
+  if (replace) location.replace(href)
+  else location.hash = href
 }
 
 function subscribe(onChange: () => void) {
   window.addEventListener("hashchange", onChange)
-  window.addEventListener(ROUTE_EVENT, onChange)
-  return () => {
-    window.removeEventListener("hashchange", onChange)
-    window.removeEventListener(ROUTE_EVENT, onChange)
-  }
+  return () => window.removeEventListener("hashchange", onChange)
 }
 
 export function useHash(): string {
   return useSyncExternalStore(subscribe, () => location.hash)
-}
-
-function splitOnce(value: string, separator: string): [string, string?] {
-  const index = value.indexOf(separator)
-  return index === -1 ? [value] : [value.slice(0, index), value.slice(index + 1)]
 }
 
 function toInt(value: string | null, fallback: number): number {
