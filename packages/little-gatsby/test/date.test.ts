@@ -59,9 +59,6 @@ describe("formatDate – locale-specific rules", () => {
     ["2020-03-15", "MMMM", "el", "Μάρτιος"],
     ["2020-03-15", "D MMMM", "pl", "15 marca"],
     ["2020-03-15", "MMMM", "pl", "marzec"],
-    // eras
-    ["2020-03-15", "N y NNNN", "en", "AD 2020 Anno Domini"],
-    ["0000-06-01", "N y yo", "en", "BC 1 1st"],
     // locale formats and moment-only tokens
     ["2021-01-03", "wo Wo [week] e E DDDD", "en", "2nd 53rd week 0 7 003"],
     ["2020-03-15", "[[]YYYY[]] \\Y gggg", "en", "[2020] Y 2020"],
@@ -86,6 +83,7 @@ describe("formatDate – locale names", () => {
     expect(march("qq-unknown")).toBe("March")
     expect(march("sv")).toBe("mars")
     expect(march("SV_se")).toBe("mars")
+    expect(march("ku-kmr")).toBe("March")
     expect(
       formatDate(["2020-01-05", "2021-07-04"], { formatString: "MMMM", locale: "sv" }),
     ).toEqual(["januari", "juli"])
@@ -115,6 +113,11 @@ describe("formatDate – parsing edge cases (Gatsby strict ISO 8601)", () => {
     for (const offset of ["+14:01", "-12:01", "+00:60", "+99:99"])
       expect(formatDate(`2020-01-05T10:00${offset}`, { formatString: "YYYY" })).toBe("Invalid date")
     expect(parseDate("2020-01-05T10:00-12:00")).toBe(Date.parse("2020-01-05T22:00:00Z"))
+  })
+  it("handles invalid Date objects and formats that print nothing", () => {
+    expect(formatDate(new Date("nope"), { formatString: "YYYY" })).toBe("Invalid date")
+    expect(formatDate([new Date("nope")], {})).toEqual([null])
+    expect(formatDate("2020-03-15", { formatString: "[]" })).toBe("")
   })
   it("returns 'Invalid date' for unparseable input", () => {
     expect(formatDate("not-a-date", { formatString: "YYYY" })).toBe("Invalid date")
@@ -174,6 +177,9 @@ describe("formatDate – fromNow / difference (frozen now)", () => {
     expect(formatDate(ago(400), { difference: "days" })).toBe(400)
     expect(formatDate(ago(400), { difference: "months" })).toBe(13)
     expect(formatDate(ago(400), { difference: "years" })).toBe(1)
+    // moment lowercases unit names it does not know: "H" is hours
+    expect(formatDate(ago(1), { difference: "H" })).toBe(24)
+    expect(formatDate(ago(1), { difference: "Hours" })).toBe(24)
   })
 })
 

@@ -238,9 +238,7 @@ function utcDate(y: number, m = 0, d = 1, h = 0, min = 0, s = 0, ms = 0): Date {
   return date
 }
 
-const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
-const daysInMonth = (y: number, m: number) =>
-  new Date(Date.UTC(2000, m + 1, 0)).getUTCDate() - (m === 1 && !isLeap(y) ? 1 : 0)
+const daysInMonth = (y: number, m: number) => utcDate(y, m + 1, 0).getUTCDate()
 
 /** The UTC timestamp of the parsed fields, or NaN when one of them is out of range. */
 function toTimestamp({ a, week, weekday, dayOfYear, tzm }: ParseState): number {
@@ -255,7 +253,7 @@ function toTimestamp({ a, week, weekday, dayOfYear, tzm }: ParseState): number {
     const date = new Date(week1 + ((week! - 1) * 7 + (weekday ?? 1) - 1) * 864e5)
     a = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]
   } else if (dayOfYear != null) {
-    if (dayOfYear < 1 || dayOfYear > (isLeap(a[0]!) ? 366 : 365)) return NaN
+    if (dayOfYear < 1 || dayOfYear > (daysInMonth(a[0]!, 1) === 29 ? 366 : 365)) return NaN
     const date = utcDate(a[0]!, 0, dayOfYear)
     a = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]
   }
@@ -309,11 +307,12 @@ const LOCALE_RE = /^[a-z]{1,3}([-_][a-z0-9]{1,8})*$/i
  * lowercased, "_" read as "-", then the longest known prefix ("de-DE" → "de"); English otherwise.
  */
 function resolveLocale(locale: string | undefined): string {
-  if (typeof locale !== "string" || !LOCALE_RE.test(locale)) return "en"
+  if (typeof locale !== "string" || locale.length > 40 || !LOCALE_RE.test(locale)) return "en"
   const parts = locale.toLowerCase().replace("_", "-").split("-")
+  // dayjs has no Kurmanji (moment's ku-kmr); its "ku" is Sorani, a different language and script
+  if (parts[0] === "ku" && parts[1] === "kmr") return "en"
   for (let j = parts.length; j > 0; j--) {
     const name = parts.slice(0, j).join("-")
-    if (name === "en") return name
     if (DAYJS_LOCALES.has(name)) {
       if (!dayjs.Ls[name]) require(`dayjs/locale/${name}.js`)
       return name
@@ -328,10 +327,10 @@ function resolveLocale(locale: string | undefined): string {
 
 // moment's format tokenizer
 const MOMENT_TOKENS =
-  /(\[[^[]*\])|(\\)?(eHHmm|[Hh]mm(ss)?|Mo|MM?M?M?|Do|DDDo|DD?D?D?|ddd?d?|do?|w[o|w]?|W[o|W]?|Qo?|N{1,5}|YYYYYY|YYYYY|YYYY|YY|y{2,4}|yo?|gg(ggg?)?|GG(GGG?)?|e|E|a|A|hh?|HH?|kk?|mm?|ss?|S{1,9}|x|X|zz?|ZZ?|LTS|LT|LL?L?L?|l{1,4}|.)/g
+  /(\[[^[]*\])|(\\)?(eHHmm|[Hh]mm(ss)?|Mo|MM?M?M?|Do|DDDo|DD?D?D?|ddd?d?|do?|w[o|w]?|W[o|W]?|Qo?|YYYYYY|YYYYY|YYYY|YY|gg(ggg?)?|GG(GGG?)?|e|E|a|A|hh?|HH?|kk?|mm?|ss?|S{1,9}|x|X|zz?|ZZ?|LTS|LT|LL?L?L?|l{1,4}|.)/g
 
 const DAYJS_TOKENS = new Set(
-  "YYYY M MM MMM MMMM D DD Do d dd ddd dddd H HH h hh k kk a A m mm s ss SSS Z ZZ Q w ww W WW X x LT LTS L LL LLL LLLL l ll lll llll".split(
+  "YY YYYY M MM MMM MMMM D DD Do d dd ddd dddd H HH h hh k kk a A m mm s ss SSS Z ZZ Q w ww W WW X x hmm hmmss Hmm Hmmss LT LTS L LL LLL LLLL l ll lll llll".split(
     " ",
   ),
 )
@@ -349,8 +348,6 @@ function ordinal(d: Dayjs, n: number, period: string): string {
   return out.startsWith("[") ? out.slice(1, -1) : out
 }
 
-const era = (d: Dayjs) => (d.year() > 0 ? 1 : 0)
-
 /** Values for the moment tokens dayjs does not have. */
 const EXTRA_TOKENS: Record<string, (d: Dayjs) => string | number> = {
   Mo: (d) => ordinal(d, d.month() + 1, "M"),
@@ -366,27 +363,12 @@ const EXTRA_TOKENS: Record<string, (d: Dayjs) => string | number> = {
   Y: (d) => (d.year() <= 9999 ? pad(d.year(), 4) : `+${d.year()}`),
   YYYYY: (d) => pad(d.year(), 5),
   YYYYYY: (d) => (d.year() >= 0 ? "+" : "") + pad(d.year(), 6),
-  YY: (d) => pad(d.year() % 100, 2),
   gg: (d) => pad(d.weekYear() % 100, 2),
   gggg: (d) => pad(d.weekYear(), 4),
   GGGG: (d) => pad(d.isoWeekYear(), 4),
   ggggg: (d) => pad(d.weekYear(), 5),
   GG: (d) => pad(d.isoWeekYear() % 100, 2),
   GGGGG: (d) => pad(d.isoWeekYear(), 5),
-  N: (d) => ["BC", "AD"][era(d)]!,
-  NN: (d) => ["BC", "AD"][era(d)]!,
-  NNN: (d) => ["BC", "AD"][era(d)]!,
-  NNNN: (d) => ["Before Christ", "Anno Domini"][era(d)]!,
-  NNNNN: (d) => ["BC", "AD"][era(d)]!,
-  y: (d) => (era(d) ? d.year() : 1 - d.year()),
-  yo: (d) => ordinal(d, era(d) ? d.year() : 1 - d.year(), "y"),
-  yy: (d) => pad(era(d) ? d.year() : 1 - d.year(), 2),
-  yyy: (d) => pad(era(d) ? d.year() : 1 - d.year(), 3),
-  yyyy: (d) => pad(era(d) ? d.year() : 1 - d.year(), 4),
-  hmm: (d) => `${d.hour() % 12 || 12}${pad(d.minute(), 2)}`,
-  hmmss: (d) => `${d.hour() % 12 || 12}${pad(d.minute(), 2)}${pad(d.second(), 2)}`,
-  Hmm: (d) => `${d.hour()}${pad(d.minute(), 2)}`,
-  Hmmss: (d) => `${d.hour()}${pad(d.minute(), 2)}${pad(d.second(), 2)}`,
   eHHmm: (d) => `${EXTRA_TOKENS.e!(d)}${pad(d.hour(), 2)}${pad(d.minute(), 2)}`,
   S: (d) => Math.trunc(d.millisecond() / 100),
   SS: (d) => pad(Math.trunc(d.millisecond() / 10), 2),
@@ -411,8 +393,8 @@ function toDayjsFormat(formatString: string, d: Dayjs): string {
     } else if (Object.hasOwn(EXTRA_TOKENS, token)) text = String(EXTRA_TOKENS[token]!(d))
     else if (token.length > 1 && token.startsWith("[")) text = token.slice(1, -1)
     else text = token.replace(/\\/g, "")
-    // "[" would start an escape and "]" cannot be escaped, so only runs of other characters are
-    out += text.replace(/\[|[^[\]\s.,:;/-]+/g, (run) => (run === "[" ? "[[]" : `[${run}]`))
+    // letters are dayjs tokens; "[" would start an escape ("]" alone prints as is)
+    out += text.replace(/\[|[A-Za-z]+/g, (run) => (run === "[" ? "[[]" : `[${run}]`))
   }
   return out
 }
@@ -427,16 +409,27 @@ export interface DateFormatArgs {
 function formatWith(date: unknown, args: DateFormatArgs, locale: string): unknown {
   if (date == null) return date
   if (Array.isArray(date)) return date.map((d) => formatWith(d, args, locale))
-  const value = parseDate(date instanceof Date ? date.toISOString() : String(date))
+  const value = date instanceof Date ? date.getTime() : parseDate(String(date))
   if (Number.isNaN(value)) return args.formatString || args.fromNow ? "Invalid date" : NaN
   const d = dayjs.utc(value).locale(locale)
-  if (args.formatString) return d.format(toDayjsFormat(args.formatString, d))
+  if (args.formatString) {
+    const format = toDayjsFormat(args.formatString, d)
+    return format ? d.format(format) : "" // dayjs formats "" as an ISO string
+  }
   if (args.fromNow) return d.fromNow()
-  return dayjs().diff(d, args.difference as dayjs.OpUnitType)
+  // moment reads unit names it does not know case-sensitively in lowercase ("H" is hours)
+  const unit = /^[HSY]$/.test(args.difference!) ? args.difference!.toLowerCase() : args.difference
+  return dayjs().diff(d, unit as dayjs.OpUnitType)
 }
 
 const normalize = (date: unknown): unknown =>
-  Array.isArray(date) ? date.map(normalize) : date instanceof Date ? date.toISOString() : date
+  Array.isArray(date)
+    ? date.map(normalize)
+    : date instanceof Date
+      ? Number.isNaN(date.getTime())
+        ? null
+        : date.toISOString()
+      : date
 
 /** The `@dateformat` extension: Gatsby's `formatString` (moment tokens), `fromNow`, `difference` and `locale`. */
 export function formatDate(date: unknown, args: DateFormatArgs): unknown {
