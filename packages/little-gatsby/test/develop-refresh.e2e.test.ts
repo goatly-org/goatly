@@ -25,15 +25,25 @@ const count = (api) => {
   const calls = fs.existsSync("calls.json") ? JSON.parse(fs.readFileSync("calls.json", "utf8")) : {}
   calls[api] = (calls[api] ?? 0) + 1
   fs.writeFileSync("calls.json", JSON.stringify(calls))
+  return calls[api]
 }
-export const createSchemaCustomization = ({ actions }) => {
-  count("createSchemaCustomization")
+// a slow remote content model (only when slow.json says so, on a refresh)
+const slow = () => fs.existsSync("slow.json") && new Promise((resolve) => setTimeout(resolve, 1500))
+export const createSchemaCustomization = async ({ actions }) => {
+  if (count("createSchemaCustomization") > 1) await slow()
   actions.createTypes(fs.readFileSync("types.graphql", "utf8"))
+  actions.createResolverContext({ greeting: "hi" })
 }
-export const sourceNodes = ({ actions, createNodeId, createContentDigest }) => {
-  count("sourceNodes")
+export const sourceNodes = async ({ actions, createNodeId, createContentDigest }) => {
+  const n = count("sourceNodes")
   for (const book of JSON.parse(fs.readFileSync("books.json", "utf8")))
     actions.createNode({ ...book, id: createNodeId(book.title), internal: { type: "Book", contentDigest: createContentDigest(book) } })
+  // (deprecated, but plugins do it: e.g. a third-party schema added after fetching it)
+  if (n > 1) await slow()
+  actions.createTypes("type Extra { x: Int } type Query { extra: Extra }")
+}
+export const createResolvers = ({ createResolvers }) => {
+  createResolvers({ Query: { greeting: { type: "String", resolve: (_s, _a, context) => context.greeting ?? null } } })
 }
 `,
   "types.graphql": `type Book implements Node @dontInfer { title: String! }
@@ -111,5 +121,60 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
       }
     `)
     expect(data.allBook.nodes).toEqual([{ title: "Dune", rating: 5 }])
+  })
+
+  it("keeps serving the current schema and resolver context while it reloads", async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const probe = () =>
+      graphql(`
+        {
+          greeting
+          extra {
+            x
+          }
+          __type(name: "Extra") {
+            name
+          }
+        }
+      `)
+    const served = { greeting: "hi", extra: null, __type: { name: "Extra" } }
+    expect((await probe()).data).toEqual(served)
+    // a changed node (a schema rebuild is due) and a slow createSchemaCustomization and sourceNodes
+    fs.writeFileSync(path.join(dir, "books.json"), JSON.stringify([{ title: "Dune", rating: 4 }]))
+    fs.writeFileSync(path.join(dir, "slow.json"), "{}")
+    const refresh = fetch(`http://localhost:${PORT}/__refresh`, { method: "POST" })
+    try {
+      // while createSchemaCustomization runs (the customization is cleared): the context the
+      // schema was built with
+      await sleep(700)
+      expect((await probe()).data).toEqual(served)
+      // while sourceNodes runs (a node changed, Extra is not declared again yet): no schema is
+      // built from the half-filled customization
+      await sleep(1500)
+      expect((await probe()).data).toEqual(served)
+    } finally {
+      expect((await refresh).status).toBe(200)
+      fs.rmSync(path.join(dir, "slow.json"))
+    }
+    await expect
+      .poll(
+        async () =>
+          (
+            await graphql(`
+              {
+                allBook {
+                  nodes {
+                    rating
+                  }
+                }
+              }
+            `)
+          ).data.allBook.nodes,
+        {
+          timeout: 15_000,
+        },
+      )
+      .toEqual([{ rating: 4 }])
+    expect((await probe()).data).toEqual(served)
   })
 })

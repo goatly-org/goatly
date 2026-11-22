@@ -389,14 +389,7 @@ export async function develop(options: DevelopOptions) {
           } catch {}
           activeSourcing++
           try {
-            // like Gatsby's data reload: the schema customization again (e.g. types a source
-            // plugin declares from the remote content model), then sourcing
-            await customizeSchemaAgain()
-            await apiRunnerNode("sourceNodes", {
-              traceId: "refresh-sourceNodes",
-              waitForCascadingActions: true,
-              webhookBody,
-            })
+            await reloadData(webhookBody)
           } finally {
             activeSourcing--
           }
@@ -537,28 +530,34 @@ export async function develop(options: DevelopOptions) {
 
   /** the running refresh (onDataChange), resolved when it ends */
   let runningRefresh: Promise<void> | undefined
-  /** createSchemaCustomization running again (/__refresh): no schema is built meanwhile */
-  let customizingSchema: Promise<unknown> | undefined
+  /** a running data reload (/__refresh): no schema is built meanwhile */
+  let reloading: Promise<unknown> | undefined
 
   /**
-   * Runs createSchemaCustomization again on a cleared customization, like Gatsby's data reload
-   * (`createSchemaCustomization({ refresh: true })`). Not while a refresh builds the schema with
-   * the current customization, nor while another /__refresh customizes it.
+   * Gatsby's data reload: createSchemaCustomization again on a cleared customization (e.g. types a
+   * source plugin declares from a remote content model), then sourcing. The schema is built after
+   * it (types a plugin still declares in sourceNodes are back by then). One reload at a time, and
+   * not while a refresh builds the schema with the current customization.
    */
-  async function customizeSchemaAgain() {
-    while (runningRefresh || customizingSchema)
-      await Promise.all([runningRefresh, customizingSchema?.catch(() => {})])
+  async function reloadData(webhookBody: unknown) {
+    while (runningRefresh || reloading)
+      await Promise.all([runningRefresh, reloading?.catch(() => {})])
     const run = (async () => {
       store.dispatch({ type: "CLEAR_SCHEMA_CUSTOMIZATION" })
       await apiRunnerNode("createSchemaCustomization", {
         traceId: "refresh-createSchemaCustomization",
       })
+      await apiRunnerNode("sourceNodes", {
+        traceId: "refresh-sourceNodes",
+        waitForCascadingActions: true,
+        webhookBody,
+      })
     })()
-    customizingSchema = run
+    reloading = run
     try {
       await run
     } finally {
-      if (customizingSchema === run) customizingSchema = undefined
+      if (reloading === run) reloading = undefined
     }
   }
 
@@ -573,7 +572,7 @@ export async function develop(options: DevelopOptions) {
     let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
       await waitForCascade()
-      while (customizingSchema) await customizingSchema.catch(() => {})
+      while (reloading) await reloading.catch(() => {})
       activity = reporter.activityTimer("refreshing data")
       activity.start()
       await buildSchema()
