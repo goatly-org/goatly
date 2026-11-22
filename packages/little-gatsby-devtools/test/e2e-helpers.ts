@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { stripVTControlCharacters } from "node:util"
 import { connectDevframe, type DevframeRpcClient } from "devframe/client"
 import type { DatastoreRpc } from "../src/protocol"
 
@@ -87,7 +88,7 @@ export function waitForDevelop(child: ChildProcess, port: number, name: string) 
       else resolve()
     }
     const onData = (d: unknown) => {
-      output += String(d)
+      output += stripVTControlCharacters(String(d))
       if (output.includes(inUse)) done(new Error(`${name}: port ${port} is in use:\n${output}`))
       else if (output.includes(ready)) done()
     }

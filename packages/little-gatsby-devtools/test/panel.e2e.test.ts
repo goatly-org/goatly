@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import { stripVTControlCharacters } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   RPC,
@@ -62,8 +63,10 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         : [process.execPath, [coreBin, "develop", "-p", String(port)]]
     child = spawn(command, args, { cwd: site, stdio: "pipe", env })
     output = ""
-    child.stdout!.on("data", (d) => (output += String(d)))
-    child.stderr!.on("data", (d) => (output += String(d)))
+    // (without colors: they are on in CI, and the checks below match line starts)
+    const collect = (d: unknown) => (output += stripVTControlCharacters(String(d)))
+    child.stdout!.on("data", collect)
+    child.stderr!.on("data", collect)
     await waitForDevelop(child, port, `develop (${runtime})`)
     panel = await connectPanel(origin, "websocket")
   }
