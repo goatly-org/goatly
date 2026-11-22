@@ -1,7 +1,13 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { stripComments } from "./guard-helpers"
+import {
+  FS_SPECIFIER,
+  PROCESS_SPECIFIER,
+  importsOf,
+  indirectFs,
+  stripComments,
+} from "./guard-helpers"
 
 // a static scan of the Node side of the live panel (src/**/*.ts, not the panel in src/client nor the
 // offline tools in src/offline, which open their own read-only store): the inspector must not
@@ -51,7 +57,7 @@ function violations(source: string): string[] {
   const found: string[] = []
   const lineOf = (index: number) => code.slice(0, index).split("\n").length
   const report = (index: number, what: string) => found.push(`${lineOf(index)}: ${what}`)
-  for (const m of code.matchAll(/\bnew\s+LogFileDataStore\b/g))
+  for (const m of code.matchAll(/\bnew\s+(?:[\w$]+\s*\??\.\s*)*LogFileDataStore\b/g))
     report(m.index, "new LogFileDataStore")
   for (const m of code.matchAll(/\bas\s+any\b/g)) report(m.index, "as any")
   // (also optional calls: `store.persist?.()`)
@@ -74,26 +80,19 @@ function violations(source: string): string[] {
     if (!/\binspect\b[\s\S]*\.value\b/.test(before))
       report(m.index, "getNodesByIds without trying inspect().value first")
   }
-  // files: listing the store directory only
-  for (const m of code.matchAll(/\bfs\s*\.\s*(\w+)/g))
+  // files: listing the store directory only, through `import fs from "node:fs"` as fs.member
+  for (const m of code.matchAll(/(?<![\w$.])fs\s*\.\s*(\w+)/g))
     if (!ALLOWED_FS.has(m[1]!)) report(m.index, `fs.${m[1]}`)
-  for (const m of code.matchAll(
-    /^\s*import\s+(type\s+)?([^"'`]*?)\s*from\s*["'`]([^"'`]+)["'`]/gm,
-  )) {
-    const [, typeOnly, names, specifier] = m
-    if (specifier!.startsWith("node:fs") && (specifier !== "node:fs" || names !== "fs"))
-      report(m.index, `import ${names} from "${specifier}"`)
-    const allTypes = typeOnly || /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names!)
-    if (HOST_PACKAGES.test(specifier!) && !allTypes)
-      report(m.index, `runtime import of "${specifier}"`)
+  for (const { index, typeOnly, names, specifier, reexport } of importsOf(code)) {
+    const what = `${reexport ? "export" : "import"} ${names} from "${specifier}"`
+    if (FS_SPECIFIER.test(specifier) && (specifier !== "node:fs" || names !== "fs" || reexport))
+      report(index, what)
+    if (PROCESS_SPECIFIER.test(specifier)) report(index, what)
+    if (HOST_PACKAGES.test(specifier) && !typeOnly) report(index, `runtime ${what}`)
   }
-  for (const m of code.matchAll(/^\s*import\s*["'`]([^"'`]+)["'`]/gm))
-    if (HOST_PACKAGES.test(m[1]!) || m[1]!.startsWith("node:fs"))
-      report(m.index, `import "${m[1]}"`)
+  for (const { index, what } of indirectFs(code)) report(index, what)
   for (const m of code.matchAll(/\b(?:import|require)\s*\(/g))
     report(m.index, "dynamic import or require")
-  for (const m of code.matchAll(/\bexport\s+(?!type\b)[^;\n]*\bfrom\s*["'`]([^"'`]+)["'`]/g))
-    if (HOST_PACKAGES.test(m[1]!)) report(m.index, `runtime re-export of "${m[1]}"`)
   return found
 }
 
@@ -105,4 +104,22 @@ describe("guard: the Node side never disturbs the live store", () => {
       expect(violations(fs.readFileSync(file, "utf8"))).toEqual([])
     },
   )
+
+  // (each line appended to handlers.ts: a way around the rules above)
+  it.each([
+    'import { openSync } from "fs"',
+    'import fsp from "node:fs/promises"',
+    "const { openSync } = fs",
+    'fs["openSync"](f, "r+")',
+    'process.getBuiltinModule("fs")',
+    'import { createRequire } from "node:module"',
+    'import { fork } from "node:child_process"',
+    "new core.LogFileDataStore({ dir })",
+    'export { createDevServer } from "devframe/adapters/dev"',
+    'import "node:fs"',
+  ])("finds what it guards against: %s", (line) => {
+    const source = fs.readFileSync(path.join(src, "handlers.ts"), "utf8")
+    expect(violations(source)).toEqual([])
+    expect(violations(`${source}\n${line}\n`)).not.toEqual([])
+  })
 })

@@ -104,6 +104,29 @@ const digestOf = (node: Node) =>
     ? node.internal.contentDigest
     : null
 const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
+// (decoded index sections and log frames are checked: a corrupt one restores nothing)
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null
+const isSize = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
+const hasState = (v: Record<string, unknown>) =>
+  isSize(v.length) &&
+  typeof v.liveBytes === "number" &&
+  typeof v.maxCounter === "number" &&
+  Array.isArray(v.types) &&
+  Array.isArray(v.structures)
+const isIndexMain = (v: unknown): v is IndexMain =>
+  isObject(v) &&
+  hasState(v) &&
+  typeof v.snapshotId === "string" &&
+  typeof v.dataId === "string" &&
+  Array.isArray(v.ids) &&
+  v.addresses instanceof Float64Array &&
+  v.addresses.length === v.ids.length &&
+  Array.isArray(v.parents)
+const isLogFrame = (v: unknown): v is LogFrame =>
+  isObject(v) &&
+  hasState(v) &&
+  Array.isArray(v.entries) &&
+  v.entries.every((e) => Array.isArray(e) && typeof e[1] === "string" && typeof e[2] === "number")
 /**
  * A write that is not in the data file yet: the node as it was encoded when it was set (changing
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
@@ -261,7 +284,7 @@ export class LogFileDataStore implements DataStore {
     this.readonly = options.readonly === true || !isMainThread
     this.withDigests = isMainThread
     // (query workers read most nodes once per page: a small cache is enough there)
-    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)))
     this.codec = this.createCodec([])
   }
 
@@ -287,8 +310,17 @@ export class LogFileDataStore implements DataStore {
 
   // ---- records -----------------------------------------------------------------------------------
 
+  /** throws unless `length` bytes at `position` are persisted bytes (a corrupt index or record) */
+  private inBounds(position: number, length: number) {
+    if (!(position >= 0 && length > 0 && position + length <= this.fileEnd))
+      throw new Error(
+        `The logfile datastore could not read ${this.dataFile(this.dataId!)}: a record at ${position} is past the persisted length`,
+      )
+  }
+
   /** reads `length` bytes at `position` into the read buffer (from its start) */
   private readAt(position: number, length: number): Buffer {
+    this.inBounds(position, length)
     if (length > this.readBuffer.length)
       this.readBuffer = Buffer.allocUnsafe(Math.max(length, this.readBuffer.length * 2))
     const buffer = this.readBuffer
@@ -322,7 +354,7 @@ export class LogFileDataStore implements DataStore {
   private decode(address: number): Node {
     // (header fields read in place: no header object per read)
     const offset = offsetOf(address)
-    const first = Math.min(READ_AHEAD, this.fileEnd - offset)
+    const first = Math.max(Math.min(READ_AHEAD, this.fileEnd - offset), HEADER_BYTES)
     let buffer = this.readAt(offset, first)
     const start =
       HEADER_BYTES + buffer.readUInt32LE(8) + buffer.readUInt32LE(12) + buffer.readUInt32LE(16)
@@ -351,6 +383,7 @@ export class LogFileDataStore implements DataStore {
   }
 
   private fillWindow(offset: number, size = 0) {
+    this.inBounds(offset, Math.max(size, HEADER_BYTES))
     const length = Math.min(Math.max(SCAN_WINDOW, size), this.fileEnd - offset)
     if (length > this.window.length) this.window = Buffer.allocUnsafe(length)
     for (let done = 0; done < length;) {
@@ -871,12 +904,14 @@ export class LogFileDataStore implements DataStore {
       at += 4
       const codec = indexCodec()
       const mainLength = raw.readUInt32LE(at)
-      const main = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength)) as IndexMain
+      const main: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength))
+      if (!isIndexMain(main)) return undefined
       at += 4 + mainLength
       if (!this.withDigests) return { main }
       const writerLength = raw.readUInt32LE(at)
-      const writer = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength)) as IndexWriter
-      return { main, writer }
+      const writer: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength))
+      if (!isObject(writer) || !Array.isArray(writer.digests)) return undefined
+      return { main, writer: { digests: writer.digests } }
     } catch {
       return undefined
     }
@@ -884,7 +919,8 @@ export class LogFileDataStore implements DataStore {
 
   /**
    * The index log: LOG_MAGIC, version, the snapshot id, then length-prefixed frames. Frames of
-   * another snapshot are ignored, and so is a frame that was not completely written.
+   * another snapshot are ignored, and so is a frame that was not completely written (or does not
+   * decode to a frame: the log ends before it).
    */
   private readLog(snapshotId: string): { frames: LogFrame[]; end?: number } {
     let raw: Buffer
@@ -907,11 +943,14 @@ export class LogFileDataStore implements DataStore {
     while (at + 4 <= raw.length) {
       const length = raw.readUInt32LE(at)
       if (at + 4 + length > raw.length) break
+      let frame: unknown
       try {
-        frames.push(codec.unpack(raw.subarray(at + 4, at + 4 + length)) as LogFrame)
+        frame = codec.unpack(raw.subarray(at + 4, at + 4 + length))
       } catch {
         break
       }
+      if (!isLogFrame(frame)) break
+      frames.push(frame)
       at += 4 + length
     }
     return { frames, end: at }

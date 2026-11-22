@@ -19,7 +19,10 @@ export type OfflineSource = Extract<SourceInfo, { mode: "offline" }>
 export interface OpenOptions {
   /** decoded nodes kept in memory (default 2,000) */
   cacheSize?: number
-  /** load `little-gatsby/node` from this directory's installation instead of next to this package */
+  /**
+   * load `little-gatsby/node` from this directory's installation (little-gatsby, or `gatsby`
+   * installed as little-gatsby) instead of next to this package, the site or the cwd
+   */
   core?: string
   /** where temp dirs are made (default: the OS temp dir) */
   tmpDir?: string
@@ -46,12 +49,24 @@ const INDEX_MAGIC = "LGLOG"
 const LOG_MAGIC = "LGLOGD"
 
 const opened = new Set<OfflineStore>()
+/** temp dirs of stores being opened (removed by closeAllOffline too: a signal while extracting) */
+const pending = new Set<string>()
 let exitHook = false
 
 /** closes every store opened in this process and removes the temp dirs */
 export function closeAllOffline(): void {
   // (close() deletes from the set: safe while iterating it)
   for (const store of opened) store.close()
+  for (const dir of pending) {
+    removeTempDir(dir)
+    pending.delete(dir)
+  }
+}
+
+function hookExit() {
+  if (exitHook) return
+  exitHook = true
+  process.on("exit", closeAllOffline)
 }
 
 type Core = {
@@ -63,8 +78,11 @@ type Core = {
   version: string | null
 }
 
-/** the little-gatsby package of an installation: the directory itself, or its node_modules (up) */
-function findCorePackage(dir: string): string | null {
+/**
+ * the little-gatsby package of an installation: the directory itself, or its node_modules (up),
+ * as little-gatsby or as `gatsby` (a site's drop-in install: its package.json names little-gatsby)
+ */
+export function findCorePackage(dir: string): string | null {
   const isCore = (pkgDir: string) => {
     try {
       return (
@@ -77,43 +95,102 @@ function findCorePackage(dir: string): string | null {
   }
   for (let d = path.resolve(dir); ; d = path.dirname(d)) {
     if (isCore(d)) return d
-    if (isCore(path.join(d, "node_modules", "little-gatsby")))
-      return path.join(d, "node_modules", "little-gatsby")
+    for (const name of ["little-gatsby", "gatsby"])
+      if (isCore(path.join(d, "node_modules", name))) return path.join(d, "node_modules", name)
     if (path.dirname(d) === d) return null
   }
 }
 
-async function loadCore(dir: string | undefined): Promise<Core> {
-  let from = createRequire(import.meta.url)
-  if (dir) {
-    // (found by hand: require's resolution would also search NODE_PATH and global folders)
-    const pkgDir = findCorePackage(dir)
-    if (!pkgDir)
-      throw new OpenError("NO_CORE", `little-gatsby could not be found in ${path.resolve(dir)}`)
-    // (the package's own exports, through a self-reference)
-    from = createRequire(path.join(pkgDir, "package.json"))
-  }
+/** the core of a module (throws NO_CORE without the read-only inspection API) */
+function coreOf(mod: { LogFileDataStore?: unknown }, version: string | null): Core {
+  const Store = mod.LogFileDataStore as Core["LogFileDataStore"] | undefined
+  if (typeof Store !== "function") throw new Error("no LogFileDataStore export")
+  if (typeof Store.prototype?.inspect !== "function")
+    throw new OpenError(
+      "NO_CORE",
+      `little-gatsby ${version ?? "(unknown version)"} has no read-only inspection API: install a little-gatsby with it (LogFileDataStore inspect, readonly)`,
+    )
+  return { LogFileDataStore: Store, version }
+}
+
+/** loads the core of a package directory found by findCorePackage */
+async function loadCoreFrom(pkgDir: string): Promise<Core> {
   let version: string | null = null
   try {
-    const pkg = JSON.parse(fs.readFileSync(from.resolve("little-gatsby/package.json"), "utf8"))
+    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"))
     if (typeof pkg.version === "string") version = pkg.version
   } catch {}
+  let mod: { LogFileDataStore?: unknown }
   try {
-    // (never loaded from the input: an archive is untrusted)
-    const mod = dir
-      ? await import(pathToFileURL(from.resolve("little-gatsby/node")).href)
-      : await import("little-gatsby/node")
-    if (typeof mod.LogFileDataStore !== "function") throw new Error("no LogFileDataStore export")
-    return { LogFileDataStore: mod.LogFileDataStore, version }
+    // (the package's own exports, through a self-reference)
+    const from = createRequire(path.join(pkgDir, "package.json"))
+    mod = await import(pathToFileURL(from.resolve("little-gatsby/node")).href)
   } catch (error) {
     throw new OpenError(
       "NO_CORE",
-      dir
-        ? `little-gatsby could not be loaded from ${path.resolve(dir)} (${(error as Error).message})`
-        : `little-gatsby could not be loaded: install little-gatsby next to little-gatsby-devtools (the version that wrote the store), or pass --core <dir> (${(error as Error).message})`,
+      `little-gatsby could not be loaded from ${pkgDir} (${(error as Error).message})`,
       { cause: error },
     )
   }
+  try {
+    return coreOf(mod, version)
+  } catch (error) {
+    if (error instanceof OpenError) throw error
+    throw new OpenError("NO_CORE", `${pkgDir}: ${(error as Error).message}`, { cause: error })
+  }
+}
+
+/**
+ * little-gatsby: from `dir` (--core) only; else this package's peer, then the installation of
+ * `search` (the site) and of the cwd (as little-gatsby or as `gatsby`). Throws NO_CORE.
+ */
+export async function loadCore(
+  dir: string | undefined,
+  search: string[] = [],
+  peer: () => Promise<{ LogFileDataStore?: unknown }> = () => import("little-gatsby/node"),
+): Promise<Core> {
+  // (found by hand: require's resolution would also search NODE_PATH and global folders)
+  if (dir) {
+    const pkgDir = findCorePackage(dir)
+    if (!pkgDir)
+      throw new OpenError(
+        "NO_CORE",
+        `little-gatsby could not be found in ${path.resolve(dir)} (as little-gatsby, or as gatsby installed as little-gatsby)`,
+      )
+    return loadCoreFrom(pkgDir)
+  }
+  let mod: { LogFileDataStore?: unknown } | undefined
+  let peerError: unknown
+  try {
+    mod = await peer()
+  } catch (error) {
+    peerError = error
+  }
+  if (mod) {
+    let version: string | null = null
+    try {
+      const own = createRequire(import.meta.url).resolve("little-gatsby/package.json")
+      const pkg = JSON.parse(fs.readFileSync(own, "utf8"))
+      if (typeof pkg.version === "string") version = pkg.version
+    } catch {}
+    try {
+      return coreOf(mod, version)
+    } catch (error) {
+      peerError = error
+    }
+  }
+  const places = [...search, process.cwd()].map((d) => path.resolve(d))
+  for (const place of places) {
+    const pkgDir = findCorePackage(place)
+    if (pkgDir) return loadCoreFrom(pkgDir)
+  }
+  // (a peer without the inspection API: said so)
+  if (peerError instanceof OpenError) throw peerError
+  throw new OpenError(
+    "NO_CORE",
+    `little-gatsby could not be found next to little-gatsby-devtools or in ${[...new Set(places)].join(", ")} (as little-gatsby, or as gatsby installed as little-gatsby): install little-gatsby (the version that wrote the store), or pass --core <dir> (${(peerError as Error)?.message ?? peerError})`,
+    { cause: peerError },
+  )
 }
 
 function readWriterVersion(cacheRoot: string | null): string | null {
@@ -159,20 +236,24 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     if (resolved.archive) {
       archive = resolved.archive
       tempDir = makeTempDir(options.tmpDir)
+      pending.add(tempDir)
+      hookExit()
       const dest = path.join(tempDir, "archive")
       const result = await extractArchive(archive, dest, { maxBytes: MAX_EXTRACT_BYTES })
       try {
         resolved = resolveStoreInput(dest, { deep: true })
       } catch (error) {
         if (!(error instanceof OpenError) || error.code !== "NOT_A_STORE") throw error
-        if (result.skipped.some((s) => /(^|[\\/])nodes\.sqlite$/.test(s.name)))
+        if (result.skippedByReason["SQLite node store"])
           throw new OpenError(
             "SQLITE",
             `${archive}: nodes.sqlite in the archive: ${SQLITE_MESSAGE}`,
           )
         throw new OpenError("NOT_A_STORE", `${archive}: the archive holds no logfile store`)
       }
-      const other = result.skipped.filter((s) => s.reason !== "not a store file").length
+      const other = Object.entries(result.skippedByReason)
+        .filter(([reason]) => reason !== "not a store file" && reason !== "SQLite node store")
+        .reduce((sum, [, n]) => sum + n, 0)
       notes.push(
         `extracted ${result.files.length} store files from the archive into a temporary directory` +
           (other ? ` (${other} members skipped: links, devices or unsafe paths)` : ""),
@@ -194,7 +275,8 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     if (version === null)
       throw new OpenError("NOT_A_STORE", `${hit.dir}: the index file is not a logfile store index`)
 
-    const core = await loadCore(options.core)
+    // (never loaded from an archive's contents: untrusted; the site's own installation is searched)
+    const core = await loadCore(options.core, archive ? [] : [hit.dir])
     const { LogFileDataStore } = core
     store = new LogFileDataStore({
       dir: hit.dir,
@@ -215,7 +297,17 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
           (writerVersion ? ` (writer: ${writerVersion})` : "") +
           " (--core <dir>)",
       )
-    if (!(await store.load()) && store.inspect().dataId === null) {
+    let restored: boolean
+    try {
+      restored = await store.load()
+    } catch (error) {
+      throw new OpenError(
+        "NOT_A_STORE",
+        `${hit.dir}: the store could not be restored: a corrupt index or index log (${(error as Error)?.message ?? error})`,
+        { cause: error },
+      )
+    }
+    if (!restored && store.inspect().dataId === null) {
       const data = files.filter((f) => f.name.startsWith("data-"))
       throw new OpenError(
         "NOT_A_STORE",
@@ -264,16 +356,17 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
       },
     }
     opened.add(offline)
-    if (!exitHook) {
-      exitHook = true
-      process.on("exit", closeAllOffline)
-    }
+    if (dir) pending.delete(dir)
+    hookExit()
     return offline
   } catch (error) {
     try {
       store?.close()
     } catch {}
-    if (tempDir) removeTempDir(tempDir)
+    if (tempDir) {
+      removeTempDir(tempDir)
+      pending.delete(tempDir)
+    }
     throw error
   }
 }

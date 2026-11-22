@@ -1,10 +1,10 @@
 import { parseArgs, type ParseArgsConfig } from "node:util"
 import pkg from "../../package.json" with { type: "json" }
 import { bytes, num, percent } from "../client/format"
-import type { NodeRow, Summary } from "../protocol"
+import type { NodeRow, RecordInfo } from "../protocol"
 import { check, type CheckReport } from "./check"
 import { OpenError } from "./errors"
-import { writeExport, writeLines } from "./export"
+import { isClosedPipe, writeExport, writeLines } from "./export"
 import { closeAllOffline, openOffline, type OfflineStore } from "./open"
 import {
   DEFAULT_MAX_BYTES,
@@ -13,7 +13,9 @@ import {
   nodes,
   parsePath,
   stats,
+  UnreadableNode,
   type GetResult,
+  type OfflineSummary,
 } from "./queries"
 
 // The `little-gatsby-devtools` command (see USAGE and COMMANDS): human output is aligned text,
@@ -24,7 +26,7 @@ const NAME = "little-gatsby-devtools"
 /** exit codes */
 export const EXIT = {
   OK: 0,
-  /** the query found a problem: check errors, no such node or path */
+  /** the query found a problem: check errors, no such node or path, a value that cannot be read */
   PROBLEM: 1,
   /** the input could not be opened */
   OPEN: 2,
@@ -151,7 +153,7 @@ async function withStore(
   }
 }
 
-function formatStats(summary: Summary): string {
+function formatStats(summary: OfflineSummary): string {
   let out = ""
   const { source } = summary
   if (source.mode === "offline") {
@@ -205,6 +207,9 @@ function formatStats(summary: Summary): string {
   return out
 }
 
+const recordText = (record: RecordInfo | null) =>
+  record?.offset != null ? `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes` : "–"
+
 function formatGet(result: GetResult): string {
   const digest =
     result.digest === result.contentDigest
@@ -218,7 +223,6 @@ function formatGet(result: GetResult): string {
   const marks = [missing && `${missing} missing!`, other && `${other} naming another parent!`]
     .filter(Boolean)
     .join(", ")
-  const record = result.record
   return fields(
     [
       ["id", result.id],
@@ -227,12 +231,7 @@ function formatGet(result: GetResult): string {
       ["digest", digest],
       ["parent", parent],
       ["children", `${num(result.childrenTotal)}${marks ? ` (${marks})` : ""}`],
-      [
-        "record",
-        record?.offset != null
-          ? `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes`
-          : "–",
-      ],
+      ["record", recordText(result.record)],
       ["path", result.path.length ? JSON.stringify(result.path) : null],
     ],
     "",
@@ -286,9 +285,9 @@ const COMMANDS: Record<string, Command> = {
         server = await servePanel(opened, { port, open })
       } catch (error) {
         opened.close()
-        const text = `${(error as Error)?.message} ${String((error as NodeJS.ErrnoException)?.code)}`
-        if (!/EADDRINUSE|DF0052/.test(text)) throw error
-        fail(ctx, "SERVE", `port ${port} is in use (leave out --port for a free one)`)
+        const reason = listenFailure(error, port)
+        if (reason === null) throw error
+        fail(ctx, "SERVE", reason)
         return EXIT.PROBLEM
       }
       if (ctx.json)
@@ -418,7 +417,10 @@ const COMMANDS: Record<string, Command> = {
       meta: { type: "boolean" },
     },
     help: [
-      ["--path <path>", 'a part of the value: a.b[0], a["key"], or a JSON array ["a", 0]'],
+      [
+        "--path <path>",
+        'a part of the value: a.b[0], a["key"], or a JSON array ["a", 0]; a Map entry: m[n][0] (key), m[n][1] (value)',
+      ],
       ["--max-bytes <n>", "cut the JSON at n bytes (default 5 MB)"],
       ["--meta", "the index entry and record only, no value"],
     ],
@@ -430,7 +432,13 @@ const COMMANDS: Record<string, Command> = {
       const path = typeof flags.path === "string" ? parsePath(flags.path) : []
       const maxBytes = integer(flags, "max-bytes", 1) ?? DEFAULT_MAX_BYTES
       return withStore(ctx, (opened) => {
-        const result = getNode(opened, id, { path, maxBytes, value: !flags.meta })
+        let result: GetResult | null
+        try {
+          result = getNode(opened, id, { path, maxBytes, value: !flags.meta })
+        } catch (error) {
+          if (!(error instanceof UnreadableNode)) throw error
+          return failUnreadable(ctx, error)
+        }
         if (!result) {
           fail(ctx, "NOT_FOUND", `no node with the id ${JSON.stringify(id)}`)
           return EXIT.PROBLEM
@@ -478,13 +486,16 @@ const COMMANDS: Record<string, Command> = {
       const { flags } = ctx
       const maxBytes = integer(flags, "max-node-bytes", 1) ?? DEFAULT_MAX_BYTES
       return withStore(ctx, async (opened) => {
-        await writeExport(opened, {
+        const unreadable = await writeExport(opened, {
           type: flags.type as string | undefined,
           maxBytes,
           stdout: ctx.io.stdout,
           warn: (message) => ctx.err(`warning: ${message}\n`),
+          error: (message) => ctx.err(`error: ${message}\n`),
         })
-        return EXIT.OK
+        if (!unreadable) return EXIT.OK
+        ctx.err(`error: ${plural(unreadable, "node")} could not be read\n`)
+        return EXIT.PROBLEM
       })
     },
   },
@@ -539,6 +550,41 @@ function fail(ctx: Context, code: string, message: string) {
   ctx.err(`error: ${message}\n`)
 }
 
+/** a node whose value cannot be read: what the index says of it, and DECODE_FAILED (exit 1) */
+function failUnreadable(ctx: Context, error: UnreadableNode): number {
+  const { id, meta } = error
+  const message = `${error.message.replace(/^DECODE_FAILED: /, "")} (check --decode lists every such node)`
+  if (ctx.json) ctx.print({ error: { code: error.code, message }, id, ...meta })
+  else
+    ctx.out(
+      fields(
+        [
+          ["id", id],
+          ["type", dash(meta.type)],
+          ["digest", dash(meta.digest)],
+          ["parent", meta.parent ?? "none"],
+          ["record", recordText(meta.record)],
+        ],
+        "",
+      ),
+    )
+  ctx.err(`error: ${message}\n`)
+  return EXIT.PROBLEM
+}
+
+/** why serve could not listen (null: another error) */
+export function listenFailure(error: unknown, port: number | undefined): string | null {
+  const e = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown }
+  // (no free port found)
+  if (e?.name === "GetPortError") return `cannot listen on localhost: ${String(e.message)}`
+  // (devframe's DF0052 has the listen error as its cause)
+  if (e?.code !== "DF0052") return null
+  const cause = e.cause as NodeJS.ErrnoException | undefined
+  if (cause?.code === "EADDRINUSE" && port !== undefined)
+    return `port ${port} is in use (leave out --port for a free one)`
+  return `cannot listen on localhost${port === undefined ? "" : `:${port}`}: ${cause?.message ?? String(e.message)}`
+}
+
 export const USAGE = `${NAME} ${pkg.version}: inspect a little-gatsby logfile node datastore saved on disk, read-only
 
 Usage: ${NAME} <command> <input> [flags]
@@ -551,8 +597,8 @@ Commands:
 ${fields(Object.values(COMMANDS).map((c) => [c.usage, c.summary]))}
 Flags of the commands that read a store:
 ${fields([...STORE_HELP, ["-h, --help", "a command's flags"]])}
-Exit codes: 0 ok; 1 a problem found (check errors, no such node or path); 2 the input could not be
-opened; 64 a usage error; 130 / 143 interrupted (SIGINT / SIGTERM).
+Exit codes: 0 ok; 1 a problem found (check errors, no such node or path, a value that cannot be
+read); 2 the input could not be opened; 64 a usage error; 130 / 143 interrupted (SIGINT / SIGTERM).
 
 Examples:
   ${NAME} stats ./staging-cache.tgz
@@ -580,7 +626,23 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
     signals: io.signals ?? true,
     tmpDir: io.tmpDir,
   }
-  const out = (text: string) => void cli.stdout.write(text)
+  // the reader of stdout went away (EPIPE, e.g. `| head`): the rest of the output is dropped and
+  // the command ends as it would (the listener stays: the error can come after main returns)
+  let closed = false
+  const onClosed = (error: unknown) => {
+    if (!isClosedPipe(error)) throw error
+    closed = true
+  }
+  cli.stdout.on("error", onClosed)
+  const out = (text: string) => {
+    if (closed) return
+    try {
+      cli.stdout.write(text)
+    } catch (error) {
+      // (Bun throws EPIPE here)
+      onClosed(error)
+    }
+  }
   const err = (text: string) => void cli.stderr.write(text)
   const [name, ...rest] = argv
   if (name === undefined) {
@@ -685,7 +747,9 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
       fail(ctx, error.code, error.message)
       return EXIT.OPEN
     }
-    const coded = /^(BAD_INPUT|NOT_FOUND): (.*)$/s.exec(String((error as Error)?.message))
+    const coded = /^(BAD_INPUT|NOT_FOUND|DECODE_FAILED): (.*)$/s.exec(
+      String((error as Error)?.message),
+    )
     if (coded) {
       fail(ctx, coded[1]!, coded[2]!)
       return coded[1] === "BAD_INPUT" ? EXIT.USAGE : EXIT.PROBLEM

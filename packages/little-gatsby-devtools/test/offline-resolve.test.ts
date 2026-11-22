@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { OpenError, SQLITE_MESSAGE } from "../src/offline/errors"
 import {
   MAX_DEPTH,
@@ -107,6 +107,47 @@ describe("resolveStoreInput", () => {
       fs.writeFileSync(file, bytes)
       expect(sniffFile(file), name).toBe(kind)
       expect(resolveStoreInput(file), name).toEqual({ archive: file })
+    }
+  })
+
+  it("tells a data file by its name first, whatever its first bytes", () => {
+    const dir = fresh("data-magic")
+    fs.cpSync(site.dir, dir, { recursive: true })
+    const data = path.join(dir, `data-${site.dataId}`)
+    // (a first record's length of 35615 starts with gzip's magic; "ustar" at 257 is a tar's)
+    const tarLike = Buffer.alloc(600)
+    tarLike.write("ustar", 257, "latin1")
+    for (const head of [Buffer.from([0x1f, 0x8b, 0, 0]), Buffer.from("PK\x03\x04"), tarLike]) {
+      const bytes = fs.readFileSync(data)
+      head.copy(bytes)
+      fs.writeFileSync(data, bytes)
+      expect(sniffFile(data)).toBe("logfile-data")
+      expect(resolveStoreInput(data)).toEqual({ hits: [logfile(dir, null)] })
+    }
+    // (other names: by the magic)
+    const archive = path.join(dir, "data-x.tgz")
+    fs.writeFileSync(archive, packTgz([{ name: "index", data: "x" }]))
+    expect(sniffFile(archive)).toBe("gzip")
+  })
+
+  it("refuses an unreadable index (EACCES) as NOT_FOUND, not a crash", () => {
+    const index = path.join(site.dir, "index")
+    const openSync = fs.openSync
+    const spy = vi.spyOn(fs, "openSync").mockImplementation((file, ...rest) => {
+      if (file === index)
+        throw Object.assign(new Error(`EACCES: permission denied, open '${index}'`), {
+          code: "EACCES",
+        })
+      return openSync(file, ...(rest as [fs.OpenMode]))
+    })
+    try {
+      for (const input of [site.site, site.dir, index]) {
+        const error = openError(() => resolveStoreInput(input))
+        expect(error.code, input).toBe("NOT_FOUND")
+        expect(error.message).toBe(`${index}: cannot be read (EACCES)`)
+      }
+    } finally {
+      spy.mockRestore()
     }
   })
 

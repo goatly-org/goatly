@@ -153,11 +153,16 @@ export function expectUnchanged(before: Snapshot, target: string): void {
 export interface Member {
   name: string
   data?: Buffer | string
-  /** tar: "0" file, "1" hard link, "2" symlink, "3"/"4" devices, "5" directory, "6" fifo */
+  /**
+   * tar: "0" file, "1" hard link, "2" symlink, "3"/"4" devices, "5" directory, "6" fifo; "L" a GNU
+   * long name, "x" a pax header (their data: the name or records)
+   */
   type?: string
   linkname?: string
   /** unix mode (zip: symlinks and devices are told by it) */
   mode?: number
+  /** modification time in unix seconds (default: now) */
+  mtime?: number
 }
 
 /** the members of a directory (directories first, then their files), named with `prefix` */
@@ -179,20 +184,23 @@ export function membersOf(dir: string, prefix = ""): Member[] {
   return out
 }
 
-function tarHeader(name: string, size: number, type: string, linkname = "") {
+/** tar types whose data follows the header */
+const DATA_TYPES = new Set(["0", "7", "L", "K", "x", "g"])
+
+function tarHeader(
+  name: string,
+  size: number,
+  type: string,
+  linkname = "",
+  mtime = Math.floor(Date.now() / 1000),
+) {
   const h = Buffer.alloc(512)
   h.write(name, 0, 100, "utf8")
   h.write("0000644\0", 100, "latin1")
   h.write("0000000\0", 108, "latin1")
   h.write("0000000\0", 116, "latin1")
   h.write(`${size.toString(8).padStart(11, "0")}\0`, 124, "latin1")
-  h.write(
-    `${Math.floor(Date.now() / 1000)
-      .toString(8)
-      .padStart(11, "0")}\0`,
-    136,
-    "latin1",
-  )
+  h.write(`${mtime.toString(8).padStart(11, "0")}\0`, 136, "latin1")
   h.write(type, 156, "latin1")
   h.write(linkname, 157, 100, "utf8")
   h.write("ustar\0", 257, "latin1")
@@ -213,8 +221,9 @@ export function packTar(members: Member[]): Buffer {
   for (const m of members) {
     const data = Buffer.from(m.data ?? "")
     const type = m.type ?? "0"
-    blocks.push(tarHeader(m.name, type === "0" ? data.length : 0, type, m.linkname))
-    if (type === "0") blocks.push(pad512(data))
+    const carries = DATA_TYPES.has(type)
+    blocks.push(tarHeader(m.name, carries ? data.length : 0, type, m.linkname, m.mtime))
+    if (carries) blocks.push(pad512(data))
   }
   blocks.push(Buffer.alloc(1024))
   return Buffer.concat(blocks)
@@ -243,6 +252,15 @@ export interface ZipOptions {
   override?: (m: Member) => { flags?: number; method?: number; size?: number } | undefined
 }
 
+/** a zip DOS date and time (local time) of unix seconds: [time, date] */
+function dosDateTime(seconds: number): [number, number] {
+  const d = new Date(seconds * 1000)
+  return [
+    (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+  ]
+}
+
 /** a zip archive */
 export function packZip(members: Member[], options: ZipOptions = {}): Buffer {
   const locals: Buffer[] = []
@@ -265,11 +283,14 @@ export function packZip(members: Member[], options: ZipOptions = {}): Buffer {
       extra.writeBigUInt64LE(BigInt(data.length), 12)
       extra.writeBigUInt64LE(BigInt(offset), 20)
     }
+    const [time, date] = dosDateTime(m.mtime ?? Math.floor(Date.now() / 1000))
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(z64 ? 45 : 20, 4)
     local.writeUInt16LE(flags, 6)
     local.writeUInt16LE(method, 8)
+    local.writeUInt16LE(time, 10)
+    local.writeUInt16LE(date, 12)
     local.writeUInt32LE(crc32(raw), 14)
     local.writeUInt32LE(z64 ? 0xffffffff : data.length, 18)
     local.writeUInt32LE(z64 ? 0xffffffff : usize, 22)
@@ -281,6 +302,8 @@ export function packZip(members: Member[], options: ZipOptions = {}): Buffer {
     cd.writeUInt16LE(z64 ? 45 : 20, 6)
     cd.writeUInt16LE(flags, 8)
     cd.writeUInt16LE(method, 10)
+    cd.writeUInt16LE(time, 12)
+    cd.writeUInt16LE(date, 14)
     cd.writeUInt32LE(crc32(raw), 16)
     cd.writeUInt32LE(z64 ? 0xffffffff : data.length, 20)
     cd.writeUInt32LE(z64 ? 0xffffffff : usize, 24)

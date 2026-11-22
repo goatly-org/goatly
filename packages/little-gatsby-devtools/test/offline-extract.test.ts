@@ -4,7 +4,14 @@ import path from "node:path"
 import zlib from "node:zlib"
 import { beforeAll, describe, expect, it } from "vitest"
 import { OpenError } from "../src/offline/errors"
-import { extractArchive, isStoreFile, safeRelative } from "../src/offline/extract"
+import {
+  extractArchive,
+  isStoreFile,
+  MAX_DIRS,
+  MAX_FILES,
+  MAX_SKIPPED,
+  safeRelative,
+} from "../src/offline/extract"
 import { makeTempDir, removeTempDir, TEMP_PREFIX } from "../src/offline/temp"
 import {
   evilMembers,
@@ -356,6 +363,116 @@ describe("extractArchive", () => {
         extractArchive(writeArchive(name, bytes), fresh("dest"), { maxBytes: BIG }),
         message,
       )
+  })
+})
+
+describe("extractArchive limits", () => {
+  it("keeps at most MAX_SKIPPED skipped names, cut short, and counts them all", async () => {
+    // (GNU long names: one per skipped member)
+    const n = MAX_SKIPPED + 200
+    const members = []
+    for (let i = 0; i < n; i++)
+      members.push(
+        { name: "././@LongLink", type: "L", data: `${i}-${"a".repeat(2000)}` },
+        { name: "x", data: "" },
+      )
+    const dest = fresh("dest")
+    const result = await extractArchive(writeArchive("longnames.tgz", packTgz(members)), dest, {
+      maxBytes: BIG,
+    })
+    expect(result.skipped).toHaveLength(MAX_SKIPPED)
+    expect(result.skippedByReason).toEqual({ "not a store file": n })
+    expect(result.skipped[0]!.name).toBe(`0-${"a".repeat(254)}…`)
+    expect(listTree(dest)).toEqual([])
+    // (a long name over 64 KiB is refused)
+    await expectArchiveError(
+      extractArchive(
+        writeArchive(
+          "huge-name.tgz",
+          packTgz([{ name: "././@LongLink", type: "L", data: "a".repeat(64 * 1024 + 1) }]),
+        ),
+        fresh("dest"),
+        { maxBytes: BIG },
+      ),
+      /a tar header of 65537 bytes/,
+    )
+  })
+
+  it("refuses archives of more than MAX_FILES store files or MAX_DIRS directories", async () => {
+    const many = Array.from({ length: MAX_FILES + 1 }, (_, i) => ({ name: `a${i}`, data: "" }))
+    for (const [name, bytes] of [
+      ["many.tgz", packTgz(many.map((m) => ({ ...m, name: `${m.name}/index` })))],
+      ["many.zip", packZip(many.map((m) => ({ ...m, name: `data-${m.name}` })))],
+    ] as const) {
+      const dest = fresh("dest")
+      await expectArchiveError(
+        extractArchive(writeArchive(name, bytes), dest, { maxBytes: BIG }),
+        new RegExp(`more than ${MAX_FILES} store files`),
+      )
+      expect(listTree(dest).filter((f) => !f.endsWith("/"))).toHaveLength(MAX_FILES)
+    }
+    const deep = `${Array.from({ length: MAX_DIRS + 1 }, () => "d").join("/")}/index`
+    const deepTgz = packTgz([
+      { name: "././@LongLink", type: "L", data: deep },
+      { name: "x", data: "" },
+    ])
+    await expectArchiveError(
+      extractArchive(writeArchive("deep.tgz", deepTgz), fresh("dest"), { maxBytes: BIG }),
+      new RegExp(`more than ${MAX_DIRS} directories`),
+    )
+  })
+
+  it("refuses archives of more members than maxMembers", async () => {
+    const members = Array.from({ length: 11 }, (_, i) => ({ name: `junk${i}`, data: "" }))
+    for (const [name, bytes] of [
+      ["members.tar", packTar(members)],
+      ["members.zip", packZip(members)],
+    ] as const)
+      await expectArchiveError(
+        extractArchive(writeArchive(name, bytes), fresh("dest"), { maxBytes: BIG, maxMembers: 10 }),
+        /more than 10 members/,
+      )
+  })
+
+  it("stops a tar at its end-of-archive marker (two zero blocks)", async () => {
+    const tar = packTar([{ name: "s/index", data: "LGLOG" }])
+    const after = packTar([{ name: "t/index", data: "never" }])
+    for (const [name, bytes] of [
+      ["junk.tar", Buffer.concat([tar, Buffer.alloc(700, "garbage")])],
+      ["more.tar", Buffer.concat([tar, after])],
+      ["junk.tgz", zlib.gzipSync(Buffer.concat([tar, Buffer.alloc(700, "garbage")]))],
+    ] as const) {
+      const dest = fresh("dest")
+      const result = await extractArchive(writeArchive(name, bytes), dest, { maxBytes: BIG })
+      expect(result.files, name).toEqual([{ name: "s/index", size: 5 }])
+      expect(listTree(dest)).toEqual(["s/", "s/index"])
+    }
+    // (a single zero block is skipped)
+    const lone = Buffer.concat([tar.subarray(0, 1024), Buffer.alloc(512), after])
+    const dest = fresh("dest")
+    await extractArchive(writeArchive("lone.tar", lone), dest, { maxBytes: BIG })
+    expect(listTree(dest)).toEqual(["s/", "s/index", "t/", "t/index"])
+  })
+
+  it("gives the written files the members' mtimes (tar, pax, zip)", async () => {
+    const mtime = 1_500_000_000
+    const cases: [string, Buffer, number][] = [
+      ["times.tar", packTar([{ name: "index", data: "x", mtime }]), mtime],
+      [
+        "pax.tar",
+        packTar([
+          { name: "pax", type: "x", data: "22 mtime=1400000000.5\n" },
+          { name: "index", data: "x", mtime },
+        ]),
+        1_400_000_000.5,
+      ],
+      ["times.zip", packZip([{ name: "index", data: "x", mtime }]), mtime],
+    ]
+    for (const [name, bytes, expected] of cases) {
+      const dest = fresh("dest")
+      await extractArchive(writeArchive(name, bytes), dest, { maxBytes: BIG })
+      expect(fs.statSync(path.join(dest, "index")).mtimeMs, name).toBe(expected * 1000)
+    }
   })
 })
 

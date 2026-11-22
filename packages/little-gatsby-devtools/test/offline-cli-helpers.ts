@@ -22,7 +22,7 @@ export interface CliResult {
   stderr: string
 }
 
-class Collect extends Writable {
+export class Collect extends Writable {
   text = ""
   override _write(chunk: Buffer | string, _: string, done: () => void) {
     this.text += String(chunk)
@@ -31,11 +31,14 @@ class Collect extends Writable {
 }
 
 /** main() in this process: no signal handlers, archives extracted below `tmpDir` */
-export async function cli(args: string[], options: { tmpDir?: string } = {}): Promise<CliResult> {
-  const stdout = new Collect()
+export async function cli(
+  args: string[],
+  options: { tmpDir?: string; stdout?: Writable } = {},
+): Promise<CliResult> {
+  const stdout = options.stdout ?? new Collect()
   const stderr = new Collect()
   const code = await main(args, { stdout, stderr, signals: false, tmpDir: options.tmpDir })
-  return { code, stdout: stdout.text, stderr: stderr.text }
+  return { code, stdout: stdout instanceof Collect ? stdout.text : "", stderr: stderr.text }
 }
 
 export interface RunOptions {

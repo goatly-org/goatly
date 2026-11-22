@@ -1,5 +1,5 @@
 import type { LogFileDataStore } from "little-gatsby/node"
-import { nodeJsonLine, pathOf, readNode, valueAt, type DatastoreHandlers } from "../handlers"
+import { idOf, nodeJsonLine, pathOf, readNode, valueAt, type DatastoreHandlers } from "../handlers"
 import {
   MAX_PAGE,
   type ChildRef,
@@ -7,6 +7,7 @@ import {
   type NodeRow,
   type NodesPage,
   type NodesQuery,
+  type LogFileSummary,
   type PathSegment,
   type RecordInfo,
   type Summary,
@@ -15,7 +16,7 @@ import type { OfflineSource } from "./open"
 
 // The queries of the CLI and the MCP server over a store opened offline: plain JSON results, built
 // on the panel's handlers (src/handlers.ts). Bad arguments throw `BAD_INPUT: …` errors, a missing
-// path `NOT_FOUND: …`, as the handlers do.
+// path `NOT_FOUND: …`, as the handlers do, a value that cannot be read an `UnreadableNode`.
 
 /** what the queries need of an opened store (an `OfflineStore`) */
 export interface QueryTarget {
@@ -24,9 +25,19 @@ export interface QueryTarget {
   handlers: DatastoreHandlers
 }
 
+/** fields of a live store only: offline nothing is pending and the cache is empty (always dirty) */
+type LiveOnly = "pendingWrites" | "changed" | "dirty" | "cache"
+
+export type OfflineSummary = Omit<Summary, "logfile"> & {
+  logfile: Omit<LogFileSummary, LiveOnly> | null
+}
+
 /** the panel's summary (source, counts, types, the logfile store's bytes and files) */
-export function stats(target: QueryTarget): Summary {
-  return target.handlers.summary()
+export function stats(target: QueryTarget): OfflineSummary {
+  const summary = target.handlers.summary()
+  if (!summary.logfile || summary.source.mode !== "offline") return summary
+  const { pendingWrites: _p, changed: _c, dirty: _d, cache: _cache, ...logfile } = summary.logfile
+  return { ...summary, logfile }
 }
 
 /** a page of node rows (limit 1 to MAX_PAGE) */
@@ -76,9 +87,54 @@ export interface GetOptions {
 
 export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 
+/** a node whose value cannot be read (a corrupt record): what the index says of it */
+export class UnreadableNode extends Error {
+  override name = "UnreadableNode"
+  readonly code = "DECODE_FAILED"
+  constructor(
+    readonly id: string,
+    readonly reason: string,
+    readonly meta: {
+      type: string | null
+      digest: string | null
+      parent: string | null
+      record: RecordInfo | null
+    },
+  ) {
+    super(`DECODE_FAILED: the value of ${JSON.stringify(id)} cannot be read: ${reason}`)
+  }
+}
+
+/**
+ * A node's value (undefined: no such node). Throws UnreadableNode when its record lies past the
+ * persisted length or does not decode, as check reports it.
+ */
+export function readValue(target: QueryTarget, id: string): unknown {
+  const { store } = target
+  const inspection = store.inspect()
+  const record = inspection.record(id)
+  const unreadable = (reason: string) =>
+    new UnreadableNode(id, reason, {
+      type: store.getNodeType(id) ?? null,
+      digest: store.getNodeDigest(id) ?? null,
+      parent: store.getNodeParent(id) ?? null,
+      record: record ?? null,
+    })
+  if (
+    record?.offset != null &&
+    (!record.header || record.size === null || record.offset + record.size > inspection.fileEnd)
+  )
+    throw unreadable(`its record extends past the persisted length ${inspection.fileEnd}`)
+  try {
+    return readNode(store, id)
+  } catch (error) {
+    throw unreadable((error as Error)?.message ?? String(error))
+  }
+}
+
 /**
  * A node's metadata and its value (or the part at `path`) as JSON. null: no node with this id;
- * throws NOT_FOUND when the path does not exist, BAD_INPUT for invalid arguments.
+ * throws NOT_FOUND when the path does not exist, BAD_INPUT for invalid arguments, UnreadableNode.
  */
 export function getNode(
   target: QueryTarget,
@@ -89,19 +145,22 @@ export function getNode(
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
     throw new Error("BAD_INPUT: maxBytes must be an integer >= 0")
+  // (first: the handlers read it without these checks; the id checked as the handlers do)
+  const value = readValue(target, idOf({ id }))
+  if (value === undefined) return null
   const detail = target.handlers.node({ id })
   if (!detail) return null
   let json: string | null = null
   let truncated = false
-  if (options.value !== false)
-    ({ json, truncated } = nodeJsonLine(valueAt(readNode(target.store, id), path), maxBytes))
+  if (options.value !== false) ({ json, truncated } = nodeJsonLine(valueAt(value, path), maxBytes))
   const { stamp: _stamp, revision: _revision, value: _value, ...meta } = detail
   return { ...meta, path, json, truncated }
 }
 
 /**
  * A path in a node value: a JSON array (`["a", 0]`) or JS-like (`a.b[0]`, `a["key with ."]`):
- * `.name` and `["name"]` are object keys, `[0]` an array, set or map index. Throws BAD_INPUT.
+ * `.name` and `["name"]` are object keys, `[0]` an array or set index; a Map entry is `[n][0]`
+ * (its key) or `[n][1]` (its value). Throws BAD_INPUT.
  */
 export function parsePath(text: string): PathSegment[] {
   const trimmed = text.trim()

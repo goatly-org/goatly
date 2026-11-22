@@ -298,7 +298,7 @@ function nodeRow(store: DataStore, inspection: LogFileInspection | undefined, id
   }
 }
 
-function idOf(query: unknown): string {
+export function idOf(query: unknown): string {
   if (!isObject(query)) badInput("the query must be an object")
   if (typeof query.id !== "string" || !query.id) badInput("id must be a non-empty string")
   return query.id

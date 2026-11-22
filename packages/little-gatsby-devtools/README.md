@@ -83,8 +83,9 @@ of one.
   temporary directory removed on exit.
 - **The persisted state:** the tools show what the last persist left; a longer data file is
   reported, not read.
-- **Logfile stores only:** a SQLite store exits 2. little-gatsby must be installed next to the CLI;
-  `--core <dir>` loads the version that wrote the store.
+- **Logfile stores only:** a SQLite store exits 2. little-gatsby is loaded from next to the CLI,
+  else from the site's or the current directory's installation (also when installed as `gatsby`;
+  never from an archive); `--core <dir>` loads the version that wrote the store.
 
 | Command            | Prints                                                    |
 | ------------------ | --------------------------------------------------------- |
@@ -102,9 +103,13 @@ little-gatsby-devtools get .cache 'SitePage /about/' --path pageContext
 little-gatsby-devtools export .cache --type MarkdownRemark | jq 'select(.frontmatter.title == "Hello")'
 ```
 
+`--path` takes `a.b[0]`, `a["key"]` or a JSON array (`["a", 0]`). A `Map` prints as a JSON object
+but is walked by entry: `m[n][0]` is the key of its entry `n`, `m[n][1]` its value. A node whose
+record cannot be read fails `get`, and `export` writes it as a stub with `"$error"` and exits 1.
+
 `little-gatsby-devtools <command> --help` lists the flags; `--json` prints machine output. Exit
-codes: `0` ok, `1` a problem found (check errors, a missing id), `2` the input could not be opened,
-`64` a usage error.
+codes: `0` ok, `1` a problem found (check errors, a missing id, a node that cannot be read), `2` the
+input could not be opened, `64` a usage error.
 
 ### serve
 

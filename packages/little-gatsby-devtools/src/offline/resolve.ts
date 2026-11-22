@@ -50,9 +50,16 @@ const startsWith = (head: Buffer, magic: string | number[]) =>
     ? head.toString("latin1", 0, magic.length) === magic
     : magic.every((b, i) => head[i] === b))
 
-/** what a file is, by its magic bytes (and the name for data files and old tars) */
+/** a data file's name (as the extractor writes them) */
+const DATA_NAME = /^data-[0-9a-z][0-9a-z-]*$/i
+
+/**
+ * what a file is, by its name for data files (their first bytes are a record's length: anything,
+ * archive magic too), then by its magic bytes (and the name for old tars)
+ */
 export function sniffFile(file: string): FileKind {
   const head = readHead(file, 512 + 8)
+  if (DATA_NAME.test(path.basename(file))) return "logfile-data"
   if (startsWith(head, [0x1f, 0x8b])) return "gzip"
   if (startsWith(head, "PK\x03\x04") || startsWith(head, "PK\x05\x06")) return "zip"
   if (head.toString("latin1", 257, 262) === "ustar") return "tar"
@@ -88,6 +95,15 @@ const isDir = (dir: string) => {
   }
 }
 
+/** an fs error as an OpenError NOT_FOUND ("cannot be read") */
+function unreadable(file: string, error: unknown): OpenError {
+  return new OpenError(
+    "NOT_FOUND",
+    `${file}: cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`,
+    { cause: error },
+  )
+}
+
 /** a logfile store directory: an index file, or data files and an index log (never persisted) */
 function logfileHit(dir: string, follow: boolean) {
   let names: string[]
@@ -97,7 +113,13 @@ function logfileHit(dir: string, follow: boolean) {
     return null
   }
   const index = path.join(dir, "index")
-  const head = names.includes("index") && isFile(index, follow) ? readHead(index, 6) : null
+  let head: Buffer | null = null
+  if (names.includes("index") && isFile(index, follow))
+    try {
+      head = readHead(index, 6)
+    } catch (error) {
+      throw unreadable(index, error)
+    }
   const hasIndex = !!head && startsWith(head, INDEX_MAGIC) && !startsWith(head, LOG_MAGIC)
   const data = names.filter((n) => /^data-./.test(n) && isFile(path.join(dir, n), follow))
   if (!hasIndex && !(data.length && names.includes("index-log"))) return null
@@ -114,11 +136,17 @@ function logfileHit(dir: string, follow: boolean) {
 function sqliteHit(file: string, follow: boolean) {
   if (!isFile(file, follow)) return null
   const dir = path.dirname(file)
+  let mtimeMs: number
+  try {
+    mtimeMs = fs.lstatSync(file).mtimeMs
+  } catch (error) {
+    throw unreadable(file, error)
+  }
   return {
     kind: "sqlite",
     file,
     cacheRoot: path.basename(dir) === "data" ? path.dirname(dir) : null,
-    mtimeMs: fs.lstatSync(file).mtimeMs,
+    mtimeMs,
   } satisfies StoreHit
 }
 
@@ -151,11 +179,7 @@ function resolveFile(file: string): ResolvedInput {
   try {
     kind = sniffFile(file)
   } catch (error) {
-    throw new OpenError(
-      "NOT_FOUND",
-      `${file}: cannot be read (${(error as NodeJS.ErrnoException).code})`,
-      { cause: error },
-    )
+    throw unreadable(file, error)
   }
   const dir = path.dirname(file)
   switch (kind) {
@@ -207,8 +231,8 @@ function findInDirectory(dir: string, deep: boolean): StoreHit[] {
     add(sqliteHit(path.join(dir, ".cache", "data", "nodes.sqlite"), true))
   } else {
     const queue: [string, number][] = [[dir, 0]]
-    while (queue.length) {
-      const [current, depth] = queue.shift()!
+    for (let next = 0; next < queue.length; next++) {
+      const [current, depth] = queue[next]!
       add(logfileHit(current, false))
       add(sqliteHit(path.join(current, "nodes.sqlite"), false))
       if (depth >= MAX_DEPTH) continue

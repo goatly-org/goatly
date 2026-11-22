@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, type OpenErrorCode } from "../src/offline/errors"
-import { closeAllOffline, openOffline, type OpenOptions } from "../src/offline/open"
+import { closeAllOffline, loadCore, openOffline, type OpenOptions } from "../src/offline/open"
 import {
   expectUnchanged,
   makeSite,
@@ -226,6 +226,44 @@ describe("openOffline", () => {
     b.close()
   })
 
+  it("closeAllOffline removes the temp dir of an archive being extracted (a signal)", async () => {
+    const file = `${fresh("signal")}.tgz`
+    fs.writeFileSync(file, packTgz(membersOf(site.site)))
+    const opening = open(file)
+    expect(tempDirs()).toHaveLength(1)
+    closeAllOffline()
+    expect(tempDirs()).toEqual([])
+    expect(
+      await opening.then(
+        () => null,
+        (e: unknown) => e,
+      ),
+    ).toBeInstanceOf(OpenError)
+    expect(tempDirs()).toEqual([])
+  })
+
+  it("opens the newest of several stores in an archive, by the members' mtimes", async () => {
+    const old = await makeStore(fresh("old"), { nodes: 10, logFrame: false })
+    const now = Math.floor(Date.now() / 1000)
+    const file = `${fresh("two")}.tar`
+    // (the old store last: extracted last)
+    fs.writeFileSync(
+      file,
+      packTar([
+        ...membersOf(site.dir, "a-new/").map((m) => ({ ...m, mtime: now - 60 })),
+        ...membersOf(old.dir, "z-old/").map((m) => ({ ...m, mtime: now - 3600 })),
+      ]),
+    )
+    const opened = await open(file)
+    expect(opened.store.countNodes()).toBe(301)
+    const root = path.join(opened.tempDir!, "archive")
+    expect(opened.source.location).toBe(path.join(root, "a-new"))
+    expect(opened.source.notes[1]).toBe(
+      `2 logfile stores found: opened the newest (${path.join(root, "a-new")}); the others: ${path.join(root, "z-old")}`,
+    )
+    opened.close()
+  })
+
   describe("refusals (exit 2), the input unchanged", () => {
     it("FORMAT: an index of another format version, naming the writer", async () => {
       const dir = fresh("format")
@@ -281,10 +319,16 @@ describe("openOffline", () => {
       expect(error.message).toMatch(/little-gatsby could not be found in/)
     })
 
-    /** a little-gatsby with a LogFileDataStore whose inspect() returns `inspection` */
-    function fakeCore(inspection: object) {
+    /**
+     * a little-gatsby with a LogFileDataStore whose inspect() returns `inspection` (null: none),
+     * installed as `as`, whose load() runs `load`
+     */
+    function fakeCore(
+      inspection: object | null,
+      { as = "little-gatsby", load = "return true" }: { as?: string; load?: string } = {},
+    ) {
       const dir = fresh("fake-core")
-      const pkg = path.join(dir, "node_modules", "little-gatsby")
+      const pkg = path.join(dir, "node_modules", as)
       fs.mkdirSync(pkg, { recursive: true })
       fs.writeFileSync(
         path.join(pkg, "package.json"),
@@ -300,8 +344,8 @@ describe("openOffline", () => {
         path.join(pkg, "node.js"),
         `import fs from "node:fs"
 export class LogFileDataStore {
-  inspect() { return ${JSON.stringify(inspection)} }
-  async load() { fs.writeFileSync(${JSON.stringify(loaded)}, "load"); return true }
+  ${inspection ? `inspect() { return ${JSON.stringify(inspection)} }` : ""}
+  async load() { fs.writeFileSync(${JSON.stringify(loaded)}, "load"); ${load} }
   close() {}
 }`,
       )
@@ -328,6 +372,89 @@ export class LogFileDataStore {
         "store format 3; this little-gatsby (0.0.1-old) reads format 4: inspect it with the little-gatsby version that wrote it (writer: 9.8.7) (--core <dir>)",
       )
       expect(fs.existsSync(fake.loaded)).toBe(false)
+    })
+
+    it("NO_CORE: a little-gatsby without the inspection API is never asked to load", async () => {
+      const fake = fakeCore(null)
+      const error = await openError(site.dir, { core: fake.dir })
+      expect(error.code).toBe("NO_CORE")
+      expect(error.message).toBe(
+        "little-gatsby 0.0.1-old has no read-only inspection API: install a little-gatsby with it (LogFileDataStore inspect, readonly)",
+      )
+      expect(fs.existsSync(fake.loaded)).toBe(false)
+    })
+
+    it("NOT_A_STORE: load() throwing (a corrupt index or index log), the temp dir removed", async () => {
+      const fake = fakeCore(
+        { readonly: true, formatVersion: 3, dataId: null },
+        { load: 'throw new TypeError("Cannot read properties of null")' },
+      )
+      const error = await openError(site.dir, { core: fake.dir })
+      expect(error.code).toBe("NOT_A_STORE")
+      expect(error.message).toBe(
+        `${site.dir}: the store could not be restored: a corrupt index or index log (Cannot read properties of null)`,
+      )
+      const file = `${fresh("throws")}.tgz`
+      fs.writeFileSync(file, packTgz(membersOf(site.site)))
+      expect((await openError(file, { core: fake.dir })).code).toBe("NOT_A_STORE")
+      expect(tempDirs()).toEqual([])
+    })
+
+    /** a site whose `gatsby` is little-gatsby (the drop-in install) */
+    function aliasSite() {
+      const dir = fresh("alias-site")
+      fs.mkdirSync(path.join(dir, "node_modules"), { recursive: true })
+      fs.symlinkSync(corePkg, path.join(dir, "node_modules", "gatsby"))
+      fs.cpSync(site.cache, path.join(dir, ".cache"), { recursive: true })
+      return dir
+    }
+
+    it("loads little-gatsby installed as gatsby from --core <site>", async () => {
+      const dir = aliasSite()
+      const opened = await open(dir, { core: dir })
+      expect(opened.store.countNodes()).toBe(301)
+      expect(opened.coreVersion).toBe(coreVersion)
+      opened.close()
+      // (a real gatsby is not little-gatsby)
+      const fake = fakeCore({ readonly: true, formatVersion: 3 }, { as: "gatsby" })
+      const pkg = path.join(fake.dir, "node_modules", "gatsby", "package.json")
+      fs.writeFileSync(pkg, fs.readFileSync(pkg, "utf8").replace('"little-gatsby"', '"gatsby"'))
+      const error = await openError(site.dir, { core: fake.dir })
+      expect(error.code).toBe("NO_CORE")
+      expect(error.message).toBe(
+        `little-gatsby could not be found in ${fake.dir} (as little-gatsby, or as gatsby installed as little-gatsby)`,
+      )
+    })
+
+    it("without its own peer: loads the site's little-gatsby (or gatsby), then the cwd's", async () => {
+      const missing = () => Promise.reject(new Error("Cannot find package 'little-gatsby'"))
+      const empty = fresh("empty-cwd")
+      fs.mkdirSync(empty)
+      const cwd = process.cwd()
+      process.chdir(empty)
+      try {
+        const dir = aliasSite()
+        const core = await loadCore(
+          undefined,
+          [path.join(dir, ".cache", "data", "logfile")],
+          missing,
+        )
+        expect(core.version).toBe(coreVersion)
+        expect(typeof core.LogFileDataStore.prototype.inspect).toBe("function")
+        const error = await loadCore(undefined, [fresh("nowhere")], missing).then(
+          () => null,
+          (e: unknown) => e as OpenError,
+        )
+        expect(error).toBeInstanceOf(OpenError)
+        expect(error!.code).toBe("NO_CORE")
+        expect(error!.message).toMatch(
+          /^little-gatsby could not be found next to little-gatsby-devtools or in .* \(as little-gatsby, or as gatsby installed as little-gatsby\): install little-gatsby .*, or pass --core <dir> \(Cannot find package 'little-gatsby'\)$/,
+        )
+        process.chdir(dir)
+        expect((await loadCore(undefined, [], missing)).version).toBe(coreVersion)
+      } finally {
+        process.chdir(cwd)
+      }
     })
   })
 })

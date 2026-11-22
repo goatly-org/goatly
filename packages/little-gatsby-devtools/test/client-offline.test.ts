@@ -6,9 +6,11 @@ import { PanelContext } from "../src/client/context"
 import { NodesView } from "../src/client/nodes"
 import { OverviewView } from "../src/client/overview"
 import { parseHash } from "../src/client/router"
+import { authorizeWithCode } from "../src/client/rpc"
 import type { OfflineSource } from "../src/client/source"
 
-// the panel's offline view (Summary.source), rendered to HTML
+// the panel's offline view (Summary.source), rendered to HTML, and the one-time code of the URL
+// `serve` opens
 
 const OFFLINE: OfflineSource = {
   mode: "offline",
@@ -134,5 +136,57 @@ describe("nodes", () => {
     const html = nodes(summary(OFFLINE), "#/nodes?status=pending")
     expect(html).not.toContain(">Status<")
     expect(html).not.toContain('value="pending"')
+  })
+})
+
+describe("the one-time code of the URL serve opens (authorizeWithCode)", () => {
+  /** a devframe client: status changes emit "connection:status"; codes it exchanges */
+  function client(status: string, accepts: boolean) {
+    const listeners = new Set<() => void>()
+    const fake = {
+      status,
+      isTrusted: status === "connected",
+      exchanged: [] as string[],
+      events: {
+        on: (_: string, listener: () => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      },
+      requestTrustWithCode: async (code: string) => {
+        fake.exchanged.push(code)
+        return accepts
+      },
+      set(next: string) {
+        fake.status = next
+        for (const listener of listeners) listener()
+      },
+    }
+    return fake
+  }
+  const authorize = (fake: ReturnType<typeof client>, code: string) =>
+    authorizeWithCode(fake as unknown as Parameters<typeof authorizeWithCode>[0], code)
+
+  test("exchanges it once the stored token was refused (not before: the form would show)", async () => {
+    const fake = client("connecting", true)
+    const done = authorize(fake, "123456")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fake.exchanged).toEqual([])
+    fake.set("unauthorized")
+    expect(await done).toBe(true)
+    expect(fake.exchanged).toEqual(["123456"])
+  })
+
+  test("not when the stored token is trusted; false for a refused code", async () => {
+    const trusted = client("connected", true)
+    expect(await authorize(trusted, "1")).toBe(true)
+    expect(trusted.exchanged).toEqual([])
+    const refused = client("unauthorized", false)
+    expect(await authorize(refused, "2")).toBe(false)
+    const gone = client("connecting", true)
+    const done = authorize(gone, "3")
+    gone.set("disconnected")
+    expect(await done).toBe(false)
+    expect(gone.exchanged).toEqual([])
   })
 })

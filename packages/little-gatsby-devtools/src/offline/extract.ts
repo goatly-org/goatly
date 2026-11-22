@@ -6,13 +6,17 @@ import { OpenError } from "./errors"
 // A small extractor for .tar, .tar.gz/.tgz and .zip archives of a store (node:zlib, no
 // dependencies). It writes only the files of a logfile store (and the cache's version and
 // generation files), only regular files, only below `dest`, never over an existing file (wx), and
-// at most `maxBytes` in all; everything else is skipped and reported.
+// at most `maxBytes`, MAX_FILES files and MAX_DIRS directories in all, with the members' mtimes;
+// everything else is skipped and reported.
 
 export interface ExtractResult {
   /** written files, relative to dest ("/"-separated) */
   files: { name: string; size: number }[]
-  /** members not written, as named in the archive, with the reason */
+  /** members not written, as named in the archive (cut to MAX_NAME), with the reason: the first
+   * MAX_SKIPPED */
   skipped: { name: string; reason: string }[]
+  /** the number of members not written, by reason (all of them) */
+  skippedByReason: Record<string, number>
   /** bytes written */
   bytes: number
 }
@@ -20,10 +24,19 @@ export interface ExtractResult {
 export interface ExtractOptions {
   /** cap on the bytes written (an archive that would write more is refused: ARCHIVE) */
   maxBytes: number
+  /** cap on the members read (default MAX_MEMBERS) */
+  maxMembers?: number
 }
 
 /** cap on a pax header or GNU long name */
-const MAX_META = 1024 * 1024
+const MAX_META = 64 * 1024
+/** caps on the files and directories written, the members read, the skipped members kept */
+export const MAX_FILES = 1_000
+export const MAX_DIRS = 1_000
+export const MAX_MEMBERS = 1_000_000
+export const MAX_SKIPPED = 1_000
+/** skipped names are kept up to this length */
+const MAX_NAME = 256
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(\..*)?$/i
 
 /**
@@ -67,7 +80,7 @@ export async function extractArchive(
   options: ExtractOptions,
 ): Promise<ExtractResult> {
   const archive = path.resolve(file)
-  const out = new Output(path.resolve(dest), options.maxBytes)
+  const out = new Output(path.resolve(dest), options.maxBytes, options.maxMembers ?? MAX_MEMBERS)
   fs.mkdirSync(dest, { recursive: true })
   try {
     const head = Buffer.alloc(4)
@@ -89,15 +102,38 @@ export async function extractArchive(
 }
 
 class Output {
-  readonly result: ExtractResult = { files: [], skipped: [], bytes: 0 }
+  readonly result: ExtractResult = { files: [], skipped: [], skippedByReason: {}, bytes: 0 }
+  private dirs = 0
+  private members = 0
 
   constructor(
     private readonly dest: string,
     private readonly maxBytes: number,
+    private readonly maxMembers: number,
   ) {}
 
+  /** counts a member read (refuses an archive of more than maxMembers: ARCHIVE) */
+  member() {
+    if (++this.members > this.maxMembers)
+      throw new OpenError("ARCHIVE", `the archive has more than ${this.maxMembers} members`)
+  }
+
   skip(name: string, reason: string) {
-    this.result.skipped.push({ name, reason })
+    const counts = this.result.skippedByReason
+    counts[reason] = (counts[reason] ?? 0) + 1
+    if (this.result.skipped.length < MAX_SKIPPED)
+      this.result.skipped.push({
+        name: name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name,
+        reason,
+      })
+  }
+
+  /** skips a member that is not a store file (a SQLite node store is told apart) */
+  skipOther(name: string, rel: string) {
+    this.skip(
+      name,
+      path.basename(rel) === "nodes.sqlite" ? "SQLite node store" : "not a store file",
+    )
   }
 
   /** refuses (ARCHIVE) a member that would take the total over the cap */
@@ -121,8 +157,14 @@ class Output {
       try {
         stat = fs.lstatSync(dir)
       } catch {}
-      if (!stat) fs.mkdirSync(dir)
-      else if (!stat.isDirectory()) {
+      if (!stat) {
+        if (++this.dirs > MAX_DIRS)
+          throw new OpenError(
+            "ARCHIVE",
+            `the archive extracts to more than ${MAX_DIRS} directories`,
+          )
+        fs.mkdirSync(dir)
+      } else if (!stat.isDirectory()) {
         this.skip(name, "unsafe path (a link or file in the destination)")
         return null
       }
@@ -136,14 +178,21 @@ class Output {
     }
   }
 
-  /** writes a member's bytes; a member over its declared size or the cap is removed and refused */
+  /**
+   * writes a member's bytes, then its mtime (seconds; so that the newest store is told by the
+   * archive's times, not the extraction's); a member over its declared size or the cap is removed
+   * and refused
+   */
   async write(
     name: string,
     rel: string,
     declared: number,
     chunks: AsyncIterable<Buffer>,
+    mtime?: number,
   ): Promise<boolean> {
     this.reserve(declared)
+    if (this.result.files.length >= MAX_FILES)
+      throw new OpenError("ARCHIVE", `the archive holds more than ${MAX_FILES} store files`)
     const opened = this.open(name, rel)
     if (!opened) return false
     let size = 0
@@ -156,6 +205,10 @@ class Output {
         while (at < chunk.length) at += fs.writeSync(opened.fd, chunk, at)
       }
       if (size !== declared) throw new Error(`${name}: ${size} bytes, ${declared} declared`)
+      if (mtime !== undefined && Number.isFinite(mtime) && mtime > 0)
+        try {
+          fs.futimesSync(opened.fd, mtime, mtime)
+        } catch {}
     } catch (error) {
       fs.closeSync(opened.fd)
       fs.rmSync(opened.target, { force: true })
@@ -299,16 +352,24 @@ async function extractTar(file: string, gzip: boolean, out: Output) {
     let globalPax: Record<string, string> = {}
     let longName: string | null = null
     let headers = 0
+    let zero = false
     while (true) {
       const at = reader.offset
       const header = await reader.take(512)
       if (!header) break
-      if (header.every((b) => b === 0)) continue
+      // (two zero blocks end the archive: what follows is not read)
+      if (header.every((b) => b === 0)) {
+        if (zero) break
+        zero = true
+        continue
+      }
+      zero = false
       if (!checksumOk(header))
         throw new Error(
           headers ? `a corrupt tar header at byte ${at}` : "not a tar archive (or a corrupt one)",
         )
       headers++
+      out.member()
       const field = (start: number, length: number) =>
         header.toString("utf8", start, start + length).replace(/\0.*$/s, "")
       const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]!)
@@ -327,6 +388,9 @@ async function extractTar(file: string, gzip: boolean, out: Output) {
         continue
       }
       const prefix = header.toString("latin1", 257, 262) === "ustar" ? field(345, 155) : ""
+      const mtime = /^\d+(\.\d+)?$/.test(meta.mtime ?? "")
+        ? Number(meta.mtime)
+        : octal(header.subarray(136, 148))
       const name = meta.path ?? longName ?? (prefix ? `${prefix}/` : "") + field(0, 100)
       pax = {}
       longName = null
@@ -341,8 +405,8 @@ async function extractTar(file: string, gzip: boolean, out: Output) {
       else {
         const rel = safeRelative(name)
         if (!rel) out.skip(name, "unsafe path")
-        else if (!isStoreFile(rel)) out.skip(name, "not a store file")
-        else written = await out.write(name, rel, size, reader.stream(size))
+        else if (!isStoreFile(rel)) out.skipOther(name, rel)
+        else written = await out.write(name, rel, size, reader.stream(size), mtime)
       }
       await reader.skip((written ? 0 : size) + padding)
     }
@@ -385,6 +449,20 @@ async function* memberData(
     input.destroy()
     inflate?.destroy()
   }
+}
+
+/** a zip DOS date and time (local time) in seconds */
+function dosTime(date: number, time: number): number {
+  return (
+    new Date(
+      ((date >> 9) & 0x7f) + 1980,
+      ((date >> 5) & 0xf) - 1,
+      date & 0x1f,
+      time >> 11,
+      (time >> 5) & 0x3f,
+      (time & 0x1f) * 2,
+    ).getTime() / 1000
+  )
 }
 
 const ZIP_KINDS: Record<number, string> = {
@@ -433,6 +511,7 @@ async function extractZip(file: string, out: Output) {
       const host = cd[at + 5]
       const flags = cd.readUInt16LE(at + 8)
       const method = cd.readUInt16LE(at + 10)
+      let mtime = dosTime(cd.readUInt16LE(at + 14), cd.readUInt16LE(at + 12))
       let compressed = cd.readUInt32LE(at + 20)
       let uncompressed = cd.readUInt32LE(at + 24)
       const nameLength = cd.readUInt16LE(at + 28)
@@ -457,10 +536,14 @@ async function extractZip(file: string, out: Output) {
             p += 8
           }
           if (local === 0xffffffff) local = Number(cd.readBigUInt64LE(p))
+        } else if (id === 0x5455 && length >= 5 && x + 9 <= extraEnd && cd[x + 4]! & 1) {
+          // (extended timestamp: the mtime in unix seconds)
+          mtime = cd.readUInt32LE(x + 5)
         }
         x += 4 + length
       }
       at = extraEnd + commentLength
+      out.member()
       const kind = ZIP_KINDS[mode & 0o170000]
       if (name.endsWith("/") || (mode & 0o170000) === 0o040000) continue
       if (kind) {
@@ -477,7 +560,7 @@ async function extractZip(file: string, out: Output) {
         continue
       }
       if (!isStoreFile(rel)) {
-        out.skip(name, "not a store file")
+        out.skipOther(name, rel)
         continue
       }
       if (method !== 0 && method !== 8) {
@@ -488,7 +571,7 @@ async function extractZip(file: string, out: Output) {
       if (header.readUInt32LE(0) !== 0x04034b50) throw new Error(`a corrupt local header: ${name}`)
       const start = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
       if (start + compressed > size) throw new Error(`${name}: past the end of the archive`)
-      await out.write(name, rel, uncompressed, memberData(file, start, compressed, method))
+      await out.write(name, rel, uncompressed, memberData(file, start, compressed, method), mtime)
     }
   } finally {
     fs.closeSync(fd)

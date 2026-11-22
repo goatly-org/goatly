@@ -227,6 +227,10 @@ describe.runIf(built)("MCP server of a saved store", () => {
   it("answers each tool, naming the input", async () => {
     const stats = await mcp.json("stats")
     expect(stats).toMatchObject({ store: "logfile", nodes: 301, source: { input: site.site } })
+    // (a live store's fields: offline nothing is pending, and dirty would always read true)
+    for (const live of ["pendingWrites", "changed", "dirty", "cache"])
+      expect(stats.logfile, live).not.toHaveProperty(live)
+    expect(stats.logfile).toMatchObject({ dataId: site.dataId, fileEnd: expect.any(Number) })
     const first = await mcp.json("nodes")
     expect(first).toMatchObject({ input: site.site, total: 301, offset: 0, limit: 50 })
     expect(first.rows).toHaveLength(50)

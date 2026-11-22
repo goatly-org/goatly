@@ -90,6 +90,15 @@ function Gate({ connection }: { connection: Connection }) {
   )
   const status = useSyncExternalStore(subscribe, () => client.status)
   const trusted = useSyncExternalStore(subscribe, () => client.isTrusted)
+  // the URL's one-time code is being exchanged: no form yet (it would have another code printed)
+  const [authorizing, setAuthorizing] = useState(connection.authorizing !== null)
+  useEffect(() => {
+    let cancelled = false
+    void connection.authorizing?.finally(() => !cancelled && setAuthorizing(false))
+    return () => {
+      cancelled = true
+    }
+  }, [connection])
 
   if (trusted) {
     return <Main connection={connection} status={status} />
@@ -108,7 +117,7 @@ function Gate({ connection }: { connection: Connection }) {
     )
   }
   // the code form only once the server refused this browser's token (or it had none)
-  if (status === "unauthorized") {
+  if (status === "unauthorized" && !authorizing) {
     return (
       <Splash>
         <AuthForm connection={connection} />

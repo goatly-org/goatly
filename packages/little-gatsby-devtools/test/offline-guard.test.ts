@@ -2,7 +2,15 @@ import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { built, pkgDir } from "./offline-cli-helpers"
-import { lineOf, stripComments } from "./guard-helpers"
+import {
+  blankStrings,
+  FS_SPECIFIER,
+  PROCESS_SPECIFIER,
+  importsOf,
+  indirectFs,
+  lineOf,
+  stripComments,
+} from "./guard-helpers"
 
 // a static scan of the offline tools (src/offline): they open the store read-only and never write
 // to it nor next to it (only to their own temp dirs), load devframe only for the commands that
@@ -47,6 +55,18 @@ const STORE_WRITES = [
 /** modules that may load devframe at runtime (reached from cli.ts by a dynamic import only) */
 const DEVFRAME_USERS = new Set(["serve.ts", "mcp.ts"])
 
+/** a createRequire() of open.ts only resolves (`createRequire(…).resolve(` or a const of it) */
+function onlyResolves(source: string, index: number): boolean {
+  const code = blankStrings(source)
+  const open = code.indexOf("(", index)
+  const after = code.slice(open + 1 + argsAt(code, open).length + 1)
+  if (/^\s*\.\s*resolve\s*\(/.test(after)) return true
+  const name = /\bconst\s+(\w+)\s*=\s*$/.exec(code.slice(0, index))?.[1]
+  if (!name) return false
+  const uses = [...after.matchAll(new RegExp(`(?<![\\w$.])${name}\\b`, "g"))]
+  return uses.every((u) => /^\s*\.\s*resolve\s*\(/.test(after.slice(u.index + name.length)))
+}
+
 /** the text between the parenthesis at `open` and its match (strings skipped) */
 function argsAt(code: string, open: number): string {
   let depth = 0
@@ -69,10 +89,11 @@ function violations(name: string, source: string): string[] {
   const writer = WRITERS.has(name)
 
   // stores: one read-only logfile store, opened in open.ts
-  for (const m of code.matchAll(/\bnew\s+(\w*DataStore)\b\s*(\()?/g)) {
-    if (m[1] !== "LogFileDataStore") report(m.index, `new ${m[1]}`)
+  for (const m of code.matchAll(/\bnew\s+((?:[\w$]+\s*\??\.\s*)*)(\w*DataStore)\b\s*(\()?/g)) {
+    const [, qualifier, ctor, paren] = m
+    if (qualifier || ctor !== "LogFileDataStore") report(m.index, `new ${qualifier}${ctor}`)
     else if (name !== "open.ts") report(m.index, "new LogFileDataStore outside open.ts")
-    else if (!m[2] || !/\breadonly\s*:\s*true\b/.test(argsAt(code, m.index + m[0].length - 1)))
+    else if (!paren || !/\breadonly\s*:\s*true\b/.test(argsAt(code, m.index + m[0].length - 1)))
       report(m.index, "new LogFileDataStore without readonly: true")
   }
   for (const m of code.matchAll(/\.\s*(\w+)\s*(?:\?\.)?\s*(?:<[^>()]*>)?\s*\(/g))
@@ -82,22 +103,27 @@ function violations(name: string, source: string): string[] {
   for (const m of code.matchAll(/["'`]little-gatsby-datastore-sqlite["'`]/g))
     report(m.index, "the SQLite store (logfile only)")
 
-  // files: fs as a default import, members read-only outside the writers
-  for (const m of code.matchAll(
-    /^\s*import\s+(type\s+)?([^"'`]*?)\s*from\s*["'`]([^"'`]+)["'`]/gm,
-  )) {
-    const [, typeOnly, names, specifier] = m
-    if (specifier!.startsWith("node:fs") && (specifier !== "node:fs" || names !== "fs"))
-      report(m.index, `import ${names} from "${specifier}"`)
-    if (specifier === "node:child_process") report(m.index, "node:child_process")
-    const allTypes = typeOnly || /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names!)
-    if (/^(devframe|@devframes\/)/.test(specifier!) && !allTypes && !DEVFRAME_USERS.has(name))
-      report(m.index, `runtime import of "${specifier}"`)
-    if (/^little-gatsby(\/|$)/.test(specifier!) && !allTypes)
-      report(m.index, `static runtime import of "${specifier}" (core is loaded by open.ts)`)
-    if (/^\.\/(serve|mcp)$/.test(specifier!) && !allTypes)
-      report(m.index, `static import of "${specifier}" (devframe for every command)`)
+  // files: fs as `import fs from "node:fs"` used as fs.member, members read-only outside the
+  // writers; no other way to fs or to other processes
+  for (const { index, typeOnly, names, specifier, reexport } of importsOf(code)) {
+    const what = `${reexport ? "export" : "import"} ${names} from "${specifier}"`
+    if (FS_SPECIFIER.test(specifier) && (specifier !== "node:fs" || names !== "fs" || reexport))
+      report(index, what)
+    if (
+      PROCESS_SPECIFIER.test(specifier) &&
+      !(name === "open.ts" && specifier === "node:module" && names === "{ createRequire }")
+    )
+      report(index, what)
+    if (/^(devframe|@devframes\/)/.test(specifier) && !typeOnly && !DEVFRAME_USERS.has(name))
+      report(index, `runtime import of "${specifier}"`)
+    if (/^little-gatsby(\/|$)/.test(specifier) && !typeOnly)
+      report(index, `static runtime import of "${specifier}" (core is loaded by open.ts)`)
+    if (/^\.\/(serve|mcp)$/.test(specifier) && !typeOnly)
+      report(index, `static import of "${specifier}" (devframe for every command)`)
   }
+  for (const { index, what } of indirectFs(code))
+    if (!(what === "createRequire" && name === "open.ts" && onlyResolves(code, index)))
+      report(index, what)
   for (const m of code.matchAll(/\brequire\s*\(/g)) report(m.index, "require()")
   for (const m of code.matchAll(/\bimport\s*\(/g)) {
     const arg = argsAt(code, m.index + m[0].length - 1).trim()
@@ -106,7 +132,7 @@ function violations(name: string, source: string): string[] {
       (name === "open.ts" && /^(["']little-gatsby\/node["']|pathToFileURL\()/.test(arg))
     if (!ok) report(m.index, `import(${arg})`)
   }
-  for (const m of code.matchAll(/\bfs\s*\.\s*(\w+)/g)) {
+  for (const m of code.matchAll(/(?<![\w$.])fs\s*\.\s*(\w+)/g)) {
     const member = m[1]!
     if (READ_FS.has(member)) continue
     if (!WRITE_FS.test(member)) report(m.index, `fs.${member}`)
@@ -123,6 +149,33 @@ const files = fs
 describe("guard: the offline tools only read the store", () => {
   it.each(files)("%s has no writes, store constructors or imports it must not have", (name) => {
     expect(violations(name, fs.readFileSync(path.join(offline, name), "utf8"))).toEqual([])
+  })
+  // (each line appended to the module: a way around the rules above)
+  const BYPASSES: [string, string][] = [
+    ["queries.ts", 'import { writeFileSync } from "fs"'],
+    ["queries.ts", 'import fs2 from "fs"'],
+    ["queries.ts", 'import { open } from "node:fs/promises"'],
+    ["queries.ts", 'import fsp from "fs/promises"'],
+    ["queries.ts", 'import fs from "node:fs"; const { rmSync } = fs'],
+    ["queries.ts", 'import fs from "node:fs"; const f = fs; f.rmSync("/x")'],
+    ["queries.ts", 'import fs from "node:fs"; fs["rmSync"]("/x")'],
+    ["queries.ts", 'import fs from "node:fs"; fs.promises.rm("/x")'],
+    ["queries.ts", 'process.getBuiltinModule("node:fs").rmSync("/x")'],
+    ["queries.ts", 'import { spawn } from "node:child_process"'],
+    ["queries.ts", 'import cp from "child_process"'],
+    ["queries.ts", 'import { createRequire } from "node:module"'],
+    ["queries.ts", 'export { servePanel } from "./serve"'],
+    ["queries.ts", 'export * from "node:fs"'],
+    ["open.ts", 'const req = createRequire(import.meta.url); req("node:fs").rmSync(dir)'],
+    ["open.ts", 'createRequire(import.meta.url)("node:fs")'],
+    ["open.ts", "new core.LogFileDataStore({ dir, readonly: true })"],
+    ["open.ts", "Reflect.construct(C, [{ dir }])"],
+    ["temp.ts", "fs.watch(dir)"],
+  ]
+  it.each(BYPASSES)("finds what it guards against: %s + %s", (name, line) => {
+    const source = fs.readFileSync(path.join(offline, name), "utf8")
+    expect(violations(name, source)).toEqual([])
+    expect(violations(name, `${source}\n${line}\n`)).not.toEqual([])
   })
 })
 
