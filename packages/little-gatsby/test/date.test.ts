@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { formatDate, isDate, looksLikeADate } from "../src/node/schema/date"
+import { formatDate, isDate, looksLikeADate, parseDate } from "../src/node/schema/date"
 
 /**
  * The `@dateformat` extension is a Gatsby compat surface: `formatString` must follow moment's
- * tokens and `locale` must follow moment's locales. These tables pin little-gatsby's output to
- * moment 2.31.0 (what Gatsby 5 uses); every expected value below is moment's own output.
+ * tokens and `locale` must follow moment's locales. little-gatsby does not depend on moment; it
+ * ports moment's formatter and vendors its locale data. These tables pin the output to moment
+ * 2.31.0 (what Gatsby 5 uses); every expected value below is moment's own output.
  */
 describe("formatDate – moment token parity", () => {
   // tokens that the previous dayjs implementation got wrong or threw on, plus common ones
@@ -25,8 +26,8 @@ describe("formatDate – moment token parity", () => {
     ["2024-02-29", "MMMM Do", "en", "February 29th"],
     ["2020-01-05T10:20:30.123Z", "YYYY-MM-DD HH:mm:ss", "en", "2020-01-05 10:20:30"],
   ]
-  it.each(cases)("%s → %s (%s)", (date, formatString, locale, expected) => {
-    expect(formatDate(date, { formatString, locale })).toBe(expected)
+  it.each(cases)("%s → %s (%s)", async (date, formatString, locale, expected) => {
+    expect(await formatDate(date, { formatString, locale })).toBe(expected)
   })
 })
 
@@ -46,8 +47,58 @@ describe("formatDate – locale parity", () => {
     ["2020-03-15", "MMMM", "zh_CN", "三月"],
     ["2020-03-15", "MMMM", "x-pseudo", "~Márc~h"],
   ]
-  it.each(cases)("%s → %s (%s)", (date, formatString, locale, expected) => {
-    expect(formatDate(date, { formatString, locale })).toBe(expected)
+  it.each(cases)("%s → %s (%s)", async (date, formatString, locale, expected) => {
+    expect(await formatDate(date, { formatString, locale })).toBe(expected)
+  })
+})
+
+describe("formatDate – locale-specific rules", () => {
+  const cases: Array<[string, string, string, string]> = [
+    // months in the genitive when a day precedes them
+    ["2020-03-15", "D MMMM", "ru", "15 марта"],
+    ["2020-03-15", "MMMM", "ru", "март"],
+    ["2020-03-15", "D MMMM", "el", "15 Μαρτίου"],
+    ["2020-03-15", "MMMM", "el", "Μάρτιος"],
+    ["2020-03-15", "D MMMM", "pl", "15 marca"],
+    ["2020-03-15", "MMMM", "pl", "marzec"],
+    // eras
+    ["2019-05-01", "NNNN yo", "ja", "令和 元年"],
+    ["2020-03-15", "N y NNNN", "en", "AD 2020 Anno Domini"],
+    ["0000-06-01", "N y yo", "en", "BC 1 1st"],
+    // locale formats, meridiems and native digits
+    ["2020-03-15", "LLLL", "ja", "2020年3月15日 日曜日 00:00"],
+    ["2020-03-15T14:05", "LT A a", "hi", "दोपहर २:०५ बजे दोपहर दोपहर"],
+    // week numbering follows the locale's first day of week
+    ["2020-12-31", "w W gggg GGGG", "en", "1 53 2021 2020"],
+    ["2020-12-31", "w W gggg GGGG", "de", "53 53 2020 2020"],
+    ["2021-01-03", "wo Wo [week] e E", "fr", "53e 53e week 6 7"],
+    // ordinals
+    ["2020-03-15", "[Ordinal] Do", "nl", "Ordinal 15de"],
+    ["2020-03-08", "Do", "nl", "8ste"],
+    ["2020-03-01", "Do", "fr", "1er"],
+  ]
+  it.each(cases)("%s → %s (%s)", async (date, formatString, locale, expected) => {
+    expect(await formatDate(date, { formatString, locale })).toBe(expected)
+  })
+})
+
+describe("formatDate – locale loading", () => {
+  it("formats English synchronously and loads other locales once, on first use", async () => {
+    expect(formatDate("2020-03-15", { formatString: "MMMM" })).toBe("March")
+    expect(formatDate("2020-03-15", { formatString: "MMMM", locale: "en-US" })).toBe("March")
+    expect(formatDate("2020-03-15", { formatString: "MMMM", locale: "qq-unknown" })).toBe("March")
+    const first = [
+      formatDate("2020-03-15", { formatString: "MMMM", locale: "sv" }),
+      formatDate(["2020-01-05", "2021-07-04"], { formatString: "MMMM", locale: "sv_SE" }),
+    ]
+    expect(first[0]).toBeInstanceOf(Promise)
+    expect(await Promise.all(first)).toEqual(["mars", ["januari", "juli"]])
+    expect(formatDate("2020-03-15", { formatString: "MMMM", locale: "sv" })).toBe("mars")
+  })
+  it("does not load a locale when there is nothing to format", () => {
+    expect(formatDate(new Date("2020-03-15T00:00:00Z"), { locale: "ka" })).toBe(
+      "2020-03-15T00:00:00.000Z",
+    )
   })
 })
 
@@ -60,6 +111,20 @@ describe("formatDate – parsing edge cases (Gatsby strict ISO 8601)", () => {
   })
   it("returns 'Invalid date' for out-of-range values (not the raw string)", () => {
     expect(formatDate("2020-13-45", { formatString: "MMMM" })).toBe("Invalid date")
+  })
+  it("reads 24:00 as the start of the next day and applies offsets", () => {
+    expect(formatDate("2020-01-05T24:00", { formatString: "YYYY-MM-DD HH:mm" })).toBe(
+      "2020-01-06 00:00",
+    )
+    expect(formatDate("2020-01-05T10:00+14:00", { formatString: "YYYY-MM-DD HH:mm" })).toBe(
+      "2020-01-04 20:00",
+    )
+    expect(formatDate("2020-01-05T10:20:30.5", { formatString: "SSS" })).toBe("500")
+  })
+  it("rejects offsets beyond +14:00 / -12:00 and minutes over 59, like moment 2.31", () => {
+    for (const offset of ["+14:01", "-12:01", "+00:60", "+99:99"])
+      expect(formatDate(`2020-01-05T10:00${offset}`, { formatString: "YYYY" })).toBe("Invalid date")
+    expect(parseDate("2020-01-05T10:00-12:00")).toBe(Date.parse("2020-01-05T22:00:00Z"))
   })
   it("returns 'Invalid date' for unparseable input", () => {
     expect(formatDate("not-a-date", { formatString: "YYYY" })).toBe("Invalid date")
@@ -87,11 +152,32 @@ describe("formatDate – fromNow / difference (frozen now)", () => {
   }
   const ago = (days: number) =>
     new Date(Date.parse("2024-06-15T12:00:00.000Z") - days * 86400_000).toISOString()
-  it("fromNow matches moment", () => {
+  it("fromNow matches moment", async () => {
     freeze()
     expect(formatDate(ago(1), { fromNow: true })).toBe("a day ago")
     expect(formatDate(ago(46), { fromNow: true })).toBe("2 months ago")
-    expect(formatDate(ago(400), { fromNow: true, locale: "de" })).toBe("vor einem Jahr")
+    expect(await formatDate(ago(400), { fromNow: true, locale: "de" })).toBe("vor einem Jahr")
+  })
+  it("does not depend on the build machine's time zone", () => {
+    freeze()
+    const tz = process.env.TZ
+    const results = () =>
+      ["2024-03-31T23:30:00Z", "2024-01-31", "2023-10-29T01:30:00Z"].flatMap((d) => [
+        formatDate(d, { fromNow: true }),
+        formatDate(d, { difference: "months" }),
+        formatDate(d, { difference: "days" }),
+      ])
+    try {
+      process.env.TZ = "UTC"
+      const utc = results()
+      for (const zone of ["America/Los_Angeles", "Pacific/Kiritimati", "Europe/Berlin"]) {
+        process.env.TZ = zone
+        expect(results()).toEqual(utc)
+      }
+    } finally {
+      if (tz === undefined) delete process.env.TZ
+      else process.env.TZ = tz
+    }
   })
   it("difference matches moment", () => {
     freeze()
@@ -113,6 +199,7 @@ describe("locale argument is sanitized (no path traversal / arbitrary require)",
     "x_..",
   ]
   it.each(malicious)("rejects %s and formats in English", (locale) => {
+    // English is built in, so the result is synchronous (no locale module was looked up)
     expect(formatDate("2020-03-15", { formatString: "MMMM", locale })).toBe("March")
   })
 })

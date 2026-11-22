@@ -9,6 +9,7 @@
     "**/public/**",
     "**/.cache/**",
     "packages/little-gatsby/types/vendor/**",
+    "packages/little-gatsby/src/node/schema/date-locales/**",
     "pnpm-lock.yaml",
     "examples/benchmark/content/**",
     "examples/benchmark-api/data/**",
