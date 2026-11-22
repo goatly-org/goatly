@@ -4,7 +4,7 @@ A [Vite DevTools](https://github.com/vitejs/devtools) "Datastore" panel for `lit
 the live node store's counts, types, nodes, each node's record, parent, children and value, and for
 the built-in logfile store also records, bytes, pending writes and the decoded-node cache. For
 logfile stores saved on disk it adds a CLI and the same panel without develop. Both read the store
-and never change it.
+and never change it. The [DevTools guide](../../docs/devtools.md) shows each view.
 
 ## Install and wire up
 

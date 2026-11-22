@@ -90,7 +90,7 @@ describe("overview", () => {
   test("offline: the note, Persisted, no develop-only fields", () => {
     const html = overview(summary(OFFLINE))
     expect(html).toContain("<strong>Offline:</strong>")
-    expect(html).toContain("/sites/blog/.cache</code>, opened read-only, as saved by the build")
+    expect(html).toContain("/sites/blog/.cache</code>, opened read-only, as last saved")
     expect(html).toContain("Writer: little-gatsby <code")
     expect(html).toContain(">1.2.3<")
     for (const label of ["Pending writes", "Changed since persist", "Dirty", "Cache"])
@@ -113,7 +113,7 @@ describe("overview", () => {
     )
     expect(html).not.toContain("Writer:")
     expect(html).toContain("10 B past the persisted length")
-    expect(html).toContain("The last build did not finish persisting.")
+    expect(html).toContain("Last saved by develop or by a build that did not finish")
     // text, not markup
     expect(html).toContain("a &lt;note&gt;")
   })

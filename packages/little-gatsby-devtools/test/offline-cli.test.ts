@@ -66,10 +66,15 @@ describe("stats", () => {
   it("prints where the store comes from, its counts, bytes and files", async () => {
     const result = await run(["stats", site.site])
     expect(result.code).toBe(0)
-    expect(result.stdout).toContain(`input            ${site.site}`)
-    expect(result.stdout).toContain(`location         ${site.dir}`)
+    // a label and its value on one line (the column width follows the longest label)
+    const field = (label: string, value: string) =>
+      result.stdout
+        .split("\n")
+        .some((line) => line.trim().replace(/\s+/, " ") === `${label} ${value}`)
+    expect(field("input", site.site)).toBe(true)
+    expect(field("location", site.dir)).toBe(true)
     expect(result.stdout).toMatch(/writer\s+little-gatsby 9\.8\.7/)
-    expect(result.stdout).toMatch(/build persisted\s+yes/)
+    expect(result.stdout).toMatch(/saved by\s+a completed build/)
     expect(result.stdout).toMatch(/unpersisted\s+[\d,]+ bytes past the persisted length/)
     expect(result.stdout).toMatch(/nodes\s+301\n/)
     expect(result.stdout).toMatch(/types\s+3\n/)

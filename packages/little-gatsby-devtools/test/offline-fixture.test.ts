@@ -63,7 +63,7 @@ describe("a store saved by little-gatsby build", () => {
       notes: [],
     })
     const human = (await run(["stats", site])).stdout
-    expect(human).toMatch(/build persisted\s+yes\n/)
+    expect(human).toMatch(/saved by\s+a completed build\n/)
     expect(human).toMatch(/unpersisted\s+none\n/)
   })
 

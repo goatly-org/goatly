@@ -160,8 +160,12 @@ function formatStats(summary: OfflineSummary): string {
       ["location", source.location],
       ["writer", source.writerVersion && `little-gatsby ${source.writerVersion}`],
       [
-        "build persisted",
-        source.buildPersisted === null ? "unknown" : source.buildPersisted ? "yes" : "no",
+        "saved by",
+        source.buildPersisted === null
+          ? "unknown"
+          : source.buildPersisted
+            ? "a completed build"
+            : "develop or an unfinished build",
       ],
       [
         "unpersisted",

@@ -45,7 +45,7 @@ function OfflineNote({ source }: { source: Extract<SourceInfo, { mode: "offline"
       <p>
         <strong>Offline:</strong>{" "}
         <code title={`opened ${time(source.openedAt)}`}>{source.input}</code>, opened read-only, as
-        saved by the build (the persisted state).
+        last saved (the persisted state).
         {source.writerVersion !== null && (
           <>
             {" "}
@@ -59,7 +59,9 @@ function OfflineNote({ source }: { source: Extract<SourceInfo, { mode: "offline"
           (crashed or still running); they are not shown.
         </p>
       )}
-      {source.buildPersisted === false && <p>The last build did not finish persisting.</p>}
+      {source.buildPersisted === false && (
+        <p>Last saved by develop or by a build that did not finish (not by a completed build).</p>
+      )}
       {source.notes.map((note, index) => (
         <p key={index}>{note}</p>
       ))}
