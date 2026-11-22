@@ -1,9 +1,8 @@
 import { EventEmitter } from "node:events"
-import { createSelfContainedNodeCodec } from "../datastore/codec"
-import type { Node } from "../types"
 import { resetNodeChanges } from "./node-changes"
 import { reduce } from "./reducers"
 import type { Action, ActionOf, ActionType, PluginAction } from "./actions"
+import { listenerAction } from "./listener-action"
 import { initialState, type State } from "./state"
 
 export type {
@@ -90,53 +89,6 @@ function dispatchOne(action: unknown) {
   )
   const current = listeners
   for (let i = 0; i < current.length; i++) current[i]()
-}
-
-/**
- * The action listeners get for an action whose payload is the datastore's working copy
- * (`deferDigest`, from createParentChildLink): its payload is the node as of this action, a separate
- * object made when it is first read, never the working copy itself (that one changes with later
- * links, and changing it would change the stored node).
- */
-function listenerAction(
-  action: ActionOf<"ADD_CHILD_NODE_TO_PARENT_NODE">,
-): ActionOf<"ADD_CHILD_NODE_TO_PARENT_NODE"> {
-  const { payload: work, deferDigest: _, ...rest } = action
-  const linked = work.children.length
-  let node: Node | undefined
-  return Object.defineProperty(rest as typeof action, "payload", {
-    enumerable: true,
-    configurable: true,
-    get: () => (node ??= snapshotOf(work, linked)),
-    // (a listener may replace or delete it, like any action's payload)
-    set: (value: unknown) => {
-      Object.defineProperty(rest, "payload", {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      })
-    },
-  })
-}
-const snapshotCodec = createSelfContainedNodeCodec()
-/**
- * A copy of a working copy as of an action, decoded like a read. Its children are the first
- * `linked` ids of the working copy's (they only grow, by push), copied when they are read: listeners
- * that look at other fields (e.g. `internal.type`) don't copy a long array on every link.
- */
-function snapshotOf(work: Node, linked: number): Node {
-  const node = snapshotCodec.unpack(snapshotCodec.pack({ ...work, children: null })) as Node
-  let children: string[] | undefined
-  Object.defineProperty(node, "children", {
-    enumerable: true,
-    configurable: true,
-    get: () => (children ??= work.children.slice(0, linked)),
-    set: (value: string[]) => {
-      children = value
-    },
-  })
-  return node
 }
 
 /**
