@@ -190,6 +190,16 @@ function checkShadowing(refs: ResolvedPluginRef[], rootDir: string) {
   }
 }
 
+/** compares pages directories: resolved like the page creator resolves `path`, symlinks followed */
+function pageDirKey(dir: string): string {
+  const resolved = path.resolve(dir)
+  try {
+    return slash(fs.realpathSync(resolved))
+  } catch {
+    return slash(resolved)
+  }
+}
+
 function builtInInfo(name: string): ResolvedPluginInfo {
   return { name, resolve: name, version: "built-in", id: createPluginId(name), packageJson: {} }
 }
@@ -465,10 +475,16 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
   const themeDirs: string[] = []
+  // pages directories with a page creator from gatsby-config: as in Gatsby, its options (e.g.
+  // `ignore`, `slugify`) replace the default page creator of that directory
+  const configuredPageDirs = new Set<string>()
   for (const ref of refs) {
     if (BUILT_IN_REPLACEMENTS.has(ref.info.name) && ref.info.version === "built-in") {
-      if (ref.info.name === "gatsby-plugin-page-creator")
+      if (ref.info.name === "gatsby-plugin-page-creator") {
         await pushInternal(opts.createPageCreator(ref.options))
+        if (typeof ref.options.path === "string")
+          configuredPageDirs.add(pageDirKey(ref.options.path))
+      }
       continue
     }
     const plugin = await loadPlugin(ref, rootDir, flattened)
@@ -479,12 +495,12 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   // pages directories of themes and the site itself
   for (const dir of themeDirs) {
     const pagesDir = path.join(dir, "src/pages")
-    if (fs.existsSync(pagesDir))
+    if (fs.existsSync(pagesDir) && !configuredPageDirs.has(pageDirKey(pagesDir)))
       await pushInternal(opts.createPageCreator({ path: pagesDir, pathCheck: false }))
   }
-  await pushInternal(
-    opts.createPageCreator({ path: path.join(rootDir, "src/pages"), pathCheck: false }),
-  )
+  const sitePagesDir = path.join(rootDir, "src/pages")
+  if (!configuredPageDirs.has(pageDirKey(sitePagesDir)))
+    await pushInternal(opts.createPageCreator({ path: sitePagesDir, pathCheck: false }))
 
   // the site itself ("default-site-plugin")
   const siteNodePath = resolveApiFile(rootDir, "gatsby-node")

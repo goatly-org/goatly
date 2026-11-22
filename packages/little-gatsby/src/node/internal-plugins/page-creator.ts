@@ -152,6 +152,39 @@ export function derivePath(
   return { errors, derivedPath: modifiedPath }
 }
 
+/**
+ * Checks the `{Model.field__subfield}` parts of a collection route's file path (as Gatsby's
+ * isValidCollectionPathImplementation). Returns the error message, or undefined when it is valid.
+ */
+export function validateCollectionPath(filePath: string): string | undefined {
+  for (const part of slash(filePath).split("/")) {
+    if (!part.includes("{") && !part.includes("}")) continue
+    const message = `Collection page builder encountered an error parsing the filepath. To use collection paths the schema to follow is {Model.field__subfield}. The problematic part is: ${part}.`
+    const models = Array.from(part.matchAll(/\{([a-zA-Z_]\w*)./g), (m) => m[1]!)
+    const fields = Array.from(part.matchAll(/.*?((?<=\w\.)[^}]*)}/g), (m) => m[1]!)
+    if (!models.length || !fields.length || models.length !== fields.length) return message
+    if (!models.every((m) => /^[a-zA-Z_]\w*$/.test(m))) return message
+    if (!fields.every((f) => /^[a-zA-Z_][\w()]*$/.test(f))) return message
+  }
+  return undefined
+}
+
+/**
+ * Checks the `filePath` argument of `gatsbyPath` (as Gatsby's validatePathQuery). Returns the error
+ * message, or undefined when it is valid.
+ */
+export function validatePathQuery(filePath: string): string | undefined {
+  if (!filePath.startsWith("/"))
+    return `PageCreator: To query node "gatsbyPath" the "filePath" argument must be an absolute path, starting with a /\nPlease change this to: "/${filePath}"`
+  if (/\.[a-z]+$/i.test(filePath))
+    return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit the file extension\nPlease change ${filePath} to "${filePath.replace(/\.[a-z]+$/i, "")}"`
+  if (filePath.includes("src/pages"))
+    return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit the src/pages prefix.\nPlease change this to: "${filePath.replace(/\/?src\/pages\//, "")}"`
+  if (/index$/.test(filePath))
+    return `PageCreator: To query node "gatsbyPath" the "filePath" argument must omit index.\nPlease change this to: "${filePath.replace(/index$/, "")}"`
+  return undefined
+}
+
 function getCollectionRouteParams(urlTemplate: string, urlPath: string) {
   const params: Record<string, string> = {}
   const cleaned = removeFileExtension(urlTemplate)
@@ -258,7 +291,15 @@ export function createPageCreatorPlugin(
           collectionTypes.set(key, [...(collectionTypes.get(key) ?? []), file])
         }
       },
-      async createPagesStatefully({ actions }: any) {
+      async createPagesStatefully({ actions, reporter }: any) {
+        // the default page creators of src/pages pass pathCheck: false, a configured one checks
+        if (options.pathCheck !== false && !fs.existsSync(pagesPath)) {
+          reporter.panic({
+            context: {
+              sourceMessage: `The path passed to gatsby-plugin-page-creator does not exist on your file system:\n${pagesPath}\nPlease pick a path to an existing directory.`,
+            },
+          })
+        }
         const files = await findPageFiles(pagesPath)
         state.files = new Set(files)
         for (const file of files) createFilePage(file, actions)
@@ -273,9 +314,21 @@ export function createPageCreatorPlugin(
             ignorePath(filePath, options.ignore)
           )
             continue
+          const absolutePath = slash(path.join(pagesPath, filePath))
+          const pathError = validateCollectionPath(filePath)
+          if (pathError) {
+            reporter.panicOnBuild({ context: { sourceMessage: `${pathError}\n${absolutePath}` } })
+            continue
+          }
+          if (/\b(unstable_)?collectionGraphql\b/.test(fs.readFileSync(absolutePath, "utf8"))) {
+            reporter.panicOnBuild({
+              context: {
+                sourceMessage: `The "collectionGraphql" (or "unstable_collectionGraphql") API was removed. Please use the "createPages" API instead to filter collection routes.\n${absolutePath}`,
+              },
+            })
+          }
           const model = extractModel(filePath)
           if (!model) continue
-          const absolutePath = slash(path.join(pagesPath, filePath))
           const query = generateCollectionQuery(model, filePath)
           const { data, errors } = await graphql(query)
           if (errors?.length) {
@@ -288,8 +341,14 @@ export function createPageCreatorPlugin(
           }
           const nodes: any[] = (Object.values(Object.values(data ?? {})[0] ?? {})[0] as any[]) ?? []
           const known = new Set<string>()
+          const missing: string[] = []
           for (const node of nodes) {
-            const { derivedPath } = derivePath(filePath, node, options.slugify as any)
+            const { derivedPath, errors } = derivePath(filePath, node, options.slugify as any)
+            // a value the node doesn't have would leave "{Model.field}" in the URL: no page for it
+            if (errors) {
+              missing.push(String(node.id))
+              continue
+            }
             const createdPath = createPath(derivedPath, derivedPath.endsWith("/"), true)
             const pagePath = applyTrailingSlashOption(createdPath, trailingSlash)
             if (known.has(pagePath)) continue
@@ -305,6 +364,14 @@ export function createPageCreatorPlugin(
               context: { ...reverseLookupParams(node, filePath), __params: params },
             })
           }
+          if (missing.length) {
+            const ids = missing.slice(0, 5).join(", ") + (missing.length > 5 ? ", …" : "")
+            reporter.panicOnBuild({
+              context: {
+                sourceMessage: `Could not find a value in the node for ${filePath}. Please make sure that the syntax is correct and supported.\nNo page was created for ${missing.length} node${missing.length > 1 ? "s" : ""} (id: ${ids}).`,
+              },
+            })
+          }
         }
       },
       setFieldsOnGraphQLNodeType({ type }: any) {
@@ -316,6 +383,8 @@ export function createPageCreatorPlugin(
             type: GraphQLString,
             args: { filePath: { type: GraphQLString } },
             async resolve(source: any, { filePath }: { filePath: string }, context?: any) {
+              const queryError = validatePathQuery(String(filePath))
+              if (queryError) throw new Error(queryError)
               const appendParents = (n: any): any => {
                 const copy = { ...n }
                 if (copy.parent) {

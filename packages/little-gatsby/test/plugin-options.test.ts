@@ -208,3 +208,15 @@ describe("pluginOptionsSchema", () => {
     expect(parent.pluginOptions.plugins).toMatchObject([{ name: "child", isSubPlugin: true }])
   })
 })
+
+describe("gatsby-plugin-page-creator in gatsby-config", () => {
+  // as in Gatsby, it replaces the default page creator of src/pages, so `ignore` applies to it
+  it("replaces the default page creator of the same directory", async () => {
+    freshState()
+    const { dir, load } = site()
+    const options = { path: path.join(dir, "src/pages"), ignore: ["drafts/**"] }
+    const plugins = await load([{ resolve: "gatsby-plugin-page-creator", options }])
+    const creators = plugins.filter((p) => p.name === "page-creator")
+    expect(creators.map((p) => p.pluginOptions)).toEqual([expect.objectContaining(options)])
+  })
+})
