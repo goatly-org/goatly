@@ -80,6 +80,14 @@ jobs:
       # the Bun cases of the DevTools panel's e2e test (DevTools' side-car WebSocket and SSE on Bun)
       - name: DevTools panel tests with Bun
         run: pnpm vitest run packages/little-gatsby-devtools/test/panel.e2e.test.ts -t Bun
+      # the Bun cases of the offline CLI, panel and MCP server (a saved logfile store, read-only)
+      - name: Offline store tools with Bun
+        run: >-
+          pnpm vitest run
+          packages/little-gatsby-devtools/test/offline-cli.test.ts
+          packages/little-gatsby-devtools/test/offline-serve.e2e.test.ts
+          packages/little-gatsby-devtools/test/offline-mcp.test.ts
+          -t Bun
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
         run: pnpm vitest run packages/little-gatsby/test/core-utils-lmdb.test.ts -t "on bun"

@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { stripComments } from "./guard-helpers"
 
 // a static scan of the Node side of the live panel (src/**/*.ts, not the panel in src/client nor the
 // offline tools in src/offline, which open their own read-only store): the inspector must not
@@ -20,27 +21,8 @@ function sources(dir: string): string[] {
   })
 }
 
-/** the code without comments (strings kept) */
-function stripComments(code: string) {
-  let out = ""
-  for (let i = 0; i < code.length; i++) {
-    const c = code[i]!
-    if (c === '"' || c === "'" || c === "`") {
-      let j = i + 1
-      while (j < code.length && code[j] !== c) j += code[j] === "\\" ? 2 : 1
-      out += code.slice(i, j + 1)
-      i = j
-    } else if (c === "/" && code[i + 1] === "/") {
-      while (i < code.length && code[i] !== "\n") i++
-      out += "\n"
-    } else if (c === "/" && code[i + 1] === "*") {
-      const end = code.indexOf("*/", i + 2)
-      out += code.slice(i, end === -1 ? code.length : end + 2).replace(/[^\n]/g, "")
-      i = end === -1 ? code.length : end + 1
-    } else out += c
-  }
-  return out
-}
+/** an import of src/offline (static, dynamic or a re-export) */
+const OFFLINE_IMPORT = /(?:from|import)\s*\(?\s*["'](?:\.\.?\/)+offline(?:\/|["'])/
 
 const FORBIDDEN_METHODS = [
   "getNodes",
@@ -129,11 +111,26 @@ describe("guard: the Node side never disturbs the live store", () => {
     expect(names.some((f) => f.startsWith("client") || f.startsWith("offline"))).toBe(false)
   })
 
-  it("keeps the offline tools out of the live panel's modules", () => {
-    for (const file of files)
+  it("keeps the offline tools out of the live panel's modules and its client", () => {
+    const all = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const file = path.join(dir, entry.name)
+        if (entry.isDirectory()) return file === path.join(src, "offline") ? [] : all(file)
+        return /\.tsx?$/.test(entry.name) ? [file] : []
+      })
+    const checked = all(src)
+    expect(checked.some((f) => f.startsWith(path.join(src, "client")))).toBe(true)
+    for (const file of checked)
       expect(stripComments(fs.readFileSync(file, "utf8")), path.relative(src, file)).not.toMatch(
-        /from\s+["']\.\.?\/offline|import\(\s*["']\.\.?\/offline/,
+        OFFLINE_IMPORT,
       )
+    for (const line of [
+      'import { x } from "./offline/open"',
+      'export { x } from "../offline/queries"',
+      'const m = await import("./offline/cli")',
+      'import "../../offline/errors"',
+    ])
+      expect(line).toMatch(OFFLINE_IMPORT)
   })
 
   it.each(files.map((f) => [path.relative(src, f), f]))(

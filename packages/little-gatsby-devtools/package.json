@@ -1,9 +1,13 @@
 {
   "name": "little-gatsby-devtools",
   "version": "0.1.0",
-  "description": "A Vite DevTools panel for little-gatsby develop: inspect the live node datastore (logfile store records, bytes, pending writes, nodes and their values)",
+  "description": "A Vite DevTools panel for little-gatsby develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI and MCP server for logfile stores saved on disk",
   "license": "MIT",
+  "bin": {
+    "little-gatsby-devtools": "./bin/little-gatsby-devtools.js"
+  },
   "files": [
+    "bin",
     "dist",
     "types"
   ],
@@ -20,13 +24,16 @@
     "build": "tsdown && vite build",
     "typecheck": "tsrs --noEmit -p ."
   },
+  "dependencies": {
+    "@devframes/agentic": "1.4.0",
+    "devframe": "1.4.0"
+  },
   "devDependencies": {
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/devtools": "0.8.3",
     "@vitejs/devtools-kit": "0.8.3",
     "@vitejs/plugin-react": "^6.3.0",
-    "devframe": "1.4.0",
     "little-gatsby": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -39,6 +46,9 @@
     "vite": ">=8"
   },
   "peerDependenciesMeta": {
+    "@vitejs/devtools": {
+      "optional": true
+    },
     "little-gatsby": {
       "optional": true
     },

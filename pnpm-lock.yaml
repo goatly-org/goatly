@@ -193,6 +193,13 @@ importers:
         version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
 
   packages/little-gatsby-devtools:
+    dependencies:
+      '@devframes/agentic':
+        specifier: 1.4.0
+        version: 1.4.0(crossws@0.4.17(srvx@1.0.8))(devframe@1.4.0)
+      devframe:
+        specifier: 1.4.0
+        version: 1.4.0(@devframes/agentic@1.4.0)(cac@7.1.0)(srvx@1.0.8)
     devDependencies:
       '@types/react':
         specifier: ^19.2.0
@@ -209,9 +216,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.3.0
         version: 6.3.0(vite@8.3.8)
-      devframe:
-        specifier: 1.4.0
-        version: 1.4.0(@devframes/agentic@1.4.0)(cac@7.1.0)(srvx@1.0.8)
       little-gatsby:
         specifier: workspace:*
         version: link:../little-gatsby

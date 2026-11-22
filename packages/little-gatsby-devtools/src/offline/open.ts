@@ -253,7 +253,7 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
       readonly: true,
       writerVersion,
       buildPersisted: hit.cacheRoot
-        ? fs.existsSync(path.join(hit.cacheRoot, "nodes-generation"))
+        ? fs.existsSync(path.join(hit.cacheRoot, "data", "nodes-generation"))
         : null,
       unpersistedBytes: dataSize === null ? null : Math.max(0, dataSize - after.fileEnd),
       notes,

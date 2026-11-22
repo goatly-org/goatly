@@ -99,7 +99,8 @@ export async function makeSite(
     path.join(cache, "little-gatsby-cache.json"),
     JSON.stringify({ cacheKey: "k", version: options.version ?? "9.8.7" }),
   )
-  if (options.generation !== false) fs.writeFileSync(path.join(cache, "nodes-generation"), "1")
+  if (options.generation !== false)
+    fs.writeFileSync(path.join(cache, "data", "nodes-generation"), "1")
   fs.mkdirSync(path.join(cache, "caches", "plugin-x"), { recursive: true })
   fs.writeFileSync(path.join(cache, "caches", "plugin-x", "blob.json"), "{}".repeat(1000))
   fs.writeFileSync(path.join(cache, "caches", "plugin-x", "data.bin"), "junk")

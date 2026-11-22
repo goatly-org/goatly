@@ -1,9 +1,11 @@
 import { defineConfig } from "tsdown"
 
-// the Node side (the Vite plugin and the RPC handlers); the panel (src/client) is built by Vite
-// into dist/client (vite.config.ts), after this build (`clean` empties dist)
+// the Node side: the Vite plugin and the RPC handlers (index), and the CLI for stores saved on disk
+// (cli: src/offline, at the dist root like index so `../dist/client` resolves from both); the panel
+// (src/client) is built by Vite into dist/client (vite.config.ts), after this build (`clean`
+// empties dist)
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: { index: "src/index.ts", cli: "src/offline/cli.ts" },
   format: "esm",
   platform: "node",
   target: "node22",
@@ -20,6 +22,7 @@ export default defineConfig({
       /^vite$/,
       /^@vitejs\//,
       /^devframe/,
+      /^@devframes\//,
     ],
   },
 })

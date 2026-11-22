@@ -60,7 +60,7 @@ beforeAll(async () => {
     ".cache/data/logfile/index",
     ".cache/data/logfile/index-log",
     ".cache/little-gatsby-cache.json",
-    ".cache/nodes-generation",
+    ".cache/data/nodes-generation",
   ].sort()
 })
 
@@ -111,7 +111,7 @@ describe("safeRelative and isStoreFile", () => {
       "x/data-mn3k2x-1a2b3c4d",
       "data-old-deadbeef",
       ".cache/little-gatsby-cache.json",
-      ".cache/nodes-generation",
+      ".cache/data/nodes-generation",
     ])
       expect(isStoreFile(name), name).toBe(true)
     for (const name of [

@@ -125,7 +125,7 @@ export type SourceInfo =
       readonly: true
       /** `version` of .cache/little-gatsby-cache.json (null: unknown, or not in the input) */
       writerVersion: string | null
-      /** .cache/nodes-generation exists: the last build completed and persisted (null: unknown) */
+      /** .cache/data/nodes-generation exists: the last build completed and persisted (null: unknown) */
       buildPersisted: boolean | null
       /** bytes of the data file past the persisted length: a run that did not persist (null: unknown) */
       unpersistedBytes: number | null
