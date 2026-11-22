@@ -442,6 +442,9 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
+  // like Gatsby (RouteUpdates, on its first render): the first page's onPreRouteUpdate, with the
+  // real location and without a previous one (its onRouteUpdate follows on the first commit)
+  runner.apiRunner("onPreRouteUpdate", { location: currentState.location, prevLocation: null })
   const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
   const renderer =
     (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??

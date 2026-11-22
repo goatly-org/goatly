@@ -20,10 +20,15 @@ exports.shouldUpdateScroll = ({ prevRouterProps, routerProps }) => {
 }
 
 // e2e: records the calls (also the first page's, without a previous location)
-exports.onRouteUpdate = ({ location, prevLocation }) => {
-  window.__ksRouteUpdates = (window.__ksRouteUpdates || []).concat({
-    to: location.pathname,
-    from: prevLocation ? prevLocation.pathname : null,
-    initialRendered: !!window.__initialClientRender,
-  })
-}
+const recordRouteUpdate =
+  (api) =>
+  ({ location, prevLocation }) => {
+    window.__ksRouteUpdates = (window.__ksRouteUpdates || []).concat({
+      api,
+      to: location.pathname,
+      from: prevLocation ? prevLocation.pathname : null,
+      initialRendered: !!window.__initialClientRender,
+    })
+  }
+exports.onPreRouteUpdate = recordRouteUpdate("onPreRouteUpdate")
+exports.onRouteUpdate = recordRouteUpdate("onRouteUpdate")

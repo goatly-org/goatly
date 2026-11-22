@@ -286,15 +286,27 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     await page.close()
   })
 
-  it("remounts a template shared by pages, and runs onRouteUpdate for the first page", async () => {
+  it("remounts a template shared by pages, and runs the route update APIs for the first page", async () => {
     const { page, errors } = await newPage(browser)
     await page.goto(url("/products/product-1"))
     await page.waitForFunction(() => (window as any).__initialClientRender === true)
-    // like Gatsby: the first page is a route update without a previous location, before
-    // onInitialClientRender
-    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual([
-      { to: "/prefix/products/product-1", from: null, initialRendered: false },
-    ])
+    // like Gatsby: the first page is a route update (onPreRouteUpdate and onRouteUpdate) without a
+    // previous location, before onInitialClientRender
+    const first = [
+      {
+        api: "onPreRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+      {
+        api: "onRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+    ]
+    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual(first)
     await page.evaluate(() => ((window as any).__noReload = true))
     await page.click("#to-other-product")
     await expect.poll(() => page.textContent("h1")).toBe("Product 2")
@@ -304,13 +316,11 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
       "Product 1",
       "Product 2",
     ])
+    const navigation = { from: "/prefix/products/product-1", initialRendered: true }
     expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual([
-      { to: "/prefix/products/product-1", from: null, initialRendered: false },
-      {
-        to: "/prefix/products/product-2",
-        from: "/prefix/products/product-1",
-        initialRendered: true,
-      },
+      ...first,
+      { api: "onPreRouteUpdate", to: "/prefix/products/product-2", ...navigation },
+      { api: "onRouteUpdate", to: "/prefix/products/product-2", ...navigation },
     ])
     expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
     expect(errors).toEqual([])
