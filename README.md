@@ -490,6 +490,18 @@ elemMatch`), Gatsby 5 nested `sort`, `distinct`/`group`/`min`/`max`/`sum`, `page
 third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `getNodesByIds`, …),
 `info.originalResolver` and fragments.
 
+**SitePage nodes** (`allSitePage`, `sitePage`) are created once something reads them: a page or static
+query that selects them, a query or `nodeModel` read of them in a plugin (e.g. gatsby-plugin-sitemap in
+`onPostBuild`), `getNode("SitePage …")`, `getNodesByType("SitePage")`, `getNodes()` or a node action on
+one of them. Until then `createPage` creates none: sites that never read them save a content digest and
+a datastore write per page (a touch on warm builds). The first read creates the nodes of all pages
+created so far, in page order, before it is answered, and a build after one that read them creates them
+from the start. Query workers can't create them: pages whose queries read them there (e.g. through a
+resolver calling `nodeModel.findAll({ type: "SitePage" })`) are built again once the main thread created
+them, in query workers when there are many. As before, `onCreateNode` is not called for SitePage nodes.
+For a plugin that reads them in a way little-gatsby doesn't notice (e.g. `emitter` events of SitePage
+nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
+
 **SSR APIs** (`gatsby-ssr`): `onRenderBody`, `onPreRenderHTML`, `replaceRenderer`, `wrapRootElement`,
 `wrapPageElement`, and custom `src/html.js`.
 

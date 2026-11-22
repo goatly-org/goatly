@@ -14,6 +14,7 @@ import type {
   WorkerRenderResult,
   WorkerTimings,
   WorkItem,
+  WorkSpan,
 } from "./query-worker"
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
@@ -62,6 +63,13 @@ export interface QueryWorkersRunResult {
   timings: QueryWorkersTimings
   /** items no worker built because none could be started any more: build them in the main thread */
   unfinished: WorkItem[]
+  /**
+   * items the workers left because their queries read SitePage nodes the workers' nodes don't have
+   * (see `createSitePageDeferrals`): build them once the main thread created the nodes
+   */
+  deferred: WorkItem[]
+  /** SitePage nodes were read in a worker */
+  sitePagesRead: boolean
   /** workers that ran out of memory and whose pages were built again */
   recovered: number
 }
@@ -131,6 +139,42 @@ interface RunHooks {
 const pageList = (paths: string[]) =>
   paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` and ${paths.length - 5} more` : "")
 const limitText = (mb: number | undefined) => (mb ? `${mb} MB` : "no limit")
+
+/**
+ * The result of a run and of the run that built the items it deferred (`second`, with workers whose
+ * nodes include SitePage nodes)
+ */
+export function mergeRunResults(
+  first: QueryWorkersRunResult,
+  second: QueryWorkersRunResult,
+): QueryWorkersRunResult {
+  const span = (a: WorkSpan, b: WorkSpan): WorkSpan => ({
+    ms: a.ms + b.ms,
+    start: Math.min(a.start, b.start),
+    end: Math.max(a.end, b.end),
+  })
+  return {
+    queryErrors: [...first.queryErrors, ...second.queryErrors],
+    queries: [...first.queries, ...second.queries],
+    render: {
+      rendered: first.render.rendered + second.render.rendered,
+      skipped: first.render.skipped + second.render.skipped,
+      digests: { ...first.render.digests, ...second.render.digests },
+      errors: [...first.render.errors, ...second.render.errors],
+    },
+    timings: {
+      query: span(first.timings.query, second.timings.query),
+      render: span(first.timings.render, second.timings.render),
+      ready: first.timings.ready,
+      handled: Math.max(first.timings.handled, second.timings.handled),
+      renderJob: first.timings.renderJob || second.timings.renderJob,
+    },
+    unfinished: [...first.unfinished, ...second.unfinished],
+    deferred: second.deferred,
+    sitePagesRead: first.sitePagesRead || second.sitePagesRead,
+    recovered: first.recovered + second.recovered,
+  }
+}
 
 /** Spawns query/render workers (parallel query running). */
 export function createQueryWorkers(
@@ -264,6 +308,9 @@ export function createQueryWorkers(
         let replies = 0
         let settled = false
         let recovered = 0
+        /** items left to the main thread: their queries read SitePage nodes the workers don't have */
+        const deferred = new Set<number>()
+        let sitePagesRead = false
 
         const heapBytes = (s: Slot) => (s.limitMb ?? UNLIMITED_HEAP_MB) * MB
         const done = (unfinished: WorkItem[]) => {
@@ -286,6 +333,8 @@ export function createQueryWorkers(
             timings,
             unfinished,
             recovered,
+            deferred: [...deferred].map((i) => items[i]!),
+            sitePagesRead,
           })
         }
         const fail = (e: Error) => {
@@ -422,6 +471,18 @@ export function createQueryWorkers(
               s.finished = true
               return maybeDone()
             }
+            if (msg.sitePagesRead) sitePagesRead = true
+            // (completed here: built once the main thread created the SitePage nodes)
+            let deferredHere: number[] = []
+            if (msg.deferred.length) {
+              const paths = new Set(msg.deferred)
+              deferredHere = unit.items.filter((i) => paths.has(items[i]!.page.path))
+            }
+            for (const i of deferredHere) {
+              deferred.add(i)
+              queries.delete(items[i]!.page.path)
+              queryErrors.delete(items[i]!.page.path)
+            }
             for (const q of msg.queries) queries.set(q[0], q)
             if (msg.queries.length) progress.onQueried(msg.queries.length)
             for (const e of msg.queryErrors) {
@@ -441,8 +502,10 @@ export function createQueryWorkers(
                 const perItem = msg.bytes / unit.items.length
                 averageBytes = replies++ ? 0.7 * averageBytes + 0.3 * perItem : perItem
               }
-              if (msg.buffered) s.buffered.push(...unit.items)
-              else complete(unit.items, msg.render)
+              if (msg.buffered) {
+                s.buffered.push(...unit.items.filter((i) => !deferred.has(i)))
+                remaining -= deferredHere.length
+              } else complete(unit.items, msg.render)
             } else if (unit.kind === "flush") complete(unit.items, msg.render)
             // the renderer could not be set up (its pages fail to render: the build fails)
             else render.errors.push(...msg.render.errors)

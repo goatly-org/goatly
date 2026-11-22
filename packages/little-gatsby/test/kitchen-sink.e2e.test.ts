@@ -390,6 +390,16 @@ describe("e2e: kitchen sink in develop", () => {
       body: JSON.stringify({ query: "{ allProduct { totalCount } }" }),
     })
     expect((await res.json()).data.allProduct.totalCount).toBe(3)
+    // SitePage nodes: nothing read them so far, they are created for this query
+    const pages = await fetch(`http://localhost:${port}/___graphql`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "{ allSitePage { nodes { path pageContext } } }" }),
+    })
+    const nodes = (await pages.json()).data.allSitePage.nodes
+    expect(nodes.map((n: { path: string }) => n.path)).toEqual(
+      expect.arrayContaining(["/about", "/products/product-1"]),
+    )
   })
 
   it.skipIf(!chromium)("runs Script components in the browser", async () => {

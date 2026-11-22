@@ -19,6 +19,8 @@ export interface QueryWorkerData {
   inferenceFile?: string
   /** the main thread's resolved renderer (`null`: the built-in one) */
   renderer: RendererDescriptor | null
+  /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
+  sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
 }
@@ -105,6 +107,13 @@ export type FromWorker =
       queries: QueryRecord[]
       queryErrors: QueryError[]
       render: WorkerRenderResult
+      /**
+       * pages left to the main thread because their queries read SitePage nodes this worker doesn't
+       * have (see `createSitePageDeferrals`): neither queried nor rendered
+       */
+      deferred: string[]
+      /** SitePage nodes were read in this worker (so far) */
+      sitePagesRead: boolean
     }
   | { type: "finished"; id: number; timings: WorkerTimings }
 
@@ -138,13 +147,18 @@ async function main(data: QueryWorkerData) {
     const { QueryDependencies } = await import("../query/dependencies")
     const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
       await import("./incremental")
+    const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
       inferenceFile: data.inferenceFile,
       renderer: data.renderer,
+      sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
     })
+    // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
+    // createResolvers): left to the main thread, which builds them once it created the nodes
+    const deferrals = createSitePageDeferrals()
 
     type Item = { page: Page; resultHash: string; resultJson?: string; previous?: string }
     let job: WorkerRenderJob | undefined
@@ -186,33 +200,49 @@ async function main(data: QueryWorkerData) {
       errors: [],
     })
 
-    async function runQuery(page: Page, queries: QueryRecord[], errors: QueryError[]) {
+    /** what queries of a message produced: records, errors and the pages left to the main thread */
+    interface QueryOutput {
+      queries: QueryRecord[]
+      errors: QueryError[]
+      deferred: string[]
+    }
+    const queryOutput = (): QueryOutput => ({ queries: [], errors: [], deferred: [] })
+
+    /** runs a page query (undefined: the page is left to the main thread, see `deferrals`) */
+    async function runQuery(page: Page, out: QueryOutput) {
       const index = data.componentQueries[page.componentPath]
       const query = index === undefined ? undefined : data.queryTexts[index]
       let resultData: unknown
+      let error: QueryError | undefined
       const deps = new QueryDependencies()
       if (query) {
+        if (deferrals.skip(index!)) {
+          out.deferred.push(page.path)
+          return undefined
+        }
+        const start = deferrals.start()
         const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        if (deferrals.missed(start, index!)) {
+          out.deferred.push(page.path)
+          return undefined
+        }
         if (res.errors?.length) {
-          errors.push({
+          error = {
             pagePath: page.path,
             message: res.errors.map((e) => e.message).join("\n"),
-          })
+          }
         }
         resultData = res.data
       }
+      if (error) out.errors.push(error)
       const resultJson = JSON.stringify({ data: resultData, pageContext: page.context })
       const resultHash = hashString(resultJson)
       const { n, c } = serializeDependencies(deps, nodeTypeOf)
-      queries.push([page.path, resultHash, n, c])
+      out.queries.push([page.path, resultHash, n, c])
       return { page, resultHash, resultJson }
     }
 
-    async function render(
-      items: Item[],
-      queries: QueryRecord[],
-      errors: QueryError[],
-    ): Promise<WorkerRenderResult> {
+    async function render(items: Item[], queryOut: QueryOutput): Promise<WorkerRenderResult> {
       const out = emptyResult()
       if (!job || !items.length) return out
       if (!renderer || !assets) {
@@ -258,10 +288,12 @@ async function main(data: QueryWorkerData) {
         if (resultJson === undefined) {
           // the cached result is gone: run the query after all
           const t = clock()
-          item = { ...(await runQuery(page, queries, errors)), previous: item.previous }
+          const ran = await runQuery(page, queryOut)
           const tEnd = clock()
           track(timings.query, t, tEnd)
           queryMs += tEnd - t
+          if (!ran) continue
+          item = { ...ran, previous: item.previous }
           resultJson = item.resultJson!
           digest = htmlDigest(page, item.resultHash)
         }
@@ -298,30 +330,38 @@ async function main(data: QueryWorkerData) {
         queries: [],
         queryErrors: [],
         render: emptyResult(),
+        deferred: [],
+        sitePagesRead: sitePageNodesWereRead(),
         ...result,
       } satisfies FromWorker)
+    const outputOf = (out: QueryOutput) => ({
+      queries: out.queries,
+      queryErrors: out.errors,
+      deferred: out.deferred,
+    })
 
     async function handle(msg: ToWorker) {
       if (msg.type === "query") {
-        const errors: QueryError[] = []
-        const queries: QueryRecord[] = []
+        const out = queryOutput()
         const tQuery = clock()
-        const items: Item[] = await Promise.all(
-          msg.items.map(async (item) =>
-            item.resultHash !== undefined
-              ? { page: item.page, resultHash: item.resultHash, previous: item.previous }
-              : { ...(await runQuery(item.page, queries, errors)), previous: item.previous },
-          ),
+        const ran = await Promise.all(
+          msg.items.map(async (item): Promise<Item | undefined> => {
+            if (item.resultHash !== undefined)
+              return { page: item.page, resultHash: item.resultHash, previous: item.previous }
+            const result = await runQuery(item.page, out)
+            return result && { ...result, previous: item.previous }
+          }),
         )
-        if (queries.length) track(timings.query, tQuery)
+        const items = ran.filter((item) => item !== undefined)
+        if (out.queries.length || out.deferred.length) track(timings.query, tQuery)
         let bytes = 0
         for (const item of items) bytes += itemBytes(item)
         if (job) {
           readChars = 0
-          const result = await render(items, queries, errors)
+          const result = await render(items, out)
           bytes += 2 * readChars
           guard.afterBatch()
-          reply(msg.id, { bytes, queries, queryErrors: errors, render: result })
+          reply(msg.id, { bytes, ...outputOf(out), render: result })
           return
         }
         for (const item of items) {
@@ -333,7 +373,7 @@ async function main(data: QueryWorkerData) {
           bufferedBytes += itemBytes(item)
         }
         guard.afterBatch()
-        reply(msg.id, { buffered: true, bytes, queries, queryErrors: errors })
+        reply(msg.id, { buffered: true, bytes, ...outputOf(out) })
         return
       }
       if (msg.type === "render") {
@@ -360,11 +400,10 @@ async function main(data: QueryWorkerData) {
           bufferedBytes -= itemBytes(item)
           items.push(item)
         }
-        const errors: QueryError[] = []
-        const queries: QueryRecord[] = []
-        const result = await render(items, queries, errors)
+        const out = queryOutput()
+        const result = await render(items, out)
         guard.afterBatch()
-        reply(msg.id, { queries, queryErrors: errors, render: result })
+        reply(msg.id, { ...outputOf(out), render: result })
         return
       }
       if (msg.type === "finish") {
