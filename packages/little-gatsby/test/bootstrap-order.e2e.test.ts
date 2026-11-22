@@ -16,8 +16,11 @@ const record = (api, extra = {}) => {
 }
 let typesDefined = false
 export const onPreBootstrap = () => record("onPreBootstrap")
-export const createSchemaCustomization = ({ actions }) => {
+export const createSchemaCustomization = ({ actions, createContentDigest }) => {
   actions.createTypes("type Item implements Node @dontInfer { title: String! }")
+  // a node created here is not stale: it survives the GC after sourcing
+  const data = { title: "from createSchemaCustomization" }
+  actions.createNode({ id: "item-0", ...data, internal: { type: "Item", contentDigest: createContentDigest(data) } })
   typesDefined = true
   record("createSchemaCustomization")
 }
@@ -27,10 +30,11 @@ export const sourceNodes = ({ actions, createContentDigest }) => {
   actions.createNode({ id: "item-1", ...data, internal: { type: "Item", contentDigest: createContentDigest(data) } })
 }
 export const onCreateNode = ({ node }) => {
-  if (node.internal.type === "Item") record("onCreateNode", { typesDefined })
+  if (node.id === "item-1") record("onCreateNode", { typesDefined })
 }
 export const createResolvers = () => record("createResolvers")
-export const onPostBootstrap = () => record("onPostBootstrap")
+export const onPostBootstrap = ({ getNodesByType }) =>
+  record("onPostBootstrap", { items: getNodesByType("Item").map((n) => n.id).sort() })
 `
 
 describe("e2e: bootstrap order", () => {
@@ -68,7 +72,7 @@ process.exit(0)`,
       { api: "sourceNodes", typesDefined: true },
       { api: "onCreateNode", typesDefined: true },
       { api: "createResolvers" },
-      { api: "onPostBootstrap" },
+      { api: "onPostBootstrap", items: ["item-0", "item-1"] },
     ])
   })
 })
