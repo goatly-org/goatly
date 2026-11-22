@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react"
 import type { PathSegment, Shown } from "../protocol"
-import { MAX_STRING, RPC } from "../protocol"
+import { MAX_STRING, RPC, SHOW_LIMITS } from "../protocol"
 import { usePanel } from "./context"
 import { formatPath, num, pathKey } from "./format"
 import { errorCode, errorMessage } from "./rpc"
@@ -309,7 +309,9 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
       // loaded at its path: as much as value() sends (MAX_STRING), loading again gets no more
       const cut = rest > 0 && tree.loaded.get(pathKey(path))?.t === "str"
       return (
-        <span className="v-str-wrap">
+        <span
+          className={value.v.length > SHOW_LIMITS.string ? "v-str-wrap v-str-long" : "v-str-wrap"}
+        >
           <span className="v-str">{JSON.stringify(value.v)}</span>
           {cut ? (
             <span
