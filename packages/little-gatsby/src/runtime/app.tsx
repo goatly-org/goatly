@@ -1,10 +1,12 @@
 import {
   createContext,
   createElement,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
 } from "react"
 import {
@@ -158,31 +160,51 @@ export interface AppRootProps {
   onBeforePaint?: (location: HistoryLocation) => void
 }
 
+/** The current `AppRootProps`, read below `wrapRootElement` (see `useAppContexts`). */
+const AppPropsContext = createContext<AppRootProps | null>(null)
+
+type AppBody = ComponentType<AppRootProps>
+
 /**
- * Everything around the page: plugin/static query contexts, then wrapRootElement around the
- * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
- * on the server (portal head mode: separate render) as in the browser.
+ * The element passed to `wrapRootElement`: the location contexts around the body. It reads the
+ * current props (location, page resources) from context, so the element itself never changes and
+ * `wrapRootElement` runs once per root, like Gatsby – a store or client created in it survives
+ * navigations.
  */
-function withAppContexts(props: AppRootProps, children: ReactNode) {
-  const { location, runner } = props
+function LocationContexts({ body: Body }: { body: AppBody }) {
+  const props = useContext(AppPropsContext)!
   const nav = props.navigate ?? routerNavigate
   const basePath = __BASE_PATH__ || "/"
-  const inner = (
-    <LocationContext.Provider value={{ location, navigate: nav }}>
+  return (
+    <LocationContext.Provider value={{ location: props.location, navigate: nav }}>
       <BaseContext.Provider value={{ baseuri: basePath, basepath: basePath }}>
-        {children}
+        <Body {...props} />
       </BaseContext.Provider>
     </LocationContext.Provider>
   )
-  const wrapped: ReactNode = wrapElement(runner, "wrapRootElement", inner, {
-    pathname: props.wrapRootPathname ?? location.pathname,
-  })
+}
+
+/**
+ * Everything around the body: plugin/static query contexts, then wrapRootElement around the
+ * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
+ * on the server (portal head mode: separate render) as in the browser.
+ *
+ * `wrapRootElement` is called once, on the first render (a hook: call it unconditionally); later
+ * renders (navigations) only update the props context below it.
+ */
+function useAppContexts(props: AppRootProps, body: AppBody) {
+  const { location, runner } = props
+  const [wrapped] = useState<ReactNode>(() =>
+    wrapElement(runner, "wrapRootElement", createElement(LocationContexts, { body }), {
+      pathname: props.wrapRootPathname ?? location.pathname,
+    }),
+  )
   return (
     <ApiRunnerContext.Provider value={runner}>
       <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
         <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
           <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
-            {wrapped}
+            <AppPropsContext.Provider value={props}>{wrapped}</AppPropsContext.Provider>
           </HtmlAttributeCollectorContext.Provider>
         </StaticQueryUsageContext.Provider>
       </StaticQueryContext.Provider>
@@ -190,23 +212,11 @@ function withAppContexts(props: AppRootProps, children: ReactNode) {
   )
 }
 
-/**
- * The application tree. Used *identically* for SSR (build & develop) and for hydration,
- * so `React.useId()` and any other tree-position based logic produce matching results.
- */
-export function AppRoot(props: AppRootProps) {
-  const { location, pageResources, runner, onCommit, onBeforePaint } = props
-  const nav = props.navigate ?? routerNavigate
-  useIsoLayoutEffect(() => {
-    onBeforePaint?.(location)
-  }, [location.key, location.pathname, pageResources])
-  useEffect(() => {
-    onCommit?.(location, pageResources)
-  }, [location.key, location.pathname, pageResources])
-
+/** The page, route announcer and Head – rendered inside `wrapRootElement`. */
+function PageBody({ location, pageResources, runner, navigate }: AppRootProps) {
+  const nav = navigate ?? routerNavigate
   const head = <HeadRenderer location={location} pageResources={pageResources} />
-  return withAppContexts(
-    props,
+  return (
     <>
       <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
         <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
@@ -214,16 +224,33 @@ export function AppRoot(props: AppRootProps) {
       <RouteAnnouncer location={location} />
       {/* one child in both branches: the tree shape (and useId) does not depend on the branch */}
       {headMode === "portal" ? <HeadPortal>{head}</HeadPortal> : head}
-    </>,
+    </>
   )
+}
+
+function HeadBody({ location, pageResources }: AppRootProps) {
+  return <HeadRenderer location={location} pageResources={pageResources} />
+}
+
+/**
+ * The application tree. Used *identically* for SSR (build & develop) and for hydration,
+ * so `React.useId()` and any other tree-position based logic produce matching results.
+ */
+export function AppRoot(props: AppRootProps) {
+  const { location, pageResources, onCommit, onBeforePaint } = props
+  // here, outside wrapRootElement: these run after the effects of its components
+  useIsoLayoutEffect(() => {
+    onBeforePaint?.(location)
+  }, [location.key, location.pathname, pageResources])
+  useEffect(() => {
+    onCommit?.(location, pageResources)
+  }, [location.key, location.pathname, pageResources])
+  return useAppContexts(props, PageBody)
 }
 
 /** Portal head mode SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
 export function HeadRoot(props: AppRootProps) {
-  return withAppContexts(
-    props,
-    <HeadRenderer location={props.location} pageResources={props.pageResources} />,
-  )
+  return useAppContexts(props, HeadBody)
 }
 
 export interface RootState {
