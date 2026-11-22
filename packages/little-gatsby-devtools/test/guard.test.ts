@@ -2,7 +2,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-// a static scan of the Node side (src/**/*.ts, not the panel in src/client): the inspector must not
+// a static scan of the Node side of the live panel (src/**/*.ts, not the panel in src/client nor the
+// offline tools in src/offline, which open their own read-only store): the inspector must not
 // disturb the live store (no second store instance, no store files opened, no flushing reads, no
 // writes) and must not load DevTools or little-gatsby at runtime (they are the host's)
 
@@ -11,7 +12,10 @@ const src = path.resolve(import.meta.dirname, "../src")
 function sources(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name)
-    if (entry.isDirectory()) return file === path.join(src, "client") ? [] : sources(file)
+    if (entry.isDirectory())
+      return file === path.join(src, "client") || file === path.join(src, "offline")
+        ? []
+        : sources(file)
     return /\.tsx?$/.test(entry.name) ? [file] : []
   })
 }
@@ -122,7 +126,14 @@ describe("guard: the Node side never disturbs the live store", () => {
     expect(names).toEqual(
       expect.arrayContaining(["devframe.ts", "handlers.ts", "index.ts", "show.ts"]),
     )
-    expect(names.some((f) => f.startsWith("client"))).toBe(false)
+    expect(names.some((f) => f.startsWith("client") || f.startsWith("offline"))).toBe(false)
+  })
+
+  it("keeps the offline tools out of the live panel's modules", () => {
+    for (const file of files)
+      expect(stripComments(fs.readFileSync(file, "utf8")), path.relative(src, file)).not.toMatch(
+        /from\s+["']\.\.?\/offline|import\(\s*["']\.\.?\/offline/,
+      )
   })
 
   it.each(files.map((f) => [path.relative(src, f), f]))(
