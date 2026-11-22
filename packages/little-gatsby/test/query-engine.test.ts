@@ -16,7 +16,6 @@ import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { resetStore } from "../src/node/redux"
 import {
-  reattachQueryEngineListeners,
   compileFilter,
   fieldSelectorToPath,
   getValueAt,
@@ -185,9 +184,8 @@ describe("query caches per node type", () => {
     other.setNode(node("A", "x", { cat: "c1", n: 1 }) as any)
     setDataStore(view(other))
     expect(await ids(byCat)).toEqual(["x"])
-    // nodes set without node actions: SET_SCHEMA (listening again after a reset) invalidates
+    // nodes set without node actions: SET_SCHEMA (still listened to after a reset) invalidates
     resetStore()
-    reattachQueryEngineListeners()
     other.setNode(node("A", "y", { cat: "c1", n: 2 }) as any)
     other.setNode(node("Author", "a1", { name: "Ada" }) as any)
     setupTypes()

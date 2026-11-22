@@ -206,12 +206,11 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
 
   it("records static queries used only by the Head", () => {
     const pageData = JSON.parse(read("page-data/head-only-sq/page-data.json"))
-    expect(pageData.staticQueryHashes).toHaveLength(1)
-    expect(
-      fs.existsSync(
-        path.join(site, "public/page-data/sq/d", `${pageData.staticQueryHashes[0]}.json`),
-      ),
-    ).toBe(true)
+    // (and the static query of wrapRootElement's probe, see wrappers.tsx)
+    const results = (pageData.staticQueryHashes as string[]).map(
+      (hash) => JSON.parse(read(`page-data/sq/d/${hash}.json`)).data,
+    )
+    expect(results).toContainEqual({ site: { siteMetadata: { siteUrl: expect.any(String) } } })
     expect(read("index.html")).toContain("Hi from the header")
   })
 
@@ -374,6 +373,10 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
           await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
           expectCleanHead(await headState(page))
         }
+        // wrapRootElement ran once (hydration), not again on each of the 8 navigations
+        expect(await page.evaluate(() => (window as any).__wrapRootCalls)).toBe(1)
+        // a memoized useStaticQuery consumer inside wrapRootElement rendered once (hydration) too
+        expect(await page.evaluate(() => (window as any).__staticQueryProbeRenders)).toBe(1)
         expect(await page.isVisible("[data-testid=header]")).toBe(true)
         expect(errors).toEqual([])
         await page.close()

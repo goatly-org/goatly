@@ -11,10 +11,10 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
 } from "../gql"
-import { getDataStore, getDataStoreGeneration } from "../datastore"
+import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
 import { trackInlineObjects } from "./inline-objects"
-import { emitter, getTypesTick } from "../redux"
+import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 
 /**
@@ -65,18 +65,10 @@ const NODE_ACTIONS = [
   "DELETE_NODE",
   "ADD_FIELD_TO_NODE",
   "ADD_CHILD_NODE_TO_PARENT_NODE",
-]
-for (const t of NODE_ACTIONS) emitter.on(t, bump)
-emitter.on("SET_SCHEMA", bumpAll)
-// emitter.removeAllListeners() (store reset) must not detach the engine permanently
-export function reattachQueryEngineListeners() {
-  for (const t of NODE_ACTIONS) {
-    emitter.off(t, bump)
-    emitter.on(t, bump)
-  }
-  emitter.off("SET_SCHEMA", bumpAll)
-  emitter.on("SET_SCHEMA", bumpAll)
-}
+] as const
+// (onAction: they stay attached when the store is reset)
+for (const t of NODE_ACTIONS) onAction(t, bump)
+onAction("SET_SCHEMA", bumpAll)
 export function invalidateQueryCaches() {
   bumpAll()
 }
@@ -669,6 +661,7 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
   if (!type) throw new Error(`Unknown type "${String(args.type)}"`)
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
+  readingNodesOfTypes(typeNames)
   const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
   const { nodes, deps } = await runQueryInternal(args, rc, type, typeNames)
   if (tracked) {
@@ -1273,6 +1266,7 @@ export async function runQueryIds(args: RunQueryArgs, rc: ResolveContext): Promi
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
   if (!isLazyStore()) return (await runQuery(args, rc)).map((n) => n.id)
+  readingNodesOfTypes(typeNames)
   const { ids, deps } = await runLazyQueryIds(args, rc, type, typeNames)
   const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
   if (tracked) {

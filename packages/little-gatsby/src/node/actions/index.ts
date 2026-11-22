@@ -1,15 +1,15 @@
 import fs from "node:fs"
 import path from "node:path"
 import { getDataStore, getNode, nodeTypeOf } from "../datastore"
-import { store, type Action } from "../redux"
+import { store, type Action, type ActionMap, type ActionOf } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
-import { createContentDigest } from "../utils/content-digest"
 import { isSerializable, sanitize } from "../utils/serializable"
 import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
 import { runOnCreateNode, trackCascade, apiRunnerNode } from "../api-runner"
 import { createJobV2 } from "./jobs"
+import { deleteSitePageNode, resetSitePageNodes, sitePageNodeActions } from "../site-page-nodes"
 
 type ActionPlugin = { name: string; id?: string; version?: string; [key: string]: unknown }
 interface ActionOptions {
@@ -41,6 +41,7 @@ const reservedContextFields = [
 export function resetActionCaches() {
   typeOwners.clear()
   componentExistsCache.clear()
+  resetSitePageNodes()
 }
 
 function pluginDisplayName(plugin?: ActionPlugin | null) {
@@ -496,27 +497,7 @@ export function createPage(
     )
   }
 
-  // SitePage node
-  const { updatedAt: _u, ...nodeData } = internalPage
-  const sitePageNode: any = {
-    ...nodeData,
-    pageContext: internalPage.context,
-    id: `SitePage ${pagePath}`,
-    parent: null,
-    children: [],
-    internal: { type: "SitePage", contentDigest: "" },
-  }
-  delete sitePageNode.context
-  sitePageNode.internal.contentDigest = createContentDigest({
-    ...sitePageNode,
-    internal: undefined,
-  })
-  const ds = getDataStore()
-  const digest = sitePageNode.internal.contentDigest
-  const unchanged =
-    typeof ds.getNodeDigest === "function" ? ds.getNodeDigest(sitePageNode.id) === digest : false
-  const oldNode = unchanged ? undefined : getNode(sitePageNode.id)
-  const actions: Action[] = [
+  store.dispatch([
     {
       ...actionOptions,
       type: "CREATE_PAGE",
@@ -526,26 +507,9 @@ export function createPage(
       plugin,
       payload: internalPage,
     },
-  ]
-  if (unchanged || (oldNode && oldNode.internal.contentDigest === digest)) {
-    actions.push({
-      ...actionOptions,
-      type: "TOUCH_NODE",
-      plugin: { name: "internal-data-bridge" },
-      payload: sitePageNode.id,
-    })
-  } else {
-    sitePageNode.internal.owner = "internal-data-bridge"
-    sitePageNode.internal.counter = nextNodeCounter()
-    actions.push({
-      ...actionOptions,
-      type: "CREATE_NODE",
-      plugin: { name: "internal-data-bridge" },
-      oldNode,
-      payload: sitePageNode,
-    })
-  }
-  store.dispatch(actions)
+    // its SitePage node (once SitePage nodes are read)
+    ...sitePageNodeActions(internalPage, actionOptions, nextNodeCounter),
+  ])
 
   // onCreatePage for all other plugins (Gatsby's plugin-runner does this on CREATE_PAGE)
   const run = apiRunnerNode(
@@ -559,9 +523,7 @@ export function createPage(
 export function deletePage(page: { path: string; component?: string }) {
   if (!page?.path) return
   store.dispatch({ type: "DELETE_PAGE", payload: page })
-  const node = getNode(`SitePage ${page.path}`)
-  if (node)
-    store.dispatch({ type: "DELETE_NODE", plugin: { name: "internal-data-bridge" }, payload: node })
+  deleteSitePageNode(page.path)
 }
 
 let warnedSlices = false
@@ -601,20 +563,25 @@ export function createRedirect(redirect: Record<string, any>, plugin?: ActionPlu
 // Misc actions
 // ---------------------------------------------------------------------------
 
-const simple = (type: string) => (payload: unknown, plugin?: ActionPlugin | null) =>
-  store.dispatch({ type, plugin, payload })
+/** an action plugins dispatch with just a payload (unchecked: it comes from a plugin) */
+const simple =
+  <T extends "SET_PLUGIN_STATUS" | "SET_WEBPACK_CONFIG" | "REPLACE_WEBPACK_CONFIG">(type: T) =>
+  (payload: ActionMap[T]["payload"], plugin?: ActionPlugin | null) =>
+    store.dispatch({ type, plugin, payload } as ActionOf<T> as Action)
 
 const babelStageWarned = new Set<string>()
-const babelAction = (type: string) => (payload: any, plugin?: ActionPlugin | null) => {
-  const key = `${plugin?.name}:${type}`
-  if (!babelStageWarned.has(key)) {
-    babelStageWarned.add(key)
-    reporter.verbose(
-      `${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`,
-    )
+const babelAction =
+  <T extends "SET_BABEL_OPTIONS" | "SET_BABEL_PLUGIN" | "SET_BABEL_PRESET">(type: T) =>
+  (payload: ActionMap[T]["payload"], plugin?: ActionPlugin | null) => {
+    const key = `${plugin?.name}:${type}`
+    if (!babelStageWarned.has(key)) {
+      babelStageWarned.add(key)
+      reporter.verbose(
+        `${pluginDisplayName(plugin)} called ${type.toLowerCase()} – little-gatsby does not use Babel, the setting is recorded but has no effect.`,
+      )
+    }
+    store.dispatch({ type, plugin, payload } as ActionOf<T> as Action)
   }
-  store.dispatch({ type, plugin, payload })
-}
 
 const jobsV1Reported = new Set<string>()
 /** Gatsby's Jobs API v1 (deprecated since Gatsby 2 for createJobV2) only reported progress: a no-op here */

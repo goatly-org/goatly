@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
 import { actionsFor, freshState } from "./helpers"
-import { getNode, getNodesByType } from "../src/node/datastore"
+import { getDataStore, getNode, getNodesByType } from "../src/node/datastore"
 import { store, emitter } from "../src/node/redux"
 import { apiRunnerNode, waitForCascade } from "../src/node/api-runner"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -130,7 +130,7 @@ describe("actions", () => {
     expect(getNode("n")!.fields).toEqual({ slug: "/x/" })
   })
 
-  it("createPage creates SitePage nodes, applies trailing slashes and triggers onCreatePage", async () => {
+  it("createPage applies trailing slashes, triggers onCreatePage and has a SitePage node when read", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
     const component = path.join(dir, "page.tsx")
     fs.writeFileSync(component, "export default () => null")
@@ -145,6 +145,8 @@ describe("actions", () => {
     await waitForCascade()
     const page = store.getState().pages.get("/hello/")!
     expect(page.componentChunkName).toMatch(/^component---/)
+    // (created once something reads SitePage nodes, see site-page-nodes.test.ts)
+    expect(getDataStore().countNodes("SitePage")).toBe(0)
     expect(getNodesByType("SitePage").map((n) => n.path)).toEqual(["/hello/"])
     expect(pages).toEqual(["/hello/"])
     expect(events).toEqual(["/hello/"])

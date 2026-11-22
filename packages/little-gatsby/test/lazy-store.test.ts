@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
-import { getDataStore, setDataStore } from "../src/node/datastore"
+import { getDataStore, getNode as readNode, setDataStore } from "../src/node/datastore"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { emitter, getNodeChanges } from "../src/node/redux"
 import { nodeDigest } from "../src/node/build/incremental"
@@ -14,6 +14,7 @@ import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
 import { LogFileDataStore } from "../src/node/datastore/logfile"
+import { readSitePageNodes } from "../src/node/site-page-nodes"
 
 /**
  * The query engine's lazy path (node ids instead of node objects, used by the logfile store – the
@@ -201,77 +202,90 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       await ds!.close()
     })
 
-    it("touches unchanged nodes and pages without loading them", async () => {
-      const { ds } = await setup(lazyStore)
-      const store = ds as any
-      let loads = 0
-      const getNode = store.getNode.bind(store)
-      store.getNode = (id: string) => (loads++, getNode(id))
-      const component = path.join(dir, "page.tsx")
-      fs.writeFileSync(component, "export default () => null")
-      const { createPage } = actionsFor("pages", "createPages")
-      createPage({ path: "/a/", component, context: { x: 1 } })
-      loads = 0
-      // the same nodes and pages again (a warm build sourcing unchanged data)
-      const { createNode } = actionsFor()
-      await createNode(node("Author", "a1", { name: "Ada" }))
-      for (let i = 0; i < 50; i++)
-        await createNode(
-          node("Author", `a${i % 2 ? 2 : 1}`, i % 2 ? { name: "Grace" } : { name: "Ada" }),
+    // SitePage nodes not read (createPage creates none), or read (createPage creates them)
+    it.each(["lazy", "read"])(
+      "touches unchanged nodes and pages without loading them (SitePage nodes %s)",
+      async (sitePages) => {
+        const { ds } = await setup(lazyStore)
+        const store = ds as any
+        if (sitePages === "read") readSitePageNodes("a test")
+        let loads = 0
+        const getNode = store.getNode.bind(store)
+        store.getNode = (id: string) => (loads++, getNode(id))
+        const component = path.join(dir, "page.tsx")
+        fs.writeFileSync(component, "export default () => null")
+        const { createPage } = actionsFor("pages", "createPages")
+        createPage({ path: "/a/", component, context: { x: 1 } })
+        loads = 0
+        // the same nodes and pages again (a warm build sourcing unchanged data)
+        const { createNode } = actionsFor()
+        await createNode(node("Author", "a1", { name: "Ada" }))
+        for (let i = 0; i < 50; i++)
+          await createNode(
+            node("Author", `a${i % 2 ? 2 : 1}`, i % 2 ? { name: "Grace" } : { name: "Ada" }),
+          )
+        createPage({ path: "/a/", component, context: { x: 1 } })
+        expect(loads).toBe(0)
+        // changed: loaded and replaced
+        await createNode(node("Author", "a1", { name: "Ada Lovelace" }))
+        createPage({ path: "/a/", component, context: { x: 2 } })
+        expect(loads).toBeGreaterThan(0)
+        expect(getNode("a1").name).toBe("Ada Lovelace")
+        expect(store.getNodeIdsByType("SitePage")).toEqual(
+          sitePages === "read" ? ["SitePage /a/"] : [],
         )
-      createPage({ path: "/a/", component, context: { x: 1 } })
-      expect(loads).toBe(0)
-      // changed: loaded and replaced
-      await createNode(node("Author", "a1", { name: "Ada Lovelace" }))
-      createPage({ path: "/a/", component, context: { x: 2 } })
-      expect(loads).toBeGreaterThan(0)
-      expect(getNode("a1").name).toBe("Ada Lovelace")
-      expect(getNode("SitePage /a/").pageContext).toEqual({ x: 2 })
-      await ds!.close()
-    })
+        // (created when read, like a plugin reads them)
+        expect(readNode("SitePage /a/")!.pageContext).toEqual({ x: 2 })
+        await ds!.close()
+      },
+    )
 
-    it("keeps id lists, indexes and projections of a type while pages are created", async () => {
-      const { ds, schema } = await setup(lazyStore)
-      const store = ds as any
-      const component = path.join(dir, "page.tsx")
-      fs.writeFileSync(component, "export default () => null")
-      const { createPage } = actionsFor("pages", "createPages")
-      const queries = [
-        `query($v: Int) { allPost(filter: { views: { gt: $v } }, sort: { date: DESC }, limit: 3) { totalCount nodes { id } } }`,
-        `query($slug: String) { allPost(filter: { slug: { eq: $slug } }) { nodes { id } } }`,
-      ]
-      const runQueries = async (i: number) => {
-        const out: unknown[] = []
-        for (const source of queries) {
-          const result = await graphql({
-            schema,
-            source,
-            variableValues: { v: 50 + i, slug: `/post-${i}/` },
-            contextValue: createGraphQLContext("/page"),
-          })
-          out.push(result.errors ?? result.data)
+    it.each(["lazy", "read"])(
+      "keeps id lists, indexes and projections of a type while pages are created (SitePage nodes %s)",
+      async (sitePages) => {
+        const { ds, schema } = await setup(lazyStore)
+        const store = ds as any
+        if (sitePages === "read") readSitePageNodes("a test")
+        const component = path.join(dir, "page.tsx")
+        fs.writeFileSync(component, "export default () => null")
+        const { createPage } = actionsFor("pages", "createPages")
+        const queries = [
+          `query($v: Int) { allPost(filter: { views: { gt: $v } }, sort: { date: DESC }, limit: 3) { totalCount nodes { id } } }`,
+          `query($slug: String) { allPost(filter: { slug: { eq: $slug } }) { nodes { id } } }`,
+        ]
+        const runQueries = async (i: number) => {
+          const out: unknown[] = []
+          for (const source of queries) {
+            const result = await graphql({
+              schema,
+              source,
+              variableValues: { v: 50 + i, slug: `/post-${i}/` },
+              contextValue: createGraphQLContext("/page"),
+            })
+            out.push(result.errors ?? result.data)
+          }
+          return out
         }
-        return out
-      }
-      await runQueries(0)
-      const scans: string[] = []
-      const iterate = store.iterateNodesByType.bind(store)
-      store.iterateNodesByType = (t: string) => (scans.push(t), iterate(t))
-      // createPages: a query (with other values) per page, each followed by createPage
-      const results: unknown[] = []
-      for (let i = 1; i < 20; i++) {
-        results.push(await runQueries(i))
-        createPage({ path: `/p${i}/`, component, context: { i } })
-      }
-      expect(scans).toEqual([])
-      // the same results as a fresh engine
-      clearQueryEngineCaches()
-      for (let i = 1; i < 20; i++) {
+        await runQueries(0)
+        const scans: string[] = []
+        const iterate = store.iterateNodesByType.bind(store)
+        store.iterateNodesByType = (t: string) => (scans.push(t), iterate(t))
+        // createPages: a query (with other values) per page, each followed by createPage
+        const results: unknown[] = []
+        for (let i = 1; i < 20; i++) {
+          results.push(await runQueries(i))
+          createPage({ path: `/p${i}/`, component, context: { i } })
+        }
+        expect(scans).toEqual([])
+        // the same results as a fresh engine
         clearQueryEngineCaches()
-        expect(await runQueries(i)).toEqual(results[i - 1])
-      }
-      await ds!.close()
-    })
+        for (let i = 1; i < 20; i++) {
+          clearQueryEngineCaches()
+          expect(await runQueries(i)).toEqual(results[i - 1])
+        }
+        await ds!.close()
+      },
+    )
 
     it("lists the ids of a type once per change of the type", async () => {
       const { ds, schema } = await setup(lazyStore)

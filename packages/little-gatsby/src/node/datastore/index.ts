@@ -30,8 +30,36 @@ export function getDataStore(): DataStore {
   return current
 }
 
-export const getNode = (id: string): Node | undefined =>
-  id == null ? undefined : current.getNode(id)
+/**
+ * Called before code reads SitePage nodes – while that has to be known (see `site-page-nodes.ts`:
+ * the nodes are only created once something can read them). Unset when nobody needs to know.
+ */
+let sitePageReads: ((read: string) => void) | null = null
+
+export function watchSitePageReads(fn: ((read: string) => void) | null) {
+  sitePageReads = fn
+}
+export function getSitePageReadWatcher() {
+  return sitePageReads
+}
+/** the id prefix of SitePage nodes (`SitePage <path>`) */
+export const SITE_PAGE_ID_PREFIX = "SitePage "
+/** reports a read of nodes of these types (queries, `nodeModel`) when it includes SitePage nodes */
+export function readingNodesOfTypes(typeNames: readonly string[]) {
+  if (sitePageReads !== null && typeNames.includes("SitePage"))
+    sitePageReads(`nodes of type ${typeNames.length > 1 ? typeNames.join(" | ") : "SitePage"}`)
+}
+/** reports a read of all nodes (they include SitePage nodes) */
+export function readingAllNodes(read: string) {
+  sitePageReads?.(read)
+}
+
+export const getNode = (id: string): Node | undefined => {
+  if (id == null) return undefined
+  if (sitePageReads !== null && typeof id === "string" && id.startsWith(SITE_PAGE_ID_PREFIX))
+    sitePageReads(`getNode("${id}")`)
+  return current.getNode(id)
+}
 /** a node's type – without loading the node when the store has a type index */
 export const nodeTypeOf = (id: string): string | undefined =>
   id == null
@@ -50,12 +78,16 @@ export const nodeTypeOf = (id: string): string | undefined =>
  */
 const lazyLists = () =>
   !isMainThread && current.lazy === true && typeof current.getNodeIdsByType === "function"
-export const getNodes = (): Node[] =>
-  lazyLists()
+export const getNodes = (): Node[] => {
+  readingAllNodes("getNodes()")
+  return lazyLists()
     ? lazyNodeList(current.getTypes().flatMap((type) => current.getNodeIdsByType!(type)))
     : current.getNodes()
-export const getNodesByType = (type: string): Node[] =>
-  lazyLists() ? lazyNodeList(current.getNodeIdsByType!(type)) : current.getNodesByType(type)
+}
+export const getNodesByType = (type: string): Node[] => {
+  if (type === "SitePage") readingNodesOfTypes([type])
+  return lazyLists() ? lazyNodeList(current.getNodeIdsByType!(type)) : current.getNodesByType(type)
+}
 
 const LIST_CHUNK = 500
 
@@ -115,5 +147,12 @@ export function lazyNodeList(ids: string[]): Node[] {
   })
 }
 export const getTypes = (): string[] => current.getTypes()
-export const countNodes = (type?: string) => current.countNodes(type)
-export const iterateNodesByType = (type: string) => current.iterateNodesByType(type)
+export const countNodes = (type?: string) => {
+  if (type === undefined) readingAllNodes("countNodes()")
+  else if (type === "SitePage") readingNodesOfTypes([type])
+  return current.countNodes(type)
+}
+export const iterateNodesByType = (type: string) => {
+  if (type === "SitePage") readingNodesOfTypes([type])
+  return current.iterateNodesByType(type)
+}

@@ -2,6 +2,9 @@ import fs from "node:fs"
 import path from "node:path"
 import {
   Kind,
+  getNamedType,
+  isAbstractType,
+  isObjectType,
   parse,
   print,
   validate,
@@ -10,6 +13,10 @@ import {
   type DefinitionNode,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLNamedType,
+  type GraphQLSchema,
+  type ValidationContext,
+  type ValidationRule,
 } from "../gql"
 import { store } from "../redux"
 import { reporter } from "../reporter"
@@ -18,6 +25,7 @@ import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
+import { readSitePageNodes } from "../site-page-nodes"
 import { updateGraphQLEnv } from "./graphql-env"
 
 /** files warned about an exported query outside a page component (once per process) */
@@ -55,6 +63,38 @@ export interface CompiledQueries {
 }
 
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
+
+/**
+ * A validation rule that finds the selections of SitePage nodes: fields of type SitePage (e.g.
+ * `allSitePage { nodes }`, `sitePage`, a link to a page), fields of SitePage (e.g. in
+ * `parent { ... on SitePage { path } }`), and root fields over an interface or union that includes
+ * SitePage. (Other abstract fields, e.g. `parent`, read nodes by id: such reads are found when they
+ * happen.)
+ */
+function sitePageSelections(
+  schema: GraphQLSchema,
+  onFound: () => void,
+): ValidationRule | undefined {
+  const sitePage = schema.getType("SitePage")
+  if (!sitePage || !isObjectType(sitePage)) return undefined
+  const queryType = schema.getQueryType()
+  const includesSitePage = (type: GraphQLNamedType) =>
+    type === sitePage || (isAbstractType(type) && schema.isSubType(type, sitePage))
+  return (context: ValidationContext) => ({
+    Field() {
+      const type = context.getType()
+      if (!type) return
+      const named = getNamedType(type)
+      const parent = context.getParentType()
+      if (named === sitePage || parent === sitePage) onFound()
+      else if (parent === queryType) {
+        // (a connection: the type of its nodes)
+        const nodes = isObjectType(named) ? named.getFields().nodes : undefined
+        if (includesSitePage(nodes ? getNamedType(nodes.type) : named)) onFound()
+      }
+    },
+  })
+}
 
 interface ParsedTag extends ExtractedTag {
   file: string
@@ -236,7 +276,9 @@ export async function compileFiles(
       kind: Kind.DOCUMENT,
       definitions: [...doc.definitions, ...extraDefs],
     }
-    const errors = validate(schema, fullDoc, rules)
+    let selectsSitePages = false
+    const findSitePages = sitePageSelections(schema, () => (selectsSitePages = true))
+    const errors = validate(schema, fullDoc, findSitePages ? [...rules, findSitePages] : rules)
     if (errors.length) {
       reporter.panicOnBuild({
         id: "85923",
@@ -247,6 +289,8 @@ export async function compileFiles(
       result.errors++
       return undefined
     }
+    // (the nodes exist before the query runs, also in query workers)
+    if (selectsSitePages) readSitePageNodes(`the ${tag.kind} query of ${tag.file}`)
     return extraDefs.length ? `${tag.text}\n${extraDefs.map((d) => print(d)).join("\n")}` : tag.text
   }
 

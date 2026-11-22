@@ -5,7 +5,8 @@ import { PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
 
 /**
  * `internal-data-bridge`: creates Site, SiteBuildMetadata and SitePlugin nodes
- * and defines their types (SitePage nodes are created by the createPage action).
+ * and defines their types (the SitePage nodes of the pages are created once they are read, see
+ * site-page-nodes.ts).
  */
 export function createDataBridgePlugin(): InternalPluginDefinition {
   return {

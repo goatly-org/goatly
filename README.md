@@ -434,7 +434,16 @@ gatsby develop  [-H host] [-p port]     # dev server with SSR + HMR, GraphiQL at
 gatsby build    [--prefix-paths]        # static build into public/
 gatsby serve    [-p port]               # serve public/ (client-only routes + 404 pages)
 gatsby clean                            # delete .cache and public
+gatsby info     [--json]                # environment report for bug reports
+gatsby --version
 ```
+
+`gatsby info` prints the little-gatsby, runtime and OS versions, memory and the heap limit (and where
+it comes from), the site's gatsby-* files, the size of `.cache` and `public`, the installed versions
+of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in `package.json`, and
+the `LITTLE_GATSBY_*` / `NODE_OPTIONS` settings. It doesn't load gatsby-config, prints the home
+directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
+pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
@@ -480,6 +489,18 @@ Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do n
 elemMatch`), Gatsby 5 nested `sort`, `distinct`/`group`/`min`/`max`/`sum`, `pageInfo`, Node interfaces,
 third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `getNodesByIds`, …),
 `info.originalResolver` and fragments.
+
+**SitePage nodes** (`allSitePage`, `sitePage`) are created once something reads them: a page or static
+query that selects them, a query or `nodeModel` read of them in a plugin (e.g. gatsby-plugin-sitemap in
+`onPostBuild`), `getNode("SitePage …")`, `getNodesByType("SitePage")`, `getNodes()` or a node action on
+one of them. Until then `createPage` creates none: sites that never read them save a content digest and
+a datastore write per page (a touch on warm builds). The first read creates the nodes of all pages
+created so far, in page order, before it is answered, and a build after one that read them creates them
+from the start. Query workers can't create them: pages whose queries read them there (e.g. through a
+resolver calling `nodeModel.findAll({ type: "SitePage" })`) are built again once the main thread created
+them, in query workers when there are many. As before, `onCreateNode` is not called for SitePage nodes.
+For a plugin that reads them in a way little-gatsby doesn't notice (e.g. `emitter` events of SitePage
+nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
 
 **SSR APIs** (`gatsby-ssr`): `onRenderBody`, `onPreRenderHTML`, `replaceRenderer`, `wrapRootElement`,
 `wrapPageElement`, and custom `src/html.js`.
