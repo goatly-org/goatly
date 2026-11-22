@@ -103,7 +103,10 @@ function PageRenderer({
   nav: NavigateFn
 }) {
   const props = pageProps(location, pageResources, nav)
-  const element = createElement(pageResources.component, props as any)
+  // keyed by the page's path, like Gatsby: pages that share a component (a template, a collection
+  // route) mount it anew instead of keeping the previous page's state. (Not a client-only route's
+  // URLs: they share the page's matchPath. wrapPageElement – e.g. a layout – is not remounted.)
+  const element = createElement(pageResources.component, { ...props, key: props.path } as any)
   return wrapElement(runner, "wrapPageElement", element, { props })
 }
 
