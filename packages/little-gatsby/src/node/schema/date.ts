@@ -1,11 +1,10 @@
 import { createRequire } from "node:module"
-import dayjs, { type Dayjs } from "dayjs"
+import dayjs from "dayjs"
 import advancedFormat from "dayjs/plugin/advancedFormat.js"
-import dayOfYear from "dayjs/plugin/dayOfYear.js"
 import isoWeek from "dayjs/plugin/isoWeek.js"
 import localizedFormat from "dayjs/plugin/localizedFormat.js"
-import preParsePostFormat from "dayjs/plugin/preParsePostFormat.js"
 import relativeTime from "dayjs/plugin/relativeTime.js"
+import timezone from "dayjs/plugin/timezone.js"
 import utc from "dayjs/plugin/utc.js"
 import weekOfYear from "dayjs/plugin/weekOfYear.js"
 import weekYear from "dayjs/plugin/weekYear.js"
@@ -15,15 +14,15 @@ dayjs.extend(utc)
 dayjs.extend(advancedFormat)
 dayjs.extend(localizedFormat)
 dayjs.extend(relativeTime)
+// advancedFormat's w/W/gggg/GGGG and z/zzz tokens throw without these
 dayjs.extend(weekOfYear)
 dayjs.extend(isoWeek)
 dayjs.extend(weekYear)
-dayjs.extend(dayOfYear)
-dayjs.extend(preParsePostFormat)
+dayjs.extend(timezone)
 
 // Gatsby's exact ISO 8601 format list (gatsby 5.16 schema/types/date.ts). Gatsby parses dates
 // with moment, strictly against this list. parseDate below accepts exactly the same strings, so
-// little-gatsby infers Date fields and reports "Invalid date" exactly like Gatsby.
+// little-gatsby infers Date fields and tells valid from invalid dates exactly like Gatsby.
 const ISO_8601_FORMAT = [
   "YYYY",
   "YYYY-MM",
@@ -290,113 +289,22 @@ export function parseDate(input: string): number {
   return NaN
 }
 
-// ---- locales -------------------------------------------------------------------------------
+// ---- formatting ----------------------------------------------------------------------------
 
 const require = createRequire(import.meta.url)
 const DAYJS_LOCALES = new Set<string>(
   (require("dayjs/locale.json") as Array<{ key: string }>).map((l) => l.key),
 )
 
-// Only locale-shaped names are considered ("_" as in de_DE and 1-letter prefixes as in x-pseudo
-// are valid), and only names from dayjs' own locale list are ever loaded, so a GraphQL `locale`
-// argument can never reach an arbitrary file.
-const LOCALE_RE = /^[a-z]{1,3}([-_][a-z0-9]{1,8})*$/i
-
 /**
- * The dayjs locale for a `locale` argument, resolved like moment (which Gatsby uses) does:
- * lowercased, "_" read as "-", then the longest known prefix ("de-DE" → "de"); English otherwise.
+ * The dayjs locale for a `locale` argument; English when dayjs has no such locale. Only names
+ * from dayjs' own locale list are loaded, so the argument can never reach an arbitrary file.
  */
 function resolveLocale(locale: string | undefined): string {
-  if (typeof locale !== "string" || locale.length > 40 || !LOCALE_RE.test(locale)) return "en"
-  const parts = locale.toLowerCase().replace("_", "-").split("-")
-  // dayjs has no Kurmanji (moment's ku-kmr); its "ku" is Sorani, a different language and script
-  if (parts[0] === "ku" && parts[1] === "kmr") return "en"
-  for (let j = parts.length; j > 0; j--) {
-    const name = parts.slice(0, j).join("-")
-    if (DAYJS_LOCALES.has(name)) {
-      if (!dayjs.Ls[name]) require(`dayjs/locale/${name}.js`)
-      return name
-    }
-  }
-  return "en"
-}
-
-// ---- formatting ------------------------------------------------------------------------------
-// formatString uses moment's tokens (that is what Gatsby documents). dayjs implements most of
-// them; the rest are filled in here as [literal] text before dayjs formats the string.
-
-// moment's format tokenizer
-const MOMENT_TOKENS =
-  /(\[[^[]*\])|(\\)?(eHHmm|[Hh]mm(ss)?|Mo|MM?M?M?|Do|DDDo|DD?D?D?|ddd?d?|do?|w[o|w]?|W[o|W]?|Qo?|YYYYYY|YYYYY|YYYY|YY|gg(ggg?)?|GG(GGG?)?|e|E|a|A|hh?|HH?|kk?|mm?|ss?|S{1,9}|x|X|zz?|ZZ?|LTS|LT|LL?L?L?|l{1,4}|.)/g
-
-const DAYJS_TOKENS = new Set(
-  "YY YYYY M MM MMM MMMM D DD Do d dd ddd dddd H HH h hh k kk a A m mm s ss SSS Z ZZ Q w ww W WW X x hmm hmmss Hmm Hmmss LT LTS L LL LLL LLLL l ll lll llll".split(
-    " ",
-  ),
-)
-
-const pad = (n: number, width: number) =>
-  (n < 0 ? "-" : "") + String(Math.abs(n)).padStart(width, "0")
-
-function ordinal(d: Dayjs, n: number, period: string): string {
-  // dayjs' types omit the period argument that its (moment-derived) locales accept
-  const localeOrdinal = (dayjs.Ls[d.locale()] ?? dayjs.Ls.en)!.ordinal as (
-    n: number,
-    p: string,
-  ) => string
-  const out = String(localeOrdinal(n, period))
-  return out.startsWith("[") ? out.slice(1, -1) : out
-}
-
-/** Values for the moment tokens dayjs does not have. */
-const EXTRA_TOKENS: Record<string, (d: Dayjs) => string | number> = {
-  Mo: (d) => ordinal(d, d.month() + 1, "M"),
-  Qo: (d) => ordinal(d, Math.ceil((d.month() + 1) / 3), "Q"),
-  DDD: (d) => d.dayOfYear(),
-  DDDD: (d) => pad(d.dayOfYear(), 3),
-  DDDo: (d) => ordinal(d, d.dayOfYear(), "DDD"),
-  do: (d) => ordinal(d, d.day(), "d"),
-  wo: (d) => ordinal(d, d.week(), "w"),
-  Wo: (d) => ordinal(d, d.isoWeek(), "W"),
-  e: (d) => (d.day() + 7 - (dayjs.Ls[d.locale()]?.weekStart ?? 0)) % 7,
-  E: (d) => d.isoWeekday(),
-  Y: (d) => (d.year() <= 9999 ? pad(d.year(), 4) : `+${d.year()}`),
-  YYYYY: (d) => pad(d.year(), 5),
-  YYYYYY: (d) => (d.year() >= 0 ? "+" : "") + pad(d.year(), 6),
-  gg: (d) => pad(d.weekYear() % 100, 2),
-  gggg: (d) => pad(d.weekYear(), 4),
-  GGGG: (d) => pad(d.isoWeekYear(), 4),
-  ggggg: (d) => pad(d.weekYear(), 5),
-  GG: (d) => pad(d.isoWeekYear() % 100, 2),
-  GGGGG: (d) => pad(d.isoWeekYear(), 5),
-  eHHmm: (d) => `${EXTRA_TOKENS.e!(d)}${pad(d.hour(), 2)}${pad(d.minute(), 2)}`,
-  S: (d) => Math.trunc(d.millisecond() / 100),
-  SS: (d) => pad(Math.trunc(d.millisecond() / 10), 2),
-  z: () => "UTC",
-  zz: () => "Coordinated Universal Time",
-}
-for (let n = 4; n <= 9; n++)
-  EXTRA_TOKENS["S".repeat(n)] = (d) => pad(d.millisecond() * 10 ** (n - 3), n)
-
-/**
- * Rewrites a moment format string into one dayjs formats identically: moment-only tokens become
- * their value, and literal letters are escaped (other literal text is left as is, so that dayjs
- * locales still see e.g. "D MMMM" and pick the genitive month).
- */
-function toDayjsFormat(formatString: string, d: Dayjs): string {
-  let out = ""
-  for (const [token] of formatString.matchAll(MOMENT_TOKENS)) {
-    let text: string
-    if (DAYJS_TOKENS.has(token)) {
-      out += token
-      continue
-    } else if (Object.hasOwn(EXTRA_TOKENS, token)) text = String(EXTRA_TOKENS[token]!(d))
-    else if (token.length > 1 && token.startsWith("[")) text = token.slice(1, -1)
-    else text = token.replace(/\\/g, "")
-    // letters are dayjs tokens; "[" would start an escape ("]" alone prints as is)
-    out += text.replace(/\[|[A-Za-z]+/g, (run) => (run === "[" ? "[[]" : `[${run}]`))
-  }
-  return out
+  const name = typeof locale === "string" ? locale.toLowerCase() : "en"
+  if (!DAYJS_LOCALES.has(name)) return "en"
+  if (!dayjs.Ls[name]) require(`dayjs/locale/${name}.js`)
+  return name
 }
 
 export interface DateFormatArgs {
@@ -409,17 +317,13 @@ export interface DateFormatArgs {
 function formatWith(date: unknown, args: DateFormatArgs, locale: string): unknown {
   if (date == null) return date
   if (Array.isArray(date)) return date.map((d) => formatWith(d, args, locale))
-  const value = date instanceof Date ? date.getTime() : parseDate(String(date))
-  if (Number.isNaN(value)) return args.formatString || args.fromNow ? "Invalid date" : NaN
-  const d = dayjs.utc(value).locale(locale)
-  if (args.formatString) {
-    const format = toDayjsFormat(args.formatString, d)
-    return format ? d.format(format) : "" // dayjs formats "" as an ISO string
-  }
+  // strings are read like Gatsby reads them (invalid ones stay invalid instead of being guessed)
+  const d = dayjs
+    .utc(date instanceof Date ? date.getTime() : parseDate(String(date)))
+    .locale(locale)
+  if (args.formatString) return d.format(args.formatString)
   if (args.fromNow) return d.fromNow()
-  // moment reads unit names it does not know case-sensitively in lowercase ("H" is hours)
-  const unit = /^[HSY]$/.test(args.difference!) ? args.difference!.toLowerCase() : args.difference
-  return dayjs().diff(d, unit as dayjs.OpUnitType)
+  return dayjs().diff(d, args.difference as dayjs.OpUnitType)
 }
 
 const normalize = (date: unknown): unknown =>
@@ -431,7 +335,7 @@ const normalize = (date: unknown): unknown =>
         : date.toISOString()
       : date
 
-/** The `@dateformat` extension: Gatsby's `formatString` (moment tokens), `fromNow`, `difference` and `locale`. */
+/** The `@dateformat` extension (`formatString`, `fromNow`, `difference`, `locale`), via dayjs. */
 export function formatDate(date: unknown, args: DateFormatArgs): unknown {
   if (date == null) return date
   if (!args.formatString && !args.fromNow && !args.difference) return normalize(date)
