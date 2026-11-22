@@ -12,8 +12,7 @@ import { OpenError } from "./errors"
 export interface ExtractResult {
   /** written files, relative to dest ("/"-separated) */
   files: { name: string; size: number }[]
-  /** members not written, as named in the archive (cut to MAX_NAME), with the reason: the first
-   * MAX_SKIPPED */
+  /** the first MAX_SKIPPED members not written, as named in the archive (cut short), and why */
   skipped: { name: string; reason: string }[]
   /** the number of members not written, by reason (all of them) */
   skippedByReason: Record<string, number>
@@ -33,7 +32,7 @@ const MAX_META = 64 * 1024
 /** caps on the files and directories written, the members read, the skipped members kept */
 export const MAX_FILES = 1_000
 export const MAX_DIRS = 1_000
-export const MAX_MEMBERS = 1_000_000
+const MAX_MEMBERS = 1_000_000
 export const MAX_SKIPPED = 1_000
 /** skipped names are kept up to this length */
 const MAX_NAME = 256
@@ -179,16 +178,15 @@ class Output {
   }
 
   /**
-   * writes a member's bytes, then its mtime (seconds; so that the newest store is told by the
-   * archive's times, not the extraction's); a member over its declared size or the cap is removed
-   * and refused
+   * writes a member's bytes and its mtime (the newest store is told by the archive's times); a
+   * member over its declared size or the cap is removed and refused
    */
   async write(
     name: string,
     rel: string,
     declared: number,
     chunks: AsyncIterable<Buffer>,
-    mtime?: number,
+    mtime: number,
   ): Promise<boolean> {
     this.reserve(declared)
     if (this.result.files.length >= MAX_FILES)
@@ -205,7 +203,7 @@ class Output {
         while (at < chunk.length) at += fs.writeSync(opened.fd, chunk, at)
       }
       if (size !== declared) throw new Error(`${name}: ${size} bytes, ${declared} declared`)
-      if (mtime !== undefined && Number.isFinite(mtime) && mtime > 0)
+      if (mtime > 0)
         try {
           fs.futimesSync(opened.fd, mtime, mtime)
         } catch {}

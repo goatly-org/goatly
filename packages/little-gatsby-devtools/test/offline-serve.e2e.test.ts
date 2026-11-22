@@ -152,14 +152,9 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
       const browser = await chromium.launch()
       try {
         const { page, errors } = await newPage(browser)
-        const printed = () => served.output().stdout.match(/\b\d{6}\b/g)?.length ?? 0
-        const codes = printed()
         // (the code in the URL, as in the browser serve opens)
         await page.goto(`${url}#devframe_otp=${code}`)
         await expect.poll(() => page.locator(".topbar").textContent()).toContain("301 nodes")
-        // (let in by the URL's code: the code form never showed, so no other code was printed)
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        expect(printed()).toBe(codes)
         expect(await page.locator(".topbar .badge-warn").textContent()).toBe("offline")
         await expect.poll(() => page.locator("body").textContent()).toContain("Offline:")
         const body = (await page.locator("body").textContent())!

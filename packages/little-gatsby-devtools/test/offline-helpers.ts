@@ -153,10 +153,7 @@ export function expectUnchanged(before: Snapshot, target: string): void {
 export interface Member {
   name: string
   data?: Buffer | string
-  /**
-   * tar: "0" file, "1" hard link, "2" symlink, "3"/"4" devices, "5" directory, "6" fifo; "L" a GNU
-   * long name, "x" a pax header (their data: the name or records)
-   */
+  /** tar: "0" file, "1" hard link, "2" symlink, "3"/"4" devices, "5" directory, "6" fifo, "L" a long name */
   type?: string
   linkname?: string
   /** unix mode (zip: symlinks and devices are told by it) */
@@ -183,9 +180,6 @@ export function membersOf(dir: string, prefix = ""): Member[] {
   visit(dir, prefix)
   return out
 }
-
-/** tar types whose data follows the header */
-const DATA_TYPES = new Set(["0", "7", "L", "K", "x", "g"])
 
 function tarHeader(
   name: string,
@@ -221,7 +215,7 @@ export function packTar(members: Member[]): Buffer {
   for (const m of members) {
     const data = Buffer.from(m.data ?? "")
     const type = m.type ?? "0"
-    const carries = DATA_TYPES.has(type)
+    const carries = type === "0" || type === "L"
     blocks.push(tarHeader(m.name, carries ? data.length : 0, type, m.linkname, m.mtime))
     if (carries) blocks.push(pad512(data))
   }

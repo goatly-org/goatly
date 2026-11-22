@@ -74,41 +74,30 @@ export function blankStrings(code: string) {
 /** the 1-based line of an index in the code */
 export const lineOf = (code: string, index: number) => code.slice(0, index).split("\n").length
 
-/** node:fs, node:fs/promises, fs, fs/promises */
-export const FS_SPECIFIER = /^(node:)?fs(\/|$)/
-/** modules that run other code or processes */
-export const PROCESS_SPECIFIER = /^(node:)?(child_process|worker_threads|cluster|module|vm)$/
-
-export interface ImportRef {
-  index: number
-  /** `import type` / `export type`, or only `type` names */
-  typeOnly: boolean
-  /** the bindings (`fs`, `{ a, b as c }`, `* as x`; empty for `import "x"`) */
-  names: string
-  specifier: string
-  reexport: boolean
-}
-
 /** the static imports and re-exports (`export … from`) of the code (comments stripped) */
-export function importsOf(code: string): ImportRef[] {
-  const refs: ImportRef[] = []
-  for (const m of code.matchAll(
-    /^\s*(import|export)\s+(type\s+)?([^"'`;]*?)\s*from\s*["'`]([^"'`]+)["'`]/gm,
-  )) {
-    const names = m[3]!
-    const typeNames = /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names)
-    refs.push({
+export const importsOf = (code: string) =>
+  [
+    ...code.matchAll(
+      /^\s*(import|export)\s*(type\s+)?(?:([^"'`;]*?)\s*from\s*)?["'`]([^"'`]+)["'`]/gm,
+    ),
+  ].map((m) => {
+    const [, kind, type, names = "", specifier = ""] = m
+    return {
       index: m.index,
-      typeOnly: Boolean(m[2]) || typeNames,
+      text: names ? `${kind} ${names} from "${specifier}"` : `import "${specifier}"`,
+      // (`import type`, or only `type` names)
+      typeOnly: Boolean(type) || /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names),
       names,
-      specifier: m[4]!,
-      reexport: m[1] === "export",
-    })
-  }
-  for (const m of code.matchAll(/^\s*import\s*["'`]([^"'`]+)["'`]/gm))
-    refs.push({ index: m.index, typeOnly: false, names: "", specifier: m[1]!, reexport: false })
-  return refs
-}
+      specifier,
+      reexport: kind === "export",
+    }
+  })
+
+/** fs other than `import fs from "node:fs"`, or a module that runs other code or processes */
+export const forbiddenImport = ({ specifier, names, reexport }: ReturnType<typeof importsOf>[0]) =>
+  (/^(node:)?fs(\/|$)/.test(specifier) &&
+    (specifier !== "node:fs" || names !== "fs" || reexport)) ||
+  /^(node:)?(child_process|worker_threads|cluster|module|vm)$/.test(specifier)
 
 /**
  * Uses of fs other than `fs.member` (destructured, renamed, `fs[…]`, passed on) and the APIs that

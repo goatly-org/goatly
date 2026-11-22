@@ -574,15 +574,14 @@ function failUnreadable(ctx: Context, error: UnreadableNode): number {
 
 /** why serve could not listen (null: another error) */
 export function listenFailure(error: unknown, port: number | undefined): string | null {
-  const e = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown }
+  const e = error as { name?: unknown; code?: unknown; message?: unknown; cause?: Error }
   // (no free port found)
   if (e?.name === "GetPortError") return `cannot listen on localhost: ${String(e.message)}`
   // (devframe's DF0052 has the listen error as its cause)
   if (e?.code !== "DF0052") return null
-  const cause = e.cause as NodeJS.ErrnoException | undefined
-  if (cause?.code === "EADDRINUSE" && port !== undefined)
+  if ((e.cause as NodeJS.ErrnoException)?.code === "EADDRINUSE" && port !== undefined)
     return `port ${port} is in use (leave out --port for a free one)`
-  return `cannot listen on localhost${port === undefined ? "" : `:${port}`}: ${cause?.message ?? String(e.message)}`
+  return `cannot listen on localhost${port === undefined ? "" : `:${port}`}: ${e.cause?.message ?? String(e.message)}`
 }
 
 export const USAGE = `${NAME} ${pkg.version}: inspect a little-gatsby logfile node datastore saved on disk, read-only
@@ -747,9 +746,7 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
       fail(ctx, error.code, error.message)
       return EXIT.OPEN
     }
-    const coded = /^(BAD_INPUT|NOT_FOUND|DECODE_FAILED): (.*)$/s.exec(
-      String((error as Error)?.message),
-    )
+    const coded = /^(BAD_INPUT|NOT_FOUND): (.*)$/s.exec(String((error as Error)?.message))
     if (coded) {
       fail(ctx, coded[1]!, coded[2]!)
       return coded[1] === "BAD_INPUT" ? EXIT.USAGE : EXIT.PROBLEM

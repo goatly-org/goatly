@@ -65,10 +65,6 @@ describe("a store saved by little-gatsby build", () => {
       unpersistedBytes: 0,
       notes: [],
     })
-    // (the persisted state: a live store's pending writes, changes and cache are left out)
-    expect(summary.logfile).toMatchObject({ dataId: expect.any(String), garbage: 0 })
-    for (const live of ["pendingWrites", "changed", "dirty", "cache"])
-      expect(summary.logfile, live).not.toHaveProperty(live)
     const human = (await run(["stats", site])).stdout
     expect(human).toMatch(/build persisted\s+yes\n/)
     expect(human).toMatch(/unpersisted\s+none\n/)

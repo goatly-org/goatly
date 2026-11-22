@@ -82,7 +82,7 @@ type Core = {
  * the little-gatsby package of an installation: the directory itself, or its node_modules (up),
  * as little-gatsby or as `gatsby` (a site's drop-in install: its package.json names little-gatsby)
  */
-export function findCorePackage(dir: string): string | null {
+function findCorePackage(dir: string): string | null {
   const isCore = (pkgDir: string) => {
     try {
       return (
@@ -101,6 +101,16 @@ export function findCorePackage(dir: string): string | null {
   }
 }
 
+/** the version in a package.json (null: unknown) */
+function versionAt(file: () => string): string | null {
+  try {
+    const { version } = JSON.parse(fs.readFileSync(file(), "utf8"))
+    return typeof version === "string" ? version : null
+  } catch {
+    return null
+  }
+}
+
 /** the core of a module (throws NO_CORE without the read-only inspection API) */
 function coreOf(mod: { LogFileDataStore?: unknown }, version: string | null): Core {
   const Store = mod.LogFileDataStore as Core["LogFileDataStore"] | undefined
@@ -115,16 +125,11 @@ function coreOf(mod: { LogFileDataStore?: unknown }, version: string | null): Co
 
 /** loads the core of a package directory found by findCorePackage */
 async function loadCoreFrom(pkgDir: string): Promise<Core> {
-  let version: string | null = null
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"))
-    if (typeof pkg.version === "string") version = pkg.version
-  } catch {}
+  const pkgJson = path.join(pkgDir, "package.json")
   let mod: { LogFileDataStore?: unknown }
   try {
     // (the package's own exports, through a self-reference)
-    const from = createRequire(path.join(pkgDir, "package.json"))
-    mod = await import(pathToFileURL(from.resolve("little-gatsby/node")).href)
+    mod = await import(pathToFileURL(createRequire(pkgJson).resolve("little-gatsby/node")).href)
   } catch (error) {
     throw new OpenError(
       "NO_CORE",
@@ -133,7 +138,10 @@ async function loadCoreFrom(pkgDir: string): Promise<Core> {
     )
   }
   try {
-    return coreOf(mod, version)
+    return coreOf(
+      mod,
+      versionAt(() => pkgJson),
+    )
   } catch (error) {
     if (error instanceof OpenError) throw error
     throw new OpenError("NO_CORE", `${pkgDir}: ${(error as Error).message}`, { cause: error })
@@ -149,37 +157,25 @@ export async function loadCore(
   search: string[] = [],
   peer: () => Promise<{ LogFileDataStore?: unknown }> = () => import("little-gatsby/node"),
 ): Promise<Core> {
+  const where = "(as little-gatsby, or as gatsby installed as little-gatsby)"
   // (found by hand: require's resolution would also search NODE_PATH and global folders)
   if (dir) {
     const pkgDir = findCorePackage(dir)
     if (!pkgDir)
       throw new OpenError(
         "NO_CORE",
-        `little-gatsby could not be found in ${path.resolve(dir)} (as little-gatsby, or as gatsby installed as little-gatsby)`,
+        `little-gatsby could not be found in ${path.resolve(dir)} ${where}`,
       )
     return loadCoreFrom(pkgDir)
   }
-  let mod: { LogFileDataStore?: unknown } | undefined
   let peerError: unknown
   try {
-    mod = await peer()
+    const own = () => createRequire(import.meta.url).resolve("little-gatsby/package.json")
+    return coreOf(await peer(), versionAt(own))
   } catch (error) {
     peerError = error
   }
-  if (mod) {
-    let version: string | null = null
-    try {
-      const own = createRequire(import.meta.url).resolve("little-gatsby/package.json")
-      const pkg = JSON.parse(fs.readFileSync(own, "utf8"))
-      if (typeof pkg.version === "string") version = pkg.version
-    } catch {}
-    try {
-      return coreOf(mod, version)
-    } catch (error) {
-      peerError = error
-    }
-  }
-  const places = [...search, process.cwd()].map((d) => path.resolve(d))
+  const places = [...new Set([...search, process.cwd()].map((d) => path.resolve(d)))]
   for (const place of places) {
     const pkgDir = findCorePackage(place)
     if (pkgDir) return loadCoreFrom(pkgDir)
@@ -188,7 +184,7 @@ export async function loadCore(
   if (peerError instanceof OpenError) throw peerError
   throw new OpenError(
     "NO_CORE",
-    `little-gatsby could not be found next to little-gatsby-devtools or in ${[...new Set(places)].join(", ")} (as little-gatsby, or as gatsby installed as little-gatsby): install little-gatsby (the version that wrote the store), or pass --core <dir> (${(peerError as Error)?.message ?? peerError})`,
+    `little-gatsby could not be found next to little-gatsby-devtools or in ${places.join(", ")} ${where}: install little-gatsby (the version that wrote the store), or pass --core <dir> (${(peerError as Error)?.message ?? peerError})`,
     { cause: peerError },
   )
 }

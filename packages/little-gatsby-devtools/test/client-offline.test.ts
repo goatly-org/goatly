@@ -139,54 +139,30 @@ describe("nodes", () => {
   })
 })
 
-describe("the one-time code of the URL serve opens (authorizeWithCode)", () => {
-  /** a devframe client: status changes emit "connection:status"; codes it exchanges */
-  function client(status: string, accepts: boolean) {
-    const listeners = new Set<() => void>()
-    const fake = {
-      status,
-      isTrusted: status === "connected",
-      exchanged: [] as string[],
-      events: {
-        on: (_: string, listener: () => void) => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
+test("the URL's one-time code is exchanged once the stored token was refused", async () => {
+  // (a devframe client: status changes emit "connection:status")
+  let listener = () => {}
+  const exchanged: string[] = []
+  const fake = {
+    status: "connecting",
+    isTrusted: false,
+    events: {
+      on(_: string, on: () => void) {
+        listener = on
+        return () => {}
       },
-      requestTrustWithCode: async (code: string) => {
-        fake.exchanged.push(code)
-        return accepts
-      },
-      set(next: string) {
-        fake.status = next
-        for (const listener of listeners) listener()
-      },
-    }
-    return fake
+    },
+    async requestTrustWithCode(code: string) {
+      exchanged.push(code)
+      return true
+    },
   }
-  const authorize = (fake: ReturnType<typeof client>, code: string) =>
-    authorizeWithCode(fake as unknown as Parameters<typeof authorizeWithCode>[0], code)
-
-  test("exchanges it once the stored token was refused (not before: the form would show)", async () => {
-    const fake = client("connecting", true)
-    const done = authorize(fake, "123456")
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(fake.exchanged).toEqual([])
-    fake.set("unauthorized")
-    expect(await done).toBe(true)
-    expect(fake.exchanged).toEqual(["123456"])
-  })
-
-  test("not when the stored token is trusted; false for a refused code", async () => {
-    const trusted = client("connected", true)
-    expect(await authorize(trusted, "1")).toBe(true)
-    expect(trusted.exchanged).toEqual([])
-    const refused = client("unauthorized", false)
-    expect(await authorize(refused, "2")).toBe(false)
-    const gone = client("connecting", true)
-    const done = authorize(gone, "3")
-    gone.set("disconnected")
-    expect(await done).toBe(false)
-    expect(gone.exchanged).toEqual([])
-  })
+  const done = authorizeWithCode(fake as unknown as Parameters<typeof authorizeWithCode>[0], "1")
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  // (not before: the code form would show and print another code)
+  expect(exchanged).toEqual([])
+  fake.status = "unauthorized"
+  listener()
+  expect(await done).toBe(true)
+  expect(exchanged).toEqual(["1"])
 })

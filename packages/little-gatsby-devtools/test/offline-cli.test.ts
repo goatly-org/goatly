@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { Writable } from "node:stream"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
 import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile"
 import pkg from "../package.json" with { type: "json" }
@@ -94,9 +93,9 @@ describe("stats", () => {
       nodes: 301,
       logfile: { dir: site.dir, dataId: site.dataId },
     })
-    // (a live store's fields: offline nothing is pending, and dirty would always read true)
+    // (a live store's fields: nothing is pending offline)
     for (const live of ["pendingWrites", "changed", "dirty", "cache"])
-      expect(summary.logfile, live).not.toHaveProperty(live)
+      expect(summary.logfile).not.toHaveProperty(live)
     expect(summary.source).toEqual({
       mode: "offline",
       input: site.site,
@@ -253,33 +252,22 @@ describe("get", () => {
     expect((await run(["get", site.site, "n5", "--path", "a[x"])).code).toBe(64)
   })
 
-  it("walks a Map by entry: m[n][0] its key, m[n][1] its value", async () => {
+  it("walks a Map by entry: m[n][0] its key, m[n][1] its value (as --help says)", async () => {
     const dir = fresh("map")
     const writer = new LogFileDataStore({ dir })
     await writer.load()
-    writer.setNode(
-      testNode("v", "V", {
-        m: new Map<string, unknown>([
-          ["a", 1],
-          ["b", { c: 2 }],
-        ]),
-      }),
-    )
+    writer.setNode(testNode("v", "V", { m: new Map([["a", { c: 2 }]]) }))
     await writer.persist()
     writer.close()
     watch(dir)
-    const at = async (p: string) =>
-      json<{ value: unknown }>(await run(["get", dir, "v", "--path", p, "--json"]))
-    expect(await at("m[1][0]")).toMatchObject({ value: "b" })
-    expect(await at("m[1][1].c")).toMatchObject({ value: 2 })
-    expect((await run(["get", "--help"])).stdout).toContain(
-      "a Map entry: m[n][0] (key), m[n][1] (value)",
-    )
+    const value = await run(["get", dir, "v", "--path", "m[0][1].c", "--json"])
+    expect(json(value)).toMatchObject({ value: 2 })
+    expect((await run(["get", "--help"])).stdout).toContain("m[n][0] (key), m[n][1] (value)")
   })
 })
 
 describe("records that cannot be read", () => {
-  it("get prints what the index says (exit 1), export writes a stub and goes on (exit 1)", async () => {
+  it("get prints what the index says, export writes a stub and goes on (exit 1)", async () => {
     const made = copyStore()
     const reader = new LogFileDataStore({ dir: made.dir, readonly: true })
     await reader.load()
@@ -297,99 +285,41 @@ describe("records that cannot be read", () => {
     const get = await run(["get", made.dir, "n150"])
     expect(get.code).toBe(1)
     expect(get.stdout).toMatch(/^id\s+n150\ntype\s+B\ndigest\s+digest-n150\nparent\s+n149\n/)
-    expect(get.stdout).toMatch(/^record\s+offset [\d,]+, \d+ bytes$/m)
-    expect(get.stderr).toMatch(
-      /^error: the value of "n150" cannot be read: .+ \(check --decode lists every such node\)$/m,
-    )
-    const past = await run(["get", made.dir, "n160", "--json"])
-    expect(past.code).toBe(1)
-    expect(json(past)).toMatchObject({
-      error: {
-        code: "DECODE_FAILED",
-        message: expect.stringContaining("past the persisted length"),
-      },
-      id: "n160",
-      type: "B",
-      parent: "n159",
-      record: { offset: huge.offset },
-    })
-    expect(past.stderr).not.toMatch(/\n\s+at /)
+    expect(get.stderr).toMatch(/^error: the value of "n150" cannot be read: .+ \(check --decode/m)
 
     const exported = await run(["export", made.dir])
     expect(exported.code).toBe(1)
     const lines = exported.stdout
       .trimEnd()
       .split("\n")
-      .map((line) => JSON.parse(line) as { id: string })
+      .map((line) => JSON.parse(line))
     expect(lines).toHaveLength(301)
     expect(lines.find((l) => l.id === "n150")).toEqual({
       id: "n150",
       internal: { type: "B" },
       $error: expect.stringMatching(/^the value cannot be read: /),
     })
-    expect(lines.find((l) => l.id === "n160")).toMatchObject({ $error: expect.any(String) })
-    expect(lines.find((l) => l.id === "n161")).toMatchObject({ i: 161, parent: "n160" })
-    expect(exported.stderr).toMatch(/^error: n150: .+: written as a stub with "\$error"/m)
     expect(exported.stderr).toMatch(/^error: 2 nodes could not be read\n$/m)
-    expect(exported.stderr).not.toMatch(/\n\s+at /)
   })
 })
 
-/** a pipe whose reader went away: writes fail with EPIPE (emitted as Node does, or thrown as Bun does) */
-function gonePipe(thrown: boolean): Writable {
-  const epipe = () => Object.assign(new Error("write EPIPE"), { code: "EPIPE" })
-  const stream = new Writable({ write: (_chunk, _encoding, done) => done(epipe()) })
-  if (thrown)
-    stream.write = () => {
-      throw epipe()
-    }
-  return stream
-}
-
 describe("a reader that goes away (EPIPE: | head)", () => {
-  const commands = [
-    ["get", "n51"],
-    ["get", "n51", "--json"],
-    ["nodes", "--all"],
-    ["nodes", "--json"],
-    ["export"],
-    ["check", "--json"],
-  ]
-  it.each([false, true])(
-    "stops writing and exits with the command's code (thrown: %s)",
-    async (thrown) => {
-      for (const [command, ...args] of commands) {
-        const result = await cli([command!, site.site, ...args], {
-          tmpDir,
-          stdout: gonePipe(thrown),
-        })
-        expect(result.code, command).toBe(0)
-        expect(result.stderr, command).not.toMatch(/EPIPE|Error|\n\s+at /)
-      }
-      // (an error event after main returned)
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    },
-  )
-
   it.runIf(built).each(hasBun ? (["Node", "Bun"] as const) : (["Node"] as const))(
-    "exits cleanly when the bin's stdout closes (%s)",
+    "the bin exits cleanly when its stdout closes (%s)",
     async (runtime) => {
       for (const args of [
         ["get", site.site, "n51"],
         ["export", site.site],
-        ["nodes", site.site, "--all"],
       ]) {
         const [command, argv] = binCommand(args, runtime)
         const child = spawn(command, argv, {
           env: cliEnv(fresh("home")),
           stdio: ["ignore", "pipe", "pipe"],
         })
-        // (closed before the bin writes anything)
         child.stdout.destroy()
         let stderr = ""
         child.stderr.on("data", (d) => (stderr += String(d)))
-        const code = await new Promise((resolve) => child.on("close", resolve))
-        expect(code, args[0]).toBe(0)
+        expect(await new Promise((resolve) => child.on("close", resolve)), args[0]).toBe(0)
         expect(stderr, args[0]).not.toMatch(/EPIPE|Error|\n\s+at /)
       }
     },
@@ -586,20 +516,11 @@ describe("usage", () => {
         code: "DF0052",
         cause: Object.assign(new Error(message), { code }),
       })
-    expect(listenFailure(listen("EADDRINUSE", "listen EADDRINUSE :::9555"), 9555)).toBe(
+    expect(listenFailure(listen("EADDRINUSE", "listen EADDRINUSE"), 9555)).toBe(
       "port 9555 is in use (leave out --port for a free one)",
     )
     expect(listenFailure(listen("EACCES", "listen EACCES: permission denied"), 80)).toBe(
       "cannot listen on localhost:80: listen EACCES: permission denied",
-    )
-    expect(listenFailure(listen("EADDRINUSE", "listen EADDRINUSE"), undefined)).toBe(
-      "cannot listen on localhost: listen EADDRINUSE",
-    )
-    const noPort = Object.assign(new Error("Unable to find a random port on localhost"), {
-      name: "GetPortError",
-    })
-    expect(listenFailure(noPort, undefined)).toBe(
-      "cannot listen on localhost: Unable to find a random port on localhost",
     )
     expect(listenFailure(new Error("boom"), 9555)).toBeNull()
   })

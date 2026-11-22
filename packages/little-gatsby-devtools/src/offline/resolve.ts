@@ -136,17 +136,11 @@ function logfileHit(dir: string, follow: boolean) {
 function sqliteHit(file: string, follow: boolean) {
   if (!isFile(file, follow)) return null
   const dir = path.dirname(file)
-  let mtimeMs: number
-  try {
-    mtimeMs = fs.lstatSync(file).mtimeMs
-  } catch (error) {
-    throw unreadable(file, error)
-  }
   return {
     kind: "sqlite",
     file,
     cacheRoot: path.basename(dir) === "data" ? path.dirname(dir) : null,
-    mtimeMs,
+    mtimeMs: fs.lstatSync(file).mtimeMs,
   } satisfies StoreHit
 }
 

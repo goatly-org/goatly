@@ -16,10 +16,7 @@ export interface Connection {
   client: DevframeRpcClient
   /** typed by the contract (the devframe client is typed by its own registry) */
   call: Call
-  /**
-   * the one-time code of the page URL (the browser `serve` opens) being exchanged: resolves with
-   * whether it let this browser in (null: none)
-   */
+  /** the page URL's one-time code (as `serve` opens it) being exchanged: whether it let us in */
   authorizing: Promise<boolean> | null
 }
 
@@ -36,18 +33,15 @@ export async function connect(): Promise<Connection> {
   }
 }
 
-type AuthClient = Pick<
-  DevframeRpcClient,
-  "status" | "isTrusted" | "events" | "requestTrustWithCode"
->
-
 /**
- * Exchanges the URL's one-time code once devframe has tried the stored token (exchanging it
- * earlier, that refusal would arrive after it); resolves with whether the browser is trusted. Our
- * own exchange: while devframe's runs, the client is "unauthorized", and the code form would ask
- * the server to print another code.
+ * Exchanges the URL's one-time code once devframe has tried the stored token (else that refusal
+ * would arrive after it); resolves with whether the browser is trusted. Ours, not devframe's: while
+ * that runs the client is "unauthorized", and the code form would have another code printed.
  */
-export async function authorizeWithCode(client: AuthClient, code: string): Promise<boolean> {
+export async function authorizeWithCode(
+  client: Pick<DevframeRpcClient, "status" | "isTrusted" | "events" | "requestTrustWithCode">,
+  code: string,
+): Promise<boolean> {
   if (client.status === "connecting")
     await new Promise<void>((resolve) => {
       const off = client.events.on("connection:status", () => {

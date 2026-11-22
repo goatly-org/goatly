@@ -35,7 +35,7 @@ export type OfflineSummary = Omit<Summary, "logfile"> & {
 /** the panel's summary (source, counts, types, the logfile store's bytes and files) */
 export function stats(target: QueryTarget): OfflineSummary {
   const summary = target.handlers.summary()
-  if (!summary.logfile || summary.source.mode !== "offline") return summary
+  if (!summary.logfile) return summary
   const { pendingWrites: _p, changed: _c, dirty: _d, cache: _cache, ...logfile } = summary.logfile
   return { ...summary, logfile }
 }
