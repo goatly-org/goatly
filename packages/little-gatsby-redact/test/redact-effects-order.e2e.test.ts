@@ -172,8 +172,9 @@ const MOUNT = `L+G1 L+C1 L+G2 L+G3 L+C2 L+C3 L+P L+S L+x.child L+x L+y.child L+y
 
 /** what React 19 logs: the page after hydration, then after clicking each button */
 const REACT = {
-  // AfterPage (rendered by wrapRootElement after the page) and onInitialClientRender come last
-  hydrate: log(`${MOUNT} AFTER_PAGE onInitialClientRender`),
+  // AfterPage (rendered by wrapRootElement after the page), then onRouteUpdate (the first page's,
+  // like Gatsby) and onInitialClientRender come last
+  hydrate: log(`${MOUNT} AFTER_PAGE onRouteUpdate onInitialClientRender`),
   // only the components whose dependencies changed: cleanups, then effects, child first
   a: log("L-G1 L-P L+G1 L+P -G1 -pair1 -pair2 -P +G1 +pair1 +pair2 +P"),
   b: log("L-C1 L-C3 L-S L+C1 L+C3 L+S -C1 -C3 -S +C1 +C3 +S"),

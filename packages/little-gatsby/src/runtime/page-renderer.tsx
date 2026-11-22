@@ -26,6 +26,7 @@ export function PageRenderer(props: { location?: any; [key: string]: unknown }) 
     params,
     path: resources.page.matchPath || resources.page.path,
   }
-  const element = createElement(resources.component, pageProps)
+  // (keyed like the app's page element: another page of the same component mounts anew)
+  const element = createElement(resources.component, { ...pageProps, key: pageProps.path })
   return runner ? wrapElement(runner, "wrapPageElement", element, { props: pageProps }) : element
 }

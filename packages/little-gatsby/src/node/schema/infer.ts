@@ -101,6 +101,8 @@ export interface TypeMetadata {
   /** parent node types (for childOf) */
   parentTypes: Set<string>
   mediaTypes: Set<string>
+  /** the nodes were not read (a `@dontInfer` type): only `nodeCount` is set */
+  countOnly?: true
 }
 
 /** the types of the parents of a type's nodes (from the store's indexes when it has them) */
@@ -120,6 +122,22 @@ export function collectParentTypes(typeName: string): Set<string> {
     if (type) types.add(type)
   }
   return types
+}
+
+/**
+ * Metadata of a type that is not inferred (`@dontInfer`), without reading its nodes. Like Gatsby
+ * (since v3), such a type gets no inferred `childOf` (children fields need `@childOf`) and its
+ * nodes' media types are not observed (only `@mimeTypes` counts).
+ */
+export function countTypeMetadata(typeName: string): TypeMetadata {
+  return {
+    typeName,
+    fields: {},
+    nodeCount: getDataStore().countNodes(typeName),
+    parentTypes: new Set(),
+    mediaTypes: new Set(),
+    countOnly: true,
+  }
 }
 
 export function collectTypeMetadata(typeName: string): TypeMetadata {

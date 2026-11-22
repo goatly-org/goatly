@@ -18,3 +18,17 @@ exports.shouldUpdateScroll = ({ prevRouterProps, routerProps }) => {
   const decision = window.sessionStorage.getItem("ks-scroll-decision")
   return decision === null ? undefined : JSON.parse(decision)
 }
+
+// e2e: records the calls (also the first page's, without a previous location)
+const recordRouteUpdate =
+  (api) =>
+  ({ location, prevLocation }) => {
+    window.__ksRouteUpdates = (window.__ksRouteUpdates || []).concat({
+      api,
+      to: location.pathname,
+      from: prevLocation ? prevLocation.pathname : null,
+      initialRendered: !!window.__initialClientRender,
+    })
+  }
+exports.onPreRouteUpdate = recordRouteUpdate("onPreRouteUpdate")
+exports.onRouteUpdate = recordRouteUpdate("onRouteUpdate")

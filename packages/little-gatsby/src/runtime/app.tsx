@@ -64,20 +64,29 @@ function RouteAnnouncer({ location }: { location: HistoryLocation }) {
   return createElement("div", RouteAnnouncerProps as any, announcement)
 }
 
-function pageProps(location: HistoryLocation, pageResources: PageResources, nav: NavigateFn) {
-  const { page, json } = pageResources
+/**
+ * The page's `path` prop – also its key, like Gatsby's: pages that share a component (a template, a
+ * collection route) mount it anew instead of keeping the previous page's state. (Not a client-only
+ * route's URLs: they share the page's matchPath.)
+ */
+export function pagePath(location: HistoryLocation, pageResources: PageResources): string {
+  const { page } = pageResources
   // a 404 page (also a section's, see notFoundPages) shows the URL it was served for
   const isErrorPage =
     !!pageResources.notFound || isNotFoundPagePath(page.path) || page.path === "/500.html"
-  const path = isErrorPage
-    ? stripPrefix(location.pathname, __BASE_PATH__)
-    : page.matchPath || page.path
+  return encodeURI(
+    isErrorPage ? stripPrefix(location.pathname, __BASE_PATH__) : page.matchPath || page.path,
+  )
+}
+
+function pageProps(location: HistoryLocation, pageResources: PageResources, nav: NavigateFn) {
+  const { page, json } = pageResources
   const params = {
     ...grabMatchParams(location.pathname, page.matchPath),
     ...json?.pageContext?.__params,
   }
   return {
-    path: encodeURI(path),
+    path: pagePath(location, pageResources),
     uri: location.pathname,
     location,
     navigate: nav,
@@ -94,16 +103,20 @@ function pageProps(location: HistoryLocation, pageResources: PageResources, nav:
 function PageRenderer({
   location,
   pageResources,
+  pageKey,
   runner,
   nav,
 }: {
   location: HistoryLocation
   pageResources: PageResources
+  pageKey?: string
   runner: ApiRunner
   nav: NavigateFn
 }) {
   const props = pageProps(location, pageResources, nav)
-  const element = createElement(pageResources.component, props as any)
+  // keyed by its path (see pagePath; wrapPageElement – e.g. a layout – is not remounted)
+  const key = pageKey ?? props.path
+  const element = createElement(pageResources.component, { ...props, key } as any)
   return wrapElement(runner, "wrapPageElement", element, { props })
 }
 
@@ -163,6 +176,11 @@ export interface AppRootProps {
    * gatsby-plugin-styled-components' style sheet), which would otherwise miss for matchPath pages.
    */
   wrapRootPathname?: string
+  /**
+   * The page element's key instead of its path (client only): a hydration with another location
+   * than the real one (see `startClient`) keeps the page mounted when it switches to the real one.
+   */
+  pageKey?: string
   /** called after every commit with a changed location (client only) */
   onCommit?: (location: HistoryLocation, pageResources: PageResources) => void
   onBeforePaint?: (location: HistoryLocation) => void
@@ -173,6 +191,7 @@ interface RouteState {
   location: HistoryLocation
   pageResources: PageResources
   navigate: NavigateFn
+  pageKey?: string
 }
 
 /** The current `RouteState`, read below `wrapRootElement` (see `useAppContexts`). */
@@ -236,9 +255,10 @@ function useAppContexts(props: AppRootProps, body: AppBody) {
       pathname: props.wrapRootPathname ?? location.pathname,
     }),
   )
+  const { pageKey } = props
   const route = useMemo(
-    () => ({ location, pageResources, navigate }),
-    [location, pageResources, navigate],
+    () => ({ location, pageResources, navigate, pageKey }),
+    [location, pageResources, navigate, pageKey],
   )
   return (
     <ApiRunnerContext.Provider value={runner}>
@@ -250,7 +270,7 @@ function useAppContexts(props: AppRootProps, body: AppBody) {
 }
 
 /** The page, route announcer and Head – rendered inside `wrapRootElement`. */
-function PageBody({ location, pageResources, navigate }: RouteState) {
+function PageBody({ location, pageResources, navigate, pageKey }: RouteState) {
   const runner = useContext(ApiRunnerContext)!
   const head = <HeadRenderer location={location} pageResources={pageResources} />
   return (
@@ -259,6 +279,7 @@ function PageBody({ location, pageResources, navigate }: RouteState) {
         <PageRenderer
           location={location}
           pageResources={pageResources}
+          pageKey={pageKey}
           runner={runner}
           nav={navigate}
         />
@@ -298,6 +319,8 @@ export function HeadRoot(props: AppRootProps) {
 export interface RootState {
   location: HistoryLocation
   pageResources: PageResources
+  /** see `AppRootProps.pageKey` */
+  pageKey?: string
 }
 
 export interface RootProps extends Omit<AppRootProps, "location" | "pageResources"> {
@@ -310,5 +333,12 @@ export interface RootProps extends Omit<AppRootProps, "location" | "pageResource
 export function Root({ initial, subscribe, ...rest }: RootProps) {
   const [state, setState] = useState(initial)
   useEffect(() => subscribe?.(setState), [])
-  return <AppRoot {...rest} location={state.location} pageResources={state.pageResources} />
+  return (
+    <AppRoot
+      {...rest}
+      location={state.location}
+      pageResources={state.pageResources}
+      pageKey={state.pageKey}
+    />
+  )
 }
