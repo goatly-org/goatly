@@ -5,7 +5,7 @@
  * Every function is a devframe `query` with `jsonSerializable: true`: arguments and results are
  * plain JSON. Node values are sent as `Shown` trees (see below), never as the values themselves.
  * Errors are thrown as `Error`s whose message starts with a code: `NOT_FOUND: …`, `UNSUPPORTED: …`,
- * `BAD_INPUT: …`.
+ * `BAD_INPUT: …`, `STALE: …` (the node changed since the `revision` a call names).
  */
 
 /** devframe id: dock id, base path `/__lg-datastore/`, RPC and shared state prefix */
@@ -152,7 +152,10 @@ export interface NodeRow {
 
 export interface NodesPage {
   stamp: Stamp
-  /** matching nodes (insertion order: of the type, or of the store for all types) */
+  /**
+   * matching nodes, in insertion order: of the type, or of the store for all types (logfile store;
+   * other stores list all types grouped by type)
+   */
   total: number
   offset: number
   limit: number
@@ -205,6 +208,11 @@ export interface NodeDetail {
   childrenTotal: number
   /** logfile store only */
   record: RecordInfo | null
+  /**
+   * identifies this version of the node (its record, digest and, while it is pending, the store's
+   * version): pass it to `value()` so parts loaded later come from the same version
+   */
+  revision: string
   value: Shown
 }
 
@@ -220,6 +228,8 @@ export interface ValueQuery {
   path: PathSegment[]
   /** for arrays, sets, maps and objects: the first item to show (default 0) */
   offset?: number
+  /** the `revision` of the NodeDetail the path comes from: a STALE error when the node changed */
+  revision?: string
 }
 
 export interface NodeJson {
