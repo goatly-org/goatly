@@ -70,7 +70,7 @@ async function fixture() {
 }
 
 const scalars = (ds: LogFileDataStore) => {
-  const { ids: _ids, record: _record, ...rest } = ds.inspect()
+  const { ids: _ids, record: _record, value: _value, ...rest } = ds.inspect()
   return rest
 }
 const fileSizes = (dir: string) =>
@@ -389,15 +389,130 @@ describe("handlers over the logfile store", () => {
       re: "/a/g",
       err: { name: "Error", message: "boom" },
       ab: "/w==",
-      self: "[Circular]",
+      self: "[Circular: $]",
       ["__proto__"]: { p: 1 },
-      shared: [{ s: 1 }, { s: 1 }],
+      shared: [{ s: 1 }, "[Shared: $.shared[0]]"],
     })
     expect(Object.keys(parsed)).toContain("__proto__")
     const big = nodeJson({ s: "é".repeat(3 * 1024 * 1024) })
     expect(big.truncated).toBe(true)
     expect(Buffer.byteLength(big.json)).toBeLessThanOrEqual(5 * 1024 * 1024)
     expect(big.json).not.toContain("�")
+    // (cut at a character boundary also when the characters are within the limit)
+    const wide = nodeJson({ s: "€".repeat(2 * 1024 * 1024) })
+    expect(wide.truncated).toBe(true)
+    expect(Buffer.byteLength(wide.json)).toBeLessThanOrEqual(5 * 1024 * 1024)
+    expect(Buffer.byteLength(wide.json)).toBeGreaterThan(5 * 1024 * 1024 - 3)
+    expect(wide.json).not.toContain("�")
+  })
+
+  it("writes JSON as JSON.stringify(value, null, 2) does for plain data", () => {
+    const value = {
+      a: 1,
+      b: [1, "two", { c: null, d: [] }, {}],
+      e: { f: { g: true, h: -0, i: 1e21, j: 'q"\n\u2028' } },
+      "not an identifier": [[]],
+    }
+    expect(nodeJson(value).json).toBe(JSON.stringify(value, null, 2))
+    expect(nodeJson([]).json).toBe("[]")
+    expect(nodeJson(undefined).json).toBe("null")
+    expect(nodeJson({ u: undefined, f: () => {} }).json).toBe("{}")
+  })
+
+  it("writes a shared object once and names the path of cycles", () => {
+    const leaf = { leaf: 1 }
+    const value: Record<string, unknown> = {
+      list: [leaf, { inner: leaf }],
+      m: new Map([["k", leaf]]),
+    }
+    const loop: Record<string, unknown> = { name: "loop" }
+    loop.again = { back: loop }
+    value["odd key"] = loop
+    expect(JSON.parse(nodeJson(value).json)).toEqual({
+      list: [{ leaf: 1 }, { inner: "[Shared: $.list[0]]" }],
+      m: { k: "[Shared: $.list[0]]" },
+      "odd key": { name: "loop", again: { back: '[Circular: $["odd key"]]' } },
+    })
+    // a Map whose key holds the Map (keys in a key are described)
+    const map = new Map<unknown, unknown>()
+    map.set({ map }, 1)
+    expect(JSON.parse(nodeJson(map).json)).toEqual({ '{"map":{"{1}":1}}': 1 })
+  })
+
+  it("bounds the work by the output: shared references, many large values", () => {
+    // 24 levels of [x, x]: 2^24 paths to the leaf
+    let tree: unknown = { leaf: "x".repeat(10) }
+    for (let i = 0; i < 24; i++) tree = [tree, tree]
+    let start = performance.now()
+    const dag = nodeJson({ tree })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(dag.truncated).toBe(false)
+    expect(dag.json.length).toBeLessThan(10_000)
+    expect(JSON.parse(dag.json).tree[1]).toBe("[Shared: $.tree[0]]")
+
+    // 1,000 references to an object with a 1 MB string: written once
+    const shared = { text: "y".repeat(1024 * 1024) }
+    start = performance.now()
+    const refs = nodeJson({ items: Array.from({ length: 1000 }, () => shared) })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(refs.truncated).toBe(false)
+    expect(refs.json.length).toBeLessThan(1024 * 1024 + 50_000)
+    expect(JSON.parse(refs.json).items[999]).toBe("[Shared: $.items[0]]")
+
+    // 1,000 distinct 1 MB strings: stops at the limit
+    const strings = Array.from({ length: 1000 }, (_, i) => String(i).padEnd(1024 * 1024, "z"))
+    start = performance.now()
+    const many = nodeJson({
+      strings,
+      bytes: Array.from({ length: 100 }, () => new Uint8Array(1e6)),
+    })
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(many.truncated).toBe(true)
+    expect(many.json.length).toBe(5 * 1024 * 1024)
+    // a huge sparse array
+    const holes: unknown[] = []
+    holes.length = 1e9
+    start = performance.now()
+    expect(nodeJson({ holes }).truncated).toBe(true)
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
+  it("names the revision of a node: value() fails with STALE once the node changed", async () => {
+    const ds = await fixture()
+    const h = handlers(ds)
+    const written = h.node({ id: "thing-5" })!
+    expect(written.revision).toEqual(expect.any(String))
+    const at = (id: string, revision: string, path: Array<string | number> = ["i"]) =>
+      h.value({ id, path, revision })
+    expect(at("thing-5", written.revision)!.value).toEqual({ t: "num", v: 5 })
+    // other nodes change: a written node keeps its revision
+    ds.setNode(node("other", "Thing"))
+    expect(h.node({ id: "thing-5" })!.revision).toBe(written.revision)
+    expect(at("thing-5", written.revision)!.value).toEqual({ t: "num", v: 5 })
+    // the node changes (pending), then is written
+    ds.setNode(node("thing-5", "Thing", { i: 55 }))
+    expect(() => at("thing-5", written.revision)).toThrow(/^STALE: /)
+    const pending = h.node({ id: "thing-5" })!
+    expect(pending.revision).not.toBe(written.revision)
+    expect(at("thing-5", pending.revision)!.value).toEqual({ t: "num", v: 55 })
+    // (pending: any write may have changed it in place, e.g. a working copy)
+    const work = ds.getNodeForUpdate("thing-5")!
+    work.i = 56
+    ds.setNode(work)
+    expect(() => at("thing-5", pending.revision)).toThrow(/^STALE: /)
+    const changed = h.node({ id: "thing-5" })!
+    expect(at("thing-5", changed.revision)!.value).toEqual({ t: "num", v: 56 })
+    await ds.ready()
+    expect(() => at("thing-5", changed.revision)).toThrow(/^STALE: /)
+    const flushed = h.node({ id: "thing-5" })!
+    expect(at("thing-5", flushed.revision)!.value).toEqual({ t: "num", v: 56 })
+    // without a revision: the current version
+    expect(h.value({ id: "thing-5", path: ["i"] })!.value).toEqual({ t: "num", v: 56 })
+    expect(at("nope", flushed.revision)).toBeNull()
+    expect(() => h.value({ id: "thing-5", path: [], revision: 1 as unknown as string })).toThrow(
+      /^BAD_INPUT: /,
+    )
+    ds.close()
   })
 
   it("rejects bad input", async () => {
@@ -426,23 +541,62 @@ describe("handlers over the logfile store", () => {
 
   it("changes nothing in the store: a sweep of every handler", async () => {
     const ds = await fixture()
+    // a working copy (createParentChildLink): a pushed child, a shape the codec has not seen
+    const work = ds.getNodeForUpdate("parent")!
+    work.children.push("child-3")
+    work.linked = { by: { action: "createParentChildLink" } }
+    ds.setNode(work)
+    // pending writes with encoded bytes only (thing-0, fresh) and one read once (decoded)
+    ds.setNode(node("thing-1", "Thing", { i: 1, again: true }))
+    const decoded = ds.getNode("thing-1")
+    const internals = ds as unknown as {
+      pending: Map<string, { data?: Buffer; node?: Node; work?: Node }>
+      pendingBytes: { added: number }
+    }
+    const pendingState = () =>
+      [...internals.pending].map(([id, p]) => ({ id, data: p.data, node: p.node, work: p.work }))
     const dir = ds.inspect().dir
-    const before = { scalars: scalars(ds), files: fileSizes(dir) }
+    const ids = [...ds.inspect().ids()]
+    const peeks = () => ids.map((id) => ds.peekNode(id))
+    const before = {
+      scalars: scalars(ds),
+      files: fileSizes(dir),
+      peeks: peeks(),
+      pending: pendingState(),
+      added: internals.pendingBytes.added,
+    }
+    expect(before.pending.map((p) => p.id)).toEqual(["thing-0", "fresh", "parent", "thing-1"])
     const h = handlers(ds)
     h.summary()
     for (const status of ["all", "pending", "written"] as const)
       for (const type of ["", "Thing", "Child"])
         for (const search of ["", "thing-1", "child"])
           h.nodes({ type, search, status, limit: MAX_PAGE })
-    const ids = [...ds.inspect().ids()]
     for (const id of ids) {
-      h.node({ id })
+      const detail = h.node({ id })!
       h.value({ id, path: [] })
+      h.value({ id, path: [], revision: detail.revision })
       h.nodeJson({ id })
     }
     h.value({ id: "thing-7", path: ["meta", 0, 1] })
     h.value({ id: "thing-7", path: ["list"], offset: 100 })
-    expect({ scalars: scalars(ds), files: fileSizes(dir) }).toEqual(before)
+    h.value({ id: "parent", path: ["linked", "by"] })
+    expect({
+      scalars: scalars(ds),
+      files: fileSizes(dir),
+      peeks: peeks(),
+      pending: pendingState(),
+      added: internals.pendingBytes.added,
+    }).toEqual(before)
+    // the same objects, not equal copies
+    pendingState().forEach((p, i) => {
+      for (const key of ["data", "node", "work"] as const)
+        expect(p[key], `${p.id}.${key}`).toBe(before.pending[i]![key])
+    })
+    expect(ds.peekNode("parent")).toBeUndefined()
+    expect(ds.peekNode("thing-1")).toBe(decoded)
+    // the panel showed the working copy as it is
+    expect(h.node({ id: "parent" })!.childrenTotal).toBe(5)
     ds.close()
   })
 })

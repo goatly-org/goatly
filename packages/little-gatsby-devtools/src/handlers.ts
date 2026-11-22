@@ -24,15 +24,16 @@ import {
   type Summary,
   type ValueQuery,
 } from "./protocol"
-import { bytesOf, dataProperty, isError, isoDate, regexpString, show } from "./show"
+import { bytesOf, dataProperty, describe, isError, isoDate, regexpString, show } from "./show"
 
 /**
  * The RPC handlers: synchronous functions of the live datastore (each response is a consistent
  * snapshot, stamped with the store's version).
  *
- * Read-only: nodes are read with `getNodesByIds([id], { cache: false })` (it neither flushes nor
- * fills the node cache), records and bytes come from the logfile store's `inspect()`, and the store
- * directory is only listed (never opened).
+ * Read-only: the logfile store's nodes are read with `inspect().value(id)` (no flush, no encode, no
+ * cache fill; other stores: `getNodesByIds([id], { cache: false })` or `getNode`), records and bytes
+ * come from `inspect()`, and the store directory is only listed (never opened). Node values are
+ * only read, never changed (a pending one can be the store's working copy).
  */
 
 /** a datastore, maybe the logfile store with `inspect()` */
@@ -124,12 +125,18 @@ export function createHandlers(
       const input = query as unknown as Record<string, unknown>
       const segments = pathOf(input)
       const offset = optionalCount(input, "offset") ?? 0
+      const revision = input.revision ?? undefined
+      if (revision !== undefined && typeof revision !== "string")
+        badInput("revision must be a string")
       const value = readNode(store, id)
       if (value === undefined) return null
+      const inspection = store.inspect?.()
+      if (revision !== undefined && revision !== revisionOf(store, inspection, id, value))
+        throw new Error("STALE: the node changed since it was loaded")
       const seen = new Map<object, PathSegment[]>()
       const target = walk(value, segments, seen)
       return {
-        stamp: stampOf(store, store.inspect?.()),
+        stamp: stampOf(store, inspection),
         // (a string asked for by its path: the rest of it)
         value:
           typeof target === "string"
@@ -284,6 +291,7 @@ function filterIds(store: InspectableStore, inspection: LogFileInspection | unde
   let ids: string[]
   if (q.type) ids = store.getNodeIdsByType!(q.type)
   else if (inspection) ids = [...inspection.ids()]
+  // (other stores have no order across types: grouped by type, as protocol.ts says)
   else ids = store.getTypes().flatMap((type) => store.getNodeIdsByType!(type))
   if (q.search) {
     const needle = q.search.toLowerCase()
@@ -333,11 +341,42 @@ function pathOf(query: Record<string, unknown>): PathSegment[] {
   return segments as PathSegment[]
 }
 
-/** a node as the store returns it to a read, without filling the node cache */
-export function readNode(store: DataStore, id: string): Node | undefined {
+/**
+ * A node as the store returns it to a read, without changing the store: the logfile store's
+ * `inspect().value()` (a read there neither encodes a pending working copy nor keeps what it
+ * decoded); other stores: without filling a node cache. Read only: never change what it returns.
+ */
+export function readNode(store: InspectableStore, id: string): Node | undefined {
+  const inspection = store.inspect?.()
+  if (inspection) {
+    if (typeof inspection.value === "function") return inspection.value(id)
+    // (a little-gatsby without `inspect().value`: may encode a pending working copy)
+  }
   if (typeof store.getNodesByIds === "function")
     return store.getNodesByIds([id], { cache: false })[0]
   return store.getNode(id)
+}
+
+/**
+ * Identifies the version of a node: its record (offset, size, pending), the index's digest, the
+ * value's `contentDigest` and, while it is pending (it can change without a new record), the
+ * store's version
+ */
+export function revisionOf(
+  store: DataStore,
+  inspection: LogFileInspection | undefined,
+  id: string,
+  value: Node,
+): string {
+  const record = inspection?.record(id)
+  return JSON.stringify([
+    record?.offset ?? null,
+    record?.size ?? null,
+    record?.pending ?? false,
+    store.getNodeDigest?.(id) ?? null,
+    ownString(own(value, "internal"), "contentDigest"),
+    record?.pending ? inspection!.version : null,
+  ])
 }
 
 function ownString(object: unknown, key: string): string | null {
@@ -402,6 +441,7 @@ function nodeDetail(
     children,
     childrenTotal,
     record: record ? recordInfo(record) : null,
+    revision: revisionOf(store, inspection, id, value),
     value: show(value),
   }
 }
@@ -485,95 +525,215 @@ function nth<T>(iterator: Iterator<T>, n: number): [T] | undefined {
 
 // ---- nodeJson -----------------------------------------------------------------------------------
 
+/** the most characters of a Map key that is not a string (written as compact JSON) */
+const MAX_KEY = 1024
+
 /**
- * The node value as JSON: BigInt as a string, Map as an object, Set as an array, bytes as base64,
- * cycles as "[Circular]" (read like `show` reads: own enumerable data properties, no getters).
+ * The node value as JSON: BigInt as a string, Map as an object, Set as an array, bytes as base64
+ * (read like `show` reads: own enumerable data properties, no getters). An object that appeared
+ * earlier is written once: later as "[Shared: <path>]", or "[Circular: <path>]" inside itself
+ * (`$` is the node, e.g. `$.a[0]`). Written as it is converted and stopped after MAX_JSON bytes, so
+ * the work is bounded by the output (a value holding one object by many paths stays small).
  */
 export function nodeJson(value: unknown): NodeJson {
-  let json = JSON.stringify(toJson(value, []), null, 2) ?? "null"
+  const w = jsonWriter(MAX_JSON, "  ")
   let truncated = false
-  if (json.length > MAX_JSON / 4 && Buffer.byteLength(json) > MAX_JSON) {
-    const buffer = Buffer.from(json)
-    // (cut at a character boundary)
-    let end = MAX_JSON
-    while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end--
-    json = buffer.toString("utf8", 0, end)
+  try {
+    if (!writeJson(w, value, "$", 0)) emit(w, "null")
+  } catch (e) {
+    if (e !== FULL) throw e
     truncated = true
+  }
+  let json = w.out.join("")
+  if (truncated || json.length > MAX_JSON / 4) {
+    const buffer = Buffer.from(json)
+    if (buffer.length > MAX_JSON) {
+      // (cut at a character boundary)
+      let end = MAX_JSON
+      while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end--
+      json = buffer.toString("utf8", 0, end)
+      truncated = true
+    }
   }
   return { json, truncated }
 }
 
-function toJson(value: unknown, stack: object[]): unknown {
+interface JsonWriter {
+  out: string[]
+  /** characters written (at most as many as bytes) */
+  size: number
+  limit: number
+  /** "" (compact) or the indent of a level */
+  indent: string
+  /** objects written, by path */
+  seen: Map<object, string>
+  /** the objects being written (a cycle) */
+  open: Set<object>
+  /** writes a Map key (keys in it are described, not written: no nesting) */
+  key: boolean
+}
+
+/** thrown when the writer has more than `limit` characters */
+class JsonFull extends Error {}
+const FULL = new JsonFull("full")
+
+function jsonWriter(limit: number, indent: string, key = false): JsonWriter {
+  return { out: [], size: 0, limit, indent, seen: new Map(), open: new Set(), key }
+}
+
+function emit(w: JsonWriter, text: string) {
+  w.out.push(text)
+  w.size += text.length
+  if (w.size > w.limit) throw FULL
+}
+
+function emitString(w: JsonWriter, text: string) {
+  // (a long string: only what can still be written)
+  const room = w.limit - w.size + 1
+  emit(w, JSON.stringify(text.length > room ? text.slice(0, room) : text))
+}
+
+const childPath = (path: string, key: string | number) =>
+  typeof key === "number"
+    ? `${path}[${key}]`
+    : /^[A-Za-z_$][\w$]*$/.test(key)
+      ? `${path}.${key}`
+      : `${path}[${JSON.stringify(key)}]`
+
+/** writes a value; false: nothing written (undefined, a function or a symbol) */
+function writeJson(w: JsonWriter, value: unknown, path: string, level: number): boolean {
   switch (typeof value) {
     case "bigint":
-      return value.toString()
+      emitString(w, value.toString())
+      return true
     case "number":
-      return Number.isFinite(value) ? value : null
-    case "function":
-    case "symbol":
-      return undefined
+      emit(w, Number.isFinite(value) ? String(value) : "null")
+      return true
+    case "boolean":
+      emit(w, value ? "true" : "false")
+      return true
+    case "string":
+      emitString(w, value)
+      return true
     case "object":
       break
     default:
-      return value
+      return false
   }
-  if (value === null) return null
-  if (stack.includes(value)) return "[Circular]"
-  if (types.isProxy(value)) return "[Proxy]"
-  if (types.isDate(value)) return isoDate(value)
-  if (types.isRegExp(value)) return regexpString(value)
+  if (value === null) {
+    emit(w, "null")
+    return true
+  }
+  const earlier = w.seen.get(value)
+  if (earlier !== undefined) {
+    emitString(w, `[${w.open.has(value) ? "Circular" : "Shared"}: ${earlier}]`)
+    return true
+  }
+  if (types.isProxy(value)) {
+    emitString(w, "[Proxy]")
+    return true
+  }
+  if (types.isDate(value)) {
+    const iso = isoDate(value)
+    if (iso === null) emit(w, "null")
+    else emitString(w, iso)
+    return true
+  }
+  if (types.isRegExp(value)) {
+    emitString(w, regexpString(value))
+    return true
+  }
+  w.seen.set(value, path)
   const bytes = bytesOf(value)
-  if (bytes) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
-  stack.push(value)
+  if (bytes) {
+    // (only what can still be written: 3 bytes are 4 characters)
+    const room = Math.ceil(((w.limit - w.size + 1) * 3) / 4) + 3
+    const part = bytes.length > room ? bytes.subarray(0, room) : bytes
+    emitString(w, Buffer.from(part.buffer, part.byteOffset, part.byteLength).toString("base64"))
+    return true
+  }
+  w.open.add(value)
   try {
     if (types.isMap(value)) {
-      const out: Record<string, unknown> = {}
-      for (const [k, v] of Map.prototype.entries.call(value) as IterableIterator<
-        [unknown, unknown]
-      >) {
-        const key = typeof k === "string" ? k : (JSON.stringify(toJson(k, stack)) ?? String(k))
-        Object.defineProperty(out, key, {
-          value: toJson(v, stack),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
+      const entries = Map.prototype.entries.call(value) as IterableIterator<[unknown, unknown]>
+      const keyOf = (k: unknown) => (typeof k === "string" ? k : w.key ? describe(k) : keyText(k))
+      writeObject(w, entries, keyOf, path, level)
+    } else if (types.isSet(value)) {
+      writeArray(w, Set.prototype.values.call(value) as IterableIterator<unknown>, path, level)
+    } else if (isError(value)) {
+      const fields: Array<[string, unknown]> = [
+        ["name", dataProperty(value, "name")],
+        ["message", dataProperty(value, "message")],
+      ]
+      writeObject(w, fields, (k) => k as string, path, level)
+    } else if (Array.isArray(value)) {
+      const array = value
+      const len = dataProperty(array, "length") as number
+      const items = function* () {
+        for (let i = 0; i < len; i++) yield own(array, String(i))
       }
-      return out
+      writeArray(w, items(), path, level)
+    } else {
+      const object = value
+      const fields = function* (): Generator<[string, unknown]> {
+        for (const key of Object.keys(object)) {
+          const descriptor = Object.getOwnPropertyDescriptor(object, key)
+          if (descriptor && "value" in descriptor) yield [key, descriptor.value]
+        }
+      }
+      writeObject(w, fields(), (k) => k as string, path, level)
     }
-    if (types.isSet(value))
-      return Array.from(Set.prototype.values.call(value) as IterableIterator<unknown>, (v) =>
-        toJsonItem(v, stack),
-      )
-    if (isError(value))
-      return { name: dataProperty(value, "name"), message: dataProperty(value, "message") }
-    if (Array.isArray(value)) {
-      const out: unknown[] = []
-      const len = dataProperty(value, "length") as number
-      for (let i = 0; i < len; i++) out.push(toJsonItem(own(value, String(i)), stack))
-      return out
-    }
-    const out: Record<string, unknown> = {}
-    for (const key of Object.keys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)
-      if (!descriptor || !("value" in descriptor)) continue
-      const v = toJson(descriptor.value, stack)
-      // (`__proto__` as an own key)
-      if (v !== undefined)
-        Object.defineProperty(out, key, {
-          value: v,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
-    }
-    return out
   } finally {
-    stack.pop()
+    w.open.delete(value)
   }
+  return true
 }
 
-/** an array item: undefined (and functions, symbols) as null, like JSON.stringify */
-function toJsonItem(value: unknown, stack: object[]) {
-  return toJson(value, stack) ?? null
+/** an array: undefined (and functions, symbols) as null, like JSON.stringify */
+function writeArray(w: JsonWriter, items: Iterable<unknown>, path: string, level: number) {
+  const inner = w.indent ? `\n${w.indent.repeat(level + 1)}` : ""
+  let i = 0
+  emit(w, "[")
+  for (const item of items) {
+    emit(w, i ? `,${inner}` : inner)
+    if (!writeJson(w, item, childPath(path, i), level + 1)) emit(w, "null")
+    i++
+  }
+  emit(w, i && w.indent ? `\n${w.indent.repeat(level)}]` : "]")
+}
+
+/** an object: entries whose value is undefined (or a function, a symbol) are left out */
+function writeObject(
+  w: JsonWriter,
+  entries: Iterable<[unknown, unknown]>,
+  keyOf: (key: unknown) => string,
+  path: string,
+  level: number,
+) {
+  const inner = w.indent ? `\n${w.indent.repeat(level + 1)}` : ""
+  let any = false
+  emit(w, "{")
+  for (const [k, v] of entries) {
+    if (v === undefined || typeof v === "function" || typeof v === "symbol") continue
+    const key = keyOf(k)
+    emit(w, any ? `,${inner}` : inner)
+    any = true
+    emitString(w, key)
+    emit(w, w.indent ? ": " : ":")
+    writeJson(w, v, childPath(path, key), level + 1)
+  }
+  emit(w, any && w.indent ? `\n${w.indent.repeat(level)}}` : "}")
+}
+
+/** a Map key that is not a string: compact JSON (cut at MAX_KEY characters) */
+function keyText(key: unknown): string {
+  if (typeof key === "symbol") return String(key)
+  if (typeof key === "function") return describe(key)
+  const w = jsonWriter(MAX_KEY, "", true)
+  try {
+    if (!writeJson(w, key, "$", 0)) return String(key)
+  } catch (e) {
+    if (e !== FULL) throw e
+  }
+  return w.out.join("").slice(0, MAX_KEY)
 }

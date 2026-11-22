@@ -784,7 +784,17 @@ tbody tr:last-child td {
 
 .vmapkey {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   gap: 4px;
+  min-width: 0;
+}
+
+/* a long (loaded) map key wraps like a string value */
+.vkey:has(> .vmapkey) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
 }
 
 .v-kw {

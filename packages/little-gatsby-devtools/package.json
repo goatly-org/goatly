@@ -35,10 +35,14 @@
   },
   "peerDependencies": {
     "@vitejs/devtools": "~0.8.3",
-    "little-gatsby": "*"
+    "little-gatsby": "*",
+    "vite": ">=8"
   },
   "peerDependenciesMeta": {
     "little-gatsby": {
+      "optional": true
+    },
+    "vite": {
       "optional": true
     }
   },

@@ -46,6 +46,11 @@ const FORBIDDEN_METHODS = [
   "ready",
   "getNodeForUpdate",
   "peekNode",
+  // (private, reachable through a cast)
+  "pendingNode",
+  "encodeWork",
+  "flush",
+  "compact",
   "setNode",
   "deleteNode",
   "clear",
@@ -66,13 +71,26 @@ function violations(source: string): string[] {
   for (const m of code.matchAll(/\bnew\s+LogFileDataStore\b/g))
     report(m.index, "new LogFileDataStore")
   for (const m of code.matchAll(/\bas\s+any\b/g)) report(m.index, "as any")
-  for (const m of code.matchAll(/\.\s*(\w+)\s*(?:<[^>()]*>)?\s*\(/g))
+  // (also optional calls: `store.persist?.()`)
+  for (const m of code.matchAll(/\.\s*(\w+)\s*(?:\?\.)?\s*(?:<[^>()]*>)?\s*\(/g))
     if (FORBIDDEN_METHODS.includes(m[1]!)) report(m.index, `.${m[1]}()`)
   for (const m of code.matchAll(/\[\s*["'`](\w+)["'`]\s*\]/g))
-    if (FORBIDDEN_METHODS.includes(m[1]!)) report(m.index, `["${m[1]}"]`)
-  // values: only without filling the node cache
-  for (const m of code.matchAll(/\.getNodesByIds\s*\(([^)]*)\)/g))
+    if (FORBIDDEN_METHODS.includes(m[1]!) || m[1] === "getNodesByIds")
+      report(m.index, `["${m[1]}"]`)
+  // values: the logfile store's through `inspect().value()` (a pending working copy is not
+  // encoded), other stores' without filling the node cache: getNodesByIds only with
+  // { cache: false }, in a function that tries `inspect()` and `.value` first
+  for (const m of code.matchAll(/\.getNodesByIds\s*(?:\?\.)?\s*(?:<[^>()]*>)?\s*\(([^)]*)\)/g)) {
     if (!/cache:\s*false/.test(m[1]!)) report(m.index, "getNodesByIds without { cache: false }")
+    // (from the enclosing function declaration)
+    const start = Math.max(
+      0,
+      ...[...code.slice(0, m.index).matchAll(/\bfunction\b\s*\w*\s*\(/g)].map((f) => f.index),
+    )
+    const before = code.slice(start, m.index)
+    if (!/\binspect\b[\s\S]*\.value\b/.test(before))
+      report(m.index, "getNodesByIds without trying inspect().value first")
+  }
   // files: listing the store directory only
   for (const m of code.matchAll(/\bfs\s*\.\s*(\w+)/g))
     if (!ALLOWED_FS.has(m[1]!)) report(m.index, `fs.${m[1]}`)
@@ -134,6 +152,20 @@ describe("guard: the Node side never disturbs the live store", () => {
       "store.trimCache()",
       'store["persist"]()',
       "store.getNodesByIds([id])",
+      "store.persist?.()",
+      "store.getNodes?.()",
+      "await store.ready?.()",
+      "store.clear?.()",
+      "store?.close()",
+      "store.getNodesByIds?.([id])",
+      "store.getNodesByIds?.([id], { cache: true })",
+      'store["getNodesByIds"]([id], { cache: false })',
+      // (the logfile store: inspect().value, not getNodesByIds)
+      "store.getNodesByIds([id], { cache: false })",
+      "function read(id) { return store.getNodesByIds([id], { cache: false })[0] }",
+      "function read(id) { store.inspect?.(); return store.getNodesByIds?.([id], { cache: false }) }",
+      "(store as unknown as Internals).pendingNode(entry)",
+      "store.flush?.()",
       "fs.readFileSync(file)",
       "fs.openSync(file, 'r')",
       "fs.promises.readFile(file)",
@@ -153,7 +185,9 @@ describe("guard: the Node side never disturbs the live store", () => {
       'import { type DevframeDefinition, type DevframeNodeContext as C } from "devframe"',
       'import fs from "node:fs"',
       "fs.readdirSync(dir); fs.statSync(file)",
-      "store.getNodesByIds([id], { cache: false })",
+      "function read(id) { const i = store.inspect?.(); if (i) return i.value(id); return store.getNodesByIds([id], { cache: false })[0] }",
+      "function read(id) { if (typeof store.inspect?.().value === 'function') return x; return store.getNodesByIds?.([id], { cache: false })[0] }",
+      "store.inspect?.().value(id)",
       "// store.getNodes() in a comment",
       'const s = "https://example.com" // store.close()',
       "const ready = true",

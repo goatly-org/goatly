@@ -25,8 +25,9 @@ interface Tree {
 
 interface PathProblem {
   message: string
-  /** the node changed since the shown revision: offer a reload */
-  stale?: boolean
+  /** the node changed since the shown revision: offer a reload (shown until the node is refetched:
+   * `of` is the node response it was found for) */
+  stale?: { of: Shown }
 }
 
 interface TreeApi {
@@ -73,6 +74,8 @@ export function ValueTree({
     current = emptyTree(resetKey, tree.open)
     setTree(current)
   }
+  // a refetch of the same revision (e.g. after "reload") retries what was stale
+  const errors = withoutStale(current.errors, value)
 
   const update = (key: string, fn: (draft: Tree) => void) =>
     setTree((prev) => {
@@ -90,7 +93,7 @@ export function ValueTree({
     })
 
   const api: TreeApi = {
-    tree: current,
+    tree: errors === current.errors ? current : { ...current, errors },
     load(path, offset) {
       const key = pathKey(path)
       const treeKey = current.key
@@ -103,7 +106,7 @@ export function ValueTree({
           update(treeKey, (draft) => {
             draft.busy.delete(key)
             if (!result) {
-              draft.errors.set(key, { message: "The node no longer exists.", stale: true })
+              draft.errors.set(key, { message: "The node no longer exists.", stale: { of: value } })
             } else if (offset === undefined) {
               const before = draft.loaded.get(key) ?? find(value, path)
               if (
@@ -111,9 +114,11 @@ export function ValueTree({
                 before?.t === "str" &&
                 result.value.v.length <= before.v.length
               ) {
+                // (no more than shown: keep it, not a "cut" note)
                 draft.errors.set(key, { message: "The full string is not available." })
+              } else {
+                draft.loaded.set(key, result.value)
               }
-              draft.loaded.set(key, result.value)
             } else if (isContainer(result.value)) {
               draft.pages.set(key, [...(draft.pages.get(key) ?? []), result.value])
             }
@@ -125,9 +130,12 @@ export function ValueTree({
             draft.errors.set(
               key,
               code === "STALE"
-                ? { message: "This node changed since it was loaded.", stale: true }
+                ? { message: "This node changed since it was loaded.", stale: { of: value } }
                 : code === "NOT_FOUND"
-                  ? { message: "This path no longer exists in the node (it changed).", stale: true }
+                  ? {
+                      message: "This path no longer exists in the node (it changed).",
+                      stale: { of: value },
+                    }
                   : { message: errorMessage(error) },
             )
           }),
@@ -175,6 +183,16 @@ export function ValueTree({
       </div>
     </TreeContext.Provider>
   )
+}
+
+function withoutStale(errors: Map<string, PathProblem>, value: Shown): Map<string, PathProblem> {
+  let out = errors
+  for (const [key, problem] of errors) {
+    if (!problem.stale || problem.stale.of === value) continue
+    if (out === errors) out = new Map(errors)
+    out.delete(key)
+  }
+  return out
 }
 
 /** the value at a path of a node response (as far as it was shown) */

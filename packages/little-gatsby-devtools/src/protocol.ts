@@ -233,7 +233,11 @@ export interface ValueQuery {
 }
 
 export interface NodeJson {
-  /** JSON of the node value (BigInt as string, Map as object, Set as array, bytes as base64) */
+  /**
+   * JSON of the node value (BigInt as string, Map as object, Set as array, bytes as base64); an
+   * object that appeared earlier is the string "[Shared: <path>]", or "[Circular: <path>]" inside
+   * itself (`$` is the node, e.g. `$.a[0]`)
+   */
   json: string
   /** cut at MAX_JSON bytes */
   truncated: boolean

@@ -10,6 +10,7 @@ import {
   type Shown,
   type Summary,
 } from "../src/protocol"
+import { errorCode } from "../src/client/rpc"
 import {
   chromium,
   connectPanel,
@@ -17,7 +18,7 @@ import {
   devtoolsFixtureCopy,
   newPage,
   stopProcess,
-  waitForOutput,
+  waitForDevelop,
   type PanelClient,
 } from "./e2e-helpers"
 
@@ -34,6 +35,9 @@ const THINGS = 1234
 type Obj = Extract<Shown, { t: "obj" }>
 const entry = (value: Shown, key: string): Shown | undefined =>
   (value as Obj).entries.find(([k]) => k === key)?.[1]
+/** ends of develop's "refreshing data" activity (the rebuild after a data change) in its output */
+const refreshesDone = (output: string) =>
+  output.match(/^(success|error) refreshing data\b/gm)?.length ?? 0
 
 function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
   const origin = `http://localhost:${port}`
@@ -60,7 +64,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     output = ""
     child.stdout!.on("data", (d) => (output += String(d)))
     child.stderr!.on("data", (d) => (output += String(d)))
-    await waitForOutput(child, "/___graphql", `develop (${runtime})`)
+    await waitForDevelop(child, port, `develop (${runtime})`)
     panel = await connectPanel(origin, "websocket")
   }
 
@@ -75,8 +79,12 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     return page.rows.map((row) => row.id)
   }
 
-  /** POST /__refresh, then wait for the panel to see one more Thing */
+  /**
+   * POST /__refresh, then wait for the panel to see one more Thing and for develop to be idle again
+   * (it rebuilds after the response; a develop stopped meanwhile does not keep its store)
+   */
   async function refresh(things: number) {
+    const done = refreshesDone(output)
     const response = await fetch(`${origin}/__refresh`, { method: "POST" })
     expect(response.status).toBe(200)
     refreshes++
@@ -86,6 +94,8 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         return summary.types.find((row) => row.type === "Thing")?.count
       })
       .toBe(things + 1)
+    await expect.poll(() => refreshesDone(output), { timeout: 30_000 }).toBeGreaterThan(done)
+    expect(output).not.toMatch(/^error refreshing data\b/m)
   }
 
   beforeAll(async () => {
@@ -174,6 +184,21 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     expect((entry(long.value, "text") as { v: string }).v).toHaveLength(1000)
     const text = (await call(RPC.value, { id: longId, path: ["text"] }))!
     expect(text.value).toEqual({ t: "str", v: "0123456789".repeat(500), len: 5000 })
+    // by the revision of the detail it was cut in, as the panel asks: STALE once that is not the
+    // node's revision any more (the error reaches the client with its code)
+    expect(long.revision).toEqual(expect.any(String))
+    const byRevision = await call(RPC.value, {
+      id: longId,
+      path: ["text"],
+      revision: long.revision,
+    })
+    expect(byRevision!.value).toEqual(text.value)
+    const stale = await call(RPC.value, {
+      id: longId,
+      path: ["text"],
+      revision: `${long.revision} (earlier)`,
+    }).catch((error: unknown) => error)
+    expect(errorCode(stale)).toBe("STALE")
     await expect(call(RPC.value, { id: longId, path: ["nope", 1] })).rejects.toThrow(/NOT_FOUND/)
 
     // values JSON can't hold, as the store's codec kept them
@@ -329,6 +354,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     // (SIGTERM: develop persists the store and exits)
     await stop()
     expect(child!.exitCode ?? child!.signalCode).not.toBeNull()
+    expect(output).not.toContain("Data was still being refreshed")
     await start()
 
     const after = await panel.call(RPC.summary)

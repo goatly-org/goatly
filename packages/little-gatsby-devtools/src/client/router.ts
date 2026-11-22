@@ -83,10 +83,15 @@ export function encodeNodeId(id: string): string {
 
 /** the id of an `encodeNodeId` segment (null: malformed) */
 export function decodeNodeId(segment: string): string | null {
+  if (segment.startsWith("~")) {
+    try {
+      const id: unknown = JSON.parse(decodeURIComponent(segment.slice(1)))
+      if (typeof id === "string") return id
+    } catch {}
+    // not JSON: a plain "~" (typed, or a link from before the escape)
+  }
   try {
-    if (!segment.startsWith("~")) return decodeURIComponent(segment)
-    const id: unknown = JSON.parse(decodeURIComponent(segment.slice(1)))
-    return typeof id === "string" ? id : null
+    return decodeURIComponent(segment)
   } catch {
     return null
   }

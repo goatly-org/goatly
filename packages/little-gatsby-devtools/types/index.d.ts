@@ -14,8 +14,10 @@ export interface DatastoreInspectorOptions {
  * Needs `DevTools()` of `@vitejs/devtools` in the same Vite config. Add both in develop only, e.g.
  * in gatsby-config:
  *
- * ```js
- * export default {
+ * ```ts
+ * import type { GatsbyConfig } from "gatsby"
+ *
+ * const config: GatsbyConfig = {
  *   vite: async ({ stage }) =>
  *     stage === "develop"
  *       ? {
@@ -28,6 +30,8 @@ export interface DatastoreInspectorOptions {
  *         }
  *       : {},
  * }
+ *
+ * export default config
  * ```
  */
 export declare function datastoreInspector(options?: DatastoreInspectorOptions): Plugin

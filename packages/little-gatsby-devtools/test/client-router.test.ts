@@ -52,10 +52,15 @@ describe("node ids in hash routes", () => {
 
   test("malformed segments are unknown pages", () => {
     expect(decodeNodeId("%E0%A4%A")).toBeNull()
-    expect(decodeNodeId("~not-json")).toBeNull()
-    expect(decodeNodeId(`~${encodeURIComponent("42")}`)).toBeNull()
+    expect(decodeNodeId("~%E0%A4%A")).toBeNull()
     expect(parseHash("#/node/%E0%A4%A")).toEqual({ name: "unknown", hash: "#/node/%E0%A4%A" })
   })
+})
+
+test("a ~ segment that is not a JSON string is a plain id", () => {
+  expect(decodeNodeId("~not-json")).toBe("~not-json")
+  expect(decodeNodeId("~42")).toBe("~42")
+  expect(parseHash("#/node/~home%2Fx")).toEqual({ name: "node", id: "~home/x" })
 })
 
 describe("searchHref", () => {
