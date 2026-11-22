@@ -67,7 +67,7 @@ function runnerWith(wrap: (element: ReactNode) => ReactNode, onWrap = () => {}) 
 }
 
 describe("runtime contexts", () => {
-  it("keeps the StaticQueryContext value identical across renders of a root (React.memo consumers bail out)", () => {
+  it("does not provide a new StaticQueryContext value per render (its stable default reaches wrapRootElement)", () => {
     const seen: unknown[] = []
     function Probe({ children }: { children?: ReactNode }) {
       seen.push(useContext(StaticQueryContext))
@@ -202,9 +202,9 @@ describe("runtime import graph", () => {
         if (entry.isDirectory()) walk(file)
         else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
           const source = fs.readFileSync(file, "utf8")
-          const specs = [...source.matchAll(/(?:from|import)\s+"(\.{1,2}\/[^"]+)"/g)].map(
-            (m) => m[1]!,
-          )
+          const specs = [
+            ...source.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g),
+          ].map((m) => m[1]!)
           graph.set(
             file,
             specs.map((s) => resolve(file, s)).filter((f): f is string => !!f),
