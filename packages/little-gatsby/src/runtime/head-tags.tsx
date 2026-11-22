@@ -11,7 +11,11 @@ export interface HtmlAttributeCollector {
   body: Record<string, any>
 }
 
+/** SSR only: collects the attributes of the page's `<html>`/`<body>` (null in the browser) */
 export const HtmlAttributeCollectorContext = createContext<HtmlAttributeCollector | null>(null)
+HtmlAttributeCollectorContext.displayName = "HtmlAttributeCollectorContext"
+
+export const createHtmlAttributeCollector = (): HtmlAttributeCollector => ({ html: {}, body: {} })
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 

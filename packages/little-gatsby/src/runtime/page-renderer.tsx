@@ -1,6 +1,5 @@
 import { createElement, useContext } from "react"
-import { wrapElement } from "./api-runner"
-import { ApiRunnerContext } from "./app"
+import { ApiRunnerContext, wrapElement } from "./api-runner"
 import { loader, grabMatchParams } from "./loader"
 import { LocationContext, navigate } from "./router"
 

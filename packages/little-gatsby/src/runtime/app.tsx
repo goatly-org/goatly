@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -16,17 +17,14 @@ import {
   type HistoryLocation,
   type NavigateFn,
 } from "./router"
-import { StaticQueryContext, StaticQueryUsageContext } from "./static-query"
+import { StaticQueryUsageContext } from "./static-query"
 import { HtmlAttributeCollectorContext, type HtmlAttributeCollector } from "./head-tags"
 import { grabMatchParams, isNotFoundPagePath, stripPrefix, type PageResources } from "./loader"
-import { wrapElement, type createApiRunner } from "./api-runner"
+import { ApiRunnerContext, wrapElement, type ApiRunner } from "./api-runner"
 import { headMode } from "./renderer-shared"
 import { HeadPortal } from "./head-sync"
 
-export type ApiRunner = ReturnType<typeof createApiRunner>
-
-/** The browser/SSR plugin API runner of the current render (used by the public PageRenderer). */
-export const ApiRunnerContext = createContext<ApiRunner | null>(null)
+export { ApiRunnerContext, type ApiRunner } from "./api-runner"
 
 export const RouteAnnouncerProps = {
   id: "gatsby-announcer",
@@ -141,14 +139,24 @@ function HeadRenderer({
   })
 }
 
+/**
+ * What one server render collects, created once per page by `renderPage` and passed to `Root` and
+ * (portal head mode) `HeadRoot` alike, so the Head export's static queries and `<html>`/`<body>`
+ * attributes are never lost. Each field is a feature's own collector, written through its context
+ * (static-query, head-tags). Not passed in the browser.
+ */
+export interface SsrSinks {
+  staticQueryUsage: Set<string>
+  htmlAttributes: HtmlAttributeCollector
+}
+
 export interface AppRootProps {
   location: HistoryLocation
   pageResources: PageResources
   runner: ApiRunner
   navigate?: NavigateFn
-  staticQueryResults?: Record<string, { data: any }>
-  staticQueryUsage?: Set<string> | null
-  htmlAttributes?: HtmlAttributeCollector | null
+  /** server only: the render's collectors */
+  ssr?: SsrSinks | null
   /**
    * `pathname` passed to `wrapRootElement` (default: the location). SSR passes the page path, like
    * Gatsby: plugins key per-page state by it across `wrapRootElement` and `onRenderBody` (e.g.
@@ -160,66 +168,100 @@ export interface AppRootProps {
   onBeforePaint?: (location: HistoryLocation) => void
 }
 
-/** The current `AppRootProps`, read below `wrapRootElement` (see `useAppContexts`). */
-const AppPropsContext = createContext<AppRootProps | null>(null)
+/** What changes on navigation – the only per-navigation context value. */
+interface RouteState {
+  location: HistoryLocation
+  pageResources: PageResources
+  navigate: NavigateFn
+}
 
-type AppBody = ComponentType<AppRootProps>
+/** The current `RouteState`, read below `wrapRootElement` (see `useAppContexts`). */
+const RouteStateContext = createContext<RouteState | null>(null)
+
+type AppBody = ComponentType<RouteState>
+
+const basePath = (typeof __BASE_PATH__ !== "undefined" && __BASE_PATH__) || "/"
+const ROOT_BASE = Object.freeze({ baseuri: basePath, basepath: basePath })
 
 /**
  * The element passed to `wrapRootElement`: the location contexts around the body. It reads the
- * current props (location, page resources) from context, so the element itself never changes and
- * `wrapRootElement` runs once per root, like Gatsby – a store or client created in it survives
- * navigations.
+ * route state from context, so the element itself never changes and `wrapRootElement` runs once
+ * per root, like Gatsby – a store or client created in it survives navigations.
  */
 function LocationContexts({ body: Body }: { body: AppBody }) {
-  const props = useContext(AppPropsContext)!
-  const nav = props.navigate ?? routerNavigate
-  const basePath = __BASE_PATH__ || "/"
+  const route = useContext(RouteStateContext)!
+  const { location, navigate } = route
+  // only a new location re-renders location consumers (not a page data refresh)
+  const locationValue = useMemo(() => ({ location, navigate }), [location, navigate])
   return (
-    <LocationContext.Provider value={{ location: props.location, navigate: nav }}>
-      <BaseContext.Provider value={{ baseuri: basePath, basepath: basePath }}>
-        <Body {...props} />
+    <LocationContext.Provider value={locationValue}>
+      <BaseContext.Provider value={ROOT_BASE}>
+        <Body {...route} />
       </BaseContext.Provider>
     </LocationContext.Provider>
   )
 }
 
 /**
- * Everything around the body: plugin/static query contexts, then wrapRootElement around the
- * location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head export gets the same contexts
- * on the server (portal head mode: separate render) as in the browser.
+ * The SSR collectors' providers, always rendered (null values in the browser), so the server and
+ * hydration trees have the same shape. A new collector: a field in `SsrSinks` and a provider here.
+ */
+function SsrSinksProvider({ sinks, children }: { sinks?: SsrSinks | null; children: ReactNode }) {
+  return (
+    <StaticQueryUsageContext.Provider value={sinks?.staticQueryUsage ?? null}>
+      <HtmlAttributeCollectorContext.Provider value={sinks?.htmlAttributes ?? null}>
+        {children}
+      </HtmlAttributeCollectorContext.Provider>
+    </StaticQueryUsageContext.Provider>
+  )
+}
+
+/**
+ * Everything around the body: the runner and SSR collector contexts (constant per root), then
+ * wrapRootElement around the location contexts. Shared by `AppRoot` and `HeadRoot`, so the Head
+ * export gets the same contexts on the server (portal head mode: separate render) as in the
+ * browser.
  *
  * `wrapRootElement` is called once, on the first render (a hook: call it unconditionally); later
- * renders (navigations) only update the props context below it.
+ * renders (navigations) only update the route state context below it. Context values only change
+ * when what they carry does: memoized consumers inside wrapRootElement are not re-rendered by a
+ * navigation unless they read the location. (`StaticQueryContext` is not provided: its default
+ * is stable, and a user's provider – also one around the root – takes effect.)
  */
 function useAppContexts(props: AppRootProps, body: AppBody) {
-  const { location, runner } = props
+  const { location, pageResources, runner } = props
+  const navigate = props.navigate ?? routerNavigate
   const [wrapped] = useState<ReactNode>(() =>
     wrapElement(runner, "wrapRootElement", createElement(LocationContexts, { body }), {
       pathname: props.wrapRootPathname ?? location.pathname,
     }),
   )
+  const route = useMemo(
+    () => ({ location, pageResources, navigate }),
+    [location, pageResources, navigate],
+  )
   return (
     <ApiRunnerContext.Provider value={runner}>
-      <StaticQueryContext.Provider value={props.staticQueryResults ?? {}}>
-        <StaticQueryUsageContext.Provider value={props.staticQueryUsage ?? null}>
-          <HtmlAttributeCollectorContext.Provider value={props.htmlAttributes ?? null}>
-            <AppPropsContext.Provider value={props}>{wrapped}</AppPropsContext.Provider>
-          </HtmlAttributeCollectorContext.Provider>
-        </StaticQueryUsageContext.Provider>
-      </StaticQueryContext.Provider>
+      <SsrSinksProvider sinks={props.ssr}>
+        <RouteStateContext.Provider value={route}>{wrapped}</RouteStateContext.Provider>
+      </SsrSinksProvider>
     </ApiRunnerContext.Provider>
   )
 }
 
 /** The page, route announcer and Head – rendered inside `wrapRootElement`. */
-function PageBody({ location, pageResources, runner, navigate }: AppRootProps) {
-  const nav = navigate ?? routerNavigate
+function PageBody({ location, pageResources, navigate }: RouteState) {
+  const runner = useContext(ApiRunnerContext)!
   const head = <HeadRenderer location={location} pageResources={pageResources} />
   return (
     <>
       <div style={{ outline: "none" }} tabIndex={-1} id="gatsby-focus-wrapper">
-        <PageRenderer location={location} pageResources={pageResources} runner={runner} nav={nav} />
+        <PageRenderer
+          location={location}
+          pageResources={pageResources}
+          runner={runner}
+          nav={navigate}
+        />
       </div>
       <RouteAnnouncer location={location} />
       {/* one child in both branches: the tree shape (and useId) does not depend on the branch */}
@@ -228,7 +270,7 @@ function PageBody({ location, pageResources, runner, navigate }: AppRootProps) {
   )
 }
 
-function HeadBody({ location, pageResources }: AppRootProps) {
+function HeadBody({ location, pageResources }: RouteState) {
   return <HeadRenderer location={location} pageResources={pageResources} />
 }
 
