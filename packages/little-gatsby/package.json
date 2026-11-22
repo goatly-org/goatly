@@ -51,6 +51,7 @@
   "dependencies": {
     "@sindresorhus/slugify": "^1.1.2",
     "@vitejs/plugin-react": "^6.3.0",
+    "dayjs": "^1.11.23",
     "graphql": "^16.15.0",
     "graphql-compose": "^9.3.0",
     "joi": "^18.3.1",

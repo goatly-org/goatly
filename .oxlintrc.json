@@ -36,7 +36,6 @@
     "**/public/**",
     "**/.cache/**",
     "packages/little-gatsby/types/vendor/**",
-    "packages/little-gatsby/src/node/schema/date-locales/**",
     "**/node_modules/**",
     "examples/benchmark/content/**",
     "examples/benchmark-api/data/**",
