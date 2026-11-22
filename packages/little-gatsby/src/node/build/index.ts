@@ -24,8 +24,13 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { persistCaches } from "../cache"
-import { createQueryWorkers, mergeRunResults, type QueryWorkers } from "./query-workers"
+import { commitCacheRun, getCacheRun, openPluginCache } from "../cache"
+import {
+  createQueryWorkers,
+  mergeRunResults,
+  type QueryWorkers,
+  type QueryWorkersTimings,
+} from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
@@ -327,13 +332,22 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const unchangedQueries = clean.length ? `${clean.length} unchanged` : ""
 
   const workerCount = defaultWorkerCount(config.renderWorkers)
-  const wantParallel =
+  let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
     config.parallelQueryRunning !== false &&
     process.env.LITTLE_GATSBY_PARALLEL_QUERIES !== "false" &&
     typeof ds.persist === "function" &&
     typeof ds.load === "function"
+  // resolvers in the workers read what the main thread put into the plugin cache: only when it is
+  // in the database (opened here, so the main thread creates it before the workers start). When it
+  // could not be opened, its entries are in this thread's memory (that was warned).
+  if (wantParallel && !openPluginCache().shared) {
+    reporter.verbose(
+      "plugin cache not shared between threads – running the page queries in the main thread",
+    )
+    wantParallel = false
+  }
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
@@ -351,7 +365,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }.${
         ds.sharedAcrossThreads
           ? ""
-          : " A datastore shared between threads (the default logfile store, LMDB or SQLite) needs less memory."
+          : " A datastore shared between threads (the default logfile store or SQLite) needs less memory."
       }`,
     )
   }
@@ -415,8 +429,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
     // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
     const sitePageNodes = sitePageNodesCreated()
-    await ds.persist!()
-    persistCaches()
+    // the plugin cache writes so far become permanent with these nodes (later ones, also the
+    // workers', are logged under the next run id and committed by the final persistState)
+    await commitCacheRun(() => ds.persist!())
     // the workers rebuild the schema from the same nodes: give them the inference results
     const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
     const inference = getInferenceMetadata()
@@ -469,6 +484,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           inferenceFile: inference ? inferenceFile : undefined,
           renderer: getRendererDescriptor() ?? null,
           sitePageNodes: withSitePages,
+          // (the current run: a second pass logs under the run its persist started)
+          cacheRun: getCacheRun(),
         },
         { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
       )
@@ -498,7 +515,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
       )
     if (again) {
-      await ds.persist!()
+      // (the first pass's plugin cache writes become permanent with these nodes, as above)
+      await commitCacheRun(() => ds.persist!())
       res = mergeRunResults(res, await runWorkers(res.deferred, true))
     }
     setup = await setupPromise

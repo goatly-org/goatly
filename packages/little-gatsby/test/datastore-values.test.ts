@@ -10,7 +10,6 @@ import { getNode, setDataStore } from "../src/node/datastore"
 import { actionsFor, freshState } from "./helpers"
 import type { Node } from "../src/node/types"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
-import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
 // (plain JS: the query worker below builds the same nodes)
 import { shapeNodes, valueNode as valueNodeJs } from "./fixtures/datastore-values/nodes.mjs"
 
@@ -32,9 +31,9 @@ function expected(node: Node) {
   return codec.unpack(codec.pack(node)) as Node
 }
 
-type StoreName = "logfile" | "sqlite" | "lmdb"
+type StoreName = "logfile" | "sqlite"
 /** the stores' common methods, and the optional ones the test uses */
-type Store = (LogFileDataStore | SqliteDataStore | LmdbDataStore) & {
+type Store = (LogFileDataStore | SqliteDataStore) & {
   getNodesByIds?(ids: readonly string[]): Array<Node | undefined>
   close?(): void | Promise<void>
 }
@@ -42,14 +41,13 @@ type Store = (LogFileDataStore | SqliteDataStore | LmdbDataStore) & {
 /** the directory or file of a store */
 function location(store: StoreName, name: string) {
   const base = path.join(dir, `${store}-${name}`)
-  return store === "sqlite" ? `${base}.sqlite` : store === "lmdb" ? `${base}.mdb` : base
+  return store === "sqlite" ? `${base}.sqlite` : base
 }
 
 function create(store: StoreName, name: string): Store {
   const at = location(store, name)
   if (store === "logfile") return new LogFileDataStore({ dir: at })
-  if (store === "sqlite") return new SqliteDataStore({ file: at })
-  return new LmdbDataStore({ file: at })
+  return new SqliteDataStore({ file: at })
 }
 
 /** reads the nodes in a worker thread (with the built packages), like a query worker */
@@ -108,7 +106,7 @@ describe("the codec's values", () => {
   })
 })
 
-describe.each<StoreName>(["logfile", "sqlite", "lmdb"])("%s store", (store) => {
+describe.each<StoreName>(["logfile", "sqlite"])("%s store", (store) => {
   it("keeps the codec's values, taken when the node is set", async () => {
     const ds = create(store, "values")
     await ds.load()

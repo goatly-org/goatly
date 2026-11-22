@@ -30,7 +30,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
 | Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
-| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory, LMDB and SQLite stores                                                                                                               |
+| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                     |
 | Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                 |
@@ -39,6 +39,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Browsers                        | browserslist + polyfills                                                                                     | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                                                                 |
 | Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                            |
 | `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                  |
+| GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                             |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                            |
 
 ## Performance
@@ -116,16 +117,10 @@ process tree:
 | 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
 | logfile (default) |  **318 s** | **2.3 GB** | **34.6 s** | **1.3 GB** |      **52.0 s** | **2.0 GB** |
-| LMDB              |      344 s |     3.0 GB |     35.9 s |     2.0 GB |          52.5 s |     2.8 GB |
 | SQLite            |      335 s |     2.7 GB |     35.5 s |     1.5 GB |          63.2 s |     2.7 GB |
 
 - **logfile** (the default) has the lowest peak memory in every build and the lowest mean build
-  times. Against LMDB, and against SQLite's cold and warm builds, its lead is within the spread
-  between rounds.
-- **LMDB** was 1–8% slower than logfile on average, within the spread between its two rounds (up to
-  29%; in one round its warm build and its build with one post edited were faster than logfile's).
-  Its peak PSS also counts the database pages mapped into the process, which the kernel can drop;
-  its anonymous memory is within 5% of logfile's.
+  times. Against SQLite's cold and warm builds, its lead is within the spread between rounds.
 - **SQLite** peaks at 17–32% more PSS than logfile (up to 11% more anonymous memory). Its cold and
   warm builds were 3–5% slower on average (within the spread between rounds), its build with one
   post edited 22% slower (19–24% per round).
@@ -141,9 +136,7 @@ store existed (older code, on the same machine type: compare within this table):
 
 | Posts | Datastore | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
 | ----: | --------- | ------- | ---------: | -------: | ---------: | -------: |
-|  200k | LMDB      | Node    |      552 s |   5.2 GB |     52.8 s |   3.6 GB |
 |  200k | SQLite    | Node    |      546 s |   3.4 GB |     64.2 s |   2.4 GB |
-|  100k | LMDB      | Bun     |      220 s |   4.1 GB |     16.7 s |   2.2 GB |
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
 In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
@@ -153,13 +146,13 @@ reads every node of a type (e.g. `createPages` listing every post), because they
 
 How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
-|                   | logfile (default)                                       | [LMDB](packages/little-gatsby-datastore-lmdb) | [SQLite](packages/little-gatsby-datastore-sqlite)             |
-| ----------------- | ------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache     | a memory-mapped file                          | a SQLite file                                                 |
-| Query workers     | load the index, read the same file                      | read the same file                            | read the same file                                            |
-| Warm build start  | reads the index                                         | reads a small index                           | reads the index columns of every row (321 MB with 100k posts) |
-| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.35 KB per node            | an index of about 0.3 KB per node                             |
-| Native dependency | none required (msgpackr's prebuilt decoder is optional) | `lmdb` (prebuilt binaries)                    | – (built-in SQLite)                                           |
+|                   | logfile (default)                                       | [SQLite](packages/little-gatsby-datastore-sqlite)             |
+| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
+| Query workers     | load the index, read the same file                      | read the same file                                            |
+| Warm build start  | reads the index                                         | reads the index columns of every row (321 MB with 100k posts) |
+| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
+| Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
 
 Memory at these sizes:
 
@@ -200,21 +193,30 @@ The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
 operation varied by up to 70%, so differences under about a third are within noise):
 
-|                                  | logfile |    LMDB |  SQLite |
-| -------------------------------- | ------: | ------: | ------: |
-| Write all nodes + persist        |   4.4 s |   3.9 s |   5.5 s |
-| Load (warm build start)          |  0.66 s |  0.75 s |   2.0 s |
-| 100k random `getNode`            |  0.96 s |  0.95 s |   2.5 s |
-| Scan 100k `MarkdownRemark` nodes |   1.1 s |  0.92 s |   1.6 s |
-| 3 query workers loaded           |   1.1 s |   1.5 s |   2.9 s |
-| Heap after load                  | 0.09 GB | 0.10 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  | 0.40 GB | 0.50 GB |  1.5 GB |
+|                                  | logfile |  SQLite |
+| -------------------------------- | ------: | ------: |
+| Write all nodes + persist        |   4.4 s |   5.5 s |
+| Load (warm build start)          |  0.66 s |   2.0 s |
+| 100k random `getNode`            |  0.96 s |   2.5 s |
+| Scan 100k `MarkdownRemark` nodes |   1.1 s |   1.6 s |
+| 3 query workers loaded           |   1.1 s |   2.9 s |
+| Heap after load                  | 0.09 GB | 0.08 GB |
+| Memory added by 3 workers (RSS)  | 0.40 GB |  1.5 GB |
 
-All three stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
+Both stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
 the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
 version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
-store and the plugin cache.) logfile and LMDB keep recently used nodes decoded in a two-generation
-cache, SQLite in an LRU cache.
+store and the plugin cache.) logfile keeps recently used nodes decoded in a two-generation cache,
+SQLite in an LRU cache.
+
+**LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
+datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
+logfile store and needs a native module. In the 100k-post builds above it was 1–8% slower than
+logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
+rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
+anonymous memory was within 5% of logfile's). Of the store operations above it was about as fast as
+logfile at writes, random reads and scans (within noise) and slower to start query workers (1.5 s),
+and its database took 701 MB on disk (logfile: 510 MB).
 
 Engines that were measured and not packaged, in an earlier run with an earlier version of the same
 harness and the same nodes (older store code: compare within this table):
@@ -252,13 +254,13 @@ Other limits that large sites hit, and what little-gatsby does about them:
   (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
 - **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
   `gatsby-transformer-remark` opening all of them at once.
-- **Warm builds** with the logfile, LMDB and SQLite stores don't decode every node. Node changes
+- **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
   recorded by actions are applied to the previous build's node digests, inference results of
   unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
   answer from their digest indexes), and stale nodes are found through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
   `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (`DATASTORE=lmdb|sqlite` for the other stores). For the store operations, build the site
+  (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
   once (`node generate.mjs 2000 && FAST_HASH=1 pnpm build`) and run `node datastores.mjs [--posts N]`.
 
 ### Incremental builds in Docker (buildx)
@@ -268,22 +270,26 @@ What an incremental build reads and rewrites of the node datastore, with the 305
 in a new process, one node is changed and the store is persisted. "Changed files" is the size of
 the files that changed, which is what a new image layer (overlayfs copy-up) carries.
 
-| Datastore         | On disk |           Read at load | Written per incremental build | Changed files (layer diff) |
-| ----------------- | ------: | ---------------------: | ----------------------------: | -------------------------: |
-| logfile (default) |  510 MB |                  25 MB |                        < 1 MB |                     485 MB |
-| LMDB              |  701 MB | lazily (memory-mapped) |                        < 1 MB |                     701 MB |
-| SQLite            |  591 MB |                 321 MB |                        < 1 MB |                     591 MB |
+| Datastore         | On disk | Read at load | Written per incremental build | Changed files (layer diff) |
+| ----------------- | ------: | -----------: | ----------------------------: | -------------------------: |
+| logfile (default) |  510 MB |        25 MB |                        < 1 MB |                     485 MB |
+| SQLite            |  591 MB |       321 MB |                        < 1 MB |                     591 MB |
 
-With a BuildKit cache mount for `.cache` (`RUN --mount=type=cache,target=/app/.cache …`) on a
-builder that keeps it, the default logfile store fits best: an incremental build loads only its
+With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
+--mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
+builder that keeps them, the default logfile store fits best: an incremental build loads only its
 25 MB index (then reads the records it needs) and usually writes only the changed records and an
 index log entry (all live records and a new index when it compacts the file, and a new index when
-the index log gets long), with no required native dependency and the lowest peak PSS. LMDB comes
-close (it reads lazily through the memory map). When the cache travels with the layers
-(`--cache-to type=registry|gha`, or a cache mount exported as an archive), each store's single data
-file changes on every build, so (almost) the whole store is transferred: 485 MB with the logfile
-store, 591 MB with SQLite and 701 MB with LMDB. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`.
+the index log gets long), with no required native dependency and the lowest peak PSS. When the
+cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
+archive), each store's single data file changes on every build, so (almost) the whole store is
+transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
+(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
+little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
+skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
+and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
+mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
+adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 ### Data from an API
 
@@ -335,7 +341,7 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
   `public` on a tmpfs.)
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
-  (add `--runtime bun` for Bun, `--datastore lmdb|sqlite` for the other stores). It
+  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store). It
   generates the posts for both sites, starts the API, runs the four builds per site through
   `measure.mjs`, undoes its edits, and prints these tables.
 
@@ -393,8 +399,7 @@ reject. (`--legacy-peer-deps` works too, but it has to be given on every install
 
 pnpm 11 and later fail the install (`ERR_PNPM_IGNORED_BUILDS`) while dependencies with install
 scripts are neither allowed nor denied: `msgpackr-extract` (msgpackr's optional native decoder) and
-`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use, and of
-[`little-gatsby-datastore-lmdb`](packages/little-gatsby-datastore-lmdb)).
+`lmdb` (a dependency of `gatsby-core-utils`, which Gatsby plugins use).
 Both install prebuilt binaries as optional dependencies, so their scripts need not run. In
 `pnpm-workspace.yaml`:
 
@@ -447,6 +452,16 @@ With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by
 `getNode`, `getNodes`, `getNodesByType`, `getNodeAndSavePathDependency`, `loadNodeContent`,
 `createNodeId` (same UUIDs as Gatsby), `createContentDigest` (same digests), `pathPrefix`, `basePath`,
 `schema.build*Type`, `tracing`, `parentSpan`, `traceId`, `graphql` (where Gatsby provides it).
+Plugin cache keys are strings or numbers (`1` and `"1"` are the same key); other keys make
+`cache.get`/`set`/`del` reject with a `TypeError`. Plugin cache values are stored like node values
+("Every store gives a node the same values" under [Node datastore](#node-datastore)): `cache.set`
+encodes the value right away, so changing the object afterwards changes nothing, and a value that
+can't be encoded makes `cache.set` reject. Don't change an object that `cache.get` returns either:
+the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache stores JSON, so a
+`Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
+`cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
+run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
+[Node datastore](#node-datastore)).
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -489,7 +504,7 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
 `PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
-`GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, … (`gatsby/graphql`,
+`GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
 **Pages**: `src/pages`, `[param]`/`[...]` client-only routes, `{Type.field}` collection
@@ -531,6 +546,9 @@ are ignored with a warning.
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
+- **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
+  and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
+  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
 
 ### Not supported (yet)
 
@@ -555,8 +573,9 @@ are ignored with a warning.
   fallback instead).
 - Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
   transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
-- `graphqlTypegen`: no types are generated (a warning points to GraphQL Code Generator). GraphiQL loads
-  its UI from a CDN.
+- `graphqlTypegen`: Gatsby's `Queries.*` types are not generated (a warning points to typed `graphql()`
+  queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
+  UI from a CDN.
 
 ## little-gatsby specific configuration
 
@@ -566,7 +585,7 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   // ... all Gatsby options ...
-  datastore: lmdbDataStore(), // node storage (see "Node datastore"), default: logFileDataStore()
+  datastore: sqliteDataStore(), // node storage (see "Node datastore"), default: logFileDataStore()
   reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
@@ -575,6 +594,7 @@ const config: GatsbyConfig = {
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
+  gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
 }
 export default config
@@ -587,6 +607,100 @@ returns a partial config that gets merged.
 renderer package's function returns, such as `redact()` from
 [`little-gatsby-redact`](packages/little-gatsby-redact). The renderer interface (`Renderer`, `RendererServer`,
 `RendererClient`, … in `little-gatsby/node`) is experimental and may change between versions.
+
+### Typed GraphQL (gql.tada)
+
+TypeScript can't type Gatsby's `graphql` tagged templates. In little-gatsby, `graphql` is also a
+function, in [gql.tada](https://gql-tada.0no.co)'s form, and TypeScript infers the result of a
+query from the query and the site's schema:
+
+```tsx
+import { graphql, useStaticQuery, type PageProps, type ResultOf } from "gatsby"
+
+export default function BlogPost({ data }: PageProps<ResultOf<typeof query>>) {
+  return <h1>{data.markdownRemark?.frontmatter?.title}</h1> // string (`title: String!`)
+}
+
+export const query = graphql(`
+  query BlogPost($id: String!) {
+    markdownRemark(id: { eq: $id }) {
+      frontmatter {
+        title
+      }
+      ...PostLink
+    }
+  }
+`)
+
+function Seo() {
+  const { site } = useStaticQuery(
+    graphql(`
+      {
+        site {
+          siteMetadata {
+            title
+          }
+        }
+      }
+    `),
+  )
+  // site: { siteMetadata: { title: string | null } | null } | null
+}
+```
+
+- `graphql()` calls are extracted and compiled away like the tags: page queries, static queries
+  (`useStaticQuery`, `<StaticQuery>`) and fragments, with the same hashes. Only `graphql` imported
+  from `"gatsby"` is compiled – not gql.tada's own `graphql`, e.g. for a client of another API. The
+  query must be a string literal (no `${...}`); anything else is a build error.
+- Fragments are global, as in Gatsby: every fragment of the site, its plugins and `.cache/fragments`
+  can be spread by name. Fragment documents can also be passed as the second argument, as in gql.tada
+  (`graphql(query, [PostLink])`), for the types: the build finds fragments by their names, which are
+  global and unique, in the files it scans (`src/` of the site and its plugins). Fragments are not
+  masked: results contain their fields, like the data.
+- `ResultOf<typeof query>` and `VariablesOf<typeof query>` (exported by `"gatsby"`) give the types of
+  a query's data and variables: `PageProps<ResultOf<typeof query>>`,
+  `HeadProps<ResultOf<typeof query>>`. `useStaticQuery` and `<StaticQuery>` infer their data, and
+  documents are `StaticQueryDocument`s. Explicit types (`useStaticQuery<Data>(…)`, `PageProps<Data>`)
+  still win, and tagged templates keep their untyped results.
+- Gatsby's tags get types by the names of their queries and fragments: `QueryResult<"Name">`,
+  `QueryVariables<"Name">` and `FragmentResult<"Name">` (exported by `"gatsby"`), e.g.
+  `PageProps<QueryResult<"BlogPostBySlug">>` for `graphql\`query BlogPostBySlug { ... }\``. The tags stay
+  as they are, so the code still runs with Gatsby (whose types don't have these names). A name used by
+  different queries is left out, with a warning.
+- In Node APIs, the `graphql` helper (`createPages`, …) infers `data` from a query string literal once
+  the types exist (without the site's fragments, which aren't available there). As in Gatsby,
+  `graphql<Data>(…)` or the type the result is assigned to set the type instead, and strings that aren't
+  literals give `data: unknown`. Since the helper has two signatures, a typed stand-in for it
+  (`const fake: CreatePagesArgs["graphql"] = async (query: string, variables?: object) => …`) needs
+  types for its parameters.
+- The types come from `src/gatsby-graphql-env.d.ts`, which little-gatsby writes after extracting the
+  queries in `build` and `develop` (and again in develop when the schema, the fragments or the queries
+  change). It is generated for sites with a `tsconfig.json` once they use `graphql()` calls or the types
+  above (sites with only tags get no new file), and never over a file little-gatsby did not write.
+  Commit it, so that type checks work before the first build: until it exists, documents are typed
+  `any` (and the Node API helper's `data` is `unknown`). `gqlTada: false` in gatsby-config turns it
+  off, `gqlTada: { typesOutputPath: "types/gatsby-graphql-env.d.ts" }` moves it (your tsconfig must
+  include it), and `gqlTada: true` generates it in any case. Its header turns off ESLint, oxlint,
+  Biome, Prettier and oxfmt for it. A TypeScript program can only include the file of one site.
+- Custom scalars: `Date` is a `string`, `JSON` is `any`, `GatsbyImageData` is gatsby-plugin-image's
+  `IGatsbyImageData` when the plugin is installed, and others are `any` (as in Gatsby's typegen). Declare or override types
+  in the global `GatsbyGraphQLScalars` interface:
+
+  ```ts
+  // src/graphql-scalars.d.ts
+  declare global {
+    interface GatsbyGraphQLScalars {
+      JSON: Record<string, unknown>
+    }
+  }
+  export {}
+  ```
+
+- gql.tada types fields that don't exist as `unknown` (the build reports the invalid query); a
+  document it can't parse is a type error at the `graphql()` call.
+- The types need TypeScript ≥ 5.0. gql.tada is not a dependency: its type definitions are included
+  (MIT, `types/vendor/`).
+- Gatsby's `graphqlTypegen` (`Queries.*` types) is not generated.
 
 ### Multiple 404 pages
 
@@ -646,12 +760,10 @@ prebuilt decoder when it is installed), Node.js and Bun.
 ```ts
 // gatsby-config.ts
 import { logFileDataStore } from "gatsby/node"
-import { lmdbDataStore } from "little-gatsby-datastore-lmdb"
 import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
 
 export default {
   datastore: logFileDataStore({ cacheSize: 20_000 }), // the default, with options
-  // datastore: lmdbDataStore(),   // LMDB (native module)
   // datastore: sqliteDataStore(), // the runtime's built-in SQLite
 }
 ```
@@ -681,7 +793,7 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
-**Every store gives a node the same values.** The logfile, LMDB and SQLite stores take a
+**Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
 (structured clone), whether the node is read in the main thread or a query worker, before or after
 it was written:
@@ -694,10 +806,13 @@ it was written:
   in sparse arrays come back as `0` and `undefined`. A class instance with a `toJSON()` method is
   stored as what that method returns, e.g. a `URL` as its `href` (a plain object keeps its fields);
   Gatsby's LMDB store encodes nodes with msgpackr too. Functions, symbols and cyclic references
-  don't reach the store: `createNode` and `createNodeField` drop them, like Gatsby.
+  don't reach the store: `createNode` and `createNodeField` drop them, like Gatsby. A value that
+  contains one is rebuilt as plain data first: objects other than arrays, `Date`, `RegExp` and
+  `Buffer` become plain objects of their own fields (a `Map`, `Set` or `URL` becomes `{}`, a typed
+  array an object of its elements), and repeated references are dropped.
 
-Things to know about the logfile store. All but the last apply to the LMDB and SQLite stores too
-(they start empty after a run that did not persist):
+Things to know about the logfile store. All but the last apply to the SQLite store too
+(it starts empty after a run that did not persist):
 
 - **`getNode()` returns a new object** once the node has left the cache. Do not compare nodes by
   identity.
@@ -712,10 +827,17 @@ Things to know about the logfile store. All but the last apply to the LMDB and S
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
   little-gatsby's cache is invalidated and when the format version changes.
 
-When a store restores no nodes (before its first `persist()`, and with the LMDB and SQLite stores
+When a store restores no nodes (before its first `persist()`, and with the SQLite store
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
 may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
-nodes again too.
+nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
+(also with a store without `persist()`, at the same points); what a run wrote after it last
+persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
+next start, so the plugin caches match the nodes that are restored. A datastore without `load()`
+(e.g. a custom in-memory store) starts empty on every run while the plugin caches are kept, so
+source plugins that keep a sync token in their cache can miss content. little-gatsby warns when such
+a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
+`gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 
@@ -773,13 +895,12 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
            data changes → schema/pages/queries refresh → HMR event → page updates in place
 ```
 
-- `graphql` tags are compiled away. Static queries become imports of virtual modules containing
+- `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
   the bundle.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
-  runtime, the logfile datastore), the datastores
-  [`little-gatsby-datastore-lmdb`](packages/little-gatsby-datastore-lmdb) and
+  runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite),
   [`little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the renderer),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),

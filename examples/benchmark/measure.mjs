@@ -8,7 +8,7 @@
 //   - peak PSS:  proportional set size (shared pages split between the processes sharing them) – the
 //                fairest "total memory" number for multi-process tools like Gatsby
 //   - peak anon: sum of anonymous (heap/stack) resident memory – excludes memory-mapped files such as
-//                LMDB databases, which the kernel can drop from the page cache
+//                Gatsby's LMDB databases, which the kernel can drop from the page cache
 // Worker threads live inside their process, so they are included automatically.
 import fs from "node:fs"
 import { spawn } from "node:child_process"

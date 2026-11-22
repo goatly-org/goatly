@@ -4,7 +4,10 @@ import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
 import { parseSync, walk } from "../utils/parser"
 
-/** Transforms `graphql` tags: static queries become imports of their result module, page queries are removed. */
+/**
+ * Transforms `graphql` documents (tags and `graphql()` calls): static queries become imports of
+ * their result module, page queries and fragments are replaced by their hash.
+ */
 export function transformGraphQLTags(code: string, id: string, opts: { virtualPrefix: string }) {
   const file = id.split("?")[0]!
   const extraction = extractFromSource(file, code)
@@ -12,6 +15,8 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
   const s = new MagicString(code)
   const imports = new Set<string>()
   for (const tag of extraction.tags) {
+    // a document inside another one (`graphql(q, [graphql(fragment)])`) goes with the outer one
+    if (extraction.tags.some((o) => o !== tag && o.start <= tag.start && tag.end <= o.end)) continue
     if (tag.kind === "static") {
       const local = `__lg_sq_${tag.hash}`
       imports.add(`import ${local} from ${JSON.stringify(`${opts.virtualPrefix}${tag.hash}`)};`)

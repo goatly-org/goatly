@@ -54,11 +54,11 @@ jobs:
       - name: Build the React 18 fixture with Bun
         working-directory: packages/little-gatsby/test/fixtures/react18
         run: bun --bun ../../../bin/little-gatsby.js build
-      - name: Build the benchmark site with Bun and the logfile / lmdb datastores
+      - name: Build the benchmark site with Bun and the logfile / sqlite datastores
         working-directory: examples/benchmark
         run: |
           node generate.mjs 600
-          for ds in logfile lmdb; do
+          for ds in logfile sqlite; do
             rm -rf .cache public
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
@@ -77,3 +77,6 @@ jobs:
           packages/little-gatsby-redact/test/redact-class-components.e2e.test.ts
           packages/little-gatsby-redact/test/redact-document-metadata.e2e.test.ts
           -t Bun
+      # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
+      - name: gatsby-core-utils tests with Bun
+        run: pnpm vitest run packages/little-gatsby/test/core-utils-lmdb.test.ts -t "on bun"

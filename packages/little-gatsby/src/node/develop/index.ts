@@ -5,6 +5,7 @@ import { createServer as createViteServer, isCSSRequest, type ViteDevServer } fr
 import { bootstrap, persistState } from "../bootstrap"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
+import { graphqlEnvFile } from "../query/graphql-env"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
 import { reporter } from "../reporter"
@@ -561,9 +562,13 @@ export async function develop(options: DevelopOptions) {
   const pendingFiles = new Set<string>()
   let pageFilesChanged = false
   const restartFiles = ["gatsby-config", "gatsby-node"].map((b) => slash(path.join(directory, b)))
+  // the GraphQL types little-gatsby writes itself (after query extraction)
+  const envFile = graphqlEnvFile(directory, store.getState().config.gqlTada)
+  const generatedFile = envFile && slash(envFile)
   vite.watcher.on("all", (event, file) => {
     const f = slash(file)
     if (f.includes("/node_modules/") || f.includes("/.cache/") || f.includes("/public/")) return
+    if (f === generatedFile) return
     if (restartFiles.some((r) => f.startsWith(`${r}.`))) {
       reporter.warn(
         `${path.basename(f)} changed – restart "little-gatsby develop" to apply the change.`,
@@ -649,7 +654,8 @@ export async function develop(options: DevelopOptions) {
       httpServer.closeAllConnections?.()
       await closed
       // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
-      // settled state: nodes of a refresh still running would be restored half-transformed
+      // settled state: nodes of a refresh still running would be restored half-transformed (not
+      // kept: the next start reverts the session's plugin cache writes)
       if (!refreshing && activeSourcing === 0 && cascadeIdle()) await persistState()
       else
         reporter.warn(

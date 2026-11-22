@@ -38,6 +38,145 @@ describe("query extraction", () => {
     expect(out.code).not.toContain("graphql`")
     expect(out.code).toMatch(/export const query = "\d+"/)
   })
+  describe("graphql() calls (gql.tada's form)", () => {
+    const calls = `
+import { graphql, useStaticQuery, StaticQuery } from "gatsby"
+const Frag = graphql(\`fragment Frag on MarkdownRemark { html }\`)
+const sq = graphql("query Named { site { id } }")
+export default function Page() {
+  const a = useStaticQuery(graphql(\`{ site { siteMetadata { title } } }\`))
+  const b = useStaticQuery(sq as never)
+  return <StaticQuery query={graphql(\`{ allFile { totalCount } }\`)} render={(d) => d} />
+}
+export const query = graphql(\`query PageQuery($id: String!) { markdownRemark(id: { eq: $id }) { ...Frag } }\`, [Frag])
+`
+    it("classifies them like tags, with the same hashes", () => {
+      const { tags, error } = extractFromSource("/site/src/pages/x.tsx", calls)
+      expect(error).toBeUndefined()
+      expect(tags.map((t) => [t.kind, t.exportName])).toEqual([
+        ["fragment", undefined],
+        ["static", undefined],
+        ["static", undefined],
+        ["static", undefined],
+        ["page", "query"],
+      ])
+      const tagged = extractFromSource("/site/src/pages/x.tsx", source).tags
+      expect(tags.find((t) => t.kind === "page")!.hash).toBe(
+        tagged.find((t) => t.kind === "page")!.hash,
+      )
+    })
+    it("compiles them away, including the fragments argument", () => {
+      const out = transformGraphQLTags(calls, "/site/src/pages/x.tsx", {
+        virtualPrefix: "virtual:sq/",
+      })!
+      expect(out.code).not.toMatch(/graphql\(/)
+      expect(out.code).toMatch(/export const query = "\d+"\n/)
+      expect(out.code).toMatch(/const Frag = "\d+"/)
+      expect(out.code).toMatch(/const sq = __lg_sq_\d+/)
+      expect(out.code).toMatch(/useStaticQuery\(__lg_sq_\d+\)/)
+    })
+    it("compiles a document nested in another one's fragments with the outer one", () => {
+      const code = `import { graphql } from "gatsby"
+export const query = graphql(\`query P { a { ...F } }\`, [graphql(\`fragment F on A { b }\`)])`
+      const { tags } = extractFromSource("/site/src/pages/x.tsx", code)
+      expect(tags.map((t) => t.kind)).toEqual(["page", "fragment"])
+      const out = transformGraphQLTags(code, "/site/src/pages/x.tsx", { virtualPrefix: "v:" })!
+      expect(out.code).toMatch(/export const query = "\d+"$/)
+    })
+    it("recognizes namespace imports, aliases and TypeScript wrappers", () => {
+      const code = `import * as Gatsby from "little-gatsby"
+import { graphql as gql } from "gatsby"
+export const query = (gql(\`{ a }\`) as unknown)!
+const s = Gatsby.graphql(\`{ b }\`) satisfies unknown`
+      const { tags } = extractFromSource("/a.tsx", code)
+      expect(tags.map((t) => [t.text, t.exportName])).toEqual([
+        ["{ a }", "query"],
+        ["{ b }", undefined],
+      ])
+    })
+    it("leaves graphql() functions of other modules and shadowing bindings alone", () => {
+      const other = `import { graphql } from "gql.tada"\nconst q = graphql(\`query { a }\`)`
+      expect(extractFromSource("/a.ts", other).tags).toEqual([])
+      // Gatsby accepts a global graphql tag, but not a global graphql() function
+      expect(extractFromSource("/a.ts", "const q = graphql(`query { a }`)").tags).toEqual([])
+      const shadowed = `import { graphql } from "gatsby"
+export const createPages = async ({ graphql }) => graphql(\`{ a }\`)
+function run(graphql) { return graphql(\`{ b }\`) }
+const f = () => { const graphql = (q) => q; return graphql(\`{ c }\`) }
+try {} catch (graphql) { graphql(\`{ d }\`) }
+export const query = graphql(\`{ e }\`)`
+      expect(extractFromSource("/a.ts", shadowed).tags.map((t) => t.text)).toEqual(["{ e }"])
+    })
+    it("requires a string literal as the first argument, and extracts the other documents", () => {
+      const code = `import { graphql, useStaticQuery } from "gatsby"
+const a = graphql(\`query { \${field} }\`)
+const b = graphql(text)
+export const C = () => useStaticQuery(graphql(\`{ site { id } }\`))`
+      const result = extractFromSource("/s/src/c.ts", code)
+      expect(result.error).toBeUndefined()
+      expect(result.callErrors).toHaveLength(2)
+      expect(result.callErrors![0]).toMatch(
+        /^\/s\/src\/c\.ts:2:11: the first argument of graphql\(\) must be a string literal/,
+      )
+      expect(result.tags.map((t) => [t.kind, t.text])).toEqual([["static", "{ site { id } }"]])
+    })
+    it("finds static queries in variables declared after their use", () => {
+      const code = `import { graphql, useStaticQuery, StaticQuery } from "gatsby"
+export const Seo = () => useStaticQuery(SeoQuery)
+export const Title = () => <StaticQuery query={TitleQuery} render={(d) => d} />
+const SeoQuery = graphql(\`query Seo { site { id } }\`)
+const TitleQuery = graphql\`query Title { site { id } }\`
+function A() { const q = graphql(\`query A { a }\`); return useStaticQuery(q) }
+function B() { const q = graphql(\`query B { b }\`); return q }`
+      expect(extractFromSource("/s/src/c.tsx", code).tags.map((t) => [t.text, t.kind])).toEqual([
+        ["query Seo { site { id } }", "static"],
+        ["query Title { site { id } }", "static"],
+        ["query A { a }", "static"],
+        ["query B { b }", "page"],
+      ])
+    })
+    it("recognizes static queries through optional chains", () => {
+      const code = `import * as Gatsby from "gatsby"
+export const C = () => Gatsby.useStaticQuery(Gatsby?.graphql(\`{ a }\`))`
+      const out = transformGraphQLTags(code, "/s/src/c.ts", { virtualPrefix: "v:" })!
+      expect(out.code).toMatch(/useStaticQuery\(__lg_sq_\d+\)/)
+    })
+    it("notes imports of the name-keyed types, and aliased useStaticQuery", () => {
+      expect(
+        extractFromSource(
+          "/s/src/a.ts",
+          `import type { QueryResult } from "gatsby"\nexport type D = QueryResult<"A">`,
+        ).usesRegistry,
+      ).toBe(true)
+      expect(
+        extractFromSource("/s/src/a.ts", `import { type FragmentResult, Link } from "gatsby"`)
+          .usesRegistry,
+      ).toBe(true)
+      expect(
+        extractFromSource("/s/src/a.ts", `import type { QueryResult } from "./elsewhere"`)
+          .usesRegistry,
+      ).toBeUndefined()
+      const aliased = `import { graphql, useStaticQuery as useQuery, StaticQuery as SQ } from "gatsby"
+export const A = () => useQuery(graphql\`{ a }\`)
+export const B = () => <SQ query={graphql\`{ b }\`} render={(d) => d} />`
+      expect(extractFromSource("/s/src/a.tsx", aliased).tags.map((t) => t.kind)).toEqual([
+        "static",
+        "static",
+      ])
+    })
+    it("shadows by lexical scope", () => {
+      const code = `import { graphql, useStaticQuery } from "gatsby"
+export function C(flag) {
+  if (flag) { const graphql = (q) => q; graphql(\`{ local }\`) }
+  for (const graphql of []) graphql(\`{ loop }\`)
+  class K { static { var graphql = 1; graphql(\`{ staticBlock }\`) } }
+  const E = class graphql { m() { return graphql(\`{ classExpression }\`) } }
+  return useStaticQuery(graphql(\`{ gatsby }\`))
+}
+{ function graphql() {} graphql(\`{ block }\`) }`
+      expect(extractFromSource("/s/src/c.ts", code).tags.map((t) => t.text)).toEqual(["{ gatsby }"])
+    })
+  })
   it("keeps <html>/<body> inside react-helmet's <Helmet>, which reads them as props", () => {
     const code = `import { Helmet } from "react-helmet"
 export const Seo = ({ lang }) => <Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>

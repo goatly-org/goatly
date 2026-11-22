@@ -2,7 +2,7 @@ import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 
 /**
  * How nodes are encoded, by the built-in logfile datastore and by the
- * LMDB and SQLite packages, so a node has the same values whichever store holds it.
+ * SQLite package, so a node has the same values whichever store holds it.
  *
  * msgpackr with its structured clone extension: plain data, `Date`, `Map`, `Set`, `RegExp`, `Error`,
  * `BigInt`, typed arrays, `Buffer`s and cyclic references are kept. Class instances lose their
@@ -22,8 +22,8 @@ export const NODE_CODEC = {
 export type NodeStructures = {}[]
 
 /**
- * A codec whose shared record structures are stored with the nodes (the logfile store; the LMDB
- * and SQLite packages do the same). Stored structures reach msgpackr only through `load`
+ * A codec whose shared record structures are stored with the nodes (the logfile store; the
+ * SQLite package does the same). Stored structures reach msgpackr only through `load`
  * (`getStructures`): msgpackr marks the structures it loads that way, e.g. the two-byte record ids
  * from the 33rd structure on. Structures passed as the `structures` option are not marked, and nodes
  * that use them can't be decoded after a reload or in a query worker.

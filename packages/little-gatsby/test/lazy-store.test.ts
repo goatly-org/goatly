@@ -13,13 +13,12 @@ import { nodeDigest } from "../src/node/build/incremental"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../little-gatsby-datastore-sqlite/src/index"
-import { LmdbDataStore } from "../../little-gatsby-datastore-lmdb/src/index"
 import { LogFileDataStore } from "../src/node/datastore/logfile"
 import { readSitePageNodes } from "../src/node/site-page-nodes"
 
 /**
  * The query engine's lazy path (node ids instead of node objects, used by the logfile store – the
- * default – and the sqlite and lmdb stores) has to return exactly what its eager path (node objects,
+ * default – and the sqlite store) has to return exactly what its eager path (node objects,
  * for custom stores that are not `lazy`) returns.
  */
 
@@ -37,13 +36,11 @@ function node(type: string, id: string, data: Record<string, unknown>) {
   }
 }
 
-type LazyStore = "sqlite" | "lmdb" | "logfile"
-type Store = SqliteDataStore | LmdbDataStore | LogFileDataStore
+type LazyStore = "sqlite" | "logfile"
+type Store = SqliteDataStore | LogFileDataStore
 
 function createLazyStore(store: LazyStore): Store {
   const name = `nodes-${Math.random()}`
-  if (store === "lmdb")
-    return new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 200 })
   if (store === "logfile")
     return new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 200 })
   return new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 200 })
@@ -148,7 +145,7 @@ async function runAll(schema: any) {
   return out
 }
 
-describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
+describe.each<LazyStore>(["logfile", "sqlite"])(
   "lazy datastore %s in the query engine",
   (lazyStore) => {
     it("returns the same results and dependencies as the eager path", async () => {
@@ -469,7 +466,7 @@ describe("indexed `in` filters", () => {
     return out
   }
 
-  it.each<LazyStore>(["logfile", "sqlite", "lmdb"])(
+  it.each<LazyStore>(["logfile", "sqlite"])(
     "return what the eager path returns (%s)",
     async (lazyStore) => {
       const eager = await setupIn("eager")
@@ -488,7 +485,7 @@ describe("indexed `in` filters", () => {
 })
 
 describe("result cache keys", () => {
-  for (const kind of ["eager", "logfile", "sqlite", "lmdb"] as const) {
+  for (const kind of ["eager", "logfile", "sqlite"] as const) {
     it(`tell apart filter values that JSON writes alike (${kind})`, async () => {
       const ds = await openStore(kind)
       const { createNode } = actionsFor()
@@ -532,13 +529,11 @@ describe("result cache keys", () => {
   }
 })
 
-describe.each<LazyStore>(["logfile", "sqlite", "lmdb"])("parents of many children (%s)", (kind) => {
+describe.each<LazyStore>(["logfile", "sqlite"])("parents of many children (%s)", (kind) => {
   const storeIn = (name: string): Store =>
-    kind === "lmdb"
-      ? new LmdbDataStore({ file: path.join(dir, `${name}.mdb`), cacheSize: 50 })
-      : kind === "logfile"
-        ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 50 })
-        : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 50 })
+    kind === "logfile"
+      ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 50 })
+      : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 50 })
   /** the store without working copies: every link writes a changed copy of the parent */
   const copyPerLink = (target: Store): Store =>
     new Proxy(target, {

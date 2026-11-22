@@ -13,7 +13,6 @@ const modules = {
     { dir: location },
   ],
   sqlite: ["little-gatsby-datastore-sqlite/dist/index.js", "SqliteDataStore", { file: location }],
-  lmdb: ["little-gatsby-datastore-lmdb/dist/index.js", "LmdbDataStore", { file: location }],
 }
 const load = async (file) => import(pathToFileURL(`${packages}/${file}`).href)
 const [file, name, options] = modules[store]
