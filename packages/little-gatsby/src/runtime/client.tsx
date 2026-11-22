@@ -4,7 +4,7 @@ import browserPlugins from "virtual:little-gatsby/browser-plugins"
 import redirects from "virtual:little-gatsby/redirects"
 import runtimeConfig from "virtual:little-gatsby/runtime-config"
 import { createApiRunner } from "./api-runner"
-import { Root, type RootState } from "./app"
+import { pagePath as pagePathProp, Root, type RootState } from "./app"
 import {
   findPath,
   hasNotFoundSections,
@@ -368,6 +368,9 @@ export async function startClient() {
             ? { ...location, pathname: renderedPath!, search: "", hash: "" }
             : location,
           pageResources: served ?? resources,
+          // the key the page gets with the real location: the same page stays mounted when the
+          // render switches to it (the key is not part of the markup)
+          pageKey: pagePathProp(currentState.location, currentState.pageResources),
         }
       : currentState
   let hydratingWithRenderedPath = hydrateState !== currentState
