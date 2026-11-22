@@ -354,7 +354,8 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
             noReload: w.__noReload,
           }
         })
-        expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 1, noReload: true })
+        // (the first page's onRouteUpdate, then the navigation's)
+        expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 2, noReload: true })
         await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
         // back: the previous Head again, the about attributes are gone
         await page.goBack()
@@ -476,6 +477,8 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         expect(await pathnameOf(page)).toBe("/de/missing/")
         await expect.poll(() => page.textContent("#nf-path")).toBe("/de/missing/")
         await expect.poll(() => page.textContent("#nf-prop-path")).toBe("/de/missing/")
+        // hydrated with the 404 page's own URL, then switched to the real one: mounted once
+        expect(await page.evaluate(() => (window as any).__nfMounts)).toBe(1)
         const state = await headState(page)
         expectCleanHead(state)
         expect(state.title).toBe("Nicht gefunden")
@@ -487,6 +490,8 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         await page.evaluate(() => ((window as any).__noReload = true))
         await page.click("#to-de-missing")
         await expect.poll(() => page.textContent("#nf-path")).toBe("/de/auch-weg/")
+        // another URL: mounted anew (keyed by the URL, like Gatsby)
+        expect(await page.evaluate(() => (window as any).__nfMounts)).toBe(2)
         expect(await pathnameOf(page)).toBe("/de/auch-weg/")
         expect((await headState(page)).title).toBe("Nicht gefunden")
         await page.evaluate(() => (window as any).___navigate("/about/"))

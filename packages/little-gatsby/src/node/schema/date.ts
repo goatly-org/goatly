@@ -1,8 +1,28 @@
-import moment from "moment"
+import { createRequire } from "node:module"
+import dayjs from "dayjs"
+import advancedFormat from "dayjs/plugin/advancedFormat.js"
+import isoWeek from "dayjs/plugin/isoWeek.js"
+import localizedFormat from "dayjs/plugin/localizedFormat.js"
+import relativeTime from "dayjs/plugin/relativeTime.js"
+import timezone from "dayjs/plugin/timezone.js"
+import utc from "dayjs/plugin/utc.js"
+import weekOfYear from "dayjs/plugin/weekOfYear.js"
+import weekYear from "dayjs/plugin/weekYear.js"
 import { GraphQLScalarType, Kind } from "../gql"
 
-// Gatsby's exact ISO 8601 format list (gatsby 5.16 schema/types/date.ts). moment parses dates
-// strictly against this list, so little-gatsby infers and formats dates identically to Gatsby.
+dayjs.extend(utc)
+dayjs.extend(advancedFormat)
+dayjs.extend(localizedFormat)
+dayjs.extend(relativeTime)
+// advancedFormat's w/W/gggg/GGGG and z/zzz tokens throw without these
+dayjs.extend(weekOfYear)
+dayjs.extend(isoWeek)
+dayjs.extend(weekYear)
+dayjs.extend(timezone)
+
+// Gatsby's exact ISO 8601 format list (gatsby 5.16 schema/types/date.ts). Gatsby parses dates
+// with moment, strictly against this list. parseDate below accepts exactly the same strings, so
+// little-gatsby infers Date fields and tells valid from invalid dates exactly like Gatsby.
 const ISO_8601_FORMAT = [
   "YYYY",
   "YYYY-MM",
@@ -110,7 +130,7 @@ const looksLikeDateEndRegex = /(\d|Z)$/
 
 /** Gatsby's `isDate`: a strict parse against the ISO 8601 list (numbers are never dates). */
 function strictIsDate(value: unknown): boolean {
-  return typeof value !== "number" && moment.utc(value as any, ISO_8601_FORMAT, true).isValid()
+  return typeof value !== "number" && !Number.isNaN(parseDate(String(value)))
 }
 
 /** Gatsby's `looksLikeADate`: a shape check (not a strict validity check) used for inference. */
@@ -135,35 +155,156 @@ export function isDate(value: unknown): boolean {
   return looksLikeADate(value as string | undefined)
 }
 
-// ---- formatting ------------------------------------------------------------------------------
+// ---- parsing -------------------------------------------------------------------------------
+// Equivalent to Gatsby's moment.utc(value, ISO_8601_FORMAT, true): the first format of the list
+// that matches the whole string (with moment's strict token rules) wins, and out-of-range values
+// (month 13, Feb 30, ISO week 54, offsets beyond +14:00/-12:00, …) are invalid. 24:00:00 is the
+// start of the next day.
 
-// Allow-list for the GraphQL `locale` argument. moment already guards its locale loader with
-// isLocaleNameSane, but we reject anything non-locale-shaped up front so no attacker-controlled
-// string (e.g. a path-traversal "../../x") can ever reach locale resolution.
-// ("_" as in de_DE and 1-letter prefixes as in x-pseudo are valid: moment normalizes "_" to "-")
-const LOCALE_RE = /^[a-z]{1,3}([-_][a-z0-9]{1,8})*$/i
-function safeLocale(locale: string | undefined): string {
-  return typeof locale === "string" && LOCALE_RE.test(locale) ? locale : "en"
+interface ParseState {
+  /** year, month (0-11), date, hour, minute, second, millisecond */
+  a: Array<number | undefined>
+  week?: number
+  weekday?: number
+  dayOfYear?: number
+  /** offset in minutes, NaN when out of range */
+  tzm?: number
 }
 
-// Fast path for the common canonical ISO shapes. moment.utc(s, oneFormat, true) is identical to
-// moment.utc(s, ISO_8601_FORMAT, true) because the strict parser uses the first matching format,
-// and only one of the list matches a given canonical string. This avoids trying all ~57 formats
-// per call (~250 µs each) on the hot per-node-field path, which little-gatsby does not cache.
-const FAST_SHAPES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD"],
-  [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, "YYYY-MM-DDTHH:mm:ss.SSSZ"],
-  [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, "YYYY-MM-DDTHH:mm:ssZ"],
-  [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/, "YYYY-MM-DDTHH:mm:ss"],
-  [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "YYYY-MM-DDTHH:mm"],
-  [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/, "YYYY-MM-DDTHH:mm:ss.SSS"],
-  [/^\d{4}-\d{2}$/, "YYYY-MM"],
-  [/^\d{4}$/, "YYYY"],
-]
-function parse(value: string): moment.Moment {
-  if (value.charCodeAt(0) >= 48 && value.charCodeAt(0) <= 57)
-    for (const [re, fmt] of FAST_SHAPES) if (re.test(value)) return moment.utc(value, fmt, true)
-  return moment.utc(value, ISO_8601_FORMAT, true)
+const int = (s: string) => Math.trunc(Number(s)) || 0
+const parseMs = (s: string) => Math.trunc(Number(`0.${s}`) * 1000)
+
+function offsetMinutes(s: string): number {
+  const parts = s.match(/([+-]|\d\d)/g)
+  if (!parts) return 0 // "Z"
+  const extra = int(parts[2] ?? "0")
+  const minutes = Number(parts[1]) * 60 + extra
+  if (extra > 59 || minutes > (parts[0] === "+" ? 14 : 12) * 60) return NaN
+  return minutes === 0 ? 0 : parts[0] === "+" ? minutes : -minutes
+}
+
+// What each token of ISO_8601_FORMAT matches in moment's strict mode, and where it goes.
+const PARSE_TOKENS: Record<string, [RegExp, (input: string, state: ParseState) => void]> = {
+  YYYY: [/\d{4}/y, (s, st) => void (st.a[0] = int(s))],
+  MM: [/\d\d/y, (s, st) => void (st.a[1] = int(s) - 1)],
+  DD: [/\d\d/y, (s, st) => void (st.a[2] = int(s))],
+  HH: [/\d\d/y, (s, st) => void (st.a[3] = int(s))],
+  mm: [/\d\d/y, (s, st) => void (st.a[4] = int(s))],
+  ss: [/\d\d/y, (s, st) => void (st.a[5] = int(s))],
+  SSS: [/\d{3}/y, (s, st) => void (st.a[6] = parseMs(s))],
+  SSSSSS: [/\d+/y, (s, st) => void (st.a[6] = parseMs(s))],
+  Z: [/Z|[+-]\d\d(?::?\d\d)?/iy, (s, st) => void (st.tzm = offsetMinutes(s))],
+  WW: [/\d\d/y, (s, st) => void (st.week = int(s))],
+  E: [/\d\d?/y, (s, st) => void (st.weekday = int(s))],
+  DDDD: [/\d{3}/y, (s, st) => void (st.dayOfYear = int(s))],
+}
+
+type Step = string | (typeof PARSE_TOKENS)[string]
+const COMPILED_FORMATS: Step[][] = ISO_8601_FORMAT.map((fmt) =>
+  (fmt.match(/\[[^\]]*\]|YYYY|SSSSSS|SSS|DDDD|MM|DD|HH|mm|ss|WW|E|Z|./g) ?? []).map((token) =>
+    Object.hasOwn(PARSE_TOKENS, token)
+      ? PARSE_TOKENS[token]!
+      : token.startsWith("[")
+        ? token.slice(1, -1)
+        : token,
+  ),
+)
+
+/** Matches `input` against one format; every character must be consumed. */
+function matchFormat(input: string, steps: Step[]): ParseState | undefined {
+  const state: ParseState = { a: [] }
+  let pos = 0
+  for (const step of steps) {
+    if (typeof step === "string") {
+      if (!input.startsWith(step, pos)) return undefined
+      pos += step.length
+      continue
+    }
+    const [re, set] = step
+    re.lastIndex = pos
+    const m = re.exec(input)
+    if (!m) return undefined
+    set(m[0], state)
+    pos += m[0].length
+  }
+  return pos === input.length ? state : undefined
+}
+
+/** Date.UTC, but years 0-99 stay years 0-99 instead of becoming 1900-1999. */
+function utcDate(y: number, m = 0, d = 1, h = 0, min = 0, s = 0, ms = 0): Date {
+  const date = new Date(Date.UTC(y, m, d, h, min, s, ms))
+  if (y >= 0 && y < 100) date.setUTCFullYear(y, m, d)
+  return date
+}
+
+const daysInMonth = (y: number, m: number) => utcDate(y, m + 1, 0).getUTCDate()
+
+/** The UTC timestamp of the parsed fields, or NaN when one of them is out of range. */
+function toTimestamp({ a, week, weekday, dayOfYear, tzm }: ParseState): number {
+  if (Number.isNaN(tzm)) return NaN
+  if (week != null || weekday != null) {
+    // ISO week date: YYYY is the ISO week year, whose week 1 contains January 4th
+    const year = a[0]!
+    const jan4 = utcDate(year, 0, 4)
+    const week1 = jan4.getTime() - ((jan4.getUTCDay() + 6) % 7) * 864e5
+    const weeks = (utcDate(year + 1, 0, 4).getTime() - week1) / 6048e5 >= 53 ? 53 : 52
+    if (week! < 1 || week! > weeks || (weekday != null && (weekday < 1 || weekday > 7))) return NaN
+    const date = new Date(week1 + ((week! - 1) * 7 + (weekday ?? 1) - 1) * 864e5)
+    a = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]
+  } else if (dayOfYear != null) {
+    if (dayOfYear < 1 || dayOfYear > (daysInMonth(a[0]!, 1) === 29 ? 366 : 365)) return NaN
+    const date = utcDate(a[0]!, 0, dayOfYear)
+    a = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]
+  }
+  const [y, M = 0, D = 1, h = 0, m = 0, s = 0, ms = 0] = a as number[]
+  const nextDay = h === 24 && m === 0 && s === 0 && ms === 0
+  if (M < 0 || M > 11 || D < 1 || D > daysInMonth(y, M) || (h > 23 && !nextDay) || m > 59 || s > 59)
+    return NaN
+  return (
+    utcDate(y, M, D, nextDay ? 0 : h, m, s, ms).getTime() -
+    (tzm ?? 0) * 60_000 +
+    (nextDay ? 864e5 : 0)
+  )
+}
+
+// The canonical shapes (YYYY-MM-DD, …THH:mm, …:ss, ….SSS, optionally with Z) skip the format list.
+const FAST_ISO = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{3}))?)?(Z)?)?$/
+
+/** UTC timestamp of a Gatsby-valid ISO 8601 date string, NaN when it is not one. */
+export function parseDate(input: string): number {
+  const fast = FAST_ISO.exec(input)
+  if (fast) {
+    const [, y, M, D, h, m, s, ms] = fast
+    return toTimestamp({
+      a: [int(y!), int(M!) - 1, int(D!), int(h ?? ""), int(m ?? ""), int(s ?? ""), int(ms ?? "")],
+    })
+  }
+  for (const steps of COMPILED_FORMATS) {
+    const state = matchFormat(input, steps)
+    if (state) {
+      const time = toTimestamp(state)
+      if (!Number.isNaN(time)) return time
+    }
+  }
+  return NaN
+}
+
+// ---- formatting ----------------------------------------------------------------------------
+
+const require = createRequire(import.meta.url)
+const DAYJS_LOCALES = new Set<string>(
+  (require("dayjs/locale.json") as Array<{ key: string }>).map((l) => l.key),
+)
+
+/**
+ * The dayjs locale for a `locale` argument; English when dayjs has no such locale. Only names
+ * from dayjs' own locale list are loaded, so the argument can never reach an arbitrary file.
+ */
+function resolveLocale(locale: string | undefined): string {
+  const name = typeof locale === "string" ? locale.toLowerCase() : "en"
+  if (!DAYJS_LOCALES.has(name)) return "en"
+  if (!dayjs.Ls[name]) require(`dayjs/locale/${name}.js`)
+  return name
 }
 
 export interface DateFormatArgs {
@@ -173,21 +314,32 @@ export interface DateFormatArgs {
   locale?: string
 }
 
-/** moment-compatible date formatting used by the `@dateformat` extension. */
-export function formatDate(
-  date: unknown,
-  { formatString, fromNow, difference, locale = "en" }: DateFormatArgs,
-): unknown {
+function formatWith(date: unknown, args: DateFormatArgs, locale: string): unknown {
   if (date == null) return date
-  if (Array.isArray(date))
-    return date.map((d) => formatDate(d, { formatString, fromNow, difference, locale }))
-  const normalized = date instanceof Date ? date.toISOString() : date
-  if (!formatString && !fromNow && !difference) return normalized
-  const m = parse(String(normalized)).locale(safeLocale(locale))
-  if (formatString) return m.format(formatString)
-  if (fromNow) return m.fromNow()
-  if (difference) return moment().diff(m, difference as moment.unitOfTime.Diff)
-  return normalized
+  if (Array.isArray(date)) return date.map((d) => formatWith(d, args, locale))
+  // strings are read like Gatsby reads them (invalid ones stay invalid instead of being guessed)
+  const d = dayjs
+    .utc(date instanceof Date ? date.getTime() : parseDate(String(date)))
+    .locale(locale)
+  if (args.formatString) return d.format(args.formatString)
+  if (args.fromNow) return d.fromNow()
+  return dayjs().diff(d, args.difference as dayjs.OpUnitType)
+}
+
+const normalize = (date: unknown): unknown =>
+  Array.isArray(date)
+    ? date.map(normalize)
+    : date instanceof Date
+      ? Number.isNaN(date.getTime())
+        ? null
+        : date.toISOString()
+      : date
+
+/** The `@dateformat` extension (`formatString`, `fromNow`, `difference`, `locale`), via dayjs. */
+export function formatDate(date: unknown, args: DateFormatArgs): unknown {
+  if (date == null) return date
+  if (!args.formatString && !args.fromNow && !args.difference) return normalize(date)
+  return formatWith(date, args, resolveLocale(args.locale))
 }
 
 export const GraphQLDate = new GraphQLScalarType({

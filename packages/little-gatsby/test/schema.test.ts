@@ -57,6 +57,186 @@ describe("schema", () => {
     expect(scanned.filter((t) => t === "A" || t === "B")).toEqual([])
   })
 
+  it("sanitizes field names that start with __ (e.g. __typename), like Gatsby", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(
+      node("Remote", "r1", {
+        __typename: "RemotePost",
+        __meta_info: "m",
+        author: { __typename: "RemoteAuthor", name: "Ada" },
+        "1st": 1,
+      }),
+    )
+    const data = await q(`{
+      remote(id: { eq: "r1" }) { _xtypename _xmetaxinfo _1st author { _xtypename name } }
+      allRemote(filter: { _xtypename: { eq: "RemotePost" } }, sort: { author: { _xtypename: ASC } }) {
+        nodes { id }
+      }
+    }`)
+    expect(data.remote).toEqual({
+      _xtypename: "RemotePost",
+      _xmetaxinfo: "m",
+      _1st: 1,
+      author: { _xtypename: "RemoteAuthor", name: "Ada" },
+    })
+    expect(data.allRemote.nodes).toEqual([{ id: "r1" }])
+  })
+
+  it("picks one key for keys that become the same field, like Gatsby, and warns", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(
+      node("Clash", "c1", {
+        // the key that needs no sanitizing wins (whatever the order)
+        __typename: "proxied",
+        _xtypename: "canonical",
+        // neither: the first in sorted order ("x-y" < "x.y")
+        "x.y": "dot",
+        "x-y": "dash",
+        // a ___NODE link wins over a plain value
+        author: "Ada",
+        author___NODE: "w1",
+        nested: { "a-b": 1, a_b: 2 },
+      }),
+    )
+    const data = await q(
+      `{ clash(id: { eq: "c1" }) { _xtypename x_y author { name } nested { a_b } } }`,
+    )
+    expect(data.clash).toEqual({
+      _xtypename: "canonical",
+      x_y: "dash",
+      author: { name: "Ada" },
+      nested: { a_b: 2 },
+    })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash._xtypename` - [`__typename`, `_xtypename`]. The field uses `_xtypename`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.x_y` - [`x.y`, `x-y`]. The field uses `x-y`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.author` - [`author___NODE`, `author`]. The field uses `author___NODE`.",
+    )
+    expect(messages).toContain(
+      "Multiple node fields resolve to the same GraphQL field `Clash.nested.a_b` - [`a-b`, `a_b`]. The field uses `a_b`.",
+    )
+    // (no conflicting types warning for author: its value and its link are separate candidates)
+    expect(messages.some((m) => m.includes("conflicting field types"))).toBe(false)
+  })
+
+  it("only lets keys with a value compete for a field, like Gatsby's example object", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode } = actionsFor("p")
+    await createNode(
+      node("Sparse", "s1", {
+        // the canonical key is always null: the other key's values make the field
+        foo_bar: null,
+        "foo-bar": "x",
+        // the first key in sorted order ("a b" < "a-b") has no value
+        "a b": null,
+        "a-b": "y",
+        // an object with only null fields has no value either
+        "my meta": { a: null },
+        "my-meta": { b: 1 },
+        // conflicting types: left out (and reported), the other key makes the field
+        c_d: "s",
+        "c-d": "z",
+      }),
+    )
+    await createNode(node("Sparse", "s2", { c_d: 3, "c-d": "w" }))
+    const data = await q(`{ sparse(id: { eq: "s1" }) { foo_bar a_b my_meta { b } c_d } }`)
+    expect(data.sparse).toEqual({ foo_bar: "x", a_b: "y", my_meta: { b: 1 }, c_d: "z" })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    // only one key had a value: no warning about multiple keys
+    expect(messages.filter((m) => m.startsWith("Multiple node fields"))).toEqual([])
+    expect(
+      messages.some((m) => m.includes("conflicting field types") && m.includes("Sparse.c_d")),
+    ).toBe(true)
+  })
+
+  it("looks up mapping by GraphQL field names, like Gatsby (and by data keys, as before)", async () => {
+    store.dispatch({
+      type: "SET_SITE_CONFIG",
+      payload: {
+        ...store.getState().config,
+        mapping: {
+          "Book.meta._xauthor": "Writer.name",
+          "Book.co_editor": "Writer",
+          // a selector of data keys still works (for a ___NODE link: the key without ___NODE)
+          "Book.meta.re-viewer": "Writer.name",
+          "Book.illus-trator": "Writer.name",
+        },
+      },
+    })
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(node("Writer", "w2", { name: "Grace" }))
+    await createNode(
+      node("Book", "b1", {
+        meta: { __author: "Ada", "re-viewer": "Grace" },
+        "co-editor": "w2",
+        "illus-trator___NODE": "Ada",
+      }),
+    )
+    const data = await q(
+      `{ book(id: { eq: "b1" }) { meta { _xauthor { id } re_viewer { id } } co_editor { name } illus_trator { id } } }`,
+    )
+    expect(data.book).toEqual({
+      meta: { _xauthor: { id: "w1" }, re_viewer: { id: "w2" } },
+      co_editor: { name: "Grace" },
+      illus_trator: { id: "w1" },
+    })
+  })
+
+  it("links ___NODE fields whose names are sanitized", async () => {
+    const { createNode } = actionsFor("p")
+    await createNode(node("Writer", "w1", { name: "Ada" }))
+    await createNode(node("Writer", "w2", { name: "Grace" }))
+    await createNode(
+      node("Letter", "l1", { __writer___NODE: "w1", "co-writers___NODE": ["w1", "w2"] }),
+    )
+    const data = await q(`{ letter(id: { eq: "l1" }) { _xwriter { name } co_writers { name } } }`)
+    expect(data.letter).toEqual({
+      _xwriter: { name: "Ada" },
+      co_writers: [{ name: "Ada" }, { name: "Grace" }],
+    })
+  })
+
+  it("does not scan the nodes of @dontInfer types", async () => {
+    const { createNode, createParentChildLink } = actionsFor("source")
+    const parent = node("Folder", "f1", { name: "x" })
+    await createNode(parent)
+    const post = node("Post", "p1", { title: "Hi", extra: 1 }, "f1")
+    await createNode(post)
+    createParentChildLink({ parent: parent as any, child: post as any })
+    const { createTypes } = actionsFor("source", "createSchemaCustomization")
+    createTypes(`type Post implements Node @dontInfer { title: String! }`)
+    const ds = getDataStore() as any
+    const scanned: string[] = []
+    const iterate = ds.iterateNodesByType.bind(ds)
+    ds.iterateNodesByType = (t: string) => (scanned.push(t), iterate(t))
+    const schema = await buildSchema()
+    expect(scanned).not.toContain("Post")
+    expect(Object.keys((schema.getType("Post") as any).getFields())).not.toContain("extra")
+    // like Gatsby: no inferred childOf for a @dontInfer type (it needs @childOf)
+    expect(Object.keys((schema.getType("Folder") as any).getFields())).not.toContain("childPost")
+    const data = await q(`{ allPost { totalCount nodes { title } } }`)
+    expect(data.allPost).toEqual({ totalCount: 1, nodes: [{ title: "Hi" }] })
+  })
+
+  it("scans a type again when it is inferred after a @dontInfer build", async () => {
+    const { createNode } = actionsFor("source")
+    await createNode(node("Post", "p1", { title: "Hi", extra: 1 }))
+    const { createTypes } = actionsFor("source", "createSchemaCustomization")
+    createTypes(`type Post implements Node @dontInfer { title: String! }`)
+    await buildSchema()
+    store.getState().schemaCustomization.types.length = 0
+    const schema = await buildSchema()
+    expect(Object.keys((schema.getType("Post") as any).getFields())).toContain("extra")
+  })
+
   it("filters interface queries with the implementing types' resolvers (own cache entries)", async () => {
     const { createNode } = actionsFor("p")
     await createNode(node("Author", "a1", { name: "Ada" }))

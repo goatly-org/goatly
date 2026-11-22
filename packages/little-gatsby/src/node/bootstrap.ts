@@ -366,8 +366,8 @@ async function loadSiteAndPlugins(
 
 /**
  * Runs Gatsby's bootstrap sequence:
- * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap → sourceNodes →
- * schema (createSchemaCustomization, setFieldsOnGraphQLNodeType, createResolvers) →
+ * config → plugins → onPreInit → cache → onPluginInit → onPreBootstrap →
+ * createSchemaCustomization → sourceNodes → schema (setFieldsOnGraphQLNodeType, createResolvers) →
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
@@ -489,9 +489,19 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
 
+  // Like Gatsby: before sourcing, so plugins define their types (createTypes, field extensions,
+  // third-party schemas) before any node is created – e.g. a source plugin reading them in
+  // sourceNodes, or onCreateNode of a transformer that relies on them.
+  // (the stale node GC below keeps the nodes created or touched from here on: also those of
+  // createSchemaCustomization, which ran after the GC before)
+  store.getState().nodesTouched.clear()
+  activity = reporter.activityTimer("createSchemaCustomization")
+  activity.start()
+  await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
+  activity.end()
+
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
-  store.getState().nodesTouched.clear()
   await apiRunnerNode("sourceNodes", {
     traceId: "initial-sourceNodes",
     waitForCascadingActions: true,
@@ -504,7 +514,6 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 
   activity = reporter.activityTimer("building schema")
   activity.start()
-  await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
   await buildSchema()
   activity.end()
 
@@ -599,7 +608,8 @@ export async function bootstrapWorker(options: {
       throw new Error("query worker: could not load the node snapshot")
     startWorkerSitePageNodes({ available: options.sitePageNodes !== false })
     clearQueryEngineCaches()
-    // (as in the main thread: with the nodes restored)
+    // (with the sourced nodes restored – the main thread runs createSchemaCustomization before
+    // sourcing; like Gatsby's query workers, which run it on the sourced nodes too)
     await apiRunnerNode("onPluginInit", {})
     await apiRunnerNode("createSchemaCustomization", {
       traceId: "initial-createSchemaCustomization",

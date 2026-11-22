@@ -881,8 +881,8 @@ export default {
 
 ```
 bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPreInit → cache/datastore → onPluginInit
-         → onPreBootstrap → sourceNodes (+ cascading onCreateNode) → stale node GC
-         → createSchemaCustomization → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
+         → onPreBootstrap → createSchemaCustomization → sourceNodes (+ cascading onCreateNode) → stale node GC
+         → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
          → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap
 build:     onPreBuild → static queries → dirty page queries (node dependencies of the last build)
          → ┬ Vite client + SSR builds (Rolldown)

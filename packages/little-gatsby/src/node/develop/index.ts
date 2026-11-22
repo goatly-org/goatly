@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
+import sirv from "sirv"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
@@ -106,6 +107,29 @@ function dev404Html(pathname: string): string {
     .map((p) => `<li><a href="${p}">${p}</a></li>`)
     .join("")
   return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul></body></html>`
+}
+
+/**
+ * Like Gatsby's dev server: the files in public/ – e.g. images and linked files that plugins write
+ * to public/static (gatsby-remark-images, gatsby-remark-copy-linked-files, gatsby-plugin-sharp) or
+ * files written in onPostBootstrap. Looked up on each request (files appear while the server runs).
+ * Not HTML, directories or page-data: those may be left over from an earlier build, and develop
+ * renders pages and page-data itself. (static/ is served by Vite, as its publicDir.)
+ */
+function publicFiles(publicDir: string) {
+  const files = sirv(publicDir, { dev: true, dotfiles: true, etag: true, extensions: [] })
+  return (req: any, res: any, next: any) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next()
+    const pathname: string = (req.url ?? "/").split("?")[0]
+    if (
+      pathname.endsWith("/") ||
+      !path.extname(pathname) ||
+      /\.html?$/i.test(pathname) ||
+      pathname.startsWith("/page-data/")
+    )
+      return next()
+    files(req, res, next)
+  }
 }
 
 /**
@@ -402,6 +426,7 @@ export async function develop(options: DevelopOptions) {
   await apiRunnerNode("onCreateDevServer", { app, store, graphql: graphqlForApis })
   if (typeof config.developMiddleware === "function") config.developMiddleware(app)
   app.use(vite.middlewares)
+  app.use(publicFiles(store.getState().program.publicDir))
   app.use(async (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
     const accept = String(req.headers.accept ?? "")
