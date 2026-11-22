@@ -286,6 +286,47 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     await page.close()
   })
 
+  it("remounts a template shared by pages, and runs the route update APIs for the first page", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(url("/products/product-1"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    // like Gatsby: the first page is a route update (onPreRouteUpdate and onRouteUpdate) without a
+    // previous location, before onInitialClientRender
+    const first = [
+      {
+        api: "onPreRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+      {
+        api: "onRouteUpdate",
+        to: "/prefix/products/product-1",
+        from: null,
+        initialRendered: false,
+      },
+    ]
+    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual(first)
+    await page.evaluate(() => ((window as any).__noReload = true))
+    await page.click("#to-other-product")
+    await expect.poll(() => page.textContent("h1")).toBe("Product 2")
+    // a new instance of the page component: no state of product 1
+    expect(await page.textContent("#first-name")).toBe("Product 2")
+    expect(await page.evaluate(() => (window as any).__ksProductMounts)).toEqual([
+      "Product 1",
+      "Product 2",
+    ])
+    const navigation = { from: "/prefix/products/product-1", initialRendered: true }
+    expect(await page.evaluate(() => (window as any).__ksRouteUpdates)).toEqual([
+      ...first,
+      { api: "onPreRouteUpdate", to: "/prefix/products/product-2", ...navigation },
+      { api: "onRouteUpdate", to: "/prefix/products/product-2", ...navigation },
+    ])
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
   it("asks shouldUpdateScroll before restoring the scroll position on the initial render", async () => {
     const { page, errors } = await newPage(browser)
     const scrollY = () => page.evaluate(() => Math.round(window.scrollY))

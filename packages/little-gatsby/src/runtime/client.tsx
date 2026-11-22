@@ -4,7 +4,7 @@ import browserPlugins from "virtual:little-gatsby/browser-plugins"
 import redirects from "virtual:little-gatsby/redirects"
 import runtimeConfig from "virtual:little-gatsby/runtime-config"
 import { createApiRunner } from "./api-runner"
-import { Root, type RootState } from "./app"
+import { pagePath as pagePathProp, Root, type RootState } from "./app"
 import {
   findPath,
   hasNotFoundSections,
@@ -368,6 +368,9 @@ export async function startClient() {
             ? { ...location, pathname: renderedPath!, search: "", hash: "" }
             : location,
           pageResources: served ?? resources,
+          // the key the page gets with the real location: the same page stays mounted when the
+          // render switches to it (the key is not part of the markup)
+          pageKey: pagePathProp(currentState.location, currentState.pageResources),
         }
       : currentState
   let hydratingWithRenderedPath = hydrateState !== currentState
@@ -422,6 +425,9 @@ export async function startClient() {
       if (!initialRenderDone) {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
+        // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
+        // a previous location, before onInitialClientRender
+        runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
         initialScroll(loc)
         return
@@ -436,6 +442,9 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
+  // like Gatsby (RouteUpdates, on its first render): the first page's onPreRouteUpdate, with the
+  // real location and without a previous one (its onRouteUpdate follows on the first commit)
+  runner.apiRunner("onPreRouteUpdate", { location: currentState.location, prevLocation: null })
   const replaced = runner.apiRunner("replaceHydrateFunction", {}, undefined)
   const renderer =
     (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??
