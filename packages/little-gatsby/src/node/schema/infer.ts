@@ -317,9 +317,10 @@ function fieldConfigFor(
   typeNameForObjects: string,
   ctx: InferContext,
   existingTC?: any,
+  mappingDataPath = dataPath,
 ): any {
   // (a selector of data keys still works, as before: Gatsby only knows the GraphQL names)
-  const mapped = ctx.mapping[selector] ?? ctx.mapping[dataPath]
+  const mapped = ctx.mapping[selector] ?? ctx.mapping[mappingDataPath]
   if (mapped) {
     const [linkedType, ...by] = mapped.split(".")
     const isList = !!desc.array
@@ -394,6 +395,22 @@ function groupByFieldName(fields: Record<string, Descriptor>): Map<string, Field
   return groups
 }
 
+/**
+ * Whether a key has a value Gatsby's example object keeps (buildExampleValue): one type (Int and
+ * Float, or Date and String, count as one), an object with such a field, an array of such items.
+ * Only those keys compete for a field: one that is always null or has conflicting types does not
+ * take the field from another key.
+ */
+function hasExampleValue(desc: Descriptor): boolean {
+  let k = kinds(desc)
+  if (k.includes("int") && k.includes("float")) k = k.filter((x) => x !== "int")
+  if (k.length === 2 && k.includes("date") && k.includes("string")) return true
+  if (k.length !== 1) return false
+  if (k[0] === "object") return Object.values(desc.object!.fields).some(hasExampleValue)
+  if (k[0] === "array") return hasExampleValue(desc.array!.item)
+  return true
+}
+
 /** like Gatsby's resolveMultipleFields: a `___NODE` link, else the unsanitized key, else the first */
 function pickField(fieldName: string, candidates: FieldCandidate[]): FieldCandidate {
   return (
@@ -412,8 +429,17 @@ export function addInferredFieldsToTC(
   ctx: InferContext,
   dataPathPrefix = selectorPrefix,
 ) {
-  for (const [fieldName, candidates] of groupByFieldName(fields)) {
+  for (const [fieldName, all] of groupByFieldName(fields)) {
     const selector = `${selectorPrefix}.${fieldName}`
+    let candidates = all
+    if (all.length > 1) {
+      candidates = all.filter((c) => hasExampleValue(c.desc))
+      // (a key left out for its conflicting types is still reported)
+      for (const c of all)
+        if (!candidates.includes(c))
+          resolveKind(c.desc, `${dataPathPrefix}.${c.unsanitizedKey}`, ctx)
+      if (candidates.length === 0) continue
+    }
     const { key, unsanitizedKey, desc } =
       candidates.length > 1 ? pickField(fieldName, candidates) : candidates[0]!
     if (candidates.length > 1 && !ctx.warned.has(`fields:${selector}`)) {
@@ -424,6 +450,8 @@ export function addInferredFieldsToTC(
       )
     }
     const dataPath = `${dataPathPrefix}.${unsanitizedKey}`
+    // (a mapping of a `___NODE` link by its data key names the key without `___NODE`, as before)
+    const mappingDataPath = `${dataPathPrefix}.${key}`
     if (tc.hasField(fieldName)) {
       // explicitly defined: only recurse into nested object types to add missing fields
       const ftc = tc.getFieldTC(fieldName)
@@ -438,7 +466,15 @@ export function addInferredFieldsToTC(
       }
       continue
     }
-    const config = fieldConfigFor(desc, selector, dataPath, createTypeName(selector), ctx)
+    const config = fieldConfigFor(
+      desc,
+      selector,
+      dataPath,
+      createTypeName(selector),
+      ctx,
+      undefined,
+      mappingDataPath,
+    )
     if (!config) continue
     if (fieldName !== key) {
       // (a `___NODE` link reads its full key, like Gatsby's proxy of the unsanitized key: the link

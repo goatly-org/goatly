@@ -126,6 +126,36 @@ describe("schema", () => {
     expect(messages.some((m) => m.includes("conflicting field types"))).toBe(false)
   })
 
+  it("only lets keys with a value compete for a field, like Gatsby's example object", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode } = actionsFor("p")
+    await createNode(
+      node("Sparse", "s1", {
+        // the canonical key is always null: the other key's values make the field
+        foo_bar: null,
+        "foo-bar": "x",
+        // the first key in sorted order ("a b" < "a-b") has no value
+        "a b": null,
+        "a-b": "y",
+        // an object with only null fields has no value either
+        "my meta": { a: null },
+        "my-meta": { b: 1 },
+        // conflicting types: left out (and reported), the other key makes the field
+        c_d: "s",
+        "c-d": "z",
+      }),
+    )
+    await createNode(node("Sparse", "s2", { c_d: 3, "c-d": "w" }))
+    const data = await q(`{ sparse(id: { eq: "s1" }) { foo_bar a_b my_meta { b } c_d } }`)
+    expect(data.sparse).toEqual({ foo_bar: "x", a_b: "y", my_meta: { b: 1 }, c_d: "z" })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    // only one key had a value: no warning about multiple keys
+    expect(messages.filter((m) => m.startsWith("Multiple node fields"))).toEqual([])
+    expect(
+      messages.some((m) => m.includes("conflicting field types") && m.includes("Sparse.c_d")),
+    ).toBe(true)
+  })
+
   it("looks up mapping by GraphQL field names, like Gatsby (and by data keys, as before)", async () => {
     store.dispatch({
       type: "SET_SITE_CONFIG",
@@ -134,8 +164,9 @@ describe("schema", () => {
         mapping: {
           "Book.meta._xauthor": "Writer.name",
           "Book.co_editor": "Writer",
-          // a selector of data keys still works
+          // a selector of data keys still works (for a ___NODE link: the key without ___NODE)
           "Book.meta.re-viewer": "Writer.name",
+          "Book.illus-trator": "Writer.name",
         },
       },
     })
@@ -146,14 +177,16 @@ describe("schema", () => {
       node("Book", "b1", {
         meta: { __author: "Ada", "re-viewer": "Grace" },
         "co-editor": "w2",
+        "illus-trator___NODE": "Ada",
       }),
     )
     const data = await q(
-      `{ book(id: { eq: "b1" }) { meta { _xauthor { id } re_viewer { id } } co_editor { name } } }`,
+      `{ book(id: { eq: "b1" }) { meta { _xauthor { id } re_viewer { id } } co_editor { name } illus_trator { id } } }`,
     )
     expect(data.book).toEqual({
       meta: { _xauthor: { id: "w1" }, re_viewer: { id: "w2" } },
       co_editor: { name: "Grace" },
+      illus_trator: { id: "w1" },
     })
   })
 
