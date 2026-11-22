@@ -4,10 +4,7 @@ import path from "node:path"
 import { resetStore, store } from "../src/node/redux"
 import { setDataStore, LogFileDataStore } from "../src/node/datastore"
 import { resetActionCaches, getActionsForApi, clearBoundActionCache } from "../src/node/actions"
-import {
-  clearQueryEngineCaches,
-  reattachQueryEngineListeners,
-} from "../src/node/schema/query-engine"
+import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { reporter } from "../src/node/reporter"
 import type { FlattenedPlugin } from "../src/node/types"
 
@@ -28,7 +25,6 @@ function freshDataStore() {
 
 export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
   resetStore()
-  reattachQueryEngineListeners()
   setDataStore(freshDataStore())
   resetActionCaches()
   clearBoundActionCache()
