@@ -5,7 +5,14 @@ import { usePanel } from "./context"
 import { bytes, num, shortDigest } from "./format"
 import { useQuery, type Query } from "./hooks"
 import { errorCode } from "./rpc"
-import { navigate, nodeHref, nodesHref, rememberNodesHref, type NodesParams } from "./router"
+import {
+  navigate,
+  nodeHref,
+  nodesHref,
+  rememberNodesHref,
+  searchHref,
+  type NodesParams,
+} from "./router"
 import { Badge, ErrorNotice, Loading, Mono, Notice, rowClick } from "./ui"
 
 const LIMITS = [50, 100, 200, MAX_PAGE]
@@ -24,8 +31,6 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   }
   rememberNodesHref(nodesHref(params))
   const page = useQuery(JSON.stringify(query), () => call(RPC.nodes, query), tick, true)
-  const go = (next: Partial<NodesParams>, replace = false) =>
-    navigate(nodesHref({ ...params, offset: 0, ...next }), replace)
 
   // the search box: typing updates the hash after a pause (without history entries)
   const [search, setSearch] = useState(params.q)
@@ -40,11 +45,25 @@ export function NodesView({ params, summary }: { params: NodesParams; summary: Q
   useEffect(() => {
     if (search === sent.current) return
     const timer = setTimeout(() => {
+      // a control may have navigated meanwhile (and sent the search): the route of now, not of then
+      if (search === sent.current) return
+      const href = searchHref(location.hash, search)
+      if (href === null) return
       sent.current = search
-      go({ q: search }, true)
+      navigate(href, true)
     }, 300)
     return () => clearTimeout(timer)
   }, [search])
+
+  // another control sends a pending search along (a new search starts at the first row)
+  const go = (next: Partial<NodesParams>, replace = false) => {
+    const pending = search !== sent.current
+    sent.current = search
+    navigate(
+      nodesHref({ ...params, offset: 0, ...next, q: search, ...(pending ? { offset: 0 } : {}) }),
+      replace,
+    )
+  }
 
   const types = summary.data?.types ?? []
   const unsupported =

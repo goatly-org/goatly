@@ -25,11 +25,8 @@ export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "")
   if (raw === "") return { name: "overview" }
   if (raw.startsWith("node/")) {
-    try {
-      return { name: "node", id: decodeURIComponent(raw.slice(5)) }
-    } catch {
-      return { name: "unknown", hash }
-    }
+    const id = decodeNodeId(raw.slice(5))
+    return id === null ? { name: "unknown", hash } : { name: "node", id }
   }
   const [path, query = ""] = splitOnce(raw, "?")
   if (path !== "nodes") return { name: "unknown", hash }
@@ -68,7 +65,40 @@ export function rememberNodesHref(href: string) {
 }
 
 export function nodeHref(id: string): string {
-  return `#/node/${encodeURIComponent(id)}`
+  return `#/node/${encodeNodeId(id)}`
+}
+
+// a lone surrogate (an id cut inside a surrogate pair)
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/**
+ * An id as a hash segment, losslessly: percent-encoded (a leading "~" as %7E), or for an id that
+ * is not well-formed UTF-16 (encodeURIComponent throws on it) "~" + its JSON, percent-encoded.
+ */
+export function encodeNodeId(id: string): string {
+  if (LONE_SURROGATE.test(id)) return `~${encodeURIComponent(JSON.stringify(id))}`
+  const encoded = encodeURIComponent(id)
+  return encoded.startsWith("~") ? `%7E${encoded.slice(1)}` : encoded
+}
+
+/** the id of an `encodeNodeId` segment (null: malformed) */
+export function decodeNodeId(segment: string): string | null {
+  try {
+    if (!segment.startsWith("~")) return decodeURIComponent(segment)
+    const id: unknown = JSON.parse(decodeURIComponent(segment.slice(1)))
+    return typeof id === "string" ? id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The Nodes list of `hash` with the search `q` (from the first row), or null when `hash` is not the
+ * Nodes list: the search box reads the route when its pause ends, not the params it started with.
+ */
+export function searchHref(hash: string, q: string): string | null {
+  const route = parseHash(hash)
+  return route.name === "nodes" ? nodesHref({ ...route, q, offset: 0 }) : null
 }
 
 /** replace: no history entry (typing in the search box) */

@@ -25,7 +25,7 @@ function observe(ds: LogFileDataStore, dir: string) {
         .sort()
         .map((f) => [f, fs.statSync(path.join(dir, f)).size])
     : []
-  const { ids, record: _record, ...scalars } = view
+  const { ids, record: _record, value: _value, ...scalars } = view
   return { scalars, ids: [...ids()], files }
 }
 
@@ -172,6 +172,80 @@ describe("LogFileDataStore.inspect()", () => {
     view.record("missing")
     expect(observe(ds, dir)).toEqual(before)
     expect(before.scalars.pendingWrites).toBe(2)
+    ds.close()
+  })
+
+  it("reads values without changing the store (value())", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir, cacheSize: 4 })
+    await ds.load()
+    ds.setNode(node("written", "Post", { title: "W" }))
+    ds.setNode(node("cached", "Post", { title: "C" }))
+    ds.setNode(node("parent", "Post", {}))
+    await ds.ready()
+    ds.getNode("cached")
+    ds.setNode(node("data", "Post", { title: "D" })) // pending: encoded bytes only
+    ds.setNode(node("decoded", "Post", { title: "N" }))
+    const decoded = ds.getNode("decoded")! // pending: bytes and the decoded node
+    // a working copy changed in place, with a shape the codec has not seen
+    const work = ds.getNodeForUpdate("parent")!
+    work.children.push("child")
+    work.extra = { deep: { shape: 1, other: "x" } }
+    ds.setNode(work)
+
+    const internals = ds as unknown as {
+      pending: Map<string, { data?: Buffer; node?: Node; work?: Node }>
+      pendingBytes: { added: number }
+    }
+    const peeks = () =>
+      ["written", "cached", "data", "decoded", "parent"].map((id) => ds.peekNode(id))
+    const pending = () =>
+      [...internals.pending].map(([id, p]) => [id, p.data, p.node, p.work] as const)
+    const before = { ...observe(ds, dir), peeks: peeks(), pending: pending() }
+    const added = internals.pendingBytes.added
+
+    const view = ds.inspect()
+    expect(view.value("written")).toMatchObject({ id: "written", title: "W" })
+    expect(view.value("cached")).toBe(ds.peekNode("cached"))
+    expect(view.value("data")).toMatchObject({ id: "data", title: "D" })
+    expect(view.value("decoded")).toBe(decoded)
+    expect(view.value("parent")).toBe(work)
+    expect(view.value("missing")).toBeUndefined()
+
+    expect({ ...observe(ds, dir), peeks: peeks(), pending: pending() }).toEqual(before)
+    for (const [i, [id, data, node, w]] of pending().entries()) {
+      expect(data, id).toBe(before.pending[i]![1])
+      expect(node, id).toBe(before.pending[i]![2])
+      expect(w, id).toBe(before.pending[i]![3])
+    }
+    expect(internals.pendingBytes.added).toBe(added)
+    expect(ds.peekNode("parent")).toBeUndefined()
+    expect(before.scalars.cache.size).toBe(1)
+
+    // what the store reads and writes is the same
+    expect(ds.getNode("parent")).toEqual(work)
+    await ds.ready()
+    expect(ds.inspect().value("parent")).toEqual(work)
+    expect(ds.inspect().value("data")).toEqual(ds.getNode("data"))
+    ds.close()
+  })
+
+  it("changes `version` when a read encodes new record structures", async () => {
+    const ds = new LogFileDataStore({ dir: tmpDir() })
+    await ds.load()
+    ds.setNode(node("a", "Post"))
+    await ds.ready()
+    const work = ds.getNodeForUpdate("a")!
+    work.extra = { deep: { shape: 1, other: "x" } }
+    ds.setNode(work)
+    const before = ds.inspect()
+    ds.inspect().value("a")
+    expect(ds.inspect()).toMatchObject({ version: before.version, structures: before.structures })
+    // (getNode encodes the changed working copy: its new shapes are new structures)
+    ds.getNode("a")
+    const after = ds.inspect()
+    expect(after.structures).toBeGreaterThan(before.structures)
+    expect(after.version).toBeGreaterThan(before.version)
     ds.close()
   })
 

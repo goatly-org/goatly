@@ -138,7 +138,10 @@ export interface LogFileRecordInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
-  /** changes whenever the store's state changes (writes, flushes, persist, load, compaction) */
+  /**
+   * changes whenever the store's data or files change (writes, flushes, persist, load, compaction,
+   * new record structures); not when reads fill or use the node cache
+   */
   version: number
   /** the data file (`data-<dataId>`) and the persisted index snapshot */
   dataId: string | null
@@ -159,10 +162,17 @@ export interface LogFileInspection {
   structures: number
   /** the type table: `typeIndex` of records and addresses indexes it */
   types: string[]
+  /** the node cache when inspect() was called (reads change `size` without changing `version`) */
   cache: { size: number; max: number }
   /** all node ids in insertion order (a live iterator: consume it before the store changes) */
   ids(): IterableIterator<string>
   record(id: string): LogFileRecordInfo | undefined
+  /**
+   * The node's latest value, read without changing the store: no encode, no cache fill, nothing
+   * kept. Can be the store's own objects: a cached or pending node, or the working copy of
+   * `getNodeForUpdate()` (what the next flush encodes): read only, do not modify.
+   */
+  value(id: string): Node | undefined
 }
 /** the file starts with these bytes */
 function logHeaderIs(file: string, header: Buffer) {
@@ -255,6 +265,8 @@ export class LogFileDataStore implements DataStore {
       load: () => [...this.structures],
       save: (s) => {
         this.structures = sharedStructures(s)
+        // (also when a read encodes a working copy)
+        this.version++
         return !this.readonly
       },
     })
@@ -1015,8 +1027,8 @@ export class LogFileDataStore implements DataStore {
 
   /**
    * A read-only view of the store's internal state, for inspection tools (e.g. a devtools panel).
-   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode, read
-   * nodes or use the node cache.
+   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode or
+   * use the node cache (`value()` reads a node without keeping it).
    */
   inspect(): LogFileInspection {
     return {
@@ -1036,7 +1048,21 @@ export class LogFileDataStore implements DataStore {
       cache: { size: this.cache.size, max: this.cache.max },
       ids: () => this.addresses.keys(),
       record: (id) => this.recordInfo(id),
+      value: (id) => this.inspectValue(id),
     }
+  }
+
+  private inspectValue(id: string): Node | undefined {
+    const pending = this.pending.get(id)
+    if (pending) {
+      if (pending.node) return pending.node
+      // (a changed working copy: itself, not encoded; else decoded, not kept)
+      if (pending.work) return pending.work
+      return this.codec.unpack(pending.data!) as Node
+    }
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    return this.cache.peek(id) ?? this.decode(address)
   }
 
   private recordInfo(id: string): LogFileRecordInfo | undefined {

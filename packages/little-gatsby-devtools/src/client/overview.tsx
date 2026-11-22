@@ -97,7 +97,13 @@ function LogFile({ logfile }: { logfile: LogFileSummary }) {
             )}
           </Field>
           <Field label="Cache">
-            {num(logfile.cache.size)} of {num(logfile.cache.max)}
+            {num(logfile.cache.size)} of {num(logfile.cache.max)}{" "}
+            <span
+              className="muted small"
+              title="reads fill the cache of decoded nodes without changing the store's version: this figure updates with the next change or Refresh"
+            >
+              at last refresh
+            </span>
           </Field>
           <Field label="Data id">
             <Mono>{logfile.dataId ?? "–"}</Mono>

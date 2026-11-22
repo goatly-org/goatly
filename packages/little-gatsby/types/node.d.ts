@@ -99,8 +99,8 @@ export declare class LogFileDataStore implements DataStore {
   close(): void
   /**
    * A read-only view of the store's internal state, for inspection tools (e.g. a devtools panel).
-   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode, read
-   * nodes or use the node cache.
+   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode or
+   * use the node cache (`value()` reads a node without keeping it).
    */
   inspect(): LogFileInspection
 }
@@ -128,7 +128,10 @@ export interface LogFileRecordInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
-  /** changes whenever the store's state changes (writes, flushes, persist, load, compaction) */
+  /**
+   * changes whenever the store's data or files change (writes, flushes, persist, load, compaction,
+   * new record structures); not when reads fill or use the node cache
+   */
   version: number
   /** the data file (`data-<dataId>`) and the persisted index snapshot */
   dataId: string | null
@@ -149,10 +152,17 @@ export interface LogFileInspection {
   structures: number
   /** the type table: `typeIndex` of records and addresses indexes it */
   types: string[]
+  /** the node cache when inspect() was called (reads change `size` without changing `version`) */
   cache: { size: number; max: number }
   /** all node ids in insertion order (a live iterator: consume it before the store changes) */
   ids(): IterableIterator<string>
   record(id: string): LogFileRecordInfo | undefined
+  /**
+   * The node's latest value, read without changing the store: no encode, no cache fill, nothing
+   * kept. Can be the store's own objects: a cached or pending node, or the working copy of
+   * `getNodeForUpdate()` (what the next flush encodes): read only, do not modify.
+   */
+  value(id: string): Node | undefined
 }
 /**
  * `api` of the `little-gatsby` Vite plugin (in develop and build): other Vite plugins of the same

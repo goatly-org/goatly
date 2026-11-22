@@ -5,6 +5,8 @@ export interface Panel {
   call: Call
   /** bumped to refetch the visible view (a live change or Refresh) */
   tick: number
+  /** refetch the visible view now (the Refresh button) */
+  refresh: () => void
 }
 
 export const PanelContext = createContext<Panel | null>(null)

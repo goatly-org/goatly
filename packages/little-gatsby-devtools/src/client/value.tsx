@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react"
 import type { PathSegment, Shown } from "../protocol"
-import { RPC } from "../protocol"
+import { MAX_STRING, RPC } from "../protocol"
 import { usePanel } from "./context"
 import { formatPath, num, pathKey } from "./format"
 import { errorCode, errorMessage } from "./rpc"
@@ -19,8 +19,14 @@ interface Tree {
   pages: Map<string, Container[]>
   /** explicitly opened (true) or closed (false) containers */
   open: Map<string, boolean>
-  errors: Map<string, string>
+  errors: Map<string, PathProblem>
   busy: Set<string>
+}
+
+interface PathProblem {
+  message: string
+  /** the node changed since the shown revision: offer a reload */
+  stale?: boolean
 }
 
 interface TreeApi {
@@ -46,7 +52,19 @@ function emptyTree(key: string, open = new Map<string, boolean>()): Tree {
 /** open by default: the node, and its fields of at most this many items */
 const OPEN_ITEMS = 20
 
-export function ValueTree({ id, value, resetKey }: { id: string; value: Shown; resetKey: string }) {
+export function ValueTree({
+  id,
+  revision,
+  value,
+  resetKey,
+}: {
+  id: string
+  /** the NodeDetail's revision: parts load from it or fail with STALE */
+  revision: string
+  value: Shown
+  /** includes the revision: what loads for one revision is never shown in another */
+  resetKey: string
+}) {
   const { call } = usePanel()
   const [tree, setTree] = useState(() => emptyTree(resetKey))
   // drop loaded values of an earlier data file or node version (keep what is open)
@@ -80,12 +98,12 @@ export function ValueTree({ id, value, resetKey }: { id: string; value: Shown; r
         draft.busy.add(key)
         draft.errors.delete(key)
       })
-      call(RPC.value, { id, path, offset }).then(
+      call(RPC.value, { id, path, offset, revision }).then(
         (result) =>
           update(treeKey, (draft) => {
             draft.busy.delete(key)
             if (!result) {
-              draft.errors.set(key, "The node no longer exists.")
+              draft.errors.set(key, { message: "The node no longer exists.", stale: true })
             } else if (offset === undefined) {
               const before = draft.loaded.get(key) ?? find(value, path)
               if (
@@ -93,7 +111,7 @@ export function ValueTree({ id, value, resetKey }: { id: string; value: Shown; r
                 before?.t === "str" &&
                 result.value.v.length <= before.v.length
               ) {
-                draft.errors.set(key, "The full string is not available.")
+                draft.errors.set(key, { message: "The full string is not available." })
               }
               draft.loaded.set(key, result.value)
             } else if (isContainer(result.value)) {
@@ -103,11 +121,14 @@ export function ValueTree({ id, value, resetKey }: { id: string; value: Shown; r
         (error: unknown) =>
           update(treeKey, (draft) => {
             draft.busy.delete(key)
+            const code = errorCode(error)
             draft.errors.set(
               key,
-              errorCode(error) === "NOT_FOUND"
-                ? "This path no longer exists in the node (it changed): refresh."
-                : errorMessage(error),
+              code === "STALE"
+                ? { message: "This node changed since it was loaded.", stale: true }
+                : code === "NOT_FOUND"
+                  ? { message: "This path no longer exists in the node (it changed).", stale: true }
+                  : { message: errorMessage(error) },
             )
           }),
       )
@@ -131,7 +152,9 @@ export function ValueTree({ id, value, resetKey }: { id: string; value: Shown; r
           const element = document.querySelector<HTMLElement>(`[data-path="${CSS.escape(key)}"]`)
           if (!element) {
             update(current.key, (draft) =>
-              draft.errors.set(pathKey(from), "The target is not on screen (in an unloaded part)."),
+              draft.errors.set(pathKey(from), {
+                message: "The target is not on screen (in an unloaded part).",
+              }),
             )
             return
           }
@@ -215,8 +238,22 @@ function Entry({
 
 function PathError({ path }: { path: PathSegment[] }) {
   const { tree } = useTree()
-  const message = tree.errors.get(pathKey(path))
-  return message ? <span className="verror">{message}</span> : null
+  const { refresh } = usePanel()
+  const problem = tree.errors.get(pathKey(path))
+  if (!problem) return null
+  return (
+    <span className="verror">
+      {problem.message}
+      {problem.stale && (
+        <>
+          {" "}
+          <button type="button" className="vload" onClick={refresh}>
+            reload
+          </button>
+        </>
+      )}
+    </span>
+  )
 }
 
 function LoadButton({
@@ -251,16 +288,28 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
       return <span className="v-num">{value.v}n</span>
     case "str": {
       const rest = value.len - value.v.length
+      // loaded at its path: as much as value() sends (MAX_STRING), loading again gets no more
+      const cut = rest > 0 && tree.loaded.get(pathKey(path))?.t === "str"
       return (
         <span className="v-str-wrap">
           <span className="v-str">{JSON.stringify(value.v)}</span>
-          {rest > 0 && (
-            <>
-              <span className="muted"> …({num(rest)} more chars)</span>
-              {!tree.errors.has(pathKey(path)) && (
-                <LoadButton path={path}>load full string</LoadButton>
-              )}
-            </>
+          {cut ? (
+            <span
+              className="muted"
+              title={`the panel loads at most ${num(MAX_STRING)} characters of a string`}
+            >
+              {" "}
+              …cut at {MAX_STRING_LABEL} ({num(value.len)} chars)
+            </span>
+          ) : (
+            rest > 0 && (
+              <>
+                <span className="muted"> …({num(rest)} more chars)</span>
+                {!tree.errors.has(pathKey(path)) && (
+                  <LoadButton path={path}>load full string</LoadButton>
+                )}
+              </>
+            )
           )}
         </span>
       )
@@ -320,6 +369,16 @@ function Leaf({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Cont
   }
 }
 
+/** a Map entry's leaf key, inline before its value: loads, ref targets and errors at the key path */
+function MapKey({ path, value }: { path: PathSegment[]; value: Exclude<Shown, Container> }) {
+  return (
+    <span className="vmapkey" data-path={pathKey(path)}>
+      <Leaf path={path} value={value} />
+      <PathError path={path} /> =&gt;
+    </span>
+  )
+}
+
 function describe(value: Container): string {
   switch (value.t) {
     case "arr":
@@ -334,6 +393,9 @@ function describe(value: Container): string {
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+const MAX_STRING_LABEL =
+  MAX_STRING % (1024 * 1024) === 0 ? `${MAX_STRING / 1024 / 1024} MiB` : `${num(MAX_STRING)} chars`
 
 function ContainerEntry({
   label,
@@ -385,15 +447,18 @@ function ContainerEntry({
     } else {
       page.entries.forEach(([entryKey, entryValue], i) => {
         const index = page.offset + i
+        const keyPath = [...path, index, 0]
+        // a key loaded in place (an elided key, or a ref's "show here") counts, not the shown one
+        const keyShown = tree.loaded.get(pathKey(keyPath)) ?? entryKey
         children.push(
-          isContainer(entryKey) || entryKey.t === "elided" ? (
+          isContainer(keyShown) || keyShown.t === "elided" ? (
             <div key={index} className="vgroup">
               <div className="vrow">
                 <span className="vtoggle-space" aria-hidden="true" />
                 <span className="vindex">{index}</span>
               </div>
               <div className="vchildren">
-                <Entry label="key" path={[...path, index, 0]} value={entryKey} depth={depth + 2} />
+                <Entry label="key" path={keyPath} value={entryKey} depth={depth + 2} />
                 <Entry
                   label="value"
                   path={[...path, index, 1]}
@@ -405,11 +470,7 @@ function ContainerEntry({
           ) : (
             <Entry
               key={index}
-              label={
-                <span className="vmapkey">
-                  <Leaf path={[...path, index, 0]} value={entryKey} /> =&gt;
-                </span>
-              }
+              label={<MapKey path={keyPath} value={keyShown} />}
               path={[...path, index, 1]}
               value={entryValue}
               depth={depth + 1}

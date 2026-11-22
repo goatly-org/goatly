@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react"
 import type { DevframeConnectionStatus } from "devframe/client"
 import type { LiveState, Stamp } from "../protocol"
 import { RPC } from "../protocol"
@@ -11,7 +19,7 @@ import { NodesView } from "./nodes"
 import { OverviewView } from "./overview"
 import { connect, errorMessage, watchLiveState, type Connection } from "./rpc"
 import { lastNodesHref, nodesHref, parseHash, useHash } from "./router"
-import { Badge, ErrorNotice, Notice } from "./ui"
+import { Badge, ErrorBoundary, ErrorNotice, Notice } from "./ui"
 
 type Phase =
   | { name: "connecting" }
@@ -67,29 +75,27 @@ function Gate({ connection }: { connection: Connection }) {
   const { client } = connection
   const [status, setStatus] = useState<DevframeConnectionStatus>(client.status)
   const [trusted, setTrusted] = useState<boolean | null>(client.isTrusted)
-  const [settled, setSettled] = useState(client.isTrusted === true)
+  const [slow, setSlow] = useState(false)
   useEffect(() => {
     const offStatus = client.events.on("connection:status", (next) => setStatus(next))
     const offTrust = client.events.on("rpc:is-trusted:updated", (next) => setTrusted(next))
-    // give an inherited or stored token a moment before asking for a code
-    client
-      .ensureTrusted(2000)
-      .catch(() => false)
-      .then(() => {
-        setTrusted(client.isTrusted)
-        setStatus(client.status)
-        setSettled(true)
-      })
+    // a busy dev server (sourcing) can take a while to answer the token: say so, and pick up
+    // what changed before the subscription
+    const timer = setTimeout(() => {
+      setSlow(true)
+      setStatus(client.status)
+      setTrusted(client.isTrusted)
+    }, 2000)
     return () => {
       offStatus()
       offTrust()
+      clearTimeout(timer)
     }
   }, [client])
 
   if (trusted) {
     return <Main connection={connection} status={status} />
   }
-  if (!settled && status !== "unauthorized") return <Splash>Authorizing…</Splash>
   if (status === "disconnected" || status === "error") {
     return (
       <Splash>
@@ -103,9 +109,19 @@ function Gate({ connection }: { connection: Connection }) {
       </Splash>
     )
   }
+  // the code form only once the server refused this browser's token (or it had none)
+  if (status === "unauthorized") {
+    return (
+      <Splash>
+        <AuthForm connection={connection} />
+      </Splash>
+    )
+  }
   return (
     <Splash>
-      <AuthForm connection={connection} />
+      <p className="muted loading">
+        {slow ? "Authorizing… (the dev server is busy, still waiting for it)" : "Authorizing…"}
+      </p>
     </Splash>
   )
 }
@@ -172,8 +188,16 @@ function AuthForm({ connection }: { connection: Connection }) {
   )
 }
 
+/** changes between two stamps (`updates`: live states received in between, for unversioned stores) */
 function changesSince(from: Stamp, to: Stamp, updates: number): number {
-  return from.version !== null && to.version !== null ? to.version - from.version : updates
+  if (from.version === null || to.version === null || from.dataId !== to.dataId) return updates
+  return Math.max(to.version - from.version, updates > 0 ? 1 : 0)
+}
+
+/** the live state as received: `updates` counts the states after the first */
+interface Feed {
+  state: LiveState
+  updates: number
 }
 
 function Main({
@@ -184,62 +208,52 @@ function Main({
   status: DevframeConnectionStatus
 }) {
   const { call, client } = connection
-  const route = parseHash(useHash())
+  const hash = useHash()
+  const route = parseHash(hash)
   const visible = usePageVisible()
   const [live, setLive] = useStoredBoolean("lg-datastore:live", true)
   const [tick, setTick] = useState(0)
-  const [liveState, setLiveState] = useState<LiveState | null>(null)
+  const [feed, setFeed] = useState<Feed | null>(null)
+  const latest = useRef<Feed | null>(null)
+  // the live state the view was last refetched at: what "changes since paused" counts from
+  const [shown, setShown] = useState<Feed | null>(null)
   // a change the view has not been refetched for
   const [behind, setBehind] = useState(false)
-  // (a stored "paused" setting starts paused)
-  const [paused, setPaused] = useState<{ stamp: Stamp | null; updates: number } | null>(() =>
-    live ? null : { stamp: null, updates: 0 },
-  )
-  const seen = useRef(false)
+  const liveState = feed?.state ?? null
 
   useEffect(
     () =>
       watchLiveState(client, (state) => {
-        setLiveState(state)
+        const prev = latest.current
+        const next = { state, updates: prev ? prev.updates + 1 : 0 }
+        latest.current = next
+        setFeed(next)
         // the first state is what the initial fetch shows
-        if (!seen.current) {
-          seen.current = true
-          setPaused((prev) => (prev && !prev.stamp ? { ...prev, stamp: state.stamp } : prev))
-          return
-        }
-        setBehind(true)
-        setPaused((prev) => (prev ? { ...prev, updates: prev.updates + 1 } : prev))
+        if (!prev) setShown(next)
+        else setBehind(true)
       }),
     [client],
   )
 
+  const refetch = useCallback(() => {
+    setBehind(false)
+    setShown(latest.current)
+    setTick((t) => t + 1)
+  }, [])
+
   // refetch at most every 500 ms while changes arrive (live, and the page is visible)
   useEffect(() => {
     if (!behind || !live || !visible) return
-    const timer = setTimeout(() => {
-      setBehind(false)
-      setTick((t) => t + 1)
-    }, 500)
+    const timer = setTimeout(refetch, 500)
     return () => clearTimeout(timer)
-  }, [behind, live, visible])
-
-  const toggleLive = (next: boolean) => {
-    setLive(next)
-    setPaused(next ? null : { stamp: liveState?.stamp ?? null, updates: 0 })
-  }
-  const refresh = () => {
-    setBehind(false)
-    setPaused((prev) => (prev ? { stamp: liveState?.stamp ?? null, updates: 0 } : prev))
-    setTick((t) => t + 1)
-  }
+  }, [behind, live, visible, refetch])
 
   const summary = useQuery("summary", () => call(RPC.summary), tick, true)
-  const panel = useMemo(() => ({ call, tick }), [call, tick])
+  const panel = useMemo(() => ({ call, tick, refresh: refetch }), [call, tick, refetch])
+  // pausing while a refetch is due counts that change too: the view has not shown it
   const pausedChanges =
-    paused && liveState && behind
-      ? paused.stamp
-        ? changesSince(paused.stamp, liveState.stamp, paused.updates)
-        : paused.updates
+    !live && behind && feed && shown
+      ? changesSince(shown.state.stamp, feed.state.stamp, feed.updates - shown.updates)
       : 0
 
   useEffect(() => {
@@ -291,7 +305,7 @@ function Main({
             )}
           </div>
           <div className="topbar-actions">
-            {paused && pausedChanges > 0 && (
+            {pausedChanges > 0 && (
               <span className="paused-count" role="status">
                 {num(pausedChanges)} {pausedChanges === 1 ? "change" : "changes"} since paused
               </span>
@@ -301,12 +315,12 @@ function Main({
                 type="checkbox"
                 role="switch"
                 checked={live}
-                onChange={(event) => toggleLive(event.target.checked)}
+                onChange={(event) => setLive(event.target.checked)}
               />
               <span className="switch-track" aria-hidden="true" />
               Live
             </label>
-            <button type="button" onClick={refresh} title="refetch the view now">
+            <button type="button" onClick={refetch} title="refetch the view now">
               Refresh
             </button>
             <span
@@ -326,19 +340,21 @@ function Main({
           </Notice>
         )}
         <main className="content">
-          {route.name === "overview" && <OverviewView summary={summary} />}
-          {route.name === "nodes" && <NodesView params={route} summary={summary} />}
-          {route.name === "node" && (
-            <NodeDetailView id={route.id} dataId={liveState?.stamp.dataId} />
-          )}
-          {route.name === "unknown" && (
-            <Notice tone="warn">
-              Unknown page <code>{route.hash}</code>. <a href="#/">Go to the overview</a>
-            </Notice>
-          )}
-          {summary.error !== undefined && route.name !== "overview" && !summary.data && (
-            <ErrorNotice error={summary.error} what="the store summary" />
-          )}
+          <ErrorBoundary resetKey={hash}>
+            {route.name === "overview" && <OverviewView summary={summary} />}
+            {route.name === "nodes" && <NodesView params={route} summary={summary} />}
+            {route.name === "node" && (
+              <NodeDetailView id={route.id} dataId={liveState?.stamp.dataId} />
+            )}
+            {route.name === "unknown" && (
+              <Notice tone="warn">
+                Unknown page <code>{route.hash}</code>. <a href="#/">Go to the overview</a>
+              </Notice>
+            )}
+            {summary.error !== undefined && route.name !== "overview" && !summary.data && (
+              <ErrorNotice error={summary.error} what="the store summary" />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
     </PanelContext.Provider>

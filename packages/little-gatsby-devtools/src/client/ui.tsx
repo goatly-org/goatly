@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react"
+import { Component, type ErrorInfo, type MouseEvent, type ReactNode } from "react"
 import { errorMessage } from "./rpc"
 import { navigate } from "./router"
 
@@ -92,4 +92,44 @@ export function rowClick(event: MouseEvent, href: string) {
   if (target.closest("a, button, input, select, label")) return
   if (window.getSelection()?.toString()) return
   navigate(href)
+}
+
+interface BoundaryProps {
+  /** a new key (e.g. the route) clears the error */
+  resetKey: string
+  children: ReactNode
+}
+
+/** keeps a view that throws while rendering from blanking the whole panel */
+export class ErrorBoundary extends Component<BoundaryProps, { error: unknown; key: string }> {
+  override state = { error: undefined as unknown, key: this.props.resetKey }
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
+  }
+
+  static getDerivedStateFromProps(props: BoundaryProps, state: { error: unknown; key: string }) {
+    return props.resetKey === state.key ? null : { error: undefined, key: props.resetKey }
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error("[lg-datastore] view crashed", error, info.componentStack)
+  }
+
+  override render() {
+    if (this.state.error === undefined) return this.props.children
+    return (
+      <Notice tone="bad">
+        <p>
+          This view failed to render: <code>{errorMessage(this.state.error)}</code>
+        </p>
+        <p>
+          <button type="button" onClick={() => this.setState({ error: undefined })}>
+            Try again
+          </button>{" "}
+          <a href="#/">Go to the overview</a>
+        </p>
+      </Notice>
+    )
+  }
 }

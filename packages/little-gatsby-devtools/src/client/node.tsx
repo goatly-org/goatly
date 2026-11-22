@@ -61,8 +61,8 @@ function Detail({
     detail.digest !== null &&
     detail.contentDigest !== null &&
     detail.digest !== detail.contentDigest
-  // loaded parts of the value belong to one data file and one version of the node
-  const resetKey = `${dataId ?? detail.stamp.dataId}|${detail.digest}|${detail.contentDigest}`
+  // loaded parts of the value belong to one data file and one revision of the node
+  const resetKey = `${dataId ?? detail.stamp.dataId}|${detail.revision}`
   return (
     <div className="stack">
       <Back />
@@ -102,7 +102,12 @@ function Detail({
       </div>
       <Children detail={detail} />
       <Section title="Value">
-        <ValueTree id={detail.id} value={detail.value} resetKey={resetKey} />
+        <ValueTree
+          id={detail.id}
+          revision={detail.revision}
+          value={detail.value}
+          resetKey={resetKey}
+        />
       </Section>
     </div>
   )

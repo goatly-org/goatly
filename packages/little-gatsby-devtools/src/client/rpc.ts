@@ -53,12 +53,12 @@ function isLiveState(value: unknown): value is LiveState {
   )
 }
 
-export type ErrorCode = "NOT_FOUND" | "UNSUPPORTED" | "BAD_INPUT"
+export type ErrorCode = "NOT_FOUND" | "UNSUPPORTED" | "BAD_INPUT" | "STALE"
 
 /** the contract's error code of a rejected call (messages start with it) */
 export function errorCode(error: unknown): ErrorCode | null {
   const message = error instanceof Error ? error.message : String(error)
-  const match = /\b(NOT_FOUND|UNSUPPORTED|BAD_INPUT)\b/.exec(message)
+  const match = /\b(NOT_FOUND|UNSUPPORTED|BAD_INPUT|STALE)\b/.exec(message)
   return match ? (match[1] as ErrorCode) : null
 }
 
