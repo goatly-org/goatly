@@ -43,6 +43,9 @@ export const MAX_PAGE = 500
 export const MAX_CHILDREN = 500
 /** the most bytes of `nodeJson` */
 export const MAX_JSON = 5 * 1024 * 1024
+/** the most characters of a string that `value()` loads (a string at its path is not cut at
+ * SHOW_LIMITS.string) */
+export const MAX_STRING = 1024 * 1024
 
 /**
  * Identifies a state of the store. `version` is the logfile store's change counter (null for other
@@ -213,7 +216,7 @@ export type PathSegment = string | number
 
 export interface ValueQuery {
   id: string
-  /** where in the node value ([] = the node) */
+  /** where in the node value ([] = the node); a string there is shown up to MAX_STRING characters */
   path: PathSegment[]
   /** for arrays, sets, maps and objects: the first item to show (default 0) */
   offset?: number

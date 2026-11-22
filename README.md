@@ -891,6 +891,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite),
   [`little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the renderer),
+  [`little-gatsby-devtools`](packages/little-gatsby-devtools) (a Vite DevTools panel that shows
+  the live datastore in develop),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
 

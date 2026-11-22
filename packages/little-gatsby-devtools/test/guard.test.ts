@@ -1,0 +1,163 @@
+import fs from "node:fs"
+import path from "node:path"
+import { describe, expect, it } from "vitest"
+
+// a static scan of the Node side (src/**/*.ts, not the panel in src/client): the inspector must not
+// disturb the live store (no second store instance, no store files opened, no flushing reads, no
+// writes) and must not load DevTools or little-gatsby at runtime (they are the host's)
+
+const src = path.resolve(import.meta.dirname, "../src")
+
+function sources(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(dir, entry.name)
+    if (entry.isDirectory()) return file === path.join(src, "client") ? [] : sources(file)
+    return /\.tsx?$/.test(entry.name) ? [file] : []
+  })
+}
+
+/** the code without comments (strings kept) */
+function stripComments(code: string) {
+  let out = ""
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!
+    if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1
+      while (j < code.length && code[j] !== c) j += code[j] === "\\" ? 2 : 1
+      out += code.slice(i, j + 1)
+      i = j
+    } else if (c === "/" && code[i + 1] === "/") {
+      while (i < code.length && code[i] !== "\n") i++
+      out += "\n"
+    } else if (c === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2)
+      out += code.slice(i, end === -1 ? code.length : end + 2).replace(/[^\n]/g, "")
+      i = end === -1 ? code.length : end + 1
+    } else out += c
+  }
+  return out
+}
+
+const FORBIDDEN_METHODS = [
+  "getNodes",
+  "getNodesByType",
+  "iterateNodes",
+  "iterateNodesByType",
+  "ready",
+  "getNodeForUpdate",
+  "peekNode",
+  "setNode",
+  "deleteNode",
+  "clear",
+  "load",
+  "persist",
+  "close",
+  "trimCache",
+]
+/** fs functions that don't open files */
+const ALLOWED_FS = new Set(["readdirSync", "statSync", "Stats"])
+const HOST_PACKAGES = /^(@vitejs\/devtools[\w-]*|devframe|@devframes\/|little-gatsby|gatsby)(\/|$)/
+
+function violations(source: string): string[] {
+  const code = stripComments(source)
+  const found: string[] = []
+  const lineOf = (index: number) => code.slice(0, index).split("\n").length
+  const report = (index: number, what: string) => found.push(`${lineOf(index)}: ${what}`)
+  for (const m of code.matchAll(/\bnew\s+LogFileDataStore\b/g))
+    report(m.index, "new LogFileDataStore")
+  for (const m of code.matchAll(/\bas\s+any\b/g)) report(m.index, "as any")
+  for (const m of code.matchAll(/\.\s*(\w+)\s*(?:<[^>()]*>)?\s*\(/g))
+    if (FORBIDDEN_METHODS.includes(m[1]!)) report(m.index, `.${m[1]}()`)
+  for (const m of code.matchAll(/\[\s*["'`](\w+)["'`]\s*\]/g))
+    if (FORBIDDEN_METHODS.includes(m[1]!)) report(m.index, `["${m[1]}"]`)
+  // values: only without filling the node cache
+  for (const m of code.matchAll(/\.getNodesByIds\s*\(([^)]*)\)/g))
+    if (!/cache:\s*false/.test(m[1]!)) report(m.index, "getNodesByIds without { cache: false }")
+  // files: listing the store directory only
+  for (const m of code.matchAll(/\bfs\s*\.\s*(\w+)/g))
+    if (!ALLOWED_FS.has(m[1]!)) report(m.index, `fs.${m[1]}`)
+  for (const m of code.matchAll(
+    /^\s*import\s+(type\s+)?([^"'`]*?)\s*from\s*["'`]([^"'`]+)["'`]/gm,
+  )) {
+    const [, typeOnly, names, specifier] = m
+    if (specifier!.startsWith("node:fs") && (specifier !== "node:fs" || names !== "fs"))
+      report(m.index, `import ${names} from "${specifier}"`)
+    const allTypes = typeOnly || /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names!)
+    if (HOST_PACKAGES.test(specifier!) && !allTypes)
+      report(m.index, `runtime import of "${specifier}"`)
+  }
+  for (const m of code.matchAll(/^\s*import\s*["'`]([^"'`]+)["'`]/gm))
+    if (HOST_PACKAGES.test(m[1]!) || m[1]!.startsWith("node:fs"))
+      report(m.index, `import "${m[1]}"`)
+  for (const m of code.matchAll(/\b(?:import|require)\s*\(/g))
+    report(m.index, "dynamic import or require")
+  for (const m of code.matchAll(/\bexport\s+(?!type\b)[^;\n]*\bfrom\s*["'`]([^"'`]+)["'`]/g))
+    if (HOST_PACKAGES.test(m[1]!)) report(m.index, `runtime re-export of "${m[1]}"`)
+  return found
+}
+
+describe("guard: the Node side never disturbs the live store", () => {
+  const files = sources(src)
+
+  it("scans the Node side", () => {
+    const names = files.map((f) => path.relative(src, f)).sort()
+    expect(names).toEqual(
+      expect.arrayContaining(["devframe.ts", "handlers.ts", "index.ts", "show.ts"]),
+    )
+    expect(names.some((f) => f.startsWith("client"))).toBe(false)
+  })
+
+  it.each(files.map((f) => [path.relative(src, f), f]))(
+    "%s has no forbidden calls or imports",
+    (_, file) => {
+      expect(violations(fs.readFileSync(file, "utf8"))).toEqual([])
+    },
+  )
+
+  it("finds what it guards against", () => {
+    const bad = [
+      "const ds = new LogFileDataStore({ dir })",
+      "const x = store as any",
+      "store.getNodes()",
+      "store.getNodesByType('T')",
+      "for (const n of store.iterateNodes()) {}",
+      "store.iterateNodesByType('T')",
+      "await store.ready()",
+      "store.getNodeForUpdate(id)",
+      "store.peekNode(id)",
+      "store.setNode(node)",
+      "store.deleteNode(node)",
+      "store.clear()",
+      "await store.load()",
+      "await store.persist()",
+      "store.close()",
+      "store.trimCache()",
+      'store["persist"]()',
+      "store.getNodesByIds([id])",
+      "fs.readFileSync(file)",
+      "fs.openSync(file, 'r')",
+      "fs.promises.readFile(file)",
+      'import { readFileSync } from "node:fs"',
+      'import fsp from "node:fs/promises"',
+      'import { defineRpcFunction } from "devframe"',
+      'import { DevTools } from "@vitejs/devtools"',
+      'import { getDataStore } from "little-gatsby/node"',
+      'import { type A, b } from "devframe"',
+      'import "@vitejs/devtools-kit"',
+      'const m = await import("little-gatsby")',
+      'export { x } from "devframe"',
+    ]
+    for (const line of bad) expect(violations(line), line).not.toEqual([])
+    const good = [
+      'import type { DataStore } from "little-gatsby/node"',
+      'import { type DevframeDefinition, type DevframeNodeContext as C } from "devframe"',
+      'import fs from "node:fs"',
+      "fs.readdirSync(dir); fs.statSync(file)",
+      "store.getNodesByIds([id], { cache: false })",
+      "// store.getNodes() in a comment",
+      'const s = "https://example.com" // store.close()',
+      "const ready = true",
+    ]
+    for (const line of good) expect(violations(line), line).toEqual([])
+  })
+})

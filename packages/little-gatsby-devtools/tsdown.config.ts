@@ -13,6 +13,13 @@ export default defineConfig({
   outDir: "dist",
   fixedExtension: false,
   deps: {
-    neverBundle: [/^node:/, /^bun:/, /^(little-)?gatsby(\/.*)?$/, /^vite$/, /^@vitejs\//, /^devframe/],
+    neverBundle: [
+      /^node:/,
+      /^bun:/,
+      /^(little-)?gatsby(\/.*)?$/,
+      /^vite$/,
+      /^@vitejs\//,
+      /^devframe/,
+    ],
   },
 })
