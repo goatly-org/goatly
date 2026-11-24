@@ -75,13 +75,29 @@ describe("partitioned plugin cache", () => {
     return new DatabaseSync(file(partition))
   }
   const partitionFiles = () => fs.readdirSync(dbDir).filter((f) => /^part-\d+\.sqlite$/.test(f))
-  /** the undo records of all partitions */
-  const undoRecords = () => {
+  /** the committed runs (meta.sqlite) */
+  const commits = (): number[] => {
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dbDir, "meta.sqlite"), { readOnly: true })
+    const runs = db
+      .prepare("SELECT run FROM cache_commits")
+      .all()
+      .map((r: any) => Number(r.run))
+    db.close()
+    return runs
+  }
+  /** the undo records of all partitions (`all`: also those of committed runs) */
+  const undoRecords = (all = false) => {
     let n = 0
     const { DatabaseSync } = require("node:sqlite")
+    const committed = all ? [] : commits()
     for (const f of partitionFiles()) {
       const db = new DatabaseSync(path.join(dbDir, f), { readOnly: true })
-      n += Number(db.prepare("SELECT count(*) AS n FROM cache_undo").get().n)
+      n += Number(
+        db
+          .prepare(`SELECT count(*) AS n FROM cache_undo WHERE run NOT IN (${committed.join(",")})`)
+          .get().n,
+      )
       db.close()
     }
     return n
@@ -424,6 +440,150 @@ describe("partitioned plugin cache", () => {
     fixed.close()
     expect(cache.startCacheRun()).toBe(3)
     for (const k of keys) expect(await get("plugin", k)).toBe("committed")
+  })
+
+  it("a commit makes all of the run's writes permanent at once, without writing the partitions", async () => {
+    const [token] = keysIn("source", 1)
+    const [data] = keysIn("source", 2)
+    cache.startCacheRun()
+    await cache.getCache("source").set(token!, "v1")
+    await cache.getCache("source").set(data!, "v1")
+    await cache.commitCacheRun()
+    next()
+
+    cache.startCacheRun()
+    await cache.getCache("source").set(token!, "v2")
+    await cache.getCache("source").set(data!, "v2")
+    cache.persistCaches()
+    // (a partition that can't delete records, e.g. locked past the busy timeout: a commit that
+    // deleted the run's records partition by partition would keep token v2 with data v1)
+    const db = raw(2)
+    db.exec("CREATE TRIGGER fail BEFORE DELETE ON cache_undo BEGIN SELECT RAISE(ABORT, 'x'); END")
+    db.close()
+    const before = snapshot()
+    await cache.commitCacheRun()
+    expect(changedFiles(before, snapshot())).toEqual(["meta.sqlite"])
+    next()
+    expect(cache.startCacheRun()).toBe(0)
+    expect(await get("source", token!)).toBe("v2")
+    expect(await get("source", data!)).toBe("v2")
+    const fixed = raw(2)
+    fixed.exec("DROP TRIGGER fail")
+    fixed.close()
+  })
+
+  it("a commit that fails reverts all of the run's writes at the next start", async () => {
+    vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const [token] = keysIn("source", 1)
+    const [data] = keysIn("source", 2)
+    cache.startCacheRun()
+    await cache.getCache("source").set(token!, "v1")
+    await cache.getCache("source").set(data!, "v1")
+    await cache.commitCacheRun()
+    next()
+
+    cache.startCacheRun()
+    await cache.getCache("source").set(token!, "v2")
+    await cache.getCache("source").set(data!, "v2")
+    const { DatabaseSync } = require("node:sqlite")
+    const meta = new DatabaseSync(path.join(dbDir, "meta.sqlite"))
+    meta.exec(
+      "CREATE TRIGGER fail BEFORE INSERT ON cache_commits BEGIN SELECT RAISE(ABORT, 'x'); END",
+    )
+    meta.close()
+    const run = cache.getCacheRun()!
+    expect(run).toBeGreaterThan(0)
+    await cache.commitCacheRun()
+    // (warned once per thread: maybe by an earlier test)
+    expect(commits()).not.toContain(run)
+    next()
+    expect(cache.startCacheRun()).toBe(2)
+    expect(await get("source", token!)).toBe("v1")
+    expect(await get("source", data!)).toBe("v1")
+  })
+
+  it("deletes a committed run's records with the next write of their partition, then forgets the commit", async () => {
+    const [k1] = keysIn("plugin", 1)
+    const [k2] = keysIn("plugin", 2)
+    cache.startCacheRun()
+    const run1 = cache.getCacheRun()!
+    await cache.getCache("plugin").set(k1!, "a")
+    await cache.getCache("plugin").set(k2!, "a")
+    await cache.commitCacheRun()
+    expect(undoRecords(true)).toBe(2)
+    expect(undoRecords()).toBe(0)
+    expect(commits()).toContain(run1)
+    next()
+
+    // (a start leaves partitions with records of committed runs only as they are)
+    const before = snapshot()
+    expect(cache.startCacheRun()).toBe(0)
+    expect(changedFiles(before, snapshot())).toEqual(["meta.sqlite"])
+    await cache.getCache("plugin").set(k1!, "b")
+    cache.persistCaches()
+    // (partition 1: run 1's record was deleted, this run's added; partition 2 keeps run 1's)
+    expect(undoRecords(true)).toBe(2)
+    expect(undoRecords()).toBe(1)
+    await cache.commitCacheRun()
+    next()
+    cache.startCacheRun()
+    expect(commits()).toContain(run1)
+    await cache.getCache("plugin").set(k2!, "b")
+    await cache.commitCacheRun()
+    next()
+    cache.startCacheRun()
+    expect(commits()).not.toContain(run1)
+    expect(await get("plugin", k1!)).toBe("b")
+    expect(await get("plugin", k2!)).toBe("b")
+  })
+
+  it("reverts to the state before the first uncommitted run, past records of committed runs", async () => {
+    const [k] = keysIn("plugin", 5)
+    cache.startCacheRun()
+    await cache.getCache("plugin").set(k!, "a")
+    await cache.commitCacheRun()
+    next()
+    // (the committed runs' records can't be deleted: they stay next to the later runs' ones)
+    const db = raw(5)
+    db.exec("CREATE TRIGGER fail BEFORE DELETE ON cache_undo BEGIN SELECT RAISE(ABORT, 'x'); END")
+    db.close()
+    cache.startCacheRun()
+    await cache.getCache("plugin").set(k!, "b")
+    await cache.commitCacheRun()
+    await cache.getCache("plugin").set(k!, "c")
+    cache.persistCaches()
+    next()
+    expect(undoRecords(true)).toBe(3)
+    const fixed = raw(5)
+    fixed.exec("DROP TRIGGER fail")
+    fixed.close()
+
+    expect(cache.startCacheRun()).toBe(1)
+    expect(await get("plugin", k!)).toBe("b")
+    expect(undoRecords(true)).toBe(0)
+  })
+
+  it("gives every partition connection a small page cache", async () => {
+    cache.startCacheRun()
+    for (let i = 0; i < 300; i++) await cache.getCache("plugin").set(`key-${i}`, i)
+    await cache.commitCacheRun()
+    next()
+    for (let i = 0; i < 300; i++) await get("plugin", `key-${i}`)
+    // (read-only connections, then one that was opened for writing)
+    await cache.getCache("plugin").set("key-1", "changed")
+    cache.persistCaches()
+    const sizes = cache.partitionPragma("cache_size")
+    expect(sizes.length).toBe(64)
+    expect(new Set(sizes.map(Number))).toEqual(new Set([-64]))
+  })
+
+  it("flushes larger batches than the single layout", async () => {
+    cache.startCacheRun()
+    for (let i = 0; i < 1000; i++) await cache.getCache("plugin").set(`key-${i}`, i)
+    // (still buffered: the single layout would have written two batches)
+    expect(partitionFiles()).toEqual([])
+    cache.persistCaches()
+    expect(partitionFiles().length).toBe(64)
   })
 
   it("an empty partition file or one of another version: a miss, migrated by a write", async () => {

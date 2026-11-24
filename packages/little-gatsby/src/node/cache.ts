@@ -46,6 +46,7 @@ import { PARTITIONED_PLUGIN_CACHE_DIR, type CacheLayout } from "./cache-layout"
 
 export interface Statement {
   get(...args: unknown[]): any
+  all(...args: unknown[]): any[]
   run(...args: unknown[]): unknown
 }
 export interface SqliteDb {
@@ -206,6 +207,8 @@ function writeRows(
   stmts: WriteStatements,
   rows: PendingWrite[],
   run: number | undefined,
+  /** runs first in the transaction (its failure does not stop the writes) */
+  before?: () => void,
 ) {
   try {
     db.exec("BEGIN IMMEDIATE")
@@ -213,6 +216,9 @@ function writeRows(
     warnWriteFailure(e)
     return
   }
+  try {
+    before?.()
+  } catch {}
   let failures = 0
   let first: { name: string; key: string; error: unknown } | undefined
   for (const r of rows) {
@@ -437,6 +443,9 @@ const TABLES = {
   // until the run is committed
   cache_undo:
     "CREATE TABLE cache_undo (run INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, existed INTEGER NOT NULL, value BLOB, PRIMARY KEY (run, name, key))",
+  // the partitioned layout's committed runs (meta.sqlite): their undo records in the partitions
+  // count as deleted (IF NOT EXISTS: also added to a meta file without it)
+  cache_commits: "CREATE TABLE IF NOT EXISTS cache_commits (run INTEGER PRIMARY KEY)",
 }
 
 type Table = keyof typeof TABLES
@@ -450,7 +459,7 @@ type Table = keyof typeof TABLES
 function migrate(db: SqliteDb, tables: Table[] = ["cache", "cache_runs", "cache_undo"]) {
   transaction(db, () => {
     if (userVersion(db) === SCHEMA_VERSION) return
-    for (const table of ["cache", "cache_runs", "cache_undo"])
+    for (const table of ["cache", "cache_runs", "cache_undo", "cache_commits"])
       db.exec(`DROP TABLE IF EXISTS ${table}`)
     for (const table of tables) db.exec(TABLES[table])
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
@@ -553,7 +562,7 @@ class MemoryBackend implements CacheBackend {
  * opened for writing is copied whole into the next layer:
  *
  * - a partition is opened when one of its keys is read, read-only, and is only opened for writing
- *   when the run writes one of its keys (or reverts, commits or resets entries in it): partitions
+ *   when the run writes one of its keys (or reverts or resets entries in it): partitions
  *   nobody wrote to keep their bytes, inode and mtime.
  * - rollback journal instead of WAL: a reader needs no `-wal`/`-shm` files (WAL keeps them until
  *   the last connection closes, and a read-only connection can't remove them), and the `-journal`
@@ -564,12 +573,41 @@ class MemoryBackend implements CacheBackend {
  *   partition rolls it back (opened for writing for that). One transaction per partition: a key's
  *   entry and its undo records are always in the same file.
  * - a missing partition is not created by a read (a miss).
+ * - a commit is one row in `meta.sqlite` (`cache_commits`), so a run's writes become permanent in
+ *   all partitions at once or in none (deleting its undo records partition by partition is not
+ *   atomic: a crash in between would keep some of its writes and revert the others). The undo
+ *   records of committed runs stay until their partition is written again, then are deleted in
+ *   that write's transaction; a start reverts only those of runs that are not committed, and
+ *   forgets the commits whose records are gone. A commit doesn't open the partitions either.
+ * - each connection gets a small page cache (`PARTITION_CACHE_KIB`): a thread can have all
+ *   partitions open, with SQLite's default (2 MB each) that is 128 MB of native memory, which the
+ *   query workers' heap guard doesn't see.
+ * - writes are flushed in larger batches than the single layout's (`PARTITIONED_PENDING`): a
+ *   batch is split into a transaction per partition, each with a journal created and deleted.
  */
 const PARTITION_BITS = 6
 /** (changing it moves keys to other partitions: it needs a new directory or schema version) */
 const PARTITIONS = 1 << PARTITION_BITS
 
 const PARTITION_FILE = /^part-(\d+)\.sqlite$/
+
+/**
+ * The page cache of a partition connection (KiB): about the single database's default (2000 KiB)
+ * over all partitions. Lookups by key need few pages, and the OS caches the files anyway.
+ */
+const PARTITION_CACHE_KIB = 64
+
+/**
+ * Buffered writes that trigger a flush (the single layout: 500): about 60 rows per partition
+ * transaction instead of 8, which halves the time of a cold build's writes. Bounded in bytes like
+ * the single layout's (`PendingBytes.full`).
+ */
+const PARTITIONED_PENDING = 4000
+
+// the runs with undo records, one index seek per run (DISTINCT would read every record)
+const RUNS_SQL = `WITH RECURSIVE runs (run) AS (SELECT min(run) FROM cache_undo
+  UNION ALL SELECT (SELECT min(run) FROM cache_undo WHERE run > runs.run) FROM runs
+  WHERE runs.run IS NOT NULL) SELECT run FROM runs WHERE run IS NOT NULL`
 
 function partitionFile(dir: string, index: number) {
   return path.join(dir, `part-${String(index).padStart(2, "0")}.sqlite`)
@@ -627,9 +665,9 @@ function openWritable(file: string, tables: Table[]): SqliteDb {
 
 interface ReadStatements {
   get: Statement
-  /** whether there are undo records (of any run, of a run) / entries of a cache */
-  any: Statement
-  anyOfRun: Statement
+  /** the runs with undo records */
+  runs: Statement
+  /** whether there are entries of a cache */
   anyOfName: Statement
 }
 
@@ -641,7 +679,7 @@ class Partition {
   /** read statements (prepared once the file has the tables of this version) */
   private reads: ReadStatements | undefined
   private writes:
-    | (WriteStatements & { reset: Statement; logAll: Statement; commit: Statement })
+    | (WriteStatements & { reset: Statement; logAll: Statement; dropRun: Statement })
     | undefined
   private dataVersion: number
   /** another connection committed before the read-only connection was replaced */
@@ -658,6 +696,7 @@ class Partition {
     this.db = writable ? openWritable(file, ["cache", "cache_undo"]) : openSqlite(file, true)
     try {
       this.db.exec("PRAGMA busy_timeout = 60000")
+      this.db.exec(`PRAGMA cache_size = -${PARTITION_CACHE_KIB}`)
       this.dataVersion = this.readDataVersion(this.db)
     } catch (e) {
       this.close()
@@ -677,8 +716,7 @@ class Partition {
     const db = this.db
     this.reads = {
       get: db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?"),
-      any: db.prepare("SELECT EXISTS (SELECT 1 FROM cache_undo) AS found"),
-      anyOfRun: db.prepare("SELECT EXISTS (SELECT 1 FROM cache_undo WHERE run = ?) AS found"),
+      runs: db.prepare(RUNS_SQL),
       anyOfName: db.prepare("SELECT EXISTS (SELECT 1 FROM cache WHERE name = ?) AS found"),
     }
     return this.reads
@@ -707,6 +745,7 @@ class Partition {
     let version: number
     try {
       db.exec("PRAGMA busy_timeout = 60000")
+      db.exec(`PRAGMA cache_size = -${PARTITION_CACHE_KIB}`)
       version = this.readDataVersion(db)
     } catch (e) {
       db.close()
@@ -737,8 +776,20 @@ class Partition {
       del: db.prepare("DELETE FROM cache WHERE name = ? AND key = ?"),
       reset: db.prepare("DELETE FROM cache WHERE name = ?"),
       logAll: db.prepare(LOG_ALL_SQL),
-      commit: db.prepare("DELETE FROM cache_undo WHERE run = ?"),
+      dropRun: db.prepare("DELETE FROM cache_undo WHERE run = ?"),
     })
+  }
+
+  /** the runs with undo records in this partition (committed or not) */
+  runs(): number[] {
+    return this.read((r) => r.runs.all().map((row: any) => Number(row.run)), [])
+  }
+
+  /** deletes the undo records of the `committed` runs (in the caller's write transaction) */
+  private dropCommitted(committed: ReadonlySet<number>) {
+    if (!committed.size) return
+    const dropRun = this.writeStatements().dropRun
+    for (const run of this.runs()) if (committed.has(run)) dropRun.run(run)
   }
 
   othersCommitted(): boolean {
@@ -761,7 +812,8 @@ class Partition {
     return Buffer.from(value.buffer, value.byteOffset, value.byteLength)
   }
 
-  write(rows: PendingWrite[], run: number | undefined) {
+  /** `committed`: runs whose undo records are deleted in the same transaction */
+  write(rows: PendingWrite[], run: number | undefined, committed: ReadonlySet<number>) {
     let stmts: WriteStatements
     try {
       stmts = this.writeStatements()
@@ -769,36 +821,42 @@ class Partition {
       warnWriteFailure(e)
       return
     }
-    writeRows(this.db, stmts, rows, run)
+    writeRows(this.db, stmts, rows, run, () => this.dropCommitted(committed))
   }
 
-  /** reverts the uncommitted runs' writes (only opened for writing when there are some) */
-  revert(): number {
-    if (!this.read((r) => !!r.any.get().found, false)) return 0
+  /**
+   * Reverts the writes of the runs that are not `committed` (only opened for writing when there
+   * are some). Returns the number of entries reverted and the runs whose records are left.
+   */
+  revert(committed: ReadonlySet<number>): { reverted: number; runs: number[] } {
+    const runs = this.runs()
+    if (runs.every((run) => committed.has(run))) return { reverted: 0, runs }
     this.writeStatements()
     let reverted = 0
     transaction(this.db, () => {
+      // (the committed runs' records first: what is left belongs to the runs to revert)
+      this.dropCommitted(committed)
       reverted = revertUncommitted(this.db)
     })
-    return reverted
-  }
-
-  /** makes the writes logged under `run` permanent (only opened for writing when there are some) */
-  commit(run: number) {
-    if (!this.read((r) => !!r.anyOfRun.get(run).found, false)) return
-    this.writeStatements().commit.run(run)
+    return { reverted, runs: [] }
   }
 
   /** deletes the entries of cache `name` (only opened for writing when there are some) */
-  reset(name: string, run: number | undefined) {
+  reset(name: string, run: number | undefined, committed: ReadonlySet<number>) {
     if (!this.read((r) => !!r.anyOfName.get(name).found, false)) return
     const stmts = this.writeStatements()
     if (run === undefined) stmts.reset.run(name)
     else
       transaction(this.db, () => {
+        this.dropCommitted(committed)
         stmts.logAll.run(run, name)
         stmts.reset.run(name)
       })
+  }
+
+  /** a pragma's value on the connection (tests) */
+  pragma(name: string): unknown {
+    return Object.values(this.db.prepare(`PRAGMA ${name}`).get())[0]
   }
 
   close() {
@@ -811,10 +869,13 @@ class Partition {
 class PartitionedBackend implements CacheBackend {
   /** the partitions opened so far (by index) */
   private partitions: (Partition | undefined)[] = []
-  /** run ids (`cache_runs`), opened for writing by every thread */
+  /** run ids (`cache_runs`) and commits (`cache_commits`), opened for writing by every thread */
   private meta: SqliteDb
   private newRunStmt: Statement
   private oldRunsStmt: Statement
+  private commitStmt: Statement
+  private committedStmt: Statement
+  private forgetStmt: Statement
   run: number | undefined
   /** buffered writes, like SqliteBackend's (flushed in a transaction per partition) */
   private pending = new Map<string, PendingWrite & { partition: number }>()
@@ -823,10 +884,14 @@ class PartitionedBackend implements CacheBackend {
 
   constructor(readonly dir: string) {
     fs.mkdirSync(dir, { recursive: true })
-    this.meta = openWritable(path.join(dir, "meta.sqlite"), ["cache_runs"])
+    this.meta = openWritable(path.join(dir, "meta.sqlite"), ["cache_runs", "cache_commits"])
     try {
+      this.meta.exec(TABLES.cache_commits)
       this.newRunStmt = this.meta.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
       this.oldRunsStmt = this.meta.prepare("DELETE FROM cache_runs WHERE id < ?")
+      this.commitStmt = this.meta.prepare("INSERT OR IGNORE INTO cache_commits (run) VALUES (?)")
+      this.committedStmt = this.meta.prepare("SELECT run FROM cache_commits")
+      this.forgetStmt = this.meta.prepare("DELETE FROM cache_commits WHERE run = ?")
     } catch (e) {
       this.meta.close()
       throw e
@@ -861,23 +926,66 @@ class PartitionedBackend implements CacheBackend {
     return partitions
   }
 
+  /** a new run id, larger than all before (in a transaction of `meta`) */
+  private newRun(): number {
+    const run = Number(this.newRunStmt.get().id)
+    this.oldRunsStmt.run(run)
+    return run
+  }
+
   private allocateRun(): number {
     let run = 0
     transaction(this.meta, () => {
-      run = Number(this.newRunStmt.get().id)
-      this.oldRunsStmt.run(run)
+      run = this.newRun()
     })
     return run
   }
 
+  private committed(): Set<number> {
+    return new Set(this.committedStmt.all().map((row: any) => Number(row.run)))
+  }
+
+  /** the committed runs, none when they can't be read (their records are then kept longer) */
+  private committedOrNone(): Set<number> {
+    try {
+      return this.committed()
+    } catch {
+      return new Set()
+    }
+  }
+
   startRun(): number {
     this.flush()
+    let committed = new Set<number>()
+    let run = 0
+    // (the commits are read with the run's allocation: a run is reverted when it had not
+    // committed at the start, as with the single database. A run of another process that commits
+    // while the partitions are reverted keeps its writes in those reverted after: like with the
+    // single database, that process's later writes are kept and its earlier ones reverted)
+    transaction(this.meta, () => {
+      committed = this.committed()
+      run = this.newRun()
+    })
     let reverted = 0
-    // every partition on disk (opened for writing only when it has records): one transaction per
-    // partition, as a key's records are all in its partition. A start that fails in between
-    // leaves the records of the other partitions for the next start.
-    for (const partition of this.existing()) reverted += partition.revert()
-    this.run = this.allocateRun()
+    const left = new Set<number>()
+    // every partition on disk (opened for writing only when it has records of runs that did not
+    // commit): one transaction per partition, as a key's records are all in its partition. A start
+    // that fails in between leaves the records of the other partitions for the next start.
+    for (const partition of this.existing()) {
+      const result = partition.revert(committed)
+      reverted += result.reverted
+      for (const r of result.runs) left.add(r)
+    }
+    // the commits no partition has records of any more (read before the partitions: a commit
+    // made meanwhile is kept)
+    const forget = [...committed].filter((r) => !left.has(r))
+    if (forget.length)
+      try {
+        transaction(this.meta, () => {
+          for (const r of forget) this.forgetStmt.run(r)
+        })
+      } catch {}
+    this.run = run
     return reverted
   }
 
@@ -896,17 +1004,16 @@ class PartitionedBackend implements CacheBackend {
     return run
   }
 
+  /**
+   * One row in `meta.sqlite`: all of the run's writes, also those query workers made in other
+   * partitions, become permanent at once (their records are deleted with later writes)
+   */
   commitRun(run: number) {
-    // Query workers write under the main thread's run with connections of their own, so this one
-    // does not know which partitions have records of the run: every partition on disk is asked
-    // (an indexed lookup on a read-only connection), only those with records are written.
-    for (const partition of this.existing()) {
-      try {
-        partition.commit(run)
-      } catch (e) {
-        // (the next start reverts the run's writes in this partition)
-        warnWriteFailure(e)
-      }
+    try {
+      this.commitStmt.run(run)
+    } catch (e) {
+      // (the next start reverts the run's writes in every partition)
+      warnWriteFailure(e)
     }
   }
 
@@ -928,7 +1035,7 @@ class PartitionedBackend implements CacheBackend {
   }
 
   private schedule() {
-    if (this.pending.size >= 500 || this.bytes?.full) this.flush()
+    if (this.pending.size >= PARTITIONED_PENDING || this.bytes?.full) this.flush()
     else if (!this.timer) {
       this.timer = setTimeout(() => this.flush(), 2000)
       this.timer.unref?.()
@@ -950,7 +1057,8 @@ class PartitionedBackend implements CacheBackend {
 
   reset(name: string) {
     this.flush()
-    for (const partition of this.existing()) partition.reset(name, this.run)
+    const committed = this.committedOrNone()
+    for (const partition of this.existing()) partition.reset(name, this.run, committed)
   }
 
   flush() {
@@ -966,6 +1074,7 @@ class PartitionedBackend implements CacheBackend {
       rows.push(row)
     }
     this.pending.clear()
+    const committed = this.committedOrNone()
     // (nothing throws: flush() also runs in a timer)
     for (const [index, rows] of byPartition) {
       let partition: Partition | undefined
@@ -975,9 +1084,14 @@ class PartitionedBackend implements CacheBackend {
         warnWriteFailure(e)
         continue
       }
-      partition!.write(rows, this.run)
+      partition!.write(rows, this.run, committed)
     }
     this.bytes?.clear()
+  }
+
+  /** the value of a pragma on each open partition connection (tests) */
+  pragma(name: string): unknown[] {
+    return this.partitions.filter((p) => p !== undefined).map((p) => p.pragma(name))
   }
 
   close() {
@@ -990,6 +1104,15 @@ class PartitionedBackend implements CacheBackend {
     this.partitions = []
     this.meta.close()
   }
+}
+
+/**
+ * @internal (exported for tests) the value of a pragma on each partition connection of the current
+ * cache root that is open
+ */
+export function partitionPragma(name: string): unknown[] {
+  const backend = backends.get(cacheRoot)
+  return backend instanceof PartitionedBackend ? backend.pragma(name) : []
 }
 
 let warnedOpenFailure = false
