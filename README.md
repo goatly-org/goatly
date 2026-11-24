@@ -283,13 +283,67 @@ index log entry (all live records and a new index when it compacts the file, and
 the index log gets long), with no required native dependency and the lowest peak PSS. When the
 cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
 archive), each store's single data file changes on every build, so (almost) the whole store is
-transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
+transferred: 485 MB with the logfile store and 591 MB with SQLite (unless you use
+[`cacheLayout: "partitioned"`](#cachelayout-partitioned), below). Either way, the plugin cache
 (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
 little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
 skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
 and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
 mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
 adding or pruning the `public` mount discards the `.cache` (one cold build).
+
+#### `cacheLayout: "partitioned"`
+
+When `.cache` travels with the image layers, the `"partitioned"` layout keeps what an incremental
+build changes in new or small files, so a layer diff of `.cache` carries little more than what
+changed:
+
+```ts
+// gatsby-config.ts
+export default { cacheLayout: "partitioned" } // or LITTLE_GATSBY_CACHE_LAYOUT=partitioned
+```
+
+The environment variable takes precedence over the option, so a Dockerfile can set it
+(`ENV LITTLE_GATSBY_CACHE_LAYOUT=partitioned`) without changing the site. Changing the layout
+starts with an empty cache (one cold build).
+
+| `.cache` of the benchmark site, 3,000 posts | `"single"` | `"partitioned"` |
+| ------------------------------------------- | ---------: | --------------: |
+| Files after a cold build                    |         21 |             275 |
+| Changed files, build with nothing changed   |    63.5 MB |         0.10 MB |
+| Changed files, build with one post edited   |    27.6 MB |          2.6 MB |
+
+"Changed files" is the size of the files a build created or modified, which is what a new layer
+carries (overlayfs copies a whole file up when any byte of it changes, also when it is rewritten
+with the same content). Build times were about the same in both layouts.
+
+What the layout changes:
+
+- **Node datastore** (logfile store, `logFileDataStore({ segmented: true })`): a run appends its
+  records to a new segment file of its own (`.cache/data/logfile/segment-*`). Segments of earlier
+  runs are only read, never written or truncated. Each `persist()` writes its index changes to a
+  new `index-log-*` file, and the index snapshot is rewritten only when the log gets long. Instead
+  of copying the whole store, compaction copies the live records of a segment that is more than half
+  garbage into the current one and deletes it (deleting a file costs a layer almost nothing), and
+  merges the smallest segments when there are more than 64.
+- **Plugin cache**: 64 SQLite databases (`.cache/caches-db/part-*.sqlite`, chosen by a hash of the
+  cache name and key) instead of `caches.sqlite`, plus a small `meta.sqlite` for the runs. A build
+  opens a partition only for the keys it reads, and opens it for writing only when it writes one of
+  its keys. It uses a rollback journal instead of WAL, so no `-wal`/`-shm` files are left, and a run
+  is committed with one row in `meta.sqlite`: its writes still become permanent together with its
+  nodes. Each connection gets a small page cache (64 KB), so the memory use is the same as with one
+  database. Writing many entries (a cold build) is a little slower.
+- **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
+  split into 64 partition files per map. A partition file is named after its content and written
+  only when the content changed; a small `head.json` is written last and lists them. A build that
+  stops before its head is written leaves the previous state intact. The other small state files
+  are written only when their content changed.
+
+The [SQLite datastore](packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
+in either layout: use the default logfile store with `"partitioned"`.
+
+An edit changes the plugin cache partitions of the keys plugins write for it (four with
+`gatsby-transformer-remark`), each about 1/64 of the plugin cache.
 
 ### Data from an API
 
@@ -605,6 +659,7 @@ const config: GatsbyConfig = {
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
+  cacheLayout: "single", // "partitioned": for caches in Docker image layers (see "Incremental builds in Docker")
 }
 export default config
 ```
@@ -800,7 +855,8 @@ export default {
   Node.js, or on another Node.js major version, deletes the node store and starts over.)
 
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
-`cacheSize` (decoded nodes per thread).
+`cacheSize` (decoded nodes per thread), `segmented` (immutable segment files instead of one data
+file, default: on with [`cacheLayout: "partitioned"`](#cachelayout-partitioned)).
 
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
