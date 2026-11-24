@@ -315,6 +315,42 @@ describe("partitioned plugin cache", () => {
     expect(fs.readdirSync(dbDir).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
   })
 
+  it("keeps at most LITTLE_GATSBY_CACHE_OPEN_PARTITIONS partitions open, and rechecks values of closed ones", async () => {
+    // writes to 12 partitions (one key each)
+    const keys = Array.from({ length: 12 }, (_, i) => keysIn("plugin", i)[0]!)
+    for (const [i, key] of keys.entries()) await cache.getCache("plugin").set(key, { v: i })
+    cache.persistCaches()
+    cache.closeCaches()
+    vi.stubEnv("LITTLE_GATSBY_CACHE_OPEN_PARTITIONS", "4")
+    try {
+      vi.resetModules()
+      const limited: CacheModule = await import("../src/node/cache")
+      others.push(limited)
+      limited.setCacheLayout("partitioned")
+      limited.setCacheRoot(dir)
+      const c = limited.getCache("plugin")
+      for (const [i, key] of keys.entries()) expect(await c.get(key)).toEqual({ v: i })
+      expect(limited.partitionPragma("cache_size")).toHaveLength(4)
+      // a value of a partition that was closed since: read again (another connection may have
+      // committed to it while it was closed)
+      const other = await otherConnection()
+      await other.getCache("plugin").set(keys[0]!, { v: "new" })
+      other.persistCaches()
+      expect(await c.get(keys[0]!)).toEqual({ v: "new" })
+      // writes to more partitions than the limit, and a run's revert across all of them
+      limited.startCacheRun()
+      for (const key of keys) await c.set(key, "uncommitted")
+      limited.persistCaches()
+      expect(limited.partitionPragma("cache_size").length).toBeLessThanOrEqual(4)
+      limited.closeCaches()
+      limited.setCacheRoot(dir)
+      expect(limited.startCacheRun()).toBe(12)
+      expect(await limited.getCache("plugin").get(keys[1]!)).toEqual({ v: 1 })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("a value served from memory is checked against its own partition only", async () => {
     const [k1] = keysIn("plugin", 3)
     const [k2] = keysIn("plugin", 4)

@@ -133,8 +133,9 @@ function computeCacheKey(directory: string): string {
     runtime: runtimeName.split(".")[0],
     plugins: flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`),
     trailingSlash: config.trailingSlash,
-    // (another layout keeps its files elsewhere: switching starts with an empty cache)
-    cacheLayout: config.cacheLayout,
+    // (another layout keeps its files elsewhere: switching starts with an empty cache. Only
+    // another layout than the default is hashed, so the default's key is the same as before)
+    ...(config.cacheLayout !== "single" && { cacheLayout: config.cacheLayout }),
     files,
   })
 }

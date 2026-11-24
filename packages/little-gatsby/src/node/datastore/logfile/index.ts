@@ -1173,6 +1173,8 @@ export class LogFileDataStore implements DataStore {
     if (!this.dirty && (this.segmented ? this.snapshotId !== undefined : this.dataId)) return
     let snapshot = this.snapshotId === undefined
     if (this.segmented) {
+      // (single mode creates it in openForAppend(): also a store without records gets an index)
+      fs.mkdirSync(this.dir, { recursive: true })
       this.compactSegments()
       if (this.segments.reduce((end, s) => Math.max(end, s.base + s.length), 0) > this.rebaseAt) {
         // (every address changed)

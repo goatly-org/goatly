@@ -570,3 +570,16 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
     }
   })
 })
+
+describe("segmented logfile store: directories", () => {
+  it("persists a store without records into a directory that does not exist yet", async () => {
+    const dir = tmpDir()
+    const store = open(dir)
+    await store.persist()
+    expect(fs.existsSync(path.join(dir, "index"))).toBe(true)
+    store.close()
+    const again = open(dir)
+    expect(await again.load()).toBe(false)
+    again.close()
+  })
+})

@@ -59,7 +59,7 @@ import {
   readPartitionedHtmlState,
   writePartitionedHtmlState,
 } from "./partitioned-state"
-import { writeStateFile } from "../cache-layout"
+import { syncDirectory, writeStateFile } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
@@ -241,6 +241,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       createViteConfig({ stage: "build-html", ctx: pluginCtx }),
     ])
     await Promise.all([viteBuild(clientConfig), viteBuild(ssrConfig)])
+    // (partitioned layout: the SSR bundle was built next to page-ssr, whose unchanged files stay)
+    const ssrOutDir = ssrConfig.build?.outDir
+    const pageSsrDir = path.join(program.cacheDir, "page-ssr")
+    if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
     bundleActivity.end()
   })()

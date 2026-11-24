@@ -10,6 +10,7 @@ import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
+import { SSR_BUILD_DIR } from "../cache-layout"
 import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
@@ -244,7 +245,12 @@ export async function createViteConfig({
     build: isSSR
       ? {
           ssr: ssrEntry,
-          outDir: path.join(program.cacheDir, "page-ssr"),
+          // (partitioned layout: built next to it, then only changed files are moved into page-ssr,
+          // see syncDirectory)
+          outDir: path.join(
+            program.cacheDir,
+            store.getState().config.cacheLayout === "partitioned" ? SSR_BUILD_DIR : "page-ssr",
+          ),
           emptyOutDir: true,
           copyPublicDir: false,
           minify: false,

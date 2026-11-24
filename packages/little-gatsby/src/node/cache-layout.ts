@@ -83,3 +83,63 @@ export function writeStateFile(file: string, data: string | Uint8Array, layout: 
   if (layout === "partitioned") writeFileIfChanged(file, data)
   else fs.writeFileSync(file, data)
 }
+
+/** where the partitioned layout builds the SSR bundle before `syncDirectory` moves it to page-ssr */
+export const SSR_BUILD_DIR = "page-ssr.next"
+
+/** the files under `dir` (relative paths), none when it is missing */
+function listFiles(dir: string): string[] {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  return entries.flatMap((e) =>
+    e.isDirectory() ? listFiles(path.join(dir, e.name)).map((f) => path.join(e.name, f)) : [e.name],
+  )
+}
+
+/** removes the empty directories under `dir` (not `dir` itself); returns whether it is empty */
+function pruneEmpty(dir: string, root = dir): boolean {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  let empty = true
+  for (const e of entries)
+    if (!e.isDirectory() || !pruneEmpty(path.join(dir, e.name), root)) empty = false
+  if (empty && dir !== root) fs.rmdirSync(dir)
+  return empty
+}
+
+/**
+ * Makes `dest` hold the files of `src` and removes `src`. Files with the same bytes are left as
+ * they are (a rewrite would put them into the next layer), the others are moved, and files `src`
+ * doesn't have are deleted.
+ */
+export function syncDirectory(src: string, dest: string) {
+  const wanted = new Set(listFiles(src))
+  for (const rel of listFiles(dest))
+    if (!wanted.has(rel)) fs.rmSync(path.join(dest, rel), { force: true })
+  for (const rel of wanted) {
+    const from = path.join(src, rel)
+    const to = path.join(dest, rel)
+    try {
+      const existing = fs.statSync(to)
+      if (
+        existing.isFile() &&
+        existing.size === fs.statSync(from).size &&
+        fs.readFileSync(to).equals(fs.readFileSync(from))
+      )
+        continue
+    } catch {}
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.rmSync(to, { recursive: true, force: true })
+    fs.renameSync(from, to)
+  }
+  pruneEmpty(dest)
+  fs.rmSync(src, { recursive: true, force: true })
+}

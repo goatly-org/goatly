@@ -671,6 +671,18 @@ interface ReadStatements {
   anyOfName: Statement
 }
 
+const readVersion = (stmt: Statement) => Number(stmt.get().data_version)
+
+/**
+ * Partitions a thread keeps open (`LITTLE_GATSBY_CACHE_OPEN_PARTITIONS`, default: all). Beyond it,
+ * and when opening one fails while others are open (e.g. too many open files: 64 partitions per
+ * thread, times the query workers), the least recently used ones are closed.
+ */
+const MAX_OPEN_PARTITIONS = Math.max(
+  1,
+  Number(process.env.LITTLE_GATSBY_CACHE_OPEN_PARTITIONS) || PARTITIONS,
+)
+
 /** one partition file of the partitioned layout, opened read-only until it is written */
 class Partition {
   private db: SqliteDb
@@ -682,13 +694,21 @@ class Partition {
     | (WriteStatements & { reset: Statement; logAll: Statement; dropRun: Statement })
     | undefined
   private dataVersion: number
-  /** another connection committed before the read-only connection was replaced */
-  private changed = false
+  /** `PRAGMA data_version` / `user_version` of `db` (prepared once: asked before every LRU hit) */
+  private dataVersionStmt: Statement
+  private userVersionStmt: Statement | undefined
+  /**
+   * another connection may have committed unseen: before the read-only connection was replaced, or
+   * while the partition was closed (values read before may be outdated)
+   */
+  private changed: boolean
 
   constructor(
     readonly file: string,
     writable: boolean,
+    changed = false,
   ) {
+    this.changed = changed
     // (a hot journal, e.g. of a process killed during a commit: rolled back by the next reader,
     // which a read-only connection can't do)
     if (!writable && fs.existsSync(`${file}-journal`)) writable = true
@@ -697,22 +717,20 @@ class Partition {
     try {
       this.db.exec("PRAGMA busy_timeout = 60000")
       this.db.exec(`PRAGMA cache_size = -${PARTITION_CACHE_KIB}`)
-      this.dataVersion = this.readDataVersion(this.db)
+      this.dataVersionStmt = this.db.prepare("PRAGMA data_version")
+      this.dataVersion = readVersion(this.dataVersionStmt)
     } catch (e) {
       this.close()
       throw e
     }
   }
 
-  private readDataVersion(db: SqliteDb): number {
-    return Number(db.prepare("PRAGMA data_version").get().data_version)
-  }
-
   /** the read statements, undefined while the file has no tables of this version (no entries) */
   private ready() {
     if (this.reads) return this.reads
     // (e.g. a file another thread is creating, or of another version: a writer migrates it)
-    if (userVersion(this.db) !== SCHEMA_VERSION) return undefined
+    this.userVersionStmt ??= this.db.prepare("PRAGMA user_version")
+    if (Number(this.userVersionStmt.get().user_version) !== SCHEMA_VERSION) return undefined
     const db = this.db
     this.reads = {
       get: db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?"),
@@ -743,10 +761,12 @@ class Partition {
     if (this.writable) return
     const db = openWritable(this.file, ["cache", "cache_undo"])
     let version: number
+    let versionStmt: Statement
     try {
       db.exec("PRAGMA busy_timeout = 60000")
       db.exec(`PRAGMA cache_size = -${PARTITION_CACHE_KIB}`)
-      version = this.readDataVersion(db)
+      versionStmt = db.prepare("PRAGMA data_version")
+      version = readVersion(versionStmt)
     } catch (e) {
       db.close()
       throw e
@@ -754,7 +774,7 @@ class Partition {
     // (the new connection's version is read first: a commit after it is seen by the new
     // connection, one before it by the old one)
     try {
-      if (this.readDataVersion(this.db) !== this.dataVersion) this.changed = true
+      if (readVersion(this.dataVersionStmt) !== this.dataVersion) this.changed = true
     } catch {
       this.changed = true
     }
@@ -764,6 +784,8 @@ class Partition {
     this.db = db
     this.writable = true
     this.dataVersion = version
+    this.dataVersionStmt = versionStmt
+    this.userVersionStmt = undefined
     this.reads = undefined
   }
 
@@ -795,7 +817,7 @@ class Partition {
   othersCommitted(): boolean {
     let version: number
     try {
-      version = this.readDataVersion(this.db)
+      version = readVersion(this.dataVersionStmt)
     } catch {
       return true
     }
@@ -862,13 +884,18 @@ class Partition {
   close() {
     this.reads = undefined
     this.writes = undefined
+    this.userVersionStmt = undefined
     this.db.close()
   }
 }
 
 class PartitionedBackend implements CacheBackend {
-  /** the partitions opened so far (by index) */
+  /** the open partitions (by index) */
   private partitions: (Partition | undefined)[] = []
+  /** the open partitions' indexes, least recently used first */
+  private openOrder = new Set<number>()
+  /** partitions closed to stay below the limit (their values in the LRUs may be outdated) */
+  private closed = new Set<number>()
   /** run ids (`cache_runs`) and commits (`cache_commits`), opened for writing by every thread */
   private meta: SqliteDb
   private newRunStmt: Statement
@@ -901,29 +928,59 @@ class PartitionedBackend implements CacheBackend {
   /** partition `index`, opened read-only (`create`: for writing, created if missing) */
   private partition(index: number, create: boolean): Partition | undefined {
     let partition = this.partitions[index]
-    if (partition) return partition
+    if (partition) {
+      if (this.openOrder.size > 1) {
+        this.openOrder.delete(index)
+        this.openOrder.add(index)
+      }
+      return partition
+    }
     const file = partitionFile(this.dir, index)
     // (a missing partition has no entries: not created by a read)
     if (!create && !fs.existsSync(file)) return undefined
+    if (this.openOrder.size >= MAX_OPEN_PARTITIONS) this.closeLeastUsed(1)
+    const open = () => new Partition(file, create, this.closed.has(index))
     try {
-      partition = new Partition(file, create)
+      try {
+        partition = open()
+      } catch (e) {
+        // (e.g. too many open files: retried with half of the others closed)
+        if (!this.openOrder.size) throw e
+        this.closeLeastUsed(Math.ceil(this.openOrder.size / 2))
+        partition = open()
+      }
     } catch (e) {
       if (create) throw e
       // (e.g. removed meanwhile: a miss, opened again by the next read)
       return undefined
     }
     this.partitions[index] = partition
+    this.openOrder.add(index)
+    this.closed.delete(index)
     return partition
   }
 
-  /** the partitions on disk, opened (read-only) */
-  private existing(): Partition[] {
-    const partitions: Partition[] = []
+  /** closes the `count` least recently used partitions */
+  private closeLeastUsed(count: number) {
+    for (const index of [...this.openOrder].slice(0, count)) {
+      this.openOrder.delete(index)
+      try {
+        this.partitions[index]?.close()
+      } catch {}
+      this.partitions[index] = undefined
+      this.closed.add(index)
+    }
+  }
+
+  /**
+   * the partitions on disk, opened (read-only) one at a time: each is used before the next is
+   * opened, which may close it again
+   */
+  private *existing(): Generator<Partition> {
     for (const index of existingPartitions(this.dir)) {
       const partition = this.partition(index, false)
-      if (partition) partitions.push(partition)
+      if (partition) yield partition
     }
-    return partitions
   }
 
   /** a new run id, larger than all before (in a transaction of `meta`) */
@@ -1025,7 +1082,11 @@ class PartitionedBackend implements CacheBackend {
    * until it is flushed (which opens the partition before writing).
    */
   othersCommitted(name: string, key: string): boolean {
-    return this.partitions[partitionOf(name, key)]?.othersCommitted() ?? false
+    const index = partitionOf(name, key)
+    const partition = this.partitions[index]
+    // (closed to stay below the limit: others may have committed meanwhile)
+    if (!partition) return this.closed.has(index)
+    return partition.othersCommitted()
   }
 
   get(name: string, key: string): Buffer | undefined {
@@ -1102,6 +1163,8 @@ class PartitionedBackend implements CacheBackend {
       } catch {}
     }
     this.partitions = []
+    this.openOrder.clear()
+    this.closed.clear()
     this.meta.close()
   }
 }
