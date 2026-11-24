@@ -48,6 +48,7 @@ import {
 import {
   HTML_STATE_DIR,
   markHtmlStatePending,
+  mergeHtmlStates,
   QUERY_STATE_DIR,
   readPartitionedHtmlState,
   writePartitionedHtmlState,
@@ -133,12 +134,18 @@ interface HtmlState {
   pages: Record<string, string>
 }
 
-function readHtmlState(file: string): HtmlState | null {
+function readHtmlState(file: string, partitionedDir: string): HtmlState | null {
+  let own: HtmlState | null | undefined
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"))
-  } catch {
-    return null
+    own = JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch (e) {
+    own = (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null
   }
+  // the partitioned layout's state (a build in that layout ran last): its paths are still cleaned up
+  if (!fs.existsSync(partitionedDir)) return own ?? null
+  const other = readPartitionedHtmlState(partitionedDir)
+  if (own === undefined) return other
+  return own && other && mergeHtmlStates(own, other)
 }
 
 async function writeJson(file: string, value: unknown) {
@@ -245,7 +252,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const previous =
     layout === "partitioned"
       ? readPartitionedHtmlState(htmlStateDir, htmlStateFile)
-      : readHtmlState(htmlStateFile)
+      : readHtmlState(htmlStateFile, htmlStateDir)
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
@@ -426,7 +433,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       htmlStateDir,
       pages.filter((p) => !previous || !(p.path in previous.pages)).map((p) => p.path),
     )
-  else
+  else {
     fs.writeFileSync(
       htmlStateFile,
       JSON.stringify({
@@ -435,6 +442,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
       }),
     )
+    // (its paths are in the marker now: a stale partitioned state must not be trusted after a
+    // switch back to that layout)
+    fs.rmSync(htmlStateDir, { recursive: true, force: true })
+  }
   if (previousQueries && dirty.length) {
     // (with the current node digests: the persisted nodes may already be the ones of this build.
     // Without dirty pages the saved state is still true for every page it lists.)
@@ -466,7 +477,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const inference = getInferenceMetadata()
     if (inference) {
       fs.mkdirSync(path.dirname(inferenceFile), { recursive: true })
-      fs.writeFileSync(inferenceFile, v8.serialize(inference))
+      // (unchanged inference results leave the file untouched in the partitioned layout)
+      writeStateFile(inferenceFile, v8.serialize(inference), layout)
     }
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()

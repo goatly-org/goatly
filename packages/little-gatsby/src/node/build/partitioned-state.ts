@@ -242,22 +242,45 @@ function readPending(dir: string): string[] | null | undefined {
   }
 }
 
-function readCommittedHtmlState(dir: string, legacyFile?: string): HtmlState | null {
-  const head = readHead(dir)
-  if (!head) {
-    // (the state the single layout left, until the first write in this layout)
-    if (!legacyFile) return null
-    try {
-      const legacy = JSON.parse(fs.readFileSync(legacyFile, "utf8"))
-      if (typeof legacy?.ssrHash !== "string" || !legacy.pages) return null
-      return { ssrHash: legacy.ssrHash, pages: Object.assign(Object.create(null), legacy.pages) }
-    } catch {
-      return null
-    }
+/** the single layout's `html-state.json`: undefined when missing, null when unreadable */
+function readLegacyHtmlState(file: string): HtmlState | null | undefined {
+  let data: string
+  try {
+    data = fs.readFileSync(file, "utf8")
+  } catch {
+    return undefined
   }
+  try {
+    const legacy = JSON.parse(data)
+    if (typeof legacy?.ssrHash !== "string" || !legacy.pages) return null
+    return { ssrHash: legacy.ssrHash, pages: Object.assign(Object.create(null), legacy.pages) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Both layouts' states on disk (a build that switched layouts and crashed before removing the
+ * other's): neither is known to describe the output, so every page is rendered again and the paths
+ * of both are cleaned up, like after a failed build.
+ */
+export function mergeHtmlStates(a: HtmlState, b: HtmlState): HtmlState {
+  const pages: Record<string, string> = Object.create(null)
+  for (const p of Object.keys(a.pages)) pages[p] = ""
+  for (const p of Object.keys(b.pages)) pages[p] = ""
+  return { ssrHash: "", pages }
+}
+
+function readCommittedHtmlState(dir: string, legacyFile?: string): HtmlState | null {
+  // (the state the single layout left, until the first write in this layout)
+  const legacy = legacyFile ? readLegacyHtmlState(legacyFile) : undefined
+  const head = readHead(dir)
+  if (!head) return legacy ?? null
   if (head.version !== HTML_HEAD_VERSION || typeof head.ssrHash !== "string") return null
   const pages = readPartitions<string>(dir, "pages", head.pages)
-  return pages && { ssrHash: head.ssrHash, pages }
+  const committed = pages && { ssrHash: head.ssrHash, pages }
+  if (legacy === undefined) return committed
+  return committed && legacy && mergeHtmlStates(committed, legacy)
 }
 
 /**

@@ -274,6 +274,18 @@ describe("partitioned HTML state", () => {
     })
   })
 
+  it("trusts neither layout's state when both are on disk", () => {
+    const legacy = path.join(dir, "html-state.json")
+    const stateDir = path.join(dir, "html-state")
+    writePartitionedHtmlState(stateDir, { ssrHash: "s", pages: { "/a/": "da", "/b/": "db" } })
+    // (a single-layout build that crashed before removing the partitioned state)
+    fs.writeFileSync(legacy, JSON.stringify({ ssrHash: "s", pages: { "/a/": "da2", "/c/": "dc" } }))
+    expect(readPartitionedHtmlState(stateDir, legacy)).toEqual({
+      ssrHash: "",
+      pages: { "/a/": "", "/b/": "", "/c/": "" },
+    })
+  })
+
   it("reads no state when a partition is broken", () => {
     writePartitionedHtmlState(dir, { ssrHash: "s", pages: pages(50) })
     const name = head(dir).pages.find(Boolean)
@@ -405,6 +417,39 @@ describe("e2e: build state in the partitioned cache layout", () => {
       fs.readFileSync(path.join(site, "public/products/product-2/index.html"), "utf8"),
     ).toContain("$20")
     expect(fs.existsSync(path.join(cacheDir, "html-state/pending.json"))).toBe(false)
+    expect(htmlUnchanged(buildSite())).toBe(6)
+  })
+
+  it("leaves the query workers' inference file untouched when it did not change", async () => {
+    const workers = { LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1" }
+    buildSite({ ...workers, KS_PRODUCT_2_PRICE_BUMP: "4" })
+    const file = path.join("data", "inference.v8")
+    const before = snapshot(cacheDir)
+    expect(before.has(file)).toBe(true)
+    await tick()
+    const out = buildSite(workers)
+    expect(line(out, /run page queries and build static HTML/)).toMatch(/workers/)
+    expect(changed(before, snapshot(cacheDir))).not.toContain(file)
+  })
+
+  it("does not trust the other layout's earlier state after switching back", () => {
+    // a page the partitioned state lists that is gone now: the single layout cleans it up
+    const stateDir = path.join(cacheDir, "html-state")
+    const state = readPartitionedHtmlState(stateDir)!
+    writePartitionedHtmlState(stateDir, { ...state, pages: { ...state.pages, "/gone/": "d" } })
+    fs.mkdirSync(path.join(site, "public/gone"), { recursive: true })
+    fs.writeFileSync(path.join(site, "public/gone/index.html"), "stale")
+    const product2 = path.join(site, "public/products/product-2/index.html")
+    buildSite({ LITTLE_GATSBY_CACHE_LAYOUT: "single", KS_PRODUCT_2_PRICE_BUMP: "5" })
+    expect(fs.readFileSync(product2, "utf8")).toContain("$25")
+    expect(fs.existsSync(path.join(site, "public/gone/index.html"))).toBe(false)
+    expect(fs.existsSync(stateDir)).toBe(false)
+    expect(fs.existsSync(path.join(cacheDir, "html-state.json"))).toBe(true)
+    // back to the partitioned layout and the previous input: the page is rendered again
+    const out = buildSite()
+    expect(fs.readFileSync(product2, "utf8")).toContain("$20")
+    expect(htmlUnchanged(out)).toBeLessThanOrEqual(5)
+    expect(fs.existsSync(path.join(cacheDir, "html-state.json"))).toBe(false)
     expect(htmlUnchanged(buildSite())).toBe(6)
   })
 })
