@@ -5,6 +5,8 @@ import type { Node, Page } from "../types"
 import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
 import { generatePageDataPath } from "../utils/paths"
+import type { CacheLayout } from "../cache-layout"
+import { readPartitionedQueryState, writePartitionedQueryState } from "./partitioned-state"
 
 /**
  * Incremental query running (like Gatsby's page dependency tracking): every page query records
@@ -64,7 +66,9 @@ export interface QueryState {
   pages: Record<string, PageQueryState>
 }
 
-export function readQueryState(file: string): QueryState | null {
+/** `file`: `query-state.json`, or the `query-state` directory in the partitioned layout */
+export function readQueryState(file: string, layout: CacheLayout = "single"): QueryState | null {
+  if (layout === "partitioned") return readPartitionedQueryState(file, QUERY_STATE_VERSION)
   try {
     const state = JSON.parse(fs.readFileSync(file, "utf8")) as QueryState
     if (state?.version !== QUERY_STATE_VERSION) return null
@@ -76,7 +80,14 @@ export function readQueryState(file: string): QueryState | null {
   }
 }
 
-export async function writeQueryState(file: string, state: QueryState) {
+/** `keepUnlisted`: see `writePartitionedQueryState` (partitioned layout) */
+export async function writeQueryState(
+  file: string,
+  state: QueryState,
+  layout: CacheLayout = "single",
+  options?: { keepUnlisted?: boolean },
+) {
+  if (layout === "partitioned") return writePartitionedQueryState(file, state, options)
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
   await fs.promises.writeFile(file, JSON.stringify(state))
 }

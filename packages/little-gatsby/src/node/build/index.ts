@@ -51,6 +51,15 @@ import {
   serializeDependencies,
   writeQueryState,
 } from "./incremental"
+import {
+  HTML_STATE_DIR,
+  markHtmlStatePending,
+  mergeHtmlStates,
+  QUERY_STATE_DIR,
+  readPartitionedHtmlState,
+  writePartitionedHtmlState,
+} from "./partitioned-state"
+import { writeStateFile } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
@@ -131,12 +140,18 @@ interface HtmlState {
   pages: Record<string, string>
 }
 
-function readHtmlState(file: string): HtmlState | null {
+function readHtmlState(file: string, partitionedDir: string): HtmlState | null {
+  let own: HtmlState | null | undefined
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"))
-  } catch {
-    return null
+    own = JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch (e) {
+    own = (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null
   }
+  // the partitioned layout's state (a build in that layout ran last): its paths are still cleaned up
+  if (!fs.existsSync(partitionedDir)) return own ?? null
+  const other = readPartitionedHtmlState(partitionedDir)
+  if (own === undefined) return other
+  return own && other && mergeHtmlStates(own, other)
 }
 
 async function writeJson(file: string, value: unknown) {
@@ -237,8 +252,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ? `${config.assetPrefix || ""}${config.pathPrefix || ""}`
     : ""
   const base = `${pagePrefix}/`
+  const layout = getCacheLayout()
   const htmlStateFile = path.join(program.cacheDir, "html-state.json")
-  const previous = readHtmlState(htmlStateFile)
+  const htmlStateDir = path.join(program.cacheDir, HTML_STATE_DIR)
+  const previous =
+    layout === "partitioned"
+      ? readPartitionedHtmlState(htmlStateDir, htmlStateFile)
+      : readHtmlState(htmlStateFile, htmlStateDir)
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
@@ -283,11 +303,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   for (const [componentPath, c] of state.components)
     if (c.query) componentQueries[componentPath] = c.query
   const ds = getDataStore()
-  const queryStateFile = path.join(program.cacheDir, "data", "query-state.json")
+  const queryStateFile = path.join(
+    program.cacheDir,
+    "data",
+    layout === "partitioned" ? QUERY_STATE_DIR : "query-state.json",
+  )
   const previousQueries =
     process.env.LITTLE_GATSBY_INCREMENTAL_QUERIES === "false"
       ? null
-      : readQueryState(queryStateFile)
+      : readQueryState(queryStateFile, layout)
   // query results also depend on the public path (pathPrefix/basePath API arguments, e.g. publicURL)
   const schemaHash = hashString(
     `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
@@ -410,20 +434,30 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // From here on pages are written. Until the build succeeds the saved state must not describe the
   // output: a failed build would leave newer files behind that the next build trusted.
   // (with every path this build may write: a later successful build cleans up after it)
-  fs.writeFileSync(
-    htmlStateFile,
-    JSON.stringify({
-      ...previous,
-      ssrHash: "",
-      pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
-    }),
-  )
+  if (layout === "partitioned")
+    markHtmlStatePending(
+      htmlStateDir,
+      pages.filter((p) => !previous || !(p.path in previous.pages)).map((p) => p.path),
+    )
+  else {
+    fs.writeFileSync(
+      htmlStateFile,
+      JSON.stringify({
+        ...previous,
+        ssrHash: "",
+        pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
+      }),
+    )
+    // (its paths are in the marker now: a stale partitioned state must not be trusted after a
+    // switch back to that layout)
+    fs.rmSync(htmlStateDir, { recursive: true, force: true })
+  }
   if (previousQueries && dirty.length) {
     // (with the current node digests: the persisted nodes may already be the ones of this build.
     // Without dirty pages the saved state is still true for every page it lists.)
     const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
     for (const page of dirty) delete pending.pages[page.path]
-    await writeQueryState(queryStateFile, pending)
+    await writeQueryState(queryStateFile, pending, layout, { keepUnlisted: true })
   }
 
   if (parallel) {
@@ -449,7 +483,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const inference = getInferenceMetadata()
     if (inference) {
       fs.mkdirSync(path.dirname(inferenceFile), { recursive: true })
-      fs.writeFileSync(inferenceFile, v8.serialize(inference))
+      // (unchanged inference results leave the file untouched in the partitioned layout)
+      writeStateFile(inferenceFile, v8.serialize(inference), layout)
     }
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()
@@ -759,22 +794,27 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
     }
   }
-  fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
+  if (layout === "partitioned") writePartitionedHtmlState(htmlStateDir, nextState, htmlStateFile)
+  else fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
   // the node digests belong to the nodes persisted at the end of this build – unless nodes changed
   // after they were taken (then the next build compares all nodes)
   let generation: string | undefined = takeMaterializedChanges() ? randomUUID() : undefined
-  await writeQueryState(queryStateFile, { ...nextQueries, generation })
-  fs.writeFileSync(
+  await writeQueryState(queryStateFile, { ...nextQueries, generation }, layout)
+  // (in the partitioned layout only written when they changed)
+  writeStateFile(
     path.join(program.cacheDir, "match-paths.json"),
     JSON.stringify(computeMatchPaths()),
+    layout,
   )
-  fs.writeFileSync(
+  writeStateFile(
     path.join(program.cacheDir, "redirects.json"),
     JSON.stringify(store.getState().redirects),
+    layout,
   )
-  fs.writeFileSync(
+  writeStateFile(
     path.join(program.cacheDir, "not-found-pages.json"),
     JSON.stringify(notFoundPagesManifest()),
+    layout,
   )
   await writeJson(path.join(publicDir, "page-data", "app-data.json"), {
     webpackCompilationHash: setup.buildHash,
@@ -792,10 +832,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   if (generation && getNodeChangeCount() !== changesAtSnapshot) {
     // (e.g. gatsby-plugin-sitemap's query of SitePage nodes)
     if (takeMaterializedChanges())
-      await writeQueryState(queryStateFile, { ...nextQueries, generation })
+      await writeQueryState(queryStateFile, { ...nextQueries, generation }, layout)
     else {
       generation = undefined
-      await writeQueryState(queryStateFile, nextQueries)
+      await writeQueryState(queryStateFile, nextQueries, layout)
     }
   }
   // queries that depend on SitePage nodes want them in the next build, also when they don't run

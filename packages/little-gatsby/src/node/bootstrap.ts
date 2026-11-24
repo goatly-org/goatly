@@ -19,6 +19,7 @@ import {
   detectPluginCacheLayout,
   PARTITIONED_PLUGIN_CACHE_DIR,
   resolveCacheLayout,
+  writeStateFile,
   type CacheLayout,
 } from "./cache-layout"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
@@ -503,7 +504,11 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   startSitePageNodes({ cacheDir, restored: cacheRestored })
   fs.rmSync(generationFile(cacheDir), { force: true })
   setInferenceBaseline(restoredGeneration ? readInferenceState(cacheDir) : undefined)
-  fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
+  writeStateFile(
+    metaFile,
+    JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }),
+    getCacheLayout(),
+  )
   // Like Gatsby: an empty .cache/fragments on every run. Plugins write the fragments the current
   // data needs (e.g. in onPreExtractQueries); stale ones – from removed plugins, older plugin
   // versions or a previous Gatsby build – would be extracted too (and conflict).
@@ -686,7 +691,12 @@ export async function persistState(generation?: string) {
 function readInferenceState(cacheDir: string): Map<string, TypeMetadata> | undefined {
   try {
     const state = v8.deserialize(fs.readFileSync(inferenceStateFile(cacheDir)))
-    if (state?.version === INFERENCE_STATE_VERSION && state.generation === restoredGeneration)
+    // (without a generation in the partitioned layout: written before the marker, and removed with
+    // it, it belongs to the nodes the marker vouches for)
+    if (
+      state?.version === INFERENCE_STATE_VERSION &&
+      (state.generation === undefined || state.generation === restoredGeneration)
+    )
       return state.metadata as Map<string, TypeMetadata>
   } catch {}
   return undefined
@@ -702,9 +712,16 @@ function writeInferenceState(cacheDir: string, generation: string) {
   // without the types that changed after the schema was built (e.g. SitePage)
   const changed = getChangedNodeTypes()
   const valid = new Map([...metadata].filter(([type]) => !changed.has(type)))
-  fs.writeFileSync(
+  // (the partitioned layout leaves out the generation, which would change the file on every build)
+  const layout = getCacheLayout()
+  writeStateFile(
     file,
-    v8.serialize({ version: INFERENCE_STATE_VERSION, generation, metadata: valid }),
+    v8.serialize({
+      version: INFERENCE_STATE_VERSION,
+      generation: layout === "partitioned" ? undefined : generation,
+      metadata: valid,
+    }),
+    layout,
   )
 }
 
