@@ -5,6 +5,7 @@ import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
+import type { CacheLayout } from "../cache-layout"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -23,6 +24,8 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
+  /** the main thread's cache layout */
+  cacheLayout?: CacheLayout
 }
 
 export interface WorkerRenderJob {
@@ -155,6 +158,7 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
+      cacheLayout: data.cacheLayout,
     })
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes

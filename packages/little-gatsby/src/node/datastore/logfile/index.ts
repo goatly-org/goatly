@@ -6,6 +6,7 @@ import { Packr } from "msgpackr"
 import type { Node } from "../../types"
 import { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } from "../codec"
 import type { DataStore } from "../types"
+import type { CacheLayout } from "../../cache-layout"
 import { NodeCache } from "./cache"
 import {
   dataStart,
@@ -33,6 +34,12 @@ export interface LogFileDataStoreOptions {
   dir?: string
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
+  /**
+   * Writes each persist's records to a new immutable segment file and index changes to new files
+   * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files of
+   * earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
+   */
+  segmented?: boolean
 }
 
 /** a msgpackr record structure (the keys of an object shape) */
@@ -975,5 +982,6 @@ export class LogFileDataStore implements DataStore {
  * ```
  */
 export function logFileDataStore(options: LogFileDataStoreOptions = {}) {
-  return ({ cacheDir }: { cacheDir: string }) => new LogFileDataStore({ ...options, cacheDir })
+  return ({ cacheDir, cacheLayout }: { cacheDir: string; cacheLayout?: CacheLayout }) =>
+    new LogFileDataStore({ segmented: cacheLayout === "partitioned", ...options, cacheDir })
 }

@@ -24,7 +24,7 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, getCacheRun, openPluginCache } from "../cache"
+import { commitCacheRun, getCacheLayout, getCacheRun, openPluginCache } from "../cache"
 import {
   createQueryWorkers,
   mergeRunResults,
@@ -492,6 +492,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           sitePageNodes: withSitePages,
           // (the current run: a second pass logs under the run its persist started)
           cacheRun: getCacheRun(),
+          cacheLayout: getCacheLayout(),
         },
         { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
       )

@@ -6,6 +6,7 @@ import { createSelfContainedNodeCodec, encodeReused, PendingBytes } from "./data
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 import { isSerializable, sanitize } from "./utils/serializable"
+import type { CacheLayout } from "./cache-layout"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
@@ -694,6 +695,22 @@ export class GatsbyCache {
 
 const caches = new Map<string, GatsbyCache>()
 let cacheRoot = path.join(process.cwd(), ".cache")
+/** how the plugin cache is stored: one database, or partitions (see `cache-layout.ts`) */
+let cacheLayout: CacheLayout = "single"
+
+/**
+ * Sets the layout of the plugin cache (before it is opened: the backends opened with another
+ * layout are closed). Call `setCacheRoot` after it to drop the caches' decoded values.
+ */
+export function setCacheLayout(layout: CacheLayout) {
+  if (layout === cacheLayout) return
+  closeCaches()
+  cacheLayout = layout
+}
+
+export function getCacheLayout(): CacheLayout {
+  return cacheLayout
+}
 
 export function setCacheRoot(dir: string) {
   cacheRoot = dir

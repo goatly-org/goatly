@@ -7,12 +7,20 @@ import {
   closeCaches,
   commitCacheRun,
   getCache,
+  getCacheLayout,
   openPluginCache,
+  setCacheLayout,
   setCacheRoot,
   setCacheRun,
   startCacheRun,
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
+import {
+  detectPluginCacheLayout,
+  PARTITIONED_PLUGIN_CACHE_DIR,
+  resolveCacheLayout,
+  type CacheLayout,
+} from "./cache-layout"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -124,6 +132,8 @@ function computeCacheKey(directory: string): string {
     runtime: runtimeName.split(".")[0],
     plugins: flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`),
     trailingSlash: config.trailingSlash,
+    // (another layout keeps its files elsewhere: switching starts with an empty cache)
+    cacheLayout: config.cacheLayout,
     files,
   })
 }
@@ -254,7 +264,14 @@ function deleteOrphanSitePages() {
 function deleteCaches(cacheDir: string, other: string[] = []) {
   // (the plugin cache database is open: close it before deleting it)
   closeCaches()
-  for (const sub of [...other, "caches", "caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
+  for (const sub of [
+    ...other,
+    "caches",
+    PARTITIONED_PLUGIN_CACHE_DIR,
+    "caches.sqlite",
+    "caches.sqlite-wal",
+    "caches.sqlite-shm",
+  ])
     fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
   // (the run's log was deleted with the database: the run starts again in the new one)
@@ -280,9 +297,10 @@ async function initDataStore(
   cacheDir: string,
 ): Promise<DataStore> {
   let ds: DataStore
-  if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir })
+  const { cacheLayout } = config
+  if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir, cacheLayout })
   else if (config.datastore) ds = config.datastore
-  else ds = new LogFileDataStore({ cacheDir })
+  else ds = new LogFileDataStore({ cacheDir, segmented: cacheLayout === "partitioned" })
   setDataStore(ds)
   return ds
 }
@@ -382,7 +400,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // plugins, Vite or the build can write to public/.
   const publicDirMissing = isMissingOrEmpty(publicDir)
   // (before plugins use the cache: plugin caches written by an earlier run)
-  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
+  const pluginCacheExisted = ["caches", "caches.sqlite", PARTITIONED_PLUGIN_CACHE_DIR].some((sub) =>
     fs.existsSync(path.join(cacheDir, sub)),
   )
   const cacheIncomplete = publicDirMissing && (pluginCacheExisted || fs.existsSync(metaFile))
@@ -394,6 +412,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
   fs.mkdirSync(cacheDir, { recursive: true })
+  // the plugin cache is opened before gatsby-config is loaded: in the layout an earlier run left
+  // (switched below when gatsby-config asks for another one)
+  setCacheLayout(detectPluginCacheLayout(cacheDir) ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
   // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
   releaseCoreUtilsMutexes(cacheDir)
@@ -410,6 +431,12 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.info(
       `Reverted ${reverted} plugin cache ${entries} written after the last run that saved its nodes`,
     )
+  }
+  if (config.cacheLayout !== getCacheLayout()) {
+    // (the cache key changes with the layout too: the nodes are deleted below)
+    reporter.info(`Using the "${config.cacheLayout}" cache layout – deleting the plugin caches`)
+    setCacheLayout(config.cacheLayout)
+    deleteCaches(cacheDir)
   }
   await apiRunnerNode("onPreInit", {})
 
@@ -581,12 +608,15 @@ export async function bootstrapWorker(options: {
   sitePageNodes?: boolean
   /** the main thread's plugin cache run: the worker's writes become permanent with it */
   cacheRun?: number
+  /** the main thread's cache layout (the plugin cache is opened before gatsby-config is loaded) */
+  cacheLayout?: CacheLayout
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
   registerGatsbyModuleHooks({ build: true })
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
+  setCacheLayout(options.cacheLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
   // (the main thread only starts workers when it could open the plugin cache: a worker that keeps
   // its entries in memory would not see the main thread's – it fails to start instead)
