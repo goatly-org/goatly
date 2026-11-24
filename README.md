@@ -101,7 +101,7 @@ Notes:
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
   `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
   of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
+  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
   (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
   columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
   on a quiet machine.
@@ -340,7 +340,7 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   the same 42,000 files got slower with every round, 2.6 s → 14.8 s over 7 rounds, which hits the API
   site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
   `public` on a tmpfs.)
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3`
+- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
   (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store). It
   generates the posts for both sites, starts the API, runs the four builds per site through
   `measure.mjs`, undoes its edits, and prints these tables.
