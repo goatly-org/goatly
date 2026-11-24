@@ -143,7 +143,7 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
-    const { persistCaches, releaseCaches } = await import("../cache")
+    const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio } = await import("../utils/memory")
@@ -413,6 +413,7 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
+        finishCaches()
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
       }
     }
