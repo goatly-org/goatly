@@ -13,7 +13,8 @@
 //   PATCH /:collection/:id                   changes the fields in the JSON body, sets updatedAt,
 //                                            saves the file
 //
-// A file is read again when it changes, e.g. when generate.mjs runs while the server is up.
+// A file is read again when it changes, e.g. when generate.mjs runs while the server is up. Its
+// entries may then all have changed: an updated_since from before the reload gets all of them.
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
@@ -31,7 +32,10 @@ class HttpError extends Error {
   }
 }
 
-/** name → { file, entries (in id order), byId, mtime, loading } */
+/**
+ * name → { file, entries (in id order), byId, mtime, loading, replacedAt }: replacedAt is when the
+ * entries were last read from the file (not when the server saved its own changes)
+ */
 const collections = new Map()
 
 function collectionNames() {
@@ -57,6 +61,7 @@ async function load(collection) {
   collection.entries = next
   collection.byId = new Map(next.map((entry) => [entry.id, entry]))
   collection.mtime = mtime
+  collection.replacedAt = new Date().toISOString()
   console.log(
     `api: ${next.length} ${collection.name} from ${path.relative(process.cwd(), collection.file)}`,
   )
@@ -77,9 +82,16 @@ async function getCollection(name) {
     collection = { name, file, entries: [], byId: new Map(), mtime: -1 }
     collections.set(name, collection)
   }
-  if (mtime !== collection.mtime) {
+  // (again until the loaded file is the one this request saw or a newer one: a load that started
+  // before the file changed reads the older file)
+  while (mtime !== collection.mtime) {
     collection.loading ??= load(collection).finally(() => (collection.loading = undefined))
     await collection.loading
+    try {
+      mtime = fs.statSync(file).mtimeMs
+    } catch {
+      throw new HttpError(404, `no collection "${name}"`)
+    }
   }
   return collection
 }
@@ -114,11 +126,15 @@ function send(res, status, body) {
 async function readBody(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
+  let body
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"))
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
   } catch {
     throw new HttpError(400, "the request body is not JSON")
   }
+  if (body === null || typeof body !== "object" || Array.isArray(body))
+    throw new HttpError(400, "the request body is not a JSON object")
+  return body
 }
 
 function getEntry(collection, id) {
@@ -134,12 +150,21 @@ async function handle(req, res) {
   const syncedAt = new Date().toISOString()
   if (url.pathname === "/" && req.method === "GET") {
     const counts = {}
-    for (const name of collectionNames()) counts[name] = (await getCollection(name)).entries.length
+    for (const name of collectionNames()) {
+      try {
+        counts[name] = (await getCollection(name)).entries.length
+      } catch (error) {
+        // (removed since it was listed)
+        if (error.status !== 404 || name === "posts") throw error
+      }
+    }
     return send(res, 200, { collections: counts })
   }
   const match = /^\/([a-z][a-z0-9-]*)(?:\/([^/]+))?\/?$/.exec(url.pathname)
   if (!match) throw new HttpError(404, `not found: ${url.pathname}`)
   const [, name, id] = match
+  // (the body first: nothing may reload the collection between finding an entry and saving it)
+  const body = req.method === "PATCH" ? await readBody(req) : undefined
   const collection = await getCollection(name)
 
   if (req.method === "GET" && !id) {
@@ -149,7 +174,7 @@ async function handle(req, res) {
       const date = new Date(since)
       if (Number.isNaN(date.getTime())) throw new HttpError(400, `invalid updated_since: ${since}`)
       const iso = date.toISOString()
-      list = list.filter((entry) => entry.updatedAt >= iso)
+      if (iso >= collection.replacedAt) list = list.filter((entry) => entry.updatedAt >= iso)
     }
     const perPage = Math.min(
       maxPerPage,
@@ -171,7 +196,7 @@ async function handle(req, res) {
   if (req.method === "GET") return send(res, 200, getEntry(collection, id))
   if (req.method === "PATCH") {
     const entry = getEntry(collection, id)
-    const { id: _id, ...changes } = await readBody(req)
+    const { id: _id, ...changes } = body
     Object.assign(entry, changes, { updatedAt: new Date().toISOString() })
     save(collection)
     return send(res, 200, entry)

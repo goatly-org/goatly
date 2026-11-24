@@ -6,8 +6,8 @@
 //
 //   small (default)  data/posts.jsonl: the posts of the Markdown site (about 2 KB of HTML each)
 //   large            bigger pages, like the entries of a CMS with references: every post has
-//                    20 extra sections (about 33 KB of HTML), an author, 2 categories, 6 related
-//                    posts, 8 images and SEO fields. The authors (data/authors.jsonl) and categories
+//                    20 extra sections (about 33 KB of HTML), an author, 1-2 categories, up to 6
+//                    related posts, 8 images and SEO fields. The authors (data/authors.jsonl) and categories
 //                    (data/categories.jsonl) are collections of their own, referenced by id.
 //   --sections       the number of extra sections (default: 0 for small, 20 for large). The Markdown
 //                    site gets the same bodies with `node generate.mjs <count> --sections <n>`.
@@ -65,7 +65,12 @@ function* authors() {
       slug: `author-${id}`,
       name: `Author ${id} ${sentence(2).slice(0, -1)}`,
       bio: paragraph(),
-      avatar: { url: `https://images.example.com/authors/${id}.jpg`, width: 256, height: 256 },
+      avatar: {
+        url: `https://images.example.com/authors/${id}.jpg`,
+        alt: `Portrait of author ${id}`,
+        width: 256,
+        height: 256,
+      },
       updatedAt,
     }
 }
@@ -82,7 +87,10 @@ function* categories() {
     }
 }
 
-/** the references and media of a large post, from its index (the same for every count) */
+/**
+ * the references and media of a large post, from its index and the post count (related ids wrap
+ * around: with fewer than 1,544 posts some coincide, and a post can have fewer than 6)
+ */
 function largeFields(post, alt) {
   const i = post.index
   const related = new Set()

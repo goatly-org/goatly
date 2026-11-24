@@ -96,16 +96,25 @@ if (posts) {
     })
   }
 }
-const readMeta = () => {
+const readJson = (file, fallback) => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dataDir, "meta.json"), "utf8"))
+    return JSON.parse(fs.readFileSync(file, "utf8"))
   } catch {
-    return { profile: "small", sections: 0 }
+    return fallback
   }
 }
-const meta = readMeta()
-const large = meta.profile === "large"
-const markdownCount = () => fs.readdirSync(path.join(markdownDir, "content")).length
+// (data written before the profiles have no meta: they are the small profile)
+const apiMeta = readJson(path.join(dataDir, "meta.json"), { profile: "small", sections: 0 })
+const markdownMeta = readJson(path.join(markdownDir, "content.meta.json"), { sections: 0 })
+if (usesApi && usesMarkdown && apiMeta.sections !== markdownMeta.sections)
+  throw new Error(
+    `The posts of the sites have different sections (API ${apiMeta.sections}, Markdown ${markdownMeta.sections}): use --posts <n>`,
+  )
+const meta = usesApi ? apiMeta : { profile: "small", sections: markdownMeta.sections }
+// (the author scenario needs the large profile's authors, on an API site)
+const large = usesApi && meta.profile === "large"
+const markdownCount = () =>
+  fs.readdirSync(path.join(markdownDir, "content")).filter((f) => f.endsWith(".md")).length
 const apiCount = () => {
   const data = fs.readFileSync(path.join(dataDir, "posts.jsonl"))
   let lines = 0
@@ -144,6 +153,8 @@ async function startApi() {
   api = spawn(process.execPath, [path.join(here, "api-server.mjs")], {
     env: { ...process.env, PORT: String(apiPort), API_LATENCY_MS: String(latency) },
     stdio: ["ignore", "pipe", "inherit"],
+    // (its own process group: Ctrl-C must not stop it before restore() undid the edits through it)
+    detached: true,
   })
   await new Promise((resolve, reject) => {
     let out = ""
@@ -188,8 +199,26 @@ function editTemplate(site) {
   fs.writeFileSync(file, original.replace(" min read", " minutes to read"))
   undo.push(() => fs.writeFileSync(file, original))
 }
-async function restore() {
-  while (undo.length) await undo.pop()()
+let restoring
+/**
+ * undoes every edit, also when one of the undos fails (and then throws the first error). Calls
+ * while it runs (Ctrl-C stops the build, so its `finally` and the SIGINT handler both call it)
+ * share one run.
+ */
+function restore() {
+  restoring ??= (async () => {
+    let failure
+    while (undo.length) {
+      try {
+        await undo.pop()()
+      } catch (error) {
+        console.error(`could not undo an edit: ${error.message}`)
+        failure ??= error
+      }
+    }
+    if (failure) throw failure
+  })().finally(() => (restoring = undefined))
+  return restoring
 }
 
 // ---- output size ---------------------------------------------------------------------------------
@@ -269,14 +298,21 @@ async function build(site, scenario, runIndex) {
   const pages = Number(/Done building (\d+) pages/.exec(output)?.[1] ?? 0)
   const queryDetail =
     phases["run page queries"]?.detail ?? phases["run page queries and build static HTML"]?.detail
+  // the page queries that ran: "1257/1257 …" on the main thread, "21252/21252 … - 3 workers, 21252
+  // queries" in workers, where the first numbers count the pages (0 when no step ran: no queries)
+  const queries =
+    Number(/^(\d+)\//.exec(phases["run page queries"]?.detail ?? "")?.[1] ?? 0) +
+    Number(
+      /(\d+) queries/.exec(phases["run page queries and build static HTML"]?.detail ?? "")?.[1] ??
+        0,
+    )
   const result = {
     wall: measured.wallSeconds,
     pss: measured.peakPssMB,
     anon: measured.peakAnonMB,
     rss: measured.peakRssMB,
     pages,
-    // the page queries that ran: "121/121 …" (0 when the step is missing: none ran)
-    queries: Number(/^(\d+)\//.exec(queryDetail ?? "")?.[1] ?? 0),
+    queries,
     phases,
   }
   if (scenario === "cold") result.output = outputSize(dir)
@@ -300,6 +336,8 @@ process.on("SIGINT", async () => {
   api?.kill()
   process.exit(130)
 })
+// (the API server is detached: stop it however this process ends)
+process.on("exit", () => api?.kill())
 try {
   if (usesApi) await startApi()
   for (let r = 0; r < runs; r++) {
@@ -359,24 +397,29 @@ const table = (header, rows) =>
     ...rows.map((row) => `| ${row.join(" | ")} |`),
   ].join("\n")
 
-const pages = results[sites[0]].cold[0].pages
+// (the sites have different pages with the large profile: author and category pages are API-only)
+const pagesOf = (site) => results[site].cold[0].pages
+const pageCounts = [...new Set(sites.map(pagesOf))]
+const pages = pageCounts.length === 1 ? pageCounts[0] : undefined
 const PIPELINED = "run page queries and build static HTML"
 const SOURCE = "source and transform nodes"
 const runtimeName = runtime === "bun" ? "Bun" : "Node"
-const labels = sites.map((s) => siteDefs[s].label)
+const labels = sites.map((s) =>
+  pages === undefined ? `${siteDefs[s].label}, ${fmt(pagesOf(s))} pages` : siteDefs[s].label,
+)
 const plainLabel = (label) => label.replaceAll("**", "")
 const out = []
 out.push(
   `${fmt(count)} posts (${meta.profile} profile` +
     (meta.sections ? `, ${meta.sections} extra sections` : "") +
-    `), ${fmt(pages)} pages, little-gatsby on ${runtimeName}` +
+    `), ${pages === undefined ? "" : `${fmt(pages)} pages, `}little-gatsby on ${runtimeName}` +
     (datastore ? `, ${datastore} datastore` : "") +
     (usesApi ? `, API ${mb(apiBytes)} of JSON` : "") +
     (latency ? `, ${latency} ms API latency` : "") +
     (runs > 1 ? `, median (and range) of ${runs} runs` : ""),
   "",
   table(
-    [`${fmt(pages)} pages`, ...labels],
+    [pages === undefined ? "" : `${fmt(pages)} pages`, ...labels],
     scenarios.map(([key, label]) => [label, ...sites.map((s) => wall(s, key))]),
   ),
   "",
@@ -387,7 +430,12 @@ out.push(
     scenarios.map(([key, label]) => [
       plainLabel(label),
       ...sites.map((s) =>
-        cell(s, key, () => `${fmt(stat(s, key, "pss"))} / ${fmt(stat(s, key, "anon"))}`),
+        cell(
+          s,
+          key,
+          () =>
+            `${fmt(Math.round(stat(s, key, "pss")))} / ${fmt(Math.round(stat(s, key, "anon")))}`,
+        ),
       ),
     ]),
   ),
@@ -442,7 +490,17 @@ if (jsonOut)
   fs.writeFileSync(
     jsonOut,
     JSON.stringify(
-      { count, pages, ...meta, runtime, datastore, latency, runs, apiBytes, results },
+      {
+        ...meta,
+        count,
+        pages: Object.fromEntries(sites.map((s) => [s, pagesOf(s)])),
+        runtime,
+        datastore,
+        latency,
+        runs,
+        apiBytes,
+        results,
+      },
       null,
       2,
     ),

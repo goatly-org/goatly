@@ -45,7 +45,8 @@ function extraSections(index, count) {
       html.push(`<ul>\n${items.map((item) => `<li>${item}</li>`).join("\n")}\n</ul>`)
       text.push(...items)
     } else {
-      const code = `const section${s} = ${index + s}\nconsole.log(section${s} * 2)`
+      // (no identifiers mixing letters and digits: remark's timeToRead counts them as two words)
+      const code = `const value = ${index + s}\nconsole.log(value * 2)`
       markdown.push("```js\n" + code + "\n```")
       html.push(`<pre><code class="language-js">${code}\n</code></pre>`)
       text.push(code)

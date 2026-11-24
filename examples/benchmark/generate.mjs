@@ -17,6 +17,11 @@ for (const post of generatePosts(count, { sections })) {
   const md = `---\ntitle: "${post.title}"\ndate: "${post.date}"\ndescription: "${post.description}"\ntags: [${post.tags.map((t) => `"${t}"`).join(", ")}]\n---\n\n${post.markdown}\n`
   fs.writeFileSync(path.join(out, `${post.name}.md`), md)
 }
+// (for ../benchmark-api/bench.mjs, outside content: gatsby-source-filesystem would source it)
+fs.writeFileSync(
+  path.join(import.meta.dirname, "content.meta.json"),
+  JSON.stringify({ count, sections }) + "\n",
+)
 console.log(
   `generated ${count} posts${sections ? ` with ${sections} extra sections` : ""} in ${out}`,
 )
