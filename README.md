@@ -341,9 +341,58 @@ machine of little-gatsby's numbers above (the Markdown columns are the same runs
   site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
   `public` on a tmpfs.)
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
-  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store). It
-  generates the posts for both sites, starts the API, runs the four builds per site through
+  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store; without `--sites` it
+  benchmarks the two API sites only). It generates the posts for both sites, starts the API, runs the four builds per site through
   `measure.mjs`, undoes its edits, and prints these tables.
+
+#### Bigger pages: the large profile
+
+CMS entries are often much bigger than these posts, and they reference each other. With
+`--profile large`, every post has 20 extra sections (about 33 KB of HTML instead of 2 KB), an
+author, 1–2 categories, up to 6 related posts, 8 images and SEO fields. The 200 authors and 30
+categories are API collections of their own, and posts reference them by node id with `@link`, like
+CMS source plugins create them. Post pages render the byline, images and related posts (title,
+excerpt, date and author of each), list pages show each post's author, and there are author and
+category pages (posts filtered by a linked field). One run of each profile on Node with the default
+logfile store, 20,000 posts, on a 4-vCPU VM (its small-profile cold build matches the 11.4 s above):
+
+|                                      | Small, full | Small, delta | Large, full | Large, delta |
+| ------------------------------------ | ----------: | -----------: | ----------: | -----------: |
+| Pages                                |      21,022 |       21,022 |      21,252 |       21,252 |
+| JSON a full sync downloads           |       44 MB |        44 MB |      711 MB |       711 MB |
+| HTML / page-data per post page       | 3 KB / 2 KB |  3 KB / 2 KB |  38 / 37 KB |   38 / 37 KB |
+| `public` (HTML + page-data)          |      125 MB |       125 MB |    1,553 MB |     1,553 MB |
+| **Cold build**                       |  **11.4 s** |   **13.6 s** |  **45.2 s** |   **41.4 s** |
+| **Warm build**, nothing changed      |       3.0 s |        2.2 s |      12.8 s |        5.3 s |
+| **Warm build**, one post edited      |       3.3 s |        2.9 s |      20.6 s |       14.9 s |
+| **Warm build**, one author edited    |           – |            – |      18.1 s |       12.6 s |
+| **Warm build**, post template edited |       7.2 s |        6.5 s |      26.1 s |       22.0 s |
+| Sourcing, warm builds                |   0.7–0.8 s |        0.2 s |   7.1–7.7 s |    0.8–1.1 s |
+| Peak PSS, cold build                 |      722 MB |       745 MB |    2,658 MB |     2,750 MB |
+| Peak PSS, nothing changed            |      447 MB |       396 MB |    1,081 MB |     1,112 MB |
+
+- **Post pages 13–18× bigger build 3–4× slower cold** (worker query rate 2,400/s → 740/s): the
+  page-data of a post page holds its 33 KB body, and each related post adds a node to read and
+  resolve.
+- **Delta sync matters more with big entries**: a full sync downloads and hashes 711 MB on every
+  build (7.2 s), a delta sync two small requests per collection (about 1 s).
+- **Edits re-run more queries** because of the references: editing one post re-runs 1,257 queries
+  (the post, the 6 posts that relate to it, and all 1,250 list, tag, category and author pages,
+  which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
+  written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
+  posts, and the list and category pages with one of its posts).
+- **Incremental queries are the slow part**: those 1,257 queries run on the main thread at about
+  130–150/s, compared with 1,400–1,900/s for the 1,021 of the small profile. A CPU profile of that
+  build shows 5 s of garbage collection, mostly from decoding whole 35 KB post nodes from the store,
+  and 3.7 s in the lazy query ids / `viewsDeps` of the query engine plus 1.9 s in merging page
+  dependencies. This is where the large profile points for optimization work.
+- Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
+- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
+  `--profile small`). `--sections <n>` changes the size of the bodies, `--latency <ms>` delays every
+  API response (a remote CMS instead of localhost), and `--sites markdown,api,api-delta` adds the
+  Markdown site with the same bodies (the references, images and author/category pages are API-only,
+  so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
+  sourcing time and the number of page queries per scenario.
 
 ### Why it is faster
 
