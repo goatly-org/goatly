@@ -10,6 +10,7 @@ import {
   getCacheLayout as getEffectiveLayout,
   PARTITIONED_PLUGIN_CACHE_DIR,
   setEffectiveCacheLayout,
+  TMP_PREFIX,
   type CacheLayout,
 } from "./cache-layout"
 import { partitionHash } from "./utils/partition-hash"
@@ -39,9 +40,10 @@ import { partitionHash } from "./utils/partition-hash"
  * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
  * restores. Query workers log their writes under the main thread's run.
  *
- * With `cacheLayout: "partitioned"` the entries are spread over the SQLite files of
- * `caches-db/` by key, which are only opened for writing when the run writes one of their keys
- * (`PartitionedBackend`): the same semantics, made for caches kept as image layers.
+ * With `cacheLayout: "partitioned"` each run writes a SQLite file of its own in `caches-lsm/`, and
+ * earlier runs' files are only read (`RunFilesBackend`): the same semantics, made for caches kept
+ * as image layers or synced file by file. (Another process's commits are seen within a second
+ * there, or at the next check of a value served from memory.)
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
@@ -117,7 +119,7 @@ interface CacheBackend {
   /**
    * whether another connection (another thread or process) committed since the last call: values
    * read before may be outdated. The backend's own commits don't count. `name`/`key`: the entry
-   * whose value is about to be served from memory (a partitioned backend only asks its partition).
+   * whose value is about to be served from memory.
    */
   othersCommitted(name: string, key: string): boolean
   /** `value`: the encoded value, copied before set() returns (may be msgpackr's reused buffer) */
@@ -211,7 +213,8 @@ interface PendingWrite {
 }
 
 interface WriteStatements {
-  log: Statement
+  /** logs a key's state before the write (with a run) */
+  log?: Statement
   set: Statement
   del: Statement
 }
@@ -243,7 +246,7 @@ function writeRows(
   for (const r of rows) {
     try {
       // (logged first: a write whose previous state could not be logged is not made)
-      if (run !== undefined) stmts.log.run(run, r.name, r.key)
+      if (run !== undefined) stmts.log?.run(run, r.name, r.key)
       if (r.value) stmts.set.run(r.name, r.key, r.value)
       else stmts.del.run(r.name, r.key)
     } catch (error) {
@@ -268,12 +271,9 @@ function writeRows(
     )
 }
 
-/**
- * What the SQLite backends share: the write buffer and the run ids (`cache_runs` of `runsDb`).
- * `commitSql`: makes the writes logged under a run permanent.
- */
+/** What the SQLite backends share: the write buffer and the run ids (`cache_runs` of `runsDb`). */
 abstract class BufferedBackend implements CacheBackend {
-  run: number | undefined
+  abstract run: number | undefined
   /**
    * buffered writes (`value`: a view of `bytes`, null: deleted) – flushed in short transactions so
    * concurrent workers rarely wait for the lock. Other threads and processes see them once they
@@ -285,18 +285,15 @@ abstract class BufferedBackend implements CacheBackend {
   private timer: NodeJS.Timeout | undefined
   private newRunStmt: Statement
   private oldRunsStmt: Statement
-  private commitStmt: Statement
 
   constructor(
     private readonly runsDb: SqliteDb,
-    commitSql: string,
     /** buffered writes that trigger a flush (also bounded in bytes: `PendingBytes.full`) */
     private readonly threshold: number,
   ) {
     this.newRunStmt = runsDb.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
     // (AUTOINCREMENT keeps the largest id in sqlite_sequence: the rows are not needed)
     this.oldRunsStmt = runsDb.prepare("DELETE FROM cache_runs WHERE id < ?")
-    this.commitStmt = runsDb.prepare(commitSql)
   }
 
   /** the stored value (not a buffered one) */
@@ -306,13 +303,19 @@ abstract class BufferedBackend implements CacheBackend {
   abstract othersCommitted(name: string, key: string): boolean
   abstract reset(name: string): void
   abstract startRun(): number
+  abstract commitRun(run: number): void
   abstract close(): void
 
-  /** a new run id, larger than all before (in a transaction of `runsDb`) */
+  /** a new id, larger than all before (in a transaction of `runsDb`) */
+  protected newId(): number {
+    const id = Number(this.newRunStmt.get().id)
+    this.oldRunsStmt.run(id)
+    return id
+  }
+
+  /** a new run (in a transaction of `runsDb`) */
   protected newRun(): number {
-    const run = Number(this.newRunStmt.get().id)
-    this.oldRunsStmt.run(run)
-    return run
+    return this.newId()
   }
 
   nextRun(): number | undefined {
@@ -332,15 +335,6 @@ abstract class BufferedBackend implements CacheBackend {
     }
     this.run = next
     return run
-  }
-
-  commitRun(run: number) {
-    try {
-      this.commitStmt.run(run)
-    } catch (e) {
-      // (the next start reverts the run's writes, as after a run that did not persist its nodes)
-      warnWriteFailure(e)
-    }
   }
 
   get(name: string, key: string): Buffer | undefined {
@@ -383,7 +377,9 @@ abstract class BufferedBackend implements CacheBackend {
 }
 
 class SqliteBackend extends BufferedBackend {
+  run: number | undefined
   private getStmt: Statement
+  private dropRunStmt: Statement
   private writeStmts: WriteStatements
   private resetStmt: Statement
   private dataVersionStmt: Statement
@@ -396,8 +392,9 @@ class SqliteBackend extends BufferedBackend {
 
   /** `db`: opened with `openWritable(file, "WAL")` */
   constructor(private db: SqliteDb) {
-    super(db, DROP_RUN_SQL, 500)
+    super(db, 500)
     this.getStmt = db.prepare(GET_SQL)
+    this.dropRunStmt = db.prepare(DROP_RUN_SQL)
     this.writeStmts = {
       log: db.prepare(LOG_SQL),
       set: db.prepare(SET_SQL),
@@ -423,6 +420,15 @@ class SqliteBackend extends BufferedBackend {
     })
     this.run = run
     return reverted
+  }
+
+  commitRun(run: number) {
+    try {
+      this.dropRunStmt.run(run)
+    } catch (e) {
+      // (the next start reverts the run's writes, as after a run that did not persist its nodes)
+      warnWriteFailure(e)
+    }
   }
 
   // (one database: every commit of another connection counts)
@@ -484,9 +490,10 @@ const TABLES = {
   // until the run is committed
   cache_undo:
     "CREATE TABLE cache_undo (run INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, existed INTEGER NOT NULL, value BLOB, PRIMARY KEY (run, name, key))",
-  // the partitioned layout's committed runs (meta.sqlite): their undo records in the partitions
-  // count as deleted
-  cache_commits: "CREATE TABLE cache_commits (run INTEGER PRIMARY KEY)",
+  // the partitioned layout's run files (meta.sqlite): `file` holds the entries of run `run` (a
+  // merged file: also of older runs), `bytes` its size once committed
+  files:
+    "CREATE TABLE files (run INTEGER PRIMARY KEY, file TEXT NOT NULL, bytes INTEGER, committed INTEGER NOT NULL)",
 }
 
 type Table = keyof typeof TABLES
@@ -495,16 +502,41 @@ type Table = keyof typeof TABLES
  * Creates the tables of a new database, or empties a database of another version (e.g. v8 values:
  * msgpackr can't decode them, so every read would be a miss, and their rows would stay). In one
  * transaction: a thread that opens the database at the same time waits, then finds the current
- * version. `tables`: those of the file (a partition has no runs, the runs database no entries).
+ * version. `tables`: those of the file (`meta.sqlite` has no entries).
  */
-function migrate(db: SqliteDb, tables: Table[] = ["cache", "cache_runs", "cache_undo"]) {
+function migrate(db: SqliteDb, tables: Table[], version: number) {
   transaction(db, () => {
-    if (userVersion(db) === SCHEMA_VERSION) return
-    for (const table of ["cache", "cache_runs", "cache_undo", "cache_commits"])
-      db.exec(`DROP TABLE IF EXISTS ${table}`)
+    if (userVersion(db) === version) return
+    for (const table of Object.keys(TABLES)) db.exec(`DROP TABLE IF EXISTS ${table}`)
     for (const table of tables) db.exec(TABLES[table])
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+    db.exec(`PRAGMA user_version = ${version}`)
   })
+}
+
+/**
+ * a connection for writing, closed when it can't be set up (its statements fail e.g. for a file
+ * that is not a database: opening it succeeds). `journalMode`: WAL for the single database, DELETE
+ * for the partitioned layout's `meta.sqlite` (no `-wal`/`-shm` files next to it).
+ */
+function openWritable(
+  file: string,
+  journalMode: "WAL" | "DELETE",
+  tables: Table[] = ["cache", "cache_runs", "cache_undo"],
+  version = SCHEMA_VERSION,
+): SqliteDb {
+  const db = openSqlite(file)
+  try {
+    db.exec("PRAGMA busy_timeout = 60000")
+    db.exec(`PRAGMA journal_mode = ${journalMode}`)
+    db.exec("PRAGMA synchronous = OFF")
+    if (userVersion(db) !== version) migrate(db, tables, version)
+    return db
+  } catch (e) {
+    try {
+      db.close()
+    } catch {}
+    throw e
+  }
 }
 
 /** runs `fn` in a write transaction (rolled back when it throws) */
@@ -596,548 +628,771 @@ class MemoryBackend implements CacheBackend {
 }
 
 /**
- * The partitioned layout (`cacheLayout: "partitioned"`): the entries are spread over
- * `PARTITIONS` SQLite files `caches-db/part-NN.sqlite` by a hash of their name and key, each with
- * its own `cache` and `cache_undo` tables (and `user_version`), and the run ids are allocated in
- * `caches-db/meta.sqlite`. Made for caches that travel as image layers, where a file that is
- * opened for writing is copied whole into the next layer:
+ * The partitioned layout (`cacheLayout: "partitioned"`): a build only creates files, and only the
+ * small manifest `caches-lsm/meta.sqlite` is rewritten. Made for caches that travel as image layers
+ * or are synced file by file, where a file that changes is copied whole:
  *
- * - a partition is opened when one of its keys is read, read-only, and is only opened for writing
- *   when the run writes one of its keys (or reverts or resets entries in it): partitions
- *   nobody wrote to keep their bytes, inode and mtime.
- * - rollback journal instead of WAL: a reader needs no `-wal`/`-shm` files (WAL keeps them until
- *   the last connection closes, and a read-only connection can't remove them), and the `-journal`
- *   of a write is deleted at its commit. Nothing but the database files is left between runs, also
- *   when a process never closes. Writers of one partition take turns (busy timeout), readers wait
- *   while a commit is written.
- * - a process killed during a commit leaves a hot journal: the next connection that opens the
- *   partition rolls it back (opened for writing for that). One transaction per partition: a key's
- *   entry and its undo records are always in the same file.
- * - a missing partition is not created by a read (a miss).
- * - a commit is one row in `meta.sqlite` (`cache_commits`), so a run's writes become permanent in
- *   all partitions at once or in none (deleting its undo records partition by partition is not
- *   atomic: a crash in between would keep some of its writes and revert the others). The undo
- *   records of committed runs stay until their partition is written again, then are deleted in
- *   that write's transaction; a start reverts only those of runs that are not committed, and
- *   forgets the commits whose records are gone. A commit doesn't open the partitions either.
- * - each connection gets a small page cache (`PARTITION_CACHE_KIB`): a thread can have all
- *   partitions open, with SQLite's default (2 MB each) that is 128 MB of native memory, which the
- *   query workers' heap guard doesn't see.
- * - writes are flushed in larger batches than the single layout's (`PARTITIONED_PENDING`): a
- *   batch is split into a transaction per partition, each with a journal created and deleted.
+ * - each run writes its entries into a SQLite file of its own, `run-<run>.sqlite`, created when the
+ *   run starts (the threads have it open) and removed again by the commit or close when nothing
+ *   was written. Its row in `files` is inserted before the file exists, with `committed = 0`: a
+ *   commit sets it to 1, so all of the run's
+ *   writes, also those of query workers, become permanent at once. A start deletes the files of
+ *   the runs that did not commit (also another live process's run, as with the single database).
+ * - files of committed runs are never written again, only read, newest first: a run's entry wins
+ *   over older ones, a tombstone is a deleted entry, and a `reset()` (`cache_resets`) hides the
+ *   cache's entries in older files. A file other than the oldest is only probed when a hash of the
+ *   key is in its filter (built at its first use); the oldest, largest one (the base) always is.
+ * - after a commit (`mergeCacheRuns`), files are merged in size tiers: while the newest is at least
+ *   a quarter of the next older one, or there are more than `MERGE.maxFiles`, the two are merged
+ *   into a new file and deleted. A merge into the base (a rewrite of the whole cache) only happens
+ *   once newer files reach about a quarter of it.
+ * - the threads share the run's file (busy timeout), with a rollback journal: no `-wal`/`-shm`
+ *   files, and the `-journal` of a write is deleted at its commit.
  */
-const PARTITION_BITS = 6
-/** (changing it moves keys to other partitions: it needs a new directory or schema version) */
-const PARTITIONS = 1 << PARTITION_BITS
+const MERGE = { maxFiles: 12, ratio: 4 }
 
-const PARTITION_FILE = /^part-(\d+)\.sqlite$/
-
-/**
- * The page cache of a partition connection (KiB): about the single database's default (2000 KiB)
- * over all partitions. Lookups by key need few pages, and the OS caches the files anyway.
- */
-const PARTITION_CACHE_KIB = 64
-
-/**
- * Buffered writes that trigger a flush (the single layout: 500): about 60 rows per partition
- * transaction instead of 8, which halves the time of a cold build's writes. Bounded in bytes like
- * the single layout's (`PendingBytes.full`).
- */
-const PARTITIONED_PENDING = 4000
-
-// the runs with undo records, one index seek per run (DISTINCT would read every record)
-const RUNS_SQL = `WITH RECURSIVE runs (run) AS (SELECT min(run) FROM cache_undo
-  UNION ALL SELECT (SELECT min(run) FROM cache_undo WHERE run > runs.run) FROM runs
-  WHERE runs.run IS NOT NULL) SELECT run FROM runs WHERE run IS NOT NULL`
-
-function partitionFile(dir: string, index: number) {
-  return path.join(dir, `part-${String(index).padStart(2, "0")}.sqlite`)
+/** @internal (tests) the merge thresholds, `undefined`: the defaults */
+export function setMergePolicy(policy?: Partial<typeof MERGE>) {
+  Object.assign(MERGE, { maxFiles: 12, ratio: 4 }, policy)
 }
 
-/** the partition of an entry (the top bits of `partitionHash(name, key)`) */
-export function partitionOf(name: string, key: string): number {
-  return partitionHash(name, key) >>> (32 - PARTITION_BITS)
+/** (1: run files) the version of `meta.sqlite`: files of another version are not listed any more */
+const MANIFEST_VERSION = 1
+
+const RUN_FILE = /^run-\d+(-\d+)?\.sqlite$/
+
+/** unlisted run files and merge outputs this old are removed by a start (younger: being written) */
+const STALE_MS = 10 * 60_000
+
+/** the page cache of a merge (KiB): the index of the entries is built in random order */
+const MERGE_CACHE_KIB = 64 * 1024
+
+// a rowid table, as the single database's (see `TABLES.cache`). `tombstone` 1: deleted in the run
+const RUN_TABLES = [
+  "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, tombstone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, key))",
+  "CREATE TABLE IF NOT EXISTS cache_resets (name TEXT PRIMARY KEY)",
+]
+
+const ROW_SQL = "SELECT value, tombstone FROM cache WHERE name = ? AND key = ?"
+// (a run that is still written: also whether another thread reset the cache in it)
+const OPEN_ROW_SQL = `SELECT value, tombstone FROM cache WHERE name = ?1 AND key = ?2
+  UNION ALL SELECT NULL, 2 FROM cache_resets WHERE name = ?1 ORDER BY 2 LIMIT 1`
+
+const runFileName = (run: number) => `run-${run}.sqlite`
+
+/** how often reads look for files other processes committed or merged (ms) */
+const RELIST_MS = 1000
+
+/** removes a run file and what SQLite may have left next to it (fails silently: Windows, EBUSY) */
+function removeRunFile(file: string) {
+  for (const suffix of ["", "-journal", "-wal", "-shm"])
+    try {
+      fs.rmSync(file + suffix, { force: true })
+    } catch {}
 }
 
-/** the indices of the partition files in `dir` */
-function existingPartitions(dir: string): number[] {
-  let names: string[]
+/** the entries a run file holds (0 when it can't be read) */
+function countEntries(file: string): number {
+  let db: SqliteDb | undefined
   try {
-    names = fs.readdirSync(dir)
+    // (for writing: a hot journal, of a process killed while writing, is rolled back first)
+    if (!fs.existsSync(file)) return 0
+    db = openSqlite(file)
+    return Number(
+      db
+        .prepare("SELECT (SELECT count(*) FROM cache) + (SELECT count(*) FROM cache_resets) AS n")
+        .get().n,
+    )
   } catch {
-    return []
-  }
-  const indices: number[] = []
-  for (const name of names) {
-    const index = Number(PARTITION_FILE.exec(name)?.[1] ?? NaN)
-    if (index < PARTITIONS) indices.push(index)
-  }
-  return indices.sort((a, b) => a - b)
-}
-
-/**
- * a connection for writing, closed when it can't be set up (its statements fail e.g. for a file
- * that is not a database: opening it succeeds). `journalMode`: WAL for the single database, DELETE
- * for the partitioned layout's files (the default of a new file; a file another version left in WAL
- * mode is switched back).
- */
-function openWritable(file: string, journalMode: "WAL" | "DELETE", tables?: Table[]): SqliteDb {
-  const db = openSqlite(file)
-  try {
-    db.exec("PRAGMA busy_timeout = 60000")
-    db.exec(`PRAGMA journal_mode = ${journalMode}`)
-    db.exec("PRAGMA synchronous = OFF")
-    if (userVersion(db) !== SCHEMA_VERSION) migrate(db, tables)
-    return db
-  } catch (e) {
+    return 0
+  } finally {
     try {
-      db.close()
+      db?.close()
     } catch {}
-    throw e
   }
 }
 
-const PARTITION_TABLES: Table[] = ["cache", "cache_undo"]
-
-/** a partition connection (`writable`: may write, creates the file and its tables if needed) */
-function openPartition(file: string, writable: boolean) {
-  const db = writable ? openWritable(file, "DELETE", PARTITION_TABLES) : openSqlite(file, true)
-  try {
-    if (!writable) db.exec("PRAGMA busy_timeout = 60000")
-    db.exec(`PRAGMA cache_size = -${PARTITION_CACHE_KIB}`)
-    const dataVersionStmt = db.prepare("PRAGMA data_version")
-    return { db, dataVersionStmt, dataVersion: readVersion(dataVersionStmt) }
-  } catch (e) {
-    try {
-      db.close()
-    } catch {}
-    throw e
+/** a listed file that is missing (e.g. merged by another process, or a torn restore) */
+class MissingFile extends Error {
+  constructor(readonly file: string) {
+    super(`missing plugin cache file ${file}`)
   }
 }
 
-interface ReadStatements {
-  get: Statement
-  /** the runs with undo records */
-  runs: Statement
-  /** whether there are entries of a cache */
-  anyOfName: Statement
-}
-
-/**
- * Partitions a thread keeps open (`LITTLE_GATSBY_CACHE_OPEN_PARTITIONS`, default: all). Beyond it,
- * and when opening one fails while others are open (e.g. too many open files: 64 partitions per
- * thread, times the query workers), the least recently used ones are closed.
- */
-const MAX_OPEN_PARTITIONS = Math.max(
-  1,
-  Number(process.env.LITTLE_GATSBY_CACHE_OPEN_PARTITIONS) || PARTITIONS,
-)
-
-/** one partition file of the partitioned layout, opened read-only until it is written */
-class Partition {
-  private db: SqliteDb
-  /** whether `db` may write (opening a file for writing copies it into the next image layer) */
-  private writable: boolean
-  /** read statements (prepared once the file has the tables of this version) */
-  private reads: ReadStatements | undefined
-  private writes:
-    | (WriteStatements & { reset: Statement; logAll: Statement; dropRun: Statement })
-    | undefined
-  private dataVersion: number
-  /** `PRAGMA data_version` / `user_version` of `db` (prepared once: asked before every LRU hit) */
-  private dataVersionStmt: Statement
-  private userVersionStmt: Statement | undefined
-  /**
-   * another connection may have committed unseen: before the read-only connection was replaced, or
-   * while the partition was closed (values read before may be outdated)
-   */
-  private changed: boolean
+/** a run of this thread that is not committed: its file is written by this and other threads */
+class OpenRun {
+  private db: SqliteDb | undefined
+  private rowStmt: Statement | undefined
+  private writes: (WriteStatements & { reset: Statement; resetName: Statement }) | undefined
+  private dataVersionStmt: Statement | undefined
+  private dataVersion = 0
+  /** whether the file may have appeared since it was found missing (another thread created it) */
+  stale = true
+  /** whether this thread wrote to the file, created it */
+  wrote = false
+  created = false
 
   constructor(
+    readonly run: number,
     readonly file: string,
-    writable: boolean,
-    changed = false,
-  ) {
-    this.changed = changed
-    // (a hot journal, e.g. of a process killed during a commit: rolled back by the next reader,
-    // which a read-only connection can't do)
-    if (!writable && fs.existsSync(`${file}-journal`)) writable = true
-    this.writable = writable
-    const connection = openPartition(file, writable)
-    this.db = connection.db
-    this.dataVersionStmt = connection.dataVersionStmt
-    this.dataVersion = connection.dataVersion
+  ) {}
+
+  /** opens the file when it exists (checked again once `stale`), whether it is open */
+  private open(): boolean {
+    if (this.db) return true
+    if (!this.stale) return false
+    this.stale = false
+    if (!fs.existsSync(this.file)) return false
+    this.connect()
+    return true
   }
 
-  /** the read statements, undefined while the file has no tables of this version (no entries) */
-  private ready() {
-    if (this.reads) return this.reads
-    // (e.g. a file another thread is creating, or of another version: a writer migrates it)
-    this.userVersionStmt ??= this.db.prepare("PRAGMA user_version")
-    if (Number(this.userVersionStmt.get().user_version) !== SCHEMA_VERSION) return undefined
-    const db = this.db
-    this.reads = {
-      get: db.prepare(GET_SQL),
-      runs: db.prepare(RUNS_SQL),
-      anyOfName: db.prepare("SELECT EXISTS (SELECT 1 FROM cache WHERE name = ?) AS found"),
+  private connect() {
+    const db = openSqlite(this.file)
+    try {
+      db.exec("PRAGMA busy_timeout = 60000")
+      db.exec("PRAGMA synchronous = OFF")
+      this.dataVersionStmt = db.prepare("PRAGMA data_version")
+      this.dataVersion = readVersion(this.dataVersionStmt)
+    } catch (e) {
+      try {
+        db.close()
+      } catch {}
+      throw e
     }
-    return this.reads
+    this.db = db
+  }
+
+  /** the entry in the run: a value, null (deleted or reset in the run), undefined (not written) */
+  get(name: string, key: string): Buffer | null | undefined {
+    if (!this.open()) return undefined
+    try {
+      // (no tables yet: another thread is creating the file)
+      this.rowStmt ??= this.db!.prepare(OPEN_ROW_SQL)
+    } catch {
+      return undefined
+    }
+    const row = this.rowStmt.get(name, key)
+    if (!row) return undefined
+    return row.tombstone ? null : rowValue(row)
   }
 
   /**
-   * reads with `fn` (`missing`: the result without tables), on a writable connection when a hot
-   * journal appeared (another process was killed during a commit: a read-only connection fails)
+   * the statements to write with, the file and its tables created if needed (in a transaction: the
+   * threads may create it at the same time). `created`: called when this thread created the file.
    */
-  private read<T>(fn: (reads: ReadStatements) => T, missing: T): T {
-    const attempt = () => {
-      const reads = this.ready()
-      return reads ? fn(reads) : missing
+  writable(created: () => void) {
+    if (this.writes) return this.writes
+    const existed = fs.existsSync(this.file)
+    if (!this.db) this.connect()
+    const db = this.db!
+    transaction(db, () => {
+      for (const sql of RUN_TABLES) db.exec(sql)
+    })
+    if (!existed) {
+      this.created = true
+      created()
     }
-    try {
-      return attempt()
-    } catch (e) {
-      if (this.writable || !fs.existsSync(`${this.file}-journal`)) throw e
-      this.makeWritable()
-      return attempt()
-    }
-  }
-
-  /** replaces the read-only connection by one that may write (creates the tables if needed) */
-  private makeWritable() {
-    if (this.writable) return
-    const connection = openPartition(this.file, true)
-    // (the new connection's version is read first: a commit after it is seen by the new
-    // connection, one before it by the old one)
-    try {
-      if (readVersion(this.dataVersionStmt) !== this.dataVersion) this.changed = true
-    } catch {
-      this.changed = true
-    }
-    try {
-      this.db.close()
-    } catch {}
-    this.db = connection.db
-    this.writable = true
-    this.dataVersion = connection.dataVersion
-    this.dataVersionStmt = connection.dataVersionStmt
-    this.userVersionStmt = undefined
-    this.reads = undefined
-  }
-
-  private writeStatements() {
-    this.makeWritable()
-    const db = this.db
-    return (this.writes ??= {
-      log: db.prepare(LOG_SQL),
-      set: db.prepare(SET_SQL),
-      del: db.prepare(DEL_SQL),
+    this.writes = {
+      set: db.prepare(
+        "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)",
+      ),
+      del: db.prepare(
+        "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, NULL, 1)",
+      ),
       reset: db.prepare(RESET_SQL),
-      logAll: db.prepare(LOG_ALL_SQL),
-      dropRun: db.prepare(DROP_RUN_SQL),
+      resetName: db.prepare("INSERT OR IGNORE INTO cache_resets (name) VALUES (?)"),
+    }
+    return this.writes
+  }
+
+  /** writes in one transaction (never throws) */
+  write(rows: PendingWrite[]) {
+    this.wrote = true
+    writeRows(this.db!, this.writes!, rows, undefined)
+  }
+
+  reset(name: string) {
+    this.wrote = true
+    const { reset, resetName } = this.writes!
+    transaction(this.db!, () => {
+      resetName.run(name)
+      reset.run(name)
     })
   }
 
-  /** the runs with undo records in this partition (committed or not) */
-  runs(): number[] {
-    return this.read((r) => r.runs.all().map((row: any) => Number(row.run)), [])
-  }
-
-  /**
-   * The committed runs whose undo records were deleted last. Records of committed runs only take
-   * space (a start deletes them before it reverts), so a write skips the deletion when no run was
-   * committed since: after a partition's first write in a run, its committed records are gone.
-   */
-  private dropped: ReadonlySet<number> = new Set()
-
-  /**
-   * deletes the undo records of the `committed` runs (in the caller's write transaction). `always`:
-   * also when they were deleted before (a revert: what is left must belong to the runs to revert)
-   */
-  private dropCommitted(committed: ReadonlySet<number>, always = false) {
-    if (!committed.size) return
-    if (!always && [...committed].every((run) => this.dropped.has(run))) return
-    const dropRun = this.writeStatements().dropRun
-    for (const run of this.runs()) if (committed.has(run)) dropRun.run(run)
-    this.dropped = committed
-  }
-
+  /** whether another connection wrote to the file since the last call (a new file counts) */
   othersCommitted(): boolean {
+    if (!this.db) return this.open()
     let version: number
     try {
-      version = readVersion(this.dataVersionStmt)
+      version = readVersion(this.dataVersionStmt!)
     } catch {
       return true
     }
-    const changed = this.changed || version !== this.dataVersion
-    this.changed = false
+    if (version === this.dataVersion) return false
     this.dataVersion = version
-    return changed
+    return true
   }
 
-  get(name: string, key: string): Buffer | undefined {
-    return rowValue(this.read((r) => r.get.get(name, key), undefined))
-  }
-
-  /** `committed`: runs whose undo records are deleted in the same transaction */
-  write(rows: PendingWrite[], run: number | undefined, committed: ReadonlySet<number>) {
-    let stmts: WriteStatements
+  /** whether the file is missing or has no entries (false when it can't be read) */
+  isEmpty(): boolean {
     try {
-      stmts = this.writeStatements()
-    } catch (e) {
-      warnWriteFailure(e)
-      return
+      if (!this.db) {
+        if (!fs.existsSync(this.file)) return true
+        this.connect()
+      }
+      return !this.db!.prepare(
+        "SELECT EXISTS (SELECT 1 FROM cache) OR EXISTS (SELECT 1 FROM cache_resets) AS found",
+      ).get().found
+    } catch {
+      return false
     }
-    writeRows(this.db, stmts, rows, run, () => this.dropCommitted(committed))
-  }
-
-  /**
-   * Reverts the writes of the runs that are not `committed` (only opened for writing when there
-   * are some). Returns the number of entries reverted and the runs whose records are left.
-   */
-  revert(committed: ReadonlySet<number>): { reverted: number; runs: number[] } {
-    const runs = this.runs()
-    if (runs.every((run) => committed.has(run))) return { reverted: 0, runs }
-    this.writeStatements()
-    let reverted = 0
-    transaction(this.db, () => {
-      // (the committed runs' records first: what is left belongs to the runs to revert)
-      this.dropCommitted(committed, true)
-      reverted = revertUncommitted(this.db)
-    })
-    return { reverted, runs: [] }
-  }
-
-  /** deletes the entries of cache `name` (only opened for writing when there are some) */
-  reset(name: string, run: number | undefined, committed: ReadonlySet<number>) {
-    if (!this.read((r) => !!r.anyOfName.get(name).found, false)) return
-    const stmts = this.writeStatements()
-    if (run === undefined) stmts.reset.run(name)
-    else
-      transaction(this.db, () => {
-        this.dropCommitted(committed)
-        stmts.logAll.run(run, name)
-        stmts.reset.run(name)
-      })
-  }
-
-  /** a pragma's value on the connection (tests) */
-  pragma(name: string): unknown {
-    return Object.values(this.db.prepare(`PRAGMA ${name}`).get())[0]
   }
 
   close() {
-    this.reads = undefined
-    this.writes = undefined
-    this.userVersionStmt = undefined
-    this.db.close()
+    this.rowStmt = this.writes = this.dataVersionStmt = undefined
+    try {
+      this.db?.close()
+    } catch {}
+    this.db = undefined
+    this.stale = true
   }
 }
 
-/** (the buffered writes are flushed in a transaction per partition) */
-class PartitionedBackend extends BufferedBackend {
-  /** the open partitions (by index) */
-  private partitions: (Partition | undefined)[] = []
-  /** the open partitions' indexes, least recently used first */
-  private openOrder = new Set<number>()
-  /** partitions closed to stay below the limit (their values in the LRUs may be outdated) */
-  private closed = new Set<number>()
-  private committedStmt: Statement
-  private forgetStmt: Statement
+/** a committed run file (read-only, opened at its first read) */
+class RunFile {
+  private db: SqliteDb | undefined
+  private rowStmt: Statement | undefined
+  /** the sorted `partitionHash` of its entries' names and keys (tombstones included) */
+  private hashes: Uint32Array | undefined
+  private resetNames: Set<string> | undefined
 
-  /**
-   * `meta`: `meta.sqlite` of `dir` with the run ids (`cache_runs`) and commits (`cache_commits`),
-   * opened for writing by every thread
-   */
+  constructor(
+    readonly run: number,
+    readonly file: string,
+    readonly bytes: number,
+  ) {}
+
+  private connection(): SqliteDb {
+    if (this.db) return this.db
+    let db: SqliteDb
+    try {
+      db = openSqlite(this.file, true)
+    } catch (e) {
+      if (!fs.existsSync(this.file)) throw new MissingFile(path.basename(this.file))
+      throw e
+    }
+    // the shared lock is kept after the first read: nobody writes the file again, and taking it
+    // for each read costs as much as the lookup itself
+    try {
+      db.exec("PRAGMA locking_mode = EXCLUSIVE")
+    } catch {}
+    this.db = db
+    return db
+  }
+
+  /** the entry's row (`value`, `tombstone`), undefined: not in the file */
+  row(name: string, key: string): any {
+    this.rowStmt ??= this.connection().prepare(ROW_SQL)
+    return this.rowStmt.get(name, key) ?? undefined
+  }
+
+  /** whether the file may have an entry with this `partitionHash` (also deleted) */
+  mayHave(hash: number): boolean {
+    if (!this.hashes) {
+      const rows = this.connection().prepare("SELECT name, key FROM cache").all()
+      const hashes = new Uint32Array(rows.length)
+      for (let i = 0; i < rows.length; i++) hashes[i] = partitionHash(rows[i].name, rows[i].key)
+      this.hashes = hashes.sort()
+    }
+    const hashes = this.hashes
+    let lo = 0
+    let hi = hashes.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (hashes[mid]! < hash) lo = mid + 1
+      else hi = mid
+    }
+    return hashes[lo] === hash
+  }
+
+  /** whether the file's runs reset cache `name` (its entries in older files are gone) */
+  wasReset(name: string): boolean {
+    this.resetNames ??= new Set(
+      this.connection()
+        .prepare("SELECT name FROM cache_resets")
+        .all()
+        .map((row: any) => row.name as string),
+    )
+    return this.resetNames.has(name)
+  }
+
+  close() {
+    this.rowStmt = undefined
+    try {
+      this.db?.close()
+    } catch {}
+    this.db = undefined
+  }
+}
+
+let warnedLostFile = false
+let warnedDiscardedRun = false
+
+/** the partitioned layout's backend (see above), one per thread and cache root */
+class RunFilesBackend extends BufferedBackend {
+  /** this thread's runs that are not committed, the one written to first */
+  private open: OpenRun[] = []
+  /** the committed files, newest first (the last one: the base) */
+  private files: RunFile[] = []
+  private byName = new Map<string, RunFile>()
+  /** files missing from a current list: left out until the manifest no longer lists them */
+  private lost = new Set<string>()
+  /** `PRAGMA data_version` of `meta` when the files were listed */
+  private metaVersion: number | undefined
+  /** the list was reloaded after another connection changed it (for `othersCommitted`) */
+  private listChanged = false
+  /** when a read last checked whether the list changed (`performance.now()`) */
+  private checked = -Infinity
+  private stmts: Record<
+    | "metaVersion"
+    | "list"
+    | "insert"
+    | "uncommitted"
+    | "deleteUncommitted"
+    | "row"
+    | "commit"
+    | "deleteRow"
+    | "touch"
+    | "inputs"
+    | "merged",
+    Statement
+  >
+
   constructor(
     readonly dir: string,
     private meta: SqliteDb,
   ) {
-    super(meta, "INSERT OR IGNORE INTO cache_commits (run) VALUES (?)", PARTITIONED_PENDING)
-    this.committedStmt = meta.prepare("SELECT run FROM cache_commits")
-    this.forgetStmt = meta.prepare("DELETE FROM cache_commits WHERE run = ?")
+    super(meta, 500)
+    const prepare = (sql: string) => meta.prepare(sql)
+    this.stmts = {
+      metaVersion: prepare("PRAGMA data_version"),
+      list: prepare("SELECT run, file, bytes, committed FROM files ORDER BY run DESC"),
+      insert: prepare("INSERT INTO files (run, file, committed) VALUES (?, ?, 0)"),
+      uncommitted: prepare("SELECT file FROM files WHERE committed = 0"),
+      deleteUncommitted: prepare("DELETE FROM files WHERE committed = 0"),
+      row: prepare("SELECT committed FROM files WHERE run = ?"),
+      commit: prepare("UPDATE files SET committed = 1, bytes = ? WHERE run = ?"),
+      deleteRow: prepare("DELETE FROM files WHERE run = ?"),
+      // (changes `data_version` for the other connections: they look for the run's file again)
+      touch: prepare("UPDATE files SET bytes = 0 WHERE run = ? AND committed = 0"),
+      inputs: prepare(
+        "SELECT count(*) AS n FROM files WHERE committed = 1 AND ((run = ? AND file = ?) OR (run = ? AND file = ?))",
+      ),
+      merged: prepare("INSERT INTO files (run, file, bytes, committed) VALUES (?, ?, ?, 1)"),
+    }
+    // (closed and opened again in the same thread, e.g. by `finishCaches`: still the same runs)
+    for (const run of keptRuns.get(dir) ?? []) this.open.push(this.openRun(run))
   }
 
-  /** partition `index`, opened read-only (`create`: for writing, created if missing) */
-  private partition(index: number, create: boolean): Partition | undefined {
-    let partition = this.partitions[index]
-    if (partition) {
-      if (this.openOrder.size > 1) {
-        this.openOrder.delete(index)
-        this.openOrder.add(index)
-      }
-      return partition
-    }
-    const file = partitionFile(this.dir, index)
-    // (a missing partition has no entries: not created by a read)
-    if (!create && !fs.existsSync(file)) return undefined
-    if (this.openOrder.size >= MAX_OPEN_PARTITIONS) this.closeLeastUsed(1)
-    const open = () => new Partition(file, create, this.closed.has(index))
+  get run(): number | undefined {
+    return this.open[0]?.run
+  }
+
+  set run(run: number | undefined) {
+    if (run === this.run) return
+    this.flush()
+    if (run === undefined) {
+      for (const r of this.open) r.close()
+      this.open = []
+    } else this.open.unshift(this.openRun(run))
+  }
+
+  override nextRun(): number | undefined {
+    const run = super.nextRun()
+    // (created right away: query workers of the run open it when they start)
+    if (run !== undefined) this.writable(false)
+    return run
+  }
+
+  private openRun(run: number) {
+    return new OpenRun(run, path.join(this.dir, runFileName(run)))
+  }
+
+  // (the row first, the file later: a start that deletes the files of runs that did not commit
+  // never misses one being created)
+  protected override newRun(): number {
+    const run = super.newRun()
+    this.stmts.insert.run(run, runFileName(run))
+    return run
+  }
+
+  /** lists the committed files again (keeps the open ones) */
+  private load() {
+    let rows: any[]
     try {
-      try {
-        partition = open()
-      } catch (e) {
-        // (e.g. too many open files: retried with half of the others closed)
-        if (!this.openOrder.size) throw e
-        this.closeLeastUsed(Math.ceil(this.openOrder.size / 2))
-        partition = open()
-      }
-    } catch (e) {
-      if (create) throw e
-      // (e.g. removed meanwhile: a miss, opened again by the next read)
-      return undefined
-    }
-    this.partitions[index] = partition
-    this.openOrder.add(index)
-    this.closed.delete(index)
-    return partition
-  }
-
-  /** closes the `count` least recently used partitions */
-  private closeLeastUsed(count: number) {
-    for (const index of [...this.openOrder].slice(0, count)) {
-      this.openOrder.delete(index)
-      try {
-        this.partitions[index]?.close()
-      } catch {}
-      this.partitions[index] = undefined
-      this.closed.add(index)
-    }
-  }
-
-  /**
-   * the partitions on disk, opened (read-only) one at a time: each is used before the next is
-   * opened, which may close it again
-   */
-  private *existing(): Generator<Partition> {
-    for (const index of existingPartitions(this.dir)) {
-      const partition = this.partition(index, false)
-      if (partition) yield partition
-    }
-  }
-
-  private committed(): Set<number> {
-    return new Set(this.committedStmt.all().map((row: any) => Number(row.run)))
-  }
-
-  /** the committed runs, none when they can't be read (their records are then kept longer) */
-  private committedOrNone(): Set<number> {
-    try {
-      return this.committed()
+      // (the version first: a change made while listing is seen by the next check)
+      this.metaVersion = readVersion(this.stmts.metaVersion)
+      rows = this.stmts.list.all()
     } catch {
-      return new Set()
+      return
     }
+    const files: RunFile[] = []
+    const listed = new Set<string>()
+    for (const row of rows) {
+      const name = row.file as string
+      listed.add(name)
+      if (!row.committed || this.lost.has(name)) continue
+      let file = this.byName.get(name)
+      if (!file) {
+        file = new RunFile(Number(row.run), path.join(this.dir, name), Number(row.bytes ?? 0))
+        this.byName.set(name, file)
+      }
+      files.push(file)
+    }
+    for (const [name, file] of this.byName)
+      if (!files.includes(file)) {
+        file.close()
+        this.byName.delete(name)
+      }
+    for (const name of this.lost) if (!listed.has(name)) this.lost.delete(name)
+    this.files = files
+    for (const r of this.open) r.stale = true
+  }
+
+  /** lists the files again when another connection changed the list; whether it did */
+  private refresh(): boolean {
+    this.checked = performance.now()
+    let version: number
+    try {
+      version = readVersion(this.stmts.metaVersion)
+    } catch {
+      return false
+    }
+    if (version === this.metaVersion) return false
+    this.load()
+    this.listChanged = true
+    return true
   }
 
   startRun(): number {
     this.flush()
-    let committed = new Set<number>()
     let run = 0
-    // (the commits are read with the run's allocation: a run is reverted when it had not
-    // committed at the start, as with the single database. A run of another process that commits
-    // while the partitions are reverted keeps its writes in those reverted after: like with the
-    // single database, that process's later writes are kept and its earlier ones reverted)
+    let discarded: string[] = []
+    // every run that did not commit is discarded, also one of another process that is still
+    // running (as with the single database: its writes are lost, no locking between processes)
     transaction(this.meta, () => {
-      committed = this.committed()
+      discarded = this.stmts.uncommitted.all().map((row: any) => row.file as string)
+      this.stmts.deleteUncommitted.run()
       run = this.newRun()
     })
+    for (const r of this.open) r.close()
+    this.open = [this.openRun(run)]
+    this.writable(false)
     let reverted = 0
-    const left = new Set<number>()
-    // every partition on disk (opened for writing only when it has records of runs that did not
-    // commit): one transaction per partition, as a key's records are all in its partition. A start
-    // that fails in between leaves the records of the other partitions for the next start.
-    for (const partition of this.existing()) {
-      const result = partition.revert(committed)
-      reverted += result.reverted
-      for (const r of result.runs) left.add(r)
+    for (const name of discarded) {
+      const file = path.join(this.dir, name)
+      reverted += countEntries(file)
+      removeRunFile(file)
     }
-    // the commits no partition has records of any more (read before the partitions: a commit
-    // made meanwhile is kept)
-    const forget = [...committed].filter((r) => !left.has(r))
-    if (forget.length)
-      try {
-        transaction(this.meta, () => {
-          for (const r of forget) this.forgetStmt.run(r)
-        })
-      } catch {}
-    this.run = run
+    this.removeUnlisted()
+    this.load()
     return reverted
   }
 
-  // (commitRun: one row in `meta.sqlite`, so all of the run's writes, also those query workers
-  // made in other partitions, become permanent at once; their records go with later writes)
+  /** removes old run files the manifest doesn't list, and merge outputs a process left */
+  private removeUnlisted() {
+    let names: string[]
+    let listed: Set<string>
+    try {
+      names = fs.readdirSync(this.dir)
+      listed = new Set(this.stmts.list.all().map((row: any) => row.file as string))
+    } catch {
+      return
+    }
+    const now = Date.now()
+    for (const name of names) {
+      const base = name.replace(/-(journal|wal|shm)$/, "")
+      if (!(RUN_FILE.test(base) && !listed.has(base)) && !name.startsWith(TMP_PREFIX)) continue
+      try {
+        if (now - fs.statSync(path.join(this.dir, name)).mtimeMs > STALE_MS)
+          fs.rmSync(path.join(this.dir, name), { force: true })
+      } catch {}
+    }
+  }
 
   /**
-   * Only the entry's partition is asked: a value of the entry can only change with a commit of its
-   * partition, and every commit of another connection to that file changes its `data_version`.
-   * Commits to other partitions change other keys. A partition this backend has not opened yet
-   * had no reads: the entry's value came from the write buffer, which wins over what others commit
-   * until it is flushed (which opens the partition before writing).
+   * Also commits this thread's earlier runs that are not committed (a persist that failed): their
+   * writes were made before these nodes were persisted too. (No open run is then older than a
+   * committed file, so the open runs are read first.)
    */
-  othersCommitted(name: string, key: string): boolean {
-    const index = partitionOf(name, key)
-    const partition = this.partitions[index]
-    // (closed to stay below the limit: others may have committed meanwhile)
-    if (!partition) return this.closed.has(index)
-    return partition.othersCommitted()
+  commitRun(run: number) {
+    const runs = [run, ...this.open.filter((r) => r.run < run).map((r) => r.run)]
+    const files = runs.map((r) => {
+      const file = path.join(this.dir, runFileName(r))
+      const own = this.open.find((o) => o.run === r)
+      const wrote = !!own?.wrote
+      // (created when the run started: a run that wrote nothing leaves no file)
+      if (own?.isEmpty()) {
+        own.close()
+        removeRunFile(file)
+      }
+      try {
+        return { run: r, file, wrote, bytes: fs.statSync(file).size as number | undefined }
+      } catch {
+        return { run: r, file, wrote, bytes: undefined }
+      }
+    })
+    const discarded: string[] = []
+    try {
+      transaction(this.meta, () => {
+        for (const { run, file, wrote, bytes } of files) {
+          const row = this.stmts.row.get(run)
+          // (another process's start discarded the run, or deleted its file: its entries are
+          // misses)
+          if (!row || (wrote && bytes === undefined)) {
+            if (bytes !== undefined || wrote) discarded.push(file)
+            if (row) this.stmts.deleteRow.run(run)
+          } else if (row.committed) continue
+          // (a run that wrote nothing has no file)
+          else if (bytes === undefined) this.stmts.deleteRow.run(run)
+          else this.stmts.commit.run(bytes, run)
+        }
+      })
+    } catch (e) {
+      // (the next start discards the runs, as after a run that did not persist its nodes)
+      warnWriteFailure(e)
+      return
+    }
+    for (const file of discarded) removeRunFile(file)
+    if (discarded.length && !warnedDiscardedRun) {
+      warnedDiscardedRun = true
+      reporter.warn(
+        "The plugin cache entries of this run were discarded by another process that started meanwhile",
+      )
+    }
+    this.open = this.open.filter((r) => {
+      if (!runs.includes(r.run)) return true
+      r.close()
+      return false
+    })
+    this.load()
+  }
+
+  // (the files of committed runs don't change: only the list and the open runs' files)
+  othersCommitted(): boolean {
+    let changed = this.refresh() || this.listChanged
+    this.listChanged = false
+    for (const r of this.open) if (r.othersCommitted()) changed = true
+    return changed
   }
 
   protected read(name: string, key: string): Buffer | undefined {
-    return this.partition(partitionOf(name, key), false)?.get(name, key)
+    for (;;) {
+      try {
+        return this.lookup(name, key)
+      } catch (e) {
+        if (!(e instanceof MissingFile)) throw e
+        // merged by another process (maybe again since): listed anew. Missing from a current list
+        // (e.g. a torn copy): dropped, its keys are misses.
+        if (this.refresh()) continue
+        this.lost.add(e.file)
+        this.files = this.files.filter((f) => path.basename(f.file) !== e.file)
+        this.listChanged = true
+        if (!warnedLostFile) {
+          warnedLostFile = true
+          reporter.warn(
+            `The plugin cache file ${e.file} is missing (an incomplete copy of .cache?): its entries are misses`,
+          )
+        }
+      }
+    }
+  }
+
+  /**
+   * Reads check the list at most once per `RELIST_MS`: asking `meta.sqlite` costs about as much as
+   * a lookup. The threads of a run share its file, which is always read, and a merged file that is
+   * gone is listed anew; a value served from memory is checked every time (`othersCommitted`).
+   */
+  private lookup(name: string, key: string): Buffer | undefined {
+    if (performance.now() - this.checked >= RELIST_MS) this.refresh()
+    for (const r of this.open) {
+      const value = r.get(name, key)
+      if (value !== undefined) return value ?? undefined
+    }
+    const files = this.files
+    let hash: number | undefined
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]!
+      const base = i === files.length - 1
+      if (base || file.mayHave((hash ??= partitionHash(name, key)))) {
+        const row = file.row(name, key)
+        if (row) return row.tombstone ? undefined : rowValue(row)
+      }
+      // (the base has nothing older to hide)
+      if (!base && file.wasReset(name)) return undefined
+    }
+    return undefined
+  }
+
+  /**
+   * The run's file, created if needed (tells the other threads: they look for it again). The main
+   * thread creates it when the run starts, so the threads have it open (an empty one is removed
+   * by the commit or close).
+   */
+  private writable(warn = true): OpenRun | undefined {
+    const current = this.open[0]
+    if (!current) {
+      if (warn) warnWriteFailure(new Error("no run was started"))
+      return undefined
+    }
+    try {
+      current.writable(() => {
+        try {
+          this.stmts.touch.run(current.run)
+        } catch {}
+      })
+    } catch (e) {
+      if (warn) warnWriteFailure(e)
+      return undefined
+    }
+    return current
+  }
+
+  protected writeBatch(rows: PendingWrite[]) {
+    this.writable()?.write(rows)
   }
 
   reset(name: string) {
     this.flush()
-    const committed = this.committedOrNone()
-    for (const partition of this.existing()) partition.reset(name, this.run, committed)
+    try {
+      this.writable()?.reset(name)
+    } catch (e) {
+      warnWriteFailure(e)
+    }
   }
 
-  protected writeBatch(batch: PendingWrite[]) {
-    const byPartition = new Map<number, PendingWrite[]>()
-    for (const row of batch) {
-      const index = partitionOf(row.name, row.key)
-      let rows = byPartition.get(index)
-      if (!rows) byPartition.set(index, (rows = []))
-      rows.push(row)
+  /** merges files in size tiers (main thread, after a commit) */
+  merge() {
+    this.flush()
+    // (bounded: each merge removes a file, unless another process adds more meanwhile)
+    for (let i = 0; i < 64; i++) {
+      this.load()
+      const [newer, older] = this.files
+      if (!newer || !older) return
+      if (this.files.length <= MERGE.maxFiles && newer.bytes * MERGE.ratio < older.bytes) return
+      if (!this.mergePair(newer, older, this.files.length === 2)) return
     }
-    const committed = this.committedOrNone()
-    for (const [index, rows] of byPartition) {
-      let partition: Partition | undefined
+  }
+
+  /**
+   * Merges two adjacent files into a new one, listed instead of them in one transaction. `intoBase`:
+   * `older` is the base (tombstones and resets have nothing older to hide). Returns whether it did.
+   */
+  private mergePair(newer: RunFile, older: RunFile, intoBase: boolean): boolean {
+    let seq = 0
+    try {
+      transaction(this.meta, () => {
+        seq = this.newId()
+      })
+    } catch {
+      return false
+    }
+    const name = `run-${newer.run}-${seq}.sqlite`
+    const out = path.join(this.dir, name)
+    const tmp = path.join(this.dir, `${TMP_PREFIX}merge-${newer.run}-${seq}.sqlite`)
+    try {
+      // (ATTACH would create a missing one)
+      if (!fs.existsSync(newer.file) || !fs.existsSync(older.file)) return false
+      const db = openSqlite(tmp)
       try {
-        partition = this.partition(index, true)
-      } catch (e) {
-        warnWriteFailure(e)
-        continue
+        db.exec("PRAGMA journal_mode = OFF")
+        db.exec("PRAGMA synchronous = OFF")
+        db.exec(`PRAGMA cache_size = -${MERGE_CACHE_KIB}`)
+        for (const sql of RUN_TABLES) db.exec(sql)
+        db.prepare("ATTACH DATABASE ? AS newer").run(newer.file)
+        db.prepare("ATTACH DATABASE ? AS older").run(older.file)
+        db.exec("BEGIN")
+        db.exec(
+          `INSERT INTO cache SELECT name, key, value, tombstone FROM older.cache
+           WHERE name NOT IN (SELECT name FROM newer.cache_resets)${intoBase ? " AND tombstone = 0" : ""}`,
+        )
+        db.exec("INSERT OR REPLACE INTO cache SELECT name, key, value, tombstone FROM newer.cache")
+        if (intoBase) db.exec("DELETE FROM cache WHERE tombstone = 1")
+        else
+          db.exec(
+            "INSERT OR IGNORE INTO cache_resets SELECT name FROM older.cache_resets UNION SELECT name FROM newer.cache_resets",
+          )
+        db.exec("COMMIT")
+        db.exec("DETACH DATABASE newer")
+        db.exec("DETACH DATABASE older")
+      } finally {
+        db.close()
       }
-      partition!.write(rows, this.run, committed)
+      // (a new name: no file is ever overwritten, readers of the inputs keep reading them)
+      fs.renameSync(tmp, out)
+    } catch (e) {
+      removeRunFile(tmp)
+      if (process.env.LITTLE_GATSBY_VERBOSE) console.warn("could not merge plugin cache files", e)
+      return false
     }
-  }
-
-  /** the value of a pragma on each open partition connection (tests) */
-  pragma(name: string): unknown[] {
-    return this.partitions.filter((p) => p !== undefined).map((p) => p.pragma(name))
+    let swapped = false
+    try {
+      const bytes = fs.statSync(out).size
+      transaction(this.meta, () => {
+        // (another process may have merged them meanwhile)
+        const { n } = this.stmts.inputs.get(
+          newer.run,
+          path.basename(newer.file),
+          older.run,
+          path.basename(older.file),
+        )
+        if (Number(n) !== 2) return
+        this.stmts.deleteRow.run(newer.run)
+        this.stmts.deleteRow.run(older.run)
+        this.stmts.merged.run(newer.run, name, bytes)
+        swapped = true
+      })
+    } catch {}
+    if (!swapped) {
+      removeRunFile(out)
+      return false
+    }
+    newer.close()
+    older.close()
+    removeRunFile(newer.file)
+    removeRunFile(older.file)
+    return true
   }
 
   close() {
     this.flush()
-    for (const partition of this.partitions) {
-      try {
-        partition?.close()
-      } catch {}
+    keptRuns.set(
+      this.dir,
+      this.open.map((r) => r.run),
+    )
+    for (const r of this.open) {
+      // (created when the run started, nothing written: not left in `.cache`, created again by
+      // a later write)
+      const empty = isMainThread && r.created && r.isEmpty()
+      r.close()
+      if (empty) removeRunFile(r.file)
     }
-    this.partitions = []
-    this.openOrder.clear()
-    this.closed.clear()
+    for (const file of this.byName.values()) file.close()
+    this.byName.clear()
+    this.files = []
     this.meta.close()
   }
 }
 
-/**
- * @internal (exported for tests) the value of a pragma on each partition connection of the current
- * cache root that is open
- */
-export function partitionPragma(name: string): unknown[] {
+/** the runs of a closed `RunFilesBackend` (by directory), for the next one in the thread */
+const keptRuns = new Map<string, number[]>()
+
+/** merges the partitioned plugin cache's run files in size tiers (main thread, after a commit) */
+export function mergeCacheRuns() {
   const backend = backends.get(cacheRoot)
-  return backend instanceof PartitionedBackend ? backend.pragma(name) : []
+  if (isMainThread && backend instanceof RunFilesBackend) backend.merge()
 }
 
 let warnedOpenFailure = false
@@ -1170,8 +1425,13 @@ function openBackend(rootDir: string): CacheBackend {
     if (getEffectiveLayout() === "partitioned") {
       const dir = path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR)
       fs.mkdirSync(dir, { recursive: true })
-      db = openWritable(path.join(dir, "meta.sqlite"), "DELETE", ["cache_runs", "cache_commits"])
-      return new PartitionedBackend(dir, db)
+      db = openWritable(
+        path.join(dir, "meta.sqlite"),
+        "DELETE",
+        ["cache_runs", "files"],
+        MANIFEST_VERSION,
+      )
+      return new RunFilesBackend(dir, db)
     }
     db = openWritable(path.join(rootDir, "caches.sqlite"), "WAL")
     return new SqliteBackend(db)
@@ -1179,7 +1439,7 @@ function openBackend(rootDir: string): CacheBackend {
     try {
       db?.close()
     } catch {}
-    // (caches.sqlite / caches-db is left as it is)
+    // (caches.sqlite / caches-lsm is left as it is)
     const error = String((e as Error)?.message ?? e)
     warnOpenFailure(error)
     return new MemoryBackend(error)

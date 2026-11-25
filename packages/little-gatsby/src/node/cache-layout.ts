@@ -12,7 +12,7 @@ import path from "node:path"
  *   file-level diff. An incremental build creates new files and rewrites only the small files
  *   whose content changed, instead of changing a few large files: overlayfs copies a whole file up
  *   into the new layer when any byte of it changes. The node datastore writes immutable segment
- *   files, the plugin cache is split into SQLite partitions by key, and the build state into
+ *   files, the plugin cache writes a SQLite file per run (merged in size tiers), and the build state into
  *   partition files that are only written when their content changed.
  */
 export type CacheLayout = "single" | "partitioned"
@@ -60,8 +60,16 @@ export function resolveCacheLayout(configValue?: unknown): CacheLayout {
   return "single"
 }
 
-/** the directory of the partitioned plugin cache (`<cacheDir>/caches-db`) */
-export const PARTITIONED_PLUGIN_CACHE_DIR = "caches-db"
+/** the directory of the partitioned plugin cache (`<cacheDir>/caches-lsm`) */
+export const PARTITIONED_PLUGIN_CACHE_DIR = "caches-lsm"
+
+/** the partitioned plugin cache of an earlier format (SQLite partitions): deleted, one cold build */
+export const LEGACY_PARTITIONED_PLUGIN_CACHE_DIR = "caches-db"
+
+/** whether `cacheDir` has a partitioned cache of an earlier format (see `detectCacheLayout`) */
+export function hasLegacyCacheFormat(cacheDir: string): boolean {
+  return fs.existsSync(path.join(cacheDir, LEGACY_PARTITIONED_PLUGIN_CACHE_DIR))
+}
 
 /** the build state in `cacheDir` (see `openBuildState`) */
 export const BUILD_STATE_PATHS: Record<CacheLayout, { html: string; queries: string }> = {
@@ -72,12 +80,14 @@ export const BUILD_STATE_PATHS: Record<CacheLayout, { html: string; queries: str
 /**
  * The layout an earlier run left in `cacheDir` (undefined: none), by the entries only one layout
  * writes: the plugin cache first (every run opens it, before gatsby-config is loaded), then the
- * build state (another layout's HTML state stays until a build completes).
+ * build state (another layout's HTML state stays until a build completes). A partitioned cache of
+ * an earlier format counts as partitioned (`hasLegacyCacheFormat`).
  */
 export function detectCacheLayout(cacheDir: string): CacheLayout | undefined {
   const { single, partitioned } = BUILD_STATE_PATHS
   for (const entry of [
     { partitioned: PARTITIONED_PLUGIN_CACHE_DIR, single: "caches.sqlite" },
+    { partitioned: LEGACY_PARTITIONED_PLUGIN_CACHE_DIR, single: "caches.sqlite" },
     { partitioned: partitioned.queries, single: single.queries },
     { partitioned: partitioned.html, single: single.html },
   ])
