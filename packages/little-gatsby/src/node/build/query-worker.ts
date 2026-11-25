@@ -282,7 +282,7 @@ async function main(data: QueryWorkerData) {
           out.skipped++
           continue
         }
-        let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
+        let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page)
         if (item.resultJson === undefined && resultJson !== undefined)
           readChars += resultJson.length
         if (resultJson === undefined) {

@@ -662,7 +662,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     renderProgress.total = outdated.length
     // results of unchanged queries are read from page-data.json right before rendering
     const toTask = async (page: Page): Promise<RenderTask> => {
-      let resultJson = results.get(page.path) ?? readCachedResult(publicDir, page.path)
+      let resultJson = results.get(page.path) ?? readCachedResult(publicDir, page)
       if (resultJson === undefined) {
         // the cached result is gone: run the query after all
         resultJson = await runPageQuery(page)

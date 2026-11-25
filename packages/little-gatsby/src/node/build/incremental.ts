@@ -5,6 +5,7 @@ import type { Node, Page } from "../types"
 import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
 import { generatePageDataPath } from "../utils/paths"
+import { pageDataPrefix } from "./page-data"
 
 /**
  * Incremental query running (like Gatsby's page dependency tracking): every page query records
@@ -284,10 +285,26 @@ export function htmlDigest(page: Page, resultHash: string) {
   return hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultHash}`)
 }
 
+/** what render workers write after the result */
+const PAGE_DATA_END = /^,"staticQueryHashes":\[(?:"[^"\\]*"(?:,"[^"\\]*")*)?\],"slicesMap":\{\}\}$/
+
 /** The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json. */
-export function readCachedResult(publicDir: string, pagePath: string): string | undefined {
+export function readCachedResult(publicDir: string, page: Page): string | undefined {
+  let text: string
   try {
-    const pageData = JSON.parse(fs.readFileSync(generatePageDataPath(publicDir, pagePath), "utf8"))
+    text = fs.readFileSync(generatePageDataPath(publicDir, page.path), "utf8")
+  } catch {
+    return undefined
+  }
+  // written for this page by a render worker: the result is the text between the prefix and the
+  // static query hashes (parsing and serializing it again costs several times the read)
+  const prefix = pageDataPrefix(page.componentChunkName, page.path, page.matchPath)
+  const end = text.lastIndexOf(',"staticQueryHashes":')
+  if (end > prefix.length && text.startsWith(prefix) && PAGE_DATA_END.test(text.slice(end)))
+    return text.slice(prefix.length, end)
+  // (written by an older version, rewritten by a plugin, or the page's fields changed)
+  try {
+    const pageData = JSON.parse(text)
     return pageData?.result === undefined ? undefined : JSON.stringify(pageData.result)
   } catch {
     return undefined
