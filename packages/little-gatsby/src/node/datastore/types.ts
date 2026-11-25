@@ -29,6 +29,12 @@ export interface DataStore {
   getMaxNodeCounter?(): number
   /** `internal.contentDigest` of a node without loading it (unchanged nodes are only touched) */
   getNodeDigest?(id: string): string | undefined
+  /**
+   * `internal.owner` of a node without loading it ("" for a node without one): stale nodes of
+   * stateful source plugins are skipped without reading them. Undefined: not known (e.g. a node
+   * restored from an index written before owners were kept), the node is read.
+   */
+  getNodeOwner?(id: string): string | undefined
   /** batched lookup, same order as `ids` (lazy stores) */
   getNodesByIds?(ids: readonly string[], options?: { cache?: boolean }): Array<Node | undefined>
   getNode(id: string): Node | undefined

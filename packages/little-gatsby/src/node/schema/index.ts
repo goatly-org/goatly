@@ -40,6 +40,7 @@ import {
   resetInferenceMemo,
   type TypeMetadata,
 } from "./infer"
+import { isRootFree, rootFree, updateInlineRootsNeeded } from "./inline-objects"
 import { fieldNames } from "./naming"
 import { LocalNodeModel } from "./node-model"
 import {
@@ -55,6 +56,11 @@ type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
 let currentSchema: GraphQLSchema | null = null
 let currentComposer: SchemaComposer<any> | null = null
+/**
+ * The resolver context (createResolverContext) the current schema was built with: queries keep it
+ * while createSchemaCustomization runs again (develop's /__refresh clears the customization first)
+ */
+let currentContext: Record<string, unknown> | null = null
 
 export function getSchema(): GraphQLSchema {
   if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
@@ -75,7 +81,7 @@ function addBuiltInTypes(sc: SchemaComposer<any>) {
       description: "String",
       fieldOwners: {
         type: "[String]",
-        resolve: (s: any) => (s.fieldOwners ? Object.keys(s.fieldOwners) : null),
+        resolve: rootFree((s: any) => (s.fieldOwners ? Object.keys(s.fieldOwners) : null)),
       },
       ignoreType: "Boolean",
       mediaType: "String",
@@ -95,16 +101,23 @@ function addBuiltInTypes(sc: SchemaComposer<any>) {
       internal: "Internal!",
     },
   })
-  nodeInterface.setResolveType((node: any) => node?.internal?.type)
+  nodeInterface.setResolveType(nodeTypeOfValue)
   sc.set("Node", nodeInterface)
 }
 
-function parentResolver(source: any, _args: unknown, context: any) {
+/** the default resolveType of abstract types: the node's type */
+const nodeTypeOfValue = rootFree((value: any) => value?.internal?.type)
+
+const parentResolver = rootFree(function parentResolver(source: any, _args: unknown, context: any) {
   return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
-}
-function childrenResolver(source: any, _args: unknown, context: any) {
+})
+const childrenResolver = rootFree(function childrenResolver(
+  source: any,
+  _args: unknown,
+  context: any,
+) {
   return context.nodeModel.getNodesByIds({ ids: source.children ?? [] })
-}
+})
 
 function applyTypeDirectives(tc: any) {
   if (!(tc instanceof ObjectTypeComposer) && !(tc instanceof InterfaceTypeComposer)) return
@@ -390,11 +403,11 @@ function addTypeToRootQuery(sc: SchemaComposer<any>, tc: AnyTC) {
   const args: Record<string, any> = {}
   for (const name of filterInput.getFieldNames()) args[name] = filterInput.getField(name)
   sc.Query.addFields({
-    [fieldNames.query(typeName)]: { type: tc, args, resolve: findOneResolver(typeName) },
+    [fieldNames.query(typeName)]: { type: tc, args, resolve: rootFree(findOneResolver(typeName)) },
     [fieldNames.queryAll(typeName)]: {
       type: connection.getTypeNonNull(),
       args: { filter: filterInput, sort: sortInput.getTypePlural(), skip: "Int", limit: "Int" },
-      resolve: findManyPaginatedResolver(typeName),
+      resolve: rootFree(findManyPaginatedResolver(typeName)),
     },
   })
 }
@@ -435,8 +448,13 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
             if (fieldConfig.args) newConfig.args = fieldConfig.args
             if (fieldConfig.resolve) {
               const originalResolver = original.resolve ?? defaultFieldResolver
-              newConfig.resolve = (source: any, args: any, context: any, info: any) =>
+              const resolve = (source: any, args: any, context: any, info: any) =>
                 fieldConfig.resolve(source, args, context, { ...info, originalResolver })
+              // (root free only when both resolvers are, e.g. little-gatsby's own `Site.buildTime`)
+              newConfig.resolve =
+                isRootFree(fieldConfig.resolve) && isRootFree(original.resolve)
+                  ? rootFree(resolve)
+                  : resolve
             }
             tc.extendField(fieldName, newConfig)
           } else {
@@ -518,7 +536,10 @@ export function setInferenceBaseline(metadata: Map<string, TypeMetadata> | undef
 
 export async function buildSchema(): Promise<GraphQLSchema> {
   resetInferenceMemo()
+  // (inline objects are tracked while the schema is built: until the new one is checked)
+  updateInlineRootsNeeded(undefined)
   const state = store.getState()
+  const context = state.schemaCustomization.context
   const sc = new SchemaComposer<any>()
   addBuiltInTypes(sc)
   const extensions: Record<string, FieldExtension> = {
@@ -618,7 +639,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
       (tc instanceof InterfaceTypeComposer || tc instanceof UnionTypeComposer) &&
       !tc.getResolveType()
     ) {
-      tc.setResolveType((value: any) => value?.internal?.type)
+      tc.setResolveType(nodeTypeOfValue)
     }
   }
 
@@ -644,8 +665,10 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   }
 
   const schema = sc.buildSchema()
+  updateInlineRootsNeeded(schema)
   currentSchema = schema
   currentComposer = sc
+  currentContext = context
   store.dispatch({ type: "SET_SCHEMA", payload: schema })
   store.dispatch({ type: "SET_SCHEMA_COMPOSER", payload: sc })
   return schema
@@ -653,7 +676,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
 
 /** Creates the GraphQL context passed to resolvers. */
 export function createGraphQLContext(path?: string, dependencies?: QueryDependencies) {
-  const customContext = store.getState().schemaCustomization.context
+  const customContext = currentContext ?? store.getState().schemaCustomization.context
   const nodeModel = new LocalNodeModel({ schema: getSchema, customContext }).withContext({
     path,
     dependencies,

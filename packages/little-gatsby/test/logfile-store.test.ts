@@ -397,6 +397,97 @@ describe("LogFileDataStore (the default datastore)", () => {
     restored.close()
   })
 
+  it("knows the nodes' owners without reading them, also after a restore", async () => {
+    const dir = tmpDir()
+    const owned = (id: string, owner?: string) => {
+      const n = node(id, "T")
+      if (owner !== undefined) n.internal.owner = owner
+      return n
+    }
+    const owners = (ds: LogFileDataStore) =>
+      ["a", "b", "c", "d", "x"].map((id) => ds.getNodeOwner(id))
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    ds.setNode(owned("a", "source-a"))
+    ds.setNode(owned("b", "source-a"))
+    ds.setNode(owned("c", "source-b"))
+    ds.setNode(owned("d"))
+    expect(owners(ds)).toEqual(["source-a", "source-a", "source-b", "", undefined])
+    await ds.persist()
+    ds.close()
+    const restored = new LogFileDataStore({ dir })
+    expect(await restored.load()).toBe(true)
+    const decode = vi.spyOn(restored as any, "decode")
+    expect(owners(restored)).toEqual(["source-a", "source-a", "source-b", "", undefined])
+    expect(decode).not.toHaveBeenCalled()
+    // changes in the index log: another owner, a delete
+    restored.setNode(owned("c", "source-a"))
+    restored.deleteNode(node("b", "T"))
+    await restored.persist()
+    restored.close()
+    const again = new LogFileDataStore({ dir })
+    await again.load()
+    expect(owners(again)).toEqual(["source-a", undefined, "source-a", "", undefined])
+    again.close()
+    // (query workers read nodes: they don't keep owners)
+    const result = await inWorker(
+      `parentPort.postMessage({ owner: ds.getNodeOwner("a") ?? null })`,
+      {
+        dir,
+      },
+    )
+    expect(result.owner).toBeNull()
+  })
+
+  it("learns the owners of an index written without them and writes them once", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    for (const id of ["a", "b"]) {
+      const n = node(id, "T")
+      n.internal.owner = "source"
+      ds.setNode(n)
+    }
+    await ds.persist()
+    ds.close()
+    // the index as an earlier version wrote it: no owners in the writer section
+    const file = path.join(dir, "index")
+    const raw = fs.readFileSync(file)
+    const codec = new Packr({ useRecords: false, moreTypes: true })
+    const head = 5 + 4
+    const mainLength = raw.readUInt32LE(head)
+    const writerAt = head + 4 + mainLength
+    const writer = codec.unpack(raw.subarray(writerAt + 4)) as any
+    expect(writer.ownerNames).toEqual(["source"])
+    delete writer.owners
+    delete writer.ownerNames
+    const writerBytes = Buffer.from(codec.pack(writer))
+    const length = Buffer.alloc(4)
+    length.writeUInt32LE(writerBytes.length)
+    fs.writeFileSync(file, Buffer.concat([raw.subarray(0, writerAt), length, writerBytes]))
+
+    const old = new LogFileDataStore({ dir })
+    expect(await old.load()).toBe(true)
+    expect(old.getNodeOwner("a")).toBeUndefined()
+    expect(old.getNode("a")?.id).toBe("a")
+    expect(old.getNodeOwner("a")).toBe("source")
+    const mtime = fs.statSync(file).mtimeMs
+    await new Promise((r) => setTimeout(r, 20))
+    // (nothing changed: a snapshot all the same, with the owners known now)
+    await old.persist()
+    expect(fs.statSync(file).mtimeMs).not.toBe(mtime)
+    old.close()
+    const upgraded = new LogFileDataStore({ dir })
+    await upgraded.load()
+    expect(upgraded.getNodeOwner("a")).toBe("source")
+    expect(upgraded.getNodeOwner("b")).toBeUndefined()
+    const after = fs.statSync(file).mtimeMs
+    await new Promise((r) => setTimeout(r, 20))
+    await upgraded.persist()
+    expect(fs.statSync(file).mtimeMs).toBe(after)
+    upgraded.close()
+  })
+
   it("writes a new index snapshot when the index log gets long", async () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir })

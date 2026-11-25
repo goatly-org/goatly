@@ -80,6 +80,9 @@ interface IndexMain {
 /** the index file: what only the writing thread needs (aligned with `ids`) */
 interface IndexWriter {
   digests: Array<string | null>
+  /** the nodes' owners as positions in `ownerNames` (-1: not known; missing in older indexes) */
+  owners?: Int32Array
+  ownerNames?: string[]
 }
 /** an index log entry: delete, update in place, or (re)append at the end of the insertion order */
 const enum Op {
@@ -87,7 +90,15 @@ const enum Op {
   Update = 1,
   Append = 2,
 }
-type LogEntry = [op: Op, id: string, address: number, parent: string | null, digest: string | null]
+type LogEntry = [
+  op: Op,
+  id: string,
+  address: number,
+  parent: string | null,
+  digest: string | null,
+  /** (not known: null; missing in entries of older logs) */
+  owner?: string | null,
+]
 /** a frame of the index log: the changes of one persist() (and the state after it) */
 interface LogFrame {
   length: number
@@ -99,6 +110,7 @@ interface LogFrame {
 }
 
 const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
+const ownerOf = (node: Node) => (typeof node.internal.owner === "string" ? node.internal.owner : "")
 const digestOf = (node: Node) =>
   typeof node.internal.contentDigest === "string" && node.internal.contentDigest
     ? node.internal.contentDigest
@@ -246,6 +258,15 @@ export class LogFileDataStore implements DataStore {
   private readonly parents = new Map<string, string>()
   /** writer only (warm builds compare digests) */
   private readonly digests = new Map<string, string>()
+  /** writer only: `internal.owner` by id, "" for none (stale node checks) */
+  private readonly owners = new Map<string, string>()
+  /** one string per owner (a few plugins own all nodes; strings of decoded nodes may be slices) */
+  private readonly ownerNames = new Map<string, string>()
+  /**
+   * The index was written without owners (by an earlier version): owners are learned from decoded
+   * nodes, and the next persist() writes a snapshot with them
+   */
+  private ownersIncomplete = false
   /** node writes not encoded yet (the file has the previous version, if any) */
   private readonly pending = new Map<string, PendingWrite>()
   /** the encoded nodes of the pending writes (cleared with them) */
@@ -580,6 +601,7 @@ export class LogFileDataStore implements DataStore {
     if (address === undefined || address === PENDING) return undefined
     const node = this.decode(address)
     this.cache.set(id, node)
+    if (this.ownersIncomplete && !this.owners.has(id)) this.setOwner(id, ownerOf(node))
     return node
   }
 
@@ -703,6 +725,7 @@ export class LogFileDataStore implements DataStore {
       else if (this.parents.get(id) !== current.parent) this.parents.set(id, current.parent)
       if (!current.digest) this.digests.delete(id)
       else if (this.digests.get(id) !== current.digest) this.digests.set(id, current.digest)
+      this.setOwner(id, ownerOf(node))
       const counter = node.internal.counter
       if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
       this.changed.add(id)
@@ -740,6 +763,7 @@ export class LogFileDataStore implements DataStore {
     const digest = digestOf(node)
     if (!digest) this.digests.delete(id)
     else if (this.digests.get(id) !== digest) this.digests.set(id, digest)
+    this.setOwner(id, ownerOf(node))
     const counter = node.internal.counter
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
     this.pending.set(id, { data, type, parent, digest })
@@ -765,9 +789,30 @@ export class LogFileDataStore implements DataStore {
     this.pending.delete(id)
     this.parents.delete(id)
     this.digests.delete(id)
+    this.owners.delete(id)
     this.cache.delete(id)
     this.dirty = true
     this.version++
+  }
+
+  private setOwner(id: string, owner: string | null | undefined) {
+    if (owner == null) {
+      this.owners.delete(id)
+      return
+    }
+    let name = this.ownerNames.get(owner)
+    if (name === undefined) {
+      // (a copy: not a slice of a larger string)
+      name = (" " + owner).slice(1)
+      this.ownerNames.set(name, name)
+    }
+    if (this.owners.get(id) !== name) this.owners.set(id, name)
+  }
+
+  /** `internal.owner` without decoding the node (writer only: undefined in query workers) */
+  getNodeOwner(id: string): string | undefined {
+    if (this.readonly || !this.addresses.has(id)) return undefined
+    return this.owners.get(id)
   }
 
   async ready(): Promise<void> {
@@ -786,6 +831,9 @@ export class LogFileDataStore implements DataStore {
     this.addresses.clear()
     this.byType.clear()
     this.digests.clear()
+    this.owners.clear()
+    this.ownerNames.clear()
+    this.ownersIncomplete = false
     this.parents.clear()
     this.types = []
     this.typeIndexes.clear()
@@ -847,6 +895,7 @@ export class LogFileDataStore implements DataStore {
     this.maxCounter = meta.maxCounter
     this.garbage = length - meta.liveBytes
     const { ids, addresses, parents } = main
+    this.ownersIncomplete = !this.readonly && !!writer && !writer.owners
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i]!
       const address = addresses[i]!
@@ -856,16 +905,19 @@ export class LogFileDataStore implements DataStore {
       if (parent) this.parents.set(id, parent)
       const digest = writer?.digests[i]
       if (digest) this.digests.set(id, digest)
+      const owner = writer?.owners?.[i]
+      if (owner !== undefined && owner >= 0) this.setOwner(id, writer!.ownerNames?.[owner])
     }
     for (const frame of frames) for (const entry of frame.entries) this.replay(entry)
     this.logEntries = frames.reduce((n, f) => n + f.entries.length, 0)
-    this.dirty = this.readonly
+    // (an index without owners is written again once, with them)
+    this.dirty = this.readonly || this.ownersIncomplete
     this.version++
     return this.addresses.size > 0
   }
 
   /** applies an index log entry (load) */
-  private replay([op, id, address, parent, digest]: LogEntry) {
+  private replay([op, id, address, parent, digest, owner]: LogEntry) {
     const current = this.addresses.get(id)
     const typeIndex = address % TYPE_SLOTS
     const moved =
@@ -878,6 +930,7 @@ export class LogFileDataStore implements DataStore {
       }
       this.parents.delete(id)
       this.digests.delete(id)
+      this.owners.delete(id)
       if (op === Op.Delete) return
     }
     this.addresses.set(id, address)
@@ -887,6 +940,7 @@ export class LogFileDataStore implements DataStore {
     if (!this.withDigests) return
     if (digest) this.digests.set(id, digest)
     else this.digests.delete(id)
+    this.setOwner(id, owner)
   }
 
   /** the index file: MAGIC, version, the main section, the writer section (each length-prefixed) */
@@ -911,7 +965,11 @@ export class LogFileDataStore implements DataStore {
       const writerLength = raw.readUInt32LE(at)
       const writer: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength))
       if (!isObject(writer) || !Array.isArray(writer.digests)) return undefined
-      return { main, writer: { digests: writer.digests } }
+      // (owners: missing in older indexes, then filled in from the nodes)
+      const { owners, ownerNames } = writer
+      if (!(owners instanceof Int32Array) || !Array.isArray(ownerNames))
+        return { main, writer: { digests: writer.digests } }
+      return { main, writer: { digests: writer.digests, owners, ownerNames } }
     } catch {
       return undefined
     }
@@ -975,12 +1033,14 @@ export class LogFileDataStore implements DataStore {
     }
     if (
       this.logEntries + this.changed.size >
-      Math.max(LOG_MIN_ENTRIES, this.addresses.size * LOG_SHARE)
+        Math.max(LOG_MIN_ENTRIES, this.addresses.size * LOG_SHARE) ||
+      this.ownersIncomplete
     )
       snapshot = true
     // (the snapshot or log frame is taken before the writers' first await: writes made while it is
     // written are marked for the next persist())
     const writing = snapshot ? this.writeSnapshot() : this.appendLog()
+    if (snapshot) this.ownersIncomplete = false
     this.changed = new Set()
     this.appended = new Set()
     this.dirty = false
@@ -1019,7 +1079,16 @@ export class LogFileDataStore implements DataStore {
       addresses: Float64Array.from(this.addresses.values()),
       parents: ids.map((id) => this.parents.get(id) ?? null),
     }
-    const writer: IndexWriter = { digests: ids.map((id) => this.digests.get(id) ?? null) }
+    const ownerNames = [...this.ownerNames.keys()]
+    const positions = new Map(ownerNames.map((name, i) => [name, i]))
+    const writer: IndexWriter = {
+      digests: ids.map((id) => this.digests.get(id) ?? null),
+      owners: Int32Array.from(ids, (id) => {
+        const owner = this.owners.get(id)
+        return owner === undefined ? -1 : positions.get(owner)!
+      }),
+      ownerNames,
+    }
     const codec = indexCodec()
     const mainBytes = Buffer.from(codec.pack(main))
     const writerBytes = Buffer.from(codec.pack(writer))
@@ -1047,6 +1116,7 @@ export class LogFileDataStore implements DataStore {
       this.addresses.get(id)!,
       this.parents.get(id) ?? null,
       this.digests.get(id) ?? null,
+      this.owners.get(id) ?? null,
     ]
     // deletes, updates in place, then (re)appends in insertion order: replaying them gives the same
     // order of ids as now

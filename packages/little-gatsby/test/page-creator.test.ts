@@ -1,14 +1,16 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 import {
   createPageCreatorPlugin,
   createPath,
   derivePath,
   getMatchPath,
   ignorePath,
+  validateCollectionPath,
   validatePath,
+  validatePathQuery,
 } from "../src/node/internal-plugins/page-creator"
 import { store } from "../src/node/redux"
 import { freshState } from "./helpers"
@@ -149,5 +151,46 @@ describe("gatsbyPath", () => {
     // the raw node's values when the schema has none
     const none = { nodeModel: { getFieldValue: async () => undefined } }
     expect(await always("/blog/{Post.title}", none)).toBe("/blog/don-t-panic/")
+  })
+})
+
+// the errors of Gatsby's page creator, instead of wrong URLs or raw GraphQL errors
+describe("page creator errors", () => {
+  it("checks collection route file names and gatsbyPath arguments", () => {
+    expect(validateCollectionPath("blog/{Post.fields__slug}.tsx")).toBeUndefined()
+    expect(validateCollectionPath("{Post.parent__(File)__name}.tsx")).toBeUndefined()
+    expect(validateCollectionPath("blog/{Post.fields.slug}.tsx")).toMatch(
+      /\{Model.field__subfield\}/,
+    )
+    expect(validatePathQuery("/blog/{Post.title}")).toBeUndefined()
+    for (const bad of [
+      "blog/{Post.title}",
+      "/blog/{Post.title}.tsx",
+      "/src/pages/a",
+      "/blog/index",
+    ])
+      expect(validatePathQuery(bad)).toMatch(/^PageCreator:/)
+  })
+
+  it("creates no page for a node without the value, and reports it", async () => {
+    freshState()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-page-creator-"))
+    fs.writeFileSync(path.join(dir, "{Post.title}.tsx"), "export default () => null\n")
+    const createPage = vi.fn()
+    const reporter = { panic: vi.fn(), panicOnBuild: vi.fn() }
+    const graphql = async () => ({
+      data: { allPost: { nodes: [{ id: "1", title: "A" }, { id: "2" }] } },
+    })
+    const plugin: any = createPageCreatorPlugin({ path: dir })
+    await plugin.module.createPages({ actions: { createPage }, graphql, reporter })
+    expect(createPage.mock.calls.map(([page]) => page.path)).toEqual(["/a/"])
+    expect(reporter.panicOnBuild.mock.calls[0][0].context.sourceMessage).toMatch(/id: 2/)
+    // a configured path must exist (pathCheck)
+    createPageCreatorPlugin({ path: path.join(dir, "missing") }).module.createPagesStatefully!({
+      actions: { createPage },
+      reporter,
+    } as any)
+    expect(reporter.panic.mock.calls[0][0].context.sourceMessage).toMatch(/does not exist/)
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 })
