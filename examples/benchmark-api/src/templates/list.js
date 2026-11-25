@@ -13,6 +13,12 @@ export default function List({ data, pageContext }) {
         {data.allPost.nodes.map((node) => (
           <li key={node.slug}>
             <Link to={`/posts/${node.slug}/`}>{node.title}</Link>
+            {node.author && (
+              <>
+                {" by "}
+                <Link to={`/authors/${node.author.slug}/`}>{node.author.name}</Link>
+              </>
+            )}
             <p>{node.excerpt}</p>
           </li>
         ))}
@@ -36,6 +42,10 @@ export const query = graphql`
         excerpt
         slug
         title
+        author {
+          name
+          slug
+        }
       }
     }
   }
