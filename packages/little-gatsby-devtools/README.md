@@ -92,7 +92,9 @@ little-gatsby-devtools stats artifact
   reported, not read.
 - **Logfile stores only:** a SQLite store exits 2. little-gatsby is loaded from next to the CLI,
   else from the site's or the current directory's installation (also when installed as `gatsby`);
-  `--core <dir>` loads the version that wrote the store.
+  `--core <dir>` loads the version that wrote the store. Without a little-gatsby next to the CLI,
+  the one found from the input (or a folder above it) runs: for an input you don't trust, pass
+  `--core`.
 
 | Command            | Prints                                                    |
 | ------------------ | --------------------------------------------------------- |

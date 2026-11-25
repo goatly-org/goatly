@@ -203,8 +203,10 @@ Exit codes: `0` ok, `1` a missing id or path or a node that cannot be read, `2` 
 be opened (including an archive), `64` a usage error.
 
 The CLI reads the store with the little-gatsby version that wrote it: the one installed next to the
-CLI, else the site's own (also when it is installed as `gatsby`), or `--core <dir>`. It reads
-logfile stores only; a SQLite store (`nodes.sqlite`) opens in any SQLite tool.
+CLI, else the site's own (also when it is installed as `gatsby`), or `--core <dir>`. The site's
+own is looked up from the input and the folders above it, and its code runs: for an input you
+don't trust, pass `--core <dir>` or install little-gatsby next to the CLI. It reads logfile stores
+only; a SQLite store (`nodes.sqlite`) opens in any SQLite tool.
 
 ## How it stays read-only
 
