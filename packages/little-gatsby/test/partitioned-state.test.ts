@@ -13,9 +13,12 @@ import {
   markHtmlStatePending,
   PARTITION_COUNT,
   readPartitionedHtmlState,
+  readPartitionedQueryState,
   writePartitionedHtmlState,
+  writePartitionedQueryState,
   writePartitions,
 } from "../src/node/build/partitioned-state"
+import { openBuildState } from "../src/node/build/state"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-partitioned-state-"))
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -71,8 +74,8 @@ describe("partitioned query state", () => {
     state.nodes["__proto__"] = ["d", "A"]
     state.nodes["constructor"] = ["d", "B"]
     state.nodes["123"] = ["d", "B"]
-    await writeQueryState(dir, state, "partitioned")
-    const read = readQueryState(dir, "partitioned")!
+    writePartitionedQueryState(dir, state)
+    const read = readPartitionedQueryState(dir)!
     expect(read).toEqual({ ...state, nodes: { ...state.nodes }, pages: { ...state.pages } })
     expect(Object.getPrototypeOf(read.nodes)).toBeNull()
     expect(read.nodes["__proto__"]).toEqual(["d", "A"])
@@ -97,56 +100,56 @@ describe("partitioned query state", () => {
 
   it("rewrites nothing when nothing changed, and one partition for one changed entry", async () => {
     const state = sampleState()
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     const first = snapshot(dir)
     await tick()
     // the same state: not even the head is written
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     expect(changed(first, snapshot(dir))).toEqual([])
     // a new generation: the head only
-    await writeQueryState(dir, { ...state, generation: "gen-2" }, "partitioned")
+    writePartitionedQueryState(dir, { ...state, generation: "gen-2" })
     const second = snapshot(dir)
     expect(changed(first, second)).toEqual(["head.json"])
     await tick()
     // one node: one new partition file, the old one deleted, all others untouched
     state.nodes["node-7"] = ["changed", "A"]
-    await writeQueryState(dir, { ...state, generation: "gen-3" }, "partitioned")
+    writePartitionedQueryState(dir, { ...state, generation: "gen-3" })
     const third = snapshot(dir)
     const created = changed(second, third)
     expect(created.sort()).toEqual(["head.json", expect.stringMatching(/^nodes-[0-9a-f]{2}-/)])
     expect(removed(second, third)).toEqual([
       expect.stringMatching(new RegExp(`^${created.find((f) => f !== "head.json")!.slice(0, 9)}`)),
     ])
-    expect(readQueryState(dir, "partitioned")!.nodes["node-7"]).toEqual(["changed", "A"])
+    expect(readPartitionedQueryState(dir)!.nodes["node-7"]).toEqual(["changed", "A"])
   })
 
   it("does not rewrite files another process wrote (compared with their content)", async () => {
     const state = sampleState()
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     const copy = `${dir}-copy`
     fs.cpSync(dir, copy, { recursive: true })
     const before = snapshot(copy)
     await tick()
     // (partition files this process has not seen in `copy`)
-    await writeQueryState(copy, state, "partitioned")
+    writePartitionedQueryState(copy, state)
     expect(changed(before, snapshot(copy))).toEqual([])
   })
 
   it("keeps the previous state when a write stops before the head", async () => {
     const state = sampleState()
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     // a crash after writing the partitions of a newer state (and a temporary file)
     const newer = sampleState()
     for (let i = 0; i < 100; i++) newer.nodes[`node-${i}`] = ["newer", "A"]
     writePartitions(dir, "nodes", newer.nodes)
     fs.writeFileSync(path.join(dir, ".tmp-123-0"), '{"half')
-    expect(readQueryState(dir, "partitioned")).toEqual({
+    expect(readPartitionedQueryState(dir)).toEqual({
       ...state,
       nodes: { ...state.nodes },
       pages: { ...state.pages },
     })
     // the next write deletes what the head does not list
-    await writeQueryState(dir, { ...state, generation: "gen-2" }, "partitioned")
+    writePartitionedQueryState(dir, { ...state, generation: "gen-2" })
     const h = head(dir)
     expect(fs.readdirSync(dir).sort()).toEqual(
       ["head.json", ...h.nodes, ...h.pages].filter(Boolean).sort(),
@@ -155,15 +158,15 @@ describe("partitioned query state", () => {
 
   it("keeps the files of the previous head with keepUnlisted (the pending state)", async () => {
     const state = sampleState()
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     const before = snapshot(dir)
     const pending = { ...state, generation: undefined, pages: { ...state.pages } }
     delete pending.pages["/page-3/"]
-    await writeQueryState(dir, pending, "partitioned", { keepUnlisted: true })
-    expect(readQueryState(dir, "partitioned")!.pages["/page-3/"]).toBeUndefined()
+    writePartitionedQueryState(dir, pending, { keepUnlisted: true })
+    expect(readPartitionedQueryState(dir)!.pages["/page-3/"]).toBeUndefined()
     expect(removed(before, snapshot(dir))).toEqual([])
     // the final state lists the earlier file again: the same file, not written again
-    await writeQueryState(dir, state, "partitioned")
+    writePartitionedQueryState(dir, state)
     const after = snapshot(dir)
     // (the head was written twice, back to the same content)
     expect(changed(before, after)).toEqual(["head.json"])
@@ -197,13 +200,13 @@ describe("partitioned query state", () => {
     ]
     for (const [i, breakIt] of breakings.entries()) {
       const d = path.join(dir, String(i))
-      await writeQueryState(d, state, "partitioned")
-      expect(readQueryState(d, "partitioned")).not.toBeNull()
+      writePartitionedQueryState(d, state)
+      expect(readPartitionedQueryState(d)).not.toBeNull()
       breakIt(d, head(d))
-      expect(readQueryState(d, "partitioned"), `case ${i}`).toBeNull()
+      expect(readPartitionedQueryState(d), `case ${i}`).toBeNull()
       // the next write repairs it
-      await writeQueryState(d, state, "partitioned")
-      expect(readQueryState(d, "partitioned"), `case ${i}`).not.toBeNull()
+      writePartitionedQueryState(d, state)
+      expect(readPartitionedQueryState(d), `case ${i}`).not.toBeNull()
     }
   })
 
@@ -213,7 +216,7 @@ describe("partitioned query state", () => {
     await writeQueryState(file, state)
     expect(fs.readFileSync(file, "utf8")).toBe(JSON.stringify(state))
     expect(readQueryState(file)).toEqual(state)
-    expect(readQueryState(dir, "partitioned")).toBeNull()
+    expect(readPartitionedQueryState(dir)).toBeNull()
   })
 })
 
@@ -261,28 +264,28 @@ describe("partitioned HTML state", () => {
     const legacy = path.join(dir, "html-state.json")
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(legacy, JSON.stringify({ ssrHash: "s", pages: { "/a/": "d" } }))
-    const stateDir = path.join(dir, "html-state")
-    expect(readPartitionedHtmlState(stateDir, legacy)).toEqual({
-      ssrHash: "s",
-      pages: { "/a/": "d" },
-    })
-    writePartitionedHtmlState(stateDir, { ssrHash: "s2", pages: { "/a/": "d" } }, legacy)
+    const state = openBuildState(dir, "partitioned")
+    expect(state.readHtml()).toEqual({ ssrHash: "s", pages: { "/a/": "d" } })
+    state.writeHtml({ ssrHash: "s2", pages: { "/a/": "d" } })
     expect(fs.existsSync(legacy)).toBe(false)
-    expect(readPartitionedHtmlState(stateDir, legacy)).toEqual({
-      ssrHash: "s2",
-      pages: { "/a/": "d" },
-    })
+    expect(state.readHtml()).toEqual({ ssrHash: "s2", pages: { "/a/": "d" } })
   })
 
   it("trusts neither layout's state when both are on disk", () => {
     const legacy = path.join(dir, "html-state.json")
     const stateDir = path.join(dir, "html-state")
     writePartitionedHtmlState(stateDir, { ssrHash: "s", pages: { "/a/": "da", "/b/": "db" } })
-    // (a single-layout build that crashed before removing the partitioned state)
+    // (a single-layout build that did not complete)
     fs.writeFileSync(legacy, JSON.stringify({ ssrHash: "s", pages: { "/a/": "da2", "/c/": "dc" } }))
-    expect(readPartitionedHtmlState(stateDir, legacy)).toEqual({
-      ssrHash: "",
-      pages: { "/a/": "", "/b/": "", "/c/": "" },
+    const merged = { ssrHash: "", pages: { "/a/": "", "/b/": "", "/c/": "" } }
+    expect(openBuildState(dir, "partitioned").readHtml()).toEqual(merged)
+    expect(openBuildState(dir, "single").readHtml()).toEqual(merged)
+    // a completed build removes the other layout's state
+    openBuildState(dir, "single").writeHtml({ ssrHash: "s", pages: { "/a/": "da" } })
+    expect(fs.existsSync(stateDir)).toBe(false)
+    expect(openBuildState(dir, "partitioned").readHtml()).toEqual({
+      ssrHash: "s",
+      pages: { "/a/": "da" },
     })
   })
 

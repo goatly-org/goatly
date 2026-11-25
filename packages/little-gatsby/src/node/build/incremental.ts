@@ -5,8 +5,6 @@ import type { Node, Page } from "../types"
 import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
 import { generatePageDataPath } from "../utils/paths"
-import type { CacheLayout } from "../cache-layout"
-import { readPartitionedQueryState, writePartitionedQueryState } from "./partitioned-state"
 
 /**
  * Incremental query running (like Gatsby's page dependency tracking): every page query records
@@ -15,7 +13,7 @@ import { readPartitionedQueryState, writePartitionedQueryState } from "./partiti
  * existing `page-data.json` (needed only when their HTML has to be rendered again).
  */
 
-const QUERY_STATE_VERSION = 1
+export const QUERY_STATE_VERSION = 1
 /** above this many node dependencies a page depends on the nodes' types instead (bounded state) */
 const MAX_NODE_DEPENDENCIES = 200
 
@@ -66,9 +64,7 @@ export interface QueryState {
   pages: Record<string, PageQueryState>
 }
 
-/** `file`: `query-state.json`, or the `query-state` directory in the partitioned layout */
-export function readQueryState(file: string, layout: CacheLayout = "single"): QueryState | null {
-  if (layout === "partitioned") return readPartitionedQueryState(file, QUERY_STATE_VERSION)
+export function readQueryState(file: string): QueryState | null {
   try {
     const state = JSON.parse(fs.readFileSync(file, "utf8")) as QueryState
     if (state?.version !== QUERY_STATE_VERSION) return null
@@ -80,14 +76,7 @@ export function readQueryState(file: string, layout: CacheLayout = "single"): Qu
   }
 }
 
-/** `keepUnlisted`: see `writePartitionedQueryState` (partitioned layout) */
-export async function writeQueryState(
-  file: string,
-  state: QueryState,
-  layout: CacheLayout = "single",
-  options?: { keepUnlisted?: boolean },
-) {
-  if (layout === "partitioned") return writePartitionedQueryState(file, state, options)
+export async function writeQueryState(file: string, state: QueryState) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
   await fs.promises.writeFile(file, JSON.stringify(state))
 }
