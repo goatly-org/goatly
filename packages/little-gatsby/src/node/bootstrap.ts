@@ -8,6 +8,7 @@ import {
   commitCacheRun,
   getCache,
   getCacheLayout,
+  mergeCacheRuns,
   openPluginCache,
   setCacheLayout,
   setCacheRoot,
@@ -17,6 +18,8 @@ import {
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import {
   detectCacheLayout,
+  hasLegacyCacheFormat,
+  LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
   PARTITIONED_PLUGIN_CACHE_DIR,
   resolveCacheLayout,
   writeFileIfChanged,
@@ -275,6 +278,7 @@ function deleteCaches(cacheDir: string, other: string[] = []) {
     ...other,
     "caches",
     PARTITIONED_PLUGIN_CACHE_DIR,
+    LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
     "caches.sqlite",
     "caches.sqlite-wal",
     "caches.sqlite-shm",
@@ -407,9 +411,12 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // plugins, Vite or the build can write to public/.
   const publicDirMissing = isMissingOrEmpty(publicDir)
   // (before plugins use the cache: plugin caches written by an earlier run)
-  const pluginCacheExisted = ["caches", "caches.sqlite", PARTITIONED_PLUGIN_CACHE_DIR].some((sub) =>
-    fs.existsSync(path.join(cacheDir, sub)),
-  )
+  const pluginCacheExisted = [
+    "caches",
+    "caches.sqlite",
+    PARTITIONED_PLUGIN_CACHE_DIR,
+    LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
+  ].some((sub) => fs.existsSync(path.join(cacheDir, sub)))
   const cacheIncomplete = publicDirMissing && (pluginCacheExisted || fs.existsSync(metaFile))
 
   if (process.cwd() !== directory) process.chdir(directory)
@@ -422,6 +429,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // the plugin cache is opened before gatsby-config is loaded: in the layout an earlier run left
   // (switched below when gatsby-config asks for another one)
   const previousLayout = detectCacheLayout(cacheDir)
+  const legacyFormat = hasLegacyCacheFormat(cacheDir)
   setCacheLayout(previousLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
   // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
@@ -441,11 +449,18 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     )
   }
   // another layout keeps its files elsewhere: switching starts with an empty cache (the build state
-  // of the other layout is not trusted either, see openBuildState)
-  const layoutSwitched = !!previousLayout && previousLayout !== config.cacheLayout
-  if (config.cacheLayout !== getCacheLayout()) {
+  // of the other layout is not trusted either, see openBuildState). So does an earlier format of
+  // the partitioned plugin cache: its nodes would not match the new, empty plugin cache.
+  const layoutSwitched =
+    (!!previousLayout && previousLayout !== config.cacheLayout) ||
+    (legacyFormat && config.cacheLayout === "partitioned")
+  if (layoutSwitched || config.cacheLayout !== getCacheLayout()) {
     if (layoutSwitched)
-      reporter.info(`Using the "${config.cacheLayout}" cache layout – deleting the cache`)
+      reporter.info(
+        previousLayout === config.cacheLayout
+          ? `The "${config.cacheLayout}" cache layout's format changed – deleting the cache`
+          : `Using the "${config.cacheLayout}" cache layout – deleting the cache`,
+      )
     setCacheLayout(config.cacheLayout)
     // (also when nothing was detected: the plugin cache opened above)
     deleteCaches(cacheDir, layoutSwitched ? ["data"] : [])
@@ -687,6 +702,8 @@ export async function persistState(generation?: string) {
   // (the plugin cache writes made before persist() is called become permanent with its nodes; what
   // a run writes later is reverted by the next start unless a later persistState commits it)
   await commitCacheRun(() => getDataStore().persist?.())
+  // (the end of a build or of develop: no query workers are running)
+  mergeCacheRuns()
   if (cacheDir) writeSitePageRecord(cacheDir)
   if (generation) {
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
