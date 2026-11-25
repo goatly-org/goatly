@@ -7,6 +7,7 @@ import { resetActionCaches, getActionsForApi, clearBoundActionCache } from "../s
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { reporter } from "../src/node/reporter"
 import type { FlattenedPlugin } from "../src/node/types"
+import { resetInlineRootsNeeded } from "../src/node/schema/inline-objects"
 
 /** each freshState() gets an empty logfile store of its own, in a directory removed on exit */
 let storeRoot: string | undefined
@@ -29,6 +30,7 @@ export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
   resetActionCaches()
   clearBoundActionCache()
   clearQueryEngineCaches()
+  resetInlineRootsNeeded()
   reporter.throwOnPanic = true
   reporter.silent = true
   store.dispatch({
