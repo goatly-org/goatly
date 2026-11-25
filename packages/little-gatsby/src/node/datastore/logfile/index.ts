@@ -31,8 +31,9 @@ import {
  * the recently used nodes decoded. Query workers read the same file.
  *
  * Segmented (`segmented: true`, the `"partitioned"` cache layout): the data lives in segment files
- * instead of one data file. A run appends only to a segment it creates; segments of earlier runs
- * are opened read-only and never written again, and are deleted (not rewritten) when compacted.
+ * instead of one data file. A run appends only to segments it creates (a new one every 64 MiB);
+ * segments of earlier runs are opened read-only and never written again, and are deleted (not
+ * rewritten) when compacted.
  * Addresses keep pointing into one virtual address space: each segment covers [base, base + length)
  * of it, and its records are at `offset - base` of its file. The index lists the segments, and
  * each persist() writes its index changes to a new index log file instead of appending to one.
@@ -76,8 +77,17 @@ const SEG_MAGIC = "LGSEG"
 const SEG_LOG_MAGIC = "LGSEGD"
 /** segmented: compact a segment when superseded records (or an unpersisted tail) take this share … */
 const SEGMENT_GARBAGE_SHARE = 0.5
-/** … and merge the smallest segments when there are more than this many (one per incremental run) */
+/**
+ * … and merge the smallest segments when more than this many are below the size cap (one per
+ * incremental run; full segments are not counted: merging them would not reduce their number)
+ */
 const MAX_SEGMENTS = 64
+/**
+ * segmented: a segment is closed for writes once it holds this many bytes, and a persist() copies
+ * at most twice this many live bytes when it compacts: the files a build creates are bounded by
+ * what it writes, not by the size of the store
+ */
+const SEGMENT_MAX = 64 * 1024 * 1024
 /**
  * segmented: virtual offsets only grow (a new segment starts after the others); past this the
  * bases are packed again, which changes no file (offset × TYPE_SLOTS has to stay below 2^53)
@@ -284,8 +294,9 @@ export class LogFileDataStore implements DataStore {
   private lastSegment: Segment | undefined
   /** segmented: index log files written for the snapshot */
   private logSeq = 0
-  /** (a field: tests lower it) */
+  /** (fields: tests lower them) */
   private rebaseAt = REBASE_AT
+  private segmentMax = SEGMENT_MAX
   /** changed since the last persist() / load() */
   private dirty = true
   /** the index snapshot the index log continues, and the entries the log holds */
@@ -526,7 +537,11 @@ export class LogFileDataStore implements DataStore {
     const start = this.fileEnd
     writeAt(this.fd!, this.writeBuffer, used, start - this.fileBase)
     this.fileEnd += used
-    if (this.segmented) this.growCurrent(used)
+    if (this.segmented) {
+      this.growCurrent(used)
+      // (full: the next append starts a new segment; this one stays open for reads)
+      if (this.current!.length >= this.segmentMax) this.current = undefined
+    }
     return start
   }
 
@@ -639,25 +654,31 @@ export class LogFileDataStore implements DataStore {
   /**
    * Segmented: copies the live records of segments that are mostly garbage into the current
    * segment, and of the smallest segments when there are many, and drops those segments (their
-   * files are deleted once the index no longer lists them).
+   * files are deleted once the index no longer lists them). At most `2 × segmentMax` live bytes per
+   * call, the most garbage first: the rest waits for later persists.
    */
   private compactSegments() {
     const dead = (s: Segment) => s.size - s.live
-    const current = this.current
-    // (a current segment that is mostly garbage, e.g. after many persists in develop, is closed for
-    // writes and compacted like the others)
-    if (
-      current &&
-      dead(current) > COMPACT_MIN_BYTES &&
-      dead(current) > current.size * SEGMENT_GARBAGE_SHARE
-    )
-      this.current = undefined
+    let budget = 2 * this.segmentMax
+    const chosen = new Set<Segment>()
+    const choose = (s: Segment) => {
+      // (the first always: a segment written before the cap may hold more than the budget)
+      if (s.live > 0 && s.live > budget && chosen.size) return
+      chosen.add(s)
+      budget -= s.live
+    }
+    // (the current segment stays below the cap: it is compacted once it is full and closed)
     const others = this.segments.filter((s) => s !== this.current)
-    const chosen = new Set(others.filter((s) => dead(s) > s.size * SEGMENT_GARBAGE_SHARE))
-    const kept = others.filter((s) => !chosen.has(s))
-    if (kept.length > MAX_SEGMENTS)
-      for (const s of kept.sort((a, b) => a.size - b.size).slice(0, kept.length - MAX_SEGMENTS / 2))
-        chosen.add(s)
+    for (const s of others
+      .filter((s) => dead(s) > s.size * SEGMENT_GARBAGE_SHARE)
+      .sort((a, b) => dead(b) - dead(a)))
+      choose(s)
+    const small = others.filter((s) => !chosen.has(s) && s.size < this.segmentMax)
+    if (small.length > MAX_SEGMENTS)
+      for (const s of small
+        .sort((a, b) => a.size - b.size)
+        .slice(0, small.length - MAX_SEGMENTS / 2))
+        choose(s)
     if (!chosen.size) return
     // (the current segment is created only when there is something to copy: dropping empty
     // segments writes nothing)
