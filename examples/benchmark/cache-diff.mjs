@@ -4,6 +4,7 @@
 //
 //   node cache-diff.mjs [--layout single,partitioned] [--posts 3000] [--edits 10]
 //                       [--edit post,title,tag,date] [--dir path] [--keep] [--json out.json]
+//                       [--overlay]
 //
 // Per layout, in a copy of this site (--dir, default a temporary directory; deleted unless --keep):
 // a cold build, a build with nothing changed, then --edits builds that each edit one post. --edit
@@ -14,9 +15,13 @@
 //   - date:  makes it the newest post (shifts every list page above it)
 //
 // Before and after every build, .cache and public are snapshotted by stat (path -> ino, size,
-// mtime in ns): a path that appears is created, one whose ino, size or mtime changed is modified
-// (overlayfs copies the whole file up, also when it is rewritten in place or renamed over), one
-// that disappears is deleted (a whiteout: no bytes). "Changed" is created + modified bytes, per
+// mtime in ns): a path that appears is created, one whose ino, size or mtime changed is modified,
+// one that disappears is deleted. That is what a file-level sync (rsync, rclone, aws s3 sync)
+// transfers. An image layer can hold more: overlayfs copies a file up when it is opened for
+// writing, also when nothing is written (e.g. the "single" layout's caches.sqlite, whose writes go
+// to its WAL). --overlay (Linux, root) measures the layers themselves: every build runs in an
+// overlay mount of the site stacked on the earlier builds' upper directories, and a build's
+// changes are the files in its upper directory (whiteouts: deleted, no bytes). "Changed" is created + modified bytes, per
 // directory, per store of .cache and per top-level directory of public (in --json); "stack" is the sum of every build's changed bytes, cold build
 // included (what a pile of layers holds); "live" is what is on disk after the last build.
 import { spawnSync } from "node:child_process"
@@ -37,6 +42,7 @@ function parseArgs(argv) {
     dir: undefined,
     keep: false,
     json: undefined,
+    overlay: false,
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -52,6 +58,7 @@ function parseArgs(argv) {
     else if (arg === "--dir") opts.dir = path.resolve(value())
     else if (arg === "--keep") opts.keep = true
     else if (arg === "--json") opts.json = path.resolve(value())
+    else if (arg === "--overlay") opts.overlay = true
     else usage(`unknown argument ${arg}`)
   }
   for (const l of opts.layouts)
@@ -65,7 +72,7 @@ function parseArgs(argv) {
 
 function usage(problem) {
   console.error(
-    `${problem}\nusage: node cache-diff.mjs [--layout single,partitioned] [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json]`,
+    `${problem}\nusage: node cache-diff.mjs [--layout single,partitioned] [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json] [--overlay]`,
   )
   process.exit(2)
 }
@@ -224,6 +231,103 @@ const totals = (snap) => {
   return { bytes, files: snap.size }
 }
 
+// --- overlay layers (--overlay) ---------------------------------------------------------------
+
+function run(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" })
+  if (result.status !== 0)
+    throw new Error(`${command} ${args.join(" ")} failed: ${result.stderr || result.error}`)
+}
+
+/**
+ * Image layers of a site: the site's files are moved into a base directory, and `push()` mounts a
+ * new layer at the site's path (on top of the base and the earlier layers, like a RUN step on the
+ * previous image). The site keeps its path, so absolute paths in the cache stay the same.
+ */
+function overlayLayers(dir) {
+  const base = `${dir}.layers/base`
+  fs.mkdirSync(path.dirname(base), { recursive: true })
+  fs.renameSync(dir, base)
+  fs.mkdirSync(dir)
+  const uppers = []
+  let mounted = false
+  const unmount = () => {
+    if (mounted) run("umount", [dir])
+    mounted = false
+  }
+  return {
+    push() {
+      unmount()
+      const n = uppers.length
+      const upper = `${dir}.layers/upper-${n}`
+      const work = `${dir}.layers/work-${n}`
+      fs.mkdirSync(upper)
+      fs.mkdirSync(work)
+      const lower = [...uppers].reverse().concat(base).join(":")
+      run("mount", [
+        "-t",
+        "overlay",
+        "overlay",
+        "-o",
+        `lowerdir=${lower},upperdir=${upper},workdir=${work}`,
+        dir,
+      ])
+      mounted = true
+      uppers.push(upper)
+      return upper
+    },
+    close() {
+      unmount()
+    },
+    remove() {
+      unmount()
+      fs.rmSync(`${dir}.layers`, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+/**
+ * What a layer's upper directory holds of `sub` (.cache or public), as a diff against `before` (the
+ * merged view before the build): its files were created or copied up (modified), its whiteouts
+ * (character devices 0/0) deleted files
+ */
+function layerDiff(upper, sub, before, groupOf) {
+  const total = emptyDiff()
+  const groups = {}
+  const changed = []
+  const add = (rel, kind, size) => {
+    const group = (groups[groupOf(rel)] ??= emptyDiff())
+    for (const d of [total, group]) {
+      d[kind] += size
+      if (kind !== "deleted") d.files++
+    }
+    if (kind !== "deleted") changed.push({ path: rel, kind, bytes: size })
+  }
+  const walk = (dir, rel) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch (e) {
+      if (e.code === "ENOENT") return
+      throw e
+    }
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name)
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(abs, relPath)
+      else if (entry.isCharacterDevice()) {
+        // (a whiteout of a directory: everything below it is gone)
+        for (const [p, s] of before)
+          if (p === relPath || p.startsWith(`${relPath}/`)) add(p, "deleted", s.size)
+      } else add(relPath, before.has(relPath) ? "modified" : "created", fs.lstatSync(abs).size)
+    }
+  }
+  walk(path.join(upper, sub), "")
+  changed.sort((a, b) => b.bytes - a.bytes)
+  return { ...total, groups, largest: changed.slice(0, 8) }
+}
+
 // --- the run ----------------------------------------------------------------------------------
 
 function runLayout(opts, layout) {
@@ -231,6 +335,7 @@ function runLayout(opts, layout) {
     ? path.join(opts.dir, layout)
     : fs.mkdtempSync(path.join(os.tmpdir(), `cache-diff-${layout}-`))
   prepareSite(dir, opts.posts)
+  const layers = opts.overlay ? overlayLayers(dir) : undefined
   const cacheDir = path.join(dir, ".cache")
   const publicDir = path.join(dir, "public")
   let snaps = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
@@ -245,6 +350,8 @@ function runLayout(opts, layout) {
   ]
   try {
     for (const step of steps) {
+      // (the edit is part of the build's layer, like a COPY of the sources before the RUN)
+      const upper = layers?.push()
       const label = step.n === undefined ? step.label : editPost(dir, step.n, step.kind, opts.posts)
       const seconds = build(dir, layout)
       const next = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
@@ -252,8 +359,12 @@ function runLayout(opts, layout) {
         label,
         kind: step.kind,
         seconds: Number(seconds.toFixed(2)),
-        cache: diff(snaps.cache, next.cache, storeOf),
-        public: diff(snaps.public, next.public, publicGroupOf),
+        cache: upper
+          ? layerDiff(upper, ".cache", snaps.cache, storeOf)
+          : diff(snaps.cache, next.cache, storeOf),
+        public: upper
+          ? layerDiff(upper, "public", snaps.public, publicGroupOf)
+          : diff(snaps.public, next.public, publicGroupOf),
       }
       builds.push(result)
       snaps = next
@@ -262,7 +373,9 @@ function runLayout(opts, layout) {
       )
     }
   } finally {
-    if (!opts.keep && !opts.dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (opts.keep || opts.dir) layers?.close()
+    else if (layers) layers.remove()
+    else fs.rmSync(dir, { recursive: true, force: true })
   }
   const sum = (key) => builds.reduce((s, b) => s + changedBytes(b[key]), 0)
   return {
@@ -300,7 +413,9 @@ function table(rows) {
 function report(opts, results) {
   const out = []
   for (const r of results) {
-    out.push(`\n${r.layout}, ${opts.posts} posts`)
+    out.push(
+      `\n${r.layout}, ${opts.posts} posts (${opts.overlay ? "image layers, overlayfs" : "changed files by stat: what a file sync transfers"})`,
+    )
     out.push(
       table([
         ["build", "s", ".cache changed", "files", "deleted", ...STORES, "public changed"],

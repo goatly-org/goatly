@@ -281,11 +281,11 @@ builder that keeps them, the default logfile store fits best: an incremental bui
 25 MB index (then reads the records it needs) and usually writes only the changed records and an
 index log entry (all live records and a new index when it compacts the file, and a new index when
 the index log gets long), with no required native dependency and the lowest peak PSS. When the
-cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
-archive), each store's single data file changes on every build, so (almost) the whole store is
-transferred: 485 MB with the logfile store and 591 MB with SQLite (unless you use
-[`cacheLayout: "partitioned"`](#cachelayout-partitioned), below). Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
+cache has to travel to the next build, each store's single data file changes on every build, so
+(almost) the whole store is transferred: 485 MB with the logfile store and 591 MB with SQLite, and
+the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) on top. The
+[`"partitioned"` layout](#cachelayout-partitioned) below avoids that where the transfer works file by
+file. Like Gatsby,
 little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
 skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
 and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
@@ -294,60 +294,90 @@ adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 #### `cacheLayout: "partitioned"`
 
-When `.cache` travels with the image layers, the `"partitioned"` layout keeps what an incremental
-build changes in new or small files, so a layer diff of `.cache` carries little more than what
-changed:
+The `"partitioned"` layout lays `.cache` out for caches that travel between builds file by file: an
+incremental build writes what changed into new files and rewrites only small manifests. Files of
+earlier builds are only read, and deleted when they are merged or compacted.
 
 ```ts
 // gatsby-config.ts
 export default { cacheLayout: "partitioned" } // or LITTLE_GATSBY_CACHE_LAYOUT=partitioned
 ```
 
-The environment variable takes precedence over the option, so a Dockerfile can set it
-(`ENV LITTLE_GATSBY_CACHE_LAYOUT=partitioned`) without changing the site. Changing the layout
-starts with an empty cache (one cold build).
+```bash
+gatsby build --docker   # the same for one build
+```
 
-| `.cache` of the benchmark site, 3,000 posts | `"single"` | `"partitioned"` |
-| ------------------------------------------- | ---------: | --------------: |
-| Files after a cold build                    |         21 |             275 |
-| Changed files, build with nothing changed   |      24 MB |         0.03 MB |
-| Changed files, build with one post edited   |      24 MB |          2.5 MB |
+`gatsby build --docker` takes precedence over the environment variable, which takes precedence over
+the option. Changing the layout starts with an empty cache (one cold build).
 
-"Changed files" is the size of the files a build created or modified, which is what a new layer
-carries (overlayfs copies a whole file up when any byte of it changes, also when it is rewritten
-with the same content). Build times were about the same in both layouts.
+How `.cache` gets to the next build decides which layout fits:
+
+| How `.cache` travels                                                                                                               | Layout          | What is transferred                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------- |
+| BuildKit cache mounts (`.cache` and `public`) on a builder that keeps them                                                         | `"single"`      | nothing: the files stay on the builder                      |
+| File-level sync: rsync, rclone, `aws s3 sync`, restic, borg                                                                        | `"partitioned"` | about what the build changed                                |
+| Each build stacked on the previous image (`FROM <previous image>`, then `RUN gatsby build`)                                        | `"partitioned"` | each build's layer holds about what it changed              |
+| `COPY --from=<previous image> /app/.cache`, a cache mount exported as an archive, `actions/cache`, `--cache-to type=registry\|gha` | either          | all of `.cache`: a copy, an archive or a layer of all of it |
+
+BuildKit's registry and GitHub Actions caches (`--cache-to type=registry|gha`) reuse a layer only when
+its inputs did not change, and the sources of a site do, so the layer of `gatsby build` is built
+again each time, without the cache: they don't carry `.cache` to the next build in either layout.
+
+Stacked images keep every file a build replaced in the layers below it: the image grows by each
+build's layer and Docker allows about 125 layers. Squash it from time to time, e.g. every 50
+builds or when the image gets twice as large as `.cache` and `public` (`du -sb .cache public`): build
+from the base image again and copy `.cache` and `public` of the last image in one `COPY --from`.
+
+What incremental builds of the benchmark site change in `.cache`, measured as image layers (each
+build runs in an overlayfs mount stacked on the earlier builds, with
+[`cache-diff.mjs`](examples/benchmark/cache-diff.mjs) `--overlay`). A body edit appends to a post, a
+title edit also changes the list and tag pages that show it:
+
+| Per build, `.cache` layer                  | 3,000 posts: `"single"` | `"partitioned"` | 20,000 posts: `"single"` | `"partitioned"` |
+| ------------------------------------------ | ----------------------: | --------------: | -----------------------: | --------------: |
+| Nothing changed                            |                 57.1 MB |         0.03 MB |                   348 MB |         0.07 MB |
+| One post's body edited (mean)              |                 57.1 MB |         0.14 MB |                   348 MB |         0.31 MB |
+| One post's title edited (mean)             |                 57.1 MB |         0.17 MB |                   348 MB |         0.42 MB |
+| Stack after a cold build and 11 / 7 builds |                  686 MB |           49 MB |                  2.78 GB |          320 MB |
+| `.cache` after the last build              |                 57.8 MB |         47.9 MB |                   352 MB |          318 MB |
+
+In the `"single"` layout every layer holds the whole `.cache`: SQLite opens `caches.sqlite` for
+writing on every build, and overlayfs copies a file into the layer when it is opened for writing,
+even if nothing is written to it. A file-level sync of the `"single"` layout transfers less (about 22
+MB per edit at 3,000 posts), as it compares sizes and times. In the `"partitioned"` layout both are
+the same. `node cache-diff.mjs [--posts N] [--edits N] [--edit post,title,tag,date] [--overlay]` in
+`examples/benchmark` measures them (`--overlay`: Linux, as root). Build times were about the same in
+both layouts.
 
 What the layout changes:
 
 - **Node datastore** (logfile store, `logFileDataStore({ segmented: true })`): a run appends its
-  records to a new segment file of its own (`.cache/data/logfile/segment-*`). Segments of earlier
-  runs are only read, never written or truncated. Each `persist()` writes its index changes to a
-  new `index-log-*` file, and the index snapshot is rewritten only when the log gets long. Instead
-  of copying the whole store, compaction copies the live records of a segment that is more than half
-  garbage into the current one and deletes it (deleting a file costs a layer almost nothing), and
-  merges the smallest segments when there are more than 64.
-- **Plugin cache**: 64 SQLite databases (`.cache/caches-db/part-*.sqlite`, chosen by a hash of the
-  cache name and key) instead of `caches.sqlite`, plus a small `meta.sqlite` for the runs. A build
-  opens a partition only for the keys it reads, and opens it for writing only when it writes one of
-  its keys. It uses a rollback journal instead of WAL, so no `-wal`/`-shm` files are left, and a run
-  is committed with one row in `meta.sqlite`: its writes still become permanent together with its
-  nodes. Each connection gets a small page cache (64 KB), so the memory use is the same as with one
-  database. A thread keeps the partitions it uses open (up to 65 files; it closes the least
-  recently used ones when it can't open more, or beyond `LITTLE_GATSBY_CACHE_OPEN_PARTITIONS`).
-  Writing many entries (a cold build) is a little slower.
+  records to segment files of its own (`.cache/data/logfile/segment-*`, at most 64 MB each).
+  Segments of earlier runs are only read, never written or truncated. Each `persist()` writes its
+  index changes to a new `index-log-*` file, and the index snapshot is rewritten only when the log
+  gets long. Compaction copies the live records of segments that are more than half garbage into
+  the current one and deletes them, and merges the smallest segments when there are more than 64,
+  copying at most 128 MB per build.
+- **Plugin cache**: each build writes the entries it sets or deletes (and the caches it resets) into
+  a new SQLite file (`.cache/caches-lsm/run-*.sqlite`), and `meta.sqlite` lists the files. A read
+  looks into the newest file that may have the key (each thread keeps a compact hash filter per
+  file). Uncommitted files are deleted by the next start: a run's writes still become permanent
+  together with its nodes, as in the `"single"` layout, and query workers see each other's writes.
+  Files are merged in size tiers at the end of a build (when there are more than 12, or a file is at
+  least a quarter of the next older one's size), so a build sometimes rewrites a few small files
+  and, rarely (once the plugin cache grew by about a quarter), the whole plugin cache. A listed file
+  that is missing or damaged (e.g. a sync that stopped halfway) turns its entries and those of older
+  files into misses, with a warning: plugins then do that work again.
 - **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
-  split into 64 partition files per map. A partition file is named after its content and written
-  only when the content changed; a small `head.json` is written last and lists them. A build that
-  stops before its head is written leaves the previous state intact.
+  split into partition files of about 256 KB (at least 64 per map). A partition file is named after
+  its content and written only when the content changed; a small `head.json` is written last and
+  lists them. A build that stops before its head is written leaves the previous state intact.
 
 In both layouts, the other small state files and the files of the SSR bundle (`.cache/page-ssr`,
 built next to it and then moved in) are only written when their content changed.
 
 The [SQLite datastore](packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
 in either layout: use the default logfile store with `"partitioned"`.
-
-An edit changes the plugin cache partitions of the keys plugins write for it (four with
-`gatsby-transformer-remark`), each about 1/64 of the plugin cache.
 
 ### Data from an API
 
