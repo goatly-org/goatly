@@ -20,6 +20,7 @@ import {
   fieldSelectorToPath,
   getValueAt,
   normalizeSort,
+  clearQueryEngineCaches,
   setSlimNodesBudget,
 } from "../src/node/schema/query-engine"
 import { buildObjectType } from "../src/node/schema/type-builders"
@@ -306,6 +307,53 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     expect(
       await ids(`{ allQ(filter: { bodyLength: { lt: 100 } }) { nodes { id } } }`, "allQ"),
     ).toEqual(["q-2"])
+  })
+
+  it("keeps ids and links of nodes, however long", async () => {
+    const { createNode } = actionsFor("src")
+    const long = (n: number) => `${"x".repeat(1100)}-${n}`
+    await createNode(node("P", long(1), { n: 51, tag: "long", body: body(51), author: "a1" }))
+    await createNode(node("P", long(2), { n: 50, tag: "long", body: body(50), author: "a1" }))
+    expect(await ids(`{ allP(sort: { n: DESC }, limit: 3) { nodes { id } } }`)).toEqual([
+      long(1),
+      long(2),
+      "p-5",
+    ])
+    expect(await ids(`{ allP(filter: { tag: { eq: "long" } }) { nodes { id } } }`)).toEqual([
+      long(1),
+      long(2),
+    ])
+  })
+
+  it("keeps the slim nodes of unchanged types across a cache clear that asks for it", async () => {
+    expect(await ids(`{ allP(sort: { n: DESC }, limit: 1) { nodes { id } } }`)).toEqual(["p-5"])
+    clearQueryEngineCaches({ keepSlimNodes: true })
+    const scans = countScans()
+    expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
+    expect(scans).toEqual([])
+    clearQueryEngineCaches()
+    expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
+    expect(scans).toEqual(["P"])
+  })
+
+  it("frees the memory of changed types for others, and tries again", async () => {
+    const shapes = (type: string) => [
+      `{ ${type}(sort: { n: DESC }, limit: 1) { nodes { id } } }`,
+      `{ ${type}(sort: { n: ASC }, limit: 1) { nodes { id } } }`,
+    ]
+    // (room for the slim nodes of one of the two types, about 3 KB each)
+    setSlimNodesBudget(5_000)
+    try {
+      for (const query of shapes("allP")) await runGql(query)
+      const { createNode } = actionsFor("src")
+      await createNode(node("P", "p-9", { n: 9, tag: "t1", body: body(9), author: "a1" }))
+      // P changed: its slim nodes no longer count, Q gets the memory
+      const scans = countScans()
+      for (const query of shapes("allQ")) await runGql(query)
+      expect(scans.filter((t) => t === "Q")).toEqual(["Q"])
+    } finally {
+      setSlimNodesBudget(128 * 1024 * 1024)
+    }
   })
 
   it("follows node changes, and scans per shape when over the memory budget", async () => {

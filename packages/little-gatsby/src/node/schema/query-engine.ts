@@ -507,7 +507,9 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
  */
 export function clearQueryEngineCaches(options: { keepSlimNodes?: boolean } = {}) {
   const kept = options.keepSlimNodes
-    ? [...slimSets].filter(([type, set]) => !set.tooLarge && set.stamp === typesStamp([type]))
+    ? [...slimSets].filter(
+        ([type, set]) => set.tooLarge === undefined && set.stamp === typesStamp([type]),
+      )
     : []
   indexCache.clear()
   resultCache.clear()
@@ -1003,7 +1005,13 @@ function lazyPositions(typeNames: string[]): Required<LazyIds> {
 /** top-level strings from this length on are left out of slim nodes (e.g. a post's HTML) */
 const SLIM_OMIT_LENGTH = 1024
 /** slim sets of a thread take at most about this much memory (estimated), else types are scanned */
-let SLIM_BUDGET = Number(process.env.LITTLE_GATSBY_SLIM_NODES_MB ?? 128) * 1024 * 1024
+let SLIM_BUDGET = slimBudgetMb(process.env.LITTLE_GATSBY_SLIM_NODES_MB) * 1024 * 1024
+function slimBudgetMb(value: string | undefined): number {
+  const mb = Number(value ?? 128)
+  return Number.isFinite(mb) && mb >= 0 ? mb : 128
+}
+/** fields the engine reads from every node it gets: never left out */
+const SLIM_KEEP = new Set(["id", "parent", "children", "internal"])
 
 /** (tests) the memory for slim nodes in bytes */
 export function setSlimNodesBudget(bytes: number) {
@@ -1019,8 +1027,11 @@ export function setSlimNodesBudget(bytes: number) {
  */
 type SlimSet = {
   stamp: string
-  /** over the budget: the type is scanned for each view set (until the data changes) */
-  tooLarge?: true
+  /**
+   * Over the budget, with `slimBytes` at this value: the type is scanned for each view set until
+   * its data changes or the other sets take less memory
+   */
+  tooLarge?: number
   ids: string[]
   nodes: any[]
   /** position → the fields left out of that node */
@@ -1046,11 +1057,16 @@ function approxSize(value: unknown, depth = 0): number {
 function slimSetOf(type: string): SlimSet | undefined {
   const stamp = typesStamp([type])
   const cached = slimSets.get(type)
-  if (cached && cached.stamp === stamp) return cached.tooLarge ? undefined : cached
-  if (cached) {
-    slimBytes -= cached.bytes
-    slimSets.delete(type)
+  if (cached && cached.stamp === stamp) {
+    if (cached.tooLarge === undefined) return cached
+    if (slimBytes >= cached.tooLarge) return undefined
   }
+  // (sets of changed types are released first: their memory is free for this one)
+  for (const [t, set] of slimSets)
+    if (t === type || set.stamp !== typesStamp([t])) {
+      slimBytes -= set.bytes
+      slimSets.delete(t)
+    }
   const set: SlimSet = { stamp, ids: [], nodes: [], omitted: new Map(), bytes: 0 }
   for (const node of getDataStore().iterateNodesByType(type)) {
     let slim: any = node
@@ -1058,7 +1074,8 @@ function slimSetOf(type: string): SlimSet | undefined {
     let size = 0
     for (const key in node) {
       const value = (node as any)[key]
-      if (typeof value === "string" && value.length >= SLIM_OMIT_LENGTH) (omitted ??= []).push(key)
+      if (typeof value === "string" && value.length >= SLIM_OMIT_LENGTH && !SLIM_KEEP.has(key))
+        (omitted ??= []).push(key)
       else size += 24 + approxSize(value)
     }
     if (omitted) {
@@ -1076,7 +1093,7 @@ function slimSetOf(type: string): SlimSet | undefined {
       // (the scan so far is lost: views are built with their own scans)
       slimSets.set(type, {
         stamp,
-        tooLarge: true,
+        tooLarge: slimBytes,
         ids: [],
         nodes: [],
         omitted: new Map(),
