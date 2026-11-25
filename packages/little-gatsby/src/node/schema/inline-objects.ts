@@ -16,6 +16,23 @@ const trackedNodes = new WeakSet<object>()
  */
 const rootFreeResolvers = new WeakSet<Function>()
 
+/**
+ * Built-in resolvers that read nothing of their source but its own field (`source[fieldName]`):
+ * `@link` and `@dateformat` without `from` and without a resolver of their own field. The query
+ * engine may pass them a node without its other (large) fields.
+ */
+const ownFieldResolvers = new WeakSet<Function>()
+
+export function ownField<F extends Function>(resolve: F): F {
+  ownFieldResolvers.add(resolve)
+  return resolve
+}
+
+/** whether a field resolver (or no resolver: the default one) reads only its own field */
+export function readsOwnFieldOnly(resolve: unknown): boolean {
+  return resolve == null || (typeof resolve === "function" && ownFieldResolvers.has(resolve))
+}
+
 /** marks a built-in resolver as one that never calls `findRootNodeAncestor` */
 export function rootFree<F extends Function>(resolve: F): F {
   rootFreeResolvers.add(resolve)
