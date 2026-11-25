@@ -24,7 +24,7 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, getCacheRun, openPluginCache } from "../cache"
+import { commitCacheRun, openPluginCache, withPermanentCacheWrites } from "../cache"
 import {
   createQueryWorkers,
   mergeRunResults,
@@ -178,22 +178,26 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const tStatic = performance.now()
   const staticResults = new Map<string, unknown>()
   const staticQueries = [...state.staticQueryComponents.values()]
-  await mapLimit(staticQueries, 16, async (sq) => {
-    const result = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
-    if (result.errors?.length) {
-      queryErrors++
-      reporter.error({
-        id: "95313",
-        context: {
-          sourceMessage: `Error in static query in ${sq.componentPath}:\n${result.errors.map((e) => e.message).join("\n")}`,
-        },
+  // (what their resolvers write to the plugin cache is permanent once written, as with the page
+  // queries below: sourcing is over)
+  await withPermanentCacheWrites(() =>
+    mapLimit(staticQueries, 16, async (sq) => {
+      const result = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
+      if (result.errors?.length) {
+        queryErrors++
+        reporter.error({
+          id: "95313",
+          context: {
+            sourceMessage: `Error in static query in ${sq.componentPath}:\n${result.errors.map((e) => e.message).join("\n")}`,
+          },
+        })
+      }
+      staticResults.set(sq.hash, result.data)
+      await writeJson(path.join(publicDir, "page-data", "sq", "d", `${sq.hash}.json`), {
+        data: result.data,
       })
-    }
-    staticResults.set(sq.hash, result.data)
-    await writeJson(path.join(publicDir, "page-data", "sq", "d", `${sq.hash}.json`), {
-      data: result.data,
-    })
-  })
+    }),
+  )
   activity.setStatus(`${staticQueries.length} queries`)
   activity.end()
   timings.staticQueries = performance.now() - tStatic
@@ -435,8 +439,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
     // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
     const sitePageNodes = sitePageNodesCreated()
-    // the plugin cache writes so far become permanent with these nodes (later ones, also the
-    // workers', are logged under the next run id and committed by the final persistState)
+    // the plugin cache writes so far become permanent with these nodes (the main thread's later
+    // ones outside withPermanentCacheWrites are logged under the next run id until the final
+    // persistState; the workers' are permanent once written: they can't write nodes, so their
+    // queries' writes are derived from these, see bootstrapWorker)
     await commitCacheRun(() => ds.persist!())
     // the workers rebuild the schema from the same nodes: give them the inference results
     const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
@@ -490,8 +496,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           inferenceFile: inference ? inferenceFile : undefined,
           renderer: getRendererDescriptor() ?? null,
           sitePageNodes: withSitePages,
-          // (the current run: a second pass logs under the run its persist started)
-          cacheRun: getCacheRun(),
         },
         { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
       )
@@ -521,7 +525,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
       )
     if (again) {
-      // (the first pass's plugin cache writes become permanent with these nodes, as above)
+      // (the main thread's plugin cache writes since become permanent with these nodes, as above)
       await commitCacheRun(() => ds.persist!())
       res = mergeRunResults(res, await runWorkers(res.deferred, true))
     }
@@ -616,10 +620,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
-    await mapLimit(queryPages, 64, async (page) => {
-      results.set(page.path, await runPageQuery(page))
-      progress.tick()
-    })
+    // (their plugin cache writes are permanent once written, like the query workers', also
+    // what else the main thread writes meanwhile, e.g. Vite plugins while bundling: sourcing is
+    // over, see withPermanentCacheWrites)
+    await withPermanentCacheWrites(() =>
+      mapLimit(queryPages, 64, async (page) => {
+        results.set(page.path, await runPageQuery(page))
+        progress.tick()
+      }),
+    )
     progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
     timings.pageQueries = (parallel ? timings.pageQueries! : 0) + performance.now() - tQueries
@@ -662,7 +671,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       let resultJson = results.get(page.path) ?? readCachedResult(publicDir, page.path)
       if (resultJson === undefined) {
         // the cached result is gone: run the query after all
-        resultJson = await runPageQuery(page)
+        resultJson = await withPermanentCacheWrites(() => runPageQuery(page))
         nextState.pages[page.path] = htmlDigest(page, nextQueries.pages[page.path]!.r)
       }
       results.delete(page.path)

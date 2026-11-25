@@ -30,7 +30,11 @@ import { isSerializable, sanitize } from "./utils/serializable"
  * nodes persisted after the write are on disk (`commitCacheRun`: what is written while they are
  * being written is logged under the next run id). The next run reverts what was never committed
  * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
- * restores. Query workers log their writes under the main thread's run.
+ * restores. What `gatsby build`'s query workers write (also while they start: `bootstrapWorker`)
+ * and what its static and page queries write in the main thread is permanent once written (query
+ * workers never log, nor does the main thread while it runs them: `withPermanentCacheWrites`):
+ * sourcing is over then, and resolvers write memos of node contents, which must hold up in a later
+ * run with changed nodes anyway.
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
@@ -116,8 +120,8 @@ interface CacheBackend {
    */
   startRun(): number
   /**
-   * the run the writes are logged under until it is committed (query workers: the main thread's),
-   * undefined: writes are permanent once written
+   * the run the writes are logged under until it is committed (outside `withPermanentCacheWrites`),
+   * undefined: writes are permanent once written (e.g. query workers)
    */
   run: number | undefined
   /**
@@ -141,6 +145,12 @@ const SCHEMA_VERSION = 2
  * (A new record gets a larger rowid than all others: rowids are in the order of the writes.)
  */
 const FIRST_RECORDS = "SELECT min(rowid) FROM cache_undo GROUP BY name, key"
+
+/**
+ * `withPermanentCacheWrites` scopes running in this thread: while there are any, writes are not
+ * logged under the run (read when they are written to SQLite)
+ */
+let permanentScopes = 0
 
 class SqliteBackend implements CacheBackend {
   private db: SqliteDb
@@ -197,6 +207,11 @@ class SqliteBackend implements CacheBackend {
     this.newRunStmt = db.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
     // (AUTOINCREMENT keeps the largest id in sqlite_sequence: the rows are not needed)
     this.oldRunsStmt = db.prepare("DELETE FROM cache_runs WHERE id < ?")
+  }
+
+  /** the run a write made now is logged under (undefined: permanent once written) */
+  private loggedRun(): number | undefined {
+    return permanentScopes ? undefined : this.run
   }
 
   /** a new run id, larger than all before (in a transaction) */
@@ -311,7 +326,7 @@ class SqliteBackend implements CacheBackend {
 
   reset(name: string) {
     this.flush()
-    const run = this.run
+    const run = this.loggedRun()
     if (run === undefined) this.resetStmt.run(name)
     else
       transaction(this.db, () => {
@@ -339,7 +354,7 @@ class SqliteBackend implements CacheBackend {
     }
     let failures = 0
     let first: { name: string; key: string; error: unknown } | undefined
-    const run = this.run
+    const run = this.loggedRun()
     for (const r of rows) {
       try {
         // (logged first: a write whose previous state could not be logged is not made)
@@ -760,16 +775,6 @@ export function startCacheRun(): number {
   return reverted
 }
 
-/** query workers: logs their writes under the main thread's run (`getCacheRun()` there) */
-export function setCacheRun(run: number | undefined) {
-  if (run !== undefined) getBackend(cacheRoot).run = run
-}
-
-/** the run the writes to the current cache root are logged under */
-export function getCacheRun(): number | undefined {
-  return backends.get(cacheRoot)?.run
-}
-
 /**
  * Persists the run's nodes with `persist` and then makes the plugin cache writes made before the
  * call permanent (main thread). A datastore takes its snapshot when persist() is called, so what is
@@ -784,6 +789,33 @@ export async function commitCacheRun(persist?: () => unknown): Promise<void> {
   // (writes what was buffered meanwhile, under the new run)
   persistCaches()
   if (run !== undefined) backends.get(cacheRoot)?.commitRun(run)
+}
+
+/**
+ * Runs `fn` with the plugin cache writes made meanwhile not logged: they are permanent once written
+ * (main thread; query workers never log, see `bootstrapWorker`). For `gatsby build`'s static and
+ * page queries: the undo log keeps state that describes the nodes (a source plugin's sync token)
+ * from getting ahead of the nodes the next run restores, and a build's sourcing is over when its
+ * queries run. What resolvers write is a memo of node contents (gatsby-transformer-remark keys its
+ * ASTs by content digest and checks the digests of the files they used): it must already hold up in
+ * a later run whose nodes changed, so one written by a failed run is no different, and reverting it
+ * only makes the next build transform again. Everything else the thread writes meanwhile is not
+ * logged either (e.g. a Vite plugin while bundling runs next to the page queries). Not for develop:
+ * sourcing (refreshes, refetches) can run while its queries do. A key the run wrote before (logged)
+ * still goes back to its state before the run. Scopes may overlap: logging resumes when the last
+ * one has ended.
+ */
+export async function withPermanentCacheWrites<T>(fn: () => Promise<T>): Promise<T> {
+  // (the buffered writes were made before: logged under the run)
+  if (permanentScopes === 0) persistCaches()
+  permanentScopes++
+  try {
+    return await fn()
+  } finally {
+    // (what the scopes buffered is written before logging resumes)
+    if (permanentScopes === 1) persistCaches()
+    permanentScopes--
+  }
 }
 
 /**

@@ -21,8 +21,6 @@ export interface QueryWorkerData {
   renderer: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes: boolean
-  /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
-  cacheRun?: number
 }
 
 export interface WorkerRenderJob {
@@ -154,7 +152,6 @@ async function main(data: QueryWorkerData) {
       inferenceFile: data.inferenceFile,
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
-      cacheRun: data.cacheRun,
     })
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes

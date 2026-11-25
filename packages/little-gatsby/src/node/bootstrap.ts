@@ -9,7 +9,6 @@ import {
   getCache,
   openPluginCache,
   setCacheRoot,
-  setCacheRun,
   startCacheRun,
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
@@ -399,7 +398,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
-  // permanent with its nodes (persistState).
+  // permanent with its nodes (persistState), except those of gatsby build's query workers and of
+  // its queries in the main thread (withPermanentCacheWrites).
   const reverted = startCacheRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
@@ -579,8 +579,6 @@ export async function bootstrapWorker(options: {
   renderer?: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes?: boolean
-  /** the main thread's plugin cache run: the worker's writes become permanent with it */
-  cacheRun?: number
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -593,7 +591,13 @@ export async function bootstrapWorker(options: {
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
-  setCacheRun(options.cacheRun)
+  // (the worker's plugin cache writes are permanent once written, not logged: it can't write nodes,
+  // so its queries' writes are derived from the nodes the main thread persisted for it, which a
+  // failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit and
+  // createSchemaCustomization write what the main thread's wrote before those nodes were persisted,
+  // from the same remote state unless that changed in between: gatsby-source-wordpress stores the
+  // md5 of the remote schema, which decides between a full and a delta fetch next time. A
+  // successful build kept such a write before too, and Gatsby's workers write it to its cache.)
   const quiet = reporter.silent
   reporter.silent = true
   try {

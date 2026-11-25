@@ -16,7 +16,9 @@ type CacheModule = typeof import("../src/node/cache")
 
 /**
  * A run's plugin cache writes become permanent when the run commits (after its nodes were
- * persisted); the next run's start reverts the writes of a run that did not.
+ * persisted); the next run's start reverts the writes of a run that did not. Query workers and
+ * `withPermanentCacheWrites` (gatsby build's queries in the main thread) don't log: their writes are
+ * permanent once written.
  */
 describe("plugin cache runs", () => {
   let dir: string
@@ -62,16 +64,23 @@ describe("plugin cache runs", () => {
     db.close()
     return n
   }
-  const runIds = () => {
+  const runIds = (): number[] => {
     const db = raw()
     const ids = db.prepare("SELECT id FROM cache_runs").all()
     db.close()
     return ids.map((row: { id: number }) => row.id)
   }
+  /** the runs that have log records */
+  const undoRuns = (): number[] => {
+    const db = raw()
+    const runs = db.prepare("SELECT DISTINCT run FROM cache_undo ORDER BY run").all()
+    db.close()
+    return runs.map((row: { run: number }) => row.run)
+  }
 
   it("reverts what a run that did not commit wrote: overwritten values, deletes and new keys", async () => {
     expect(cache.startCacheRun()).toBe(0)
-    expect(cache.getCacheRun()).toBeTypeOf("number")
+    expect(runIds()).toHaveLength(1)
     const a = cache.getCache("plugin-a")
     await a.set("token", 1)
     await a.set("deleted", "old")
@@ -113,7 +122,8 @@ describe("plugin cache runs", () => {
     await a.set("before", 1)
     await cache.commitCacheRun()
     expect(undoRecords()).toBe(0)
-    // e.g. what the query workers write after build/index.ts committed, before the final commit
+    // e.g. what onPostBuild writes after build/index.ts committed for the query workers, before
+    // the final commit
     await a.set("before", 2)
     await a.set("after", 1)
     next()
@@ -137,21 +147,23 @@ describe("plugin cache runs", () => {
     next()
 
     cache.startCacheRun()
-    const run = cache.getCacheRun()!
+    const [run] = runIds()
     const a = cache.getCache("plugin-a")
     await a.set("key", "before")
     await a.set("new", "before")
     await cache.commitCacheRun(async () => {
-      // written while the nodes are persisted (not in them): logged under the next run, which the
-      // query workers get too
-      expect(cache.getCacheRun()).toBeGreaterThan(run)
+      // written while the nodes are persisted (not in them): logged under the next run
+      const [next] = runIds()
+      expect(next).toBeGreaterThan(run!)
       await a.set("key", "during")
       await a.set("during", 1)
       cache.persistCaches()
+      expect(undoRuns()).toEqual([run, next])
     })
     expect(await get("plugin-a", "key")).toBe("during")
     // (cache_runs keeps the latest id only)
-    expect(runIds()).toEqual([cache.getCacheRun()])
+    expect(runIds()).toHaveLength(1)
+    expect(undoRuns()).toEqual(runIds())
     next()
 
     expect(cache.startCacheRun()).toBe(2)
@@ -188,7 +200,7 @@ describe("plugin cache runs", () => {
   it("a commit that can't start a new run commits nothing: a later commit commits all writes", async () => {
     const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
     cache.startCacheRun()
-    const run = cache.getCacheRun()
+    const run = runIds()
     const a = cache.getCache("plugin-a")
     await a.set("key", "before")
     // (allocating a run id fails, as with a lock held past the busy timeout)
@@ -200,7 +212,9 @@ describe("plugin cache runs", () => {
       await a.set("key", "during")
     })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not start a new run: locked"))
-    expect(cache.getCacheRun()).toBe(run)
+    // (the write made while the nodes were persisted is logged under the same run)
+    expect(runIds()).toEqual(run)
+    expect(undoRuns()).toEqual(run)
     expect(undoRecords()).toBe(1)
     db.exec("DROP TRIGGER fail")
     db.close()
@@ -259,22 +273,23 @@ describe("plugin cache runs", () => {
     await cache.commitCacheRun()
     next()
 
+    // run 2 (process A) and run 3 (process B, started next to A before A wrote anything); neither
+    // commits
+    const a = await otherConnection()
+    a.startCacheRun()
+    const [run2] = runIds()
     cache.startCacheRun()
-    const run2 = cache.getCacheRun()!
-    await cache.getCache("plugin-a").set("key", "run 2")
-    await cache.getCache("plugin-a").set("new", "run 2")
-    next()
-    // a second run that has not committed either (as when a run starts next to a live one;
-    // allocated by hand here)
-    const db = raw()
-    const run3 = db.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id").get().id
-    db.close()
-    expect(run3).toBeGreaterThan(run2)
-    cache.setCacheRun(run3)
-    expect(cache.getCacheRun()).toBe(run3)
+    const [run3] = runIds()
+    expect(run3).toBeGreaterThan(run2!)
+    await a.getCache("plugin-a").set("key", "run 2")
+    await a.getCache("plugin-a").set("new", "run 2")
+    a.persistCaches()
     await cache.getCache("plugin-a").set("key", "run 3")
     await cache.getCache("plugin-a").set("new", "run 3")
     await cache.getCache("plugin-a").set("newer", "run 3")
+    cache.persistCaches()
+    expect(undoRuns()).toEqual([run2, run3])
+    a.closeCaches()
     next()
 
     expect(cache.startCacheRun()).toBe(3)
@@ -337,38 +352,131 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-b", "key")).toBe("b")
   })
 
-  it("the writes of query workers are reverted and committed with the main thread's run", async () => {
+  // (what this shows: a connection that never started a run doesn't log its set, del and reset.
+  // That query workers are such connections, i.e. that bootstrapWorker gives them no run, is
+  // pinned end to end by "keeps what the queries of a failed build wrote in query workers" in
+  // plugin-cache.e2e.test.ts)
+  it("the writes of query workers are permanent once written", async () => {
     cache.startCacheRun()
-    const run = cache.getCacheRun()
-    await cache.getCache("plugin-a").set("main", 1)
-    // a query worker: logs under the run the main thread passed it
+    const main = cache.getCache("plugin-a")
+    await main.set("main", 1)
+    await main.set("shared", "main")
+    await main.set("deleted", "main")
+    await cache.getCache("plugin-b").set("key", "main")
+    // the persist before the query workers start
+    await cache.commitCacheRun()
+    // e.g. Vite plugins while the workers run the page queries
+    await main.set("main", 2)
+    // a query worker: a connection of its own, which never starts a run
     const worker = await otherConnection()
-    worker.setCacheRun(run)
-    expect(worker.getCacheRun()).toBe(run)
-    await worker.getCache("plugin-a").set("worker", 1)
+    const workerCache = worker.getCache("plugin-a")
+    await workerCache.set("worker", 1)
+    await workerCache.set("shared", "worker")
+    await workerCache.del("deleted")
+    await worker.getCache("plugin-b").reset()
+    // (the worker's "finish")
     worker.persistCaches()
     worker.closeCaches()
     // the build fails before its final commit
     next()
+
+    // (only the main thread's write after the commit)
+    expect(cache.startCacheRun()).toBe(1)
+    expect(await get("plugin-a", "main")).toBe(1)
     expect(await get("plugin-a", "worker")).toBe(1)
-    next()
+    expect(await get("plugin-a", "shared")).toBe("worker")
+    expect(await get("plugin-a", "deleted")).toBeUndefined()
+    expect(await get("plugin-b", "key")).toBeUndefined()
+  })
 
-    expect(cache.startCacheRun()).toBe(2)
-    const run2 = cache.getCacheRun()
-    expect(await get("plugin-a", "main")).toBeUndefined()
-    expect(await get("plugin-a", "worker")).toBeUndefined()
-    const worker2 = await otherConnection()
-    worker2.setCacheRun(run2)
-    await worker2.getCache("plugin-a").set("worker", 2)
-    // (the worker's "finish")
-    worker2.persistCaches()
-    // the main thread's final persistState
+  it("withPermanentCacheWrites: what is written meanwhile is permanent, the writes before and after are logged", async () => {
+    cache.startCacheRun()
+    await cache.getCache("plugin-a").set("key", "committed")
+    await cache.getCache("plugin-a").set("deleted", "committed")
+    await cache.getCache("plugin-b").set("key", "committed")
     await cache.commitCacheRun()
-    worker2.closeCaches()
     next()
 
-    expect(cache.startCacheRun()).toBe(0)
-    expect(await get("plugin-a", "worker")).toBe(2)
+    cache.startCacheRun()
+    const a = cache.getCache("plugin-a")
+    // e.g. sourceNodes and createPages (still buffered when the queries start)
+    await a.set("token", "sourced")
+    await a.set("key", "sourced")
+    const result = await cache.withPermanentCacheWrites(async () => {
+      // (the writes before were written, logged)
+      expect(undoRecords()).toBe(2)
+      await a.set("memo", 1)
+      // (a key the run wrote before: goes back to its state before the run)
+      await a.set("key", "queried")
+      await a.del("deleted")
+      await cache.getCache("plugin-b").reset()
+      // (also what the write-behind writes meanwhile: 500 entries)
+      for (let i = 0; i < 600; i++) await a.set(`memo-${i}`, i)
+      return "result"
+    })
+    expect(result).toBe("result")
+    // written when the scope ended (another connection sees it), not logged
+    expect(await (await otherConnection()).getCache("plugin-a").get("memo")).toBe(1)
+    expect(undoRecords()).toBe(2)
+    // e.g. onPostBuild
+    await a.set("memo", 2)
+    await a.set("after", 1)
+    // the build fails before its final commit
+    next()
+
+    expect(cache.startCacheRun()).toBe(4)
+    expect(await get("plugin-a", "token")).toBeUndefined()
+    expect(await get("plugin-a", "key")).toBe("committed")
+    expect(await get("plugin-a", "after")).toBeUndefined()
+    expect(await get("plugin-a", "memo")).toBe(1)
+    expect(await get("plugin-a", "memo-599")).toBe(599)
+    expect(await get("plugin-a", "deleted")).toBeUndefined()
+    expect(await get("plugin-b", "key")).toBeUndefined()
+  })
+
+  it("withPermanentCacheWrites: logging resumes when the last of overlapping scopes has ended", async () => {
+    cache.startCacheRun()
+    const a = cache.getCache("plugin-a")
+    let release!: () => void
+    const outer = cache.withPermanentCacheWrites(
+      () => new Promise<void>((resolve) => (release = resolve)),
+    )
+    await cache.withPermanentCacheWrites(async () => {
+      await a.set("inner", 1)
+    })
+    // (the outer scope is still running)
+    await a.set("between", 1)
+    cache.persistCaches()
+    expect(undoRecords()).toBe(0)
+    release()
+    await outer
+    await a.set("after", 1)
+    cache.persistCaches()
+    expect(undoRecords()).toBe(1)
+    // a scope whose function throws ends too
+    const failing = cache.withPermanentCacheWrites(async () => {
+      await a.set("thrown", 1)
+      throw new Error("query failed")
+    })
+    await expect(failing).rejects.toThrow("query failed")
+    await a.set("after a throw", 1)
+    // a commit in a scope: logging resumes under the new run
+    await cache.withPermanentCacheWrites(async () => {
+      await a.set("committed", 1)
+      await cache.commitCacheRun()
+      await a.set("committed", 2)
+    })
+    await a.set("after the commit", 1)
+    next()
+
+    expect(cache.startCacheRun()).toBe(1)
+    expect(await get("plugin-a", "inner")).toBe(1)
+    expect(await get("plugin-a", "between")).toBe(1)
+    expect(await get("plugin-a", "thrown")).toBe(1)
+    expect(await get("plugin-a", "after")).toBe(1)
+    expect(await get("plugin-a", "after a throw")).toBe(1)
+    expect(await get("plugin-a", "committed")).toBe(2)
+    expect(await get("plugin-a", "after the commit")).toBeUndefined()
   })
 
   it("without a database (entries kept in memory), runs are not logged", async () => {
@@ -377,7 +485,6 @@ describe("plugin cache runs", () => {
     fs.mkdirSync(path.join(dir, "caches.sqlite"))
     cache.setCacheRoot(dir)
     expect(cache.startCacheRun()).toBe(0)
-    expect(cache.getCacheRun()).toBeUndefined()
     await cache.getCache("plugin-a").set("key", 1)
     await cache.commitCacheRun()
     expect(await get("plugin-a", "key")).toBe(1)

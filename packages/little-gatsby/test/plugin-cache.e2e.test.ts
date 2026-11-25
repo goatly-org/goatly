@@ -1,10 +1,11 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
+import { freePort, waitForOutput } from "./e2e-helpers"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -311,7 +312,10 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
   })
 })
 
-/** a plugin that writes to the cache in createPages (main thread) and in a resolver (query workers) */
+/**
+ * a plugin that writes to the cache in createPages and onPostBuild (main thread) and in a resolver
+ * (static query: main thread, page queries: query workers or the main thread)
+ */
 const WRITER = `
 const fs = require("fs")
 const path = require("path")
@@ -321,14 +325,17 @@ const log = (entry) =>
   fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
 
 exports.onPluginInit = async ({ cache }) => {
-  log({ api: "onPluginInit", pages: await cache.get("pages"), resolved: await cache.get("resolved-1") })
+  if (!isMainThread) return
+  const keys = ["pages", "resolved-1", "resolved-0", "postBuild"]
+  const [pages, page, staticQuery, postBuild] = await Promise.all(keys.map((key) => cache.get(key)))
+  log({ api: "onPluginInit", pages, page, staticQuery, postBuild })
 }
 exports.createSchemaCustomization = ({ actions }) => {
   actions.createTypes("type Query { resolved(i: Int!): String }")
 }
 exports.createResolvers = ({ createResolvers, cache }) => {
   createResolvers({ Query: { resolved: { resolve: async (_, { i }) => {
-    log({ api: "resolver", mainThread: isMainThread })
+    log({ api: "resolver", i, mainThread: isMainThread })
     await cache.set("resolved-" + i, run)
     return run
   } } } })
@@ -339,12 +346,17 @@ exports.createPages = async ({ actions, cache }) => {
   const component = path.resolve("src/templates/page.js")
   for (let i = 1; i <= 4; i++) actions.createPage({ path: "/p/" + i, component, context: { i, run } })
 }
-exports.onPostBuild = () => {
-  if (process.env.CACHE_PROBE_FAIL) throw new Error("cache-probe: failing build")
+exports.onPostBuild = async ({ cache }) => {
+  await cache.set("postBuild", run)
+  if (process.env.CACHE_PROBE_FAIL) {
+    // (after the cache's write-behind (2 s) committed it)
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    throw new Error("cache-probe: failing build")
+  }
 }
 `
 
-describe("e2e: plugin cache writes of query workers", () => {
+describe("e2e: plugin cache writes of queries", () => {
   let site: string
   beforeAll(() => {
     site = createSite({
@@ -354,9 +366,10 @@ describe("e2e: plugin cache writes of query workers", () => {
         version: "1.0.0",
       }),
       "plugins/cache-writer/gatsby-node.js": WRITER,
-      "src/templates/page.js": `import { graphql } from "gatsby"
+      "src/templates/page.js": `import { graphql, useStaticQuery } from "gatsby"
 export default function Page({ data }) {
-  return <p>{data.resolved}</p>
+  const staticData = useStaticQuery(graphql\`{ resolved(i: 0) }\`)
+  return <p>{data.resolved + staticData.resolved}</p>
 }
 export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
 `,
@@ -390,26 +403,101 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
       .map((line) => JSON.parse(line))
       .filter((entry) => entry.run === run)
 
-  it("reverts what the query workers of a failed build wrote, keeps what was committed before", () => {
+  /** where the resolver ran for each `i` (0: the static query) */
+  const resolvers = (run: string) =>
+    Object.fromEntries(
+      trace(run)
+        .filter((entry) => entry.api === "resolver")
+        .map((entry) => [entry.i, entry.mainThread]),
+    )
+
+  it("keeps what the queries of a failed build wrote in query workers", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
-    // the next build fails after its query workers wrote to the cache
+    // the next build fails after its queries wrote to the cache
     const failed = build("2", { CACHE_PROBE_FAIL: "1" })
     expect(failed.status, failed.output).not.toBe(0)
-    const resolvers = trace("2").filter((entry) => entry.api === "resolver")
-    expect(resolvers.map((entry) => entry.mainThread)).toEqual([false, false, false, false])
+    expect(resolvers("2")).toEqual({ 0: true, 1: false, 2: false, 3: false, 4: false })
 
     const next = build("3")
     expect(next.status, next.output).toBe(0)
-    // createPages wrote before the nodes for the workers were persisted: committed with them
+    // createPages wrote before the nodes for the workers were persisted: committed with them. The
+    // queries' writes are permanent once written, onPostBuild's is reverted.
     expect(trace("3").find((entry) => entry.api === "onPluginInit")).toEqual({
       run: "3",
       api: "onPluginInit",
       pages: "2",
-      resolved: "1",
+      page: "2",
+      staticQuery: "2",
+      postBuild: "1",
     })
     expect(next.output).toContain(
-      "Reverted 4 plugin cache entries written after the last run that saved its nodes",
+      "Reverted 1 plugin cache entry written after the last run that saved its nodes",
+    )
+  })
+
+  it("keeps what the queries of a failed build wrote in the main thread, reverts the rest", () => {
+    const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
+    const first = build("4", mainThread)
+    expect(first.status, first.output).toBe(0)
+    const failed = build("5", { ...mainThread, CACHE_PROBE_FAIL: "1" })
+    expect(failed.status, failed.output).not.toBe(0)
+    expect(resolvers("5")).toEqual({ 0: true, 1: true, 2: true, 3: true, 4: true })
+
+    const next = build("6", mainThread)
+    expect(next.status, next.output).toBe(0)
+    // nothing was persisted before the queries: createPages' write is reverted too
+    expect(trace("6").find((entry) => entry.api === "onPluginInit")).toEqual({
+      run: "6",
+      api: "onPluginInit",
+      pages: "4",
+      page: "5",
+      staticQuery: "5",
+      postBuild: "4",
+    })
+    expect(next.output).toContain(
+      "Reverted 2 plugin cache entries written after the last run that saved its nodes",
+    )
+  })
+
+  it("reverts what develop's queries wrote when it stopped without saving its nodes", async () => {
+    const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
+    const first = build("7", mainThread)
+    expect(first.status, first.output).toBe(0)
+    const port = await freePort()
+    const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
+      cwd: site,
+      stdio: "pipe",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", CACHE_PROBE_RUN: "8" },
+    })
+    const exited = new Promise((resolve) => child.once("exit", resolve))
+    try {
+      // (the static query ran while it started)
+      await waitForOutput(child, "/___graphql", "dev server")
+      const res = await fetch(`http://127.0.0.1:${port}/page-data/p/1/page-data.json`)
+      expect((await res.json()).result.data).toEqual({ resolved: "8" })
+      // (after the cache's write-behind (2 s) committed the queries' writes)
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+    } finally {
+      // a crash: its nodes are not saved
+      child.kill("SIGKILL")
+      await exited
+    }
+    expect(resolvers("8")).toEqual({ 0: true, 1: true })
+
+    const next = build("9", mainThread)
+    expect(next.status, next.output).toBe(0)
+    // (unlike gatsby build's: a refresh can source nodes while develop's queries run)
+    expect(trace("9").find((entry) => entry.api === "onPluginInit")).toEqual({
+      run: "9",
+      api: "onPluginInit",
+      pages: "7",
+      page: "7",
+      staticQuery: "7",
+      postBuild: "7",
+    })
+    expect(next.output).toContain(
+      "Reverted 3 plugin cache entries written after the last run that saved its nodes",
     )
   })
 })
