@@ -12,6 +12,8 @@ import { hashString, QUERY_STATE_VERSION, type QueryState } from "./incremental"
  *
  * - Partition files are immutable and content-addressed (`nodes-07-<hash>.json`): new content goes
  *   to a new file, an unchanged partition is not touched.
+ * - A map has a power of two of partitions (at least 64), about 256 KB each: the count follows the
+ *   map's size (see `targetBytes`), a change of it writes every partition again under a new head.
  * - The head lists the partition files and is written last (tmp + rename): until then the previous
  *   head and the files it lists are intact, so a crash leaves the previous state.
  * - Files the head does not list are deleted after it is written (by the next completed write when
@@ -19,16 +21,47 @@ import { hashString, QUERY_STATE_VERSION, type QueryState } from "./incremental"
  * - Reading verifies every listed file against the hash in its name. Any problem: no state.
  */
 
-/** partitions per map: a changed entry rewrites about 1/64 of the map */
-export const PARTITION_COUNT = 64
+/** the fewest partitions per map; their count is a power of two (a changed entry rewrites one) */
+export const MIN_PARTITION_COUNT = 64
+/** (indexes in file names have at most 4 hex digits) */
+const MAX_PARTITION_COUNT = 1 << 16
 const HEAD_FILE = "head.json"
-const PARTITION_FILE = /^([a-z]+)-([0-9a-f]{2})-([0-9a-f]{16})\.json$/
+const PARTITION_FILE = /^([a-z]+)-([0-9a-f]{2,4})-([0-9a-f]{16})\.json$/
+
+/**
+ * The partition size a map aims at, so a changed entry rewrites about this much however large the
+ * map grows. The count changes (and every partition is written again, once) only when the average
+ * leaves [target / 2, target * 2], to the count that puts it within a factor of √2 of the target
+ * (halfway to either bound): a map that stays near a bound does not switch back and forth.
+ */
+let targetBytes = 256 * 1024
+
+/** @internal (exported for tests) */
+export function setPartitionTargetBytes(bytes: number) {
+  targetBytes = bytes
+}
+
+function isPartitionCount(n: number): boolean {
+  return n >= MIN_PARTITION_COUNT && n <= MAX_PARTITION_COUNT && (n & (n - 1)) === 0
+}
+
+/** @internal (exported for tests) the partition count for `bytes` of a map written with `count` */
+export function partitionCountFor(bytes: number, count: number): number {
+  const average = bytes / count
+  if (average >= targetBytes / 2 && average <= targetBytes * 2) return count
+  let next = MIN_PARTITION_COUNT
+  while (next < MAX_PARTITION_COUNT && bytes / next > targetBytes * Math.SQRT2) next *= 2
+  return next
+}
 
 interface Partition {
   /** in the map's order */
   keys: string[]
   values: unknown[]
   name: string
+  bytes: number
+  /** the content until it is written */
+  data?: string
 }
 /**
  * The partitions each map (by directory) was last written with. A partition with the same keys and
@@ -43,20 +76,19 @@ function sameItems(a: unknown[], b: unknown[]): boolean {
   return true
 }
 
-/**
- * Writes the partitions of `entries` that do not exist yet; returns their names by partition (null:
- * no entries). Keys are sorted within a partition: the same entries give the same files whatever
- * order the map was built in.
- */
-export function writePartitions(
+/** `entries` split into `count` partitions; `previous` are reused, new ones are not written yet */
+function split(
   dir: string,
   map: string,
   entries: Record<string, unknown>,
-): Array<string | null> {
-  const buckets: string[][] = Array.from({ length: PARTITION_COUNT }, () => [])
-  for (const key in entries) buckets[partitionHash(key) % PARTITION_COUNT]!.push(key)
-  const previous = lastWritten.get(path.join(dir, map))
-  const partitions = buckets.map((keys, i): Partition | null => {
+  count: number,
+  previous: Array<Partition | null> | undefined,
+): Array<Partition | null> {
+  const buckets: string[][] = Array.from({ length: count }, () => [])
+  for (const key in entries) buckets[partitionHash(key) % count]!.push(key)
+  if (previous?.length !== count) previous = undefined
+  const digits = Math.max(2, (count - 1).toString(16).length)
+  return buckets.map((keys, i): Partition | null => {
     if (!keys.length) return null
     const values = keys.map((key) => entries[key])
     const before = previous?.[i]
@@ -72,10 +104,39 @@ export function writePartitions(
     const partition: Record<string, unknown> = Object.create(null)
     for (const key of [...keys].sort()) partition[key] = entries[key]
     const data = JSON.stringify(partition)
-    const name = `${map}-${i.toString(16).padStart(2, "0")}-${hashString(data)}.json`
-    writeFileIfChanged(path.join(dir, name), data, { atomic: true, contentAddressed: true })
-    return { keys, values, name }
+    const name = `${map}-${i.toString(16).padStart(digits, "0")}-${hashString(data)}.json`
+    return { keys, values, name, bytes: Buffer.byteLength(data), data }
   })
+}
+
+/**
+ * Writes the partitions of `entries` that do not exist yet; returns their names by partition (null:
+ * no entries). Keys are sorted within a partition: the same entries give the same files whatever
+ * order the map was built in. `previous`: the names the map was last written with, whose count is
+ * kept while the map's size stays in its range (see `targetBytes`).
+ */
+export function writePartitions(
+  dir: string,
+  map: string,
+  entries: Record<string, unknown>,
+  previous?: unknown,
+): Array<string | null> {
+  const last = lastWritten.get(path.join(dir, map))
+  const count =
+    Array.isArray(previous) && isPartitionCount(previous.length)
+      ? previous.length
+      : MIN_PARTITION_COUNT
+  let partitions = split(dir, map, entries, count, last)
+  // (sized by the content being written, before any file is: a cold build of a large site starts
+  // with the right count, and no files of the other count are left)
+  const bytes = partitions.reduce((sum, p) => sum + (p?.bytes ?? 0), 0)
+  const next = partitionCountFor(bytes, count)
+  if (next !== count) partitions = split(dir, map, entries, next, last)
+  for (const p of partitions)
+    if (p?.data !== undefined) {
+      writeFileIfChanged(path.join(dir, p.name), p.data, { atomic: true, contentAddressed: true })
+      delete p.data
+    }
   lastWritten.set(path.join(dir, map), partitions)
   return partitions.map((p) => p?.name ?? null)
 }
@@ -86,9 +147,9 @@ export function readPartitions<T>(
   map: string,
   names: unknown,
 ): Record<string, T> | null {
-  if (!Array.isArray(names) || names.length !== PARTITION_COUNT) return null
+  if (!Array.isArray(names) || !isPartitionCount(names.length)) return null
   const bodies: string[] = []
-  for (let i = 0; i < PARTITION_COUNT; i++) {
+  for (let i = 0; i < names.length; i++) {
     const name: unknown = names[i]
     if (name === null) continue
     const match = typeof name === "string" ? PARTITION_FILE.exec(name) : null
@@ -175,6 +236,7 @@ export function writePartitionedQueryState(
   options: { keepUnlisted?: boolean } = {},
 ) {
   fs.mkdirSync(dir, { recursive: true })
+  const previous = readHead(dir)
   // (the generation changes with every build: in the head only)
   commitHead(
     dir,
@@ -184,8 +246,8 @@ export function writePartitionedQueryState(
       generation: state.generation,
       schemaHash: state.schemaHash,
       nodeCount: state.nodeCount,
-      nodes: writePartitions(dir, "nodes", state.nodes),
-      pages: writePartitions(dir, "pages", state.pages),
+      nodes: writePartitions(dir, "nodes", state.nodes, previous?.nodes),
+      pages: writePartitions(dir, "pages", state.pages, previous?.pages),
     },
     options.keepUnlisted,
   )
@@ -260,7 +322,7 @@ export function writePartitionedHtmlState(dir: string, state: HtmlState) {
   commitHead(dir, {
     version: HTML_HEAD_VERSION,
     ssrHash: state.ssrHash,
-    pages: writePartitions(dir, "pages", state.pages),
+    pages: writePartitions(dir, "pages", state.pages, readHead(dir)?.pages),
   })
   fs.rmSync(path.join(dir, PENDING_FILE), { force: true })
 }
