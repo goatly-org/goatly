@@ -310,8 +310,8 @@ starts with an empty cache (one cold build).
 | `.cache` of the benchmark site, 3,000 posts | `"single"` | `"partitioned"` |
 | ------------------------------------------- | ---------: | --------------: |
 | Files after a cold build                    |         21 |             275 |
-| Changed files, build with nothing changed   |    63.5 MB |         0.03 MB |
-| Changed files, build with one post edited   |    27.6 MB |          2.5 MB |
+| Changed files, build with nothing changed   |      24 MB |         0.03 MB |
+| Changed files, build with one post edited   |      24 MB |          2.5 MB |
 
 "Changed files" is the size of the files a build created or modified, which is what a new layer
 carries (overlayfs copies a whole file up when any byte of it changes, also when it is rewritten
@@ -338,9 +338,10 @@ What the layout changes:
 - **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
   split into 64 partition files per map. A partition file is named after its content and written
   only when the content changed; a small `head.json` is written last and lists them. A build that
-  stops before its head is written leaves the previous state intact. The other small state files
-  are written only when their content changed, and so are the files of the SSR bundle
-  (`.cache/page-ssr`), which is built next to it and then moved in.
+  stops before its head is written leaves the previous state intact.
+
+In both layouts, the other small state files and the files of the SSR bundle (`.cache/page-ssr`,
+built next to it and then moved in) are only written when their content changed.
 
 The [SQLite datastore](packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
 in either layout: use the default logfile store with `"partitioned"`.
