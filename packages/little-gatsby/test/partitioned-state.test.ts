@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
   createQueryState,
   readQueryState,
@@ -11,10 +11,12 @@ import {
 } from "../src/node/build/incremental"
 import {
   markHtmlStatePending,
-  PARTITION_COUNT,
+  MIN_PARTITION_COUNT,
+  partitionCountFor,
   readPartitionedHtmlState,
   readPartitionedQueryState,
   writePartitionedHtmlState,
+  setPartitionTargetBytes,
   writePartitionedQueryState,
   writePartitions,
 } from "../src/node/build/partitioned-state"
@@ -82,8 +84,8 @@ describe("partitioned query state", () => {
     expect(read.nodes["toString"]).toBeUndefined()
     // split into partitions, listed in the head
     const h = head(dir)
-    expect(h.nodes).toHaveLength(PARTITION_COUNT)
-    expect(h.nodes.filter(Boolean).length).toBeGreaterThan(PARTITION_COUNT / 2)
+    expect(h.nodes).toHaveLength(MIN_PARTITION_COUNT)
+    expect(h.nodes.filter(Boolean).length).toBeGreaterThan(MIN_PARTITION_COUNT / 2)
     expect(fs.readdirSync(dir).sort()).toEqual(
       ["head.json", ...h.nodes, ...h.pages].filter(Boolean).sort(),
     )
@@ -220,6 +222,162 @@ describe("partitioned query state", () => {
   })
 })
 
+describe("partition count by size", () => {
+  afterEach(() => setPartitionTargetBytes(256 * 1024))
+  const copy = (state: QueryState) => ({
+    ...state,
+    nodes: { ...state.nodes },
+    pages: { ...state.pages },
+  })
+  /** the bytes of the node map (written with any count) */
+  const nodeBytes = (d: string) =>
+    head(d)
+      .nodes.filter(Boolean)
+      .reduce((sum: number, f: string) => sum + fs.statSync(path.join(d, f)).size, 0)
+  /** every file in `d` is listed by its head */
+  const onlyListed = (d: string) => {
+    const h = head(d)
+    expect(fs.readdirSync(d).sort()).toEqual(
+      ["head.json", ...h.nodes, ...h.pages].filter(Boolean).sort(),
+    )
+  }
+  /** the bytes of the sample state's node map */
+  const sampleNodeBytes = (state: QueryState) => {
+    const d = `${dir}-measure`
+    writePartitionedQueryState(d, state)
+    return nodeBytes(d)
+  }
+
+  it("keeps the count while the average stays in [target / 2, target * 2]", () => {
+    setPartitionTargetBytes(1000)
+    expect(partitionCountFor(0, 64)).toBe(64)
+    expect(partitionCountFor(64 * 2000, 64)).toBe(64)
+    // beyond: the smallest count with partitions of at most √2 × the target
+    expect(partitionCountFor(64 * 2001, 64)).toBe(128)
+    expect(partitionCountFor(64 * 2001 * 2, 64)).toBe(256)
+    expect(partitionCountFor(1000 * 1000, 64)).toBe(1024)
+    expect(partitionCountFor(128 * 500, 128)).toBe(128)
+    expect(partitionCountFor(128 * 499, 128)).toBe(64)
+    expect(partitionCountFor(1000 * 1000, 4096)).toBe(1024)
+    // (never fewer than 64)
+    expect(partitionCountFor(10, 1024)).toBe(64)
+    // a size moving around a boundary: one change, no switching back and forth
+    let count = 64
+    const counts = new Set<number>()
+    for (let i = 0; i < 40; i++) {
+      count = partitionCountFor(64 * 2000 * (1 + ((i % 5) - 1) * 0.01), count)
+      counts.add(count)
+    }
+    expect([...counts]).toEqual([64, 128])
+    expect(count).toBe(128)
+  })
+
+  it.each([64, 128, 1024])("round-trips with %i partitions", (count) => {
+    const state = sampleState(3000, 200)
+    const bytes = sampleNodeBytes(state)
+    // (a target that gives this count for the node map)
+    setPartitionTargetBytes(count === 64 ? 256 * 1024 : (bytes / count / Math.SQRT2) * 1.2)
+    const d = path.join(dir, "state")
+    writePartitionedQueryState(d, state)
+    const h = head(d)
+    expect(h.nodes).toHaveLength(count)
+    const digits = count === 1024 ? 3 : 2
+    for (const name of h.nodes.filter(Boolean))
+      expect(name).toMatch(new RegExp(`^nodes-[0-9a-f]{${digits}}-[0-9a-f]{16}\\.json$`))
+    expect(readPartitionedQueryState(d)).toEqual(copy(state))
+    // (written with that count from the start: no files of another count)
+    onlyListed(d)
+    // the next build (without the partitions this process remembers): the count of its head, no
+    // file written
+    const again = path.join(dir, "again")
+    fs.cpSync(d, again, { recursive: true })
+    const before = snapshot(again)
+    writePartitionedQueryState(again, state)
+    expect(changed(before, snapshot(again))).toEqual([])
+  })
+
+  it("rejects a head whose partition count is not a power of two of at least 64", () => {
+    const state = sampleState()
+    writePartitionedQueryState(dir, state)
+    const h = head(dir)
+    for (const nodes of [[...h.nodes, ...h.nodes.slice(0, 32)], h.nodes.slice(0, 32)]) {
+      fs.writeFileSync(path.join(dir, "head.json"), JSON.stringify({ ...h, nodes }))
+      expect(readPartitionedQueryState(dir)).toBeNull()
+    }
+  })
+
+  it("keeps the state when the count changes, and deletes the old files after the head", async () => {
+    const state = sampleState(3000, 200)
+    const bytes = sampleNodeBytes(state)
+    writePartitionedQueryState(dir, state)
+    const old = head(dir)
+    expect(old.nodes).toHaveLength(64)
+    // the map grew past its range: a crash after the new partitions, before the head
+    setPartitionTargetBytes(bytes / 64 / 4)
+    const names = writePartitions(dir, "nodes", state.nodes, old.nodes)
+    expect(names).toHaveLength(256)
+    expect(readPartitionedQueryState(dir)).toEqual(copy(state))
+    expect(head(dir)).toEqual(old)
+    // the pending state (keepUnlisted): the new count, the old files still there
+    writePartitionedQueryState(dir, { ...state, generation: undefined }, { keepUnlisted: true })
+    expect(head(dir).nodes).toEqual(names)
+    for (const f of old.nodes.filter(Boolean)) expect(fs.existsSync(path.join(dir, f))).toBe(true)
+    // the final state: the old files deleted after its head is written
+    writePartitionedQueryState(dir, { ...state, generation: "gen-2" })
+    expect(head(dir).nodes).toEqual(names)
+    expect(readPartitionedQueryState(dir)).toEqual({ ...copy(state), generation: "gen-2" })
+    onlyListed(dir)
+  })
+
+  it("does not switch back and forth when the map stays near a boundary", async () => {
+    const state = sampleState(3000, 200)
+    const bytes = sampleNodeBytes(state)
+    // just above twice the target with 64 partitions: 128
+    const target = (bytes / 64 / 2) * 0.99
+    setPartitionTargetBytes(target)
+    writePartitionedQueryState(dir, state)
+    expect(head(dir).nodes).toHaveLength(128)
+    // 40% fewer nodes: a fresh choice would be 64, but the average with 128 is still above
+    // target / 2, so it stays 128, and so it does when the nodes come back
+    const smaller = copy(state)
+    for (let i = 0; i < 1200; i++) delete smaller.nodes[`node-${i}`]
+    writePartitionedQueryState(dir, smaller)
+    expect(head(dir).nodes).toHaveLength(128)
+    const smallerBytes = nodeBytes(dir)
+    expect(smallerBytes / 64).toBeLessThan(target * Math.SQRT2)
+    expect(smallerBytes / 128).toBeGreaterThanOrEqual(target / 2)
+    writePartitionedQueryState(dir, state)
+    expect(head(dir).nodes).toHaveLength(128)
+    const before = snapshot(dir)
+    await tick()
+    const edited = copy(state)
+    edited.nodes["node-7"] = ["changed", "A"]
+    writePartitionedQueryState(dir, edited)
+    expect(changed(before, snapshot(dir)).sort()).toEqual([
+      "head.json",
+      expect.stringMatching(/^nodes-/),
+    ])
+  })
+
+  it("sizes the HTML state's pages the same way", () => {
+    const pages = Object.fromEntries(
+      Array.from({ length: 3000 }, (_, i) => [`/p${i}/`, `digest-${i}`]),
+    )
+    setPartitionTargetBytes(JSON.stringify(pages).length / 512)
+    writePartitionedHtmlState(dir, { ssrHash: "s", pages })
+    expect(head(dir).pages).toHaveLength(512)
+    expect(readPartitionedHtmlState(dir)).toEqual({ ssrHash: "s", pages })
+    // (with the default target: back to 64 with the next write)
+    setPartitionTargetBytes(256 * 1024)
+    writePartitionedHtmlState(dir, { ssrHash: "s", pages })
+    expect(head(dir).pages).toHaveLength(64)
+    expect(readPartitionedHtmlState(dir)).toEqual({ ssrHash: "s", pages })
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      ["head.json", ...head(dir).pages.filter(Boolean)].sort(),
+    )
+  })
+})
+
 describe("partitioned HTML state", () => {
   const pages = (count: number) =>
     Object.fromEntries(Array.from({ length: count }, (_, i) => [`/p${i}/`, `digest-${i}`]))
@@ -350,7 +508,7 @@ describe("e2e: build state in the partitioned cache layout", () => {
     const dir = path.join(cacheDir, "data", "query-state")
     const states: Record<string, unknown> = {}
     for (const f of fs.readdirSync(dir))
-      if (/^nodes-[0-9a-f]{2}-[0-9a-f]{16}\.json$/.test(f))
+      if (/^nodes-[0-9a-f]{2,4}-[0-9a-f]{16}\.json$/.test(f))
         Object.assign(states, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")))
     return states
   }
