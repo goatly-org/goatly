@@ -48,7 +48,7 @@ import {
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { clearQueryEngineCaches } from "../schema/query-engine"
+import { clearQueryEngineCaches, clearSlimNodes } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
@@ -162,7 +162,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })
   timings.bootstrap = performance.now() - t0
   segments.until("bootstrap")
-  clearQueryEngineCaches()
+  // (the slim nodes of createPages' queries serve the page queries, unless workers run them)
+  clearQueryEngineCaches({ keepSlimNodes: true })
   store.getState().nodesTouched.clear()
   const state = store.getState()
   const { program, config } = state
@@ -354,6 +355,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     wantParallel = false
   }
+  // (query workers build their own: not kept here meanwhile, nor counted against them)
+  if (wantParallel) clearSlimNodes()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,

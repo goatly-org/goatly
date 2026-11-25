@@ -5,7 +5,7 @@ import { formatDate } from "./date"
 import { getValueAt } from "./query-engine"
 import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
-import { isRootFree, rootFree } from "./inline-objects"
+import { isRootFree, ownField, rootFree } from "./inline-objects"
 
 /** Gatsby's default field resolver – supports `info.from` / `info.fromNode` set by `@proxy`. */
 export const defaultFieldResolver: GraphQLFieldResolver<any, any> = function defaultFieldResolver(
@@ -83,6 +83,7 @@ export function linkResolver(
     })
   }
   // (a root node lookup only with `fromNode`, or in the field's own resolver)
+  if (!options.from && !fieldConfig.resolve) ownField(resolveLink)
   return options.from && options.fromNode ? resolveLink : rootFreeIf(resolveLink, fieldConfig)
 }
 
@@ -130,6 +131,7 @@ function dateResolver(options: any, prevFieldConfig: any) {
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)
     resolve.__lgPassthrough = true
   if (!(options.from && options.fromNode)) rootFreeIf(resolve, prevFieldConfig)
+  if (!options.from && !prevFieldConfig.resolve) ownField(resolve)
   return {
     args: {
       ...prevFieldConfig.args,
