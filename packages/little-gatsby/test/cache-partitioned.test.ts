@@ -3,7 +3,7 @@ import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
-import { spawn, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -441,19 +441,21 @@ describe("partitioned plugin cache", () => {
           await c.getCache("plugin").set(`key-${(run * 37 + i) % 300}`, run)
         await c.getCache("plugin").set(`only-${run}`, run)
       })
-    expect(runFiles()).toHaveLength(8)
+    const merged = runFiles()
+    expect(merged).toHaveLength(8)
     const expected = new Map<string, number>()
     for (let run = 0; run < 8; run++) {
       for (let i = 0; i < 100; i++) expected.set(`key-${(run * 37 + i) % 300}`, run)
       expected.set(`only-${run}`, run)
     }
-    const reader = await proc()
-    reader.openPluginCache()
-    const readAll = async () => {
-      for (const [key, v] of expected) expect(await reader.getCache("plugin").get(key)).toBe(v)
-    }
-    // (every file opened by the reader)
-    await readAll()
+    const readers = [await proc(), await proc()]
+    const warns = readers.map((r) => vi.spyOn(r.reporter, "warn").mockImplementation(() => {}))
+    for (const r of readers) r.openPluginCache()
+    // (lists anew only when a listed file is gone, not because time passed)
+    readers[1]!.setRelistInterval(Infinity)
+    // every file opened by one reader, only the newest by the other (it has listed the others)
+    for (const [key, v] of expected) expect(await readers[0]!.getCache("plugin").get(key)).toBe(v)
+    expect(await readers[1]!.getCache("plugin").get("only-7")).toBe(7)
     const script = `
       process.emitWarning = () => {}
       const cache = await import(${JSON.stringify(distCache)})
@@ -464,46 +466,122 @@ describe("partitioned plugin cache", () => {
       cache.mergeCacheRuns()
       cache.closeCaches()
     `
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "pipe" })
-    let stderr = ""
-    child.stderr.on("data", (d) => (stderr += d))
-    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve))
-    const merging = { done: false }
-    void exited.then(() => (merging.done = true))
-    let rounds = 0
-    while (!merging.done) {
-      // (a fresh reader each round: files opened while the other process deletes them)
-      const fresh = await proc()
-      fresh.openPluginCache()
-      for (const [key, v] of expected) expect(await fresh.getCache("plugin").get(key)).toBe(v)
-      fresh.closeCaches()
-      await readAll()
-      rounds++
-      // (lets the child's exit event in)
-      await new Promise((resolve) => setImmediate(resolve))
-    }
-    expect(await exited, stderr).toBe(0)
-    expect(rounds).toBeGreaterThan(0)
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", script])
+    expect(child.status, String(child.stderr)).toBe(0)
+    // (the files the second reader listed are gone: it lists them anew)
     expect(runFiles()).toHaveLength(1)
-    await readAll()
+    for (const f of merged) expect(fs.existsSync(path.join(lsm, f))).toBe(false)
+    for (const r of readers)
+      for (const [key, v] of expected) expect(await r.getCache("plugin").get(key)).toBe(v)
+    for (const warn of warns) expect(warn).not.toHaveBeenCalled()
   })
 
-  it("a listed file that is missing (a torn copy): its entries are misses, with a warning", async () => {
+  it("a listed file that is missing (a torn copy): its entries and older ones are misses, with a warning", async () => {
     await build(async (c) => {
+      c.setMergePolicy({ maxFiles: 100, ratio: 0 })
       await c.getCache("plugin").set("base", 1)
+      await c.getCache("plugin").set("overwritten", "old")
       for (let i = 0; i < 100; i++) await c.getCache("plugin").set(`filler-${i}`, value(i))
     })
     await build(async (c) => {
-      await c.getCache("plugin").set("newer", 2)
+      c.setMergePolicy({ maxFiles: 100, ratio: 0 })
+      await c.getCache("plugin").set("overwritten", "new")
+    })
+    await build(async (c) => {
+      c.setMergePolicy({ maxFiles: 100, ratio: 0 })
+      await c.getCache("plugin").set("newest", 3)
     })
     const files = manifest().filter((r) => r.committed)
+    expect(files).toHaveLength(3)
     fs.rmSync(path.join(lsm, files[1]!.file))
     const next = await proc()
     const warn = vi.spyOn(next.reporter, "warn").mockImplementation(() => {})
     next.startCacheRun()
-    expect(await next.getCache("plugin").get("newer")).toBeUndefined()
-    expect(await next.getCache("plugin").get("base")).toBe(1)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("is missing"))
+    expect(await next.getCache("plugin").get("newest")).toBe(3)
+    // (not the outdated value of the base)
+    expect(await next.getCache("plugin").get("overwritten")).toBeUndefined()
+    expect(await next.getCache("plugin").get("base")).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("is missing or damaged"))
+    // the next merge unlists it and the older files
+    await next.getCache("plugin").set("after", 4)
+    await next.commitCacheRun()
+    next.mergeCacheRuns()
+    next.finishCaches()
+    expect(committedFiles()).not.toContain(files[0]!.file)
+    expect(committedFiles()).not.toContain(files[1]!.file)
+    expect(runFiles()).not.toContain(files[0]!.file)
+    const again = await proc()
+    const quiet = vi.spyOn(again.reporter, "warn").mockImplementation(() => {})
+    again.startCacheRun()
+    expect(await again.getCache("plugin").get("newest")).toBe(3)
+    expect(await again.getCache("plugin").get("after")).toBe(4)
+    expect(await again.getCache("plugin").get("base")).toBeUndefined()
+    expect(quiet).not.toHaveBeenCalled()
+  })
+
+  for (const [damage, tear] of [
+    ["empty", (file: string) => fs.truncateSync(file, 0)],
+    ["truncated", (file: string) => fs.truncateSync(file, Math.floor(fs.statSync(file).size / 2))],
+    ["not a database", (file: string) => fs.writeFileSync(file, "garbage")],
+  ] as const)
+    it(`a listed file that is ${damage} (a torn copy): misses, with a warning, unlisted by the next merge`, async () => {
+      await build(async (c) => {
+        for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i))
+      })
+      await build(async (c) => {
+        await c.getCache("plugin").set("newer", 2)
+      })
+      const [base] = committedFiles()
+      tear(path.join(lsm, base!))
+      const next = await proc()
+      const warn = vi.spyOn(next.reporter, "warn").mockImplementation(() => {})
+      next.startCacheRun()
+      expect(await next.getCache("plugin").get("newer")).toBe(2)
+      // (a key on a page that is still there may be read before the damage is found)
+      for (let i = 0; i < 300; i++)
+        expect([undefined, value(i)]).toContainEqual(await next.getCache("plugin").get(`key-${i}`))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${base} is missing or damaged`))
+      for (const key of ["key-0", "key-150", "key-299", "missing"])
+        expect(await next.getCache("plugin").get(key)).toBeUndefined()
+      await next.getCache("plugin").set("key-0", "rewritten")
+      await next.commitCacheRun()
+      next.mergeCacheRuns()
+      next.finishCaches()
+      expect(runFiles()).not.toContain(base)
+      expect(committedFiles()).toHaveLength(1)
+      const again = await proc()
+      again.startCacheRun()
+      expect(await again.getCache("plugin").get("newer")).toBe(2)
+      expect(await again.getCache("plugin").get("key-0")).toBe("rewritten")
+      expect(await again.getCache("plugin").get("key-1")).toBeUndefined()
+    })
+
+  it("a merge finds a damaged file that no read did: unlisted with the older ones, the merge goes on", async () => {
+    for (let run = 0; run < 3; run++)
+      await build(async (c) => {
+        c.setMergePolicy({ maxFiles: 100, ratio: 0 })
+        await c.getCache("plugin").set(`key-${run}`, run)
+      })
+    const [oldest, middle] = committedFiles()
+    // (only its first page left: it opens, and its schema reads)
+    fs.truncateSync(path.join(lsm, middle!), 4096)
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    c.startCacheRun()
+    await c.getCache("plugin").set("key-3", 3)
+    await c.commitCacheRun()
+    c.setMergePolicy({ maxFiles: 1 })
+    c.mergeCacheRuns()
+    c.setMergePolicy()
+    c.finishCaches()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${middle} is missing or damaged`))
+    expect(runFiles()).toHaveLength(1)
+    expect(runFiles()).not.toContain(oldest)
+    const next = await proc()
+    next.startCacheRun()
+    expect(await next.getCache("plugin").get("key-2")).toBe(2)
+    expect(await next.getCache("plugin").get("key-3")).toBe(3)
+    expect(await next.getCache("plugin").get("key-0")).toBeUndefined()
   })
 
   it("a start removes unlisted run files and merge outputs once they are old", async () => {
@@ -545,6 +623,38 @@ describe("partitioned plugin cache", () => {
     expect(next.startCacheRun()).toBe(0)
     expect(await next.getCache("plugin").get("key")).toBe("second")
     expect(await next.getCache("plugin").get("during")).toBe(1)
+  })
+
+  it("a start that fails: the run is started at the first write, and committed", async () => {
+    await build(async (c) => {
+      await c.getCache("plugin").set("old", 1)
+    })
+    const { DatabaseSync } = require("node:sqlite")
+    const meta = new DatabaseSync(path.join(lsm, "meta.sqlite"))
+    meta.exec("CREATE TRIGGER fail BEFORE INSERT ON cache_runs BEGIN SELECT RAISE(ABORT, 'x'); END")
+    meta.close()
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    expect(c.startCacheRun()).toBe(0)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not start its run"))
+    const fixed = new DatabaseSync(path.join(lsm, "meta.sqlite"))
+    fixed.exec("DROP TRIGGER fail")
+    fixed.close()
+    // (also for the query workers, which get the run before the main thread wrote)
+    const run = c.getCacheRun()
+    expect(run).toBeDefined()
+    const w = await worker(c)
+    await w.getCache("plugin").set("worker", 3)
+    w.persistCaches()
+    await c.getCache("plugin").set("new", 2)
+    await c.commitCacheRun()
+    c.finishCaches()
+    expect(warn).toHaveBeenCalledTimes(1)
+    const next = await proc()
+    next.startCacheRun()
+    expect(await next.getCache("plugin").get("old")).toBe(1)
+    expect(await next.getCache("plugin").get("new")).toBe(2)
+    expect(await next.getCache("plugin").get("worker")).toBe(3)
   })
 
   it("a commit that fails: the next start discards the run", async () => {

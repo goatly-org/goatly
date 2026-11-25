@@ -646,6 +646,8 @@ class MemoryBackend implements CacheBackend {
  *   a quarter of the next older one, or there are more than `MERGE.maxFiles`, the two are merged
  *   into a new file and deleted. A merge into the base (a rewrite of the whole cache) only happens
  *   once newer files reach about a quarter of it.
+ * - a listed file that is missing or damaged (a torn copy of `.cache`) is left out with the older
+ *   files, so no outdated value is read: their keys are misses, and the next merge unlists them.
  * - the threads share the run's file (busy timeout), with a rollback journal: no `-wal`/`-shm`
  *   files, and the `-journal` of a write is deleted at its commit.
  */
@@ -681,7 +683,12 @@ const OPEN_ROW_SQL = `SELECT value, tombstone FROM cache WHERE name = ?1 AND key
 const runFileName = (run: number) => `run-${run}.sqlite`
 
 /** how often reads look for files other processes committed or merged (ms) */
-const RELIST_MS = 1000
+let RELIST_MS = 1000
+
+/** @internal (tests) how often reads list the files, `undefined`: the default */
+export function setRelistInterval(ms = 1000) {
+  RELIST_MS = ms
+}
 
 /** removes a run file and what SQLite may have left next to it (fails silently: Windows, EBUSY) */
 function removeRunFile(file: string) {
@@ -712,11 +719,30 @@ function countEntries(file: string): number {
   }
 }
 
-/** a listed file that is missing (e.g. merged by another process, or a torn restore) */
+/**
+ * a listed file that is missing (e.g. merged by another process, or a torn restore) or damaged
+ * (an empty or partly copied file)
+ */
 class MissingFile extends Error {
   constructor(readonly file: string) {
     super(`missing plugin cache file ${file}`)
   }
+}
+
+/**
+ * whether a read failed because the file is not a complete run file (empty, truncated, not a
+ * database), not for a reason that may pass (out of file descriptors, a lock): SQLITE_CORRUPT,
+ * SQLITE_NOTADB, SQLITE_IOERR_SHORT_READ, or a missing table (`errcode`: node, `errno`: Bun)
+ */
+function isDamaged(e: unknown): boolean {
+  const code = Number((e as any)?.errcode ?? (e as any)?.errno)
+  if (code === 522) return true
+  const primary = code & 0xff
+  return (
+    primary === 11 ||
+    primary === 26 ||
+    (primary === 1 && /no such table/.test(String((e as Error)?.message)))
+  )
 }
 
 /** a run of this thread that is not committed: its file is written by this and other threads */
@@ -874,15 +900,19 @@ class RunFile {
     readonly bytes: number,
   ) {}
 
-  private connection(): SqliteDb {
-    if (this.db) return this.db
-    let db: SqliteDb
+  /** runs a read of the file: a missing or damaged one throws `MissingFile` */
+  private read<T>(fn: (db: SqliteDb) => T): T {
     try {
-      db = openSqlite(this.file, true)
+      return fn(this.connection())
     } catch (e) {
-      if (!fs.existsSync(this.file)) throw new MissingFile(path.basename(this.file))
+      if (isDamaged(e) || !fs.existsSync(this.file)) throw new MissingFile(path.basename(this.file))
       throw e
     }
+  }
+
+  private connection(): SqliteDb {
+    if (this.db) return this.db
+    const db = openSqlite(this.file, true)
     // the shared lock is kept after the first read: nobody writes the file again, and taking it
     // for each read costs as much as the lookup itself
     try {
@@ -894,14 +924,13 @@ class RunFile {
 
   /** the entry's row (`value`, `tombstone`), undefined: not in the file */
   row(name: string, key: string): any {
-    this.rowStmt ??= this.connection().prepare(ROW_SQL)
-    return this.rowStmt.get(name, key) ?? undefined
+    return this.read((db) => (this.rowStmt ??= db.prepare(ROW_SQL)).get(name, key) ?? undefined)
   }
 
   /** whether the file may have an entry with this `partitionHash` (also deleted) */
   mayHave(hash: number): boolean {
     if (!this.hashes) {
-      const rows = this.connection().prepare("SELECT name, key FROM cache").all()
+      const rows = this.read((db) => db.prepare("SELECT name, key FROM cache").all())
       const hashes = new Uint32Array(rows.length)
       for (let i = 0; i < rows.length; i++) hashes[i] = partitionHash(rows[i].name, rows[i].key)
       this.hashes = hashes.sort()
@@ -920,12 +949,20 @@ class RunFile {
   /** whether the file's runs reset cache `name` (its entries in older files are gone) */
   wasReset(name: string): boolean {
     this.resetNames ??= new Set(
-      this.connection()
-        .prepare("SELECT name FROM cache_resets")
-        .all()
-        .map((row: any) => row.name as string),
+      this.read((db) => db.prepare("SELECT name FROM cache_resets").all()).map(
+        (row: any) => row.name as string,
+      ),
     )
     return this.resetNames.has(name)
+  }
+
+  /** whether every page of the file can be read (reads all of it) */
+  intact(): boolean {
+    try {
+      return this.read((db) => db.prepare("PRAGMA quick_check").get().quick_check === "ok")
+    } catch (e) {
+      return !(e instanceof MissingFile)
+    }
   }
 
   close() {
@@ -947,7 +984,10 @@ class RunFilesBackend extends BufferedBackend {
   /** the committed files, newest first (the last one: the base) */
   private files: RunFile[] = []
   private byName = new Map<string, RunFile>()
-  /** files missing from a current list: left out until the manifest no longer lists them */
+  /**
+   * listed files found missing or damaged: left out, with the older files, until the manifest no
+   * longer lists them (a merge drops them)
+   */
   private lost = new Set<string>()
   /** `PRAGMA data_version` of `meta` when the files were listed */
   private metaVersion: number | undefined
@@ -955,6 +995,10 @@ class RunFilesBackend extends BufferedBackend {
   private listChanged = false
   /** when a read last checked whether the list changed (`performance.now()`) */
   private checked = -Infinity
+  /** a start that failed: the main thread starts the run at the first write (`ensureRun`) */
+  private unstarted = false
+  /** when `ensureRun` may try again (`performance.now()`): each try may wait the busy timeout */
+  private retryAt = 0
   private stmts: Record<
     | "metaVersion"
     | "list"
@@ -1040,10 +1084,14 @@ class RunFilesBackend extends BufferedBackend {
     }
     const files: RunFile[] = []
     const listed = new Set<string>()
+    // (an older file may hold an outdated value of a key the lost one overwrote: its keys are
+    // misses only when the older files are left out too)
+    let hidden = false
     for (const row of rows) {
       const name = row.file as string
       listed.add(name)
-      if (!row.committed || this.lost.has(name)) continue
+      if (row.committed && this.lost.has(name)) hidden = true
+      if (!row.committed || hidden) continue
       let file = this.byName.get(name)
       if (!file) {
         file = new RunFile(Number(row.run), path.join(this.dir, name), Number(row.bytes ?? 0))
@@ -1078,6 +1126,7 @@ class RunFilesBackend extends BufferedBackend {
 
   startRun(): number {
     this.flush()
+    this.unstarted = true
     let run = 0
     let discarded: string[] = []
     // every run that did not commit is discarded, also one of another process that is still
@@ -1087,6 +1136,7 @@ class RunFilesBackend extends BufferedBackend {
       this.stmts.deleteUncommitted.run()
       run = this.newRun()
     })
+    this.unstarted = false
     for (const r of this.open) r.close()
     this.open = [this.openRun(run)]
     this.writable(false)
@@ -1194,19 +1244,22 @@ class RunFilesBackend extends BufferedBackend {
         return this.lookup(name, key)
       } catch (e) {
         if (!(e instanceof MissingFile)) throw e
-        // merged by another process (maybe again since): listed anew. Missing from a current list
-        // (e.g. a torn copy): dropped, its keys are misses.
-        if (this.refresh()) continue
-        this.lost.add(e.file)
-        this.files = this.files.filter((f) => path.basename(f.file) !== e.file)
-        this.listChanged = true
-        if (!warnedLostFile) {
-          warnedLostFile = true
-          reporter.warn(
-            `The plugin cache file ${e.file} is missing (an incomplete copy of .cache?): its entries are misses`,
-          )
-        }
+        // merged by another process (maybe again since): listed anew. Missing or damaged in a
+        // current list (e.g. a torn copy): left out with the older files, their keys are misses.
+        if (!this.refresh()) this.markLost(e.file)
       }
+    }
+  }
+
+  private markLost(name: string) {
+    this.lost.add(name)
+    this.load()
+    this.listChanged = true
+    if (!warnedLostFile) {
+      warnedLostFile = true
+      reporter.warn(
+        `The plugin cache file ${name} is missing or damaged (an incomplete copy of .cache?): its entries and those of older files are misses`,
+      )
     }
   }
 
@@ -1237,11 +1290,35 @@ class RunFilesBackend extends BufferedBackend {
   }
 
   /**
+   * Starts the run after a start that failed (main thread), without discarding the runs that did
+   * not commit: their files are not read, and the next start discards them. Returns the run.
+   */
+  ensureRun(): number | undefined {
+    if (this.open.length || !this.unstarted || !isMainThread) return this.run
+    if (performance.now() < this.retryAt) return undefined
+    let run = 0
+    try {
+      transaction(this.meta, () => {
+        run = this.newRun()
+      })
+    } catch (e) {
+      this.retryAt = performance.now() + 30_000
+      warnWriteFailure(e)
+      return undefined
+    }
+    this.unstarted = false
+    this.open = [this.openRun(run)]
+    this.writable(false)
+    return run
+  }
+
+  /**
    * The run's file, created if needed (tells the other threads: they look for it again). The main
    * thread creates it when the run starts, so the threads have it open (an empty one is removed
    * by the commit or close).
    */
   private writable(warn = true): OpenRun | undefined {
+    if (!this.open.length) this.ensureRun()
     const current = this.open[0]
     if (!current) {
       if (warn) warnWriteFailure(new Error("no run was started"))
@@ -1279,6 +1356,8 @@ class RunFilesBackend extends BufferedBackend {
     // (bounded: each merge removes a file, unless another process adds more meanwhile)
     for (let i = 0; i < 64; i++) {
       this.load()
+      // (a merge into what is left of the files would drop tombstones that hide older entries)
+      if (this.lost.size && !this.dropLost()) return
       const [newer, older] = this.files
       if (!newer || !older) return
       if (this.files.length <= MERGE.maxFiles && newer.bytes * MERGE.ratio < older.bytes) return
@@ -1287,8 +1366,35 @@ class RunFilesBackend extends BufferedBackend {
   }
 
   /**
+   * Unlists the lost files and the older ones (left out of reads already), so merges go on with
+   * the files after them: the oldest of those becomes the base.
+   */
+  private dropLost(): boolean {
+    const dropped: string[] = []
+    try {
+      transaction(this.meta, () => {
+        let drop = false
+        for (const row of this.stmts.list.all()) {
+          if (!row.committed) continue
+          if (this.lost.has(row.file)) drop = true
+          if (!drop) continue
+          this.stmts.deleteRow.run(row.run)
+          dropped.push(row.file)
+        }
+      })
+    } catch {
+      return false
+    }
+    // (closes them: no longer listed)
+    this.load()
+    for (const name of dropped) removeRunFile(path.join(this.dir, name))
+    return true
+  }
+
+  /**
    * Merges two adjacent files into a new one, listed instead of them in one transaction. `intoBase`:
-   * `older` is the base (tombstones and resets have nothing older to hide). Returns whether it did.
+   * `older` is the base (tombstones and resets have nothing older to hide). Returns whether it did,
+   * or found the list changed or an input lost (the next round goes on from the new list).
    */
   private mergePair(newer: RunFile, older: RunFile, intoBase: boolean): boolean {
     let seq = 0
@@ -1303,8 +1409,12 @@ class RunFilesBackend extends BufferedBackend {
     const out = path.join(this.dir, name)
     const tmp = path.join(this.dir, `${TMP_PREFIX}merge-${newer.run}-${seq}.sqlite`)
     try {
-      // (ATTACH would create a missing one)
-      if (!fs.existsSync(newer.file) || !fs.existsSync(older.file)) return false
+      // (ATTACH would create a missing one. Merged by another process meanwhile: listed anew.)
+      const missing = [newer, older].find((f) => !fs.existsSync(f.file))
+      if (missing) {
+        if (!this.refresh()) this.markLost(path.basename(missing.file))
+        return true
+      }
       const db = openSqlite(tmp)
       try {
         db.exec("PRAGMA journal_mode = OFF")
@@ -1335,7 +1445,11 @@ class RunFilesBackend extends BufferedBackend {
     } catch (e) {
       removeRunFile(tmp)
       if (process.env.LITTLE_GATSBY_VERBOSE) console.warn("could not merge plugin cache files", e)
-      return false
+      // (a damaged input would fail every merge: lost, dropped by the next round)
+      const damaged = isDamaged(e) && [newer, older].find((f) => !f.intact())
+      if (!damaged) return false
+      this.markLost(path.basename(damaged.file))
+      return true
     }
     let swapped = false
     try {
@@ -1653,6 +1767,12 @@ let warnedRunFailure = false
 function warnRunFailure(e: unknown) {
   if (warnedRunFailure) return
   warnedRunFailure = true
+  const message = (e as Error)?.message ?? e
+  if (getEffectiveLayout() === "partitioned")
+    // (the files of runs that did not commit are never read)
+    return reporter.warn(
+      `The plugin cache could not start its run: ${message}. It is started at the first write.`,
+    )
   reporter.warn(
     `The plugin cache could not revert the entries written after the last run that saved its nodes: ${(e as Error)?.message ?? e}. Source plugins may miss content for this run (until \`gatsby clean\`).`,
   )
@@ -1669,8 +1789,9 @@ export function startCacheRun(): number {
   try {
     reverted = backend.startRun()
   } catch (e) {
-    // (e.g. another process held the lock for longer than the busy timeout: this run's writes are
-    // permanent once written then)
+    // (e.g. another process held the lock for longer than the busy timeout: the single layout's
+    // writes are permanent once written then, the partitioned layout starts the run at the first
+    // write)
     backend.run = undefined
     warnRunFailure(e)
     return 0
@@ -1687,7 +1808,9 @@ export function setCacheRun(run: number | undefined) {
 
 /** the run the writes to the current cache root are logged under */
 export function getCacheRun(): number | undefined {
-  return backends.get(cacheRoot)?.run
+  const backend = backends.get(cacheRoot)
+  // (query workers ask before the main thread may have written)
+  return backend instanceof RunFilesBackend ? backend.ensureRun() : backend?.run
 }
 
 /**
