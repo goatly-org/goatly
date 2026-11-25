@@ -543,7 +543,7 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 
 ```
 gatsby develop  [-H host] [-p port]     # dev server with SSR + HMR, GraphiQL at /___graphql
-gatsby build    [--prefix-paths]        # static build into public/
+gatsby build    [--prefix-paths] [--docker]  # static build into public/
 gatsby serve    [-p port]               # serve public/ (client-only routes + 404 pages)
 gatsby clean                            # delete .cache and public
 gatsby info     [--json]                # environment report for bug reports
@@ -556,6 +556,11 @@ of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in `
 the `LITTLE_GATSBY_*` / `NODE_OPTIONS` settings. It doesn't load gatsby-config, prints the home
 directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
 pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
+
+`gatsby build --docker` builds with [`cacheLayout: "partitioned"`](#cachelayout-partitioned), the
+`.cache` layout for caches that travel between Docker builds, like `LITTLE_GATSBY_CACHE_LAYOUT=partitioned`
+(it takes precedence over both). Use it on every build of the site: a build without it uses the
+configured layout, and switching layouts starts with an empty cache.
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
