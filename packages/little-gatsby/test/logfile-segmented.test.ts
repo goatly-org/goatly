@@ -13,6 +13,12 @@ let n = 0
 const tmpDir = () => path.join(root, `store-${++n}`)
 const open = (dir: string, cacheSize?: number) =>
   new LogFileDataStore({ dir, segmented: true, cacheSize })
+/** a store whose segments are closed at `cap` bytes */
+function capped(dir: string, cap: number, cacheSize?: number) {
+  const ds = open(dir, cacheSize)
+  ;(ds as any).segmentMax = cap
+  return ds
+}
 const segmentFiles = (dir: string) =>
   fs
     .readdirSync(dir)
@@ -313,6 +319,105 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
     )
     expect(restored.countNodes("T")).toBe(1000)
     restored.close()
+  })
+
+  it("caps segments: a write larger than the cap fills several, read across them", async () => {
+    const dir = tmpDir()
+    const cap = 1024 * 1024
+    const ds = capped(dir, cap)
+    for (let i = 0; i < 20_000; i++) ds.setNode(node(`n${i}`, "T", { i, body: "x".repeat(200) }))
+    await ds.persist()
+    const segments = (ds as any).segments as Array<{ length: number }>
+    expect(segments.length).toBeGreaterThan(3)
+    // (closed after the append that reaches the cap: at most one write batch over it)
+    for (const s of segments.slice(0, -1)) expect(s.length).toBeGreaterThanOrEqual(cap)
+    for (const s of segments) expect(s.length).toBeLessThan(cap + 512 * 1024)
+    expect(ds.getNode("n0")).toMatchObject({ i: 0 })
+    ds.close()
+    expect(segmentFiles(dir)).toHaveLength(segments.length)
+    const restored = capped(dir, cap, 1)
+    expect(await restored.load()).toBe(true)
+    expect([...restored.iterateNodes()].map((x) => x.i)).toEqual(
+      Array.from({ length: 20_000 }, (_, i) => i),
+    )
+    expect(restored.getNode("n19999")).toMatchObject({ i: 19_999 })
+    // a run appends to a new segment, also after one that is not full
+    restored.setNode(node("late", "T", { i: -1 }))
+    await restored.persist()
+    restored.close()
+    expect(segmentFiles(dir)).toHaveLength(segments.length + 1)
+  })
+
+  it("copies at most twice the cap per persist when it compacts, and the rest later", async () => {
+    const dir = tmpDir()
+    const cap = 1024 * 1024
+    const first = capped(dir, cap)
+    for (let i = 0; i < 40_000; i++) first.setNode(node(`n${i}`, "T", { i, body: "x".repeat(200) }))
+    await first.persist()
+    first.close()
+    const initial = segmentFiles(dir)
+    expect(initial.length).toBeGreaterThan(6)
+    // 60% of every segment's records deleted: all are compacted, their live bytes exceed the budget
+    const model = new Set(Array.from({ length: 40_000 }, (_, i) => `n${i}`))
+    const second = capped(dir, cap)
+    await second.load()
+    for (let i = 0; i < 40_000; i++)
+      if (i % 5 < 3) {
+        second.deleteNode(node(`n${i}`, "T"))
+        model.delete(`n${i}`)
+      }
+    const written = async (persist: () => Promise<void>) => {
+      const before = new Set(segmentFiles(dir))
+      await persist()
+      return segmentFiles(dir)
+        .filter((f) => !before.has(f))
+        .reduce((sum, f) => sum + fs.statSync(path.join(dir, f)).size, 0)
+    }
+    expect(await written(() => second.persist())).toBeLessThanOrEqual(2 * cap)
+    second.close()
+    const left = () => segmentFiles(dir).filter((f) => initial.includes(f)).length
+    let remaining = left()
+    expect(remaining).toBeGreaterThan(0)
+    expect(remaining).toBeLessThan(initial.length)
+    for (let run = 0; remaining > 0; run++) {
+      expect(run).toBeLessThan(initial.length)
+      const ds = capped(dir, cap)
+      await ds.load()
+      ds.setNode(node(`r${run}`, "R"))
+      // (plus the one new record)
+      expect(await written(() => ds.persist())).toBeLessThanOrEqual(2 * cap + 1024)
+      ds.close()
+      expect(left()).toBeLessThan(remaining)
+      remaining = left()
+    }
+    const restored = capped(dir, cap, 1)
+    await restored.load()
+    expect(restored.getNodeIdsByType("T")).toEqual([...model])
+    expect([...restored.iterateNodesByType("T")].map((x) => `n${x.i}`)).toEqual([...model])
+    restored.close()
+  })
+
+  it("does not merge full segments, however many there are", async () => {
+    const dir = tmpDir()
+    const cap = 16 * 1024
+    const first = capped(dir, cap)
+    // (one persist of 20 KB per segment: 70 full segments)
+    for (let batch = 0; batch < 70; batch++) {
+      for (let i = 0; i < 20; i++)
+        first.setNode(node(`n${batch}-${i}`, "T", { body: "x".repeat(1000) }))
+      await first.persist()
+    }
+    first.close()
+    expect(segmentFiles(dir)).toHaveLength(70)
+    const before = files(dir)
+    const ds = capped(dir, cap)
+    await ds.load()
+    ds.setNode(node("late", "T"))
+    await ds.persist()
+    ds.close()
+    const { added, deleted } = diff(before, dir)
+    expect(deleted).toEqual([])
+    expect(added.filter((f) => f.startsWith("segment-"))).toHaveLength(1)
   })
 
   it("keeps the last persisted nodes after a run that wrote and did not persist", async () => {
