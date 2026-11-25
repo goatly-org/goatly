@@ -333,14 +333,19 @@ describe("partition count by size", () => {
     const state = sampleState(3000, 200)
     const bytes = sampleNodeBytes(state)
     // just above twice the target with 64 partitions: 128
-    setPartitionTargetBytes((bytes / 64 / 2) * 0.99)
+    const target = (bytes / 64 / 2) * 0.99
+    setPartitionTargetBytes(target)
     writePartitionedQueryState(dir, state)
     expect(head(dir).nodes).toHaveLength(128)
-    // below the boundary again (2% fewer nodes) and back: still 128, and an edit writes one file
+    // 40% fewer nodes: a fresh choice would be 64, but the average with 128 is still above
+    // target / 2, so it stays 128, and so it does when the nodes come back
     const smaller = copy(state)
-    for (let i = 0; i < 60; i++) delete smaller.nodes[`node-${i}`]
+    for (let i = 0; i < 1200; i++) delete smaller.nodes[`node-${i}`]
     writePartitionedQueryState(dir, smaller)
     expect(head(dir).nodes).toHaveLength(128)
+    const smallerBytes = nodeBytes(dir)
+    expect(smallerBytes / 64).toBeLessThan(target * Math.SQRT2)
+    expect(smallerBytes / 128).toBeGreaterThanOrEqual(target / 2)
     writePartitionedQueryState(dir, state)
     expect(head(dir).nodes).toHaveLength(128)
     const before = snapshot(dir)
