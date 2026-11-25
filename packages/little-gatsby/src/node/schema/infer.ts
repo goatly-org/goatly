@@ -5,6 +5,7 @@ import { reporter } from "../reporter"
 import type { Node } from "../types"
 import { isDate } from "./date"
 import { slash } from "../utils/paths"
+import { rootFree } from "./inline-objects"
 
 /**
  * Schema inference: derives GraphQL field configs from node data, following
@@ -296,7 +297,7 @@ function relatedNodeConfig(desc: NonNullable<Descriptor["relatedNode"]>, ctx: In
     const unionName = `${sorted.join("")}Union`
     type = ctx.sc.getOrCreateUTC(unionName, (utc) => {
       utc.setTypes(sorted as any)
-      utc.setResolveType((node: Node) => node.internal.type)
+      utc.setResolveType(rootFree((node: Node) => node.internal.type))
     })
   }
   return {

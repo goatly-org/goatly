@@ -8,6 +8,8 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { getNode } from "../src/node/datastore"
+import { inlineObjectRoots, trackInlineObjects } from "../src/node/schema/inline-objects"
+import { buildObjectType, buildUnionType } from "../src/node/schema/type-builders"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import {
   applyNodeChanges,
@@ -106,6 +108,33 @@ describe("query dependency tracking", () => {
     expect(single.nodes).toEqual(["author-1", "author-2", "post-3"])
   })
 
+  it("records the linked nodes of all candidates for every filter on a linked field", async () => {
+    // (each filter value is another query on the same materialized views: each depends on what
+    // the resolvers read for all of them, also after a change)
+    const byAuthor = `query($name: String!) {
+      allPost(filter: { author: { name: { eq: $name } } }) { nodes { title } }
+    }`
+    const ada = await deps(byAuthor, { name: "Ada" })
+    expect(ada.data.allPost.nodes).toEqual([{ title: "Post 1" }, { title: "Post 2" }])
+    const grace = await deps(byAuthor, { name: "Grace" })
+    expect(grace.data.allPost.nodes).toEqual([{ title: "Post 3" }])
+    for (const result of [ada, grace]) {
+      expect(result.nodes).toEqual(["author-1", "author-2"])
+      expect(result.connections).toEqual(["Post"])
+    }
+    const { createNode } = actionsFor()
+    await createNode(node("Author", "author-3", { name: "Hedy" }))
+    await createNode(node("Post", "post-4", { title: "Post 4", author___NODE: "author-3" }))
+    const hedy = await deps(byAuthor, { name: "Hedy" })
+    expect(hedy.data.allPost.nodes).toEqual([{ title: "Post 4" }])
+    expect(hedy.nodes).toEqual(["author-1", "author-2", "author-3"])
+    expect((await deps(byAuthor, { name: "Ada" })).nodes).toEqual([
+      "author-1",
+      "author-2",
+      "author-3",
+    ])
+  })
+
   it("records the type for sorted single node queries", async () => {
     await buildSchema()
     const dependencies = new QueryDependencies()
@@ -192,6 +221,89 @@ describe("query dependency tracking", () => {
     )
     expect(result.data.allDoc.nodes).toEqual([{ id: "doc-1" }])
     expect(result.nodes).toEqual(expect.arrayContaining(["file-md", "doc-1"]))
+  })
+
+  it("tracks inline objects only when a resolver may look up root nodes", async () => {
+    const tracked = () => {
+      const doc = node("Doc", "doc-x", { meta: { title: "X" } }) as any
+      trackInlineObjects(doc)
+      return inlineObjectRoots.get(doc.meta)
+    }
+    freshState()
+    // (until a schema is built)
+    expect(tracked()).toBe("doc-x")
+    actionsFor("site", "createSchemaCustomization").createTypes(`
+      type Doc implements Node @dontInfer {
+        meta: DocMeta
+        author: Author @link
+        date: Date @dateformat
+      }
+      type DocMeta { title: String }
+      type Author implements Node @dontInfer { name: String }
+    `)
+    const { createNode } = actionsFor("site") as any
+    await createNode(node("Author", "author-1", { name: "Ada" }))
+    await createNode(node("Doc", "doc-1", { meta: { title: "A" }, author: "author-1" }))
+    const plain = await deps(
+      `{ allDoc(filter: { author: { name: { eq: "Ada" } } }) { nodes { meta { title } } } }`,
+    )
+    expect(plain.data.allDoc.nodes).toEqual([{ meta: { title: "A" } }])
+    // built-in resolvers only (@link by id, @dateformat): nothing looks up the root of `meta`
+    expect(tracked()).toBeUndefined()
+
+    // a custom resolver may call findRootNodeAncestor
+    freshState()
+    actionsFor("site", "createSchemaCustomization").createTypes([
+      `type Doc implements Node @dontInfer { meta: DocMeta }`,
+      buildObjectType({
+        name: "DocMeta",
+        fields: {
+          title: "String",
+          root: {
+            type: "String",
+            resolve: (source: any, _args: any, context: any) =>
+              context.nodeModel.findRootNodeAncestor(source)?.id,
+          },
+        },
+      }),
+    ] as any)
+    await (actionsFor("site") as any).createNode(node("Doc", "doc-2", { meta: { title: "B" } }))
+    const custom = await deps(`{ allDoc { nodes { meta { root } } } }`)
+    expect(custom.data.allDoc.nodes).toEqual([{ meta: { root: "doc-2" } }])
+    expect(tracked()).toBe("doc-x")
+
+    // a custom resolveType gets the nodeModel too
+    freshState()
+    actionsFor("site", "createSchemaCustomization").createTypes([
+      `type Doc implements Node @dontInfer { kind: String, block: Block }
+       type BlockA { x: String }
+       type BlockB { x: String }`,
+      buildUnionType({
+        name: "Block",
+        types: ["BlockA", "BlockB"],
+        resolveType: (value: any, context: any) =>
+          context.nodeModel.findRootNodeAncestor(value)?.kind === "a" ? "BlockA" : "BlockB",
+      }),
+    ] as any)
+    await (actionsFor("site") as any).createNode(
+      node("Doc", "doc-4", { kind: "a", block: { x: "1" } }),
+    )
+    const union = await deps(`{ allDoc { nodes { block { __typename } } } }`)
+    expect(union.data.allDoc.nodes).toEqual([{ block: { __typename: "BlockA" } }])
+    expect(tracked()).toBe("doc-x")
+
+    // and @proxy with fromNode (it reads a field of the root node)
+    freshState()
+    actionsFor("site", "createSchemaCustomization").createTypes(`
+      type Doc implements Node @dontInfer { meta: DocMeta, slug: String }
+      type DocMeta { slug: String @proxy(from: "slug", fromNode: true) }
+    `)
+    await (actionsFor("site") as any).createNode(
+      node("Doc", "doc-3", { meta: { title: "C" }, slug: "/c/" }),
+    )
+    const proxied = await deps(`{ allDoc { nodes { meta { slug } } } }`)
+    expect(proxied.data.allDoc.nodes).toEqual([{ meta: { slug: "/c/" } }])
+    expect(tracked()).toBe("doc-x")
   })
 
   it("records nodeModel reads and trackPageDependencies", async () => {

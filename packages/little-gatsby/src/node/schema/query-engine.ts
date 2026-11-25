@@ -910,6 +910,11 @@ type ViewList = {
   views: unknown[]
   /** field path → value → positions of the views with it (`in` filters, built when needed) */
   indexes?: Map<string, Map<unknown, number[]>>
+  /**
+   * What the resolvers read to materialize all views (`viewsDeps`), computed once: a complete
+   * set's views never change (null: none). Shared by the results: read-only.
+   */
+  deps?: QueryDependencies | null
 }
 const lazyViewCache = new Map<string, LazyViews>()
 const lazyResultCache = new Map<
@@ -1157,7 +1162,13 @@ async function computeLazyQueryIds(
     // (nodes changed during the scan: the views found, not kept as the set's list)
     list = viewList(entry, typeNames)
   }
-  const deps = needsResolve ? viewsDeps(list.views) : undefined
+  // (the union of a complete set's views once, not per query: e.g. every author page of a site
+  // filters all posts by a linked field)
+  const deps = needsResolve
+    ? list === entry.list
+      ? listDeps(list)
+      : viewsDeps(list.views)
+    : undefined
   const ids = filterAndSort(list.views, type, filter, sorts, positions).map((k) => list.ids[k]!)
   if (cacheKey !== undefined) remember(lazyResultCache, cacheKey, { stamp, ids, deps })
   return { ids, deps }
@@ -1203,6 +1214,12 @@ function listCandidates(list: ViewList, { path, values }: Indexable): ArrayLike<
   }
   if (values.length === 1) return index.get(values[0]) ?? []
   return unionOfPositions([...new Set(values)].map((value) => index.get(value)))
+}
+
+/** `viewsDeps` of a complete set's list, computed once (the views of the list never change) */
+function listDeps(list: ViewList): QueryDependencies | undefined {
+  if (list.deps === undefined) list.deps = viewsDeps(list.views) ?? null
+  return list.deps ?? undefined
 }
 
 /** what resolvers read to materialize the views (a result depends on the values of all of them) */

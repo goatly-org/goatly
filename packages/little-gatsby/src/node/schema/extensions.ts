@@ -5,6 +5,7 @@ import { formatDate } from "./date"
 import { getValueAt } from "./query-engine"
 import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
+import { isRootFree, rootFree } from "./inline-objects"
 
 /** Gatsby's default field resolver – supports `info.from` / `info.fromNode` set by `@proxy`. */
 export const defaultFieldResolver: GraphQLFieldResolver<any, any> = function defaultFieldResolver(
@@ -43,7 +44,7 @@ export function linkResolver(
   fieldConfig: any,
 ) {
   const by = options.by ?? "id"
-  return async function resolveLink(source: any, args: any, context: any, info: any) {
+  const resolveLink = async function resolveLink(source: any, args: any, context: any, info: any) {
     const resolver = fieldConfig.resolve || defaultFieldResolver
     const fieldValue = await resolver(source, args, context, withFrom(info, options))
     if (fieldValue == null) return null
@@ -81,6 +82,13 @@ export function linkResolver(
       query: { filter: createSelector(by, { eq: fieldValue }) },
     })
   }
+  // (a root node lookup only with `fromNode`, or in the field's own resolver)
+  return options.from && options.fromNode ? resolveLink : rootFreeIf(resolveLink, fieldConfig)
+}
+
+/** marks a wrapping resolver root free when the resolver it calls is */
+function rootFreeIf<F extends Function>(resolve: F, fieldConfig: any): F {
+  return isRootFree(fieldConfig.resolve) ? rootFree(resolve) : resolve
 }
 
 export function fileByPathResolver(
@@ -121,6 +129,7 @@ function dateResolver(options: any, prevFieldConfig: any) {
   // Without formatting arguments the resolver returns the raw value -> no need to resolve for filter/sort
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)
     resolve.__lgPassthrough = true
+  if (!(options.from && options.fromNode)) rootFreeIf(resolve, prevFieldConfig)
   return {
     args: {
       ...prevFieldConfig.args,
@@ -187,16 +196,15 @@ export const builtInFieldExtensions: Record<string, FieldExtension> = {
     description: "Proxy resolver from another field.",
     args: { from: "String!", fromNode: { type: "Boolean!", defaultValue: false } },
     extend(options = {}, fieldConfig) {
-      return {
-        resolve(source: any, args: any, context: any, info: any) {
-          const resolver = fieldConfig.resolve || defaultFieldResolver
-          return resolver(source, args, context, {
-            ...info,
-            from: options.from,
-            fromNode: options.fromNode,
-          })
-        },
+      const resolve = (source: any, args: any, context: any, info: any) => {
+        const resolver = fieldConfig.resolve || defaultFieldResolver
+        return resolver(source, args, context, {
+          ...info,
+          from: options.from,
+          fromNode: options.fromNode,
+        })
       }
+      return { resolve: options.fromNode ? resolve : rootFreeIf(resolve, fieldConfig) }
     },
   },
 }

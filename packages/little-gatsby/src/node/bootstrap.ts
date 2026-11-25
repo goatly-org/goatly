@@ -189,14 +189,21 @@ function findRootAncestor(node: Node): Node {
 
 /**
  * Deletes nodes whose root ancestor was not created/touched during sourcing (Gatsby semantics).
- * Stores with type and parent indexes (lazy stores) are checked without loading every node.
+ * Stores with type and parent indexes (lazy stores) are checked without loading every node, and
+ * stores that know the nodes' owners skip the nodes of stateful source plugins without loading
+ * them.
  */
-function deleteStaleNodes() {
+export function deleteStaleNodes() {
   const { nodesTouched, statefulSourcePlugins } = store.getState()
   const ds = getDataStore()
   const stale: Node[] = []
   const isStateful = (node: Node | undefined) =>
     !!node && statefulSourcePlugins.has(node.internal.owner ?? "")
+  /** true when the store knows the node's owner and it is stateful (nothing is read) */
+  const ownerIsStateful = (id: string) => {
+    const owner = statefulSourcePlugins.size ? ds.getNodeOwner?.(id) : undefined
+    return owner !== undefined && statefulSourcePlugins.has(owner)
+  }
   if (typeof ds.getNodeIdsByType === "function" && typeof ds.getNodeParent === "function") {
     const rootIdOf = (id: string) => {
       const seen = new Set<string>()
@@ -214,6 +221,7 @@ function deleteStaleNodes() {
       for (const id of ds.getNodeIdsByType(type)) {
         const rootId = rootIdOf(id)
         if (nodesTouched.has(rootId)) continue
+        if (ownerIsStateful(id) || (rootId !== id && ownerIsStateful(rootId))) continue
         const node = getNode(id)
         if (!node || isStateful(node) || isStateful(getNode(rootId))) continue
         stale.push(node)

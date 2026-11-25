@@ -345,6 +345,16 @@ describe("e2e: build state in the partitioned cache layout", () => {
     )
   }
 
+  /** the node states of all partitions of the query state */
+  const nodeStates = (): Record<string, unknown> => {
+    const dir = path.join(cacheDir, "data", "query-state")
+    const states: Record<string, unknown> = {}
+    for (const f of fs.readdirSync(dir))
+      if (/^nodes-[0-9a-f]{2}-[0-9a-f]{16}\.json$/.test(f))
+        Object.assign(states, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")))
+    return states
+  }
+
   beforeAll(() => {
     fs.cpSync(fixture, site, {
       recursive: true,
@@ -369,6 +379,7 @@ describe("e2e: build state in the partitioned cache layout", () => {
     // (but the partition with the SiteBuildMetadata node: its buildTime changes with every build)
     const before = stateFiles()
     expect(before.size).toBeGreaterThan(10)
+    const nodesBefore = nodeStates()
     await tick()
     const out = buildSite()
     expect(queriesRun(out)).toBe(0)
@@ -380,13 +391,13 @@ describe("e2e: build state in the partitioned cache layout", () => {
       path.join("data", "query-state", "head.json"),
       expect.stringMatching(/nodes-[0-9a-f]{2}-[0-9a-f]{16}\.json$/),
     ])
-    const nodesPartition = path.join(
-      cacheDir,
-      written.find((f) => !f.endsWith("head.json"))!,
+    // (only that node changed: other nodes can share its partition, their ids depend on the site's path)
+    const nodesAfter = nodeStates()
+    const changedNodes = Object.keys(nodesAfter).filter(
+      (id) => JSON.stringify(nodesAfter[id]) !== JSON.stringify(nodesBefore[id]),
     )
-    expect(Object.keys(JSON.parse(fs.readFileSync(nodesPartition, "utf8")))).toEqual([
-      "SiteBuildMetadata",
-    ])
+    expect(changedNodes).toEqual(["SiteBuildMetadata"])
+    expect(Object.keys(nodesAfter).sort()).toEqual(Object.keys(nodesBefore).sort())
     expect(removed(before, after)).toHaveLength(1)
   })
 
@@ -424,7 +435,11 @@ describe("e2e: build state in the partitioned cache layout", () => {
   })
 
   it("leaves the query workers' inference file untouched when it did not change", async () => {
-    const workers = { LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1" }
+    // (2 workers also on a 2-core machine: the default is one less than the cores)
+    const workers = {
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    }
     buildSite({ ...workers, KS_PRODUCT_2_PRICE_BUMP: "4" })
     const file = path.join("data", "inference.v8")
     const before = snapshot(cacheDir)
