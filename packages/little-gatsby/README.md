@@ -354,7 +354,7 @@ categories are API collections of their own, and posts reference them by node id
 CMS source plugins create them. Post pages render the byline, images and related posts (title,
 excerpt, date and author of each), list pages show each post's author, and there are author and
 category pages (posts filtered by a linked field). One run of each profile on Node with the default
-logfile store, 20,000 posts, on a 4-vCPU VM (its small-profile cold build matches the 11.4 s above):
+logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build above):
 
 |                                      | Small, full | Small, delta | Large, full | Large, delta |
 | ------------------------------------ | ----------: | -----------: | ----------: | -----------: |
@@ -362,30 +362,35 @@ logfile store, 20,000 posts, on a 4-vCPU VM (its small-profile cold build matche
 | JSON a full sync downloads           |       44 MB |        44 MB |      711 MB |       711 MB |
 | HTML / page-data per post page       | 3 KB / 2 KB |  3 KB / 2 KB |  38 / 37 KB |   38 / 37 KB |
 | `public` (HTML + page-data)          |      125 MB |       125 MB |    1,553 MB |     1,553 MB |
-| **Cold build**                       |  **11.4 s** |   **13.6 s** |  **45.2 s** |   **41.4 s** |
-| **Warm build**, nothing changed      |       3.0 s |        2.2 s |      12.8 s |        5.3 s |
-| **Warm build**, one post edited      |       3.3 s |        2.9 s |      20.6 s |       14.9 s |
-| **Warm build**, one author edited    |           – |            – |      18.1 s |       12.6 s |
-| **Warm build**, post template edited |       7.2 s |        6.5 s |      26.1 s |       22.0 s |
-| Sourcing, warm builds                |   0.7–0.8 s |        0.2 s |   7.1–7.7 s |    0.8–1.1 s |
-| Peak PSS, cold build                 |      722 MB |       745 MB |    2,658 MB |     2,750 MB |
-| Peak PSS, nothing changed            |      447 MB |       396 MB |    1,081 MB |     1,112 MB |
+| **Cold build**                       |  **10.4 s** |   **12.9 s** |  **32.6 s** |   **34.7 s** |
+| **Warm build**, nothing changed      |       2.3 s |        1.7 s |       9.8 s |        4.7 s |
+| **Warm build**, one post edited      |       3.0 s |        2.4 s |      14.4 s |       10.4 s |
+| **Warm build**, one author edited    |           – |            – |      14.2 s |        8.0 s |
+| **Warm build**, post template edited |       6.7 s |        5.5 s |      22.1 s |       16.6 s |
+| Sourcing, warm builds                |   0.6–0.7 s |    0.1–0.2 s |   6.1–6.5 s |    0.7–0.9 s |
+| Peak PSS, cold build                 |      719 MB |       722 MB |    2,323 MB |     2,317 MB |
+| Peak PSS, nothing changed            |      437 MB |       385 MB |    1,053 MB |     1,214 MB |
 
-- **Post pages 13–18× bigger build 3–4× slower cold** (worker query rate 2,400/s → 740/s): the
-  page-data of a post page holds its 33 KB body, and each related post adds a node to read and
+- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,500/s → 950/s):
+  the page-data of a post page holds its 33 KB body, and each related post adds a node to read and
   resolve.
 - **Delta sync matters more with big entries**: a full sync downloads and hashes 711 MB on every
-  build (7.2 s), a delta sync two small requests per collection (about 1 s).
+  build (6–7 s), a delta sync two small requests per collection (under 1 s).
 - **Edits re-run more queries** because of the references: editing one post re-runs 1,257 queries
   (the post, the 6 posts that relate to it, and all 1,250 list, tag, category and author pages,
   which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
   written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
   posts, and the list and category pages with one of its posts).
-- **Incremental queries are the slow part**: those 1,257 queries run on the main thread at about
-  130–150/s, compared with 1,400–1,900/s for the 1,021 of the small profile. A CPU profile of that
-  build shows 5 s of garbage collection, mostly from decoding whole 35 KB post nodes from the store,
-  and 3.7 s in the lazy query ids / `viewsDeps` of the query engine plus 1.9 s in merging page
-  dependencies. This is where the large profile points for optimization work.
+- **Incremental queries are still the slow part**: those 1,257 queries run on the main thread at
+  230–270/s (about 5 s), compared with 1,400–1,900/s for the 1,021 of the small profile. They took
+  8.0 s before two changes this profile led to (median of 5 post-edit builds with delta sync: 12.2 s
+  → 8.8 s in all): the query engine merges what the resolvers of a view set read once instead of
+  for every query that filters on a linked field (each author and category page merged the
+  dependencies of all 20,000 posts), and inline objects are only tracked when a resolver may look
+  up root nodes (custom resolvers, `@fileByRelativePath`, `fromNode`), instead of walking every
+  node read. What remains is mostly decoding whole 35 KB post nodes from the store (four scans of
+  all posts for the four filter/sort shapes, and single reads) and the garbage collection it
+  causes.
 - Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
   `--profile small`). `--sections <n>` changes the size of the bodies, `--latency <ms>` delays every

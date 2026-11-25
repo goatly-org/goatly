@@ -1,5 +1,5 @@
 import type { GraphQLSchema } from "../gql"
-import { isInterfaceType, isObjectType } from "../gql"
+import { isAbstractType, isInterfaceType, isObjectType } from "../gql"
 import type { Node } from "../types"
 
 /**
@@ -34,15 +34,38 @@ export function isRootFree(resolve: unknown): boolean {
  * a list query).
  */
 let rootsNeeded = true
+/**
+ * Whether a schema of this process needed them: tracking stays on (a develop session's queries
+ * may still run on that schema while the next one is built)
+ */
+let neededBefore = false
 
-/** called when a schema is built (in the main process, the query workers and develop) */
+/**
+ * Called when a schema is built (in the main process, the query workers and develop): with
+ * `undefined` while it is built.
+ */
 export function updateInlineRootsNeeded(schema: GraphQLSchema | undefined) {
-  rootsNeeded = !schema || schemaMayFindRootNodes(schema)
+  if (!schema) {
+    rootsNeeded = true
+    return
+  }
+  rootsNeeded = neededBefore || schemaMayFindRootNodes(schema)
+  neededBefore = rootsNeeded
+}
+
+/** (tests: like a new process) */
+export function resetInlineRootsNeeded() {
+  rootsNeeded = true
+  neededBefore = false
 }
 
 function schemaMayFindRootNodes(schema: GraphQLSchema): boolean {
   for (const type of Object.values(schema.getTypeMap())) {
-    if (type.name.startsWith("__") || (!isObjectType(type) && !isInterfaceType(type))) continue
+    if (type.name.startsWith("__")) continue
+    // (resolveType and isTypeOf get the context, with its nodeModel, too)
+    if (isAbstractType(type) && !isRootFree(type.resolveType)) return true
+    if (!isObjectType(type) && !isInterfaceType(type)) continue
+    if (isObjectType(type) && !isRootFree(type.isTypeOf)) return true
     for (const field of Object.values(type.getFields())) if (!isRootFree(field.resolve)) return true
   }
   return false

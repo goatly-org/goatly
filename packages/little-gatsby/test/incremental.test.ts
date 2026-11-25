@@ -9,7 +9,7 @@ import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { getNode } from "../src/node/datastore"
 import { inlineObjectRoots, trackInlineObjects } from "../src/node/schema/inline-objects"
-import { buildObjectType } from "../src/node/schema/type-builders"
+import { buildObjectType, buildUnionType } from "../src/node/schema/type-builders"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import {
   applyNodeChanges,
@@ -109,8 +109,8 @@ describe("query dependency tracking", () => {
   })
 
   it("records the linked nodes of all candidates for every filter on a linked field", async () => {
-    // (each filter value is another query on the same materialized views: the union of what they
-    // read is computed once for the view set, and again after a change)
+    // (each filter value is another query on the same materialized views: each depends on what
+    // the resolvers read for all of them, also after a change)
     const byAuthor = `query($name: String!) {
       allPost(filter: { author: { name: { eq: $name } } }) { nodes { title } }
     }`
@@ -270,6 +270,26 @@ describe("query dependency tracking", () => {
     await (actionsFor("site") as any).createNode(node("Doc", "doc-2", { meta: { title: "B" } }))
     const custom = await deps(`{ allDoc { nodes { meta { root } } } }`)
     expect(custom.data.allDoc.nodes).toEqual([{ meta: { root: "doc-2" } }])
+    expect(tracked()).toBe("doc-x")
+
+    // a custom resolveType gets the nodeModel too
+    freshState()
+    actionsFor("site", "createSchemaCustomization").createTypes([
+      `type Doc implements Node @dontInfer { kind: String, block: Block }
+       type BlockA { x: String }
+       type BlockB { x: String }`,
+      buildUnionType({
+        name: "Block",
+        types: ["BlockA", "BlockB"],
+        resolveType: (value: any, context: any) =>
+          context.nodeModel.findRootNodeAncestor(value)?.kind === "a" ? "BlockA" : "BlockB",
+      }),
+    ] as any)
+    await (actionsFor("site") as any).createNode(
+      node("Doc", "doc-4", { kind: "a", block: { x: "1" } }),
+    )
+    const union = await deps(`{ allDoc { nodes { block { __typename } } } }`)
+    expect(union.data.allDoc.nodes).toEqual([{ block: { __typename: "BlockA" } }])
     expect(tracked()).toBe("doc-x")
 
     // and @proxy with fromNode (it reads a field of the root node)

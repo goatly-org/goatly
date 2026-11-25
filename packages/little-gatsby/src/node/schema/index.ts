@@ -101,9 +101,12 @@ function addBuiltInTypes(sc: SchemaComposer<any>) {
       internal: "Internal!",
     },
   })
-  nodeInterface.setResolveType((node: any) => node?.internal?.type)
+  nodeInterface.setResolveType(nodeTypeOfValue)
   sc.set("Node", nodeInterface)
 }
+
+/** the default resolveType of abstract types: the node's type */
+const nodeTypeOfValue = rootFree((value: any) => value?.internal?.type)
 
 const parentResolver = rootFree(function parentResolver(source: any, _args: unknown, context: any) {
   return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
@@ -636,7 +639,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
       (tc instanceof InterfaceTypeComposer || tc instanceof UnionTypeComposer) &&
       !tc.getResolveType()
     ) {
-      tc.setResolveType((value: any) => value?.internal?.type)
+      tc.setResolveType(nodeTypeOfValue)
     }
   }
 
