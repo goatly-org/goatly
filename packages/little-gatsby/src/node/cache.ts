@@ -6,7 +6,13 @@ import { createSelfContainedNodeCodec, encodeReused, PendingBytes } from "./data
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 import { isSerializable, sanitize } from "./utils/serializable"
-import { PARTITIONED_PLUGIN_CACHE_DIR, type CacheLayout } from "./cache-layout"
+import {
+  getCacheLayout as getEffectiveLayout,
+  PARTITIONED_PLUGIN_CACHE_DIR,
+  setEffectiveCacheLayout,
+  type CacheLayout,
+} from "./cache-layout"
+import { partitionHash } from "./utils/partition-hash"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
@@ -613,20 +619,9 @@ function partitionFile(dir: string, index: number) {
   return path.join(dir, `part-${String(index).padStart(2, "0")}.sqlite`)
 }
 
-/**
- * The partition of an entry: FNV-1a over the UTF-16 code units of name + "\0" + key (the same in
- * every runtime and run), mixed with murmur3's finalizer (without it, keys that only differ in the
- * last characters, e.g. "node-1", "node-2", fall into a few partitions)
- */
+/** the partition of an entry (the top bits of `partitionHash(name, key)`) */
 export function partitionOf(name: string, key: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193)
-  h = Math.imul(h, 0x01000193)
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193)
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-  h ^= h >>> 16
-  return h >>> (32 - PARTITION_BITS)
+  return partitionHash(name, key) >>> (32 - PARTITION_BITS)
 }
 
 /** the indices of the partition files in `dir` */
@@ -1205,7 +1200,7 @@ function openBackend(rootDir: string): CacheBackend {
   let db: SqliteDb | undefined
   try {
     fs.mkdirSync(rootDir, { recursive: true })
-    if (cacheLayout === "partitioned")
+    if (getEffectiveLayout() === "partitioned")
       return new PartitionedBackend(path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR))
     db = openSqlite(path.join(rootDir, "caches.sqlite"))
     // (its statements fail e.g. for a file that is not a database: opening it succeeds)
@@ -1376,22 +1371,19 @@ export class GatsbyCache {
 
 const caches = new Map<string, GatsbyCache>()
 let cacheRoot = path.join(process.cwd(), ".cache")
-/** how the plugin cache is stored: one database, or partitions (see `cache-layout.ts`) */
-let cacheLayout: CacheLayout = "single"
 
 /**
- * Sets the layout of the plugin cache (before it is opened: the backends opened with another
- * layout are closed). Call `setCacheRoot` after it to drop the caches' decoded values.
+ * Sets the layout in effect (`getCacheLayout()` in cache-layout.ts), also of the plugin cache:
+ * backends opened with another layout are closed. Call `setCacheRoot` after it to drop the caches'
+ * decoded values.
  */
 export function setCacheLayout(layout: CacheLayout) {
-  if (layout === cacheLayout) return
+  if (layout === getEffectiveLayout()) return
   closeCaches()
-  cacheLayout = layout
+  setEffectiveCacheLayout(layout)
 }
 
-export function getCacheLayout(): CacheLayout {
-  return cacheLayout
-}
+export { getEffectiveLayout as getCacheLayout }
 
 export function setCacheRoot(dir: string) {
   cacheRoot = dir
@@ -1500,7 +1492,7 @@ export function releaseCaches() {
  * connection, as it always did.
  */
 export function finishCaches() {
-  if (cacheLayout === "partitioned") closeCaches()
+  if (getEffectiveLayout() === "partitioned") closeCaches()
 }
 
 export function closeCaches() {

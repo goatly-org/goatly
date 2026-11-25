@@ -40,6 +40,18 @@ export function validateCacheLayout(configValue: unknown): string[] {
   return problems
 }
 
+/** the layout in effect (set by bootstrap with `setCacheLayout` in cache.ts) */
+let effectiveLayout: CacheLayout = "single"
+
+export function getCacheLayout(): CacheLayout {
+  return effectiveLayout
+}
+
+/** @internal (cache.ts `setCacheLayout`, which also switches the plugin cache) */
+export function setEffectiveCacheLayout(layout: CacheLayout) {
+  effectiveLayout = layout
+}
+
 /** the layout to use: the environment variable, else the config value, else `"single"` */
 export function resolveCacheLayout(configValue?: unknown): CacheLayout {
   const env = process.env[CACHE_LAYOUT_ENV]
