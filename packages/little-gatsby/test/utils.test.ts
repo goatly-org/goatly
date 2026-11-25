@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
@@ -59,12 +60,65 @@ describe("Gatsby compatible utilities", () => {
     expect(uuidv5("hello.example.com", "6ba7b810-9dad-11d1-80b4-00c04fd430c8")).toBe(
       "fdda765f-fc57-5604-a269-52a7df8164ec",
     )
+    // (like the uuid package: a namespace that is not 16 bytes must not hash stale buffer bytes)
+    for (const ns of ["", "zz", "6ba7b810-9dad-11d1-80b4-00c04fd430", "{6ba7b810-9dad-11d1}"]) {
+      expect(() => uuidv5("x", ns)).toThrow("Invalid UUID")
+    }
   })
 
   it("createNodeId is deterministic and namespaced", () => {
     expect(createNodeId("foo", "plugin-a")).toBe(createNodeId("foo", "plugin-a"))
     expect(createNodeId("foo", "plugin-a")).not.toBe(createNodeId("foo", "plugin-b"))
     expect(createNodeId(42)).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it("createNodeId matches Gatsby's ids", () => {
+    // computed with the uuid package: v5(id, v5(namespace, seed)), like Gatsby
+    const ids: [string | number, string, string][] = [
+      ["Post-1", "default-site-plugin", "bfa194d1-0cbd-5423-8369-23b5ef34dec4"],
+      [42, "default-site-plugin", "d437d290-f253-5324-9fa8-8c58eb8af0ff"],
+      [
+        "/site/content/blog/hello-world/index.md",
+        "gatsby-source-filesystem",
+        "daf44fb1-69bc-5d2d-8a6e-568a0d84a5ea",
+      ],
+      ["ünï-✓-😀 日本語", "gatsby-transformer-remark", "b713a74c-5658-524c-bfb4-f22fd501f84e"],
+      ["x", "ünï-✓-😀", "b11be7b0-bb62-5ebd-8996-a314a6f8dde4"],
+      // larger than the reused hash input
+      ["é".repeat(3000), "p", "221e7a65-fa92-5a68-be2e-de266e509308"],
+      ["😀".repeat(1000), "p", "026eb428-295a-5a0e-a57c-c3e25b0e887b"],
+    ]
+    for (const [id, namespace, expected] of ids) expect(createNodeId(id, namespace)).toBe(expected)
+  })
+
+  it("createNodeId matches a Hash object uuid v5, also for lone surrogates", () => {
+    // (the uuid package throws for lone surrogates, Node's UTF-8 encoding makes them U+FFFD)
+    const v5 = (name: string, namespace: string) => {
+      const hash = createHash("sha1")
+      hash.update(Buffer.from(namespace.replace(/-/g, ""), "hex"))
+      hash.update(name, "utf8")
+      const bytes = hash.digest()
+      bytes[6] = (bytes[6]! & 0x0f) | 0x50
+      bytes[8] = (bytes[8]! & 0x3f) | 0x80
+      const hex = bytes.toString("hex")
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+    }
+    let seed = 1
+    const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff)
+    // (1, 2 and 3 UTF-8 bytes per code unit, surrogates paired or not)
+    const randomName = () =>
+      String.fromCharCode(
+        ...Array.from({ length: next() % 200 }, () => next() % [0x80, 0x800, 0x10000][next() % 3]!),
+      )
+    // the last two: exactly the 4096 bytes of the reused hash input, and one char more
+    const names = ["", "a\ud800b", "\udc00", "x\ud83d", "€".repeat(1360), "€".repeat(1361)]
+    for (let i = 0; i < 500; i++) names.push(randomName())
+    const ns = v5("plugin", "638f7a53-c567-4eca-8fc1-b23efb1cfb2b")
+    // all ids compared at the end: the ones returned earlier must not change
+    const ids = names.map((name) => createNodeId(name, "plugin"))
+    expect(ids).toEqual(names.map((name) => v5(name, ns)))
+    for (const n of [0, -2.5, 1e21, NaN]) expect(createNodeId(n, "plugin")).toBe(v5(String(n), ns))
+    expect(uuidv5("x".repeat(5000), ns)).toBe(v5("x".repeat(5000), ns))
   })
 
   it("applies the trailingSlash option like Gatsby", () => {
