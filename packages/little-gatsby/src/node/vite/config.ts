@@ -245,12 +245,8 @@ export async function createViteConfig({
     build: isSSR
       ? {
           ssr: ssrEntry,
-          // (partitioned layout: built next to it, then only changed files are moved into page-ssr,
-          // see syncDirectory)
-          outDir: path.join(
-            program.cacheDir,
-            store.getState().config.cacheLayout === "partitioned" ? SSR_BUILD_DIR : "page-ssr",
-          ),
+          // (next to page-ssr: the build moves the changed files into it, see syncDirectory)
+          outDir: path.join(program.cacheDir, SSR_BUILD_DIR),
           emptyOutDir: true,
           copyPublicDir: false,
           minify: false,

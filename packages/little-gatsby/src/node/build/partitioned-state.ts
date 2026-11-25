@@ -1,7 +1,8 @@
-import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import type { QueryState } from "./incremental"
+import { TMP_PREFIX, writeFileIfChanged } from "../cache-layout"
+import { partitionHash } from "../utils/partition-hash"
+import { hashString, QUERY_STATE_VERSION, type QueryState } from "./incremental"
 
 /**
  * The build state in the `"partitioned"` cache layout (see `cache-layout.ts`): a directory with a
@@ -22,80 +23,61 @@ import type { QueryState } from "./incremental"
 export const PARTITION_COUNT = 64
 const HEAD_FILE = "head.json"
 const PARTITION_FILE = /^([a-z]+)-([0-9a-f]{2})-([0-9a-f]{16})\.json$/
-const TMP_PREFIX = ".tmp-"
 
-/** names of a map's partition files by partition (null: no entries) */
-export type PartitionNames = Array<string | null>
-
-/** the directory of the partitioned query state (`<cacheDir>/data/query-state`) */
-export const QUERY_STATE_DIR = "query-state"
-/** the directory of the partitioned HTML state (`<cacheDir>/html-state`) */
-export const HTML_STATE_DIR = "html-state"
-
+interface Partition {
+  /** in the map's order */
+  keys: string[]
+  values: unknown[]
+  name: string
+}
 /**
- * Partition files that were verified (read) or written by this process. They are not compared with
- * their content again: a file the head lists that failed to read is, and gets rewritten.
+ * The partitions each map (by directory) was last written with. A partition with the same keys and
+ * values (by identity: entries are replaced, never changed in place) is not serialized again: a
+ * build writes the large node map two or three times.
  */
-const verified = new Set<string>()
-let tmpCounter = 0
+const lastWritten = new Map<string, Array<Partition | null>>()
 
-/** FNV-1a of the UTF-16 code units: stable across runs and runtimes, cheaper than a digest */
-function partitionOf(key: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193)
-  return (h >>> 0) % PARTITION_COUNT
-}
-
-function contentHash(data: string): string {
-  return crypto.createHash("sha1").update(data).digest("hex").slice(0, 16)
-}
-
-/** writes via a temporary file and a rename: `file` has either its old or its new content */
-function writeAtomic(file: string, data: string) {
-  const tmp = path.join(path.dirname(file), `${TMP_PREFIX}${process.pid}-${tmpCounter++}`)
-  fs.writeFileSync(tmp, data)
-  fs.renameSync(tmp, file)
-}
-
-/** `writeAtomic` unless the file already has this content (a rewrite changes it for a layer diff) */
-function writeAtomicIfChanged(file: string, data: string): boolean {
-  try {
-    if (fs.readFileSync(file, "utf8") === data) return false
-  } catch {}
-  writeAtomic(file, data)
+function sameItems(a: unknown[], b: unknown[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
   return true
 }
 
-/** writes a content-addressed partition file unless it exists with this content */
-function writePartitionFile(file: string, data: string) {
-  if (verified.has(file) && fs.existsSync(file)) return
-  writeAtomicIfChanged(file, data)
-  verified.add(file)
-}
-
 /**
- * Writes the partitions of `entries` that do not exist yet. Keys are sorted within a partition:
- * the same entries give the same files whatever order the map was built in.
+ * Writes the partitions of `entries` that do not exist yet; returns their names by partition (null:
+ * no entries). Keys are sorted within a partition: the same entries give the same files whatever
+ * order the map was built in.
  */
 export function writePartitions(
   dir: string,
   map: string,
   entries: Record<string, unknown>,
-): PartitionNames {
+): Array<string | null> {
   const buckets: string[][] = Array.from({ length: PARTITION_COUNT }, () => [])
-  for (const key in entries) buckets[partitionOf(key)]!.push(key)
-  return buckets.map((keys, i) => {
+  for (const key in entries) buckets[partitionHash(key) % PARTITION_COUNT]!.push(key)
+  const previous = lastWritten.get(path.join(dir, map))
+  const partitions = buckets.map((keys, i): Partition | null => {
     if (!keys.length) return null
-    keys.sort()
+    const values = keys.map((key) => entries[key])
+    const before = previous?.[i]
+    if (
+      before &&
+      sameItems(before.keys, keys) &&
+      sameItems(before.values, values) &&
+      fs.existsSync(path.join(dir, before.name))
+    )
+      return before
     // (integer-like keys come first in an object, in a fixed order too; without prototype:
     // "__proto__" is a plain key)
     const partition: Record<string, unknown> = Object.create(null)
-    for (const key of keys) partition[key] = entries[key]
+    for (const key of [...keys].sort()) partition[key] = entries[key]
     const data = JSON.stringify(partition)
-    const name = `${map}-${i.toString(16).padStart(2, "0")}-${contentHash(data)}.json`
-    writePartitionFile(path.join(dir, name), data)
-    return name
+    const name = `${map}-${i.toString(16).padStart(2, "0")}-${hashString(data)}.json`
+    writeFileIfChanged(path.join(dir, name), data, { atomic: true, contentAddressed: true })
+    return { keys, values, name }
   })
+  lastWritten.set(path.join(dir, map), partitions)
+  return partitions.map((p) => p?.name ?? null)
 }
 
 /** the entries of the listed partitions (without prototype), or null when one is missing or broken */
@@ -106,7 +88,6 @@ export function readPartitions<T>(
 ): Record<string, T> | null {
   if (!Array.isArray(names) || names.length !== PARTITION_COUNT) return null
   const bodies: string[] = []
-  const files: string[] = []
   for (let i = 0; i < PARTITION_COUNT; i++) {
     const name: unknown = names[i]
     if (name === null) continue
@@ -119,13 +100,12 @@ export function readPartitions<T>(
     } catch {
       return null
     }
-    if (contentHash(data) !== match[3] || data[0] !== "{" || data[data.length - 1] !== "}") {
-      // (written again by the next write of this content)
-      verified.delete(file)
+    if (hashString(data) !== match[3] || data[0] !== "{" || data[data.length - 1] !== "}") {
+      // (written again by the next write of this content, which only compares sizes)
+      fs.rmSync(file, { force: true })
       return null
     }
     if (data.length > 2) bodies.push(data.slice(1, -1))
-    files.push(file)
   }
   let entries: Record<string, T>
   try {
@@ -137,7 +117,6 @@ export function readPartitions<T>(
   }
   // (an id like "constructor" must not be found in Object.prototype)
   Object.setPrototypeOf(entries, null)
-  for (const file of files) verified.add(file)
   return entries
 }
 
@@ -152,32 +131,31 @@ function readHead(dir: string): Record<string, unknown> | null {
 
 /** writes the head (when it changed) and deletes the files it does not list */
 function commitHead(dir: string, head: Record<string, unknown>, keepUnlisted = false) {
-  writeAtomicIfChanged(path.join(dir, HEAD_FILE), JSON.stringify(head))
+  writeFileIfChanged(path.join(dir, HEAD_FILE), JSON.stringify(head), { atomic: true })
   if (keepUnlisted) return
   const listed = new Set<string>()
   for (const value of Object.values(head))
     if (Array.isArray(value))
       for (const name of value) if (typeof name === "string") listed.add(name)
-  for (const entry of fs.readdirSync(dir)) {
-    if (listed.has(entry) || !(PARTITION_FILE.test(entry) || entry.startsWith(TMP_PREFIX))) continue
-    fs.rmSync(path.join(dir, entry), { force: true })
-    verified.delete(path.join(dir, entry))
-  }
+  for (const entry of fs.readdirSync(dir))
+    if (!listed.has(entry) && (PARTITION_FILE.test(entry) || entry.startsWith(TMP_PREFIX)))
+      fs.rmSync(path.join(dir, entry), { force: true })
 }
 
 // ---- query state (`.cache/data/query-state/`) ----------------------------------------------------
 
-const QUERY_HEAD_VERSION = 1
+/** (2: partitions by `partitionHash`) */
+const QUERY_HEAD_VERSION = 2
 
-export function readPartitionedQueryState(dir: string, version: number): QueryState | null {
+export function readPartitionedQueryState(dir: string): QueryState | null {
   const head = readHead(dir)
-  if (head?.version !== QUERY_HEAD_VERSION || head.stateVersion !== version) return null
+  if (head?.version !== QUERY_HEAD_VERSION || head.stateVersion !== QUERY_STATE_VERSION) return null
   if (typeof head.schemaHash !== "string") return null
   const nodes = readPartitions<[string, string]>(dir, "nodes", head.nodes)
   const pages = nodes && readPartitions<QueryState["pages"][string]>(dir, "pages", head.pages)
   if (!nodes || !pages) return null
   return {
-    version,
+    version: QUERY_STATE_VERSION,
     generation: typeof head.generation === "string" ? head.generation : undefined,
     schemaHash: head.schemaHash,
     nodes,
@@ -220,7 +198,8 @@ export interface HtmlState {
   pages: Record<string, string>
 }
 
-const HTML_HEAD_VERSION = 1
+/** (2: partitions by `partitionHash`) */
+const HTML_HEAD_VERSION = 2
 /**
  * Marks the state as in progress: a build writing pages (see `markHtmlStatePending`). The head is
  * left as it is, so an unchanged build ends with the files it started with.
@@ -242,53 +221,19 @@ function readPending(dir: string): string[] | null | undefined {
   }
 }
 
-/** the single layout's `html-state.json`: undefined when missing, null when unreadable */
-function readLegacyHtmlState(file: string): HtmlState | null | undefined {
-  let data: string
-  try {
-    data = fs.readFileSync(file, "utf8")
-  } catch {
-    return undefined
-  }
-  try {
-    const legacy = JSON.parse(data)
-    if (typeof legacy?.ssrHash !== "string" || !legacy.pages) return null
-    return { ssrHash: legacy.ssrHash, pages: Object.assign(Object.create(null), legacy.pages) }
-  } catch {
-    return null
-  }
-}
-
-/**
- * Both layouts' states on disk (a build that switched layouts and crashed before removing the
- * other's): neither is known to describe the output, so every page is rendered again and the paths
- * of both are cleaned up, like after a failed build.
- */
-export function mergeHtmlStates(a: HtmlState, b: HtmlState): HtmlState {
-  const pages: Record<string, string> = Object.create(null)
-  for (const p of Object.keys(a.pages)) pages[p] = ""
-  for (const p of Object.keys(b.pages)) pages[p] = ""
-  return { ssrHash: "", pages }
-}
-
-function readCommittedHtmlState(dir: string, legacyFile?: string): HtmlState | null {
-  // (the state the single layout left, until the first write in this layout)
-  const legacy = legacyFile ? readLegacyHtmlState(legacyFile) : undefined
+function readCommittedHtmlState(dir: string): HtmlState | null {
   const head = readHead(dir)
-  if (!head) return legacy ?? null
-  if (head.version !== HTML_HEAD_VERSION || typeof head.ssrHash !== "string") return null
+  if (head?.version !== HTML_HEAD_VERSION || typeof head.ssrHash !== "string") return null
   const pages = readPartitions<string>(dir, "pages", head.pages)
-  const committed = pages && { ssrHash: head.ssrHash, pages }
-  if (legacy === undefined) return committed
-  return committed && legacy && mergeHtmlStates(committed, legacy)
+  return pages && { ssrHash: head.ssrHash, pages }
 }
 
 /**
  * The HTML state; while a build is in progress (or failed) it has no ssrHash and also lists the
  * paths that build may have written, like the single layout's mid-build state.
  */
-export function readPartitionedHtmlState(dir: string, legacyFile?: string): HtmlState | null {
-  const committed = readCommittedHtmlState(dir, legacyFile)
+export function readPartitionedHtmlState(dir: string): HtmlState | null {
+  const committed = readCommittedHtmlState(dir)
   const pending = readPending(dir)
   if (pending === undefined) return committed
   const pages: Record<string, string> = Object.create(null)
@@ -303,14 +248,14 @@ export function readPartitionedHtmlState(dir: string, legacyFile?: string): Html
  * the state does not list (`added`; kept with those of an earlier unfinished build).
  */
 export function markHtmlStatePending(dir: string, added: Iterable<string>) {
-  fs.mkdirSync(dir, { recursive: true })
   const paths = new Set(readPending(dir) ?? [])
   for (const p of added) paths.add(p)
-  writeAtomic(path.join(dir, PENDING_FILE), JSON.stringify({ paths: [...paths].sort() }))
+  const data = JSON.stringify({ paths: [...paths].sort() })
+  writeFileIfChanged(path.join(dir, PENDING_FILE), data, { atomic: true })
 }
 
 /** the state of a completed build: written, then the in-progress marker removed */
-export function writePartitionedHtmlState(dir: string, state: HtmlState, legacyFile?: string) {
+export function writePartitionedHtmlState(dir: string, state: HtmlState) {
   fs.mkdirSync(dir, { recursive: true })
   commitHead(dir, {
     version: HTML_HEAD_VERSION,
@@ -318,5 +263,4 @@ export function writePartitionedHtmlState(dir: string, state: HtmlState, legacyF
     pages: writePartitions(dir, "pages", state.pages),
   })
   fs.rmSync(path.join(dir, PENDING_FILE), { force: true })
-  if (legacyFile) fs.rmSync(legacyFile, { force: true })
 }

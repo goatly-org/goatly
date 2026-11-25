@@ -17,11 +17,11 @@ import path from "node:path"
  */
 export type CacheLayout = "single" | "partitioned"
 
-export const CACHE_LAYOUTS: readonly CacheLayout[] = ["single", "partitioned"]
+const CACHE_LAYOUTS: readonly CacheLayout[] = ["single", "partitioned"]
 
-export const CACHE_LAYOUT_ENV = "LITTLE_GATSBY_CACHE_LAYOUT"
+const CACHE_LAYOUT_ENV = "LITTLE_GATSBY_CACHE_LAYOUT"
 
-export function isCacheLayout(value: unknown): value is CacheLayout {
+function isCacheLayout(value: unknown): value is CacheLayout {
   return typeof value === "string" && (CACHE_LAYOUTS as readonly string[]).includes(value)
 }
 
@@ -63,40 +63,67 @@ export function resolveCacheLayout(configValue?: unknown): CacheLayout {
 /** the directory of the partitioned plugin cache (`<cacheDir>/caches-db`) */
 export const PARTITIONED_PLUGIN_CACHE_DIR = "caches-db"
 
+/** the build state in `cacheDir` (see `openBuildState`) */
+export const BUILD_STATE_PATHS: Record<CacheLayout, { html: string; queries: string }> = {
+  single: { html: "html-state.json", queries: path.join("data", "query-state.json") },
+  partitioned: { html: "html-state", queries: path.join("data", "query-state") },
+}
+
 /**
- * The layout of the plugin cache an earlier run left in `cacheDir` (undefined: none). The plugin
- * cache is opened before gatsby-config is loaded, so the first run's choice is read from disk.
+ * The layout an earlier run left in `cacheDir` (undefined: none), by the entries only one layout
+ * writes: the plugin cache first (every run opens it, before gatsby-config is loaded), then the
+ * build state (another layout's HTML state stays until a build completes).
  */
-export function detectPluginCacheLayout(cacheDir: string): CacheLayout | undefined {
-  if (fs.existsSync(path.join(cacheDir, PARTITIONED_PLUGIN_CACHE_DIR))) return "partitioned"
-  if (fs.existsSync(path.join(cacheDir, "caches.sqlite"))) return "single"
+export function detectCacheLayout(cacheDir: string): CacheLayout | undefined {
+  const { single, partitioned } = BUILD_STATE_PATHS
+  for (const entry of [
+    { partitioned: PARTITIONED_PLUGIN_CACHE_DIR, single: "caches.sqlite" },
+    { partitioned: partitioned.queries, single: single.queries },
+    { partitioned: partitioned.html, single: single.html },
+  ])
+    for (const layout of CACHE_LAYOUTS)
+      if (fs.existsSync(path.join(cacheDir, entry[layout]))) return layout
   return undefined
 }
 
-/**
- * Writes `data` to `file` unless the file already has exactly these bytes. A rewrite with the same
- * content still changes the file for a layer diff (overlayfs copies it up), so the partitioned
- * layout skips it. Returns whether the file was written.
- */
-export function writeFileIfChanged(file: string, data: string | Uint8Array): boolean {
-  const bytes = typeof data === "string" ? Buffer.from(data) : data
+/** the prefix of `writeFileIfChanged`'s temporary files (`atomic`) */
+export const TMP_PREFIX = ".tmp-"
+let tmpCounter = 0
+
+/** whether `file` has exactly these bytes (`sizeOnly`: as many) */
+function sameBytes(file: string, data: string | Uint8Array, sizeOnly = false): boolean {
   try {
     const stat = fs.statSync(file)
-    if (stat.isFile() && stat.size === bytes.length && fs.readFileSync(file).equals(bytes))
-      return false
-  } catch {}
+    const size = typeof data === "string" ? Buffer.byteLength(data) : data.length
+    if (!stat.isFile() || stat.size !== size) return false
+    return (
+      sizeOnly || fs.readFileSync(file).equals(typeof data === "string" ? Buffer.from(data) : data)
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Writes `data` to `file` unless the file already has exactly these bytes: a rewrite with the same
+ * content still changes the file for a layer diff (overlayfs copies it up).
+ * - `atomic`: via a temporary file and a rename, `file` has either its old or its new content
+ * - `contentAddressed`: the name has a hash of the content, so the same size is the same content
+ */
+export function writeFileIfChanged(
+  file: string,
+  data: string | Uint8Array,
+  options: { atomic?: boolean; contentAddressed?: boolean } = {},
+) {
+  if (sameBytes(file, data, options.contentAddressed)) return
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, bytes)
-  return true
+  if (!options.atomic) return fs.writeFileSync(file, data)
+  const tmp = path.join(path.dirname(file), `${TMP_PREFIX}${process.pid}-${tmpCounter++}`)
+  fs.writeFileSync(tmp, data)
+  fs.renameSync(tmp, file)
 }
 
-/** `fs.writeFileSync`, or `writeFileIfChanged` in the partitioned layout */
-export function writeStateFile(file: string, data: string | Uint8Array, layout: CacheLayout) {
-  if (layout === "partitioned") writeFileIfChanged(file, data)
-  else fs.writeFileSync(file, data)
-}
-
-/** where the partitioned layout builds the SSR bundle before `syncDirectory` moves it to page-ssr */
+/** where the SSR bundle is built before `syncDirectory` moves it to page-ssr */
 export const SSR_BUILD_DIR = "page-ssr.next"
 
 /** the files under `dir` (relative paths), none when it is missing */
@@ -139,15 +166,7 @@ export function syncDirectory(src: string, dest: string) {
   for (const rel of wanted) {
     const from = path.join(src, rel)
     const to = path.join(dest, rel)
-    try {
-      const existing = fs.statSync(to)
-      if (
-        existing.isFile() &&
-        existing.size === fs.statSync(from).size &&
-        fs.readFileSync(to).equals(fs.readFileSync(from))
-      )
-        continue
-    } catch {}
+    if (sameBytes(to, fs.readFileSync(from))) continue
     fs.mkdirSync(path.dirname(to), { recursive: true })
     fs.rmSync(to, { recursive: true, force: true })
     fs.renameSync(from, to)

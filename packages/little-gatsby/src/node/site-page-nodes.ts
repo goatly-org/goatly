@@ -8,8 +8,7 @@ import {
   watchSitePageReads,
 } from "./datastore"
 import { ALL_TYPES } from "./query/dependencies"
-import { getCacheLayout } from "./cache"
-import { writeStateFile } from "./cache-layout"
+import { writeFileIfChanged } from "./cache-layout"
 import { getNodeChangeCount, store, type Action } from "./redux"
 import { reporter } from "./reporter"
 import { createContentDigest } from "./utils/content-digest"
@@ -304,12 +303,9 @@ export function readSitePageRecord(cacheDir: string): boolean {
 
 /** saves whether SitePage nodes are wanted, with the persisted nodes */
 export function writeSitePageRecord(cacheDir: string) {
-  const file = recordFile(cacheDir)
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  writeStateFile(
-    file,
+  writeFileIfChanged(
+    recordFile(cacheDir),
     JSON.stringify({ version: RECORD_VERSION, wanted: state.read || state.dependedOn }),
-    getCacheLayout(),
   )
 }
 
