@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+// What incremental builds change on disk: the bytes a new image layer (or a file-level sync)
+// carries per build, for each cacheLayout.
+//
+//   node cache-diff.mjs [--layout single,partitioned] [--posts 3000] [--edits 10]
+//                       [--edit post,title,tag,date] [--dir path] [--keep] [--json out.json]
+//
+// Per layout, in a copy of this site (--dir, default a temporary directory; deleted unless --keep):
+// a cold build, a build with nothing changed, then --edits builds that each edit one post. --edit
+// picks what an edit changes, cycling through a comma-separated list:
+//   - post:  appends a paragraph to the body (re-runs the post's page query)
+//   - title: changes the title (also the list page and tag pages that show the post)
+//   - tag:   replaces one of its tags (the two tag pages)
+//   - date:  makes it the newest post (shifts every list page above it)
+//
+// Before and after every build, .cache and public are snapshotted by stat (path -> ino, size,
+// mtime in ns): a path that appears is created, one whose ino, size or mtime changed is modified
+// (overlayfs copies the whole file up, also when it is rewritten in place or renamed over), one
+// that disappears is deleted (a whiteout: no bytes). "Changed" is created + modified bytes, per
+// directory, per store of .cache and per top-level directory of public (in --json); "stack" is the sum of every build's changed bytes, cold build
+// included (what a pile of layers holds); "live" is what is on disk after the last build.
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { generatePosts } from "./posts.mjs"
+
+const here = import.meta.dirname
+const EDIT_KINDS = ["post", "title", "tag", "date"]
+
+function parseArgs(argv) {
+  const opts = {
+    layouts: ["single", "partitioned"],
+    posts: 3000,
+    edits: 10,
+    kinds: ["post"],
+    dir: undefined,
+    keep: false,
+    json: undefined,
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    const value = () => {
+      const v = argv[++i]
+      if (v === undefined) usage(`${arg} needs a value`)
+      return v
+    }
+    if (arg === "--layout") opts.layouts = value().split(",")
+    else if (arg === "--posts") opts.posts = Number(value())
+    else if (arg === "--edits") opts.edits = Number(value())
+    else if (arg === "--edit") opts.kinds = value().split(",")
+    else if (arg === "--dir") opts.dir = path.resolve(value())
+    else if (arg === "--keep") opts.keep = true
+    else if (arg === "--json") opts.json = path.resolve(value())
+    else usage(`unknown argument ${arg}`)
+  }
+  for (const l of opts.layouts)
+    if (l !== "single" && l !== "partitioned") usage(`unknown layout ${l}`)
+  for (const k of opts.kinds) if (!EDIT_KINDS.includes(k)) usage(`unknown edit ${k}`)
+  if (!(opts.posts >= 1) || !Number.isInteger(opts.posts))
+    usage("--posts must be a positive integer")
+  if (!(opts.edits >= 0) || !Number.isInteger(opts.edits)) usage("--edits must be an integer >= 0")
+  return opts
+}
+
+function usage(problem) {
+  console.error(
+    `${problem}\nusage: node cache-diff.mjs [--layout single,partitioned] [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json]`,
+  )
+  process.exit(2)
+}
+
+// --- the site ---------------------------------------------------------------------------------
+
+const SITE_FILES = ["gatsby-config.mjs", "gatsby-node.mjs", "gatsby-browser.js", "package.json"]
+
+/** a copy of the site in `dir` (node_modules linked: the copy resolves the same packages) */
+function prepareSite(dir, posts) {
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(path.join(dir, "content"), { recursive: true })
+  for (const f of SITE_FILES) fs.copyFileSync(path.join(here, f), path.join(dir, f))
+  fs.cpSync(path.join(here, "src"), path.join(dir, "src"), { recursive: true })
+  fs.symlinkSync(path.join(here, "node_modules"), path.join(dir, "node_modules"), "dir")
+  // (the same Markdown as generate.mjs)
+  for (const post of generatePosts(posts)) {
+    const md = `---\ntitle: "${post.title}"\ndate: "${post.date}"\ndescription: "${post.description}"\ntags: [${post.tags.map((t) => `"${t}"`).join(", ")}]\n---\n\n${post.markdown}\n`
+    fs.writeFileSync(path.join(dir, "content", `${post.name}.md`), md)
+  }
+}
+
+/** the post edit `n` changes (spread over the site, never the same one twice for n < posts) */
+const editedPost = (n, posts) => (n * 7919 + 13) % posts
+
+/** applies edit `n` of `kind` to a post, returns what it did */
+function editPost(dir, n, kind, posts) {
+  const index = editedPost(n, posts)
+  const file = path.join(dir, "content", `post-${index}.md`)
+  let md = fs.readFileSync(file, "utf8")
+  const field = (name, replace) => {
+    const re = new RegExp(`^${name}: (.*)$`, "m")
+    if (!re.test(md)) throw new Error(`${file}: no ${name} in the frontmatter`)
+    md = md.replace(re, (_, old) => `${name}: ${replace(old)}`)
+  }
+  switch (kind) {
+    case "post":
+      md = `${md.trimEnd()}\n\nEdited (${n}): one more paragraph at the end of the post.\n`
+      break
+    case "title":
+      field("title", (old) => `${old.slice(0, -1)} (edit ${n})"`)
+      break
+    case "tag":
+      // (posts.mjs uses tag-0 … tag-19: the new tag is one of them, the other tag is kept)
+      field("tags", (old) => {
+        const tags = JSON.parse(old)
+        const next = (Number(tags[0].slice(4)) + 1 + (n % 18)) % 20
+        tags[0] = `tag-${next === Number(tags[1].slice(4)) ? (next + 1) % 20 : next}`
+        return JSON.stringify(tags).replaceAll(",", ", ")
+      })
+      break
+    case "date":
+      // later than every generated date (posts.mjs: 2015-01-01 + 7 h per post)
+      field("date", () => `"${new Date(Date.UTC(2030, 0, 1) + n * 3600_000).toISOString()}"`)
+      break
+  }
+  fs.writeFileSync(file, md)
+  return `${kind} post-${index}`
+}
+
+const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "little-gatsby.js")
+
+function build(dir, layout) {
+  const start = performance.now()
+  const result = spawnSync(process.execPath, [gatsbyBin, "build"], {
+    cwd: dir,
+    env: { ...process.env, LITTLE_GATSBY_CACHE_LAYOUT: layout },
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  })
+  const seconds = (performance.now() - start) / 1000
+  if (result.status !== 0) {
+    process.stderr.write(result.stdout + result.stderr)
+    throw new Error(`gatsby build (${layout}) failed with ${result.status ?? result.signal}`)
+  }
+  return seconds
+}
+
+// --- snapshots --------------------------------------------------------------------------------
+
+/** every file under `root` (relative path -> stat); symlinks are recorded, not followed */
+function snapshot(root) {
+  const files = new Map()
+  const walk = (dir, rel) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch (e) {
+      if (e.code === "ENOENT") return
+      throw e
+    }
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name)
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(abs, relPath)
+      else {
+        // (a file deleted between readdir and lstat, e.g. by a straggling worker: skip it)
+        const s = fs.lstatSync(abs, { bigint: true, throwIfNoEntry: false })
+        if (s) files.set(relPath, { ino: s.ino, size: Number(s.size), mtimeNs: s.mtimeNs })
+      }
+    }
+  }
+  walk(root, "")
+  return files
+}
+
+/** the store of a path in .cache (both layouts' names) */
+function storeOf(rel) {
+  if (
+    rel.startsWith("caches-lsm/") ||
+    rel.startsWith("caches-db/") ||
+    rel.startsWith("caches.sqlite")
+  )
+    return "plugin-cache"
+  if (rel.startsWith("data/logfile")) return "logfile"
+  if (rel.startsWith("data/query-state")) return "query-state"
+  if (rel.startsWith("html-state")) return "html-state"
+  if (rel.startsWith("page-ssr/")) return "page-ssr"
+  return "other"
+}
+/** public by its top-level directory (assets, page-data, posts, …) */
+const publicGroupOf = (rel) =>
+  rel.includes("/") ? rel.slice(0, rel.indexOf("/")) : "(top-level files)"
+
+const STORES = ["plugin-cache", "logfile", "query-state", "html-state", "page-ssr", "other"]
+
+const emptyDiff = () => ({ created: 0, modified: 0, deleted: 0, files: 0 })
+
+/** what changed from `before` to `after`, per group (`groupOf(path)`) and in total */
+function diff(before, after, groupOf) {
+  const total = emptyDiff()
+  const groups = {}
+  const changed = []
+  const add = (rel, kind, size) => {
+    const group = (groups[groupOf(rel)] ??= emptyDiff())
+    for (const d of [total, group]) {
+      d[kind] += size
+      if (kind !== "deleted") d.files++
+    }
+    if (kind !== "deleted") changed.push({ path: rel, kind, bytes: size })
+  }
+  for (const [rel, s] of after) {
+    const old = before.get(rel)
+    if (!old) add(rel, "created", s.size)
+    else if (old.ino !== s.ino || old.size !== s.size || old.mtimeNs !== s.mtimeNs)
+      add(rel, "modified", s.size)
+  }
+  for (const [rel, s] of before) if (!after.has(rel)) add(rel, "deleted", s.size)
+  changed.sort((a, b) => b.bytes - a.bytes)
+  return { ...total, groups, largest: changed.slice(0, 8) }
+}
+
+const totals = (snap) => {
+  let bytes = 0
+  for (const s of snap.values()) bytes += s.size
+  return { bytes, files: snap.size }
+}
+
+// --- the run ----------------------------------------------------------------------------------
+
+function runLayout(opts, layout) {
+  const dir = opts.dir
+    ? path.join(opts.dir, layout)
+    : fs.mkdtempSync(path.join(os.tmpdir(), `cache-diff-${layout}-`))
+  prepareSite(dir, opts.posts)
+  const cacheDir = path.join(dir, ".cache")
+  const publicDir = path.join(dir, "public")
+  let snaps = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
+  const builds = []
+  const steps = [
+    { label: "cold", kind: "cold" },
+    { label: "no change", kind: "none" },
+    ...Array.from({ length: opts.edits }, (_, n) => ({
+      n,
+      kind: opts.kinds[n % opts.kinds.length],
+    })),
+  ]
+  try {
+    for (const step of steps) {
+      const label = step.n === undefined ? step.label : editPost(dir, step.n, step.kind, opts.posts)
+      const seconds = build(dir, layout)
+      const next = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
+      const result = {
+        label,
+        kind: step.kind,
+        seconds: Number(seconds.toFixed(2)),
+        cache: diff(snaps.cache, next.cache, storeOf),
+        public: diff(snaps.public, next.public, publicGroupOf),
+      }
+      builds.push(result)
+      snaps = next
+      console.error(
+        `[${layout}] ${label}: ${result.seconds}s, .cache ${fmt(changedBytes(result.cache))} changed in ${result.cache.files} files, public ${fmt(changedBytes(result.public))}`,
+      )
+    }
+  } finally {
+    if (!opts.keep && !opts.dir) fs.rmSync(dir, { recursive: true, force: true })
+  }
+  const sum = (key) => builds.reduce((s, b) => s + changedBytes(b[key]), 0)
+  return {
+    layout,
+    dir: opts.keep || opts.dir ? dir : undefined,
+    builds,
+    stack: { cache: sum("cache"), public: sum("public") },
+    live: { cache: totals(snaps.cache), public: totals(snaps.public) },
+  }
+}
+
+const changedBytes = (d) => d.created + d.modified
+
+// --- output -----------------------------------------------------------------------------------
+
+const fmt = (bytes) =>
+  bytes >= 1048576
+    ? `${(bytes / 1048576).toFixed(2)} MB`
+    : bytes >= 1024
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${bytes} B`
+
+function table(rows) {
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => String(r[i]).length)))
+  return rows
+    .map((r) =>
+      r
+        .map((c, i) => (i === 0 ? String(c).padEnd(widths[i]) : String(c).padStart(widths[i])))
+        .join("  "),
+    )
+    .map((line, ri) => (ri === 0 ? `${line}\n${"-".repeat(line.length)}` : line))
+    .join("\n")
+}
+
+function report(opts, results) {
+  const out = []
+  for (const r of results) {
+    out.push(`\n${r.layout}, ${opts.posts} posts`)
+    out.push(
+      table([
+        ["build", "s", ".cache changed", "files", "deleted", ...STORES, "public changed"],
+        ...r.builds.map((b) => [
+          b.label,
+          b.seconds,
+          fmt(changedBytes(b.cache)),
+          b.cache.files,
+          fmt(b.cache.deleted),
+          ...STORES.map((s) => (b.cache.groups[s] ? fmt(changedBytes(b.cache.groups[s])) : "-")),
+          fmt(changedBytes(b.public)),
+        ]),
+      ]),
+    )
+    out.push(
+      `stack: .cache ${fmt(r.stack.cache)}, public ${fmt(r.stack.public)}; live: .cache ${fmt(r.live.cache.bytes)} in ${r.live.cache.files} files, public ${fmt(r.live.public.bytes)} in ${r.live.public.files} files`,
+    )
+  }
+  // per edit kind: the mean and the largest .cache diff of its builds
+  const kinds = ["cold", "none", ...new Set(opts.kinds)]
+  out.push(`\nsummary, ${opts.posts} posts (.cache changed: mean / max)`)
+  out.push(
+    table([
+      ["", ...results.map((r) => r.layout)],
+      ...kinds.flatMap((kind) => {
+        const of = results.map((r) => r.builds.filter((b) => b.kind === kind))
+        if (of.every((bs) => bs.length === 0)) return []
+        const cell = (bs) => {
+          const bytes = bs.map((b) => changedBytes(b.cache))
+          const mean = bytes.reduce((s, x) => s + x, 0) / bytes.length
+          return bs.length === 1 ? fmt(bytes[0]) : `${fmt(mean)} / ${fmt(Math.max(...bytes))}`
+        }
+        const label =
+          kind === "cold" ? "cold build" : kind === "none" ? "no change" : `edit: ${kind}`
+        return [[label, ...of.map(cell)]]
+      }),
+      [
+        "build time, cold / mean warm",
+        ...results.map((r) => {
+          const warm = r.builds.slice(1).map((b) => b.seconds)
+          return `${r.builds[0].seconds}s / ${(warm.reduce((s, x) => s + x, 0) / warm.length).toFixed(2)}s`
+        }),
+      ],
+      ["stack .cache", ...results.map((r) => fmt(r.stack.cache))],
+      ["live .cache", ...results.map((r) => fmt(r.live.cache.bytes))],
+      ["files in .cache", ...results.map((r) => r.live.cache.files)],
+    ]),
+  )
+  return out.join("\n")
+}
+
+const opts = parseArgs(process.argv.slice(2))
+if (!fs.existsSync(gatsbyBin)) {
+  console.error(`${gatsbyBin} is missing: run pnpm install and pnpm build in the repository first`)
+  process.exit(1)
+}
+const results = opts.layouts.map((layout) => runLayout(opts, layout))
+console.log(report(opts, results))
+if (opts.json) {
+  const { dir: _, ...options } = opts
+  fs.writeFileSync(opts.json, JSON.stringify({ options, results }, null, 2) + "\n")
+}
