@@ -1,5 +1,6 @@
 import { createContentDigest } from "../utils/content-digest"
 import { store } from "../redux"
+import { rootFree } from "../schema/inline-objects"
 import type { InternalPluginDefinition } from "../plugins/load-plugins"
 import { PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
 
@@ -56,7 +57,7 @@ export function createDataBridgePlugin(): InternalPluginDefinition {
           Site: {
             buildTime: {
               type: "Date",
-              resolve(source: any, args: any, context: any, info: any) {
+              resolve: rootFree((source: any, args: any, context: any, info: any) => {
                 const meta = context.nodeModel.getNodeById({
                   id: "SiteBuildMetadata",
                   type: "SiteBuildMetadata",
@@ -67,7 +68,7 @@ export function createDataBridgePlugin(): InternalPluginDefinition {
                   context,
                   info,
                 )
-              },
+              }),
             },
           },
         })

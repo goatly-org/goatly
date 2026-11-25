@@ -16,6 +16,7 @@ import {
   type GraphQLNamedType,
 } from "../gql"
 import { createConnectionResolvers } from "./resolvers"
+import { rootFree } from "./inline-objects"
 
 type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
@@ -230,14 +231,19 @@ function createPagination(
       edges: getEdge(sc, tc).getTypeNonNull().getTypePlural().getTypeNonNull(),
       nodes: tc.getTypeNonNull().getTypePlural().getTypeNonNull(),
       pageInfo: getPageInfo(sc).getTypeNonNull(),
-      distinct: { type: "[String!]!", args: { field: fieldSelector }, resolve: resolvers.distinct },
-      max: { type: "Float", args: { field: fieldSelector }, resolve: resolvers.max },
-      min: { type: "Float", args: { field: fieldSelector }, resolve: resolvers.min },
-      sum: { type: "Float", args: { field: fieldSelector }, resolve: resolvers.sum },
+      // (they resolve the field's resolvers, which the root-node check covers on the node types)
+      distinct: {
+        type: "[String!]!",
+        args: { field: fieldSelector },
+        resolve: rootFree(resolvers.distinct),
+      },
+      max: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.max) },
+      min: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.min) },
+      sum: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.sum) },
       group: {
         type: () => getGroup(sc, tc).getTypeNonNull().getTypePlural().getTypeNonNull(),
         args: { skip: "Int", limit: "Int", field: fieldSelector },
-        resolve: resolvers.group,
+        resolve: rootFree(resolvers.group),
       },
       ...extraFields,
     })
