@@ -173,8 +173,10 @@ class SqliteBackend implements CacheBackend {
   constructor(db: SqliteDb) {
     this.db = db
     db.exec("PRAGMA busy_timeout = 60000")
-    db.exec("PRAGMA journal_mode = WAL")
+    // (before journal_mode: switching a new database to WAL is a write transaction, which
+    // fsyncs 4 times with the default synchronous = FULL)
     db.exec("PRAGMA synchronous = OFF")
+    db.exec("PRAGMA journal_mode = WAL")
     if (userVersion(db) !== SCHEMA_VERSION) migrate(db)
     this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")

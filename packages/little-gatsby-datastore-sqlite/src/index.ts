@@ -193,9 +193,10 @@ export class SqliteDataStore {
     db.exec("PRAGMA mmap_size = 268435456")
     if (!this.readonly) {
       db.exec("PRAGMA page_size = 8192")
-      db.exec("PRAGMA journal_mode = WAL")
-      // a cache: losing the last writes on a power failure only means rebuilding it
+      // a cache: losing the last writes on a power failure only means rebuilding it (set before
+      // journal_mode: switching a new database to WAL fsyncs with the default synchronous = FULL)
       db.exec("PRAGMA synchronous = OFF")
+      db.exec("PRAGMA journal_mode = WAL")
       db.exec(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
       )
