@@ -79,7 +79,7 @@ describe("plugin cache runs", () => {
   }
 
   it("reverts what a run that did not commit wrote: overwritten values, deletes and new keys", async () => {
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     expect(runIds()).toHaveLength(1)
     const a = cache.getCache("plugin-a")
     await a.set("token", 1)
@@ -88,7 +88,7 @@ describe("plugin cache runs", () => {
     await cache.commitCacheRun()
     next()
 
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     const b = cache.getCache("plugin-a")
     await b.set("token", 2)
     cache.persistCaches()
@@ -102,7 +102,7 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-a", "deleted")).toBeUndefined()
     next()
 
-    expect(cache.startCacheRun()).toBe(4)
+    expect(cache.startCacheRun().reverted).toBe(4)
     expect(await get("plugin-a", "token")).toBe(1)
     expect(await get("plugin-a", "deleted")).toBe("old")
     expect(await get("plugin-a", "added")).toBeUndefined()
@@ -111,7 +111,7 @@ describe("plugin cache runs", () => {
     expect(undoRecords()).toBe(0)
     // (reverted once: the next start finds nothing to revert)
     next()
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     expect(await get("plugin-a", "token")).toBe(1)
   })
 
@@ -128,14 +128,14 @@ describe("plugin cache runs", () => {
     await a.set("after", 1)
     next()
 
-    expect(cache.startCacheRun()).toBe(2)
+    expect(cache.startCacheRun().reverted).toBe(2)
     expect(await get("plugin-a", "before")).toBe(1)
     expect(await get("plugin-a", "after")).toBeUndefined()
     await cache.getCache("plugin-a").set("after", 2)
     await cache.commitCacheRun()
     next()
 
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     expect(await get("plugin-a", "before")).toBe(1)
     expect(await get("plugin-a", "after")).toBe(2)
   })
@@ -166,7 +166,7 @@ describe("plugin cache runs", () => {
     expect(undoRuns()).toEqual(runIds())
     next()
 
-    expect(cache.startCacheRun()).toBe(2)
+    expect(cache.startCacheRun().reverted).toBe(2)
     expect(await get("plugin-a", "key")).toBe("before")
     expect(await get("plugin-a", "new")).toBe("before")
     expect(await get("plugin-a", "during")).toBeUndefined()
@@ -191,7 +191,7 @@ describe("plugin cache runs", () => {
     next()
 
     // (each key gets the state before the earlier of the two runs)
-    expect(cache.startCacheRun()).toBe(3)
+    expect(cache.startCacheRun().reverted).toBe(3)
     expect(await get("plugin-a", "key")).toBe("committed")
     expect(await get("plugin-a", "new")).toBeUndefined()
     expect(await get("plugin-a", "during")).toBeUndefined()
@@ -222,7 +222,7 @@ describe("plugin cache runs", () => {
     await cache.commitCacheRun()
     next()
 
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     expect(await get("plugin-a", "key")).toBe("during")
     expect(await get("plugin-a", "after")).toBe(1)
   })
@@ -292,7 +292,7 @@ describe("plugin cache runs", () => {
     a.closeCaches()
     next()
 
-    expect(cache.startCacheRun()).toBe(3)
+    expect(cache.startCacheRun().reverted).toBe(3)
     // (run 3's records hold what run 2 wrote: applied last, they would bring it back)
     expect(await get("plugin-a", "key")).toBe("committed")
     expect(await get("plugin-a", "new")).toBeUndefined()
@@ -381,7 +381,7 @@ describe("plugin cache runs", () => {
     next()
 
     // (only the main thread's write after the commit)
-    expect(cache.startCacheRun()).toBe(1)
+    expect(cache.startCacheRun().reverted).toBe(1)
     expect(await get("plugin-a", "main")).toBe(1)
     expect(await get("plugin-a", "worker")).toBe(1)
     expect(await get("plugin-a", "shared")).toBe("worker")
@@ -424,7 +424,7 @@ describe("plugin cache runs", () => {
     // the build fails before its final commit
     next()
 
-    expect(cache.startCacheRun()).toBe(4)
+    expect(cache.startCacheRun().reverted).toBe(4)
     expect(await get("plugin-a", "token")).toBeUndefined()
     expect(await get("plugin-a", "key")).toBe("committed")
     expect(await get("plugin-a", "after")).toBeUndefined()
@@ -469,7 +469,7 @@ describe("plugin cache runs", () => {
     await a.set("after the commit", 1)
     next()
 
-    expect(cache.startCacheRun()).toBe(1)
+    expect(cache.startCacheRun().reverted).toBe(1)
     expect(await get("plugin-a", "inner")).toBe(1)
     expect(await get("plugin-a", "between")).toBe(1)
     expect(await get("plugin-a", "thrown")).toBe(1)
@@ -484,11 +484,11 @@ describe("plugin cache runs", () => {
     exit()
     fs.mkdirSync(path.join(dir, "caches.sqlite"))
     cache.setCacheRoot(dir)
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     await cache.getCache("plugin-a").set("key", 1)
     await cache.commitCacheRun()
     expect(await get("plugin-a", "key")).toBe(1)
-    expect(cache.startCacheRun()).toBe(0)
+    expect(cache.startCacheRun().reverted).toBe(0)
     expect(await get("plugin-a", "key")).toBe(1)
   })
 })

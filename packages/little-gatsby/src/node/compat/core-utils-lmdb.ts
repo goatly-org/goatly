@@ -1,6 +1,13 @@
 import fs from "node:fs"
 import path from "node:path"
-import { openBuiltinSqlite, type SqliteDb, type Statement } from "../cache"
+import {
+  errorMessage,
+  isDamagedDatabaseError,
+  openBuiltinSqlite,
+  SQLITE_FILE_SUFFIXES,
+  type SqliteDb,
+  type Statement,
+} from "../cache"
 
 /**
  * Replaces `gatsby-core-utils`' `utils/get-lmdb` (see module-hooks.ts `mapInternalSpecifier`).
@@ -139,7 +146,20 @@ function open(options: { path?: string } | string): RootDb {
     const file = `${dbPath}.sqlite`
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const db = openBuiltinSqlite(file)
-    if (db) store = new SqliteStore(db)
+    if (db) {
+      try {
+        store = new SqliteStore(db)
+      } catch (e) {
+        try {
+          db.close()
+        } catch {}
+        // (a damaged database, e.g. a file that is not a database: kept in memory, as without
+        // SQLite, and deleted by the next start, see releaseCoreUtilsMutexes – other threads may
+        // use it now. Any other error is the caller's, e.g. "database is locked" when threads
+        // create the database at the same time: a store of its own would hide the mutexes.)
+        if (!isDamagedDatabaseError(e)) throw e
+      }
+    }
   }
   return {
     openDB(dbOptions) {
@@ -167,19 +187,34 @@ export function getLmdb() {
  * remote file (Ctrl+C during sourcing, a crash) never releases its mutex, and the next build would
  * wait for it forever. Gatsby releases them all when a build starts (releaseAllMutexes in its
  * initialize service); called the same way, in the main process before any plugin runs. The
- * downloaded files' records ("remote-file") are kept.
+ * downloaded files' records ("remote-file") are kept. A database that turns out to be damaged
+ * (SQLITE_CORRUPT, SQLITE_NOTADB) is deleted, like the plugin cache's at this point: the files are
+ * downloaded again. Returns the error then. (Only what these statements read is checked: a damaged
+ * record found later fails its fetchRemoteFile. Unlike the plugin cache, the database keeps
+ * SQLite's default synchronous = FULL, so an OS crash or power loss is unlikely to damage it.)
  */
-export function releaseCoreUtilsMutexes(cacheDir: string): void {
+export function releaseCoreUtilsMutexes(cacheDir: string): string | undefined {
   const file = path.join(cacheDir, "data", "gatsby-core-utils.sqlite")
   if (!fs.existsSync(file)) return
   const db = openBuiltinSqlite(file)
   if (!db) return
+  let damage: unknown
   try {
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("DELETE FROM kv WHERE db = 'mutex'")
-  } catch {
-    // (no table yet)
+  } catch (e) {
+    // (no table yet, or damaged)
+    if (isDamagedDatabaseError(e)) damage = e
   } finally {
     db.close()
   }
+  if (damage === undefined) return
+  try {
+    // (with the WAL and a rollback journal: SQLite would apply them to a new database)
+    for (const suffix of SQLITE_FILE_SUFFIXES) fs.rmSync(file + suffix, { force: true })
+  } catch {
+    // (the stores of this run keep their entries in memory)
+    return
+  }
+  return errorMessage(damage)
 }

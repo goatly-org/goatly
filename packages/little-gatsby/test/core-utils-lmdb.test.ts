@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterAll, describe, expect, it } from "vitest"
+import { openBuiltinSqlite } from "../src/node/cache"
 import { getLmdb, releaseCoreUtilsMutexes } from "../src/node/compat/core-utils-lmdb"
 import { mapInternalSpecifier } from "../src/node/compat/module-hooks"
 
@@ -110,6 +112,39 @@ describe("gatsby-core-utils' get-lmdb", () => {
     )
     expect(after.openDB({ name: "remote-file" }).get("https://x/f.png")).toEqual({ path: "f.png" })
     await after.close()
+  })
+
+  it("deletes a damaged database when a build starts, and keeps the entries in memory until then", async () => {
+    const cacheDir = path.join(tmp, "damaged", ".cache")
+    const dbPath = path.join(cacheDir, "data", "gatsby-core-utils")
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    fs.writeFileSync(`${dbPath}.sqlite`, crypto.randomBytes(8192))
+    const url = "https://x/f.png"
+    // (opened by gatsby-core-utils in any thread: left as it is there)
+    const during = getLmdb().open({ path: dbPath })
+    await during.openDB({ name: "remote-file" }).put(url, { path: "f.png" })
+    expect(during.openDB({ name: "remote-file" }).get(url)).toEqual({ path: "f.png" })
+    await during.close()
+    expect(releaseCoreUtilsMutexes(cacheDir)).toBe("file is not a database")
+    const after = getLmdb().open({ path: dbPath })
+    expect(after.openDB({ name: "remote-file" }).get(url)).toBeUndefined()
+    await after.openDB({ name: "remote-file" }).put(url, { path: "f.png" })
+    await after.close()
+    expect(releaseCoreUtilsMutexes(cacheDir)).toBeUndefined()
+    const later = getLmdb().open({ path: dbPath })
+    expect(later.openDB({ name: "remote-file" }).get(url)).toEqual({ path: "f.png" })
+    await later.close()
+  })
+
+  it("does not keep the entries in memory when the database fails for another reason", () => {
+    // (e.g. "database is locked" when threads create it at the same time: a store of the thread's
+    // own would hide the other threads' mutexes)
+    const dbPath = path.join(tmp, "other-error", "gatsby-core-utils")
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    const db = openBuiltinSqlite(`${dbPath}.sqlite`)!
+    db.exec("CREATE TABLE kv (other TEXT)")
+    db.close()
+    expect(() => getLmdb().open({ path: dbPath })).toThrow(/no such column/)
   })
 
   // lmdb 2.5.3 (gatsby-core-utils' own) does not load on Bun

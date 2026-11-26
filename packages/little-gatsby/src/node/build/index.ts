@@ -24,7 +24,12 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, openPluginCache, withPermanentCacheWrites } from "../cache"
+import {
+  commitCacheRun,
+  openPluginCache,
+  shareCachesWithWorkers,
+  withPermanentCacheWrites,
+} from "../cache"
 import {
   createQueryWorkers,
   mergeRunResults,
@@ -351,7 +356,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     typeof ds.load === "function"
   // resolvers in the workers read what the main thread put into the plugin cache: only when it is
   // in the database (opened here, so the main thread creates it before the workers start). When it
-  // could not be opened, its entries are in this thread's memory (that was warned).
+  // could not be opened, its entries are in this thread's memory (that was warned), as are the
+  // writes a damaged database that could not be replaced did not take.
   if (wantParallel && !openPluginCache().shared) {
     reporter.verbose(
       "plugin cache not shared between threads – running the page queries in the main thread",
@@ -486,6 +492,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let startedWorkers = 0
     /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
     const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+      // (they open the plugin cache's database too: a damaged one is left to the next start now)
+      shareCachesWithWorkers()
       const queryWorkers: QueryWorkers = createQueryWorkers(
         workerPlan.count,
         {

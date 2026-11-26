@@ -1,10 +1,11 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
+import { closeCaches, getCache, openBuiltinSqlite, setCacheRoot } from "../src/node/cache"
 import { freePort, waitForOutput } from "./e2e-helpers"
 
 /**
@@ -309,6 +310,207 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
     expect(status, output).not.toBe(0)
     expect(output).toContain("query worker: could not open the plugin cache")
     expect(output).not.toContain("The plugin cache could not be opened")
+  })
+})
+
+/**
+ * a resolver that memoizes about 3 KB per node in the cache (one entry per database page), like
+ * gatsby-transformer-remark: a rejected cache.get fails the query. With CACHE_PROBE_SETTINGS, a
+ * source plugin's state as well: its settings, read back by a resolver, and an entry per node (read
+ * while sourcing, in the main thread).
+ */
+const MEMO = `
+const crypto = require("crypto")
+const fs = require("fs")
+const path = require("path")
+const { isMainThread } = require("worker_threads")
+const run = process.env.CACHE_PROBE_RUN
+const settings = process.env.CACHE_PROBE_SETTINGS
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
+
+exports.sourceNodes = async ({ actions, cache, createContentDigest }) => {
+  if (settings) await cache.set("settings", { version: settings })
+  for (let n = 0; n < 200; n++) {
+    if (settings) {
+      const entry = await cache.get("entry-" + n)
+      if (entry?.version !== settings)
+        await cache.set("entry-" + n, { version: settings, pad: crypto.randomBytes(1500).toString("hex") })
+    }
+    actions.createNode({ id: "item-" + n, n, internal: { type: "Item", contentDigest: createContentDigest({ n }) } })
+  }
+}
+exports.createSchemaCustomization = ({ actions }) => {
+  actions.createTypes("type Item implements Node { n: Int, memo: String, version: String }")
+}
+exports.createResolvers = ({ createResolvers, cache }) => {
+  createResolvers({ Item: {
+    memo: { resolve: async (item) => {
+      let memo = await cache.get("memo-" + item.n)
+      log({ api: "resolver", n: item.n, hit: memo !== undefined, mainThread: isMainThread })
+      if (memo === undefined) {
+        memo = crypto.createHash("sha256").update(String(item.n)).digest("hex").repeat(47)
+        await cache.set("memo-" + item.n, memo)
+      }
+      return memo
+    } },
+    version: { resolve: async () => (await cache.get("settings"))?.version ?? "none" },
+  } })
+}
+exports.createPages = ({ actions }) => {
+  // (the run in the context: the page queries run again in every build)
+  const component = path.resolve("src/templates/list.js")
+  for (let i = 0; i < 4; i++) actions.createPage({ path: "/list/" + i, component, context: { skip: i * 50, run } })
+}
+`
+
+describe("e2e: damaged plugin cache", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["memo"] }\n`,
+      "plugins/memo/package.json": JSON.stringify({ name: "memo", version: "1.0.0" }),
+      "plugins/memo/gatsby-node.js": MEMO,
+      "src/templates/list.js": `import { graphql } from "gatsby"
+export default function List({ data }) {
+  return <ul>{data.allItem.nodes.map((item) => <li key={item.n}>{item.n + ":" + item.memo.slice(0, 8) + ":" + item.version}</li>)}</ul>
+}
+export const query = graphql\`query ($skip: Int!) {
+  allItem(sort: { n: ASC }, skip: $skip, limit: 50) { nodes { n memo version } }
+}\`
+`,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const file = () => path.join(site, ".cache/caches.sqlite")
+  const build = (run: string, settings = "") => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CI: "1",
+        CACHE_PROBE_RUN: run,
+        CACHE_PROBE_SETTINGS: settings,
+        LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+        LITTLE_GATSBY_RENDER_WORKERS: "2",
+      },
+    })
+    return { status, output: stdout + stderr }
+  }
+  /** the resolvers of a run: where they ran, and how many found their memo */
+  const resolvers = (run: string) => {
+    const entries = readTrace(site, run).filter((entry) => entry.api === "resolver")
+    return {
+      count: entries.length,
+      hits: entries.filter((entry) => entry.hit).length,
+      mainThread: entries.filter((entry) => entry.mainThread).length,
+    }
+  }
+  /** every list page shows each item's memo, and the version of the settings */
+  const expectPages = (version = "none") => {
+    for (let i = 0; i < 4; i++) {
+      const html = fs.readFileSync(path.join(site, `public/list/${i}/index.html`), "utf8")
+      for (let n = i * 50; n < i * 50 + 50; n++) {
+        const memo = crypto.createHash("sha256").update(String(n)).digest("hex").slice(0, 8)
+        expect(html).toContain(`<li>${n}:${memo}:${version}</li>`)
+      }
+    }
+  }
+  /** every fourth page from page 10 on (after the tables' first pages): about one in four entries */
+  const damagePages = () => {
+    // (the build left its last writes in the WAL: checkpointed into the database first)
+    const db = openBuiltinSqlite(file())!
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
+    const fd = fs.openSync(file(), "r+")
+    try {
+      for (let page = 10; page <= fs.fstatSync(fd).size / 4096; page += 4)
+        fs.writeSync(fd, crypto.randomBytes(4096), 0, 4096, (page - 1) * 4096)
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+  const damagedWarning = "The plugin cache is damaged and is deleted at the next start"
+  const deletedWarning = "The plugin cache was damaged and has been deleted"
+  const occurrences = (output: string, text: string) => output.split(text).length - 1
+
+  it("reads damaged pages as misses, and deletes the database at the next start", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    expect(resolvers("1")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    damagePages()
+
+    const damaged = build("2")
+    expect(damaged.status, damaged.output).toBe(0)
+    const { count, hits, mainThread } = resolvers("2")
+    expect({ count, mainThread }).toEqual({ count: 200, mainThread: 0 })
+    expect(hits).toBeGreaterThan(100)
+    expect(hits).toBeLessThan(200)
+    expectPages()
+    // (found by the query workers: once, by the one that recorded it)
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBe(1)
+    expect(damaged.output).toMatch(
+      new RegExp(`${damagedWarning}\\. .*: database disk image is malformed`),
+    )
+    expect(damaged.output).not.toContain(deletedWarning)
+    expect(fs.readFileSync(`${file()}.damaged`, "utf8")).toBe("database disk image is malformed")
+
+    const next = build("3")
+    expect(next.status, next.output).toBe(0)
+    expect(resolvers("3")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectPages()
+    expect(next.output.match(new RegExp(deletedWarning, "g"))).toHaveLength(1)
+    expect(next.output).toContain(
+      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
+    )
+    expect(next.output).not.toContain(damagedWarning)
+    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
+  })
+
+  it("deletes a database that can't be opened at the start, the query workers use the new one", () => {
+    for (const suffix of ["-wal", "-shm"]) fs.rmSync(file() + suffix, { force: true })
+    fs.writeFileSync(file(), crypto.randomBytes(8192))
+    const { status, output } = build("4")
+    expect(status, output).toBe(0)
+    expect(output).toContain(
+      `${deletedWarning}, plugins compute what they had cached again: file is not a database`,
+    )
+    expect(output).not.toContain("The plugin cache could not be opened")
+    expect(resolvers("4")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectPages()
+    const warm = build("5")
+    expect(warm.status, warm.output).toBe(0)
+    expect(resolvers("5")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toContain("plugin cache")
+  })
+
+  it("replaces a database the main thread finds damaged while sourcing, the queries read this build's settings", () => {
+    const first = build("6", "1")
+    expect(first.status, first.output).toBe(0)
+    expectPages("1")
+    damagePages()
+    // (the source plugin reads its entries: damaged pages)
+    const damaged = build("7", "2")
+    expect(damaged.status, damaged.output).toBe(0)
+    expect(occurrences(damaged.output, deletedWarning), damaged.output).toBe(1)
+    expect(damaged.output).toContain(
+      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
+    )
+    expect(damaged.output).not.toContain(damagedWarning)
+    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
+    // the settings written while sourcing, in the new database: not those of the build before
+    expectPages("2")
+    expect(resolvers("7")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    const next = build("8", "3")
+    expect(next.status, next.output).toBe(0)
+    expect(next.output).not.toContain("plugin cache")
+    expectPages("3")
+    expect(resolvers("8")).toEqual({ count: 200, hits: 200, mainThread: 0 })
   })
 })
 
