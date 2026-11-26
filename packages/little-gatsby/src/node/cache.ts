@@ -20,11 +20,11 @@ import { isSerializable, sanitize } from "./utils/serializable"
  * sourcing, in develop: the run's later writes go to the new one), else when the next run starts
  * (`startCacheRun`, before plugins and query workers use it). Until then, a thread that finds it
  * damaged records that next to it (caches.sqlite.damaged), a read that fails is a miss (the plugin
- * computes the value again), and the writes it can't take stay in that thread's memory: SQLite
- * rejects every statement of a batch after the first damaged page, and the thread must not read
- * back the older values the database still has (the other threads do; in `gatsby build` they are
- * resolver memos, see `withPermanentCacheWrites`, and the main thread runs the page queries itself
- * when it holds such writes before the workers start).
+ * computes the value again), and the writes it can't take stay in that thread's memory (up to 32 MB,
+ * misses beyond): SQLite rejects every statement of a batch after the first damaged page, and the
+ * thread must not read back the older values the database still has (the other threads do; in
+ * `gatsby build` they are resolver memos, see `withPermanentCacheWrites`, and the main thread runs
+ * the page queries itself when it holds such writes before the workers start).
  * When the database cannot be opened for another reason (permissions, a directory in its place …),
  * the entries are kept in memory instead, with a warning, on every run until that is fixed: correct
  * within the thread, but neither persisted nor shared with the other threads – the page queries
@@ -176,10 +176,17 @@ function deleteDatabaseFiles(rootDir: string): unknown {
 }
 
 /**
- * The main thread started query workers, which open the database as well (`gatsby build`): from then
- * on a damaged database is replaced by the next start, not right away
+ * The main thread started query workers in this run, which open the database as well (`gatsby
+ * build`): from then on a damaged database is replaced by the next start, not right away
  */
 let sharedWithWorkers = false
+
+/**
+ * The bytes of the writes a thread keeps when the damaged database rejects them (`unsaved`), as many
+ * as the write buffer holds: beyond that they are kept as misses (the copies are not on the V8 heap,
+ * which the query workers' heap guard measures)
+ */
+const UNSAVED_BYTES = 32 * 1024 * 1024
 
 /** where a thread's plugin caches keep their encoded entries (one per cache root) */
 interface CacheBackend {
@@ -277,11 +284,14 @@ class SqliteBackend implements CacheBackend {
   /** the damaged database was replaced by a new one in this run (not done twice) */
   private replaced = false
   /**
-   * Writes the damaged database could not take (null: deleted, or dropped under memory pressure):
-   * this thread reads them instead of the older values the database may still have, until a later
-   * write of the key is committed. (Kept for the run: the next start replaces the database.)
+   * Writes the damaged database could not take (null: a miss – deleted, beyond UNSAVED_BYTES, or
+   * dropped under memory pressure): this thread reads them instead of the older values the database
+   * may still have, until a later write of the key is committed. (Kept for the run: the next start
+   * replaces the database.)
    */
   private unsaved = new Map<string, Buffer | null>()
+  /** the bytes of the values in `unsaved` */
+  private unsavedBytes = 0
 
   constructor(db: SqliteDb, rootDir: string) {
     this.rootDir = rootDir
@@ -394,6 +404,8 @@ class SqliteBackend implements CacheBackend {
   startRun(): number {
     // (buffered writes are logged under the run they belong to)
     this.flush()
+    // (a new run: a database damaged in this one is replaced right away again)
+    this.replaced = false
     let reverted = 0
     let run: number | undefined
     // Every run that did not commit is reverted, also one of another process that is still
@@ -532,7 +544,24 @@ class SqliteBackend implements CacheBackend {
         if (this.damage(e) !== "replaced") throw e
       }
     }
-    for (const id of this.unsaved.keys()) if (id.startsWith(`${name}\0`)) this.unsaved.delete(id)
+    for (const id of this.unsaved.keys()) if (id.startsWith(`${name}\0`)) this.keepUnsaved(id)
+  }
+
+  /**
+   * Keeps a copy of `value` as the unsaved write of `id` (null: a miss), or forgets it (undefined:
+   * the database has a newer value). Beyond UNSAVED_BYTES a value is kept as a miss.
+   */
+  private keepUnsaved(id: string, value?: Uint8Array | null) {
+    const old = this.unsaved.get(id)
+    if (old) this.unsavedBytes -= old.byteLength
+    if (value === undefined) {
+      this.unsaved.delete(id)
+      return
+    }
+    const kept =
+      value && this.unsavedBytes + value.byteLength <= UNSAVED_BYTES ? Buffer.from(value) : null
+    if (kept) this.unsavedBytes += kept.byteLength
+    this.unsaved.set(id, kept)
   }
 
   flush() {
@@ -550,12 +579,17 @@ class SqliteBackend implements CacheBackend {
     while (result.damage !== undefined && this.damage(result.damage) === "replaced")
     if (result.damage !== undefined) {
       // (recorded: this thread reads them from memory, the database may still have older values)
-      for (const r of rows)
-        this.unsaved.set(`${r.name}\0${r.key}`, r.value ? Buffer.from(r.value) : null)
+      for (const r of rows) this.keepUnsaved(`${r.name}\0${r.key}`, r.value)
     } else {
       // (written: the database has the newer values. Or dropped, e.g. after a lock timeout: this
-      // thread reads the older ones, as the others do)
-      if (this.unsaved.size) for (const r of rows) this.unsaved.delete(`${r.name}\0${r.key}`)
+      // thread reads the older ones, as the others do – a miss where it holds an unsaved write, which
+      // is newer than what the database has)
+      if (this.unsaved.size)
+        for (const r of rows) {
+          const id = `${r.name}\0${r.key}`
+          if (result.error === undefined) this.keepUnsaved(id)
+          else if (this.unsaved.has(id)) this.keepUnsaved(id, null)
+        }
       if (result.error !== undefined) warnWriteFailure(result.error)
     }
     // (the rows' views of the pending bytes are not used any more: SQLite or `unsaved` copied them)
@@ -619,11 +653,16 @@ class SqliteBackend implements CacheBackend {
   release() {
     // (read as misses then, not as the older values the database may still have)
     for (const id of this.unsaved.keys()) this.unsaved.set(id, null)
+    this.unsavedBytes = 0
   }
 
   close() {
     this.flush()
-    this.db.close()
+    try {
+      this.db.close()
+    } catch {
+      // (closed already: a replacement could not set up the new database – node:sqlite throws)
+    }
   }
 }
 
@@ -1103,6 +1142,8 @@ export interface CacheRunStart {
  * reporter is set up).
  */
 export function startCacheRun(): CacheRunStart {
+  // (the query workers of an earlier build in this process are gone)
+  sharedWithWorkers = false
   let damage = recordedDamage(cacheRoot)
   if (damage === undefined) {
     try {

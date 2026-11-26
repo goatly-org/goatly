@@ -1,8 +1,11 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
+
+const require = createRequire(import.meta.url)
 
 // (a fresh module per test: the cache warns once per thread)
 let cache: typeof import("../src/node/cache")
@@ -139,17 +142,20 @@ describe("plugin cache backend", () => {
 
   /**
    * 300 entries of 3 KB written (one per page), then every fourth page from page 10 on damaged,
-   * after the tables' first pages (about one in four entries can't be read). Returns the values.
+   * after the tables' first pages (about one in four entries can't be read), or only the page of
+   * entry `only`. Returns the values.
    */
-  const damagedDatabase = async () => {
+  const damagedDatabase = async (only?: number) => {
     const values = Array.from({ length: 300 }, () => crypto.randomBytes(3000))
     for (const [i, value] of values.entries()) await cache.getCache("plugin-a").set(i, value)
     cache.closeCaches()
-    damagePages(
-      file(),
-      () => crypto.randomBytes(4096),
-      (page) => page >= 10 && page % 4 === 0,
-    )
+    let damaged = (page: number) => page >= 10 && page % 4 === 0
+    if (only !== undefined) {
+      const at = fs.readFileSync(file()).indexOf(values[only])
+      expect(at).toBeGreaterThan(0)
+      damaged = (page) => page === Math.floor(at / 4096) + 1
+    }
+    damagePages(file(), () => crypto.randomBytes(4096), damaged)
     cache.setCacheRoot(dir)
     return values
   }
@@ -256,6 +262,107 @@ describe("plugin cache backend", () => {
     expect(cache.startCacheRun()).toEqual({ reverted: 0 })
     expect(await cache.getCache("plugin-a").get(1)).toBe("new")
     expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it("replaces a damaged database right away when a write finds it, before query workers start", async () => {
+    const values = await damagedDatabase(150)
+    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    const a = cache.getCache("plugin-a")
+    // none read: the batch the damaged database rejects is written into the new one
+    const updated = values.map(() => crypto.randomBytes(3000))
+    for (const [i, value] of updated.entries()) await a.set(i, value)
+    // (written while the nodes are persisted: logged under the next run, which the new database
+    // allocates after the run it took over)
+    await cache.commitCacheRun(() => a.set("while persisting", 1))
+    expect(warn.mock.calls).toEqual([[cache.replacedMessage("database disk image is malformed")]])
+    expect(cache.openPluginCache()).toEqual({ shared: true })
+    cache.releaseCaches()
+    expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual(updated)
+    expect(await readElsewhere([0, 150, 299])).toEqual([updated[0], updated[150], updated[299]])
+    reopen()
+    expect(cache.startCacheRun()).toEqual({ reverted: 1 })
+    expect(await cache.getCache("plugin-a").get("while persisting")).toBeUndefined()
+    expect(await cache.getCache("plugin-a").get(150)).toEqual(updated[150])
+  })
+
+  it("reads a later write of a key the damaged database took, a miss when it was dropped (query workers have it open)", async () => {
+    const values = await damagedDatabase(150)
+    cache.startCacheRun()
+    cache.shareCachesWithWorkers()
+    const a = cache.getCache("plugin-a")
+    // (rejected as a whole: entry 150 is on the damaged page)
+    await a.set(0, "rejected")
+    await a.set(150, "rejected")
+    cache.persistCaches()
+    expect(fs.existsSync(marker())).toBe(true)
+    expect(await a.get(0)).toBe("rejected")
+    // dropped (a lock timeout): a miss, not the older value the database has
+    const { prototype } = process.versions.bun
+      ? require("bun:sqlite").Database
+      : require("node:sqlite").DatabaseSync
+    vi.spyOn(prototype, "exec").mockImplementationOnce(() => {
+      throw new Error("database is locked")
+    })
+    await a.set(0, "dropped")
+    cache.persistCaches()
+    expect(await a.get(0)).toBeUndefined()
+    expect(await readElsewhere([0])).toEqual([values[0]])
+    // written (its pages are not damaged): read back, here and elsewhere
+    await a.set(0, "written")
+    cache.persistCaches()
+    expect(await a.get(0)).toBe("written")
+    expect(await readElsewhere([0])).toEqual(["written"])
+    cache.releaseCaches()
+    expect(await a.get(0)).toBe("written")
+    expect(await a.get(150)).toBeUndefined()
+    expect(warn.mock.calls.map(([text]) => text)).toEqual([
+      damagedWarning,
+      "The plugin cache could not be written, cache entries are dropped: database is locked",
+    ])
+  })
+
+  it("keeps up to 32 MB of the writes a damaged database rejects, misses beyond", async () => {
+    await cache.getCache("plugin-a").set("key", 1)
+    cache.closeCaches()
+    // (every write needs a damaged page)
+    damagePages(file(), () => crypto.randomBytes(4096))
+    cache.setCacheRoot(dir)
+    cache.shareCachesWithWorkers()
+    const a = cache.getCache("plugin-a")
+    const values = Array.from({ length: 40 }, (_, i) => Buffer.alloc(1024 * 1024, i))
+    for (const [i, value] of values.entries()) await a.set(i, value)
+    cache.persistCaches()
+    const read: (Buffer | undefined)[] = await Promise.all(values.map((_, i) => a.get(i)))
+    const kept = read.filter((value) => value !== undefined)
+    // (compared with equals(): toEqual compares 1 MB Buffers byte by byte, for seconds)
+    expect(kept.every((value, i) => value.equals(values[i]))).toBe(true)
+    expect(kept.length).toBeGreaterThan(25)
+    expect(kept.length).toBeLessThan(32)
+    // under memory pressure: none kept (misses). A later write of a key replaces its kept value
+    cache.releaseCaches()
+    expect(await a.get(0)).toBeUndefined()
+    for (const value of values) {
+      await a.set("again", value)
+      cache.persistCaches()
+    }
+    expect((await a.get<Buffer>("again"))?.equals(values[39])).toBe(true)
+    expect(warn.mock.calls).toEqual([[damagedWarning]])
+  })
+
+  it("closes a damaged database whose replacement could not be opened", async () => {
+    await damagedDatabase(150)
+    cache.startCacheRun()
+    // (a directory appears in place of the deleted database)
+    const rmSync = fs.rmSync
+    const rm = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      rmSync(target, options)
+      if (target === file()) fs.mkdirSync(target)
+    })
+    expect(await cache.getCache("plugin-a").get(150)).toBeUndefined()
+    rm.mockRestore()
+    expect(fs.readFileSync(marker(), "utf8")).toBe("database disk image is malformed")
+    expect(() => cache.closeCaches()).not.toThrow()
+    expect(warn.mock.calls).toEqual([[damagedWarning]])
   })
 
   it("warns once per run when several threads find the database damaged", async () => {
