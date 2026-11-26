@@ -51,6 +51,31 @@ export function mapInternalSpecifier(
   return undefined
 }
 
+/** files of gatsby-source-filesystem itself (not of its own dependencies) */
+const SOURCE_FILESYSTEM_FILE = /[\\/]node_modules[\\/]gatsby-source-filesystem[\\/][^\\/]+$/
+let realFsExtra: string | undefined
+
+/** The fs-extra behind compat/source-filesystem-fs-extra */
+export function sourceFilesystemFsExtra(): string | undefined {
+  return realFsExtra
+}
+
+/**
+ * gatsby-source-filesystem gets an fs-extra whose `stat` is synchronous (see
+ * compat/source-filesystem-fs-extra). `resolve` resolves the real fs-extra for the plugin.
+ */
+export function mapFsExtraSpecifier(
+  specifier: string,
+  parent: string | undefined,
+  resolve: () => string,
+): string | undefined {
+  if (specifier !== "fs-extra" || !parent || !SOURCE_FILESYSTEM_FILE.test(parent)) return undefined
+  const real = resolve()
+  // (the shim wraps one fs-extra: another copy of the plugin with another one keeps its own)
+  if ((realFsExtra ??= real) !== real) return undefined
+  return distFile("node/compat/source-filesystem-fs-extra.js")
+}
+
 /** `little-gatsby build`: plugins get a chokidar that does not watch (see compat/chokidar-shim) */
 let replaceChokidar = false
 const KEEP_CHOKIDAR =
@@ -99,7 +124,10 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
         const mapped =
           mapGatsbySpecifier(specifier) ??
           mapInternalSpecifier(specifier, context.parentURL) ??
-          mapWatcherSpecifier(specifier, context.parentURL)
+          mapWatcherSpecifier(specifier, context.parentURL) ??
+          mapFsExtraSpecifier(specifier, context.parentURL, () =>
+            fileURLToPath(nextResolve(specifier, context).url),
+          )
         if (mapped) {
           return {
             url: pathToFileURL(mapped).href,
@@ -120,7 +148,8 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
     const mapped =
       mapGatsbySpecifier(request) ??
       mapInternalSpecifier(request, parent?.filename) ??
-      mapWatcherSpecifier(request, parent?.filename)
+      mapWatcherSpecifier(request, parent?.filename) ??
+      mapFsExtraSpecifier(request, parent?.filename, () => original.call(this, request, ...rest))
     if (mapped) return mapped
     return original.call(this, request, ...rest)
   }

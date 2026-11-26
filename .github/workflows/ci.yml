@@ -80,3 +80,6 @@ jobs:
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
         run: pnpm vitest run packages/little-gatsby/test/core-utils-lmdb.test.ts -t "on bun"
+      # gatsby-source-filesystem's fs-extra on Bun (mapped in Module._resolveFilename there)
+      - name: gatsby-source-filesystem tests with Bun
+        run: pnpm vitest run packages/little-gatsby/test/source-filesystem-fs-extra.test.ts -t "on bun"

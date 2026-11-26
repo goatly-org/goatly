@@ -618,6 +618,8 @@ are ignored with a warning.
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
+- **`gatsby-source-filesystem`'s `fs-extra`**: `stat(path)`, which it awaits for every file, uses
+  `statSync` (the same stats, without a trip to the thread pool per file).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
   of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
