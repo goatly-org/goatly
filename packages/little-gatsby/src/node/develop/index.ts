@@ -4,6 +4,7 @@ import path from "node:path"
 import sirv from "sirv"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
+import { finishCaches } from "../cache"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { graphqlEnvFile } from "../query/graphql-env"
@@ -154,7 +155,8 @@ export async function develop(options: DevelopOptions) {
 
   // ---- static queries --------------------------------------------------------------------
   // (the plugin cache writes of develop's queries are logged like all others, unlike gatsby
-  // build's: a refresh or refetch can source nodes while they run, see withPermanentCacheWrites)
+  // build's in the single layout: a refresh or refetch can source nodes while they run, see
+  // withPermanentCacheWrites)
   const staticResults = new Map<string, unknown>()
   let extraction: Promise<void> = Promise.resolve()
   async function runStaticQueries(): Promise<string[]> {
@@ -724,6 +726,7 @@ export async function develop(options: DevelopOptions) {
         reporter.warn(
           "Data was still being refreshed: this session's nodes and caches are not kept",
         )
+      finishCaches()
     },
   }
   options.onReady?.(devServer)

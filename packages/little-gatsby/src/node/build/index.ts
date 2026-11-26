@@ -24,7 +24,14 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, openPluginCache, withPermanentCacheWrites } from "../cache"
+import {
+  commitCacheRun,
+  finishCaches,
+  getCacheLayout,
+  getCacheRun,
+  openPluginCache,
+  withPermanentCacheWrites,
+} from "../cache"
 import {
   createQueryWorkers,
   mergeRunResults,
@@ -41,14 +48,14 @@ import {
   hashString,
   htmlDigest,
   readCachedResult,
-  readQueryState,
   serializeDependencies,
-  writeQueryState,
 } from "./incremental"
+import { openBuildState, type HtmlState } from "./state"
+import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { clearQueryEngineCaches } from "../schema/query-engine"
+import { clearQueryEngineCaches, clearSlimNodes } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
@@ -120,19 +127,6 @@ async function mapLimit<T, R>(
   return results
 }
 
-interface HtmlState {
-  ssrHash: string
-  pages: Record<string, string>
-}
-
-function readHtmlState(file: string): HtmlState | null {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"))
-  } catch {
-    return null
-  }
-}
-
 async function writeJson(file: string, value: unknown) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
   await fs.promises.writeFile(file, JSON.stringify(value))
@@ -162,7 +156,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })
   timings.bootstrap = performance.now() - t0
   segments.until("bootstrap")
-  clearQueryEngineCaches()
+  // (the slim nodes of createPages' queries serve the page queries, unless workers run them)
+  clearQueryEngineCaches({ keepSlimNodes: true })
   store.getState().nodesTouched.clear()
   const state = store.getState()
   const { program, config } = state
@@ -178,8 +173,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const tStatic = performance.now()
   const staticResults = new Map<string, unknown>()
   const staticQueries = [...state.staticQueryComponents.values()]
-  // (what their resolvers write to the plugin cache is permanent once written, as with the page
-  // queries below: sourcing is over)
+  // (in the single layout, what their resolvers write to the plugin cache is permanent once
+  // written, as with the page queries below: sourcing is over)
   await withPermanentCacheWrites(() =>
     mapLimit(staticQueries, 16, async (sq) => {
       const result = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
@@ -224,6 +219,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       createViteConfig({ stage: "build-html", ctx: pluginCtx }),
     ])
     await Promise.all([viteBuild(clientConfig), viteBuild(ssrConfig)])
+    // (built next to page-ssr: a failed build leaves it as it was, and its unchanged files stay as
+    // they are. Unless a site's Vite config builds to page-ssr itself)
+    const ssrOutDir = ssrConfig.build?.outDir
+    const pageSsrDir = path.join(program.cacheDir, "page-ssr")
+    if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
     bundleActivity.end()
   })()
@@ -235,8 +235,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ? `${config.assetPrefix || ""}${config.pathPrefix || ""}`
     : ""
   const base = `${pagePrefix}/`
-  const htmlStateFile = path.join(program.cacheDir, "html-state.json")
-  const previous = readHtmlState(htmlStateFile)
+  const buildState = openBuildState(program.cacheDir)
+  const previous = buildState.readHtml()
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
@@ -281,11 +281,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   for (const [componentPath, c] of state.components)
     if (c.query) componentQueries[componentPath] = c.query
   const ds = getDataStore()
-  const queryStateFile = path.join(program.cacheDir, "data", "query-state.json")
   const previousQueries =
-    process.env.LITTLE_GATSBY_INCREMENTAL_QUERIES === "false"
-      ? null
-      : readQueryState(queryStateFile)
+    process.env.LITTLE_GATSBY_INCREMENTAL_QUERIES === "false" ? null : buildState.readQueries()
   // query results also depend on the public path (pathPrefix/basePath API arguments, e.g. publicURL)
   const schemaHash = hashString(
     `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
@@ -358,6 +355,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     wantParallel = false
   }
+  // (query workers build their own: not kept here meanwhile, nor counted against them)
+  if (wantParallel) clearSlimNodes()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
@@ -408,20 +407,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // From here on pages are written. Until the build succeeds the saved state must not describe the
   // output: a failed build would leave newer files behind that the next build trusted.
   // (with every path this build may write: a later successful build cleans up after it)
-  fs.writeFileSync(
-    htmlStateFile,
-    JSON.stringify({
-      ...previous,
-      ssrHash: "",
-      pages: { ...Object.fromEntries(pages.map((p) => [p.path, ""])), ...previous?.pages },
-    }),
+  buildState.markHtmlPending(
+    previous,
+    pages.map((p) => p.path),
   )
   if (previousQueries && dirty.length) {
     // (with the current node digests: the persisted nodes may already be the ones of this build.
     // Without dirty pages the saved state is still true for every page it lists.)
     const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
     for (const page of dirty) delete pending.pages[page.path]
-    await writeQueryState(queryStateFile, pending)
+    await buildState.writeQueries(pending, { pending: true })
   }
 
   if (parallel) {
@@ -441,16 +436,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const sitePageNodes = sitePageNodesCreated()
     // the plugin cache writes so far become permanent with these nodes (the main thread's later
     // ones outside withPermanentCacheWrites are logged under the next run id until the final
-    // persistState; the workers' are permanent once written: they can't write nodes, so their
-    // queries' writes are derived from these, see bootstrapWorker)
+    // persistState, in the partitioned layout also the workers'. In the single layout the workers'
+    // are permanent once written: they can't write nodes, so their queries' writes are derived
+    // from these, see bootstrapWorker)
     await commitCacheRun(() => ds.persist!())
     // the workers rebuild the schema from the same nodes: give them the inference results
     const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
     const inference = getInferenceMetadata()
-    if (inference) {
-      fs.mkdirSync(path.dirname(inferenceFile), { recursive: true })
-      fs.writeFileSync(inferenceFile, v8.serialize(inference))
-    }
+    if (inference) writeFileIfChanged(inferenceFile, v8.serialize(inference))
     // the workers start with the main thread's bootstrap garbage collected
     collectGarbage()
     const persistMs = performance.now() - tWork
@@ -496,6 +489,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           inferenceFile: inference ? inferenceFile : undefined,
           renderer: getRendererDescriptor() ?? null,
           sitePageNodes: withSitePages,
+          // (the partitioned layout's current run: a second pass writes into the run its persist
+          // started. None in the single layout, where the workers' writes are permanent once
+          // written)
+          cacheRun: getCacheRun(),
+          cacheLayout: getCacheLayout(),
         },
         { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
       )
@@ -525,7 +523,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
       )
     if (again) {
-      // (the main thread's plugin cache writes since become permanent with these nodes, as above)
+      // (the plugin cache writes since become permanent with these nodes, as above: the main
+      // thread's, in the partitioned layout also the first pass's)
       await commitCacheRun(() => ds.persist!())
       res = mergeRunResults(res, await runWorkers(res.deferred, true))
     }
@@ -620,9 +619,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
-    // (their plugin cache writes are permanent once written, like the query workers', also
-    // what else the main thread writes meanwhile, e.g. Vite plugins while bundling: sourcing is
-    // over, see withPermanentCacheWrites)
+    // (in the single layout their plugin cache writes are permanent once written, like the query
+    // workers', also what else the main thread writes meanwhile, e.g. Vite plugins while bundling:
+    // sourcing is over, see withPermanentCacheWrites)
     await withPermanentCacheWrites(() =>
       mapLimit(queryPages, 64, async (page) => {
         results.set(page.path, await runPageQuery(page))
@@ -761,20 +760,20 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
     }
   }
-  fs.writeFileSync(htmlStateFile, JSON.stringify(nextState))
+  buildState.writeHtml(nextState)
   // the node digests belong to the nodes persisted at the end of this build – unless nodes changed
   // after they were taken (then the next build compares all nodes)
   let generation: string | undefined = takeMaterializedChanges() ? randomUUID() : undefined
-  await writeQueryState(queryStateFile, { ...nextQueries, generation })
-  fs.writeFileSync(
+  await buildState.writeQueries({ ...nextQueries, generation })
+  writeFileIfChanged(
     path.join(program.cacheDir, "match-paths.json"),
     JSON.stringify(computeMatchPaths()),
   )
-  fs.writeFileSync(
+  writeFileIfChanged(
     path.join(program.cacheDir, "redirects.json"),
     JSON.stringify(store.getState().redirects),
   )
-  fs.writeFileSync(
+  writeFileIfChanged(
     path.join(program.cacheDir, "not-found-pages.json"),
     JSON.stringify(notFoundPagesManifest()),
   )
@@ -793,16 +792,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   if (generation && getNodeChangeCount() !== changesAtSnapshot) {
     // (e.g. gatsby-plugin-sitemap's query of SitePage nodes)
-    if (takeMaterializedChanges())
-      await writeQueryState(queryStateFile, { ...nextQueries, generation })
+    if (takeMaterializedChanges()) await buildState.writeQueries({ ...nextQueries, generation })
     else {
       generation = undefined
-      await writeQueryState(queryStateFile, nextQueries)
+      await buildState.writeQueries(nextQueries)
     }
   }
   // queries that depend on SitePage nodes want them in the next build, also when they don't run
   if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
+  finishCaches()
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)

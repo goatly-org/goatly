@@ -20,7 +20,10 @@ import {
   fieldSelectorToPath,
   getValueAt,
   normalizeSort,
+  clearQueryEngineCaches,
+  setSlimNodesBudget,
 } from "../src/node/schema/query-engine"
+import { buildObjectType } from "../src/node/schema/type-builders"
 
 const nodes = [
   {
@@ -231,5 +234,154 @@ describe("@link(by) lists", () => {
     expect(expected).toEqual(["t1", "t2", "t1", "t3", "t1", "t2", "t3", "t3"])
     expect(result.data.hub.tags.map((t: any) => t.id)).toEqual(expected)
     expect(result.connections).toEqual(["Tag"])
+  })
+})
+
+describe("slim nodes (one scan per type for all filter and sort shapes)", () => {
+  const body = (i: number) => `<p>${"x".repeat(2000)} ${i}</p>`
+  beforeEach(async () => {
+    freshState()
+    actionsFor("src", "createSchemaCustomization").createTypes([
+      `type P implements Node @dontInfer {
+        n: Int, tag: String, body: String, author: Author @link, date: Date @dateformat
+      }
+      type Author implements Node @dontInfer { name: String }`,
+      buildObjectType({
+        name: "Q",
+        interfaces: ["Node"],
+        extensions: { infer: false },
+        fields: {
+          body: "String",
+          n: "Int",
+          // (reads another field of the node: never given a slim node)
+          bodyLength: { type: "Int", resolve: (source: any) => source.body.length },
+        },
+      }),
+    ] as any)
+    const { createNode } = actionsFor("src")
+    await createNode(node("Author", "a1", { name: "Ada" }))
+    await createNode(node("Author", "a2", { name: "Grace" }))
+    for (let i = 0; i < 6; i++) {
+      const fields = { n: i, tag: `t${i % 2}`, body: body(i), author: i % 3 ? "a1" : "a2" }
+      await createNode(node("P", `p-${i}`, { ...fields, date: `2020-01-0${i + 1}` }))
+      await createNode(node("Q", `q-${i}`, { n: i, body: i === 2 ? "short" : body(i) }))
+    }
+    await buildSchema()
+  })
+  const ids = async (query: string, type = "allP") =>
+    (await runGql(query)).data[type].nodes.map((n: any) => n.id)
+
+  it("reads the nodes of a type once for several shapes, with the same results", async () => {
+    const scans = countScans()
+    expect(await ids(`{ allP(sort: { n: DESC }, limit: 2) { nodes { id } } }`)).toEqual([
+      "p-5",
+      "p-4",
+    ])
+    expect(
+      await ids(`{ allP(filter: { tag: { in: ["t1"] } }, sort: { date: DESC }) { nodes { id } } }`),
+    ).toEqual(["p-5", "p-3", "p-1"])
+    expect(await ids(`{ allP(filter: { tag: { eq: "t0" } }) { nodes { id } } }`)).toEqual([
+      "p-0",
+      "p-2",
+      "p-4",
+    ])
+    const grace = await runGql(
+      `{ allP(filter: { author: { name: { eq: "Grace" } } }, sort: { n: DESC }) { nodes { id body } } }`,
+    )
+    expect(grace.data.allP.nodes).toEqual([
+      { id: "p-3", body: body(3) },
+      { id: "p-0", body: body(0) },
+    ])
+    expect(grace.nodes).toEqual(["a1", "a2"])
+    expect(scans.filter((t) => t === "P")).toEqual(["P"])
+  })
+
+  it("reads whole nodes where a filter or sort needs a large field", async () => {
+    expect(await ids(`{ allP(filter: { body: { regex: "/ 4</" } }) { nodes { id } } }`)).toEqual([
+      "p-4",
+    ])
+    expect(
+      await ids(`{ allQ(sort: [{ body: DESC }, { n: ASC }], limit: 2) { nodes { id } } }`, "allQ"),
+    ).toEqual(["q-2", "q-5"])
+    // a resolver that reads another field of the node gets the whole node
+    expect(
+      await ids(`{ allQ(filter: { bodyLength: { lt: 100 } }) { nodes { id } } }`, "allQ"),
+    ).toEqual(["q-2"])
+  })
+
+  it("keeps ids and links of nodes, however long", async () => {
+    const { createNode } = actionsFor("src")
+    const long = (n: number) => `${"x".repeat(1100)}-${n}`
+    await createNode(node("P", long(1), { n: 51, tag: "long", body: body(51), author: "a1" }))
+    await createNode(node("P", long(2), { n: 50, tag: "long", body: body(50), author: "a1" }))
+    expect(await ids(`{ allP(sort: { n: DESC }, limit: 3) { nodes { id } } }`)).toEqual([
+      long(1),
+      long(2),
+      "p-5",
+    ])
+    expect(await ids(`{ allP(filter: { tag: { eq: "long" } }) { nodes { id } } }`)).toEqual([
+      long(1),
+      long(2),
+    ])
+  })
+
+  it("keeps the slim nodes of unchanged types across a cache clear that asks for it", async () => {
+    expect(await ids(`{ allP(sort: { n: DESC }, limit: 1) { nodes { id } } }`)).toEqual(["p-5"])
+    clearQueryEngineCaches({ keepSlimNodes: true })
+    const scans = countScans()
+    expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
+    expect(scans).toEqual([])
+    clearQueryEngineCaches()
+    expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
+    expect(scans).toEqual(["P"])
+  })
+
+  it("frees the memory of changed types for others, and tries again", async () => {
+    const shapes = (type: string) => [
+      `{ ${type}(sort: { n: DESC }, limit: 1) { nodes { id } } }`,
+      `{ ${type}(sort: { n: ASC }, limit: 1) { nodes { id } } }`,
+    ]
+    // (room for the slim nodes of one of the two types, about 3 KB each)
+    setSlimNodesBudget(5_000)
+    try {
+      for (const query of shapes("allP")) await runGql(query)
+      const { createNode } = actionsFor("src")
+      await createNode(node("P", "p-9", { n: 9, tag: "t1", body: body(9), author: "a1" }))
+      // P changed: its slim nodes no longer count, Q gets the memory
+      const scans = countScans()
+      for (const query of shapes("allQ")) await runGql(query)
+      expect(scans.filter((t) => t === "Q")).toEqual(["Q"])
+    } finally {
+      setSlimNodesBudget(128 * 1024 * 1024)
+    }
+  })
+
+  it("follows node changes, and scans per shape when over the memory budget", async () => {
+    const byN = `{ allP(sort: { n: DESC }, limit: 1) { nodes { id } } }`
+    expect(await ids(byN)).toEqual(["p-5"])
+    const { createNode } = actionsFor("src")
+    await createNode(node("P", "p-9", { n: 9, tag: "t1", body: body(9), author: "a1" }))
+    expect(await ids(byN)).toEqual(["p-9"])
+    expect(await ids(`{ allP(filter: { tag: { eq: "t1" } }) { nodes { id } } }`)).toEqual([
+      "p-1",
+      "p-3",
+      "p-5",
+      "p-9",
+    ])
+    setSlimNodesBudget(100)
+    try {
+      const scans = countScans()
+      // (shapes no query used before: their views are not cached)
+      expect(await ids(`{ allP(sort: { date: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
+      expect(await ids(`{ allP(filter: { tag: { in: ["t0"] } }) { nodes { id } } }`)).toEqual([
+        "p-0",
+        "p-2",
+        "p-4",
+      ])
+      // (the slim set given up after its first node, then one scan per shape)
+      expect(scans.filter((t) => t === "P").length).toBe(3)
+    } finally {
+      setSlimNodesBudget(128 * 1024 * 1024)
+    }
   })
 })
