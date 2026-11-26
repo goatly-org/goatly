@@ -24,6 +24,9 @@ export type FileKind =
 
 const INDEX_MAGIC = "LGLOG"
 const LOG_MAGIC = "LGLOGD"
+/** a segmented store (the "partitioned" cache layout): its index and index log files */
+const SEGMENTED_INDEX_MAGIC = "LGSEG"
+const SEGMENTED_LOG_MAGIC = "LGSEGD"
 const SQLITE_MAGIC = "SQLite format 3\0"
 
 /** the first bytes of a file (fewer when it is shorter) */
@@ -44,8 +47,11 @@ const startsWith = (head: Buffer, magic: string | number[]) =>
     ? head.toString("latin1", 0, magic.length) === magic
     : magic.every((b, i) => head[i] === b))
 
-/** a data file's name (core's `data-<id>`: no dots) */
-const DATA_NAME = /^data-[0-9a-z][0-9a-z-]*$/i
+/** a data or segment file's name (core's `data-<id>`, `segment-<id>`: no dots) */
+const DATA_NAME = /^(data|segment)-[0-9a-z][0-9a-z-]*$/i
+const isDataName = (name: string) => /^(data|segment)-./.test(name)
+/** a segmented store's index log file: `index-log-<seq>-<snapshot id>` */
+const isLogName = (name: string) => name === "index-log" || /^index-log-\d+-[^.]+$/.test(name)
 
 /**
  * what a file is: a data file by its name (its first bytes are a record's length: anything,
@@ -59,12 +65,13 @@ export function sniffFile(file: string): FileKind {
   if (startsWith(head, "PK\x03\x04") || startsWith(head, "PK\x05\x06")) return "zip"
   if (head.toString("latin1", 257, 262) === "ustar") return "tar"
   if (startsWith(head, SQLITE_MAGIC)) return "sqlite"
-  if (startsWith(head, LOG_MAGIC)) return "logfile-log"
-  if (startsWith(head, INDEX_MAGIC)) return "logfile-index"
+  if (startsWith(head, LOG_MAGIC) || startsWith(head, SEGMENTED_LOG_MAGIC)) return "logfile-log"
+  if (startsWith(head, INDEX_MAGIC) || startsWith(head, SEGMENTED_INDEX_MAGIC))
+    return "logfile-index"
   if (/\.(tgz|gz)$/i.test(name)) return "gzip"
   if (/\.zip$/i.test(name)) return "zip"
   if (/\.tar$/i.test(name)) return "tar"
-  if (/^data-./.test(name)) return "logfile-data"
+  if (isDataName(name)) return "logfile-data"
   return null
 }
 
@@ -100,7 +107,10 @@ function unreadable(file: string, error: unknown): OpenError {
   )
 }
 
-/** a logfile store directory: an index file, or data files and an index log (never persisted) */
+/**
+ * a logfile store directory: an index file, or data (or segment) files and an index log (never
+ * persisted)
+ */
 function logfileHit(dir: string) {
   let names: string[]
   try {
@@ -116,12 +126,16 @@ function logfileHit(dir: string) {
     } catch (error) {
       throw unreadable(index, error)
     }
-  const hasIndex = !!head && startsWith(head, INDEX_MAGIC) && !startsWith(head, LOG_MAGIC)
-  const data = names.filter((n) => /^data-./.test(n) && isFile(path.join(dir, n)))
-  if (!hasIndex && !(data.length && names.includes("index-log"))) return null
+  const hasIndex =
+    !!head &&
+    (startsWith(head, INDEX_MAGIC) || startsWith(head, SEGMENTED_INDEX_MAGIC)) &&
+    !startsWith(head, LOG_MAGIC) &&
+    !startsWith(head, SEGMENTED_LOG_MAGIC)
+  const data = names.filter((n) => isDataName(n) && isFile(path.join(dir, n)))
+  const logs = names.filter((n) => isLogName(n) && isFile(path.join(dir, n)))
+  if (!hasIndex && !(data.length && logs.length)) return null
   let mtimeMs = 0
-  for (const name of [hasIndex ? "index" : "", "index-log", ...data]) {
-    if (!name || !names.includes(name)) continue
+  for (const name of [...(hasIndex ? ["index"] : []), ...logs, ...data]) {
     try {
       mtimeMs = Math.max(mtimeMs, fs.lstatSync(path.join(dir, name)).mtimeMs)
     } catch {}
@@ -200,7 +214,7 @@ function resolveFile(file: string): StoreHit[] {
   }
   throw new OpenError(
     "NOT_A_STORE",
-    `${file}: not a logfile store file (index, index-log, data-*), a store directory, a .cache or a site`,
+    `${file}: not a logfile store file (index, index-log*, data-*, segment-*), a store directory, a .cache or a site`,
   )
 }
 
@@ -232,7 +246,7 @@ function findInDirectory(dir: string): StoreHit[] {
     )
   throw new OpenError(
     "NOT_A_STORE",
-    `no logfile store found: looked for an index file (or data-* and index-log files) in ${places.join(", ")}`,
+    `no logfile store found: looked for an index file (or data-* or segment-* and index-log files) in ${places.join(", ")}`,
   )
 }
 

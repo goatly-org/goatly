@@ -1,4 +1,4 @@
-import type { LogFileDataStore } from "little-gatsby/node"
+import type { LogFileDataStore, LogFileInspection } from "little-gatsby/node"
 import { idOf, nodeJsonLine, pathOf, readNode, valueAt, type DatastoreHandlers } from "../handlers"
 import {
   MAX_PAGE,
@@ -106,6 +106,16 @@ export class UnreadableNode extends Error {
 }
 
 /**
+ * where the persisted bytes of the file that holds `offset` end: the data file's persisted length,
+ * or (segmented) the end of the segment's (null: in no segment)
+ */
+function persistedEnd(inspection: LogFileInspection, offset: number): number | null {
+  if (inspection.segmented !== true) return inspection.fileEnd
+  const segment = inspection.segments.find((s) => offset >= s.base && offset < s.base + s.length)
+  return segment ? segment.base + segment.length : null
+}
+
+/**
  * A node's value (undefined: no such node). Throws UnreadableNode when its record lies past the
  * persisted length or does not decode.
  */
@@ -120,11 +130,12 @@ export function readValue(target: QueryTarget, id: string): unknown {
       parent: store.getNodeParent(id) ?? null,
       record: record ?? null,
     })
-  if (
-    record?.offset != null &&
-    (!record.header || record.size === null || record.offset + record.size > inspection.fileEnd)
-  )
-    throw unreadable(`its record extends past the persisted length ${inspection.fileEnd}`)
+  if (record?.offset != null) {
+    const end = persistedEnd(inspection, record.offset)
+    if (end === null) throw unreadable("its record is outside the segments the index lists")
+    if (!record.header || record.size === null || record.offset + record.size > end)
+      throw unreadable(`its record extends past the persisted length ${end}`)
+  }
   try {
     return readNode(store, id)
   } catch (error) {

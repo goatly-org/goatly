@@ -169,12 +169,15 @@ function summary(store: InspectableStore, source: SourceInfo) {
   if (inspection)
     result.logfile = {
       dir: inspection.dir,
+      // (an older little-gatsby: one data file)
+      segmented: inspection.segmented === true,
       dataId: inspection.dataId,
       snapshotId: inspection.snapshotId,
       fileEnd: inspection.fileEnd,
       garbage: inspection.garbage,
       liveBytes: inspection.fileEnd - inspection.garbage,
       garbageShare: inspection.fileEnd ? inspection.garbage / inspection.fileEnd : 0,
+      segments: inspection.segments ?? [],
       pendingWrites: inspection.pendingWrites,
       changed: inspection.changed,
       dirty: inspection.dirty,
@@ -182,13 +185,25 @@ function summary(store: InspectableStore, source: SourceInfo) {
       structures: inspection.structures,
       maxStructures: MAX_STRUCTURES,
       cache: { size: inspection.cache.size, max: inspection.cache.max },
-      files: listStoreFiles(inspection.dir, inspection.dataId),
+      files: listStoreFiles(inspection.dir, {
+        dataId: inspection.dataId,
+        snapshotId: inspection.snapshotId,
+        segments: inspection.segments?.map((s) => s.id) ?? [],
+      }),
     }
   return result
 }
 
+/** what the store's index refers to (null: unknown, e.g. before the store is opened) */
+export interface StoreRefs {
+  dataId: string | null
+  snapshotId: string | null
+  /** ids of the segments the index lists */
+  segments: readonly string[]
+}
+
 /** the files of the store directory by name (names and sizes: no file is opened) */
-export function listStoreFiles(dir: string, dataId: string | null): FileRow[] {
+export function listStoreFiles(dir: string, refs: StoreRefs | null): FileRow[] {
   let names: string[]
   try {
     names = fs.readdirSync(dir)
@@ -204,17 +219,25 @@ export function listStoreFiles(dir: string, dataId: string | null): FileRow[] {
       continue
     }
     if (!stat.isFile()) continue
-    rows.push({ name, size: stat.size, role: fileRole(name, dataId) })
+    rows.push({ name, size: stat.size, role: fileRole(name, refs) })
   }
   return rows
 }
 
-function fileRole(name: string, dataId: string | null): FileRow["role"] {
-  if (dataId !== null && name === `data-${dataId}`) return "data"
-  if (name.startsWith("data-")) return "stale-data"
+/** a log file of a segmented store's snapshot: `index-log-<seq>-<snapshot id>` */
+const SEGMENT_LOG = /^index-log-\d+-(.+)$/
+
+function fileRole(name: string, refs: StoreRefs | null): FileRow["role"] {
+  if (name.startsWith("data-"))
+    return refs?.dataId != null && name === `data-${refs.dataId}` ? "data" : "stale-data"
+  if (name.startsWith("segment-"))
+    return refs?.segments.includes(name.slice("segment-".length)) ? "segment" : "stale-segment"
   if (name === "index") return "index"
   if (name === "index-log") return "index-log"
-  if (name.startsWith("index.") && name.endsWith(".tmp")) return "temp"
+  if (name.startsWith("index") && name.endsWith(".tmp")) return "temp"
+  const log = SEGMENT_LOG.exec(name)
+  if (log)
+    return refs?.snapshotId != null && log[1] === refs.snapshotId ? "index-log" : "stale-index-log"
   return "other"
 }
 

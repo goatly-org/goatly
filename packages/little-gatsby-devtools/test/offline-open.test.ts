@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import zlib from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, type OpenErrorCode } from "../src/offline/errors"
@@ -295,5 +296,97 @@ export class LogFileDataStore {
       expect((await loadCore(fake.dir)).version).toBe("0.0.1-old")
       expect((await loadCore(undefined, [fake.dir], noPeer)).version).toBe("0.0.1-old")
     })
+  })
+})
+
+describe("openOffline: a segmented store (the partitioned cache layout)", () => {
+  it("opens the persisted state read-only without changing a byte", async () => {
+    const made = await makeSite(fresh("segmented"), {
+      nodes: 200,
+      unpersisted: 30,
+      tornLog: true,
+      segmented: true,
+    })
+    // a run that wrote and did not persist: a segment the index does not list
+    const { LogFileDataStore } = await import("../../little-gatsby/src/node/datastore/logfile")
+    const run = new LogFileDataStore({ dir: made.dir, segmented: true })
+    await run.load()
+    run.setNode({ id: "orphan", parent: null, children: [], internal: { type: "U" } } as never)
+    run.close()
+    const before = snapshot(made.site)
+    const names = fs.readdirSync(made.dir)
+    const inputs = [made.site, made.cache, made.dir, path.join(made.dir, "index")]
+    // (a segment file and an index log file name the store too)
+    for (const prefix of ["segment-", "index-log-000001-"])
+      inputs.push(
+        path.join(
+          made.dir,
+          names.find((f) => f.startsWith(prefix))!,
+        ),
+      )
+    for (const input of inputs) {
+      const opened = await open(input)
+      const { store, source } = opened
+      const inspection = store.inspect()
+      expect(inspection).toMatchObject({ readonly: true, segmented: true, dataId: null })
+      expect(store.countNodes()).toBe(201)
+      expect(store.getNodeType("late")).toBe("C")
+      expect(store.getNodeType("u0")).toBeUndefined()
+      expect(store.getNodeType("orphan")).toBeUndefined()
+      expect([...store.iterateNodes()]).toHaveLength(201)
+      const segmentFiles = fs.readdirSync(made.dir).filter((f) => f.startsWith("segment-"))
+      const listed = new Set(inspection.segments.map((s) => `segment-${s.id}`))
+      const unlisted = segmentFiles
+        .filter((f) => !listed.has(f))
+        .reduce((n, f) => n + fs.statSync(path.join(made.dir, f)).size, 0)
+      const tails = inspection.segments.reduce((n, s) => n + s.size - s.length, 0)
+      expect(tails).toBeGreaterThan(0)
+      expect(unlisted).toBeGreaterThan(0)
+      expect(source).toMatchObject({
+        location: made.dir,
+        writerVersion: "9.8.7",
+        buildPersisted: true,
+        unpersistedBytes: tails + unlisted,
+      })
+      const summary = opened.handlers.summary()
+      expect(summary.logfile).toMatchObject({ segmented: true, segments: inspection.segments })
+      const roles = summary.logfile!.files.map((f) => f.role)
+      expect(roles.filter((r) => r === "segment")).toHaveLength(listed.size)
+      expect(roles).toContain("stale-segment")
+      expect(roles).toContain("index-log")
+      opened.close()
+    }
+    expectUnchanged(before, made.site)
+  })
+
+  it("refuses a segmented store with a little-gatsby that reads one data file", async () => {
+    const made = await makeStore(fresh("segmented-old"), { nodes: 5, segmented: true })
+    // (an older little-gatsby: no segmented option, inspect() without it)
+    const old = fresh("old-core")
+    fs.mkdirSync(old)
+    fs.writeFileSync(
+      path.join(old, "package.json"),
+      JSON.stringify({
+        name: "little-gatsby",
+        version: "0.0.1",
+        type: "module",
+        exports: { "./node": "./node.js", "./package.json": "./package.json" },
+      }),
+    )
+    const real = pathToFileURL(path.join(corePkg, "dist", "node", "index.js")).href
+    fs.writeFileSync(
+      path.join(old, "node.js"),
+      `import { LogFileDataStore as Real } from ${JSON.stringify(real)}
+export class LogFileDataStore extends Real {
+  constructor(options) { super({ ...options, segmented: false }) }
+  inspect() { const { segmented, segments, ...rest } = super.inspect(); return rest }
+}
+`,
+    )
+    const before = snapshot(made.dir)
+    const error = await openError(made.dir, { core: old })
+    expect(error.code).toBe("FORMAT")
+    expect(error.message).toMatch(/a segmented store .* reads only stores in one data file/)
+    expectUnchanged(before, made.dir)
   })
 })

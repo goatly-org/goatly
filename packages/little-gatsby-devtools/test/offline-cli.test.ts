@@ -112,6 +112,42 @@ describe("stats", () => {
   })
 })
 
+describe("a segmented store (the partitioned cache layout)", () => {
+  let seg: Awaited<ReturnType<typeof makeSite>>
+  beforeAll(async () => {
+    seg = await makeSite(path.join(root, "segmented"), {
+      nodes: 120,
+      unpersisted: 10,
+      tornLog: true,
+      segmented: true,
+    })
+    watch(seg.site)
+  })
+
+  it("prints its segments, counts, bytes and files", async () => {
+    const result = await run(["stats", seg.site])
+    expect(result.code).toBe(0)
+    expect(result.stdout).toMatch(/unpersisted\s+[\d,]+ bytes past the persisted length/)
+    expect(result.stdout).toMatch(/nodes\s+121\n/)
+    expect(result.stdout).toMatch(/segment files\s+\S+ \S+ \([\d,]+ bytes\)/)
+    expect(result.stdout).toMatch(/segments\s+1 \(the "partitioned" cache layout\)/)
+    expect(result.stdout).not.toMatch(/data id/)
+    expect(result.stdout).toMatch(/segment-\S+\s+\S+ \S+\s+segment\n/)
+    expect(result.stdout).toMatch(/index-log-000001-\S+\s+\S+ \S+\s+index-log\n/)
+  })
+
+  it("reads its nodes and their records", async () => {
+    const nodes = json<NodesPage>(await run(["nodes", seg.site, "--type", "C", "--json"]))
+    expect(nodes.rows).toMatchObject([{ id: "late", type: "C", pending: false }])
+    expect(nodes.rows[0]!.offset).toEqual(expect.any(Number))
+    const got = await run(["get", seg.site, "n3", "--path", "i"])
+    expect(got.code).toBe(0)
+    expect(got.stdout.trimEnd().split("\n").at(-1)).toBe("3")
+    const all = await run(["export", seg.site])
+    expect(all.stdout.trimEnd().split("\n")).toHaveLength(121)
+  })
+})
+
 describe("types", () => {
   it("lists the types", async () => {
     const result = await run(["types", site.site])

@@ -769,7 +769,7 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
     try {
       ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
       loaded = await ro.load()
-      ;[...ro.iterateNodes()]
+      expect([...ro.iterateNodes()]).toHaveLength(40)
       try {
         ro.setNode(node("x", "T"))
       } catch (e) {

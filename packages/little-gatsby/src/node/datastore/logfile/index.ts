@@ -1662,16 +1662,14 @@ export class LogFileDataStore implements DataStore {
    * use the node cache (`value()` reads a node without keeping it).
    */
   inspect(): LogFileInspection {
-    const segments = this.segments.map(
-      ({ id, base, length, size, live }): LogFileSegmentInfo => ({
-        id,
-        base,
-        length,
-        size,
-        live,
-        current: this.current?.id === id,
-      }),
-    )
+    const segments = this.segments.map(({ id, base, length, size, live }): LogFileSegmentInfo => ({
+      id,
+      base,
+      length,
+      size,
+      live,
+      current: this.current?.id === id,
+    }))
     return {
       dir: this.dir,
       readonly: this.readonly,

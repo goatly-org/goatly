@@ -46,12 +46,18 @@ export interface MakeStoreOptions {
   tornLog?: boolean
   /** leftover files of a crashed compaction / snapshot (data-old-deadbeef, index.123.tmp) */
   leftovers?: boolean
+  /**
+   * segment files (the "partitioned" cache layout): `unpersisted` nodes go to a tail of the last
+   * segment, `tornLog` is a next index log file that is not complete
+   */
+  segmented?: boolean
 }
 
 export interface MadeStore {
   dir: string
   /** ids of the persisted state */
   ids: string[]
+  /** "" when segmented */
   dataId: string
 }
 
@@ -63,8 +69,9 @@ export async function makeStore(dir: string, options: MakeStoreOptions = {}): Pr
     unpersisted = 0,
     tornLog = false,
     leftovers = false,
+    segmented = false,
   } = options
-  const ds = new LogFileDataStore({ dir })
+  const ds = new LogFileDataStore({ dir, segmented })
   await ds.load()
   const ids: string[] = []
   for (let i = 0; i < nodes; i++) {
@@ -83,14 +90,19 @@ export async function makeStore(dir: string, options: MakeStoreOptions = {}): Pr
   }
   for (let i = 0; i < unpersisted; i++) ds.setNode(testNode(`u${i}`, "U", { fresh: i }))
   await ds.ready()
-  const dataId = ds.inspect().dataId!
+  const { dataId, snapshotId } = ds.inspect()
   ds.close()
-  if (tornLog) fs.appendFileSync(path.join(dir, "index-log"), Buffer.from([0xff, 0, 0, 0, 1, 2, 3]))
+  if (tornLog && segmented) {
+    const seq = fs.readdirSync(dir).filter((f) => f.endsWith(`-${snapshotId}`)).length + 1
+    const name = `index-log-${String(seq).padStart(6, "0")}-${snapshotId}`
+    fs.writeFileSync(path.join(dir, name), Buffer.from("LGSEGD\x01"))
+  } else if (tornLog)
+    fs.appendFileSync(path.join(dir, "index-log"), Buffer.from([0xff, 0, 0, 0, 1, 2, 3]))
   if (leftovers) {
     fs.writeFileSync(path.join(dir, "data-old-deadbeef"), "zz")
     fs.writeFileSync(path.join(dir, "index.123.tmp"), "tmp")
   }
-  return { dir, ids, dataId }
+  return { dir, ids, dataId: dataId ?? "" }
 }
 
 /** a site with a store in .cache/data/logfile, the cache's version files and plugin-cache junk */

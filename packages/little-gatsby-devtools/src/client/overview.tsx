@@ -89,7 +89,7 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
   const structuresShare = logfile.maxStructures > 0 ? logfile.structures / logfile.maxStructures : 0
   return (
     <>
-      <Section title="Data file">
+      <Section title={logfile.segmented ? "Segment files" : "Data file"}>
         <div
           className="bar"
           role="img"
@@ -106,7 +106,10 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
             size={logfile.garbage}
             share={logfile.garbageShare}
           />
-          <Part label={offline ? "Persisted" : "Written"} size={logfile.fileEnd} />
+          <Part
+            label={logfile.segmented ? "Total" : offline ? "Persisted" : "Written"}
+            size={logfile.fileEnd}
+          />
         </div>
         <dl className="fields">
           {!offline && (
@@ -138,9 +141,21 @@ function LogFile({ logfile, offline }: { logfile: LogFileSummary; offline: boole
               </span>
             </Field>
           )}
-          <Field label="Data id">
-            <code>{logfile.dataId ?? "–"}</code>
-          </Field>
+          {logfile.segmented ? (
+            <Field label="Segments">
+              {num(logfile.segments.length)}{" "}
+              <span
+                className="muted small"
+                title='the "partitioned" cache layout: each run writes new segment files, earlier ones are never changed'
+              >
+                segmented store
+              </span>
+            </Field>
+          ) : (
+            <Field label="Data id">
+              <code>{logfile.dataId ?? "–"}</code>
+            </Field>
+          )}
           <Field label="Snapshot id">
             <code>{logfile.snapshotId ?? "–"}</code>
           </Field>

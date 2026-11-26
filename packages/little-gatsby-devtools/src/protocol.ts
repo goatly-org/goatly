@@ -6,9 +6,10 @@
 import type {
   LogFileRecordHeader as RecordHeader,
   LogFileRecordInfo as RecordInfo,
+  LogFileSegmentInfo as SegmentInfo,
 } from "little-gatsby/node"
 
-export type { RecordHeader, RecordInfo }
+export type { RecordHeader, RecordInfo, SegmentInfo }
 
 /** devframe id: dock id, base path `/__lg-datastore/`, RPC and shared state prefix */
 export const ID = "lg-datastore"
@@ -69,22 +70,38 @@ export interface FileRow {
   size: number
   /**
    * data: the data file of the store (`data-<dataId>`); stale-data: another data file (an earlier
-   * run's or a compaction's, removed by the next persist); index / index-log: the persisted index;
-   * temp: a temporary file of a snapshot write; other
+   * run's or a compaction's, removed by the next persist); segment / stale-segment: a segment file
+   * the index lists / does not list (a segmented store: compacted, or of a run that did not
+   * persist); index / index-log: the persisted index (segmented: the log files of its snapshot);
+   * stale-index-log: a log file of another snapshot; temp: a temporary file of an index write; other
    */
-  role: "data" | "stale-data" | "index" | "index-log" | "temp" | "other"
+  role:
+    | "data"
+    | "stale-data"
+    | "segment"
+    | "stale-segment"
+    | "index"
+    | "index-log"
+    | "stale-index-log"
+    | "temp"
+    | "other"
 }
 
 export interface LogFileSummary {
   dir: string
+  /** records in segment files (the "partitioned" cache layout) instead of one data file */
+  segmented: boolean
+  /** null when segmented */
   dataId: string | null
   snapshotId: string | null
-  /** bytes written to the data file */
+  /** bytes written to the data file (segmented: the bytes of the segment files) */
   fileEnd: number
   /** bytes of superseded and deleted records */
   garbage: number
   liveBytes: number
   garbageShare: number
+  /** segmented: the segments the index lists, by base (empty otherwise) */
+  segments: SegmentInfo[]
   pendingWrites: number
   changed: number
   dirty: boolean
@@ -115,7 +132,10 @@ export type SourceInfo =
        * an unfinished build did; null: unknown)
        */
       buildPersisted: boolean | null
-      /** bytes of the data file past the persisted length: a run that did not persist (null: unknown) */
+      /**
+       * bytes of the data file past the persisted length (segmented: past each segment's, and the
+       * segment files the index does not list): a run that did not persist (null: unknown)
+       */
       unpersistedBytes: number | null
       notes: string[]
       openedAt: number

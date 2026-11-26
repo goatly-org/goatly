@@ -81,6 +81,13 @@ terminal:
 - **Files** and **Types**: the store's files with their role and size, and every type with its
   count. A type opens its nodes.
 
+With `cacheLayout: "partitioned"` the store is segmented: each run writes its records to new
+`segment-*` files and its index changes to new `index-log-<seq>-<snapshot>` files, and never changes
+the files of earlier runs. The section is then **Segment files**: their total size split into live
+records and garbage (superseded records, and bytes a run wrote without persisting), and the number
+of **Segments** instead of the data id. The files list marks segments the index no longer lists
+(`stale-segment`, removed by the next persist).
+
 For a store other than the logfile store (the SQLite store or a custom one) the panel shows the
 counts, types and nodes, without the logfile-specific fields.
 
@@ -119,8 +126,8 @@ reloads now.
 
 ## Offline: a saved store
 
-The CLI reads a site folder, its `.cache`, or the logfile store folder
-(`.cache/data/logfile`). Unpack an archive first:
+The CLI reads a site folder, its `.cache`, or the logfile store folder (`.cache/data/logfile`),
+in either cache layout. Unpack an archive first:
 
 ```bash
 mkdir staging && tar xzf staging-cache.tgz -C staging
@@ -227,6 +234,7 @@ saved nodes, and a check that every input file is byte-identical after each CLI 
 | data file     | `data-<id>` in `.cache/data/logfile`: every node version, appended one after another                               |
 | record        | one node version in the data file: a 20-byte header, the id, parent and digest, then the node encoded with msgpack |
 | garbage       | records of older versions and deleted nodes, until the store compacts the file                                     |
+| segment       | `segment-<id>`: a data file of one run in the `"partitioned"` cache layout, never changed by later runs            |
 | index         | `index` (a snapshot) plus `index-log` (changes since): where each node's current record is                         |
 | persisted     | what the index describes; develop persists when it stops, a build at its end                                       |
 | pending write | a node version still in memory                                                                                     |

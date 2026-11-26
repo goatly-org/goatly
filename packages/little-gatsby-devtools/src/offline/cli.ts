@@ -188,12 +188,18 @@ function formatStats(summary: OfflineSummary): string {
   const lf = summary.logfile
   if (lf) {
     out += fields([
-      ["persisted", `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`],
+      // (segmented: the bytes of the segment files, their unpersisted tails as garbage)
+      [
+        lf.segmented ? "segment files" : "persisted",
+        `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`,
+      ],
       ["live", bytes(lf.liveBytes)],
       ["garbage", `${bytes(lf.garbage)} (${percent(lf.garbageShare)})`],
       ["log entries", num(lf.logEntries)],
       ["structures", `${num(lf.structures)} of ${num(lf.maxStructures)}`],
-      ["data id", dash(lf.dataId)],
+      lf.segmented
+        ? ["segments", `${num(lf.segments.length)} (the "partitioned" cache layout)`]
+        : ["data id", dash(lf.dataId)],
       ["snapshot id", dash(lf.snapshotId)],
     ])
     if (lf.files.length) {
