@@ -10,7 +10,8 @@ const hasher = objectHash({
 })
 
 export function createContentDigest(input: unknown): string {
-  if (typeof input === "object" && input !== null && !Buffer.isBuffer(input)) {
+  // (null too: node-object-hash hashes it as "<:null>", like gatsby-core-utils)
+  if (typeof input === "object" && !Buffer.isBuffer(input)) {
     return hasher.hash(input as object)
   }
   return createHash("md5")

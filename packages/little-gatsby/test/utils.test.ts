@@ -44,7 +44,7 @@ const coreUtils = require("gatsby-core-utils")
 
 describe("Gatsby compatible utilities", () => {
   it("createContentDigest matches gatsby-core-utils", () => {
-    for (const input of ["hello", { b: 2, a: [1, { z: 1, y: 2 }] }, Buffer.from("buffer")]) {
+    for (const input of ["hello", { b: 2, a: [1, { z: 1, y: 2 }] }, Buffer.from("buffer"), null]) {
       expect(createContentDigest(input)).toBe(coreUtils.createContentDigest(input))
     }
   })
@@ -65,6 +65,14 @@ describe("Gatsby compatible utilities", () => {
     expect(createNodeId("foo", "plugin-a")).toBe(createNodeId("foo", "plugin-a"))
     expect(createNodeId("foo", "plugin-a")).not.toBe(createNodeId("foo", "plugin-b"))
     expect(createNodeId(42)).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it("createNodeId matches Gatsby", () => {
+    // gatsby@5.16.1 dist/utils/create-node-id
+    expect(createNodeId("foo", "plugin-a")).toBe("2cdb1932-7913-5522-88f1-06a6fe34efce")
+    expect(createNodeId("x", "")).toBe("79a3dd9a-4500-5377-80a0-e9690d3d0f09")
+    expect(createNodeId(42, "")).toBe("76360206-5d63-5f1c-b3ef-38221c52a174")
+    expect(createNodeId("", "")).toBe("2c3e624a-5b35-5c6a-818b-f6db49925fd8")
   })
 
   it("applies the trailingSlash option like Gatsby", () => {
