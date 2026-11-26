@@ -60,8 +60,12 @@ export function createNodeId(id: string | number, namespace = ""): string {
   }
   let ns = namespaceBytes.get(namespace)
   if (ns === undefined) {
-    ns = namespace === "" ? SEED_BYTES : uuidToBytes(v5(namespace, SEED_BYTES))
+    // (the empty namespace too: Gatsby hashes it like any other)
+    ns = uuidToBytes(v5(namespace, SEED_BYTES))
     namespaceBytes.set(namespace, ns)
   }
+  // (Gatsby's id cache of the empty namespace is its cache of namespace UUIDs: id "" gets the
+  // UUID of namespace "")
+  if (input === "" && namespace === "") return v5("", SEED_BYTES)
   return v5(input, ns)
 }
