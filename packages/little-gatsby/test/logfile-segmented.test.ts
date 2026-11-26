@@ -850,7 +850,11 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
       expect(record.offset! + record.size!).toBeLessThanOrEqual(segment.base + segment.length)
       expect(view.value(id)!.internal.contentDigest).toBe(ro.getNodeDigest(id))
       expect(view.types[record.typeIndex!]).toBe(id === "u" ? "U" : "T")
+      expect(record.file).toBe(`segment-${segment.id}`)
+      expect(record.fileOffset).toBe(record.offset! - segment.base)
     }
+    // (the torn log file after the first: not read)
+    expect(view.logFiles).toBe(1)
     ro.close()
   })
 
@@ -867,9 +871,23 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
     // every record superseded: the next persist drops (compacts) the full segments
     for (let i = 0; i < 20; i++) ds.setNode(node(`n${i}`, "T", { pad: "y".repeat(200) }))
     const before = ds.inspect()
-    await ds.persist()
+    // (the version when compacted segments are deleted: it changes again after the deletes)
+    const atRemove: number[] = []
+    const rm = vi.spyOn(fs.promises, "rm")
+    rm.mockImplementation(async (...args) => {
+      atRemove.push(ds.inspect().version)
+      rm.mockRestore()
+      return fs.promises.rm(...args)
+    })
+    try {
+      await ds.persist()
+    } finally {
+      rm.mockRestore()
+    }
     const after = ds.inspect()
     expect(after.version).toBeGreaterThan(before.version)
+    expect(atRemove).toHaveLength(1)
+    expect(after.version).toBeGreaterThan(atRemove[0]!)
     expect(after.segments.map((s) => s.id)).not.toEqual(written.segments.map((s) => s.id))
     for (const id of after.ids()) expect(after.value(id)!.pad).toBe("y".repeat(200))
     ds.close()

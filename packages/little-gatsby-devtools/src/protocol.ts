@@ -73,7 +73,8 @@ export interface FileRow {
    * run's or a compaction's, removed by the next persist); segment / stale-segment: a segment file
    * the index lists / does not list (a segmented store: compacted, or of a run that did not
    * persist); index / index-log: the persisted index (segmented: the log files of its snapshot);
-   * stale-index-log: a log file of another snapshot; temp: a temporary file of an index write; other
+   * stale-index-log: a log file of another snapshot, or one after a log file that is missing or
+   * unreadable (not read); temp: a temporary file of an index write; other
    */
   role:
     | "data"
@@ -133,8 +134,9 @@ export type SourceInfo =
        */
       buildPersisted: boolean | null
       /**
-       * bytes of the data file past the persisted length (segmented: past each segment's, and the
-       * segment files the index does not list): a run that did not persist (null: unknown)
+       * bytes of the data file past the persisted length (segmented: past each segment's): a run
+       * that did not persist (null: unknown). Segment files the index does not list and index log
+       * files that are not read are in `notes`.
        */
       unpersistedBytes: number | null
       notes: string[]

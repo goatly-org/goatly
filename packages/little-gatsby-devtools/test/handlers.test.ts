@@ -160,17 +160,21 @@ describe("handlers over the logfile store", () => {
       "segment-b",
       "index",
       "index-log-000001-s",
+      "index-log-000003-s",
       "index-log-000001-old",
       "index-log-000002-s.123.tmp",
       "data-x",
     ])
       fs.writeFileSync(path.join(dir, name), "12")
-    expect(listStoreFiles(dir, { dataId: null, snapshotId: "s", segments: ["a"] })).toEqual([
+    const refs = { dataId: null, snapshotId: "s", segments: ["a"], logFiles: 2 }
+    expect(listStoreFiles(dir, refs)).toEqual([
       { name: "data-x", size: 2, role: "stale-data" },
       { name: "index", size: 2, role: "index" },
       { name: "index-log-000001-old", size: 2, role: "stale-index-log" },
       { name: "index-log-000001-s", size: 2, role: "index-log" },
       { name: "index-log-000002-s.123.tmp", size: 2, role: "temp" },
+      // (after a log file that is missing: not read)
+      { name: "index-log-000003-s", size: 2, role: "stale-index-log" },
       { name: "segment-a", size: 2, role: "segment" },
       { name: "segment-b", size: 2, role: "stale-segment" },
     ])
@@ -301,6 +305,8 @@ describe("handlers over the logfile store", () => {
     expect(entries.updated).toEqual({ t: "bool", v: true })
     expect(h.node({ id: "fresh" })!.record).toEqual({
       offset: null,
+      file: null,
+      fileOffset: null,
       size: null,
       typeIndex: null,
       header: null,

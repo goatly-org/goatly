@@ -138,6 +138,12 @@ export interface LogFileRecordInfo {
   offset: number | null
   /** index into `types` of the record (or of the pending write) */
   typeIndex: number | null
+  /**
+   * the file that holds the record (`data-<id>`, or `segment-<id>` when segmented) and where in it;
+   * null: not written, or outside the files the index lists
+   */
+  file: string | null
+  fileOffset: number | null
   /** record size in bytes, header included; null: not written, or not readable */
   size: number | null
   header: LogFileRecordHeader | null
@@ -196,6 +202,11 @@ export interface LogFileInspection {
   dirty: boolean
   /** entries in the index log (segmented: in its files) after the last snapshot */
   logEntries: number
+  /**
+   * segmented: the index log files of the snapshot that were replayed or written
+   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read); 0 otherwise
+   */
+  logFiles: number
   /** msgpackr shared record structures */
   structures: number
   /** the type table: `typeIndex` of records and addresses indexes it */

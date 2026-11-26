@@ -240,6 +240,12 @@ export interface LogFileRecordInfo {
   offset: number | null
   /** index into `types` of the record (or of the pending write) */
   typeIndex: number | null
+  /**
+   * the file that holds the record (`data-<id>`, or `segment-<id>` when segmented) and where in it;
+   * null: not written, or outside the files the index lists
+   */
+  file: string | null
+  fileOffset: number | null
   /** record size in bytes, header included; null: not written, or not readable */
   size: number | null
   header: Header | null
@@ -298,6 +304,11 @@ export interface LogFileInspection {
   dirty: boolean
   /** entries in the index log (segmented: in its files) after the last snapshot */
   logEntries: number
+  /**
+   * segmented: the index log files of the snapshot that were replayed or written
+   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read); 0 otherwise
+   */
+  logFiles: number
   /** msgpackr shared record structures */
   structures: number
   /** the type table: `typeIndex` of records and addresses indexes it */
@@ -1498,6 +1509,8 @@ export class LogFileDataStore implements DataStore {
         (name.startsWith("index.") && name.endsWith(".tmp"))
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+    // (the directory changed too: a reader keyed on the version lists the files again)
+    this.version++
   }
 
   /**
@@ -1519,6 +1532,8 @@ export class LogFileDataStore implements DataStore {
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
     }
+    // (the directory changed too: a reader keyed on the version lists the files again)
+    this.version++
   }
 
   /** what every snapshot and log frame holds besides the nodes */
@@ -1685,6 +1700,7 @@ export class LogFileDataStore implements DataStore {
       changed: this.changed.size,
       dirty: this.dirty,
       logEntries: this.logEntries,
+      logFiles: this.segmented ? this.logSeq : 0,
       structures: this.structures.length,
       types: this.types.slice(),
       cache: { size: this.cache.size, max: this.cache.max },
@@ -1720,6 +1736,8 @@ export class LogFileDataStore implements DataStore {
       return {
         offset: null,
         typeIndex: this.typeIndexes.get(pending!.type) ?? null,
+        file: null,
+        fileOffset: null,
         size: null,
         header: null,
         pending: true,
@@ -1729,9 +1747,17 @@ export class LogFileDataStore implements DataStore {
     // (an address outside the files the index lists: no header)
     if (this.readable && this.headerFits(offset))
       header = { ...readHeader(this.readAt(offset, HEADER_BYTES)) }
+    const segment = this.segmented
+      ? this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
+      : undefined
+    const file = this.segmented
+      ? segment && `segment-${segment.id}`
+      : this.dataId !== undefined && `data-${this.dataId}`
     return {
       offset,
       typeIndex: address % TYPE_SLOTS,
+      file: file || null,
+      fileOffset: file ? offset - (segment?.base ?? 0) : null,
       size: header ? recordSize(header) : null,
       header,
       pending: pending !== undefined,

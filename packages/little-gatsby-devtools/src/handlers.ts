@@ -189,6 +189,7 @@ function summary(store: InspectableStore, source: SourceInfo) {
         dataId: inspection.dataId,
         snapshotId: inspection.snapshotId,
         segments: inspection.segments?.map((s) => s.id) ?? [],
+        logFiles: inspection.logFiles,
       }),
     }
   return result
@@ -200,6 +201,8 @@ export interface StoreRefs {
   snapshotId: string | null
   /** ids of the segments the index lists */
   segments: readonly string[]
+  /** segmented: the index log files of the snapshot the store read or wrote (later ones: stale) */
+  logFiles?: number
 }
 
 /** the files of the store directory by name (names and sizes: no file is opened) */
@@ -225,7 +228,7 @@ export function listStoreFiles(dir: string, refs: StoreRefs | null): FileRow[] {
 }
 
 /** a log file of a segmented store's snapshot: `index-log-<seq>-<snapshot id>` */
-const SEGMENT_LOG = /^index-log-\d+-(.+)$/
+const SEGMENT_LOG = /^index-log-(\d+)-(.+)$/
 
 function fileRole(name: string, refs: StoreRefs | null): FileRow["role"] {
   if (name.startsWith("data-"))
@@ -236,8 +239,13 @@ function fileRole(name: string, refs: StoreRefs | null): FileRow["role"] {
   if (name === "index-log") return "index-log"
   if (name.startsWith("index") && name.endsWith(".tmp")) return "temp"
   const log = SEGMENT_LOG.exec(name)
+  // (a log file after one that is missing or unreadable is not read: stale too)
   if (log)
-    return refs?.snapshotId != null && log[1] === refs.snapshotId ? "index-log" : "stale-index-log"
+    return refs?.snapshotId != null &&
+      log[2] === refs.snapshotId &&
+      (refs.logFiles === undefined || Number(log[1]) <= refs.logFiles)
+      ? "index-log"
+      : "stale-index-log"
   return "other"
 }
 

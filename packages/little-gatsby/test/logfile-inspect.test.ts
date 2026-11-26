@@ -48,6 +48,8 @@ describe("LogFileDataStore.inspect()", () => {
     expect(view.record("a")).toEqual({
       offset: null,
       typeIndex: null,
+      file: null,
+      fileOffset: null,
       size: null,
       header: null,
       pending: true,
@@ -61,7 +63,8 @@ describe("LogFileDataStore.inspect()", () => {
     expect(view.types).toEqual(["Post", "Author"])
     const a = view.record("a")!
     const b = view.record("b")!
-    expect(a).toMatchObject({ offset: 0, typeIndex: 0, pending: false })
+    expect(a).toMatchObject({ offset: 0, typeIndex: 0, pending: false, fileOffset: 0 })
+    expect(a.file).toBe(`data-${ds.inspect().dataId}`)
     expect(a.header).toMatchObject({ typeIndex: 0, idLength: 1, parentLength: 0, digestLength: 3 })
     expect(a.size).toBe(20 + 1 + 3 + a.header!.dataLength)
     expect(b).toMatchObject({ offset: a.size, typeIndex: 1, pending: false })

@@ -214,7 +214,13 @@ function formatStats(summary: OfflineSummary): string {
 }
 
 const recordText = (record: RecordInfo | null) =>
-  record?.offset != null ? `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes` : "–"
+  record?.offset == null
+    ? "–"
+    : `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes` +
+      // (a segmented store's offsets are virtual: the file and the offset in it)
+      (record.file?.startsWith("segment-")
+        ? ` (${record.file} at ${num(record.fileOffset ?? 0)})`
+        : "")
 
 function formatGet(result: GetResult): string {
   const digest =

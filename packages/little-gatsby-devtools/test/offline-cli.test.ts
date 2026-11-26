@@ -143,6 +143,8 @@ describe("a segmented store (the partitioned cache layout)", () => {
     const got = await run(["get", seg.site, "n3", "--path", "i"])
     expect(got.code).toBe(0)
     expect(got.stdout.trimEnd().split("\n").at(-1)).toBe("3")
+    // (the virtual offset, and the segment file with the offset in it)
+    expect(got.stdout).toMatch(/record\s+offset [\d,]+, [\d,]+ bytes \(segment-\S+ at [\d,]+\)\n/)
     const all = await run(["export", seg.site])
     expect(all.stdout.trimEnd().split("\n")).toHaveLength(121)
   })
@@ -241,6 +243,8 @@ describe("get", () => {
       childrenTotal: 0,
       record: {
         offset: expect.any(Number),
+        file: `data-${site.dataId}`,
+        fileOffset: expect.any(Number),
         size: expect.any(Number),
         typeIndex: expect.any(Number),
         header: expect.objectContaining({ idLength: 3, parentLength: 3, digestLength: 10 }),

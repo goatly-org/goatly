@@ -195,26 +195,43 @@ function indexFormat(dir: string): { segmented: boolean; version: number } | nul
   }
 }
 
-/** bytes of the store's files the persisted index does not cover (null: unknown) */
+/** bytes of the data file past the persisted length (segmented: of each segment; null: unknown) */
 function unpersistedBytes(dir: string, store: LogFileDataStore): number | null {
   const inspection = store.inspect()
-  if (inspection.segmented === true) {
-    const tails = inspection.segments.reduce((n, s) => n + Math.max(0, s.size - s.length), 0)
-    const unlisted = listStoreFiles(dir, {
-      dataId: null,
-      snapshotId: inspection.snapshotId,
-      segments: inspection.segments.map((s) => s.id),
-    })
-      .filter((f) => f.role === "stale-segment")
-      .reduce((n, f) => n + f.size, 0)
-    return tails + unlisted
-  }
+  if (inspection.segmented === true)
+    return inspection.segments.reduce((n, s) => n + Math.max(0, s.size - s.length), 0)
   try {
     const size = fs.statSync(path.join(dir, `data-${inspection.dataId}`)).size
     return Math.max(0, size - inspection.fileEnd)
   } catch {
     return null
   }
+}
+
+/** segmented: notes on files the persisted index does not use */
+function segmentedNotes(dir: string, store: LogFileDataStore): string[] {
+  const inspection = store.inspect()
+  if (inspection.segmented !== true) return []
+  const files = listStoreFiles(dir, {
+    dataId: null,
+    snapshotId: inspection.snapshotId,
+    segments: inspection.segments.map((s) => s.id),
+    logFiles: inspection.logFiles,
+  })
+  const notes: string[] = []
+  const unlisted = files.filter((f) => f.role === "stale-segment")
+  if (unlisted.length)
+    notes.push(
+      `${unlisted.length} segment file(s) (${unlisted.reduce((n, f) => n + f.size, 0)} bytes) the index does not list are not read: written by a run that did not persist, or compacted by a persist that did not finish removing them`,
+    )
+  const unread = files.filter(
+    (f) => f.role === "stale-index-log" && f.name.endsWith(`-${inspection.snapshotId}`),
+  )
+  if (unread.length)
+    notes.push(
+      `${unread.length} index log file(s) of the snapshot are not read (${unread.map((f) => f.name).join(", ")}): they follow one that is missing or unreadable, so their changes are not shown`,
+    )
+  return notes
 }
 
 /**
@@ -306,7 +323,7 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
       ? fs.existsSync(path.join(hit.cacheRoot, "data", "nodes-generation"))
       : null,
     unpersistedBytes: unpersistedBytes(hit.dir, store),
-    notes,
+    notes: [...notes, ...segmentedNotes(hit.dir, store)],
     openedAt: Date.now(),
   }
   let closed = false

@@ -313,6 +313,9 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
     await run.load()
     run.setNode({ id: "orphan", parent: null, children: [], internal: { type: "U" } } as never)
     run.close()
+    // (the run's load removed the torn index log file: written again)
+    const log = fs.readdirSync(made.dir).find((f) => f.startsWith("index-log-000001-"))!
+    fs.writeFileSync(path.join(made.dir, log.replace("000001", "000002")), "LGSEGD\x01")
     const before = snapshot(made.site)
     const names = fs.readdirSync(made.dir)
     const inputs = [made.site, made.cache, made.dir, path.join(made.dir, "index")]
@@ -346,14 +349,26 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
         location: made.dir,
         writerVersion: "9.8.7",
         buildPersisted: true,
-        unpersistedBytes: tails + unlisted,
+        unpersistedBytes: tails,
       })
+      // (the unlisted segment and the torn log file: not read, said so)
+      expect(source.notes).toEqual([
+        `1 segment file(s) (${unlisted} bytes) the index does not list are not read: written by a run that did not persist, or compacted by a persist that did not finish removing them`,
+        expect.stringMatching(
+          /^1 index log file\(s\) of the snapshot are not read \(index-log-000002-\S+\): they follow one that is missing or unreadable/,
+        ),
+      ])
       const summary = opened.handlers.summary()
       expect(summary.logfile).toMatchObject({ segmented: true, segments: inspection.segments })
       const roles = summary.logfile!.files.map((f) => f.role)
       expect(roles.filter((r) => r === "segment")).toHaveLength(listed.size)
       expect(roles).toContain("stale-segment")
-      expect(roles).toContain("index-log")
+      expect(roles.filter((r) => r === "index-log")).toHaveLength(1)
+      expect(roles).toContain("stale-index-log")
+      // (a record's file and its offset in it: offsets are virtual)
+      const record = inspection.record("n5")!
+      const segment = inspection.segments.find((s) => `segment-${s.id}` === record.file)!
+      expect(record.fileOffset).toBe(record.offset! - segment.base)
       opened.close()
     }
     expectUnchanged(before, made.site)

@@ -115,6 +115,12 @@ function Record({ record }: { record: RecordInfo }) {
             <code>{num(record.offset)}</code>
           )}
         </Field>
+        {/* (a segmented store's offsets are virtual: the file and the offset in it) */}
+        {record.file?.startsWith("segment-") && (
+          <Field label="File">
+            <code>{record.file}</code> at <code>{num(record.fileOffset ?? 0)}</code>
+          </Field>
+        )}
         <Field label="Size">
           {record.size === null ? (
             <Dash />

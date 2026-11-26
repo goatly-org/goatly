@@ -86,7 +86,9 @@ With `cacheLayout: "partitioned"` the store is segmented: each run writes its re
 the files of earlier runs. The section is then **Segment files**: their total size split into live
 records and garbage (superseded records, and bytes a run wrote without persisting), and the number
 of **Segments** instead of the data id. The files list marks segments the index no longer lists
-(`stale-segment`, removed by the next persist).
+(`stale-segment`, removed by the next persist). Record offsets of a segmented store are positions in
+one address space across the segments; a node's **Record** names the segment file and the offset in
+it.
 
 For a store other than the logfile store (the SQLite store or a custom one) the panel shows the
 counts, types and nodes, without the logfile-specific fields.
