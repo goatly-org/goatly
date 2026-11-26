@@ -622,6 +622,9 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
       ds.setNode({ ...node(`n${i}`, "T", { i }), parent: i ? `n${i - 1}` : null })
     await ds.persist()
     ds.close()
+    // (the first run's segment; picked now: segment names sort by their millisecond, then randomly)
+    const [initial, ...others] = segmentFiles(dir)
+    expect(others).toEqual([])
     const main = open(dir)
     await main.load()
     main.setNode(node("n1", "T", { i: -1 }))
@@ -662,7 +665,6 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
       }
       expect(await next()).toEqual(expected)
       // the main thread writes on, and its compaction deletes the segment the worker reads
-      const [initial] = segmentFiles(dir)
       for (let i = 0; i < 1000; i++) main.setNode(node(`n${i}`, "T", { i: i + 1 }))
       main.setNode(node("late", "T"))
       await main.persist()
