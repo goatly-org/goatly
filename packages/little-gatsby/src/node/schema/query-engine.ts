@@ -1,15 +1,19 @@
 import picomatch from "picomatch"
 import {
+  getArgumentValues,
   getNamedType,
   isAbstractType,
   isInterfaceType,
   isLeafType,
   isObjectType,
   isUnionType,
+  type FieldNode,
   type GraphQLField,
   type GraphQLNamedType,
   type GraphQLObjectType,
+  type GraphQLResolveInfo,
   type GraphQLSchema,
+  type SelectionSetNode,
 } from "../gql"
 import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
@@ -904,19 +908,112 @@ export function isLazyStore(): boolean {
 }
 
 /**
- * The fields of a lazy result node that are read from the store on first access (non-enumerable):
- * inline-object tracking skips them (they are strings)
+ * The top-level fields of a connection's nodes that the query reads: the fields selected on its
+ * nodes (`nodes`, `edges { node next previous }`, also inside `group`) and the fields of its
+ * aggregations (`distinct`, `group`, `max`, `min`, `sum`). Undefined when the nodes must be whole:
+ * a selected field has a resolver that may read other fields of the node (anything but the
+ * default resolver and `@link`/`@dateformat` of their own field), or the selection has something
+ * else (e.g. a field a plugin added to the connection).
  */
-export const LAZY_FIELDS = Symbol.for("little-gatsby.lazyFields")
+export function connectionReadFields(
+  info: GraphQLResolveInfo,
+  typeName: string,
+): Set<string> | undefined {
+  const type = info.schema.getType(typeName)
+  const connection = getNamedType(info.returnType)
+  if (!isObjectType(type) || !isObjectType(connection)) return undefined
+  const fields = type.getFields()
+  const heads = new Set<string>()
+  // the field nodes of a selection set, with fragments (@skip/@include: as if included)
+  const fieldsOfSelection = (selectionSet: SelectionSetNode | undefined): FieldNode[] => {
+    const out: FieldNode[] = []
+    const visit = (set: SelectionSetNode | undefined, depth: number) => {
+      if (!set || depth > 16) return
+      for (const selection of set.selections) {
+        if (selection.kind === "Field") out.push(selection)
+        else if (selection.kind === "InlineFragment") visit(selection.selectionSet, depth + 1)
+        else visit(info.fragments[selection.name.value]?.selectionSet, depth + 1)
+      }
+    }
+    visit(selectionSet, 0)
+    return out
+  }
+  const nodeFields = (selectionSet: SelectionSetNode | undefined): boolean => {
+    for (const field of fieldsOfSelection(selectionSet)) {
+      const name = field.name.value
+      if (name === "__typename") continue
+      const def = fields[name]
+      if (!def || !readsOwnFieldOnly(def.resolve)) return false
+      heads.add(name)
+    }
+    return true
+  }
+  const aggregated = (field: FieldNode, connectionType: GraphQLObjectType): boolean => {
+    const def = connectionType.getFields()[field.name.value]
+    if (!def) return false
+    try {
+      const path = fieldSelectorToPath(getArgumentValues(def, field, info.variableValues).field)
+      if (!path) return false
+      heads.add(path.split(".")[0]!)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const connectionFields = (
+    selectionSet: SelectionSetNode | undefined,
+    connectionType: GraphQLObjectType,
+    depth: number,
+  ): boolean => {
+    for (const field of fieldsOfSelection(selectionSet)) {
+      switch (field.name.value) {
+        case "__typename":
+        case "totalCount":
+        case "pageInfo":
+        case "field":
+        case "fieldValue":
+          break
+        case "nodes":
+          if (!nodeFields(field.selectionSet)) return false
+          break
+        case "edges":
+          for (const edge of fieldsOfSelection(field.selectionSet)) {
+            const name = edge.name.value
+            if (name === "__typename") continue
+            if (name !== "node" && name !== "next" && name !== "previous") return false
+            if (!nodeFields(edge.selectionSet)) return false
+          }
+          break
+        case "distinct":
+        case "max":
+        case "min":
+        case "sum":
+          if (!aggregated(field, connectionType)) return false
+          break
+        case "group": {
+          if (depth > 2 || !aggregated(field, connectionType)) return false
+          const group = getNamedType(connectionType.getFields().group!.type)
+          if (!isObjectType(group) || !connectionFields(field.selectionSet, group, depth + 1))
+            return false
+          break
+        }
+        default:
+          return false
+      }
+    }
+    return true
+  }
+  for (const fieldNode of info.fieldNodes)
+    if (!connectionFields(fieldNode.selectionSet, connection, 0)) return undefined
+  return heads
+}
 
 /**
- * A node a query returns, from the slim nodes of its type when they are current: a copy of the
- * slim node whose left-out fields (large strings, e.g. a post's HTML) read the whole node from
- * the store when they are first accessed (or set), so a query that selects other fields (e.g.
- * `id` and `slug` of every post) decodes no whole node. Keys keep their order. Undefined: the
- * node's type has no current slim nodes.
+ * A node a query returns, as a copy of its slim node when the slim nodes of its type are current
+ * and none of the fields `reads` was left out of it (a query that selects e.g. `id` and `slug` of
+ * every post decodes no whole node). Undefined: the store's node is needed.
  */
-function lazyResultNode(id: string): Node | undefined {
+function slimResultNode(id: string, reads: ReadonlySet<string>): Node | undefined {
   const ds = getDataStore()
   const type = typeof ds.getNodeType === "function" ? ds.getNodeType(id) : undefined
   const set = type === undefined ? undefined : slimSets.get(type)
@@ -924,45 +1021,20 @@ function lazyResultNode(id: string): Node | undefined {
   set.positions ??= new Map(set.ids.map((nodeId, i) => [nodeId, i]))
   const at = set.positions.get(id)
   if (at === undefined) return undefined
-  const slim = set.nodes[at]
   const left = set.omitted.get(at)
-  if (!left) return { ...slim }
-  let whole: Node | undefined
-  const out: any = {}
-  for (const key of set.keys.get(at)!) {
-    if (!left.includes(key)) {
-      out[key] = slim[key]
-      continue
-    }
-    const settle = (value: unknown) =>
-      Object.defineProperty(out, key, {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      })
-    Object.defineProperty(out, key, {
-      enumerable: true,
-      configurable: true,
-      get() {
-        const value = (whole ??= ds.getNode(id) as Node | undefined)?.[key]
-        settle(value)
-        return value
-      },
-      set: settle,
-    })
-  }
-  Object.defineProperty(out, LAZY_FIELDS, { value: left })
-  return out
+  if (left && left.some((key) => reads.has(key))) return undefined
+  return { ...set.nodes[at] }
 }
 
 /**
- * Nodes for ids that a query returns (connections): lazy result nodes where the slim nodes of
- * their type are current, else the store's nodes. Missing ones are skipped.
+ * Nodes for ids that a query returns (connections). `reads`: the top-level fields the query reads
+ * of them (connectionReadFields); then copies of current slim nodes where they have them all.
+ * Missing ones are skipped.
  */
-export function queryResultNodes(ids: readonly string[]): Node[] {
+export function queryResultNodes(ids: readonly string[], reads?: ReadonlySet<string>): Node[] {
   if (!ids.length) return []
-  const nodes: Array<Node | undefined> = ids.map(lazyResultNode)
+  if (!reads) return nodesByIds(ids)
+  const nodes: Array<Node | undefined> = ids.map((id) => slimResultNode(id, reads))
   const missing: string[] = []
   for (let i = 0; i < ids.length; i++) if (!nodes[i]) missing.push(ids[i]!)
   if (missing.length === ids.length) return nodesByIds(ids)
@@ -974,8 +1046,8 @@ export function queryResultNodes(ids: readonly string[]): Node[] {
 }
 
 /** a node a query returns (see queryResultNodes) */
-export function queryResultNode(id: string): Node | undefined {
-  return lazyResultNode(id) ?? getDataStore().getNode(id)
+export function queryResultNode(id: string, reads?: ReadonlySet<string>): Node | undefined {
+  return (reads && slimResultNode(id, reads)) || getDataStore().getNode(id)
 }
 
 /** nodes for ids (missing ones are skipped) */
@@ -1111,8 +1183,6 @@ type SlimSet = {
   nodes: any[]
   /** position → the fields left out of that node */
   omitted: Map<number, string[]>
-  /** position → all keys of a node with fields left out, in their order (lazy result nodes) */
-  keys: Map<number, string[]>
   /** id → position (built when needed) */
   positions?: Map<string, number>
   bytes: number
@@ -1151,13 +1221,13 @@ function slimSetOf(type: string): SlimSet | undefined {
     ids: [],
     nodes: [],
     omitted: new Map(),
-    keys: new Map(),
     bytes: 0,
   }
   for (const node of getDataStore().iterateNodesByType(type)) {
     let slim: any = node
     let omitted: string[] | undefined
-    let size = 0
+    // (the node's entries in ids, positions and nodes)
+    let size = 96
     for (const key in node) {
       const value = (node as any)[key]
       if (typeof value === "string" && value.length >= SLIM_OMIT_LENGTH && !SLIM_KEEP.has(key))
@@ -1168,7 +1238,6 @@ function slimSetOf(type: string): SlimSet | undefined {
       slim = {}
       for (const key in node) if (!omitted.includes(key)) slim[key] = (node as any)[key]
       set.omitted.set(set.nodes.length, omitted)
-      set.keys.set(set.nodes.length, Object.keys(node))
     }
     set.bytes += size
     // (after a sample: the estimate for all of the type's nodes)
@@ -1184,7 +1253,6 @@ function slimSetOf(type: string): SlimSet | undefined {
         ids: [],
         nodes: [],
         omitted: new Map(),
-        keys: new Map(),
         bytes: 0,
       })
       return undefined

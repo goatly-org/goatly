@@ -366,7 +366,7 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     }
   })
 
-  it("returns nodes that read their large fields from the store only when they are accessed", async () => {
+  it("returns slim nodes to queries that read none of their left-out fields", async () => {
     // (the slim nodes of P and Q)
     await runGql(
       `{ allP(sort: { n: DESC }) { nodes { id } } allQ(sort: { n: DESC }) { nodes { id } } }`,
@@ -395,11 +395,33 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
         copy: `${body(0).length} changed`,
       })
       expect(q.data.allQ.nodes[2]).toMatchObject({ id: "q-2", bodyLength: 5 })
-      // (the write changed the returned object only)
-      expect(getNode("q-0")!.body).toBe(body(0))
     } finally {
       reads.mockRestore()
     }
+    // aggregations, fragments, edges and variables
+    reads.mockClear()
+    const agg = await runGql(
+      `query($f: PFieldSelector!) {
+        allP(sort: { n: ASC }) {
+          distinct(field: $f)
+          group(field: { tag: SELECT }) { fieldValue nodes { ...P } }
+          edges { node { id } next { n } }
+        }
+      }
+      fragment P on P { id author { name } }`,
+      { f: { tag: "SELECT" } },
+    )
+    expect(agg.data.allP.distinct).toEqual(["t0", "t1"])
+    expect(agg.data.allP.group.map((g: any) => [g.fieldValue, g.nodes.length])).toEqual([
+      ["t0", 3],
+      ["t1", 3],
+    ])
+    expect(agg.data.allP.group[0].nodes[0]).toEqual({ id: "p-0", author: { name: "Grace" } })
+    expect(agg.data.allP.edges[0]).toEqual({ node: { id: "p-0" }, next: { n: 1 } })
+    expect(reads.mock.calls.filter(([id]) => String(id).startsWith("p-"))).toEqual([])
+    // an aggregation of a left-out field: whole nodes
+    const bodies = await runGql(`{ allP(sort: { n: ASC }) { distinct(field: { body: SELECT }) } }`)
+    expect(bodies.data.allP.distinct).toEqual([0, 1, 2, 3, 4, 5].map(body).sort())
     // a changed node: the slim nodes are not current, the store's nodes are returned
     await actionsFor("src").createNode(
       node("P", "p-0", { n: 0, tag: "new", body: body(10), author: "a1" }),

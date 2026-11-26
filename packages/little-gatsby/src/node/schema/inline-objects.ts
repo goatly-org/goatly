@@ -101,11 +101,8 @@ export function trackInlineObjects(node: Node) {
     inlineObjectRoots.set(value, node.id)
     for (const [k, v] of Object.entries(value)) if (k !== "internal") walk(v)
   }
-  // (fields a lazy result node reads on first access are strings: not read for this)
-  const lazy: readonly string[] | undefined = (node as any)[Symbol.for("little-gatsby.lazyFields")]
-  for (const k of Object.keys(node)) {
+  for (const [k, v] of Object.entries(node)) {
     if (k === "internal" || k === "children" || k === "parent" || k === "id") continue
-    if (lazy?.includes(k)) continue
-    walk((node as any)[k])
+    walk(v)
   }
 }

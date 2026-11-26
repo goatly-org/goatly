@@ -4,6 +4,7 @@ import {
   fieldSelectorToPath,
   getValueAt,
   isLazyStore,
+  connectionReadFields,
   queryResultNode,
   queryResultNodes,
   resolveFieldPath,
@@ -78,6 +79,8 @@ export function paginateIds(
   ids: readonly string[],
   { skip = 0, limit }: PaginationArgs,
   context: any,
+  /** the top-level fields the query reads of the nodes (connectionReadFields), if known */
+  reads?: ReadonlySet<string>,
 ) {
   const totalCount = ids.length
   const pageIds =
@@ -101,7 +104,7 @@ export function paginateIds(
     return node
   }
   if (pageIds.length <= LAZY_LIST_THRESHOLD) {
-    const items = queryResultNodes(pageIds).map(track)
+    const items = queryResultNodes(pageIds, reads).map(track)
     return {
       totalCount,
       edges: items.map((node, i, arr) => ({ node, next: arr[i + 1], previous: arr[i - 1] })),
@@ -111,7 +114,7 @@ export function paginateIds(
   }
   const nodeAt = (i: number) => {
     const id = pageIds[i]
-    const node = id === undefined ? undefined : queryResultNode(id)
+    const node = id === undefined ? undefined : queryResultNode(id, reads)
     return node ? track(node) : undefined
   }
   return {
@@ -157,7 +160,12 @@ export function findManyPaginatedResolver(typeName: string) {
         { type: info.schema.getType(typeName)!, query: { filter: args.filter, sort: args.sort } },
         { schema: info.schema, context },
       )
-      return paginateIds(ids, { skip: args.skip ?? 0, limit: args.limit }, context)
+      return paginateIds(
+        ids,
+        { skip: args.skip ?? 0, limit: args.limit },
+        context,
+        connectionReadFields(info, typeName),
+      )
     }
     const type = info.schema.getType(typeName)!
     const all = await runQuery(
