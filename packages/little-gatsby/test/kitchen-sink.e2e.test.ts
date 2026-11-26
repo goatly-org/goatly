@@ -148,13 +148,18 @@ describe("e2e: kitchen sink incremental builds", () => {
   })
 
   it("renders pages with unchanged queries from their page-data when the HTML is missing", () => {
+    const product1 = read("page-data/products/product-1/page-data.json")
     fs.rmSync(path.join(site, "public/about/index.html"))
+    fs.rmSync(path.join(site, "public/products/product-1/index.html"))
     fs.rmSync(path.join(site, "public/page-data/products/product-3"), { recursive: true })
     const out = buildSite()
     // product-3 lost its result: its query runs again
     expect(queriesRun(out)).toBe(1)
-    expect(htmlUnchanged(out)).toBe(4)
+    expect(htmlUnchanged(out)).toBe(3)
     expect(read("about/index.html")).toContain("About</h1>")
+    expect(read("products/product-1/index.html")).toContain("<h1>Product 1</h1>")
+    // (written again from the result it holds)
+    expect(read("page-data/products/product-1/page-data.json")).toBe(product1)
     expect(pageData("products/product-3").product.priceLabel).toBe("$30")
   })
 

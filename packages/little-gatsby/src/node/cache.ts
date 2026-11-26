@@ -527,8 +527,10 @@ function openWritable(
   const db = openSqlite(file)
   try {
     db.exec("PRAGMA busy_timeout = 60000")
-    db.exec(`PRAGMA journal_mode = ${journalMode}`)
+    // (before journal_mode: switching a new database to WAL is a write transaction, which
+    // fsyncs 4 times with the default synchronous = FULL)
     db.exec("PRAGMA synchronous = OFF")
+    db.exec(`PRAGMA journal_mode = ${journalMode}`)
     if (userVersion(db) !== version) migrate(db, tables, version)
     return db
   } catch (e) {
