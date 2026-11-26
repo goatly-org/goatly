@@ -442,9 +442,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
-  // permanent with its nodes (persistState), except those of gatsby build's query workers and of
-  // its queries in the main thread (withPermanentCacheWrites: the partitioned layout keeps them out
-  // of a run file it discards).
+  // permanent with its nodes (persistState), except, in the single layout, those of gatsby build's
+  // query workers and of its queries in the main thread (withPermanentCacheWrites).
   const reverted = startCacheRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
@@ -641,7 +640,7 @@ export async function bootstrapWorker(options: {
   renderer?: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes?: boolean
-  /** the main thread's plugin cache run (partitioned layout): the worker writes into its file */
+  /** the main thread's plugin cache run: the worker's writes become permanent with it */
   cacheRun?: number
   /** the main thread's cache layout (the plugin cache is opened before gatsby-config is loaded) */
   cacheLayout?: CacheLayout
@@ -658,15 +657,13 @@ export async function bootstrapWorker(options: {
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
-  // (the worker's plugin cache writes are permanent once written, not logged: it can't write
-  // nodes, so its queries' writes are derived from the nodes the main thread persisted for it,
-  // which a failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit and
-  // createSchemaCustomization write what the main thread's wrote before those nodes were
-  // persisted, from the same remote state unless that changed in between: gatsby-source-wordpress
-  // stores the md5 of the remote schema, which decides between a full and a delta fetch next time.
-  // A successful build kept such a write before too, and Gatsby's workers write it to its cache.
-  // The partitioned layout writes them into the main thread's run file, tagged permanent: see
-  // RunFilesBackend.)
+  // (in the single layout the worker's plugin cache writes are permanent once written: it can't
+  // write nodes, so its queries' writes are derived from the nodes the main thread persisted for
+  // it, which a failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit
+  // and createSchemaCustomization write what the main thread's wrote before those nodes were
+  // persisted, unless the remote state changed in between: gatsby-source-wordpress stores the md5
+  // of the remote schema, which decides between a full and a delta fetch next time. A successful
+  // build kept such a write before too, and Gatsby's workers write it to its cache.)
   setCacheRun(options.cacheRun)
   const quiet = reporter.silent
   reporter.silent = true

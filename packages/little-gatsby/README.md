@@ -528,7 +528,8 @@ the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache sto
 run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
 [Node datastore](#node-datastore)). What `gatsby build`'s query workers write (also in their
 `onPluginInit` and `createSchemaCustomization`) and what its static and page queries write in the
-main thread is permanent once written.
+main thread is permanent once written (with `cacheLayout: "partitioned"` it becomes permanent with
+the nodes too).
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -906,13 +907,12 @@ HTML by content digest and checks the digests of the files they used), which mus
 run whose nodes changed anyway, so the rebuild after a failed build doesn't transform those nodes
 again. (What else the main thread writes while it runs queries is kept too, e.g. a Vite plugin's
 writes while bundling.) In `gatsby develop`, the queries' writes are reverted like the others: a
-refresh can source nodes while they run. With `cacheLayout: "partitioned"` (see the [repository
-README](../../README.md#cachelayout-partitioned)) a run's writes go into a file of its own, which
-the next start deletes when the run did not commit: it copies the permanent ones into its own run's
-file first. A datastore without `load()` (e.g. a custom in-memory store) starts empty on every run
-while the plugin caches are kept, so source plugins that keep a sync token in their cache can miss
-content. little-gatsby warns when such a run finds the plugin caches of an earlier run. Use a store
-that restores its nodes or run `gatsby clean` before each run.
+refresh can source nodes while they run. So are `gatsby build`'s with `cacheLayout: "partitioned"`,
+whose plugin cache keeps a run's writes in a file that the next start deletes as a whole. A
+datastore without `load()` (e.g. a custom in-memory store) starts empty on every run while the
+plugin caches are kept, so source plugins that keep a sync token in their cache can miss content.
+little-gatsby warns when such a run finds the plugin caches of an earlier run. Use a store that
+restores its nodes or run `gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 

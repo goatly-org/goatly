@@ -173,8 +173,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const tStatic = performance.now()
   const staticResults = new Map<string, unknown>()
   const staticQueries = [...state.staticQueryComponents.values()]
-  // (what their resolvers write to the plugin cache is permanent once written, as with the page
-  // queries below: sourcing is over)
+  // (in the single layout, what their resolvers write to the plugin cache is permanent once
+  // written, as with the page queries below: sourcing is over)
   await withPermanentCacheWrites(() =>
     mapLimit(staticQueries, 16, async (sq) => {
       const result = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
@@ -434,10 +434,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
     // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
     const sitePageNodes = sitePageNodesCreated()
-    // the plugin cache writes so far become permanent with these nodes (the main thread's later
-    // ones outside withPermanentCacheWrites are logged under the next run id until the final
-    // persistState. The workers' are permanent once written: they can't write nodes, so their
-    // queries' writes are derived from these, see bootstrapWorker)
+    // the plugin cache writes so far become permanent with these nodes (later ones, in the
+    // partitioned layout also the workers', are logged under the next run id and committed by the
+    // final persistState. In the single layout the queries' are permanent once written: see
+    // withPermanentCacheWrites and bootstrapWorker)
     await commitCacheRun(() => ds.persist!())
     // the workers rebuild the schema from the same nodes: give them the inference results
     const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
@@ -488,8 +488,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           inferenceFile: inference ? inferenceFile : undefined,
           renderer: getRendererDescriptor() ?? null,
           sitePageNodes: withSitePages,
-          // (the partitioned layout's current run, whose file they write into: a second pass into
-          // the run its persist started. None in the single layout)
+          // (the current run, none in the single layout: a second pass logs under the run its
+          // persist started)
           cacheRun: getCacheRun(),
           cacheLayout: getCacheLayout(),
         },
@@ -521,7 +521,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
       )
     if (again) {
-      // (the main thread's plugin cache writes since become permanent with these nodes, as above)
+      // (the plugin cache writes since become permanent with these nodes, as above)
       await commitCacheRun(() => ds.persist!())
       res = mergeRunResults(res, await runWorkers(res.deferred, true))
     }
@@ -616,9 +616,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
-    // (their plugin cache writes are permanent once written, like the query workers', also what
-    // else the main thread writes meanwhile, e.g. Vite plugins while bundling: sourcing is over,
-    // see withPermanentCacheWrites)
+    // (in the single layout their plugin cache writes are permanent once written, like the query
+    // workers', also what else the main thread writes meanwhile, e.g. Vite plugins while bundling:
+    // sourcing is over, see withPermanentCacheWrites)
     await withPermanentCacheWrites(() =>
       mapLimit(queryPages, 64, async (page) => {
         results.set(page.path, await runPageQuery(page))

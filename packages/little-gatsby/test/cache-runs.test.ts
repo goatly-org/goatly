@@ -352,10 +352,6 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-b", "key")).toBe("b")
   })
 
-  // (what this shows: a connection that never started a run doesn't log its set, del and reset.
-  // That query workers are such connections, i.e. that bootstrapWorker gives them no run, is
-  // pinned end to end by "keeps what the queries of a failed build wrote in query workers" in
-  // plugin-cache.e2e.test.ts)
   it("the writes of query workers are permanent once written", async () => {
     cache.startCacheRun()
     const main = cache.getCache("plugin-a")
@@ -367,8 +363,9 @@ describe("plugin cache runs", () => {
     await cache.commitCacheRun()
     // e.g. Vite plugins while the workers run the page queries
     await main.set("main", 2)
-    // a query worker: a connection of its own, which never starts a run
+    // a query worker: a connection of its own, given the main thread's run as by bootstrapWorker
     const worker = await otherConnection()
+    worker.setCacheRun(cache.getCacheRun())
     const workerCache = worker.getCache("plugin-a")
     await workerCache.set("worker", 1)
     await workerCache.set("shared", "worker")
