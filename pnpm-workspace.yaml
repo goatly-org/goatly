@@ -2,6 +2,7 @@ packages:
   - packages/*
   - packages/little-gatsby/test/fixtures/*
   - packages/little-gatsby-redact/test/fixtures/*
+  - packages/little-gatsby-devtools/test/fixtures/*
   - examples/*
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here

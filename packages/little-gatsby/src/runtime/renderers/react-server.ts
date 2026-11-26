@@ -15,7 +15,8 @@ const REACT18_VIEW_SIZE = 2048
  */
 export const renderBody: RendererServer["renderBody"] = (element, { ignoreError }) =>
   new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = []
+    const chunks: Array<Buffer | string> = []
+    let bytes = false
     let settled = false
     const fail = (error: unknown) => {
       if (settled) return
@@ -23,7 +24,15 @@ export const renderBody: RendererServer["renderBody"] = (element, { ignoreError 
       reject(error)
     }
     const sink = new Writable({
-      write(chunk: Buffer, _encoding, callback) {
+      // (react-dom's Bun build writes the markup as strings, hundreds of short ones per page: a
+      // Buffer for each, concatenated and decoded again, was a large part of the render time)
+      decodeStrings: false,
+      write(chunk: Buffer | string, _encoding, callback) {
+        if (typeof chunk === "string") {
+          chunks.push(chunk)
+          return callback()
+        }
+        bytes = true
         // react-dom 18's writeStringChunk flushes its whole 2048-byte view when the next multi-byte
         // character does not fit, so the view ends in up to 3 NUL bytes (fixed in react-dom 19)
         if (LEGACY_REACT && chunk.length === REACT18_VIEW_SIZE) {
@@ -37,7 +46,14 @@ export const renderBody: RendererServer["renderBody"] = (element, { ignoreError 
       final(callback) {
         if (!settled) {
           settled = true
-          resolve(Buffer.concat(chunks).toString("utf8"))
+          // (the Node build writes Uint8Array views, and long strings as they are)
+          resolve(
+            bytes
+              ? Buffer.concat(
+                  chunks.map((c) => (typeof c === "string" ? Buffer.from(c) : c)),
+                ).toString("utf8")
+              : chunks.join(""),
+          )
         }
         callback()
       },
