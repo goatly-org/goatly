@@ -14,7 +14,7 @@ import { pageDataPrefix } from "./page-data"
  * existing `page-data.json` (needed only when their HTML has to be rendered again).
  */
 
-const QUERY_STATE_VERSION = 1
+export const QUERY_STATE_VERSION = 1
 /** above this many node dependencies a page depends on the nodes' types instead (bounded state) */
 const MAX_NODE_DEPENDENCIES = 200
 

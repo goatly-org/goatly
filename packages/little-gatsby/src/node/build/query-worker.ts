@@ -5,6 +5,7 @@ import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
+import type { CacheLayout } from "../cache-layout"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -23,6 +24,8 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
+  /** the main thread's cache layout */
+  cacheLayout?: CacheLayout
 }
 
 export interface WorkerRenderJob {
@@ -140,7 +143,7 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
-    const { persistCaches, releaseCaches } = await import("../cache")
+    const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio } = await import("../utils/memory")
@@ -155,6 +158,7 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
+      cacheLayout: data.cacheLayout,
     })
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes
@@ -411,6 +415,7 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
+        finishCaches()
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
       }
     }
