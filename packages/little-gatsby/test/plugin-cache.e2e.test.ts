@@ -920,6 +920,9 @@ describe("e2e: plugin cache when the system goes down", () => {
     ...process.env,
     LITTLE_GATSBY_SILENT: "",
     CI: "1",
+    // (the CLI doesn't restart Node with a heap limit: the spawned process is the build that
+    // writes the marker, and SIGKILL reaches it)
+    LITTLE_GATSBY_HEAP_LIMIT: "off",
     CACHE_PROBE_RUN: run,
     ...extra,
   })
