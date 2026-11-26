@@ -29,6 +29,7 @@ import {
   finishCaches,
   getCacheLayout,
   getCacheRun,
+  getJobMark,
   openPluginCache,
   setPermanentCacheWrites,
 } from "../cache"
@@ -488,6 +489,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           sitePageNodes: withSitePages,
           // (the current run: a second pass logs under the run its persist started)
           cacheRun: getCacheRun(),
+          jobMark: getJobMark(),
           cacheLayout: getCacheLayout(),
         },
         { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },

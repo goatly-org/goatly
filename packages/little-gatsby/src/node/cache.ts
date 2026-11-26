@@ -40,7 +40,7 @@ import { partitionHash } from "./utils/partition-hash"
  * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
  * restores. Query workers log their writes under the main thread's run. What `gatsby build` writes
  * from its static queries until onPostBuild, also in its query workers, is permanent once written,
- * until the thread creates a job (`setPermanentCacheWrites`).
+ * until the build creates a job (`setPermanentCacheWrites`).
  *
  * With `cacheLayout: "partitioned"` each run writes a SQLite file of its own in `caches-lsm/`, and
  * earlier runs' files are only read (`RunFilesBackend`): the same semantics, except that nothing is
@@ -381,10 +381,11 @@ abstract class BufferedBackend implements CacheBackend {
 
 /**
  * `setPermanentCacheWrites` in this thread: the single database's writes are not logged under the
- * run, unless the thread created a job (both read when the writes are written to SQLite)
+ * run, unless a thread of the build created a job (both read when the writes are written to SQLite)
  */
 let permanentWrites = false
-let jobCreated = false
+/** 1 once a thread of the build created a job (`noteJobCreated`): shared with its query workers */
+let jobMark: Int32Array = new Int32Array(new SharedArrayBuffer(4))
 
 class SqliteBackend extends BufferedBackend {
   run: number | undefined
@@ -418,7 +419,7 @@ class SqliteBackend extends BufferedBackend {
 
   /** the run a write made now is logged under (undefined: permanent once written) */
   private loggedRun(): number | undefined {
-    return permanentWrites && !jobCreated ? undefined : this.run
+    return permanentWrites && !Atomics.load(jobMark, 0) ? undefined : this.run
   }
 
   startRun(): number {
@@ -1802,7 +1803,8 @@ function warnRunFailure(e: unknown) {
  */
 export function startCacheRun(): number {
   // (logged again, also after a build in this process that failed while its writes were permanent)
-  permanentWrites = jobCreated = false
+  permanentWrites = false
+  jobMark = new Int32Array(new SharedArrayBuffer(4))
   const backend = getBackend(cacheRoot)
   let reverted: number
   try {
@@ -1854,10 +1856,11 @@ export async function commitCacheRun(persist?: () => unknown): Promise<void> {
  * `gatsby build` from its static queries until onPostBuild, and its query workers. Sourcing is over
  * then, and what resolvers write is a memo of node contents (gatsby-transformer-remark keys its
  * HTML by content digest), which must hold up in a later run with changed nodes anyway. Not once
- * the thread created a job (`noteJobCreated`): a memo may name the job's output, e.g. remark HTML
- * with gatsby-remark-images' srcset, which a failed build leaves unwritten. Not for develop: a
- * refresh can source nodes while its queries run. A key the run wrote before still goes back to its
- * state before the run.
+ * the build created a job, in any thread (`noteJobCreated`): a memo may name the job's output, e.g.
+ * remark's AST with gatsby-remark-images' srcset, which a failed build leaves unwritten, and
+ * another thread may derive a memo from it (remark's HTML). Not for develop: a refresh can source
+ * nodes while its queries run. A key the run wrote before still goes back to its state before the
+ * run.
  */
 export function setPermanentCacheWrites(on: boolean) {
   if (getEffectiveLayout() === "partitioned") return
@@ -1866,9 +1869,22 @@ export function setPermanentCacheWrites(on: boolean) {
   permanentWrites = on
 }
 
-/** createJobV2 in this thread: its plugin cache writes are logged from now on */
+/**
+ * createJobV2: from now on, every thread of the build logs its plugin cache writes (marked before
+ * the plugin writes a memo that names the job's output, so before another thread can read it)
+ */
 export function noteJobCreated() {
-  jobCreated = true
+  Atomics.store(jobMark, 0, 1)
+}
+
+/** the build's job mark (main thread), for its query workers' `setJobMark` */
+export function getJobMark(): Int32Array {
+  return jobMark
+}
+
+/** query workers: share the main thread's job mark (`getJobMark()` there) */
+export function setJobMark(mark: Int32Array | undefined) {
+  if (mark) jobMark = mark
 }
 
 /**

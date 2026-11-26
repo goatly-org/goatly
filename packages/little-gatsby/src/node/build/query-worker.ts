@@ -24,6 +24,8 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
+  /** the main thread's job mark (shared memory: a job in any thread makes all of them log) */
+  jobMark?: Int32Array
   /** the main thread's cache layout */
   cacheLayout?: CacheLayout
 }
@@ -158,6 +160,7 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
+      jobMark: data.jobMark,
       cacheLayout: data.cacheLayout,
     })
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in

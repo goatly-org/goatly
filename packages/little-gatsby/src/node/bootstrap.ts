@@ -13,6 +13,7 @@ import {
   setCacheLayout,
   setCacheRoot,
   setCacheRun,
+  setJobMark,
   setPermanentCacheWrites,
   startCacheRun,
 } from "./cache"
@@ -643,6 +644,8 @@ export async function bootstrapWorker(options: {
   sitePageNodes?: boolean
   /** the main thread's plugin cache run: the worker's writes become permanent with it */
   cacheRun?: number
+  /** the main thread's job mark (`getJobMark`) */
+  jobMark?: Int32Array
   /** the main thread's cache layout (the plugin cache is opened before gatsby-config is loaded) */
   cacheLayout?: CacheLayout
 }) {
@@ -659,8 +662,9 @@ export async function bootstrapWorker(options: {
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
   setCacheRun(options.cacheRun)
-  // (single layout: its writes are permanent once written until it creates a job, as the main
-  // thread's after sourcing – see setPermanentCacheWrites. Also its onPluginInit's and
+  setJobMark(options.jobMark)
+  // (single layout: its writes are permanent once written until the build creates a job, as the
+  // main thread's after sourcing – see setPermanentCacheWrites. Also its onPluginInit's and
   // createSchemaCustomization's: they repeat the main thread's, unless the remote state changed in
   // between, e.g. gatsby-source-wordpress's md5 of the remote schema, which a successful build kept
   // before too, as Gatsby's workers do)

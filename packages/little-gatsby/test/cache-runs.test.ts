@@ -18,7 +18,7 @@ type CacheModule = typeof import("../src/node/cache")
  * A run's plugin cache writes become permanent when the run commits (after its nodes were
  * persisted); the next run's start reverts the writes of a run that did not. With
  * `setPermanentCacheWrites` (gatsby build after sourcing), a thread's writes are permanent once
- * written, until it creates a job.
+ * written, until the build creates a job (in any thread).
  */
 describe("plugin cache runs", () => {
   let dir: string
@@ -416,7 +416,7 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-b", "key")).toBeUndefined()
   })
 
-  it("setPermanentCacheWrites: what a thread writes once it created a job is logged", async () => {
+  it("setPermanentCacheWrites: what any thread writes once the build created a job is logged", async () => {
     cache.startCacheRun()
     const a = cache.getCache("plugin-a")
     cache.setPermanentCacheWrites(true)
@@ -424,38 +424,50 @@ describe("plugin cache runs", () => {
     await cache.commitCacheRun()
     await a.set("memo", 1)
     cache.persistCaches()
-    // e.g. gatsby-plugin-sharp's createJobV2, then remark's HTML that names the job's output
-    cache.noteJobCreated()
+    // a query worker, as bootstrapWorker starts it (the job mark is cloned like its workerData)
+    const queryWorker = async () => {
+      const worker = await otherConnection()
+      worker.setCacheRun(cache.getCacheRun())
+      worker.setJobMark(structuredClone(cache.getJobMark()))
+      worker.setPermanentCacheWrites(true)
+      return worker
+    }
+    const [w1, w2] = [await queryWorker(), await queryWorker()]
+    await w1.getCache("plugin-a").set("worker memo", 1)
+    w1.persistCaches()
+    // e.g. gatsby-plugin-sharp's createJobV2, then remark's AST that names the job's output
+    w1.noteJobCreated()
+    await w1.getCache("plugin-a").set("ast", 1)
+    w1.closeCaches()
+    // the HTML derived from that AST in another query worker, and in the main thread
+    await w2.getCache("plugin-a").set("worker html", 1)
+    w2.closeCaches()
     await a.set("html", 1)
-    // a query worker, as bootstrapWorker starts it
-    const worker = await otherConnection()
-    worker.setCacheRun(cache.getCacheRun())
-    worker.setPermanentCacheWrites(true)
-    const workerCache = worker.getCache("plugin-a")
-    await workerCache.set("worker memo", 1)
-    worker.persistCaches()
-    worker.noteJobCreated()
-    await workerCache.set("worker html", 1)
-    // (the worker's "finish")
-    worker.persistCaches()
-    worker.closeCaches()
     // the build fails before its final commit (its job never ended)
     next()
 
-    expect(cache.startCacheRun()).toBe(2)
+    expect(cache.startCacheRun()).toBe(3)
     expect(await get("plugin-a", "memo")).toBe(1)
-    expect(await get("plugin-a", "html")).toBeUndefined()
     expect(await get("plugin-a", "worker memo")).toBe(1)
+    expect(await get("plugin-a", "ast")).toBeUndefined()
     expect(await get("plugin-a", "worker html")).toBeUndefined()
-    // the next run's writes are logged again, and permanent once turned on (no job yet)
+    expect(await get("plugin-a", "html")).toBeUndefined()
+    // the next build's writes are logged again, and permanent once turned on (no job yet)
     await cache.getCache("plugin-a").set("token", 1)
     cache.setPermanentCacheWrites(true)
     await cache.getCache("plugin-a").set("html", 2)
+    cache.persistCaches()
+    // a job in the main thread: a query worker logs from then on too
+    cache.noteJobCreated()
+    const w3 = await queryWorker()
+    await w3.getCache("plugin-a").set("worker html", 2)
+    w3.closeCaches()
     next()
 
-    expect(cache.startCacheRun()).toBe(1)
+    expect(cache.startCacheRun()).toBe(2)
     expect(await get("plugin-a", "token")).toBeUndefined()
     expect(await get("plugin-a", "html")).toBe(2)
+    expect(await get("plugin-a", "worker html")).toBeUndefined()
   })
 
   it("without a database (entries kept in memory), runs are not logged", async () => {

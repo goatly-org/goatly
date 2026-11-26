@@ -1013,15 +1013,15 @@ next start, so the plugin caches match the nodes that are restored. In the `"sin
 `gatsby build` writes from its static queries until `onPostBuild`, also in query workers, is
 permanent once written: sourcing is over, and resolvers write memos of node contents
 (gatsby-transformer-remark keys its HTML by content digest), so the rebuild after a failed build
-doesn't transform those nodes again. Not once a thread created a job (`createJobV2`): a memo may
-name the job's output (gatsby-remark-images' srcset), which a failed build leaves unwritten. (A key
-the run wrote earlier still goes back.) `gatsby develop` logs all its writes (a refresh can source
-nodes while its queries run), and so does `gatsby build` with
-[`cacheLayout: "partitioned"`](#cachelayout-partitioned). A datastore without `load()` (e.g. a
-custom in-memory store) starts empty on every run while the plugin caches are kept, so source
-plugins that keep a sync token in their cache can miss content. little-gatsby warns when such a run
-finds the plugin caches of an earlier run. Use a store that restores its nodes or run `gatsby clean`
-before each run.
+doesn't transform those nodes again. Not once the build created a job (`createJobV2`, in any
+thread): a memo, or one derived from it, may name the job's output (gatsby-remark-images' srcset),
+which a failed build leaves unwritten. (A key the run wrote earlier still goes back.)
+`gatsby develop` logs all its writes (a refresh can source nodes while its queries run), and so does
+`gatsby build` with [`cacheLayout: "partitioned"`](#cachelayout-partitioned). A datastore without
+`load()` (e.g. a custom in-memory store) starts empty on every run while the plugin caches are kept,
+so source plugins that keep a sync token in their cache can miss content. little-gatsby warns when
+such a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
+`gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 
