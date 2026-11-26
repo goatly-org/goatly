@@ -11,6 +11,7 @@ import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
 import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
+import { staticDirPlugin } from "./static-dir"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -279,6 +280,12 @@ export async function createViteConfig({
     if (user) viteConfig = mergeConfig(viteConfig, user)
   }
   viteConfig = await runViteConfigApi(stage, viteConfig)
+  // static/ is copied incrementally, unless the site's Vite config sets how it is copied
+  if (stage === "build-javascript" && viteConfig.build?.copyPublicDir === undefined)
+    viteConfig = mergeConfig(viteConfig, {
+      build: { copyPublicDir: false },
+      plugins: [staticDirPlugin(path.join(program.cacheDir, "static-copies.json"))],
+    })
   return viteConfig
 }
 

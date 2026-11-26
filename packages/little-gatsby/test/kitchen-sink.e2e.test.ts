@@ -134,6 +134,76 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(fs.existsSync(path.join(site, ".cache/data/inference-state.v8"))).toBe(true)
   })
 
+  it("copies only the changed files of static/ (like Vite: follows symlinks, keeps stale files, bundle files win)", () => {
+    const src = path.join(site, "static/lg-static-test")
+    const dest = path.join(site, "public/lg-static-test")
+    const write = (file: string, content: string, mtime?: number) => {
+      fs.writeFileSync(file, content)
+      if (mtime) fs.utimesSync(file, mtime, mtime)
+    }
+    const copy = (name: string) => fs.readFileSync(path.join(dest, name), "utf8")
+    // (a file that is not written again keeps its inode and ctime)
+    const written = (name: string) => {
+      const { ino, ctimeMs } = fs.statSync(path.join(dest, name))
+      return [ino, ctimeMs]
+    }
+    try {
+      fs.mkdirSync(path.join(src, "nested"), { recursive: true })
+      write(path.join(src, "unchanged.txt"), "same", 1_700_000_000.25)
+      write(path.join(src, "changed.txt"), "old!")
+      write(path.join(src, "replaced.txt"), "v1", 1_700_000_000)
+      write(path.join(src, "restored.txt"), "v1", 1_700_000_000)
+      write(path.join(src, "overwritten.txt"), "orig", 1_700_000_000)
+      write(path.join(src, "nested/deep.txt"), "deep")
+      write(path.join(src, "nested/one.txt"), "one", 1_700_000_000)
+      write(path.join(src, "nested/two.txt"), "two", 1_700_000_000)
+      fs.symlinkSync("nested/deep.txt", path.join(src, "link.txt"))
+      fs.symlinkSync("nested/one.txt", path.join(src, "switched.txt"))
+      buildSite()
+      expect(copy("nested/deep.txt")).toBe("deep")
+      expect(copy("link.txt")).toBe("deep")
+      expect(fs.lstatSync(path.join(dest, "link.txt")).isFile()).toBe(true)
+      expect(copy("switched.txt")).toBe("one")
+      const unchanged = written("unchanged.txt")
+      // changed (new mtime), and replaced by a file with the same size and mtime (e.g. from an
+      // archive with fixed mtimes)
+      write(path.join(src, "changed.txt"), "new!")
+      write(path.join(src, "replaced.txt"), "v2", 1_700_000_000)
+      // replaced too, and then public/ restored with the old copy, its size and mtime (e.g. from
+      // a CI cache archive)
+      write(path.join(src, "restored.txt"), "v2", 1_700_000_000)
+      write(path.join(dest, "restored.txt"), "v1", 1_700_000_000)
+      // a copy overwritten with the size and mtime of its unchanged source (e.g. public/ restored
+      // from an older cache), and a symlink switched to an older file with the same size and mtime
+      write(path.join(dest, "overwritten.txt"), "edit", 1_700_000_000)
+      fs.unlinkSync(path.join(src, "switched.txt"))
+      fs.symlinkSync("nested/two.txt", path.join(src, "switched.txt"))
+      write(path.join(dest, "stale.txt"), "stale")
+      // a static/ file with the name of a bundle file (the bundle is the same in the next build)
+      const app = /\/(assets\/app-[^"]+\.js)"/.exec(read("index.html"))![1]!
+      const bundle = read(app)
+      fs.mkdirSync(path.join(site, "static/assets"), { recursive: true })
+      write(path.join(site, "static", app), "junk")
+      buildSite()
+      expect(written("unchanged.txt")).toEqual(unchanged)
+      expect(copy("changed.txt")).toBe("new!")
+      expect(copy("replaced.txt")).toBe("v2")
+      expect(copy("restored.txt")).toBe("v2")
+      expect(copy("overwritten.txt")).toBe("orig")
+      expect(copy("switched.txt")).toBe("two")
+      expect(copy("stale.txt")).toBe("stale")
+      expect(read("index.html")).toContain(app)
+      expect(read(app)).toBe(bundle)
+      // (copies get the mtime of their source: the next build skips them)
+      const mtime = (dir: string) => fs.statSync(path.join(dir, "changed.txt")).mtimeMs
+      expect(Math.abs(mtime(dest) - mtime(src))).toBeLessThan(1)
+    } finally {
+      fs.rmSync(src, { recursive: true, force: true })
+      fs.rmSync(dest, { recursive: true, force: true })
+      fs.rmSync(path.join(site, "static/assets"), { recursive: true, force: true })
+    }
+  })
+
   it("re-runs only the queries depending on changed nodes", () => {
     const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5" })
     // the product-2 page (depends on its node) and the index (depends on all Product nodes)
