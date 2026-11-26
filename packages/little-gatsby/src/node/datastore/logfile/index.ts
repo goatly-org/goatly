@@ -6,6 +6,7 @@ import { Packr } from "msgpackr"
 import type { Node } from "../../types"
 import { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } from "../codec"
 import type { DataStore } from "../types"
+import { syncDirectory, syncFile } from "../../utils/fsync"
 import { NodeCache } from "./cache"
 import {
   dataStart,
@@ -881,6 +882,18 @@ export class LogFileDataStore implements DataStore {
         (name.startsWith("index.") && name.endsWith(".tmp"))
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+  }
+
+  /**
+   * Writes the data file, the index and its log through to the disk (persist() and load() write them
+   * without fsync)
+   */
+  sync() {
+    if (this.readonly) return
+    if (this.fd !== undefined) fs.fsyncSync(this.fd)
+    for (const name of ["index", "index-log"]) syncFile(path.join(this.dir, name))
+    // (a new data file, the index renamed into place, files deleted)
+    syncDirectory(this.dir)
   }
 
   private async writeSnapshot() {

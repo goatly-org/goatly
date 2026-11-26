@@ -688,6 +688,31 @@ export class SqliteDataStore {
     } catch {}
   }
 
+  /**
+   * Writes the database through to the disk (it is written with synchronous = OFF), so that what
+   * persist() wrote survives an OS crash or power loss: a write, then a checkpoint under synchronous
+   * = NORMAL, which syncs the WAL, copies it into the database file and syncs that. (A checkpoint
+   * with nothing left to copy syncs nothing, and the pages earlier checkpoints copied were not
+   * synced.) Throws when another connection keeps the checkpoint from completing, e.g. a query worker
+   * that is still reading.
+   */
+  sync() {
+    if (this.readonly || !this.db) return
+    const db = this.db
+    db.exec("PRAGMA synchronous = NORMAL")
+    // (F_FULLFSYNC on macOS, which also flushes the drive's write cache, like Node's fsync; a no-op
+    // elsewhere)
+    db.exec("PRAGMA checkpoint_fullfsync = ON")
+    try {
+      // (a new value: an unchanged one may not be written)
+      setMeta(db, "synced", String(Math.random()))
+      if (db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy)
+        throw new Error("another connection keeps the checkpoint from completing")
+    } finally {
+      db.exec("PRAGMA synchronous = OFF")
+    }
+  }
+
   /** closes the database (flushes first) */
   close() {
     if (!this.db) return

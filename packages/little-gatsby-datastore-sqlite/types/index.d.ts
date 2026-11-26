@@ -38,6 +38,8 @@ export declare class SqliteDataStore implements DataStore {
   clear(): void
   load(): Promise<boolean>
   persist(): Promise<void>
+  /** writes the database through to the disk (fsync): called at the end of a run */
+  sync(): void
   close(): void
 }
 

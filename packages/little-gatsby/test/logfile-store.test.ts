@@ -431,6 +431,34 @@ describe("LogFileDataStore (the default datastore)", () => {
     restored.close()
   })
 
+  it("writes its data file, index, index log and directory through to the disk with sync()", async () => {
+    const dir = tmpDir()
+    const ds = new LogFileDataStore({ dir })
+    await ds.load()
+    ds.setNode(node("a", "T"))
+    await ds.persist()
+    ds.setNode(node("b", "T"))
+    await ds.persist()
+    expect(fs.existsSync(path.join(dir, "index-log"))).toBe(true)
+    // (what each descriptor synced is: the data file's was opened before)
+    const opened = new Map<number, string>()
+    const synced: string[] = []
+    const { openSync, fsyncSync } = fs
+    const open = vi.spyOn(fs, "openSync").mockImplementation(((file: fs.PathLike, ...rest) => {
+      const fd = (openSync as any)(file, ...rest)
+      opened.set(fd, path.basename(String(file)))
+      return fd
+    }) as typeof fs.openSync)
+    const fsync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      synced.push(opened.get(fd) ?? "data file")
+      fsyncSync(fd)
+    })
+    ds.sync()
+    fsync.mockRestore()
+    open.mockRestore()
+    expect(synced).toEqual(["data file", "index", "index-log", path.basename(dir)])
+  })
+
   it("persists only the index when nothing was written", async () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir })
