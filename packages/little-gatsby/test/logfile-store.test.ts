@@ -289,6 +289,33 @@ describe("LogFileDataStore (the default datastore)", () => {
     restored.close()
   })
 
+  it.each([false, true])(
+    "counts the pieces of a flush that failed as garbage (segmented: %s)",
+    async (segmented) => {
+      const dir = tmpDir()
+      const ds = new LogFileDataStore({ dir, segmented, cacheSize: 1 })
+      await ds.load()
+      for (let i = 0; i < 4; i++) ds.setNode(node(`n${i}`, "T", { body: "x".repeat(600_000) }))
+      // (can't be encoded: the flush fails after it appended the first pieces)
+      ds.getNodeForUpdate("n3")!.bad = Symbol("bad")
+      await expect(ds.persist()).rejects.toThrow(/could not serialize node "n3"/)
+      const store = ds as any
+      const live = segmented
+        ? store.segments.reduce((sum: number, s: { live: number }) => sum + s.live, 0)
+        : store.fileEnd - store.garbage
+      expect([store.fileEnd > 0, live]).toEqual([true, 0])
+      delete ds.getNodeForUpdate("n3")!.bad
+      await ds.persist()
+      ds.close()
+      const restored = new LogFileDataStore({ dir, segmented, cacheSize: 1 })
+      expect(await restored.load()).toBe(true)
+      expect(
+        [...restored.iterateNodes()].map((x) => [x.id, (x.body as string).length, "bad" in x]),
+      ).toEqual([0, 1, 2, 3].map((i) => [`n${i}`, 600_000, false]))
+      restored.close()
+    },
+  )
+
   it("starts empty when opened without load() and replaces the persisted nodes", async () => {
     const dir = tmpDir()
     const first = new LogFileDataStore({ dir })

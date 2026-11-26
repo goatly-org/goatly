@@ -574,19 +574,26 @@ export class LogFileDataStore implements DataStore {
       chunk = []
       used = 0
     }
-    for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
-      // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
-      const data = encoded ?? this.encodeWork(id, work!, false)
-      const size = encodedSize(id, parent, digest, data)
-      if (used + size > this.writeBuffer.length) {
-        append()
-        if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
+    try {
+      for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
+        // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
+        const data = encoded ?? this.encodeWork(id, work!, false)
+        const size = encodedSize(id, parent, digest, data)
+        if (used + size > this.writeBuffer.length) {
+          append()
+          if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
+        }
+        const typeIndex = this.typeIndex(type)
+        chunk.push([id, used, typeIndex])
+        used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
       }
-      const typeIndex = this.typeIndex(type)
-      chunk.push([id, used, typeIndex])
-      used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+      append()
+    } catch (e) {
+      // (e.g. a working copy that can't be encoded: the batch stays pending, and the pieces
+      // appended before are referenced by nothing, so they are garbage for the compaction)
+      for (const [, at, typeIndex] of written) this.supersede(at * TYPE_SLOTS + typeIndex)
+      throw e
     }
-    append()
     for (const [id, at, typeIndex] of written) {
       const previous = this.addresses.get(id)
       if (previous !== undefined && previous !== PENDING) this.supersede(previous)
