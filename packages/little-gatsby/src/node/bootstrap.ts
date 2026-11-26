@@ -6,19 +6,18 @@ import { apiRunnerNode, waitForCascade } from "./api-runner"
 import {
   closeCaches,
   commitCacheRun,
-  DATABASE_FILES,
+  DAMAGE_MARKER,
   getCache,
   getCacheLayout,
   mergeCacheRuns,
   openPluginCache,
-  replacedMessage,
+  readCacheDamage,
   setCacheLayout,
   setCacheRoot,
   setCacheRun,
   setJobMark,
   setPermanentCacheWrites,
   startCacheRun,
-  startCacheRunWithReport,
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import {
@@ -290,7 +289,11 @@ function deleteCaches(cacheDir: string, other: string[] = []) {
     "caches",
     PARTITIONED_PLUGIN_CACHE_DIR,
     LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
-    ...DATABASE_FILES,
+    "caches.sqlite",
+    "caches.sqlite-wal",
+    "caches.sqlite-shm",
+    // (last: a deletion that fails part way leaves it for the next start)
+    DAMAGE_MARKER,
   ])
     fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
@@ -441,24 +444,25 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const legacyFormat = hasLegacyCacheFormat(cacheDir)
   setCacheLayout(previousLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
-  // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs; its database is
-  // deleted when it is damaged)
-  const coreUtilsDamage = releaseCoreUtilsMutexes(cacheDir)
+  // A cache that a thread found damaged (its marker, see recordCacheDamage), or that this start
+  // finds damaged, is deleted before any plugin runs, as after a changed cache key below: one cold
+  // build, nodes included.
+  // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
+  let damage = readCacheDamage(cacheDir) ?? releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState), except most of what gatsby build writes after
-  // sourcing, in the single layout (setPermanentCacheWrites). A damaged database (caches.sqlite,
-  // or the partitioned layout's meta.sqlite with its run files) is replaced here, before plugins
-  // and query workers use it.
-  const { reverted, replaced } = startCacheRunWithReport()
+  // sourcing, in the single layout (setPermanentCacheWrites).
+  const reverted = damage === undefined ? startCacheRun() : 0
+  damage ??= readCacheDamage(cacheDir)
+  if (damage !== undefined) deleteCaches(cacheDir, ["data"])
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
   // (reported once gatsby-config's reporter transports are set)
-  if (replaced !== undefined) reporter.warn(replacedMessage(replaced))
-  if (coreUtilsDamage !== undefined)
+  if (damage !== undefined)
     reporter.warn(
-      `gatsby-core-utils' database of downloaded files was damaged and has been deleted, remote files are downloaded again: ${coreUtilsDamage}`,
+      `The cache was damaged and has been deleted, this run starts without it: ${damage}`,
     )
   if (reverted) {
     const entries = reverted === 1 ? "entry" : "entries"
@@ -501,7 +505,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       "We've detected an incomplete cache (public is missing or empty) – deleting the cache",
     )
   if (keyChanged || cacheIncomplete) deleteCaches(cacheDir, ["data"])
-  const cacheDeleted = layoutSwitched || keyChanged || cacheIncomplete
+  const cacheDeleted = layoutSwitched || keyChanged || cacheIncomplete || damage !== undefined
   // like Gatsby, for both commands: develop writes nothing to public/, and an empty public/ would
   // delete the cache on every start. (after the deletion, so a run that stops before it still finds
   // the cache incomplete)
@@ -510,8 +514,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // a store without load() starts empty on every run, and the plugin caches are kept for it (the
   // rule below needs load()): e.g. a source plugin's sync token then makes it fetch only what
   // changed since. Only when an earlier run's caches are kept: not on a fresh or cleaned .cache,
-  // nor after a changed cache key, an incomplete cache or a damaged database deleted them.
-  if (!ds.load && pluginCacheExisted && !cacheDeleted && replaced === undefined)
+  // nor after a changed cache key or an incomplete cache deleted them.
+  if (!ds.load && pluginCacheExisted && !cacheDeleted)
     reporter.warn(
       `The datastore${ds.name ? ` "${ds.name}"` : ""} does not restore nodes (no load()), but ` +
         "the plugin caches of an earlier run are kept: source plugins that keep a sync token in " +
@@ -668,7 +672,8 @@ export async function bootstrapWorker(options: {
   // (the main thread only starts workers when it could open the plugin cache: a worker that keeps
   // its entries in memory would not see the main thread's – it fails to start instead)
   const pluginCache = openPluginCache()
-  if (!pluginCache.shared)
+  // (damaged: its reads are misses)
+  if (!pluginCache.shared && !pluginCache.damaged)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
   setCacheRun(options.cacheRun)
   setJobMark(options.jobMark)

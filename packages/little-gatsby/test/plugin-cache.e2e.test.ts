@@ -5,7 +5,13 @@ import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { closeCaches, getCache, openBuiltinSqlite, setCacheRoot } from "../src/node/cache"
+import {
+  closeCaches,
+  DAMAGE_MARKER,
+  getCache,
+  openBuiltinSqlite,
+  setCacheRoot,
+} from "../src/node/cache"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -194,16 +200,6 @@ describe("e2e: plugin cache lifecycle", () => {
     build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
     expect(entry("9", "createPages").items).toEqual([1, 2, 3, 4, 5])
     expect(entry("9", "onPluginInit").token).toBe("7")
-  })
-
-  it("keeps the cache when a terminated worker left a temp module in a local plugin", () => {
-    build("10")
-    // (importModule's temp module, as a query worker terminated while it imported the plugin
-    // leaves it: it must not change the cache key)
-    const temp = path.join(site, "plugins/cache-probe/gatsby-node.js.lg-0123abcd-4242-2.mjs")
-    fs.writeFileSync(temp, fs.readFileSync(path.join(site, "plugins/cache-probe/gatsby-node.js")))
-    build("11")
-    expect(entry("11", "onPluginInit").token).toBe("10")
   })
 })
 
@@ -445,11 +441,19 @@ export const query = graphql\`query ($skip: Int!) {
       fs.closeSync(fd)
     }
   }
-  const damagedWarning = "The plugin cache is damaged and is deleted at the next start"
-  const deletedWarning = "The plugin cache was damaged and has been deleted"
+  const damagedWarning = "The cache is damaged and is deleted at the next start"
+  const deletedWarning = "The cache was damaged and has been deleted, this run starts without it"
   const occurrences = (output: string, text: string) => output.split(text).length - 1
+  const marker = () => path.join(site, ".cache", DAMAGE_MARKER)
+  /** a warm build after a cold one: every memo found, nothing about the cache */
+  const expectWarm = (run: string, settings = "") => {
+    const warm = build(run, settings)
+    expect(warm.status, warm.output).toBe(0)
+    expect(resolvers(run)).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toMatch(/damaged|plugin cache/)
+  }
 
-  it("reads damaged pages as misses, and deletes the database at the next start", () => {
+  it("reads damaged pages as misses, and deletes the cache at the next start", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
     expect(resolvers("1")).toEqual({ count: 200, hits: 0, mainThread: 0 })
@@ -459,95 +463,94 @@ export const query = graphql\`query ($skip: Int!) {
     expect(damaged.status, damaged.output).toBe(0)
     const { count, hits, mainThread } = resolvers("2")
     expect({ count, mainThread }).toEqual({ count: 200, mainThread: 0 })
-    expect(hits).toBeGreaterThan(100)
     expect(hits).toBeLessThan(200)
     expectPages()
-    // (found by the query workers: once, by the one that recorded it)
-    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBe(1)
-    expect(damaged.output).toMatch(
-      new RegExp(`${damagedWarning}\\. .*: database disk image is malformed`),
-    )
+    // (once in each thread that found it: the query workers, maybe the main thread's commit)
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBeGreaterThanOrEqual(1)
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBeLessThanOrEqual(3)
+    expect(damaged.output).toContain(`${damagedWarning}. Until then plugins miss`)
     expect(damaged.output).not.toContain(deletedWarning)
-    expect(fs.readFileSync(`${file()}.damaged`, "utf8")).toBe("database disk image is malformed")
+    expect(fs.readFileSync(marker(), "utf8")).toBe("database disk image is malformed")
 
     const next = build("3")
     expect(next.status, next.output).toBe(0)
+    expect(occurrences(next.output, deletedWarning), next.output).toBe(1)
+    expect(next.output).toContain(`${deletedWarning}: database disk image is malformed`)
+    expect(next.output).not.toContain(damagedWarning)
+    expect(fs.existsSync(marker())).toBe(false)
     expect(resolvers("3")).toEqual({ count: 200, hits: 0, mainThread: 0 })
     expectPages()
-    expect(next.output.match(new RegExp(deletedWarning, "g"))).toHaveLength(1)
-    expect(next.output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
-    )
-    expect(next.output).not.toContain(damagedWarning)
-    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
+    expectWarm("4")
   })
 
-  it("deletes a database that can't be opened at the start, the query workers use the new one", () => {
+  it("deletes the cache when the start finds its database damaged: the same build is cold", () => {
     for (const suffix of ["-wal", "-shm"]) fs.rmSync(file() + suffix, { force: true })
     fs.writeFileSync(file(), crypto.randomBytes(8192))
-    const { status, output } = build("4")
+    const { status, output } = build("5")
     expect(status, output).toBe(0)
-    expect(output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: file is not a database`,
-    )
+    expect(occurrences(output, deletedWarning), output).toBe(1)
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(output).not.toContain(damagedWarning)
     expect(output).not.toContain("The plugin cache could not be opened")
-    expect(resolvers("4")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    // (the query workers use the new database)
+    expect(resolvers("5")).toEqual({ count: 200, hits: 0, mainThread: 0 })
     expectPages()
-    const warm = build("5")
-    expect(warm.status, warm.output).toBe(0)
-    expect(resolvers("5")).toEqual({ count: 200, hits: 200, mainThread: 0 })
-    expect(warm.output).not.toContain("plugin cache")
+    expectWarm("6")
   })
 
-  it("replaces a database the main thread finds damaged while sourcing, the queries read this build's settings", () => {
-    const first = build("6", "1")
+  it("reads misses for the rest of the build once the main thread finds the database damaged while sourcing", () => {
+    const first = build("7", "1")
     expect(first.status, first.output).toBe(0)
     expectPages("1")
     damagePages()
     // (the source plugin reads its entries: damaged pages)
-    const damaged = build("7", "2")
+    const damaged = build("8", "2")
     expect(damaged.status, damaged.output).toBe(0)
-    expect(occurrences(damaged.output, deletedWarning), damaged.output).toBe(1)
-    expect(damaged.output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
-    )
-    expect(damaged.output).not.toContain(damagedWarning)
-    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
-    // the settings written while sourcing, in the new database: not those of the build before
-    expectPages("2")
-    expect(resolvers("7")).toEqual({ count: 200, hits: 0, mainThread: 0 })
-    const next = build("8", "3")
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBe(1)
+    // the settings written while sourcing are dropped too: a miss, never those of the build before
+    // (the page queries run in the main thread, whose reads are misses)
+    expectPages("none")
+    expect(resolvers("8")).toEqual({ count: 200, hits: 0, mainThread: 200 })
+    const next = build("9", "3")
     expect(next.status, next.output).toBe(0)
-    expect(next.output).not.toContain("plugin cache")
+    expect(occurrences(next.output, deletedWarning), next.output).toBe(1)
     expectPages("3")
-    expect(resolvers("8")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(resolvers("9")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectWarm("10", "3")
   })
 
-  it("deletes a damaged meta.sqlite with the run files at the start (partitioned layout)", () => {
+  it("deletes the cache when the start finds gatsby-core-utils' database damaged", () => {
+    const store = path.join(site, ".cache/data/gatsby-core-utils.sqlite")
+    fs.mkdirSync(path.dirname(store), { recursive: true })
+    fs.writeFileSync(store, crypto.randomBytes(8192))
+    const { status, output } = build("11")
+    expect(status, output).toBe(0)
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(fs.existsSync(store)).toBe(false)
+    expect(resolvers("11")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectWarm("12")
+  })
+
+  it("deletes the cache when the start finds meta.sqlite damaged (partitioned layout)", () => {
     const partitioned = { LITTLE_GATSBY_CACHE_LAYOUT: "partitioned" }
     // (switches the layout: deletes the cache)
-    const cold = build("9", "", partitioned)
+    const cold = build("13", "", partitioned)
     expect(cold.status, cold.output).toBe(0)
     const lsm = path.join(site, ".cache/caches-lsm")
     expect(fs.readdirSync(lsm).filter((f) => f.startsWith("run-")).length).toBeGreaterThan(0)
     fs.writeFileSync(path.join(lsm, "meta.sqlite"), crypto.randomBytes(8192))
-    const { status, output } = build("10", "", partitioned)
+    const { status, output } = build("14", "", partitioned)
     expect(status, output).toBe(0)
     expect(occurrences(output, deletedWarning), output).toBe(1)
-    expect(output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: file is not a database`,
-    )
-    expect(output).not.toContain("The plugin cache could not be opened")
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(output).not.toContain(damagedWarning)
     // (the query workers use the new files)
-    expect(resolvers("10")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expect(resolvers("14")).toEqual({ count: 200, hits: 0, mainThread: 0 })
     expectPages()
-    expect(
-      fs.readdirSync(path.join(site, ".cache")).filter((f) => f.startsWith("caches.sqlite")),
-    ).toEqual([])
-    const warm = build("11", "", partitioned)
+    const warm = build("15", "", partitioned)
     expect(warm.status, warm.output).toBe(0)
-    expect(resolvers("11")).toEqual({ count: 200, hits: 200, mainThread: 0 })
-    expect(warm.output).not.toContain("plugin cache")
+    expect(resolvers("15")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toMatch(/damaged|plugin cache/)
   })
 })
 

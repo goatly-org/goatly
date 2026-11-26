@@ -20,30 +20,21 @@ import { partitionHash } from "./utils/partition-hash"
  *
  * Storage backend: the runtime's built-in SQLite (`node:sqlite` / `bun:sqlite`) – similar to
  * Gatsby's LMDB cache it is shared by the main process and all query workers, reads are lazy
- * (per key) and writes are incremental (batched transactions).
+ * (per key) and writes are incremental (batched transactions). When the database cannot be opened,
+ * the entries are kept in memory instead (with a warning): correct within the thread, but neither
+ * persisted nor shared with the other threads – the page queries then run in the main thread, and
+ * a query worker that cannot open it fails to start (unless it is damaged, below).
  *
  * A damaged database (SQLITE_CORRUPT, SQLITE_NOTADB: e.g. pages lost in a power loss, since it is
- * written with synchronous = OFF) is deleted and created again as soon as no other thread has it
- * open: right away when the main thread finds it damaged before it starts query workers (while
- * sourcing, in develop: the run's later writes go to the new one), else when the next run starts
- * (`startCacheRun`, before plugins and query workers use it). Until then, a thread that finds it
- * damaged records that next to it (caches.sqlite.damaged), a read that fails is a miss (the plugin
- * computes the value again), and the writes it can't take stay in that thread's memory (up to 32 MB,
- * misses beyond): SQLite rejects every statement of a batch after the first damaged page, and the
- * thread must not read back the older values the database still has (the other threads do; in
- * `gatsby build` they are resolver memos, see `setPermanentCacheWrites`, and the main thread runs
- * the page queries itself when it holds such writes before the workers start). (That is the single
- * layout's caches.sqlite. The partitioned layout leaves out a listed run file that is missing or
- * damaged, deletes a damaged meta.sqlite with the run files when the next run starts, and a read
- * that fails is a miss there too, see `RunFilesBackend`.)
- * When the database cannot be opened for another reason (permissions, a directory in its place …),
- * the entries are kept in memory instead, with a warning, on every run until that is fixed: correct
- * within the thread, but neither persisted nor shared with the other threads – the page queries
- * then run in the main thread, and a query worker that cannot open it fails to start.
- * The nodes stay in each of these cases (and when a partitioned run file is lost): a source plugin
- * that misses its sync token fetches everything, and stale-node deletion removes what it no longer
- * creates, except for a plugin with `enableStatefulSourceNodes`. That one keeps the nodes of what
- * was deleted remotely since the lost token, until `gatsby clean`.
+ * written with synchronous = OFF) is not repaired: a thread that finds it damaged records that in
+ * `.cache` (`recordCacheDamage`), warns, and from then on its reads are misses and its writes are
+ * dropped. The next start deletes the whole cache, nodes included, as after a changed cache key
+ * (bootstrap): one cold build. Until then the build renders what plugins render without their
+ * cache: e.g. a source plugin that misses its sync token fetches everything (with
+ * `enableStatefulSourceNodes` it keeps the nodes of items deleted since), and a plugin that hands
+ * data from `sourceNodes` to its resolvers through the cache hands a miss. (In the partitioned
+ * layout that is meta.sqlite or the run's own file. A committed run file that is missing or damaged
+ * is left out with the older files, see `RunFilesBackend`, and recorded too.)
  *
  * Between threads and processes: a thread sees the writes of the others once they are committed
  * (all its decoded values are dropped whenever another connection has committed: `PRAGMA
@@ -135,16 +126,12 @@ export function openBuiltinSqlite(file: string): SqliteDb | null {
   }
 }
 
-/** SQLite's primary result codes for a damaged database file */
-const SQLITE_CORRUPT = 11
-const SQLITE_NOTADB = 26
-
 /**
- * Whether `e` is SQLite's error for a damaged database file: SQLITE_CORRUPT ("database disk image
- * is malformed") or SQLITE_NOTADB ("file is not a database"), also as an extended result code.
- * (node:sqlite reports the code as `errcode`, with `code` "ERR_SQLITE_ERROR"; bun:sqlite as `errno`,
- * with `code` "SQLITE_CORRUPT" and the like. Both report the extended code, e.g. 1555 for a
- * duplicate primary key.)
+ * Whether `e` is SQLite's error for a damaged database file: SQLITE_CORRUPT (11, "database disk
+ * image is malformed") or SQLITE_NOTADB (26, "file is not a database"), also as an extended result
+ * code. (node:sqlite reports the code as `errcode`, with `code` "ERR_SQLITE_ERROR"; bun:sqlite as
+ * `errno`, with `code` "SQLITE_CORRUPT" and the like. Both report the extended code, e.g. 1555 for
+ * a duplicate primary key.)
  */
 export function isDamagedDatabaseError(e: unknown): boolean {
   const { code, errcode, errno } = (e ?? {}) as {
@@ -160,58 +147,40 @@ export function isDamagedDatabaseError(e: unknown): boolean {
         : undefined
   if (typeof result !== "number") return false
   const primary = result & 0xff
-  return primary === SQLITE_CORRUPT || primary === SQLITE_NOTADB
+  return primary === 11 || primary === 26
 }
 
-export const errorMessage = (e: unknown) => String((e as Error)?.message ?? e)
+/** written into `.cache` by a thread that found the cache damaged (it holds the error) */
+export const DAMAGE_MARKER = "little-gatsby-cache.damaged"
 
-/**
- * The files of an SQLite database (by the database's name), deleted together: a WAL or rollback
- * journal left next to a new database would be applied to it
- */
-export const SQLITE_FILE_SUFFIXES = ["", "-wal", "-shm", "-journal"]
-
-/** the single layout's database */
-const DATABASE = "caches.sqlite"
-/**
- * Written next to the database by a thread that found it damaged (it holds the error): the next
- * start deletes the database
- */
-const DAMAGE_MARKER = `${DATABASE}.damaged`
-/**
- * The database's files in a cache root, deleted together (the damage marker last: it stays when the
- * database can't be deleted)
- */
-export const DATABASE_FILES = [
-  ...SQLITE_FILE_SUFFIXES.map((suffix) => DATABASE + suffix),
-  DAMAGE_MARKER,
-]
-
-/**
- * Deletes the database files of `rootDir` (its connections closed first: SQLite deletes the WAL of
- * the last connection that closes, by its name). Returns the error when one could not be deleted.
- */
-function deleteDatabaseFiles(rootDir: string): unknown {
+/** the error a thread recorded in `cacheDir` (`recordCacheDamage`), undefined: none */
+export function readCacheDamage(cacheDir: string): string | undefined {
   try {
-    for (const file of DATABASE_FILES) fs.rmSync(path.join(rootDir, file), { force: true })
-  } catch (e) {
-    return e ?? new Error("could not delete the database")
+    return fs.readFileSync(path.join(cacheDir, DAMAGE_MARKER), "utf8") || "found by an earlier run"
+  } catch {
+    return undefined
   }
-  return undefined
 }
 
-/**
- * The main thread started query workers in this run, which open the database as well (`gatsby
- * build`): from then on a damaged database is replaced by the next start, not right away
- */
-let sharedWithWorkers = false
+/** (also set while a run starts: bootstrap reports damage found then, see `startCacheRun`) */
+let warnedDamage = false
 
 /**
- * The bytes of the writes a thread keeps when the damaged database rejects them (`unsaved`), as many
- * as the write buffer holds: beyond that they are kept as misses (the copies are not on the V8 heap,
- * which the query workers' heap guard measures)
+ * A database of the cache in `cacheDir` (`.cache`) is damaged (`e`, see `isDamagedDatabaseError`),
+ * or a file of it is missing: writes the marker for the next start, which deletes the whole cache
+ * (errors are ignored: the damage is found again then), and warns once per thread
  */
-const UNSAVED_BYTES = 32 * 1024 * 1024
+export function recordCacheDamage(cacheDir: string, e: unknown) {
+  const error = String((e as Error)?.message ?? e)
+  try {
+    fs.writeFileSync(path.join(cacheDir, DAMAGE_MARKER), error)
+  } catch {}
+  if (warnedDamage) return
+  warnedDamage = true
+  reporter.warn(
+    `The cache is damaged and is deleted at the next start. Until then plugins miss some or all of its entries, so this build's output may be incomplete or outdated: ${error}`,
+  )
+}
 
 /** where a thread's plugin caches keep their encoded entries (one per cache root) */
 interface CacheBackend {
@@ -229,9 +198,9 @@ interface CacheBackend {
   reset(name: string): void
   /** writes buffered entries */
   flush(): void
-  /** drops what is only kept for reuse (under memory pressure) */
-  release(): void
   close(): void
+  /** the database is damaged: reads are misses and writes are dropped (see `recordCacheDamage`) */
+  readonly damaged: boolean
   /**
    * Reverts what runs that were never committed wrote, then starts a run (main thread). Returns
    * the number of entries reverted.
@@ -323,20 +292,11 @@ interface WriteStatements {
 }
 
 /**
- * Why a batch was not written (rolled back), nothing when it was: `error`, the first row's error
- * that SQLite reported, else the transaction's (e.g. a lock timeout or a full disk), and `damage`
- * when the database is damaged (SQLite rejects every statement after the first damaged page, and
- * COMMIT)
- */
-interface WriteFailure {
-  error?: unknown
-  damage?: unknown
-}
-
-/**
  * Writes `rows` in one transaction, each logged under `run` first. Nothing throws (flushes also
  * run in a timer), and an entry SQLite cannot store (e.g. a constraint or trigger rejects the row)
- * does not discard the other writes of the batch. Returns why the batch was not written.
+ * does not discard the other writes of the batch. Returns the error when the database is damaged
+ * (after a damaged page SQLite rejects the batch's later statements and its COMMIT), other
+ * failures are warned about.
  */
 function writeRows(
   db: SqliteDb,
@@ -345,19 +305,19 @@ function writeRows(
   run: number | undefined,
   /** runs first in the transaction (its failure does not stop the writes) */
   before?: () => void,
-): WriteFailure {
+): unknown {
   try {
     db.exec("BEGIN IMMEDIATE")
   } catch (e) {
-    return isDamagedDatabaseError(e) ? { error: e, damage: e } : { error: e }
+    if (isDamagedDatabaseError(e)) return e
+    warnWriteFailure(e)
+    return
   }
   try {
     before?.()
   } catch {}
   let failures = 0
   let first: { name: string; key: string; error: unknown } | undefined
-  /** why the transaction is rolled back */
-  let failure: unknown
   for (const r of rows) {
     try {
       // (logged first: a write whose previous state could not be logged is not made)
@@ -365,35 +325,26 @@ function writeRows(
       if (r.value) stmts.set.run(r.name, r.key, r.value)
       else stmts.del.run(r.name, r.key)
     } catch (error) {
-      // (the later statements would fail as well)
-      if (isDamagedDatabaseError(error)) {
-        failure = error
-        break
-      }
       failures++
       first ??= { name: r.name, key: r.key, error }
     }
   }
-  if (failure === undefined)
-    try {
-      db.exec("COMMIT")
-    } catch (e) {
-      failure = e
-    }
-  if (failure === undefined) {
-    if (first && process.env.LITTLE_GATSBY_VERBOSE)
-      console.warn(
-        `could not write ${failures} of ${rows.length} cache entries (first: key ${first.key} of cache "${first.name}")`,
-        first.error,
-      )
-    return {}
-  }
   try {
-    db.exec("ROLLBACK")
-  } catch {}
-  // (e.g. a full disk: SQLite rolled back the transaction when a statement failed)
-  const error = first?.error ?? failure
-  return isDamagedDatabaseError(failure) ? { error, damage: failure } : { error }
+    db.exec("COMMIT")
+  } catch (e) {
+    try {
+      db.exec("ROLLBACK")
+    } catch {}
+    if (isDamagedDatabaseError(e)) return e
+    // (e.g. a full disk: SQLite rolled back the transaction when a statement failed)
+    warnWriteFailure(first?.error ?? e)
+    return
+  }
+  if (first && process.env.LITTLE_GATSBY_VERBOSE)
+    console.warn(
+      `could not write ${failures} of ${rows.length} cache entries (first: key ${first.key} of cache "${first.name}")`,
+      first.error,
+    )
 }
 
 /** What the SQLite backends share: the write buffer and the run ids (`cache_runs` of `runsDb`). */
@@ -408,24 +359,20 @@ abstract class BufferedBackend implements CacheBackend {
   /** the encoded values of the buffered writes (created on the first write) */
   private bytes: PendingBytes | undefined
   private timer: NodeJS.Timeout | undefined
-  private runsDb!: SqliteDb
-  private newRunStmt!: Statement
-  private oldRunsStmt!: Statement
+  private newRunStmt: Statement
+  private oldRunsStmt: Statement
+  damaged = false
 
   constructor(
-    runsDb: SqliteDb,
+    private readonly runsDb: SqliteDb,
     /** buffered writes that trigger a flush (also bounded in bytes: `PendingBytes.full`) */
     private readonly threshold: number,
+    /** the cache root (`.cache`: where the damage marker goes) */
+    private readonly rootDir: string,
   ) {
-    this.useRunsDb(runsDb)
-  }
-
-  /** the database of the run ids (again when the single layout's database was replaced) */
-  protected useRunsDb(db: SqliteDb) {
-    this.runsDb = db
-    this.newRunStmt = db.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
+    this.newRunStmt = runsDb.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id")
     // (AUTOINCREMENT keeps the largest id in sqlite_sequence: the rows are not needed)
-    this.oldRunsStmt = db.prepare("DELETE FROM cache_runs WHERE id < ?")
+    this.oldRunsStmt = runsDb.prepare("DELETE FROM cache_runs WHERE id < ?")
   }
 
   /** the stored value (not a buffered one) */
@@ -439,11 +386,17 @@ abstract class BufferedBackend implements CacheBackend {
   abstract close(): void
 
   /**
-   * Handles a statement's error `e` if it says that the database is damaged: "replaced" by a new
-   * one, "recorded" for the next start, undefined: not handled (see `SqliteBackend`)
+   * Whether `e` says that the database is damaged: then it is recorded, and from now on this
+   * thread's reads of it are misses and its writes are dropped (after a batch it rejected, the
+   * older values of the batch's keys must not be read back)
    */
-  protected damage(_e: unknown): "replaced" | "recorded" | undefined {
-    return undefined
+  damage(e: unknown): boolean {
+    if (!isDamagedDatabaseError(e)) return false
+    if (!this.damaged) {
+      this.damaged = true
+      recordCacheDamage(this.rootDir, e)
+    }
+    return true
   }
 
   /** a new id, larger than all before (in a transaction of `runsDb`) */
@@ -464,26 +417,21 @@ abstract class BufferedBackend implements CacheBackend {
     // (the buffered writes were made before: they belong to `run`)
     this.flush()
     let next = 0
-    for (;;) {
-      try {
-        transaction(this.runsDb, () => {
-          next = this.newRun()
-        })
-        break
-      } catch (e) {
-        // (replaced right away: allocated in the new database. Else later writes are logged under
-        // `run` as well: the next commit or start takes care of them)
-        const damage = this.damage(e)
-        if (damage === "replaced") continue
-        if (!damage) warnRotationFailure(e)
-        return undefined
-      }
+    try {
+      transaction(this.runsDb, () => {
+        next = this.newRun()
+      })
+    } catch (e) {
+      // (later writes are logged under `run` as well: the next commit or start takes care of them)
+      if (!this.damage(e)) warnRotationFailure(e)
+      return undefined
     }
     this.run = next
     return run
   }
 
   get(name: string, key: string): Buffer | undefined {
+    if (this.damaged) return undefined
     const p = this.pending.get(`${name}\0${key}`)
     if (p) return p.value ?? undefined
     return this.read(name, key)
@@ -516,14 +464,10 @@ abstract class BufferedBackend implements CacheBackend {
     if (this.pending.size === 0) return
     const rows = [...this.pending.values()]
     this.pending.clear()
-    this.writeBatch(rows)
-    // (the rows' views of the pending bytes are not used any more: SQLite copied them, or the
-    // single database's `unsaved`)
+    if (!this.damaged) this.writeBatch(rows)
+    // (the rows' views of the pending bytes are not used any more: SQLite copied them)
     this.bytes?.clear()
   }
-
-  // (everything else is stored)
-  release() {}
 }
 
 /**
@@ -534,52 +478,26 @@ let permanentWrites = false
 /** 1 once a thread of the build created a job (`noteJobCreated`): shared with its query workers */
 let jobMark: Int32Array = new Int32Array(new SharedArrayBuffer(4))
 
-/** the single layout's backend: one database, `caches.sqlite` */
 class SqliteBackend extends BufferedBackend {
   run: number | undefined
-  private db!: SqliteDb
-  private getStmt!: Statement
-  private dropRunStmt!: Statement
-  private writeStmts!: WriteStatements
-  private resetStmt!: Statement
-  private dataVersionStmt!: Statement
-  private logAllStmt!: Statement
+  private getStmt: Statement
+  private dropRunStmt: Statement
+  private writeStmts: WriteStatements
+  private resetStmt: Statement
+  private dataVersionStmt: Statement
+  private logAllStmt: Statement
   /**
    * `PRAGMA data_version` when it was last read. It changes when another connection commits, not
    * with this connection's own commits.
    */
-  private dataVersion!: number
-  /** the cache root (where the damage marker goes) */
-  private readonly rootDir: string
-  /** a statement found the database damaged (recorded for the next start) */
-  private damaged = false
-  /** the damaged database was replaced by a new one in this run (not done twice) */
-  private replaced = false
-  /**
-   * Writes the damaged database could not take (null: a miss – deleted, beyond UNSAVED_BYTES, or
-   * dropped under memory pressure): this thread reads them instead of the older values the database
-   * may still have, until a later write of the key is committed. (Kept for the run: the next start
-   * replaces the database.)
-   */
-  private unsaved = new Map<string, Buffer | null>()
-  /** the bytes of the values in `unsaved` */
-  private unsavedBytes = 0
+  private dataVersion: number
 
-  /** `db`: opened with `openWritable(file, "WAL")` */
-  constructor(db: SqliteDb, rootDir: string) {
-    super(db, 500)
-    this.rootDir = rootDir
-    this.connect(db)
-  }
-
-  /** whether this thread holds writes the damaged database could not take */
-  get holdsUnsaved(): boolean {
-    return this.unsaved.size > 0
-  }
-
-  /** prepares the statements of the connection `db` */
-  private connect(db: SqliteDb) {
-    this.db = db
+  /** `db`: opened with `openWritable(file, "WAL")` in `rootDir` */
+  constructor(
+    private db: SqliteDb,
+    rootDir: string,
+  ) {
+    super(db, 500, rootDir)
     this.getStmt = db.prepare(GET_SQL)
     this.dropRunStmt = db.prepare(DROP_RUN_SQL)
     this.writeStmts = {
@@ -598,68 +516,9 @@ class SqliteBackend extends BufferedBackend {
     return permanentWrites && !Atomics.load(jobMark, 0) ? undefined : this.run
   }
 
-  /**
-   * Handles a statement's error `e` if it says that the database is damaged (else undefined): the
-   * database is replaced by a new one right away when no other thread has it open ("replaced"),
-   * else that is recorded for the next start, which replaces it ("recorded": not now, other threads
-   * and processes have it open, and most of its entries can still be read).
-   */
-  protected override damage(e: unknown): "replaced" | "recorded" | undefined {
-    if (!isDamagedDatabaseError(e)) return undefined
-    if (this.replace(e)) return "replaced"
-    if (!this.damaged) {
-      this.damaged = true
-      recordDamage(this.rootDir, e)
-    }
-    return "recorded"
-  }
-
-  /**
-   * Replaces the damaged database by a new one (empty: the plugins compute what they had cached
-   * again) – in the main thread before it starts query workers, the only connection of this
-   * process: e.g. while sourcing, or in develop. The run's later writes go to the new database,
-   * logged under the same run, so nothing reads the older values of the damaged one any more.
-   * (A process running next to this one keeps the deleted file, as when bootstrap deletes the
-   * caches.) Returns false when that is not possible: another thread may have it open, it was
-   * replaced in this run already (the new one is damaged as well, e.g. a failing disk), or it could
-   * not be deleted (then the damaged one is open again, or no database when that fails: reads are
-   * misses, writes are dropped).
-   */
-  private replace(e: unknown): boolean {
-    if (!isMainThread || sharedWithWorkers || this.replaced) return false
-    this.replaced = true
-    try {
-      this.db.close()
-    } catch {}
-    // (the values read from it are gone)
-    lruGeneration++
-    const notDeleted = deleteDatabaseFiles(this.rootDir)
-    let db: SqliteDb | undefined
-    try {
-      db = openWritable(path.join(this.rootDir, DATABASE), "WAL")
-      this.useRunsDb(db)
-      this.connect(db)
-    } catch {
-      try {
-        db?.close()
-      } catch {}
-      return false
-    }
-    if (notDeleted !== undefined) return false
-    // (later runs get larger ids, see `newId`)
-    if (this.run !== undefined)
-      try {
-        this.db.prepare("INSERT INTO cache_runs (id) VALUES (?)").run(this.run)
-      } catch {}
-    reporter.warn(replacedMessage(errorMessage(e)))
-    return true
-  }
-
   startRun(): number {
     // (buffered writes are logged under the run they belong to)
     this.flush()
-    // (a new run: a database damaged in this one is replaced right away again)
-    this.replaced = false
     let reverted = 0
     let run: number | undefined
     // Every run that did not commit is reverted, also one of another process that is still
@@ -677,8 +536,7 @@ class SqliteBackend extends BufferedBackend {
     try {
       this.dropRunStmt.run(run)
     } catch (e) {
-      // (the next start reverts the run's writes, as after a run that did not persist its nodes – a
-      // new database has none of them)
+      // (the next start reverts the run's writes, as after a run that did not persist its nodes)
       if (!this.damage(e)) warnWriteFailure(e)
     }
   }
@@ -688,9 +546,8 @@ class SqliteBackend extends BufferedBackend {
     let version: number
     try {
       version = readVersion(this.dataVersionStmt)
-    } catch (e) {
+    } catch {
       // (e.g. an I/O error: as if something changed, the reads that follow report it)
-      this.damage(e)
       return true
     }
     if (version === this.dataVersion) return false
@@ -699,94 +556,38 @@ class SqliteBackend extends BufferedBackend {
   }
 
   protected read(name: string, key: string): Buffer | undefined {
-    if (this.unsaved.size) {
-      const value = this.unsaved.get(`${name}\0${key}`)
-      if (value !== undefined) return value ?? undefined
-    }
-    let row: any
     try {
-      row = this.getStmt.get(name, key)
+      return rowValue(this.getStmt.get(name, key))
     } catch (e) {
-      // a miss, not an error for the plugin (it computes the value again): e.g. a damaged page
-      if (!this.damage(e)) warnReadFailure(e)
-      return undefined
+      // (a miss, not an error for the plugin: it computes the value again)
+      if (this.damage(e)) return undefined
+      throw e
     }
-    return rowValue(row)
   }
 
   reset(name: string) {
     this.flush()
-    for (;;) {
-      const run = this.loggedRun()
-      try {
-        if (run === undefined) this.resetStmt.run(name)
-        else
-          transaction(this.db, () => {
-            this.logAllStmt.run(run, name)
-            this.resetStmt.run(name)
-          })
-        break
-      } catch (e) {
-        // (replaced right away: done in the new database. Else the plugin gets the error: the
-        // entries it wants gone could still be read, here and in the other threads)
-        if (this.damage(e) !== "replaced") throw e
-      }
+    if (this.damaged) return
+    const run = this.loggedRun()
+    try {
+      if (run === undefined) this.resetStmt.run(name)
+      else
+        transaction(this.db, () => {
+          this.logAllStmt.run(run, name)
+          this.resetStmt.run(name)
+        })
+    } catch (e) {
+      if (!this.damage(e)) throw e
     }
-    for (const id of this.unsaved.keys()) if (id.startsWith(`${name}\0`)) this.keepUnsaved(id)
-  }
-
-  /**
-   * Keeps a copy of `value` as the unsaved write of `id` (null: a miss), or forgets it (undefined:
-   * the database has a newer value). Beyond UNSAVED_BYTES a value is kept as a miss.
-   */
-  private keepUnsaved(id: string, value?: Uint8Array | null) {
-    const old = this.unsaved.get(id)
-    if (old) this.unsavedBytes -= old.byteLength
-    if (value === undefined) {
-      this.unsaved.delete(id)
-      return
-    }
-    const kept =
-      value && this.unsavedBytes + value.byteLength <= UNSAVED_BYTES ? Buffer.from(value) : null
-    if (kept) this.unsavedBytes += kept.byteLength
-    this.unsaved.set(id, kept)
   }
 
   protected writeBatch(rows: PendingWrite[]) {
-    let result: WriteFailure
-    // (once more into the new database when the damaged one was replaced right away)
-    do result = writeRows(this.db, this.writeStmts, rows, this.loggedRun())
-    while (result.damage !== undefined && this.damage(result.damage) === "replaced")
-    if (result.damage !== undefined) {
-      // (recorded: this thread reads them from memory, the database may still have older values)
-      for (const r of rows) this.keepUnsaved(`${r.name}\0${r.key}`, r.value)
-      return
-    }
-    // (written: the database has the newer values. Or dropped, e.g. after a lock timeout: this
-    // thread reads the older ones, as the others do – a miss where it holds an unsaved write, which
-    // is newer than what the database has)
-    if (this.unsaved.size)
-      for (const r of rows) {
-        const id = `${r.name}\0${r.key}`
-        if (result.error === undefined) this.keepUnsaved(id)
-        else if (this.unsaved.has(id)) this.keepUnsaved(id, null)
-      }
-    if (result.error !== undefined) warnWriteFailure(result.error)
-  }
-
-  override release() {
-    // (read as misses then, not as the older values the database may still have)
-    for (const id of this.unsaved.keys()) this.unsaved.set(id, null)
-    this.unsavedBytes = 0
+    this.damage(writeRows(this.db, this.writeStmts, rows, this.loggedRun()))
   }
 
   close() {
     this.flush()
-    try {
-      this.db.close()
-    } catch {
-      // (closed already: a replacement could not set up the new database – node:sqlite throws)
-    }
+    this.db.close()
   }
 }
 
@@ -882,7 +683,7 @@ function warnWriteFailure(e: unknown) {
   if (warnedWriteFailure) return
   warnedWriteFailure = true
   reporter.warn(
-    `The plugin cache could not be written, cache entries are dropped: ${errorMessage(e)}`,
+    `The plugin cache could not be written, cache entries are dropped: ${(e as Error)?.message ?? e}`,
   )
 }
 
@@ -893,70 +694,19 @@ function warnRotationFailure(e: unknown) {
   if (warnedRotationFailure) return
   warnedRotationFailure = true
   reporter.warn(
-    `The plugin cache could not start a new run: ${errorMessage(e)}. This run's cache writes become permanent with a later save of its nodes, or are reverted by the next start.`,
+    `The plugin cache could not start a new run: ${(e as Error)?.message ?? e}. This run's cache writes become permanent with a later save of its nodes, or are reverted by the next start.`,
   )
-}
-
-let warnedReadFailure = false
-
-/** an entry could not be read (I/O error, lock timeout …): warns once per thread */
-function warnReadFailure(e: unknown) {
-  if (warnedReadFailure) return
-  warnedReadFailure = true
-  reporter.warn(
-    `The plugin cache could not be read, cache entries are treated as missing: ${errorMessage(e)}`,
-  )
-}
-
-let warnedDamage = false
-
-/**
- * The database of `rootDir` is damaged: records it next to the database for the next start, which
- * deletes it (`startCacheRun`), and warns. Once per run: by the thread that records it first (or
- * can't), not by every query worker that finds the damage as well.
- */
-function recordDamage(rootDir: string, e: unknown) {
-  const error = errorMessage(e)
-  try {
-    fs.writeFileSync(path.join(rootDir, DAMAGE_MARKER), error, { flag: "wx" })
-  } catch (writeError) {
-    // (another thread recorded it, and warned)
-    if ((writeError as NodeJS.ErrnoException)?.code === "EEXIST") return
-  }
-  if (warnedDamage) return
-  warnedDamage = true
-  reporter.warn(
-    `The plugin cache is damaged and is deleted at the next start. Until then the entries it can't read are cache misses, and the writes it can't take stay in the memory of the thread that made them (other threads may read older values): ${error}`,
-  )
-}
-
-/** the warning about a damaged database that was deleted (and replaced by a new one) */
-export function replacedMessage(error: string): string {
-  return `The plugin cache was damaged and has been deleted, plugins compute what they had cached again: ${error}`
-}
-
-/** the error a thread recorded when it found the database of `rootDir` damaged (undefined: none) */
-function recordedDamage(rootDir: string): string | undefined {
-  let error: string
-  try {
-    error = fs.readFileSync(path.join(rootDir, DAMAGE_MARKER), "utf8")
-  } catch {
-    return undefined
-  }
-  return error.trim() || "found by an earlier run"
 }
 
 /**
  * The backend when the database cannot be opened: keeps the encoded entries in memory until
- * `closeCaches` (nothing is persisted, and the other threads don't see them)
+ * `closeCaches` (nothing is persisted, and the other threads don't see them). None when it is
+ * `damaged`: its entries are misses until the next start deletes it.
  */
 class MemoryBackend implements CacheBackend {
   private entries = new Map<string, Buffer>()
 
-  /**
-   * `error`: why the database could not be opened, `damaged`: because it is damaged (the next
-   * start deletes it)
-   */
+  /** `error`: why the database could not be opened */
   constructor(
     readonly error: string,
     readonly damaged = false,
@@ -973,7 +723,7 @@ class MemoryBackend implements CacheBackend {
 
   set(name: string, key: string, value: Uint8Array) {
     // (a copy of its own: `value` may be msgpackr's reused buffer)
-    this.entries.set(`${name}\0${key}`, Buffer.from(value))
+    if (!this.damaged) this.entries.set(`${name}\0${key}`, Buffer.from(value))
   }
 
   del(name: string, key: string) {
@@ -987,9 +737,6 @@ class MemoryBackend implements CacheBackend {
   }
 
   flush() {}
-
-  // (its entries are the only copy)
-  release() {}
 
   close() {}
 
@@ -1027,18 +774,8 @@ class MemoryBackend implements CacheBackend {
  *   into a new file and deleted. A merge into the base (a rewrite of the whole cache) only happens
  *   once newer files reach about a quarter of it.
  * - a listed file that is missing or damaged (a torn copy of `.cache`) is left out with the older
- *   files, so no outdated value is read: their keys are misses, and the next merge unlists them
- *   once the main thread found it (one only query workers read stays listed until then).
- * - a damaged `meta.sqlite` (SQLITE_CORRUPT, SQLITE_NOTADB when it is opened or the run starts: the
- *   start reads all of it) is deleted by the start, with the run files (without the manifest it is
- *   unknown which were committed): the run begins with an empty plugin cache, as when the single
- *   database is replaced. A new run id never takes over a file left by a manifest that is gone or
- *   went back: that file is deleted. A read that fails is a miss (e.g. a damaged page of the run's
- *   own file, a failing disk), and a batch the run's file rejects is dropped with a warning: unlike
- *   the single database, the thread keeps no unsaved writes, so it may read older values of those
- *   keys (only in that run: once committed, a damaged file is left out like any other). (Emptied or
- *   deleted by something else, the run's own file reads as one not written yet once it is opened
- *   again: older values.)
+ *   files, so no outdated value is read: their keys are misses, the next merge unlists them, and
+ *   the next start deletes the cache (`recordCacheDamage`).
  * - the threads share the run's file (busy timeout), with a rollback journal: no `-wal`/`-shm`
  *   files, and the `-journal` of a write is deleted at its commit.
  */
@@ -1048,9 +785,6 @@ const MERGE = { maxFiles: 12, ratio: 4 }
 export function setMergePolicy(policy?: Partial<typeof MERGE>) {
   Object.assign(MERGE, { maxFiles: 12, ratio: 4 }, policy)
 }
-
-/** the manifest: the run files (`files`) and run ids (`cache_runs`) */
-const MANIFEST = "meta.sqlite"
 
 /** (1: run files) the version of `meta.sqlite`: files of another version are not listed any more */
 const MANIFEST_VERSION = 1
@@ -1157,19 +891,13 @@ class OpenRun {
     readonly file: string,
   ) {}
 
-  /**
-   * opens the file when it exists (checked again once `stale`), whether it is open. Throws when it
-   * can't be opened (e.g. damaged: tried again by the next read, not taken for a missing file)
-   */
+  /** opens the file when it exists (checked again once `stale`), whether it is open */
   private open(): boolean {
     if (this.db) return true
     if (!this.stale) return false
-    if (!fs.existsSync(this.file)) {
-      this.stale = false
-      return false
-    }
-    this.connect()
     this.stale = false
+    if (!fs.existsSync(this.file)) return false
+    this.connect()
     return true
   }
 
@@ -1232,11 +960,10 @@ class OpenRun {
     return this.writes
   }
 
-  /** writes in one transaction (never throws) */
-  write(rows: PendingWrite[]) {
+  /** writes in one transaction (never throws): the error when the file is damaged */
+  write(rows: PendingWrite[]): unknown {
     this.wrote = true
-    const { error } = writeRows(this.db!, this.writes!, rows, undefined)
-    if (error !== undefined) warnWriteFailure(error)
+    return writeRows(this.db!, this.writes!, rows, undefined)
   }
 
   reset(name: string) {
@@ -1250,13 +977,7 @@ class OpenRun {
 
   /** whether another connection wrote to the file since the last call (a new file counts) */
   othersCommitted(): boolean {
-    if (!this.db)
-      try {
-        return this.open()
-      } catch {
-        // (as if it changed: the reads that follow are misses)
-        return true
-      }
+    if (!this.db) return this.open()
     let version: number
     try {
       version = readVersion(this.dataVersionStmt!)
@@ -1381,7 +1102,6 @@ class RunFile {
   }
 }
 
-let warnedLostFile = false
 let warnedDiscardedRun = false
 
 /** the partitioned layout's backend (see above), one per thread and cache root */
@@ -1425,7 +1145,7 @@ class RunFilesBackend extends BufferedBackend {
     readonly dir: string,
     private meta: SqliteDb,
   ) {
-    super(meta, 500)
+    super(meta, 500, path.dirname(dir))
     const prepare = (sql: string) => meta.prepare(sql)
     this.stmts = {
       metaVersion: prepare("PRAGMA data_version"),
@@ -1622,7 +1342,7 @@ class RunFilesBackend extends BufferedBackend {
       })
     } catch (e) {
       // (the next start discards the runs, as after a run that did not persist its nodes)
-      warnWriteFailure(e)
+      if (!this.damage(e)) warnWriteFailure(e)
       return
     }
     for (const file of discarded) removeRunFile(file)
@@ -1653,12 +1373,9 @@ class RunFilesBackend extends BufferedBackend {
       try {
         return this.lookup(name, key)
       } catch (e) {
-        if (!(e instanceof MissingFile)) {
-          // a miss, not an error for the plugin, as with the single database: e.g. a damaged page
-          // of the run's own file (not a value of an older file, which the failed one may hide)
-          warnReadFailure(e)
-          return undefined
-        }
+        // (e.g. a damaged page of the run's own file: a miss, not an error for the plugin)
+        if (this.damage(e)) return undefined
+        if (!(e instanceof MissingFile)) throw e
         // merged by another process (maybe again since): listed anew. Missing or damaged in a
         // current list (e.g. a torn copy): left out with the older files, their keys are misses.
         if (!this.refresh()) this.markLost(e.file)
@@ -1670,12 +1387,11 @@ class RunFilesBackend extends BufferedBackend {
     this.lost.add(name)
     this.load()
     this.listChanged = true
-    if (!warnedLostFile) {
-      warnedLostFile = true
-      reporter.warn(
-        `The plugin cache file ${name} is missing or damaged (an incomplete copy of .cache?): its entries and those of older files are misses`,
-      )
-    }
+    // (it may have held what the nodes depend on, e.g. a source plugin's sync token)
+    recordCacheDamage(
+      path.dirname(this.dir),
+      `the plugin cache file ${name} is missing or damaged (an incomplete copy of .cache?)`,
+    )
   }
 
   /**
@@ -1746,22 +1462,23 @@ class RunFilesBackend extends BufferedBackend {
         } catch {}
       })
     } catch (e) {
-      if (warn) warnWriteFailure(e)
+      if (!this.damage(e) && warn) warnWriteFailure(e)
       return undefined
     }
     return current
   }
 
   protected writeBatch(rows: PendingWrite[]) {
-    this.writable()?.write(rows)
+    this.damage(this.writable()?.write(rows))
   }
 
   reset(name: string) {
     this.flush()
+    if (this.damaged) return
     try {
       this.writable()?.reset(name)
     } catch (e) {
-      warnWriteFailure(e)
+      if (!this.damage(e)) warnWriteFailure(e)
     }
   }
 
@@ -1926,41 +1643,23 @@ export function mergeCacheRuns() {
 
 let warnedOpenFailure = false
 
-/**
- * the database could not be opened (permissions, a directory in its place …, or it is damaged and
- * could not be deleted): warns once (a query worker fails to start instead). `damaged`: the next
- * start deletes it.
- */
-function warnOpenFailure(error: string, damaged = false) {
+/** the database could not be opened: warns once (a query worker fails to start instead) */
+function warnOpenFailure(error: string) {
   if (warnedOpenFailure || !isMainThread) return
   warnedOpenFailure = true
-  const until = damaged
-    ? "until the next start deletes it"
-    : "on every run until the cause is fixed"
   reporter.warn(
-    `The plugin cache could not be opened, cache entries are kept in memory and not saved (${until}): ${error}`,
+    `The plugin cache could not be opened, cache entries are kept in memory for this run only: ${error}`,
   )
 }
 
 /** the backend of each cache root (also a memory backend: opening is not retried on every call) */
 const backends = new Map<string, CacheBackend>()
 
-/**
- * The backend of `rootDir`, opened on first use. When the database can't be opened, the memory
- * backend's failure is reported (`report`), or left to the caller.
- */
-function getBackend(rootDir: string, report = true): CacheBackend {
+function getBackend(rootDir: string): CacheBackend {
   let backend = backends.get(rootDir)
   if (!backend) {
     backend = openBackend(rootDir)
     backends.set(rootDir, backend)
-    if (report && backend instanceof MemoryBackend) {
-      // (a damaged database is left as it is: other threads and processes may have it open. The
-      // partitioned layout's start finds a damaged meta.sqlite itself: no marker)
-      if (backend.damaged && getEffectiveLayout() !== "partitioned")
-        recordDamage(rootDir, backend.error)
-      else warnOpenFailure(backend.error, backend.damaged)
-    }
   }
   return backend
 }
@@ -1973,67 +1672,26 @@ function openBackend(rootDir: string): CacheBackend {
       const dir = path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR)
       fs.mkdirSync(dir, { recursive: true })
       db = openWritable(
-        path.join(dir, MANIFEST),
+        path.join(dir, "meta.sqlite"),
         "DELETE",
         ["cache_runs", "files"],
         MANIFEST_VERSION,
       )
       return new RunFilesBackend(dir, db)
     }
-    db = openWritable(path.join(rootDir, DATABASE), "WAL")
-    // (preparing its statements fails when the schema is damaged: a file that is not a database
-    // fails in openWritable already)
+    db = openWritable(path.join(rootDir, "caches.sqlite"), "WAL")
     return new SqliteBackend(db, rootDir)
   } catch (e) {
     try {
       db?.close()
     } catch {}
-    // (caches.sqlite / meta.sqlite is left as it is. Damaged: replaced by the next start, see
-    // `startCacheRunWithReport`)
-    return new MemoryBackend(errorMessage(e), isDamagedDatabaseError(e))
+    // (caches.sqlite / caches-lsm is left as it is)
+    const error = String((e as Error)?.message ?? e)
+    const damaged = isDamagedDatabaseError(e)
+    if (damaged) recordCacheDamage(rootDir, e)
+    else warnOpenFailure(error)
+    return new MemoryBackend(error, damaged)
   }
-}
-
-/**
- * Deletes the partitioned plugin cache's files in `dir`: the run files first, `meta.sqlite` last (a
- * deletion that fails part way leaves the damaged manifest for the next start, not a new one next
- * to files it doesn't list). Returns the error when one could not be deleted.
- */
-function deleteRunFiles(dir: string): unknown {
-  // (its journal before it: a journal left next to a new manifest would be applied to it)
-  const manifest = SQLITE_FILE_SUFFIXES.map((suffix) => MANIFEST + suffix).reverse()
-  try {
-    for (const name of fs.readdirSync(dir))
-      if (!manifest.includes(name))
-        fs.rmSync(path.join(dir, name), { recursive: true, force: true })
-    for (const name of manifest) fs.rmSync(path.join(dir, name), { force: true })
-  } catch (e) {
-    return e ?? new Error("could not delete the plugin cache")
-  }
-  return undefined
-}
-
-/**
- * Closes the backend of `rootDir` and deletes its database, the WAL and the damage marker (at the
- * start of a run, before plugins and query workers use it), in the partitioned layout its run files
- * and meta.sqlite. Returns false when the files could not be deleted (warned).
- */
-function deleteDatabase(rootDir: string, damage: string): boolean {
-  try {
-    backends.get(rootDir)?.close()
-  } catch {}
-  backends.delete(rootDir)
-  // (a new connection can't tell what the old database held)
-  lruGeneration++
-  let notDeleted: unknown
-  if (getEffectiveLayout() === "partitioned") {
-    notDeleted = deleteRunFiles(path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR))
-  } else notDeleted = deleteDatabaseFiles(rootDir)
-  if (notDeleted === undefined) return true
-  reporter.warn(
-    `The plugin cache is damaged (${damage}) and could not be deleted, the cache entries it can't read are treated as missing: ${errorMessage(notDeleted)}`,
-  )
-  return false
 }
 
 /**
@@ -2162,7 +1820,7 @@ export class GatsbyCache {
       bytes = encodeReused(codec, isSerializable(value) ? value : sanitize(value))
     } catch (e) {
       throw new Error(
-        `cache "${this.name}": could not encode the value of key "${key}": ${errorMessage(e)}`,
+        `cache "${this.name}": could not encode the value of key "${key}": ${(e as Error)?.message ?? e}`,
         { cause: e },
       )
     }
@@ -2222,22 +1880,14 @@ export function getCache(name: string): GatsbyCache {
 /**
  * Opens the backend of the current cache root. `shared`: its caches are in the database the other
  * threads use – not when it could not be opened (`error`), then they are kept in memory, nor when
- * this thread holds writes the damaged database could not take (only this thread reads them).
+ * this thread found it damaged (`damaged`: its reads are misses, the others' may not be).
  */
-export function openPluginCache(): { shared: boolean; error?: string } {
+export function openPluginCache(): { shared: boolean; error?: string; damaged?: boolean } {
   const backend = getBackend(cacheRoot)
-  if (backend instanceof MemoryBackend) return { shared: false, error: backend.error }
-  if (backend instanceof SqliteBackend && backend.holdsUnsaved)
-    return { shared: false, error: "it is damaged, and this thread holds writes it could not take" }
-  return { shared: true }
-}
-
-/**
- * The main thread starts query workers (`gatsby build`), which open the database as well: from now
- * on a damaged database is left to the next start, not replaced right away
- */
-export function shareCachesWithWorkers() {
-  sharedWithWorkers = true
+  if (backend.damaged) return { shared: false, damaged: true }
+  return backend instanceof MemoryBackend
+    ? { shared: false, error: backend.error }
+    : { shared: true }
 }
 
 export function persistCaches() {
@@ -2253,95 +1903,40 @@ let warnedRunFailure = false
 function warnRunFailure(e: unknown) {
   if (warnedRunFailure) return
   warnedRunFailure = true
-  const message = errorMessage(e)
+  const message = (e as Error)?.message ?? e
   if (getEffectiveLayout() === "partitioned")
     // (the files of runs that did not commit are never read)
     return reporter.warn(
       `The plugin cache could not start its run: ${message}. It is started at the first write.`,
     )
   reporter.warn(
-    `The plugin cache could not revert the entries written after the last run that saved its nodes: ${message}. Source plugins may miss content for this run (until \`gatsby clean\`).`,
+    `The plugin cache could not revert the entries written after the last run that saved its nodes: ${(e as Error)?.message ?? e}. Source plugins may miss content for this run (until \`gatsby clean\`).`,
   )
 }
 
-export interface CacheRunStart {
-  /** the number of entries reverted */
-  reverted: number
-  /** the database was damaged and has been replaced by a new one: the error */
-  replaced?: string
-}
-
 /**
- * Starts the run of the plugin caches in the current cache root (main thread, before plugins and
- * query workers use them): reverts what was written and never committed, then logs this run's
- * writes until `commitCacheRun`. A damaged database (caches.sqlite: recorded by a thread that found
- * it damaged, or it can't be opened or reverted because it is; the partitioned layout's meta.sqlite:
- * it can't be opened or started, and its run files go with it) is deleted first and created again:
- * the run's other threads don't use it yet. (A process running next to this one keeps the deleted
- * files, as when bootstrap deletes the caches.) Returns what the caller reports (once
- * gatsby-config's reporter is set up).
+ * Starts the run of the plugin caches in the current cache root (main thread, before plugins use
+ * them): reverts what was written and never committed, then logs this run's writes until
+ * `commitCacheRun`. Returns the number of entries reverted (the caller reports them).
  */
-export function startCacheRunWithReport(): CacheRunStart {
-  // (the query workers of an earlier build in this process are gone)
-  sharedWithWorkers = false
+export function startCacheRun(): number {
   // (logged again, also after a build in this process that failed while its writes were permanent)
   permanentWrites = false
   jobMark = new Int32Array(new SharedArrayBuffer(4))
-  // (the partitioned layout's start reads all of the small meta.sqlite, and leaves out damaged run
-  // files: no marker, see `RunFilesBackend`)
-  let damage = getEffectiveLayout() === "partitioned" ? undefined : recordedDamage(cacheRoot)
-  if (damage === undefined) {
-    try {
-      return { reverted: beginRun(getBackend(cacheRoot, false)) }
-    } catch (e) {
-      damage = errorMessage(e)
-    }
-  }
-  const deleted = deleteDatabase(cacheRoot, damage)
-  const backend = getBackend(cacheRoot, false)
+  // (damage found here is recorded without a warning: bootstrap deletes the cache then)
+  warnedDamage = true
+  const backend = getBackend(cacheRoot)
   let reverted = 0
-  try {
-    reverted = beginRun(backend)
-  } catch (e) {
-    // (still damaged: it could not be deleted)
-    if (backend instanceof MemoryBackend) warnOpenFailure(backend.error, backend.damaged)
-    else {
-      backend.run = undefined
-      warnRunFailure(e)
-    }
-  }
-  return deleted ? { reverted, replaced: damage } : { reverted }
-}
-
-/** `startCacheRunWithReport`, returns the number of entries reverted */
-export function startCacheRun(): number {
-  return startCacheRunWithReport().reverted
-}
-
-/**
- * Starts the run of `backend` (see `startCacheRunWithReport`) and returns the number of entries
- * reverted.
- * Throws when the database is damaged (caches.sqlite, or meta.sqlite: the partitioned layout's start
- * handles the run files' errors itself), other failures are warned about.
- */
-function beginRun(backend: CacheBackend): number {
-  if (backend instanceof MemoryBackend) {
-    if (backend.damaged) throw new Error(backend.error)
-    warnOpenFailure(backend.error)
-    return 0
-  }
-  let reverted: number
   try {
     reverted = backend.startRun()
   } catch (e) {
-    if (isDamagedDatabaseError(e)) throw e
     // (e.g. another process held the lock for longer than the busy timeout: the single layout's
     // writes are permanent once written then, the partitioned layout starts the run at the first
     // write)
     backend.run = undefined
-    warnRunFailure(e)
-    return 0
+    if (!(backend instanceof BufferedBackend && backend.damage(e))) warnRunFailure(e)
   }
+  warnedDamage = false
   // (values read before are outdated)
   if (reverted) lruGeneration++
   return reverted
@@ -2414,12 +2009,10 @@ export function setJobMark(mark: Int32Array | undefined) {
 
 /**
  * Flushes the caches and drops their in-memory values – the query workers' heap guard calls it
- * under memory pressure (a memory backend keeps its entries; the writes a damaged database could
- * not take are read as misses then)
+ * under memory pressure (a memory backend keeps its entries)
  */
 export function releaseCaches() {
   persistCaches()
-  for (const backend of backends.values()) backend.release()
   for (const cache of caches.values()) cache.release()
 }
 

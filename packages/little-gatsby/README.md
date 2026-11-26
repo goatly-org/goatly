@@ -421,21 +421,15 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime). A damaged `caches.sqlite` (e.g. pages lost in a power loss)
-  is deleted and created again, with a warning: right away when the main process finds it before the
-  query workers start (while sourcing, or in `develop`), else when the next build or `develop` starts.
-  Until then the entries that can't be read are cache misses, and the writes it can't take stay in
-  the memory of the thread that made them, which reads them back (up to 32 MB per thread, misses
-  beyond). When it can't be opened for another reason (permissions, a directory in its place), the
-  entries are kept in memory and the page queries run in the main thread, with a warning on every run
-  until the cause is fixed. (That is the default `"single"` layout's database: with
-  [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) each build writes a file of its own, a
-  missing or damaged one turns its entries and those of older files into misses, and a damaged
-  `meta.sqlite`, which lists the files, is deleted with them at the next start.) The nodes are kept
-  in each of these cases: a source plugin that lost its sync token fetches everything, and stale
-  nodes are deleted as usual, except those of a plugin with `enableStatefulSourceNodes`. Such a
-  plugin keeps the nodes of what was deleted remotely since that token, until `gatsby clean`: run it
-  after such a warning on a site that uses one.
+  LMDB cache, but built into the runtime). A damaged database (e.g. pages lost in a power loss) does
+  not fail the build: a thread that finds it warns, and its cache reads are misses and its writes are
+  dropped for the rest of the build. That build renders what plugins render without their cache: a
+  source plugin that misses its sync token fetches everything (with `enableStatefulSourceNodes` it
+  keeps the nodes of items deleted since), and a value handed from `sourceNodes` to resolvers through
+  the cache is a miss. The next start deletes the cache, nodes included, as after a change of
+  `gatsby-config`: one cold build. The same holds for the `meta.sqlite` and run files of
+  [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) and gatsby-core-utils' database of downloaded files
+  (whose new entries a thread keeps in memory).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose

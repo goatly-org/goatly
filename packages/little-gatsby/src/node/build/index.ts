@@ -32,7 +32,6 @@ import {
   getJobMark,
   openPluginCache,
   setPermanentCacheWrites,
-  shareCachesWithWorkers,
 } from "../cache"
 import {
   createQueryWorkers,
@@ -349,8 +348,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     typeof ds.load === "function"
   // resolvers in the workers read what the main thread put into the plugin cache: only when it is
   // in the database (opened here, so the main thread creates it before the workers start). When it
-  // could not be opened, its entries are in this thread's memory (that was warned), as are the
-  // writes a damaged database that could not be replaced did not take.
+  // could not be opened, its entries are in this thread's memory (that was warned). When this
+  // thread found it damaged, its writes were dropped: the workers could read older values.
   if (wantParallel && !openPluginCache().shared) {
     reporter.verbose(
       "plugin cache not shared between threads – running the page queries in the main thread",
@@ -479,8 +478,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let startedWorkers = 0
     /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
     const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-      // (they open the plugin cache too: a damaged caches.sqlite is left to the next start now)
-      shareCachesWithWorkers()
       const queryWorkers: QueryWorkers = createQueryWorkers(
         workerPlan.count,
         {
