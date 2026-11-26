@@ -13,6 +13,7 @@ import {
   setCacheLayout,
   setCacheRoot,
   setCacheRun,
+  setPermanentCacheWrites,
   startCacheRun,
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
@@ -442,8 +443,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
-  // permanent with its nodes (persistState), except, in the single layout, those of gatsby build's
-  // query workers and of its queries in the main thread (withPermanentCacheWrites).
+  // permanent with its nodes (persistState), except most of what gatsby build writes after
+  // sourcing, in the single layout (setPermanentCacheWrites).
   const reverted = startCacheRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
@@ -657,14 +658,13 @@ export async function bootstrapWorker(options: {
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
-  // (in the single layout the worker's plugin cache writes are permanent once written: it can't
-  // write nodes, so its queries' writes are derived from the nodes the main thread persisted for
-  // it, which a failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit
-  // and createSchemaCustomization write what the main thread's wrote before those nodes were
-  // persisted, unless the remote state changed in between: gatsby-source-wordpress stores the md5
-  // of the remote schema, which decides between a full and a delta fetch next time. A successful
-  // build kept such a write before too, and Gatsby's workers write it to its cache.)
   setCacheRun(options.cacheRun)
+  // (single layout: its writes are permanent once written until it creates a job, as the main
+  // thread's after sourcing – see setPermanentCacheWrites. Also its onPluginInit's and
+  // createSchemaCustomization's: they repeat the main thread's, unless the remote state changed in
+  // between, e.g. gatsby-source-wordpress's md5 of the remote schema, which a successful build kept
+  // before too, as Gatsby's workers do)
+  setPermanentCacheWrites(true)
   const quiet = reporter.silent
   reporter.silent = true
   try {

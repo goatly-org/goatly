@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { noteJobCreated } from "../cache"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { createContentDigest } from "../utils/content-digest"
@@ -70,6 +71,8 @@ export function createJobV2(
     plugin: enhanced.plugin,
   })
   enhanced.id = enhanced.contentDigest
+  // (the plugin may name the job's output in what it writes to its cache next)
+  noteJobCreated()
   const existing = inFlight.get(enhanced.contentDigest)
   if (existing) return existing
   const done = store.getState().jobsV2.complete.get(enhanced.contentDigest)

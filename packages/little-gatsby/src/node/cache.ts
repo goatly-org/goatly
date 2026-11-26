@@ -38,17 +38,15 @@ import { partitionHash } from "./utils/partition-hash"
  * nodes persisted after the write are on disk (`commitCacheRun`: what is written while they are
  * being written is logged under the next run id). The next run reverts what was never committed
  * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
- * restores. What `gatsby build`'s query workers write (also while they start: `bootstrapWorker`)
- * and what its static and page queries write in the main thread is permanent once written (query
- * workers never log, nor does the main thread while it runs them: `withPermanentCacheWrites`):
- * sourcing is over then, and resolvers write memos of node contents, which must hold up in a later
- * run with changed nodes anyway.
+ * restores. Query workers log their writes under the main thread's run. What `gatsby build` writes
+ * from its static queries until onPostBuild, also in its query workers, is permanent once written,
+ * until the thread creates a job (`setPermanentCacheWrites`).
  *
  * With `cacheLayout: "partitioned"` each run writes a SQLite file of its own in `caches-lsm/`, and
- * earlier runs' files are only read (`RunFilesBackend`): the same semantics, made for caches kept
- * as image layers or synced file by file, except that `gatsby build`'s queries write into the run's
- * file too (a failed build's file is discarded). (Another process's commits are seen within a
- * second there, or at the next check of a value served from memory.)
+ * earlier runs' files are only read (`RunFilesBackend`): the same semantics, except that nothing is
+ * permanent once written (a failed build's file is deleted), made for caches kept as image layers or
+ * synced file by file. (Another process's commits are seen within a second there, or at the next
+ * check of a value served from memory.)
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
@@ -140,8 +138,8 @@ interface CacheBackend {
    */
   startRun(): number
   /**
-   * the run the writes are logged under until it is committed (query workers, partitioned layout:
-   * the main thread's), undefined: writes are permanent once written
+   * the run the writes are logged under until it is committed (query workers: the main thread's),
+   * undefined: writes are permanent once written
    */
   run: number | undefined
   /**
@@ -382,10 +380,11 @@ abstract class BufferedBackend implements CacheBackend {
 }
 
 /**
- * `withPermanentCacheWrites` scopes running in this thread: while there are any, the single
- * database's writes are not logged under the run (read when they are written to SQLite)
+ * `setPermanentCacheWrites` in this thread: the single database's writes are not logged under the
+ * run, unless the thread created a job (both read when the writes are written to SQLite)
  */
-let permanentScopes = 0
+let permanentWrites = false
+let jobCreated = false
 
 class SqliteBackend extends BufferedBackend {
   run: number | undefined
@@ -419,7 +418,7 @@ class SqliteBackend extends BufferedBackend {
 
   /** the run a write made now is logged under (undefined: permanent once written) */
   private loggedRun(): number | undefined {
-    return permanentScopes ? undefined : this.run
+    return permanentWrites && !jobCreated ? undefined : this.run
   }
 
   startRun(): number {
@@ -1802,6 +1801,8 @@ function warnRunFailure(e: unknown) {
  * `commitCacheRun`. Returns the number of entries reverted (the caller reports them).
  */
 export function startCacheRun(): number {
+  // (logged again, also after a build in this process that failed while its writes were permanent)
+  permanentWrites = jobCreated = false
   const backend = getBackend(cacheRoot)
   let reverted: number
   try {
@@ -1824,11 +1825,11 @@ export function setCacheRun(run: number | undefined) {
   if (run !== undefined) getBackend(cacheRoot).run = run
 }
 
-/** the run query workers log their writes under (single layout: none, see `bootstrapWorker`) */
+/** the run the writes to the current cache root are logged under */
 export function getCacheRun(): number | undefined {
   const backend = backends.get(cacheRoot)
   // (query workers ask before the main thread may have written)
-  return backend instanceof RunFilesBackend ? backend.ensureRun() : undefined
+  return backend instanceof RunFilesBackend ? backend.ensureRun() : backend?.run
 }
 
 /**
@@ -1848,32 +1849,26 @@ export async function commitCacheRun(persist?: () => unknown): Promise<void> {
 }
 
 /**
- * Runs `fn` with the plugin cache writes made meanwhile not logged: they are permanent once written
- * (main thread, single layout; query workers never log there, see `bootstrapWorker`. The
- * partitioned layout just runs `fn`: its writes go into the run's file). For `gatsby build`'s
- * static and page queries: the undo log keeps state that describes the nodes (a source plugin's
- * sync token) from getting ahead of the nodes the next run restores, and a build's sourcing is over
- * when its queries run. What resolvers write is a memo of node contents (gatsby-transformer-remark
- * keys its ASTs by content digest and checks the digests of the files they used): it must already
- * hold up in a later run whose nodes changed, so one written by a failed run is no different, and
- * reverting it only makes the next build transform again. Everything else the thread writes
- * meanwhile is not logged either (e.g. a Vite plugin while bundling runs next to the page queries).
- * Not for develop: sourcing (refreshes, refetches) can run while its queries do. A key the run
- * wrote before (logged) still goes back to its state before the run. Scopes may overlap: logging
- * resumes when the last one has ended.
+ * From `on` until `off` (or the next `startCacheRun`), what this thread writes to the plugin cache
+ * is permanent once written (single layout; the partitioned layout writes it into the run's file):
+ * `gatsby build` from its static queries until onPostBuild, and its query workers. Sourcing is over
+ * then, and what resolvers write is a memo of node contents (gatsby-transformer-remark keys its
+ * HTML by content digest), which must hold up in a later run with changed nodes anyway. Not once
+ * the thread created a job (`noteJobCreated`): a memo may name the job's output, e.g. remark HTML
+ * with gatsby-remark-images' srcset, which a failed build leaves unwritten. Not for develop: a
+ * refresh can source nodes while its queries run. A key the run wrote before still goes back to its
+ * state before the run.
  */
-export async function withPermanentCacheWrites<T>(fn: () => Promise<T>): Promise<T> {
-  if (getEffectiveLayout() === "partitioned") return fn()
-  // (the buffered writes were made before: logged under the run)
-  if (permanentScopes === 0) persistCaches()
-  permanentScopes++
-  try {
-    return await fn()
-  } finally {
-    // (what the scopes buffered is written before logging resumes)
-    if (permanentScopes === 1) persistCaches()
-    permanentScopes--
-  }
+export function setPermanentCacheWrites(on: boolean) {
+  if (getEffectiveLayout() === "partitioned") return
+  // (the buffered writes were made before the switch)
+  persistCaches()
+  permanentWrites = on
+}
+
+/** createJobV2 in this thread: its plugin cache writes are logged from now on */
+export function noteJobCreated() {
+  jobCreated = true
 }
 
 /**

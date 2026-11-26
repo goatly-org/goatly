@@ -1,5 +1,4 @@
 import { createRequire } from "node:module"
-import net from "node:net"
 import type { ChildProcess } from "node:child_process"
 
 /** Playwright is optional (browser tests are skipped without it) */
@@ -10,18 +9,6 @@ export const chromium: any = (() => {
     return undefined
   }
 })()
-
-/** a free TCP port for a develop server */
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer()
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as net.AddressInfo
-      server.close(() => resolve(port))
-    })
-  })
-}
 
 export function waitForOutput(child: ChildProcess, text: string, name: string) {
   return new Promise<void>((resolve, reject) => {
