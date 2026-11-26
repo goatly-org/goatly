@@ -151,12 +151,6 @@ function heapLimitSource(env: NodeJS.ProcessEnv): string {
   return "Node.js default"
 }
 
-/** Bun: what limits heaps (worker threads measure their heaps against budgets, see utils/memory) */
-function bunHeapSource(env: NodeJS.ProcessEnv): string {
-  const growth = env.BUN_JSC_smallHeapGrowthFactor
-  return `none – JavaScriptCore's heap growth ${growth ? `${growth}× (BUN_JSC_smallHeapGrowthFactor)` : "default"}`
-}
-
 function isContainer(): boolean {
   if (fs.existsSync("/.dockerenv") || fs.existsSync("/run/.containerenv")) return true
   try {
@@ -235,7 +229,7 @@ export function collectInfo(
       availableMb: availableMemoryMb(),
       // (not on Bun: its v8.getHeapStatistics() walks the heap and reports 10× the peak memory)
       ...(bun ? {} : { heapLimitMb: Math.round(v8.getHeapStatistics().heap_size_limit / MB) }),
-      heapLimitSource: bun ? bunHeapSource(env) : heapLimitSource(env),
+      heapLimitSource: bun ? "none on Bun (worker threads have budgets)" : heapLimitSource(env),
     },
     site: {
       directory,

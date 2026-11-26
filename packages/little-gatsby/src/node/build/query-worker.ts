@@ -152,6 +152,7 @@ async function main(data: QueryWorkerData) {
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio } = await import("../utils/memory")
+    const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
     const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
       await import("./incremental")
@@ -424,6 +425,10 @@ async function main(data: QueryWorkerData) {
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
         finishCaches()
+        if (guard.releases)
+          reporter.verbose(
+            `query worker ${data.workerId} dropped its caches ${guard.releases} time(s): its heap was full${data.heapBudgetMb ? ` (budget ${data.heapBudgetMb} MB)` : ""}`,
+          )
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
       }
     }

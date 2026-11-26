@@ -1576,11 +1576,11 @@ const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 
 
 /**
  * How values are encoded: the node stores' codec (structured clone, decoded Buffers are copies),
- * without shared record structures (every value carries its own: nothing else to store), decoded
- * without compiling record readers for each value (see createSelfContainedNodeDecoder)
+ * without shared record structures (every value carries its own: nothing else to store). On Bun
+ * decoded without compiling record readers for each value (see createSelfContainedNodeDecoder).
  */
 const codec = createSelfContainedNodeCodec()
-const decoder = createSelfContainedNodeDecoder()
+const decoder = createSelfContainedNodeDecoder(codec)
 
 /**
  * Incremented when the decoded values of all caches of the thread may be outdated (another

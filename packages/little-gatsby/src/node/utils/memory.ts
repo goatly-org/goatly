@@ -66,6 +66,8 @@ const MAIN_RESERVE_MB = 1024
 const RENDER_WORKER_MB = 256
 /** the smallest heap limit a replacement worker is started with (MB of free memory kept) */
 const REPLACEMENT_RESERVE_MB = 512
+/** the smallest heap budget of a worker thread on Bun (with little free memory) */
+const MIN_BUDGET_MB = 256
 
 /** memory (MB) of the machine, or of the container (cgroup limit) when that is smaller */
 export function totalMemoryMb(): number {
@@ -149,22 +151,18 @@ export function userHeapLimit(
 /**
  * The heap limit (MB) Node gives a thread on this machine when nobody chose one: half the memory, up
  * to about 2 GB (4 GB with 15 GB of memory or more; V8 12). The bin measures it before it restarts
- * Node with a larger limit (LITTLE_GATSBY_NODE_HEAP_MB): afterwards no thread can see it. On Bun
- * the formula (the floor of the workers' budgets): Bun's `v8.getHeapStatistics()` walks the whole
- * heap (tens of milliseconds per million objects) and reports 10× the peak memory as the limit.
+ * Node with a larger limit (LITTLE_GATSBY_NODE_HEAP_MB): afterwards no thread can see it.
  */
 export function nodeDefaultHeapMb(
   env: NodeJS.ProcessEnv = process.env,
   execArgv: readonly string[] = process.execArgv,
-  runtime: Runtime = RUNTIME,
 ): number {
   const measured = Number(env.LITTLE_GATSBY_NODE_HEAP_MB)
   if (measured > 0) return Math.round(measured)
   // without a flag this thread has Node's default (worker threads get the same)
   if (
-    runtime === "node" &&
     !env.LITTLE_GATSBY_RESPAWNED &&
-    !userHeapLimit({ ...env, LITTLE_GATSBY_HEAP_LIMIT: "" }, execArgv, runtime)
+    !userHeapLimit({ ...env, LITTLE_GATSBY_HEAP_LIMIT: "" }, execArgv)
   )
     return Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   const total = totalMemoryMb()
@@ -214,9 +212,11 @@ export interface HeapInputs {
  * A replacement worker gets twice the limit, then the main thread's (both at most the memory that is
  * free when it starts) unless the user chose a limit.
  *
- * On Bun the same numbers are budgets (`soft`, see WorkerHeap), from LITTLE_GATSBY_WORKER_HEAP_MB,
- * LITTLE_GATSBY_HEAP_LIMIT or the share of the free memory – whose sum leaves the main thread its
- * reserve, so workers that stay within their budgets fit into the memory together.
+ * On Bun these are budgets (`soft`, see WorkerHeap): LITTLE_GATSBY_WORKER_HEAP_MB,
+ * LITTLE_GATSBY_HEAP_LIMIT, or else the share of the free memory, without Node's default as the
+ * floor – a budget fails nothing, and the budgets of workers that stay within them fit into the free
+ * memory together, the main thread's reserve left (unless `minMb`, the estimated heap of a worker
+ * that copies the data layer, is larger). V8's growth settings don't apply.
  */
 export function planWorkerHeap(
   options: HeapInputs & { workers: number; minMb?: number },
@@ -235,8 +235,13 @@ export function planWorkerHeap(
   if (override > 0) return fixed(Math.round(override), "LITTLE_GATSBY_WORKER_HEAP_MB")
   const user = userHeapLimit(env, execArgv, runtime)
   if (user) return fixed(user.mb, user.source)
+  if (soft) {
+    const available = options.availableMb ?? availableMemoryMb()
+    const share = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
+    return fixed(Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), share), "default")
+  }
   const floor = Math.max(
-    options.nodeDefaultMb ?? nodeDefaultHeapMb(env, execArgv, runtime),
+    options.nodeDefaultMb ?? nodeDefaultHeapMb(env, execArgv),
     Math.ceil(options.minMb ?? 0),
   )
   const growing = Number(env.LITTLE_GATSBY_HEAP_GROWING_PERCENT ?? 50)
@@ -249,7 +254,6 @@ export function planWorkerHeap(
   // (internal, for tests: a small first limit that replacements raise – not a user limit)
   const start = Number(env.LITTLE_GATSBY_WORKER_HEAP_START_MB)
   if (start > 0) first = Math.round(start)
-  if (soft) return fixed(first, "default")
   const main = options.mainMb ?? Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   return {
     limitMb: first,
@@ -362,7 +366,8 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
  * - V8 lets a heap grow to about 4× its live size before a major GC once its limit is 2 GB or more;
  *   `--heap-growing-percent` keeps heaps closer to their live size (LITTLE_GATSBY_HEAP_GROWING_PERCENT,
  *   0: V8's default)
- * (Bun: JSC reads its settings only when Bun starts – see bunHeapGrowthEnv)
+ * (Bun: JavaScriptCore's heap growth is kept – limiting it with BUN_JSC_* settings cost more time
+ * than it saved memory; a smaller worker budget is the better lever, see planWorkerHeap)
  */
 export function configureBuildHeap() {
   if (isBun) return
@@ -371,42 +376,6 @@ export function configureBuildHeap() {
     const growing = Number(process.env.LITTLE_GATSBY_HEAP_GROWING_PERCENT ?? 50)
     if (growing > 0) v8.setFlagsFromString(`--heap-growing-percent=${Math.round(growing)}`)
   } catch {}
-}
-
-/**
- * JSC settings for LITTLE_GATSBY_HEAP_GROWING_PERCENT=<P> on Bun: `BUN_JSC_<option>` variables,
- * which JSC reads once, when Bun starts (the CLI restarts Bun with them). After a full collection
- * JSC lets a heap grow to twice its live size (smallHeapGrowthFactor, while the process uses less
- * than 80% of the memory; on machines with 16 GB of memory or more a growth function, about 3×,
- * replaces the factors). These give every heap 1 + P/100 on every machine, and move the full
- * collection JSC schedules after an eden collection (once less than minEdenToOldGenerationRatio of
- * the heap is left: 1/3 with factor 2) as far below the new limit as it is below the default one.
- *
- * Unset P: JSC's defaults. Limiting JSC's growth costs more time than it saves memory, unlike V8's
- * (configureBuildHeap): with P=50 the 20k-post benchmark built 11% slower with 3–8% less peak
- * memory. BUN_JSC_* variables that are set win (a factor that is set is the one the other settings
- * follow). undefined: nothing to set (Bun is not restarted).
- */
-export function bunHeapGrowthEnv(
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> | undefined {
-  if (env.LITTLE_GATSBY_RESPAWNED || env.LITTLE_GATSBY_HEAP_LIMIT === "off") return undefined
-  const growing = Math.round(Number(env.LITTLE_GATSBY_HEAP_GROWING_PERCENT))
-  if (!(growing > 0)) return undefined
-  // (the other settings follow a factor that is set)
-  const factor = Number(env.BUN_JSC_smallHeapGrowthFactor) || 1 + growing / 100
-  const options: Record<string, number> = {
-    smallHeapGrowthFactor: factor,
-    mediumHeapGrowthFactor: Math.min(factor, 1.5),
-    largeHeapGrowthFactor: Math.min(factor, 1.24),
-    // (the factors on machines with up to 1 TB of memory)
-    heapGrowthFunctionThresholdInMB: 1_000_000,
-    minEdenToOldGenerationRatio: (2 * (factor - 1)) / (3 * factor),
-  }
-  const vars = Object.entries(options)
-    .map(([name, value]) => [`BUN_JSC_${name}`, String(+value.toFixed(4))] as const)
-    .filter(([name]) => env[name] === undefined)
-  return vars.length ? Object.fromEntries(vars) : undefined
 }
 
 /**

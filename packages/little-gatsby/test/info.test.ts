@@ -169,20 +169,9 @@ describe.runIf(bunInstalled)("info with Bun (the built package: run `pnpm build`
     })
   }
 
-  it("Bun keeps JavaScriptCore's heap growth unless LITTLE_GATSBY_HEAP_GROWING_PERCENT is set", () => {
-    const plain = info()
-    expect(plain).toMatch(/Heap limit: +none – JavaScriptCore's heap growth default/)
-    expect(plain).not.toMatch(/LITTLE_GATSBY_RESPAWNED/)
-    // the CLI restarts Bun with JSC's settings (read once, when Bun starts)
-    const limited = info({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })
-    expect(limited).toMatch(/heap growth 1\.5× \(BUN_JSC_smallHeapGrowthFactor\)/)
-    expect(limited).toMatch(/BUN_JSC_minEdenToOldGenerationRatio: +0\.2222/)
-    expect(limited).toMatch(/LITTLE_GATSBY_RESPAWNED: +1/)
-    // the user's own setting wins
-    const own = info({
-      LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50",
-      BUN_JSC_smallHeapGrowthFactor: "1.8",
-    })
-    expect(own).toMatch(/heap growth 1\.8×/)
+  it("Bun: no heap limit, and Bun's settings", () => {
+    const out = info({ BUN_JSC_smallHeapGrowthFactor: "1.8" })
+    expect(out).toMatch(/Heap limit: +none on Bun \(worker threads have budgets\)\n/)
+    expect(out).toMatch(/BUN_JSC_smallHeapGrowthFactor: +1\.8/)
   })
 })

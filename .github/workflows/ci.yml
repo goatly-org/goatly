@@ -63,16 +63,19 @@ jobs:
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
             DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
           done
-      # query workers whose heap guard drops their caches (a small budget), with JSC's heap growth
-      # limited (the CLI restarts Bun with BUN_JSC_* settings)
-      - name: Build the benchmark site with Bun, small worker heap budgets and limited heap growth
+      # two query workers (on any runner) whose heap guard drops their caches: Bun has no heap
+      # limit per thread, they measure their heaps against budgets
+      - name: Build the benchmark site with Bun and small worker heap budgets
         working-directory: examples/benchmark
         env:
-          LITTLE_GATSBY_WORKER_HEAP_MB: "64"
-          LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50"
+          LITTLE_GATSBY_WORKER_HEAP_MB: "16"
+          LITTLE_GATSBY_RENDER_WORKERS: "2"
+          LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1"
         run: |
           rm -rf .cache public
-          bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+          bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build --verbose | tee build.log
+          grep -q "query workers: 2, heap budget 16 MB (LITTLE_GATSBY_WORKER_HEAP_MB)" build.log
+          grep -q "dropped its caches" build.log
       - name: info with Bun
         run: pnpm vitest run packages/little-gatsby/test/info.test.ts -t Bun
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)

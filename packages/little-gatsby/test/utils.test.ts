@@ -19,7 +19,6 @@ import {
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 import {
-  bunHeapGrowthEnv,
   createHeapGuard,
   heapRatio,
   heapText,
@@ -541,18 +540,21 @@ describe("worker heap budgets on Bun", () => {
     })
     expect([0, 1, 2].map((rung) => workerLimitMb(heap, rung))).toEqual([2869, 2869, 2869])
     expect(heapText(heap)).toBe("heap budget 2869 MB (default)")
-    // workers that copy the data layer, and the floor without limited heap growth
+    // no floor of Node's default (2096 here): the budgets fit into the free memory together
+    const many = planWorkerHeap({ ...bun, workers: 7, availableMb: 8192 })
+    expect(many.limitMb).toBe(896)
+    expect(7 * many.limitMb! + 1024).toBeLessThanOrEqual(8192)
+    expect(planWorkerHeap({ ...bun, workers: 3, availableMb: 1500 }).limitMb).toBe(256)
+    // workers that copy the data layer need their estimate
     expect(planWorkerHeap({ ...bun, workers: 3, availableMb: 4000, minMb: 6009 }).limitMb).toBe(
       6009,
     )
-    expect(
-      planWorkerHeap({
-        ...bun,
-        env: { LITTLE_GATSBY_HEAP_LIMIT: "off" },
-        workers: 3,
-        availableMb: 12500,
-      }).limitMb,
-    ).toBe(2096)
+    // (V8's growth settings don't apply)
+    for (const env of [
+      { LITTLE_GATSBY_HEAP_LIMIT: "off" },
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "0" },
+    ])
+      expect(planWorkerHeap({ ...bun, env, workers: 3, availableMb: 12500 }).limitMb).toBe(2869)
     // (Node keeps its limits and replacement ladder)
     expect(planWorkerHeap({ ...machine, workers: 3, availableMb: 12500 }).soft).toBeUndefined()
   })
@@ -576,11 +578,6 @@ describe("worker heap budgets on Bun", () => {
       source: "LITTLE_GATSBY_WORKER_HEAP_MB",
       soft: true,
     })
-    // the floor is the formula: Bun's v8.getHeapStatistics() reports 10× the peak memory
-    const total = totalMemoryMb()
-    const formula = Math.min(Math.floor(total / 2), total >= 15360 ? 4096 : 2048) + 48
-    expect(nodeDefaultHeapMb({}, [], "bun")).toBe(formula)
-    expect(nodeDefaultHeapMb({ LITTLE_GATSBY_RESPAWNED: "1" }, [], "bun")).toBe(formula)
     expect(userHeapLimit({ NODE_OPTIONS: "--max-old-space-size=3000" }, [], "bun")).toBeUndefined()
   })
 
@@ -624,58 +621,6 @@ describe("worker heap budgets on Bun", () => {
     const heap = planWorkerHeap({ ...bun, workers: 2, availableMb: 9000 })
     expect(outOfMemoryHint(heap)).toMatch(/Bun has no heap limit per thread/)
     expect(outOfMemoryHint(heap)).toMatch(/LITTLE_GATSBY_RENDER_WORKERS/)
-  })
-})
-
-describe("bunHeapGrowthEnv", () => {
-  it("limits JSC's heap growth only when LITTLE_GATSBY_HEAP_GROWING_PERCENT is set", () => {
-    expect(bunHeapGrowthEnv({})).toBeUndefined()
-    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })).toEqual({
-      BUN_JSC_smallHeapGrowthFactor: "1.5",
-      BUN_JSC_mediumHeapGrowthFactor: "1.5",
-      BUN_JSC_largeHeapGrowthFactor: "1.24",
-      BUN_JSC_heapGrowthFunctionThresholdInMB: "1000000",
-      // (as far below the limit as JSC's default 1/3 with its factor 2)
-      BUN_JSC_minEdenToOldGenerationRatio: "0.2222",
-    })
-    // JSC's own defaults for factor 2
-    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "100" })).toMatchObject({
-      BUN_JSC_smallHeapGrowthFactor: "2",
-      BUN_JSC_minEdenToOldGenerationRatio: "0.3333",
-    })
-    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "25" })).toMatchObject({
-      BUN_JSC_smallHeapGrowthFactor: "1.25",
-      BUN_JSC_mediumHeapGrowthFactor: "1.25",
-      BUN_JSC_largeHeapGrowthFactor: "1.24",
-    })
-  })
-
-  it("keeps what is set, and does nothing when switched off or already restarted", () => {
-    for (const env of [
-      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "0" },
-      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "fast" },
-      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50", LITTLE_GATSBY_HEAP_LIMIT: "off" },
-      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50", LITTLE_GATSBY_RESPAWNED: "1" },
-    ])
-      expect(bunHeapGrowthEnv(env)).toBeUndefined()
-    // a factor that is set wins, and the other settings follow it
-    const user = bunHeapGrowthEnv({
-      LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50",
-      BUN_JSC_smallHeapGrowthFactor: "2",
-      BUN_JSC_heapGrowthFunctionThresholdInMB: "16384",
-    })
-    expect(user).toEqual({
-      BUN_JSC_mediumHeapGrowthFactor: "1.5",
-      BUN_JSC_largeHeapGrowthFactor: "1.24",
-      BUN_JSC_minEdenToOldGenerationRatio: "0.3333",
-    })
-    const all = Object.fromEntries(
-      Object.keys(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })!).map((name) => [
-        name,
-        "1",
-      ]),
-    )
-    expect(bunHeapGrowthEnv({ ...all, LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })).toBeUndefined()
   })
 })
 
