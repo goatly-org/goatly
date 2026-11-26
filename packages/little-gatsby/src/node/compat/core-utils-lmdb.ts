@@ -38,6 +38,11 @@ class SqliteStore {
 
   constructor(private db: SqliteDb) {
     db.exec("PRAGMA busy_timeout = 60000")
+    // (the default FULL fsyncs the WAL on every commit, about 3 per remote file, each blocking the
+    // event loop while downloads are in flight; with WAL, NORMAL stays consistent after a crash and
+    // a power loss only drops the last commits: a re-download, or a mutex that
+    // releaseCoreUtilsMutexes clears at the next build start)
+    db.exec("PRAGMA synchronous = NORMAL")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec(
       "CREATE TABLE IF NOT EXISTS kv (db TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (db, key)) WITHOUT ROWID",

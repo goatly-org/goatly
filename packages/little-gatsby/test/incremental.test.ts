@@ -20,6 +20,7 @@ import {
   hashString,
   nodeDigest,
   pageQueryHash,
+  readCachedResult,
   readQueryState,
   serializeDependencies,
   writeQueryState,
@@ -27,7 +28,8 @@ import {
   type NodeStates,
   type QueryState,
 } from "../src/node/build/incremental"
-import { generatePageDataPath } from "../src/node/utils/paths"
+import { createRenderer } from "../src/node/build/render-worker"
+import { generateHtmlPath, generatePageDataPath } from "../src/node/utils/paths"
 import type { Node, Page } from "../src/node/types"
 
 function node(type: string, id: string, data: Record<string, unknown>): Node {
@@ -396,6 +398,127 @@ describe("incremental query running", () => {
     ])
     fs.rmSync(generatePageDataPath(publicDir, "/b/"))
     expect(classify(nodesA)).toEqual(["/b/"])
+  })
+
+  const cachedPage = (p: string, extra: Partial<Page> = {}) =>
+    ({ ...page(p), componentChunkName: "component---t", ...extra }) as Page
+
+  it("reads cached results back byte for byte as the render worker wrote them", async () => {
+    // (a renderer bundle that reports the static queries named in the page context)
+    const ssrBundle = path.join(publicDir, "ssr.mjs")
+    fs.writeFileSync(
+      ssrBundle,
+      "export const renderPage = async ({ pageData }) => ({ html: '', staticQueryHashes: pageData.result.pageContext.sq })\n",
+    )
+    const { renderBatch } = await createRenderer({
+      ssrBundle,
+      buildHash: "b",
+      inlinePageData: false,
+      inlineCss: false,
+      publicDir,
+      generator: "",
+    })
+    const around = '"result":{},"staticQueryHashes":["1"],"slicesMap":{}}'
+    const cases: Array<[Page, unknown]> = [
+      [
+        cachedPage("/cached/plain/"),
+        { data: { a: 1, b: [null, -0.5e-7] }, pageContext: { sq: [] } },
+      ],
+      [
+        cachedPage("/cached/app/", { matchPath: "/cached/app/*" }),
+        { pageContext: { sq: ["2961437231", "63159454"] } },
+      ],
+      // (keys and strings like the text around the result, characters JSON escapes and ones it doesn't)
+      [
+        cachedPage("/cached/ünïcode/"),
+        {
+          data: { staticQueryHashes: ["1"], [around]: around, s: "\u2028\ud800\n\\é😀", 2: 0 },
+          pageContext: { sq: ["1"], id: "ü" },
+        },
+      ],
+    ]
+    const tasks = cases.map(([p, result]) => ({
+      pagePath: p.path,
+      componentChunkName: p.componentChunkName,
+      matchPath: p.matchPath,
+      resultJson: JSON.stringify(result),
+      assets: { scripts: [], modulePreloads: [], stylesheets: [] },
+      pageDataUrl: "",
+      htmlFile: generateHtmlPath(publicDir, p.path),
+      pageDataFile: generatePageDataPath(publicDir, p.path),
+    }))
+    expect((await renderBatch(tasks)).errors).toEqual([])
+    for (const [i, [p]] of cases.entries()) {
+      const cached = readCachedResult(publicDir, p)
+      expect(cached?.resultJson).toBe(tasks[i]!.resultJson)
+      // (the same as parsing the file)
+      const file = JSON.parse(fs.readFileSync(generatePageDataPath(publicDir, p.path), "utf8"))
+      expect(cached?.resultJson).toBe(JSON.stringify(file.result))
+      expect(cached?.staticQueryHashes).toBe(JSON.stringify(file.staticQueryHashes))
+    }
+    // (taken out of the file as it is: parsing it would turn `1.0` into `1`)
+    const verbatim = '{"data":{"a":1.0},"pageContext":{"sq":[]}}'
+    expect((await renderBatch([{ ...tasks[0]!, resultJson: verbatim }])).errors).toEqual([])
+    expect(readCachedResult(publicDir, cases[0]![0])?.resultJson).toBe(verbatim)
+
+    // rendered again from its page-data.json: the file is written again only if it would change
+    const task = tasks[1]!
+    const written = fs.readFileSync(task.pageDataFile, "utf8")
+    const rendersAgain = async () => {
+      fs.utimesSync(task.pageDataFile, 946684800, 946684800)
+      fs.utimesSync(task.htmlFile, 946684800, 946684800)
+      const cached = readCachedResult(publicDir, cases[1]![0])!
+      expect(cached.resultJson).toBe(task.resultJson)
+      const again = { ...task, pageDataStaticQueryHashes: cached.staticQueryHashes }
+      expect((await renderBatch([again])).errors).toEqual([])
+      expect(fs.readFileSync(task.pageDataFile, "utf8")).toBe(written)
+      expect(fs.statSync(task.htmlFile).mtimeMs).not.toBe(946684800000)
+      return fs.statSync(task.pageDataFile).mtimeMs !== 946684800000
+    }
+    expect(await rendersAgain()).toBe(false)
+    // (written with other static queries, e.g. before a template edit, or in another format)
+    fs.writeFileSync(
+      task.pageDataFile,
+      written.replace('"staticQueryHashes":["2961437231","63159454"]', '"staticQueryHashes":[]'),
+    )
+    expect(await rendersAgain()).toBe(true)
+    fs.writeFileSync(task.pageDataFile, JSON.stringify(JSON.parse(written), null, 2))
+    expect(await rendersAgain()).toBe(true)
+  })
+
+  it("parses cached results of page-data.json in other formats, and ignores broken files", () => {
+    const p = cachedPage("/cached/other/")
+    const result = { data: { a: "b" }, pageContext: {} }
+    const file = generatePageDataPath(publicDir, p.path)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const read = (text: string) => {
+      fs.writeFileSync(file, text)
+      return readCachedResult(publicDir, p)
+    }
+    const pageData = {
+      componentChunkName: p.componentChunkName,
+      path: p.path,
+      result,
+      staticQueryHashes: [],
+      slicesMap: {},
+    }
+    const json = JSON.stringify(pageData)
+    const cached = { resultJson: JSON.stringify(result) }
+    expect(read(json)).toEqual({ ...cached, staticQueryHashes: "[]" })
+    // rewritten by a plugin, or written before the page's fields changed (without static query
+    // hashes: written again in any case)
+    expect(read(JSON.stringify(pageData, null, 2))).toEqual(cached)
+    expect(read(JSON.stringify({ ...pageData, extra: 1 }))).toEqual(cached)
+    expect(read(JSON.stringify({ ...pageData, componentChunkName: "component---old" }))).toEqual(
+      cached,
+    )
+    expect(read(JSON.stringify({ ...pageData, matchPath: "/cached/*" }))).toEqual(cached)
+    // cut off, or without a result: its query runs again
+    expect(read(json.slice(0, -1))).toBeUndefined()
+    expect(read(json.replace(/"result":.*,"static/, '"static'))).toBeUndefined()
+    expect(read("")).toBeUndefined()
+    fs.rmSync(file)
+    expect(readCachedResult(publicDir, p)).toBeUndefined()
   })
 
   it("applies the node changes of a run to the previous digests (in place)", () => {

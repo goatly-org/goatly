@@ -1160,6 +1160,19 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     expect(fs.readdirSync(lsm()).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
   })
 
+  it("keeps the cache when a terminated worker left a temp module in a local plugin", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    // (importModule's temp module, as a query worker terminated while it imported the plugin
+    // leaves it: it must not change the cache key)
+    const temp = path.join(site, "plugins/cache-writer/gatsby-node.js.lg-0123abcd-4242-1.mjs")
+    fs.writeFileSync(temp, "export {}\n")
+    const next = build("2")
+    expect(next.status, next.output).toBe(0)
+    expect(next.output).not.toContain("deleting the cache")
+    expect(trace("2").find((e) => e.api === "onPluginInit")?.pages).toBe("1")
+  })
+
   it("an earlier format of the partitioned plugin cache: one cold build", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
