@@ -1,19 +1,23 @@
 import picomatch from "picomatch"
 import {
+  getArgumentValues,
   getNamedType,
   isAbstractType,
   isInterfaceType,
   isLeafType,
   isObjectType,
   isUnionType,
+  type FieldNode,
   type GraphQLField,
   type GraphQLNamedType,
   type GraphQLObjectType,
+  type GraphQLResolveInfo,
   type GraphQLSchema,
+  type SelectionSetNode,
 } from "../gql"
 import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
-import { trackInlineObjects } from "./inline-objects"
+import { readsOwnFieldOnly, trackInlineObjects } from "./inline-objects"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 
@@ -501,13 +505,33 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
   cache.set(key, value)
 }
 
-export function clearQueryEngineCaches() {
+/**
+ * `keepSlimNodes`: the slim nodes of unchanged types stay (e.g. from createPages for the page
+ * queries of the same build): they are copies of the stored data, not derived from the schema.
+ */
+export function clearQueryEngineCaches(options: { keepSlimNodes?: boolean } = {}) {
+  const kept = options.keepSlimNodes
+    ? [...slimSets].filter(
+        ([type, set]) => set.tooLarge === undefined && set.stamp === typesStamp([type]),
+      )
+    : []
   indexCache.clear()
   resultCache.clear()
   nodesCache.clear()
   clearLazyQueryCaches()
   // (also the materialized views cached with the nodes)
   bumpAll()
+  for (const [type, set] of kept) {
+    set.stamp = typesStamp([type])
+    slimSets.set(type, set)
+    slimBytes += set.bytes
+  }
+}
+
+/** drops the slim nodes (e.g. before query workers start, which keep their own) */
+export function clearSlimNodes() {
+  slimSets.clear()
+  slimBytes = 0
 }
 
 export function getNodeTypeNames(type: GraphQLNamedType, schema: GraphQLSchema): string[] {
@@ -714,7 +738,8 @@ function followDataStore() {
   const generation = getDataStoreGeneration()
   if (generation === dataStoreGeneration) return
   dataStoreGeneration = generation
-  bumpAll()
+  // (the lazy path's stamps include the generation: its caches, e.g. slim nodes, stay valid)
+  bump()
 }
 
 async function runQueryInternal(
@@ -882,6 +907,151 @@ export function isLazyStore(): boolean {
   return getDataStore().lazy === true
 }
 
+/**
+ * The top-level fields of a connection's nodes that the query reads: the fields selected on its
+ * nodes (`nodes`, `edges { node next previous }`, also inside `group`) and the fields of its
+ * aggregations (`distinct`, `group`, `max`, `min`, `sum`). Undefined when the nodes must be whole:
+ * a selected field has a resolver that may read other fields of the node (anything but the
+ * default resolver and `@link`/`@dateformat` of their own field), or the selection has something
+ * else (e.g. a field a plugin added to the connection).
+ */
+export function connectionReadFields(
+  info: GraphQLResolveInfo,
+  typeName: string,
+): Set<string> | undefined {
+  const type = info.schema.getType(typeName)
+  const connection = getNamedType(info.returnType)
+  if (!isObjectType(type) || !isObjectType(connection)) return undefined
+  const fields = type.getFields()
+  const heads = new Set<string>()
+  // the field nodes of a selection set, with fragments (@skip/@include: as if included)
+  const fieldsOfSelection = (selectionSet: SelectionSetNode | undefined): FieldNode[] => {
+    const out: FieldNode[] = []
+    const visit = (set: SelectionSetNode | undefined, depth: number) => {
+      if (!set || depth > 16) return
+      for (const selection of set.selections) {
+        if (selection.kind === "Field") out.push(selection)
+        else if (selection.kind === "InlineFragment") visit(selection.selectionSet, depth + 1)
+        else visit(info.fragments[selection.name.value]?.selectionSet, depth + 1)
+      }
+    }
+    visit(selectionSet, 0)
+    return out
+  }
+  const nodeFields = (selectionSet: SelectionSetNode | undefined): boolean => {
+    for (const field of fieldsOfSelection(selectionSet)) {
+      const name = field.name.value
+      if (name === "__typename") continue
+      const def = fields[name]
+      if (!def || !readsOwnFieldOnly(def.resolve)) return false
+      heads.add(name)
+    }
+    return true
+  }
+  const aggregated = (field: FieldNode, connectionType: GraphQLObjectType): boolean => {
+    const def = connectionType.getFields()[field.name.value]
+    if (!def) return false
+    try {
+      const path = fieldSelectorToPath(getArgumentValues(def, field, info.variableValues).field)
+      const head = path.split(".")[0]!
+      // (the aggregation resolves the field on the node, e.g. a custom resolver of the type)
+      if (!path || !fields[head] || !readsOwnFieldOnly(fields[head]!.resolve)) return false
+      heads.add(head)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const connectionFields = (
+    selectionSet: SelectionSetNode | undefined,
+    connectionType: GraphQLObjectType,
+    depth: number,
+  ): boolean => {
+    for (const field of fieldsOfSelection(selectionSet)) {
+      switch (field.name.value) {
+        case "__typename":
+        case "totalCount":
+        case "pageInfo":
+        case "field":
+        case "fieldValue":
+          break
+        case "nodes":
+          if (!nodeFields(field.selectionSet)) return false
+          break
+        case "edges":
+          for (const edge of fieldsOfSelection(field.selectionSet)) {
+            const name = edge.name.value
+            if (name === "__typename") continue
+            if (name !== "node" && name !== "next" && name !== "previous") return false
+            if (!nodeFields(edge.selectionSet)) return false
+          }
+          break
+        case "distinct":
+        case "max":
+        case "min":
+        case "sum":
+          if (!aggregated(field, connectionType)) return false
+          break
+        case "group": {
+          if (depth > 2 || !aggregated(field, connectionType)) return false
+          const group = getNamedType(connectionType.getFields().group!.type)
+          if (!isObjectType(group) || !connectionFields(field.selectionSet, group, depth + 1))
+            return false
+          break
+        }
+        default:
+          return false
+      }
+    }
+    return true
+  }
+  for (const fieldNode of info.fieldNodes)
+    if (!connectionFields(fieldNode.selectionSet, connection, 0)) return undefined
+  return heads
+}
+
+/**
+ * A node a query returns, as a copy of its slim node when the slim nodes of its type are current
+ * and none of the fields `reads` was left out of it (a query that selects e.g. `id` and `slug` of
+ * every post decodes no whole node). Undefined: the store's node is needed.
+ */
+function slimResultNode(id: string, reads: ReadonlySet<string>): Node | undefined {
+  const ds = getDataStore()
+  const type = typeof ds.getNodeType === "function" ? ds.getNodeType(id) : undefined
+  const set = type === undefined ? undefined : slimSets.get(type)
+  if (!set || set.tooLarge !== undefined || set.stamp !== typesStamp([type!])) return undefined
+  set.positions ??= new Map(set.ids.map((nodeId, i) => [nodeId, i]))
+  const at = set.positions.get(id)
+  if (at === undefined) return undefined
+  const left = set.omitted.get(at)
+  if (left && left.some((key) => reads.has(key))) return undefined
+  return { ...set.nodes[at] }
+}
+
+/**
+ * Nodes for ids that a query returns (connections). `reads`: the top-level fields the query reads
+ * of them (connectionReadFields); then copies of current slim nodes where they have them all.
+ * Missing ones are skipped.
+ */
+export function queryResultNodes(ids: readonly string[], reads?: ReadonlySet<string>): Node[] {
+  if (!ids.length) return []
+  if (!reads) return nodesByIds(ids)
+  const nodes: Array<Node | undefined> = ids.map((id) => slimResultNode(id, reads))
+  const missing: string[] = []
+  for (let i = 0; i < ids.length; i++) if (!nodes[i]) missing.push(ids[i]!)
+  if (missing.length === ids.length) return nodesByIds(ids)
+  if (missing.length) {
+    const found = new Map(nodesByIds(missing).map((n) => [n.id, n]))
+    for (let i = 0; i < ids.length; i++) nodes[i] ??= found.get(ids[i]!)
+  }
+  return nodes.filter((n): n is Node => !!n)
+}
+
+/** a node a query returns (see queryResultNodes) */
+export function queryResultNode(id: string, reads?: ReadonlySet<string>): Node | undefined {
+  return (reads && slimResultNode(id, reads)) || getDataStore().getNode(id)
+}
+
 /** nodes for ids (missing ones are skipped) */
 export function nodesByIds(ids: readonly string[]): Node[] {
   if (!ids.length) return []
@@ -924,6 +1094,8 @@ const lazyResultCache = new Map<
 const MAX_LAZY_VIEW_SETS = 32
 
 export function clearLazyQueryCaches() {
+  slimSets.clear()
+  slimBytes = 0
   lazyIdsCache.clear()
   lazyIndexCache.clear()
   lazyViewCache.clear()
@@ -975,6 +1147,169 @@ function lazyPositions(typeNames: string[]): Required<LazyIds> {
   return entry as Required<LazyIds>
 }
 
+// ---------------------------------------------------------------------------
+// slim nodes: one scan of a type for all its view sets and indexes
+// ---------------------------------------------------------------------------
+
+/** top-level strings from this length on are left out of slim nodes (e.g. a post's HTML) */
+const SLIM_OMIT_LENGTH = 1024
+/** slim sets of a thread take at most about this much memory (estimated), else types are scanned */
+let SLIM_BUDGET = slimBudgetMb(process.env.LITTLE_GATSBY_SLIM_NODES_MB) * 1024 * 1024
+function slimBudgetMb(value: string | undefined): number {
+  const mb = Number(value ?? 128)
+  return Number.isFinite(mb) && mb >= 0 ? mb : 128
+}
+/** fields the engine reads from every node it gets: never left out */
+const SLIM_KEEP = new Set(["id", "parent", "children", "internal"])
+
+/** (tests) the memory for slim nodes in bytes */
+export function setSlimNodesBudget(bytes: number) {
+  SLIM_BUDGET = bytes
+  clearSlimNodes()
+}
+
+/**
+ * The nodes of a type without their large top-level strings, in insertion order. Every view set
+ * and index of the type is built from it: one scan of the store per type and data version,
+ * instead of one (that decodes every whole node) per filter/sort shape. Slim nodes never leave
+ * the query engine: a view of a field that was left out reads the whole node.
+ */
+type SlimSet = {
+  stamp: string
+  /**
+   * Over the budget, with `slimBytes` at this value: the type is scanned for each view set until
+   * its data changes or the other sets take less memory
+   */
+  tooLarge?: number
+  ids: string[]
+  nodes: any[]
+  /** position → the fields left out of that node */
+  omitted: Map<number, string[]>
+  /** id → position (built when needed) */
+  positions?: Map<string, number>
+  bytes: number
+}
+const slimSets = new Map<string, SlimSet>()
+let slimBytes = 0
+/** nodes after which the size of a type's slim set is estimated (to give up early) */
+const SLIM_SAMPLE = 255
+
+/** a rough size of a value in memory (strings 2 bytes per character) */
+function approxSize(value: unknown, depth = 0): number {
+  if (typeof value === "string") return 16 + value.length * 2
+  if (value === null || typeof value !== "object") return 8
+  if (depth > 4) return 64
+  let size = 32
+  if (Array.isArray(value)) for (const v of value) size += 8 + approxSize(v, depth + 1)
+  else for (const k in value) size += 24 + approxSize((value as any)[k], depth + 1)
+  return size
+}
+
+function slimSetOf(type: string): SlimSet | undefined {
+  const stamp = typesStamp([type])
+  const cached = slimSets.get(type)
+  if (cached && cached.stamp === stamp) {
+    if (cached.tooLarge === undefined) return cached
+    if (slimBytes >= cached.tooLarge) return undefined
+  }
+  // (sets of changed types are released first: their memory is free for this one)
+  for (const [t, set] of slimSets)
+    if (t === type || set.stamp !== typesStamp([t])) {
+      slimBytes -= set.bytes
+      slimSets.delete(t)
+    }
+  const set: SlimSet = {
+    stamp,
+    ids: [],
+    nodes: [],
+    omitted: new Map(),
+    bytes: 0,
+  }
+  for (const node of getDataStore().iterateNodesByType(type)) {
+    let slim: any = node
+    let omitted: string[] | undefined
+    // (the node's entries in ids, positions and nodes)
+    let size = 96
+    for (const key in node) {
+      const value = (node as any)[key]
+      if (typeof value === "string" && value.length >= SLIM_OMIT_LENGTH && !SLIM_KEEP.has(key))
+        (omitted ??= []).push(key)
+      else size += 24 + approxSize(value)
+    }
+    if (omitted) {
+      slim = {}
+      for (const key in node) if (!omitted.includes(key)) slim[key] = (node as any)[key]
+      set.omitted.set(set.nodes.length, omitted)
+    }
+    set.bytes += size
+    // (after a sample: the estimate for all of the type's nodes)
+    const expected =
+      set.nodes.length === SLIM_SAMPLE
+        ? (set.bytes / (SLIM_SAMPLE + 1)) * getDataStore().countNodes(type)
+        : set.bytes
+    if (slimBytes + expected > SLIM_BUDGET) {
+      // (the scan so far is lost: views are built with their own scans)
+      slimSets.set(type, {
+        stamp,
+        tooLarge: slimBytes,
+        ids: [],
+        nodes: [],
+        omitted: new Map(),
+        bytes: 0,
+      })
+      return undefined
+    }
+    set.ids.push(node.id)
+    set.nodes.push(slim)
+  }
+  slimBytes += set.bytes
+  slimSets.set(type, set)
+  return set
+}
+
+/**
+ * The nodes of a type for a scan that reads the top-level fields `heads`: slim nodes (whole ones
+ * where one of these fields was left out), or the store's nodes when the type has no slim set.
+ */
+function* scanNodes(type: string, heads: ReadonlySet<string> | undefined): Iterable<Node> {
+  const set = heads ? slimSetOf(type) : undefined
+  if (!set) {
+    yield* getDataStore().iterateNodesByType(type)
+    return
+  }
+  const { ids, nodes, omitted } = set
+  for (let i = 0; i < nodes.length; i++) {
+    const left = omitted.get(i)
+    if (left && left.some((key) => heads!.has(key))) {
+      const node = getDataStore().getNode(ids[i]!)
+      if (node) yield node
+    } else yield nodes[i]
+  }
+}
+
+/**
+ * The top-level fields a view of the tree reads, when slim nodes give the same views: every
+ * top-level field is read as is or by a resolver that reads only its own field (undefined: a
+ * resolver may read other fields of the node).
+ */
+function slimHeads(
+  tree: FieldTree,
+  typeNames: string[],
+  schema: GraphQLSchema,
+  needsResolve: boolean,
+): Set<string> | undefined {
+  if (needsResolve)
+    for (const t of typeNames) {
+      const fields = fieldsOf(schema.getType(t))
+      if (!fields) return undefined
+      for (const field of tree.keys()) {
+        const def = fields[field]
+        if (def && hasCustomResolver(def) && !readsOwnFieldOnly(def.resolve)) return undefined
+      }
+    }
+  return new Set(tree.keys())
+}
+
 /** value of a field path → node ids (built with one streaming scan per path) */
 function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> {
   const key = `${typeNames.join("|")}::${path.join(".")}`
@@ -982,9 +1317,9 @@ function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> 
   const cached = lazyIndexCache.get(key)
   if (cached && cached.stamp === stamp) return cached.index
   const index = new Map<unknown, string[]>()
-  const ds = getDataStore()
+  const heads = new Set([path[0]!])
   for (const t of typeNames) {
-    for (const node of ds.iterateNodesByType(t)) {
+    for (const node of scanNodes(t, heads)) {
       const v = getValueAt(node, path)
       for (const value of Array.isArray(v) ? new Set(v) : [v]) {
         if (value === undefined || value === null) continue
@@ -1068,12 +1403,12 @@ async function lazyViews(
     await entry.scanning
     return entry
   }
-  const ds = getDataStore()
   const target = entry
+  const heads = slimHeads(tree, typeNames, schema, needsResolve)
   target.scanning = (async () => {
     for (const t of typeNames) {
       const batch: Promise<void>[] = []
-      for (const node of ds.iterateNodesByType(t)) {
+      for (const node of scanNodes(t, heads)) {
         if (views.has(node.id)) continue
         batch.push(
           viewOf(node).then((view) => {

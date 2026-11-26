@@ -65,6 +65,12 @@ export interface LogFileDataStoreOptions {
   dir?: string
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
+  /**
+   * Writes each persist's records to a new immutable segment file and index changes to new files,
+   * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files
+   * of earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
+   */
+  segmented?: boolean
 }
 /**
  * The default datastore: nodes are msgpack-encoded and appended to a file in `.cache`, read back with
@@ -101,7 +107,7 @@ export declare class LogFileDataStore implements DataStore {
 /** The logfile datastore (the default) with options: `datastore: logFileDataStore({ cacheSize })` */
 export declare function logFileDataStore(
   options?: LogFileDataStoreOptions,
-): (ctx: { cacheDir: string }) => LogFileDataStore
+): (ctx: { cacheDir: string; cacheLayout?: "single" | "partitioned" }) => LogFileDataStore
 export declare function createContentDigest(input: string | object): string
 export declare function createNodeId(id: string, namespace?: string): string
 /** Identity helper for typed gatsby-config files */

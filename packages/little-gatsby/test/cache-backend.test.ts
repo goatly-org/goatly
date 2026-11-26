@@ -61,7 +61,7 @@ describe("plugin cache backend", () => {
   it("keeps the entries in memory when caches.sqlite can't be opened (not damaged)", async () => {
     fs.mkdirSync(file())
     // (startCacheRun leaves it as it is: it is not a damaged database)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     const a = cache.getCache("plugin-a")
     const b = cache.getCache("plugin-b")
     await a.set("key", { html: "<p>a</p>" })
@@ -112,14 +112,14 @@ describe("plugin cache backend", () => {
       cache.setCacheRoot(dir)
     }
     // (reported by bootstrap, once gatsby-config's reporter is set up)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0, replaced: error })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0, replaced: error })
     expect(warn).not.toHaveBeenCalled()
     expect(cache.openPluginCache()).toEqual({ shared: true })
     expect(await cache.getCache("plugin-a").get(1)).toBeUndefined()
     await cache.getCache("plugin-a").set("key", "new")
     await cache.commitCacheRun()
     reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     expect(await cache.getCache("plugin-a").get("key")).toBe("new")
     expect(fs.existsSync(marker())).toBe(false)
     expect(warn).not.toHaveBeenCalled()
@@ -132,7 +132,7 @@ describe("plugin cache backend", () => {
     cache.closeCaches()
     damagePages(file(), () => Buffer.alloc(4096))
     cache.setCacheRoot(dir)
-    expect(cache.startCacheRun()).toEqual({
+    expect(cache.startCacheRunWithReport()).toEqual({
       reverted: 0,
       replaced: "database disk image is malformed",
     })
@@ -175,7 +175,7 @@ describe("plugin cache backend", () => {
 
   it("replaces a damaged database right away in the main thread before query workers start", async () => {
     const values = await damagedDatabase()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     const a = cache.getCache("plugin-a")
     const read = await Promise.allSettled(values.map((_, i) => a.get(i)))
     expect(read.filter((r) => r.status === "rejected")).toEqual([])
@@ -201,7 +201,7 @@ describe("plugin cache backend", () => {
     expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual(updated)
     expect(await readElsewhere([0, 150, 299])).toEqual([updated[0], updated[150], updated[299]])
     reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 1 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 1 })
     const b = cache.getCache("plugin-a")
     expect(await Promise.all(updated.map((_, i) => b.get(i)))).toEqual(updated)
     expect(await b.get("uncommitted")).toBeUndefined()
@@ -210,7 +210,7 @@ describe("plugin cache backend", () => {
 
   it("leaves a damaged database to the next start once query workers have it open, the thread reads its own writes", async () => {
     const values = await damagedDatabase()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     cache.shareCachesWithWorkers()
     const a = cache.getCache("plugin-a")
     const read = await Promise.allSettled(values.map((_, i) => a.get(i)))
@@ -249,7 +249,7 @@ describe("plugin cache backend", () => {
     expect(warn).toHaveBeenCalledTimes(1)
 
     reopen()
-    expect(cache.startCacheRun()).toEqual({
+    expect(cache.startCacheRunWithReport()).toEqual({
       reverted: 0,
       replaced: "database disk image is malformed",
     })
@@ -259,14 +259,14 @@ describe("plugin cache backend", () => {
     await cache.getCache("plugin-a").set(1, "new")
     await cache.commitCacheRun()
     reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     expect(await cache.getCache("plugin-a").get(1)).toBe("new")
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
   it("replaces a damaged database right away when a write finds it, before query workers start", async () => {
     const values = await damagedDatabase(150)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
     const a = cache.getCache("plugin-a")
     // none read: the batch the damaged database rejects is written into the new one
     const updated = values.map(() => crypto.randomBytes(3000))
@@ -280,7 +280,7 @@ describe("plugin cache backend", () => {
     expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual(updated)
     expect(await readElsewhere([0, 150, 299])).toEqual([updated[0], updated[150], updated[299]])
     reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 1 })
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 1 })
     expect(await cache.getCache("plugin-a").get("while persisting")).toBeUndefined()
     expect(await cache.getCache("plugin-a").get(150)).toEqual(updated[150])
   })
@@ -402,7 +402,10 @@ describe("plugin cache backend", () => {
     )
 
     reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0, replaced: "file is not a database" })
+    expect(cache.startCacheRunWithReport()).toEqual({
+      reverted: 0,
+      replaced: "file is not a database",
+    })
     expect(cache.openPluginCache()).toEqual({ shared: true })
     expect(listFiles(dir).filter((f) => !f.startsWith("caches.sqlite-"))).toEqual([
       "caches.sqlite",

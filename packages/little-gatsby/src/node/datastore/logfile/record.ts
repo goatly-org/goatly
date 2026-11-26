@@ -51,6 +51,19 @@ export function dataStart(header: Header) {
   return HEADER_BYTES + header.idLength + header.parentLength + header.digestLength
 }
 
+/** `dataStart` and `recordSize` of the record at `offset` of `buffer`, read in place (no header object) */
+export function dataStartAt(buffer: Buffer, offset: number) {
+  return (
+    HEADER_BYTES +
+    buffer.readUInt32LE(offset + 8) +
+    buffer.readUInt32LE(offset + 12) +
+    buffer.readUInt32LE(offset + 16)
+  )
+}
+export function recordSizeAt(buffer: Buffer, offset: number) {
+  return dataStartAt(buffer, offset) + buffer.readUInt32LE(offset)
+}
+
 /** bytes a record needs */
 export function encodedSize(
   id: string,

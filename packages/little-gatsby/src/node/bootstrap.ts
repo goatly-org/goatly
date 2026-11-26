@@ -8,12 +8,26 @@ import {
   commitCacheRun,
   DATABASE_FILES,
   getCache,
+  getCacheLayout,
+  mergeCacheRuns,
   openPluginCache,
   replacedMessage,
+  setCacheLayout,
   setCacheRoot,
+  setCacheRun,
   startCacheRun,
+  startCacheRunWithReport,
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
+import {
+  detectCacheLayout,
+  hasLegacyCacheFormat,
+  LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
+  PARTITIONED_PLUGIN_CACHE_DIR,
+  resolveCacheLayout,
+  writeFileIfChanged,
+  type CacheLayout,
+} from "./cache-layout"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -181,14 +195,21 @@ function findRootAncestor(node: Node): Node {
 
 /**
  * Deletes nodes whose root ancestor was not created/touched during sourcing (Gatsby semantics).
- * Stores with type and parent indexes (lazy stores) are checked without loading every node.
+ * Stores with type and parent indexes (lazy stores) are checked without loading every node, and
+ * stores that know the nodes' owners skip the nodes of stateful source plugins without loading
+ * them.
  */
-function deleteStaleNodes() {
+export function deleteStaleNodes() {
   const { nodesTouched, statefulSourcePlugins } = store.getState()
   const ds = getDataStore()
   const stale: Node[] = []
   const isStateful = (node: Node | undefined) =>
     !!node && statefulSourcePlugins.has(node.internal.owner ?? "")
+  /** true when the store knows the node's owner and it is stateful (nothing is read) */
+  const ownerIsStateful = (id: string) => {
+    const owner = statefulSourcePlugins.size ? ds.getNodeOwner?.(id) : undefined
+    return owner !== undefined && statefulSourcePlugins.has(owner)
+  }
   if (typeof ds.getNodeIdsByType === "function" && typeof ds.getNodeParent === "function") {
     const rootIdOf = (id: string) => {
       const seen = new Set<string>()
@@ -206,6 +227,7 @@ function deleteStaleNodes() {
       for (const id of ds.getNodeIdsByType(type)) {
         const rootId = rootIdOf(id)
         if (nodesTouched.has(rootId)) continue
+        if (ownerIsStateful(id) || (rootId !== id && ownerIsStateful(rootId))) continue
         const node = getNode(id)
         if (!node || isStateful(node) || isStateful(getNode(rootId))) continue
         stale.push(node)
@@ -255,7 +277,13 @@ function deleteOrphanSitePages() {
 function deleteCaches(cacheDir: string, other: string[] = []) {
   // (the plugin cache database is open: close it before deleting it)
   closeCaches()
-  for (const sub of [...other, "caches", ...DATABASE_FILES])
+  for (const sub of [
+    ...other,
+    "caches",
+    PARTITIONED_PLUGIN_CACHE_DIR,
+    LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
+    ...DATABASE_FILES,
+  ])
     fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
   // (the run's log was deleted with the database: the run starts again in the new one)
@@ -281,9 +309,10 @@ async function initDataStore(
   cacheDir: string,
 ): Promise<DataStore> {
   let ds: DataStore
-  if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir })
+  const { cacheLayout } = config
+  if (typeof config.datastore === "function") ds = await config.datastore({ cacheDir, cacheLayout })
   else if (config.datastore) ds = config.datastore
-  else ds = new LogFileDataStore({ cacheDir })
+  else ds = new LogFileDataStore({ cacheDir, segmented: cacheLayout === "partitioned" })
   setDataStore(ds)
   return ds
 }
@@ -383,9 +412,12 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // plugins, Vite or the build can write to public/.
   const publicDirMissing = isMissingOrEmpty(publicDir)
   // (before plugins use the cache: plugin caches written by an earlier run)
-  const pluginCacheExisted = ["caches", "caches.sqlite"].some((sub) =>
-    fs.existsSync(path.join(cacheDir, sub)),
-  )
+  const pluginCacheExisted = [
+    "caches",
+    "caches.sqlite",
+    PARTITIONED_PLUGIN_CACHE_DIR,
+    LEGACY_PARTITIONED_PLUGIN_CACHE_DIR,
+  ].some((sub) => fs.existsSync(path.join(cacheDir, sub)))
   const cacheIncomplete = publicDirMissing && (pluginCacheExisted || fs.existsSync(metaFile))
 
   if (process.cwd() !== directory) process.chdir(directory)
@@ -395,6 +427,11 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
   fs.mkdirSync(cacheDir, { recursive: true })
+  // the plugin cache is opened before gatsby-config is loaded: in the layout an earlier run left
+  // (switched below when gatsby-config asks for another one)
+  const previousLayout = detectCacheLayout(cacheDir)
+  const legacyFormat = hasLegacyCacheFormat(cacheDir)
+  setCacheLayout(previousLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
   // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs; its database is
   // deleted when it is damaged)
@@ -402,9 +439,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState), except those of gatsby build's query workers and of
-  // its queries in the main thread (withPermanentCacheWrites). A damaged database is replaced
+  // its queries in the main thread (withPermanentCacheWrites: the partitioned layout keeps them out
+  // of a run file it discards). A damaged database (the single layout's caches.sqlite) is replaced
   // here, before plugins and query workers use it.
-  const { reverted, replaced } = startCacheRun()
+  const { reverted, replaced } = startCacheRunWithReport()
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
@@ -419,6 +457,23 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.info(
       `Reverted ${reverted} plugin cache ${entries} written after the last run that saved its nodes`,
     )
+  }
+  // another layout keeps its files elsewhere: switching starts with an empty cache (the build state
+  // of the other layout is not trusted either, see openBuildState). So does an earlier format of
+  // the partitioned plugin cache: its nodes would not match the new, empty plugin cache.
+  const layoutSwitched =
+    (!!previousLayout && previousLayout !== config.cacheLayout) ||
+    (legacyFormat && config.cacheLayout === "partitioned")
+  if (layoutSwitched || config.cacheLayout !== getCacheLayout()) {
+    if (layoutSwitched)
+      reporter.info(
+        previousLayout === config.cacheLayout
+          ? `The "${config.cacheLayout}" cache layout's format changed – deleting the cache`
+          : `Using the "${config.cacheLayout}" cache layout – deleting the cache`,
+      )
+    setCacheLayout(config.cacheLayout)
+    // (also when nothing was detected: the plugin cache opened above)
+    deleteCaches(cacheDir, layoutSwitched ? ["data"] : [])
   }
   await apiRunnerNode("onPreInit", {})
 
@@ -437,8 +492,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.info(
       "We've detected an incomplete cache (public is missing or empty) – deleting the cache",
     )
-  const cacheDeleted = keyChanged || cacheIncomplete
-  if (cacheDeleted) deleteCaches(cacheDir, ["data"])
+  if (keyChanged || cacheIncomplete) deleteCaches(cacheDir, ["data"])
+  const cacheDeleted = layoutSwitched || keyChanged || cacheIncomplete
   // like Gatsby, for both commands: develop writes nothing to public/, and an empty public/ would
   // delete the cache on every start. (after the deletion, so a run that stops before it still finds
   // the cache incomplete)
@@ -456,7 +511,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
         "default logfile store or SQLite) or run `gatsby clean` before each run.",
     )
   const cacheRestored =
-    previousKey === cacheKey && !cacheIncomplete && ds.load ? await ds.load() : false
+    previousKey === cacheKey && !cacheDeleted && ds.load ? await ds.load() : false
   // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
   // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
   // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby
@@ -485,7 +540,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   startSitePageNodes({ cacheDir, restored: cacheRestored })
   fs.rmSync(generationFile(cacheDir), { force: true })
   setInferenceBaseline(restoredGeneration ? readInferenceState(cacheDir) : undefined)
-  fs.writeFileSync(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
+  writeFileIfChanged(metaFile, JSON.stringify({ cacheKey, version: LITTLE_GATSBY_VERSION }))
   // Like Gatsby: an empty .cache/fragments on every run. Plugins write the fragments the current
   // data needs (e.g. in onPreExtractQueries); stale ones – from removed plugins, older plugin
   // versions or a previous Gatsby build – would be extracted too (and conflict).
@@ -588,25 +643,33 @@ export async function bootstrapWorker(options: {
   renderer?: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes?: boolean
+  /** the main thread's plugin cache run (partitioned layout): the worker writes into its file */
+  cacheRun?: number
+  /** the main thread's cache layout (the plugin cache is opened before gatsby-config is loaded) */
+  cacheLayout?: CacheLayout
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
   registerGatsbyModuleHooks({ build: true })
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
+  setCacheLayout(options.cacheLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
   // (the main thread only starts workers when it could open the plugin cache: a worker that keeps
   // its entries in memory would not see the main thread's – it fails to start instead)
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
-  // (the worker's plugin cache writes are permanent once written, not logged: it can't write nodes,
-  // so its queries' writes are derived from the nodes the main thread persisted for it, which a
-  // failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit and
-  // createSchemaCustomization write what the main thread's wrote before those nodes were persisted,
-  // from the same remote state unless that changed in between: gatsby-source-wordpress stores the
-  // md5 of the remote schema, which decides between a full and a delta fetch next time. A
-  // successful build kept such a write before too, and Gatsby's workers write it to its cache.)
+  // (the worker's plugin cache writes are permanent once written, not logged: it can't write
+  // nodes, so its queries' writes are derived from the nodes the main thread persisted for it,
+  // which a failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit and
+  // createSchemaCustomization write what the main thread's wrote before those nodes were
+  // persisted, from the same remote state unless that changed in between: gatsby-source-wordpress
+  // stores the md5 of the remote schema, which decides between a full and a delta fetch next time.
+  // A successful build kept such a write before too, and Gatsby's workers write it to its cache.
+  // The partitioned layout writes them into the main thread's run file, tagged permanent: see
+  // RunFilesBackend.)
+  setCacheRun(options.cacheRun)
   const quiet = reporter.silent
   reporter.silent = true
   try {
@@ -658,24 +721,31 @@ export async function persistState(generation?: string) {
   // (the plugin cache writes made before persist() is called become permanent with its nodes; what
   // a run writes later is reverted by the next start unless a later persistState commits it)
   await commitCacheRun(() => getDataStore().persist?.())
+  // (the end of a build or of develop: no query workers are running)
+  mergeCacheRuns()
   if (cacheDir) writeSitePageRecord(cacheDir)
   if (generation) {
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
-    writeInferenceState(cacheDir, generation)
+    writeInferenceState(cacheDir)
     fs.writeFileSync(generationFile(cacheDir), generation)
   }
 }
 
+/**
+ * Read only with a restored marker. Written before the marker and removed with it (the marker is
+ * removed when a run starts): it belongs to the nodes the marker vouches for. (Without the
+ * generation, which would change the file with every build.)
+ */
 function readInferenceState(cacheDir: string): Map<string, TypeMetadata> | undefined {
   try {
     const state = v8.deserialize(fs.readFileSync(inferenceStateFile(cacheDir)))
-    if (state?.version === INFERENCE_STATE_VERSION && state.generation === restoredGeneration)
+    if (state?.version === INFERENCE_STATE_VERSION)
       return state.metadata as Map<string, TypeMetadata>
   } catch {}
   return undefined
 }
 
-function writeInferenceState(cacheDir: string, generation: string) {
+function writeInferenceState(cacheDir: string) {
   const file = inferenceStateFile(cacheDir)
   const metadata = getInferenceMetadata()
   if (!metadata) {
@@ -685,10 +755,7 @@ function writeInferenceState(cacheDir: string, generation: string) {
   // without the types that changed after the schema was built (e.g. SitePage)
   const changed = getChangedNodeTypes()
   const valid = new Map([...metadata].filter(([type]) => !changed.has(type)))
-  fs.writeFileSync(
-    file,
-    v8.serialize({ version: INFERENCE_STATE_VERSION, generation, metadata: valid }),
-  )
+  writeFileIfChanged(file, v8.serialize({ version: INFERENCE_STATE_VERSION, metadata: valid }))
 }
 
 export { emitter, getCache }
