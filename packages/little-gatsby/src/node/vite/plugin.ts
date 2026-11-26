@@ -16,6 +16,8 @@ import { runtimeDir } from "./paths"
 import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
+import { getDataStore } from "../datastore"
+import type { DataStore } from "../datastore/types"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -129,6 +131,18 @@ export function scanJsxInJsPlugin(
   }
 }
 
+/**
+ * `api` of the `little-gatsby` Vite plugin: for other Vite plugins of the same server (e.g. a
+ * devtools panel), which reach the running instance this way without resolving the package (sites
+ * install it as `gatsby`).
+ */
+export interface LittleGatsbyVitePluginApi {
+  /** increases when a member is added */
+  apiVersion: 1
+  /** the datastore of this process (the configured one once bootstrap ran) */
+  getDataStore(): DataStore
+}
+
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
@@ -140,6 +154,7 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   return {
     name: "little-gatsby",
     enforce: "pre",
+    api: { apiVersion: 1, getDataStore } satisfies LittleGatsbyVitePluginApi,
     configResolved(config) {
       isServe = config.command === "serve"
     },

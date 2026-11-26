@@ -11,8 +11,11 @@ export class NodeCache<V> {
   private young = new Map<string, V>()
   private old = new Map<string, V>()
   private readonly half: number
+  /** the most entries kept */
+  readonly max: number
 
   constructor(max: number) {
+    this.max = max
     this.half = Math.max(1, Math.ceil(max / 2))
   }
 

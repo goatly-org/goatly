@@ -30,6 +30,7 @@ import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
+import { localUrl } from "./local-url"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
 import {
@@ -704,6 +705,10 @@ export async function develop(options: DevelopOptions) {
     }
   }
   store.dispatch({ type: "SET_PROGRAM", payload: { port } })
+  const url = localUrl(host, port)
+  // (null in middleware mode: Vite DevTools builds links, e.g. its auth link, from it, else from
+  // Vite's default port)
+  vite.resolvedUrls = { local: [url], network: [] }
   const devServer: DevServer = {
     server: httpServer,
     vite,
@@ -730,7 +735,7 @@ export async function develop(options: DevelopOptions) {
   const viteVersion = (await import("vite")).version
   reporter.log("")
   reporter.success(
-    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
+    `You can now view your site in the browser:\n\n  ${url}\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  ${url}___graphql\n`,
   )
   reporter.info(`development server running on ${runtimeName} (Vite ${viteVersion})`)
   return devServer
