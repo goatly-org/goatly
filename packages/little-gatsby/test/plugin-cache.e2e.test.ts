@@ -396,7 +396,7 @@ export const query = graphql\`query ($skip: Int!) {
   })
 
   const file = () => path.join(site, ".cache/caches.sqlite")
-  const build = (run: string, settings = "") => {
+  const build = (run: string, settings = "", env: Record<string, string> = {}) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
       cwd: site,
       encoding: "utf8",
@@ -408,6 +408,7 @@ export const query = graphql\`query ($skip: Int!) {
         CACHE_PROBE_SETTINGS: settings,
         LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
         LITTLE_GATSBY_RENDER_WORKERS: "2",
+        ...env,
       },
     })
     return { status, output: stdout + stderr }
@@ -521,6 +522,33 @@ export const query = graphql\`query ($skip: Int!) {
     expect(next.output).not.toContain("plugin cache")
     expectPages("3")
     expect(resolvers("8")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+  })
+
+  it("deletes a damaged meta.sqlite with the run files at the start (partitioned layout)", () => {
+    const partitioned = { LITTLE_GATSBY_CACHE_LAYOUT: "partitioned" }
+    // (switches the layout: deletes the cache)
+    const cold = build("9", "", partitioned)
+    expect(cold.status, cold.output).toBe(0)
+    const lsm = path.join(site, ".cache/caches-lsm")
+    expect(fs.readdirSync(lsm).filter((f) => f.startsWith("run-")).length).toBeGreaterThan(0)
+    fs.writeFileSync(path.join(lsm, "meta.sqlite"), crypto.randomBytes(8192))
+    const { status, output } = build("10", "", partitioned)
+    expect(status, output).toBe(0)
+    expect(occurrences(output, deletedWarning), output).toBe(1)
+    expect(output).toContain(
+      `${deletedWarning}, plugins compute what they had cached again: file is not a database`,
+    )
+    expect(output).not.toContain("The plugin cache could not be opened")
+    // (the query workers use the new files)
+    expect(resolvers("10")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectPages()
+    expect(
+      fs.readdirSync(path.join(site, ".cache")).filter((f) => f.startsWith("caches.sqlite")),
+    ).toEqual([])
+    const warm = build("11", "", partitioned)
+    expect(warm.status, warm.output).toBe(0)
+    expect(resolvers("11")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toContain("plugin cache")
   })
 })
 

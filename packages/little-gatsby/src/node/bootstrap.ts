@@ -442,8 +442,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState), except those of gatsby build's query workers and of
   // its queries in the main thread (withPermanentCacheWrites: the partitioned layout keeps them out
-  // of a run file it discards). A damaged database (the single layout's caches.sqlite) is replaced
-  // here, before plugins and query workers use it.
+  // of a run file it discards). A damaged database (caches.sqlite, or the partitioned layout's
+  // meta.sqlite with its run files) is replaced here, before plugins and query workers use it.
   const { reverted, replaced } = startCacheRunWithReport()
 
   let activity: ReturnType<typeof reporter.activityTimer>

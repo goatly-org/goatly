@@ -285,6 +285,35 @@ describe("plugin cache backend", () => {
     expect(await cache.getCache("plugin-a").get(150)).toEqual(updated[150])
   })
 
+  it("replaces a database damaged again in a later run of the same process right away", async () => {
+    const values = await damagedDatabase(150)
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
+    const a = cache.getCache("plugin-a")
+    expect(await a.get(150)).toBeUndefined()
+    for (const [i, value] of values.entries()) await a.set(i, value)
+    await cache.commitCacheRun()
+    // the next build of this process (the programmatic API: the same connection) finds the new
+    // database damaged too (checkpointed first: the WAL holds the newest pages)
+    const db = cache.openBuiltinSqlite(file())!
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
+    const at = fs.readFileSync(file()).indexOf(values[150])
+    expect(at).toBeGreaterThan(0)
+    damagePages(
+      file(),
+      () => crypto.randomBytes(4096),
+      (page) => page === Math.floor(at / 4096) + 1,
+    )
+    expect(cache.startCacheRunWithReport()).toEqual({ reverted: 0 })
+    cache.releaseCaches()
+    expect(await a.get(150)).toBeUndefined()
+    expect(warn.mock.calls).toEqual([
+      [cache.replacedMessage("database disk image is malformed")],
+      [cache.replacedMessage("database disk image is malformed")],
+    ])
+    expect(fs.existsSync(marker())).toBe(false)
+  })
+
   it("reads a later write of a key the damaged database took, a miss when it was dropped (query workers have it open)", async () => {
     const values = await damagedDatabase(150)
     cache.startCacheRun()

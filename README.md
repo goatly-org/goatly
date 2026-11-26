@@ -375,7 +375,12 @@ What the layout changes:
   least a quarter of the next older one's size), so a build sometimes rewrites a few small files
   and, rarely (once the plugin cache grew by about a quarter), the whole plugin cache. A listed file
   that is missing or damaged (e.g. a sync that stopped halfway) turns its entries and those of older
-  files into misses, with a warning: plugins then do that work again.
+  files into misses, with a warning: plugins then do that work again. A damaged `meta.sqlite` is
+  deleted with the run files at the next start, with a warning: that build has an empty plugin cache
+  (its layer carries the whole new plugin cache), as when the `"single"` layout's database is
+  damaged. A new run never takes over a file that a lost or rolled-back `meta.sqlite` left behind (it
+  is deleted), and a read that fails is a miss, as in the `"single"` layout; writes a damaged run
+  file rejects are dropped with a warning.
 - **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
   split into partition files of about 256 KB (at least 64 per map). A partition file is named after
   its content and written only when the content changed; a small `head.json` is written last and
@@ -525,8 +530,13 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   beyond). When it can't be opened for another reason (permissions, a directory in its place), the
   entries are kept in memory and the page queries run in the main thread, with a warning on every run
   until the cause is fixed. (That is the default `"single"` layout's database: with
-  [`cacheLayout: "partitioned"`](#cachelayout-partitioned) each build writes a file of its own, and a
-  missing or damaged one turns its entries and those of older files into misses.)
+  [`cacheLayout: "partitioned"`](#cachelayout-partitioned) each build writes a file of its own, a
+  missing or damaged one turns its entries and those of older files into misses, and a damaged
+  `meta.sqlite`, which lists the files, is deleted with them at the next start.) The nodes are kept
+  in each of these cases: a source plugin that lost its sync token fetches everything, and stale
+  nodes are deleted as usual, except those of a plugin with `enableStatefulSourceNodes`. Such a
+  plugin keeps the nodes of what was deleted remotely since that token, until `gatsby clean`: run it
+  after such a warning on a site that uses one.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose

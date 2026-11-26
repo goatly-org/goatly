@@ -32,13 +32,18 @@ import { partitionHash } from "./utils/partition-hash"
  * misses beyond): SQLite rejects every statement of a batch after the first damaged page, and the
  * thread must not read back the older values the database still has (the other threads do; in
  * `gatsby build` they are resolver memos, see `withPermanentCacheWrites`, and the main thread runs
- * the page queries itself when it holds such writes before the workers start). (This is the single
- * layout's caches.sqlite: the partitioned layout leaves out a listed run file that is missing or
- * damaged, see `RunFilesBackend`.)
+ * the page queries itself when it holds such writes before the workers start). (That is the single
+ * layout's caches.sqlite. The partitioned layout leaves out a listed run file that is missing or
+ * damaged, deletes a damaged meta.sqlite with the run files when the next run starts, and a read
+ * that fails is a miss there too, see `RunFilesBackend`.)
  * When the database cannot be opened for another reason (permissions, a directory in its place …),
  * the entries are kept in memory instead, with a warning, on every run until that is fixed: correct
  * within the thread, but neither persisted nor shared with the other threads – the page queries
  * then run in the main thread, and a query worker that cannot open it fails to start.
+ * The nodes stay in each of these cases (and when a partitioned run file is lost): a source plugin
+ * that misses its sync token fetches everything, and stale-node deletion removes what it no longer
+ * creates, except for a plugin with `enableStatefulSourceNodes`. That one keeps the nodes of what
+ * was deleted remotely since the lost token, until `gatsby clean`.
  *
  * Between threads and processes: a thread sees the writes of the others once they are committed
  * (all its decoded values are dropped whenever another connection has committed: `PRAGMA
@@ -1043,7 +1048,18 @@ class MemoryBackend implements CacheBackend {
  *   into a new file and deleted. A merge into the base (a rewrite of the whole cache) only happens
  *   once newer files reach about a quarter of it.
  * - a listed file that is missing or damaged (a torn copy of `.cache`) is left out with the older
- *   files, so no outdated value is read: their keys are misses, and the next merge unlists them.
+ *   files, so no outdated value is read: their keys are misses, and the next merge unlists them
+ *   once the main thread found it (one only query workers read stays listed until then).
+ * - a damaged `meta.sqlite` (SQLITE_CORRUPT, SQLITE_NOTADB when it is opened or the run starts: the
+ *   start reads all of it) is deleted by the start, with the run files (without the manifest it is
+ *   unknown which were committed): the run begins with an empty plugin cache, as when the single
+ *   database is replaced. A new run id never takes over a file left by a manifest that is gone or
+ *   went back: that file is deleted. A read that fails is a miss (e.g. a damaged page of the run's
+ *   own file, a failing disk), and a batch the run's file rejects is dropped with a warning: unlike
+ *   the single database, the thread keeps no unsaved writes, so it may read older values of those
+ *   keys (only in that run: once committed, a damaged file is left out like any other). (Emptied or
+ *   deleted by something else, the run's own file reads as one not written yet once it is opened
+ *   again: older values.)
  * - the threads share the run's file (busy timeout), with a rollback journal: no `-wal`/`-shm`
  *   files, and the `-journal` of a write is deleted at its commit.
  */
@@ -1053,6 +1069,9 @@ const MERGE = { maxFiles: 12, ratio: 4 }
 export function setMergePolicy(policy?: Partial<typeof MERGE>) {
   Object.assign(MERGE, { maxFiles: 12, ratio: 4 }, policy)
 }
+
+/** the manifest: the run files (`files`) and run ids (`cache_runs`) */
+const MANIFEST = "meta.sqlite"
 
 /** (1: run files) the version of `meta.sqlite`: files of another version are not listed any more */
 const MANIFEST_VERSION = 1
@@ -1196,13 +1215,19 @@ class OpenRun {
     readonly file: string,
   ) {}
 
-  /** opens the file when it exists (checked again once `stale`), whether it is open */
+  /**
+   * opens the file when it exists (checked again once `stale`), whether it is open. Throws when it
+   * can't be opened (e.g. damaged: tried again by the next read, not taken for a missing file)
+   */
   private open(): boolean {
     if (this.db) return true
     if (!this.stale) return false
-    this.stale = false
-    if (!fs.existsSync(this.file)) return false
+    if (!fs.existsSync(this.file)) {
+      this.stale = false
+      return false
+    }
     this.connect()
+    this.stale = false
     return true
   }
 
@@ -1324,7 +1349,13 @@ class OpenRun {
 
   /** whether another connection wrote to the file since the last call (a new file counts) */
   othersCommitted(): boolean {
-    if (!this.db) return this.open()
+    if (!this.db)
+      try {
+        return this.open()
+      } catch {
+        // (as if it changed: the reads that follow are misses)
+        return true
+      }
     let version: number
     try {
       version = readVersion(this.dataVersionStmt!)
@@ -1542,10 +1573,13 @@ class RunFilesBackend extends BufferedBackend {
   }
 
   // (the row first, the file later: a start that deletes the files of runs that did not commit
-  // never misses one being created)
+  // never misses one being created. A file the new id names is not one of this manifest's runs: a
+  // manifest that is gone or went back left it (a torn copy of `.cache`, a power loss), and the run
+  // must not take its writes for its own)
   protected override newRun(): number {
     const run = super.newRun()
     this.stmts.insert.run(run, runFileName(run))
+    removeRunFile(path.join(this.dir, runFileName(run)))
     return run
   }
 
@@ -1729,7 +1763,12 @@ class RunFilesBackend extends BufferedBackend {
       try {
         return this.lookup(name, key)
       } catch (e) {
-        if (!(e instanceof MissingFile)) throw e
+        if (!(e instanceof MissingFile)) {
+          // a miss, not an error for the plugin, as with the single database: e.g. a damaged page
+          // of the run's own file (not a value of an older file, which the failed one may hide)
+          warnReadFailure(e)
+          return undefined
+        }
         // merged by another process (maybe again since): listed anew. Missing or damaged in a
         // current list (e.g. a torn copy): left out with the older files, their keys are misses.
         if (!this.refresh()) this.markLost(e.file)
@@ -2003,13 +2042,17 @@ let warnedOpenFailure = false
 
 /**
  * the database could not be opened (permissions, a directory in its place …, or it is damaged and
- * could not be deleted): warns once (a query worker fails to start instead)
+ * could not be deleted): warns once (a query worker fails to start instead). `damaged`: the next
+ * start deletes it.
  */
-function warnOpenFailure(error: string) {
+function warnOpenFailure(error: string, damaged = false) {
   if (warnedOpenFailure || !isMainThread) return
   warnedOpenFailure = true
+  const until = damaged
+    ? "until the next start deletes it"
+    : "on every run until the cause is fixed"
   reporter.warn(
-    `The plugin cache could not be opened, cache entries are kept in memory and not saved (on every run until the cause is fixed): ${error}`,
+    `The plugin cache could not be opened, cache entries are kept in memory and not saved (${until}): ${error}`,
   )
 }
 
@@ -2026,9 +2069,11 @@ function getBackend(rootDir: string, report = true): CacheBackend {
     backend = openBackend(rootDir)
     backends.set(rootDir, backend)
     if (report && backend instanceof MemoryBackend) {
-      // (a damaged database is left as it is: other threads and processes may have it open)
-      if (backend.damaged) recordDamage(rootDir, backend.error)
-      else warnOpenFailure(backend.error)
+      // (a damaged database is left as it is: other threads and processes may have it open. The
+      // partitioned layout's start finds a damaged meta.sqlite itself: no marker)
+      if (backend.damaged && getEffectiveLayout() !== "partitioned")
+        recordDamage(rootDir, backend.error)
+      else warnOpenFailure(backend.error, backend.damaged)
     }
   }
   return backend
@@ -2042,7 +2087,7 @@ function openBackend(rootDir: string): CacheBackend {
       const dir = path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR)
       fs.mkdirSync(dir, { recursive: true })
       db = openWritable(
-        path.join(dir, "meta.sqlite"),
+        path.join(dir, MANIFEST),
         "DELETE",
         ["cache_runs", "files"],
         MANIFEST_VERSION,
@@ -2050,25 +2095,42 @@ function openBackend(rootDir: string): CacheBackend {
       return new RunFilesBackend(dir, db)
     }
     db = openWritable(path.join(rootDir, DATABASE), "WAL")
-    // (its statements fail e.g. for a file that is not a database: opening it succeeds)
+    // (preparing its statements fails when the schema is damaged: a file that is not a database
+    // fails in openWritable already)
     return new SqliteBackend(db, rootDir)
   } catch (e) {
     try {
       db?.close()
     } catch {}
-    // (caches.sqlite / caches-lsm is left as it is. Damaged: only the single layout's database is
-    // replaced, see `startCacheRun`)
-    return new MemoryBackend(
-      errorMessage(e),
-      getEffectiveLayout() !== "partitioned" && isDamagedDatabaseError(e),
-    )
+    // (caches.sqlite / meta.sqlite is left as it is. Damaged: replaced by the next start, see
+    // `startCacheRunWithReport`)
+    return new MemoryBackend(errorMessage(e), isDamagedDatabaseError(e))
   }
 }
 
 /**
+ * Deletes the partitioned plugin cache's files in `dir`: the run files first, `meta.sqlite` last (a
+ * deletion that fails part way leaves the damaged manifest for the next start, not a new one next
+ * to files it doesn't list). Returns the error when one could not be deleted.
+ */
+function deleteRunFiles(dir: string): unknown {
+  // (its journal before it: a journal left next to a new manifest would be applied to it)
+  const manifest = SQLITE_FILE_SUFFIXES.map((suffix) => MANIFEST + suffix).reverse()
+  try {
+    for (const name of fs.readdirSync(dir))
+      if (!manifest.includes(name))
+        fs.rmSync(path.join(dir, name), { recursive: true, force: true })
+    for (const name of manifest) fs.rmSync(path.join(dir, name), { force: true })
+  } catch (e) {
+    return e ?? new Error("could not delete the plugin cache")
+  }
+  return undefined
+}
+
+/**
  * Closes the backend of `rootDir` and deletes its database, the WAL and the damage marker (at the
- * start of a run, before plugins and query workers use it). Returns false when the files could not
- * be deleted (warned).
+ * start of a run, before plugins and query workers use it), in the partitioned layout its run files
+ * and meta.sqlite. Returns false when the files could not be deleted (warned).
  */
 function deleteDatabase(rootDir: string, damage: string): boolean {
   try {
@@ -2077,7 +2139,10 @@ function deleteDatabase(rootDir: string, damage: string): boolean {
   backends.delete(rootDir)
   // (a new connection can't tell what the old database held)
   lruGeneration++
-  const notDeleted = deleteDatabaseFiles(rootDir)
+  let notDeleted: unknown
+  if (getEffectiveLayout() === "partitioned") {
+    notDeleted = deleteRunFiles(path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR))
+  } else notDeleted = deleteDatabaseFiles(rootDir)
   if (notDeleted === undefined) return true
   reporter.warn(
     `The plugin cache is damaged (${damage}) and could not be deleted, the cache entries it can't read are treated as missing: ${errorMessage(notDeleted)}`,
@@ -2323,16 +2388,18 @@ export interface CacheRunStart {
 /**
  * Starts the run of the plugin caches in the current cache root (main thread, before plugins and
  * query workers use them): reverts what was written and never committed, then logs this run's
- * writes until `commitCacheRun`. A damaged database (the single layout's caches.sqlite: recorded
- * by a thread that found it damaged, or it can't be opened or reverted because it is) is deleted
- * first and created again: the run's other threads don't use it yet. (A process running next to
- * this one keeps the deleted file, as when bootstrap deletes the caches.) Returns what the caller
- * reports (once gatsby-config's reporter is set up).
+ * writes until `commitCacheRun`. A damaged database (caches.sqlite: recorded by a thread that found
+ * it damaged, or it can't be opened or reverted because it is; the partitioned layout's meta.sqlite:
+ * it can't be opened or started, and its run files go with it) is deleted first and created again:
+ * the run's other threads don't use it yet. (A process running next to this one keeps the deleted
+ * files, as when bootstrap deletes the caches.) Returns what the caller reports (once
+ * gatsby-config's reporter is set up).
  */
 export function startCacheRunWithReport(): CacheRunStart {
   // (the query workers of an earlier build in this process are gone)
   sharedWithWorkers = false
-  // (the partitioned layout leaves out damaged run files instead, see `RunFilesBackend`)
+  // (the partitioned layout's start reads all of the small meta.sqlite, and leaves out damaged run
+  // files: no marker, see `RunFilesBackend`)
   let damage = getEffectiveLayout() === "partitioned" ? undefined : recordedDamage(cacheRoot)
   if (damage === undefined) {
     try {
@@ -2348,7 +2415,7 @@ export function startCacheRunWithReport(): CacheRunStart {
     reverted = beginRun(backend)
   } catch (e) {
     // (still damaged: it could not be deleted)
-    if (backend instanceof MemoryBackend) warnOpenFailure(backend.error)
+    if (backend instanceof MemoryBackend) warnOpenFailure(backend.error, backend.damaged)
     else {
       backend.run = undefined
       warnRunFailure(e)
@@ -2365,7 +2432,8 @@ export function startCacheRun(): number {
 /**
  * Starts the run of `backend` (see `startCacheRunWithReport`) and returns the number of entries
  * reverted.
- * Throws when the single layout's database is damaged, other failures are warned about.
+ * Throws when the database is damaged (caches.sqlite, or meta.sqlite: the partitioned layout's start
+ * handles the run files' errors itself), other failures are warned about.
  */
 function beginRun(backend: CacheBackend): number {
   if (backend instanceof MemoryBackend) {
@@ -2377,7 +2445,7 @@ function beginRun(backend: CacheBackend): number {
   try {
     reverted = backend.startRun()
   } catch (e) {
-    if (backend instanceof SqliteBackend && isDamagedDatabaseError(e)) throw e
+    if (isDamagedDatabaseError(e)) throw e
     // (e.g. another process held the lock for longer than the busy timeout: the single layout's
     // writes are permanent once written then, the partitioned layout starts the run at the first
     // write)

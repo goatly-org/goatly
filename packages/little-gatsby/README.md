@@ -429,8 +429,13 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   beyond). When it can't be opened for another reason (permissions, a directory in its place), the
   entries are kept in memory and the page queries run in the main thread, with a warning on every run
   until the cause is fixed. (That is the default `"single"` layout's database: with
-  [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) each build writes a file of its own, and a
-  missing or damaged one turns its entries and those of older files into misses.)
+  [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) each build writes a file of its own, a
+  missing or damaged one turns its entries and those of older files into misses, and a damaged
+  `meta.sqlite`, which lists the files, is deleted with them at the next start.) The nodes are kept
+  in each of these cases: a source plugin that lost its sync token fetches everything, and stale
+  nodes are deleted as usual, except those of a plugin with `enableStatefulSourceNodes`. Such a
+  plugin keeps the nodes of what was deleted remotely since that token, until `gatsby clean`: run it
+  after such a warning on a site that uses one.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose

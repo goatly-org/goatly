@@ -999,6 +999,219 @@ describe("partitioned plugin cache", () => {
     expect(fs.readdirSync(lsm).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
   })
 
+  /** overwrites the pages of `file` (4 KB, numbered from 1 like SQLite's) that `which` selects */
+  const damagePages = (file: string, which: (page: number) => boolean) => {
+    const fd = fs.openSync(file, "r+")
+    try {
+      for (let page = 1; page <= fs.fstatSync(fd).size / 4096; page++)
+        if (which(page)) fs.writeSync(fd, Buffer.alloc(4096, 0xff), 0, 4096, (page - 1) * 4096)
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+  const meta = () => path.join(lsm, "meta.sqlite")
+  /** the single layout's database and damage marker (never written in this layout) */
+  const singleFiles = () => fs.readdirSync(dir).filter((f) => f.startsWith("caches.sqlite"))
+
+  for (const [damage, tear, error] of [
+    [
+      "not a database",
+      (file: string) => fs.writeFileSync(file, crypto.randomBytes(8192)),
+      "file is not a database",
+    ],
+    [
+      "truncated",
+      (file: string) => fs.truncateSync(file, Math.floor(fs.statSync(file).size / 2)),
+      "database disk image is malformed",
+    ],
+    [
+      "damaged in its pages",
+      (file: string) => damagePages(file, (page) => page > 1),
+      "database disk image is malformed",
+    ],
+  ] as const)
+    it(`replaces a meta.sqlite that is ${damage} when the run starts, with the run files`, async () => {
+      await build(async (c) => {
+        for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i))
+      })
+      await build(async (c) => {
+        await c.getCache("plugin").set("newer", 2)
+      })
+      // (and a run that did not commit)
+      const failed = await proc()
+      failed.startCacheRun()
+      await failed.getCache("plugin").set("uncommitted", 3)
+      failed.persistCaches()
+      failed.closeCaches()
+      expect(runFiles()).toHaveLength(3)
+      tear(meta())
+      const c = await proc()
+      const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+      // (reported by bootstrap, once gatsby-config's reporter is set up)
+      expect(c.startCacheRunWithReport()).toEqual({ reverted: 0, replaced: error })
+      expect(c.openPluginCache()).toEqual({ shared: true })
+      // (only the run's own file, created when it started)
+      expect(runFiles()).toEqual(["run-1.sqlite"])
+      for (const key of ["key-0", "newer", "uncommitted"])
+        expect(await c.getCache("plugin").get(key)).toBeUndefined()
+      // the query workers use the new files
+      const w = await worker(c)
+      await w.getCache("plugin").set("worker", 4)
+      w.persistCaches()
+      await c.getCache("plugin").set("key-0", "new")
+      await c.commitCacheRun()
+      c.mergeCacheRuns()
+      c.finishCaches()
+      const next = await proc()
+      const quiet = vi.spyOn(next.reporter, "warn").mockImplementation(() => {})
+      expect(next.startCacheRunWithReport()).toEqual({ reverted: 0 })
+      expect(await next.getCache("plugin").get("key-0")).toBe("new")
+      expect(await next.getCache("plugin").get("worker")).toBe(4)
+      expect(await next.getCache("plugin").get("key-1")).toBeUndefined()
+      expect(warn).not.toHaveBeenCalled()
+      expect(quiet).not.toHaveBeenCalled()
+      expect(singleFiles()).toEqual([])
+    })
+
+  it("leaves a damaged meta.sqlite opened outside the start to the next start, without a marker", async () => {
+    await build(async (c) => {
+      await c.getCache("plugin").set("key", 1)
+    })
+    fs.writeFileSync(meta(), crypto.randomBytes(8192))
+    // (opened without startCacheRun, e.g. again by the main thread during the run: other processes
+    // may have it open. A query worker fails to start instead)
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    expect(c.openPluginCache()).toEqual({ shared: false, error: "file is not a database" })
+    expect(warn.mock.calls).toEqual([
+      [
+        "The plugin cache could not be opened, cache entries are kept in memory and not saved (until the next start deletes it): file is not a database",
+      ],
+    ])
+    expect(runFiles()).toHaveLength(1)
+    expect(singleFiles()).toEqual([])
+    c.closeCaches()
+    c.setCacheRoot(dir)
+    expect(c.startCacheRunWithReport()).toEqual({ reverted: 0, replaced: "file is not a database" })
+    expect(runFiles()).toEqual(["run-1.sqlite"])
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it("a start ignores a damage marker of the single layout", async () => {
+    await build(async (c) => {
+      await c.getCache("plugin").set("key", 1)
+    })
+    fs.writeFileSync(path.join(dir, "caches.sqlite.damaged"), "database disk image is malformed")
+    const c = await proc()
+    expect(c.startCacheRunWithReport()).toEqual({ reverted: 0 })
+    expect(await c.getCache("plugin").get("key")).toBe(1)
+  })
+
+  it("leaves a damaged meta.sqlite to the next start when not all its files could be deleted", async () => {
+    await build(async (c) => {
+      await c.getCache("plugin").set("key", 1)
+    })
+    const [base] = runFiles()
+    fs.writeFileSync(meta(), crypto.randomBytes(8192))
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    // (e.g. on Windows, where another process has it open)
+    const rmSync = fs.rmSync
+    const rm = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.basename(String(target)) === base)
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${target}'`), {
+          code: "EBUSY",
+        })
+      rmSync(target, options)
+    })
+    // (not reported as deleted: the manifest stays, it lists the file)
+    expect(c.startCacheRunWithReport()).toEqual({ reverted: 0 })
+    rm.mockRestore()
+    expect(fs.readdirSync(lsm).sort()).toEqual(["meta.sqlite", base])
+    expect(warn.mock.calls.map(([text]) => text)).toEqual([
+      expect.stringMatching(
+        /^The plugin cache is damaged \(file is not a database\) and could not be deleted, .*: EBUSY/,
+      ),
+      "The plugin cache could not be opened, cache entries are kept in memory and not saved (until the next start deletes it): file is not a database",
+    ])
+    expect(c.openPluginCache()).toEqual({ shared: false, error: "file is not a database" })
+    c.closeCaches()
+    const next = await proc()
+    expect(next.startCacheRunWithReport()).toEqual({
+      reverted: 0,
+      replaced: "file is not a database",
+    })
+    expect(runFiles()).toEqual(["run-1.sqlite"])
+  })
+
+  for (const loss of ["deleted", "emptied", "rolled back"] as const)
+    it(`a new run never takes over a file left by a manifest that was ${loss}`, async () => {
+      await build(async (c) => {
+        await c.getCache("source").set("token", "v1")
+      })
+      const saved = fs.readFileSync(meta())
+      // a run sources a newer sync token, and stops before its nodes are saved
+      const failed = await proc()
+      failed.startCacheRun()
+      await failed.getCache("source").set("token", "v2")
+      failed.persistCaches()
+      failed.closeCaches()
+      // the run files stay: a torn copy or sync of .cache without the manifest, or the manifest
+      // back at its state after the first build (a power loss: it is written without fsync)
+      if (loss === "deleted") fs.rmSync(meta())
+      else if (loss === "emptied") fs.truncateSync(meta(), 0)
+      else fs.writeFileSync(meta(), saved)
+      // (a new manifest knows none of the files: a cold plugin cache)
+      const token = loss === "rolled back" ? "v1" : undefined
+      for (let i = 0; i < 3; i++)
+        await build(async (c) => {
+          expect(await c.getCache("source").get("token")).toBe(token)
+          await c.getCache("memo").set(`build-${i}`, i)
+        })
+    })
+
+  it("a read that fails is a miss, never a value of an older file", async () => {
+    await build(async (c) => {
+      for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i, 1))
+    })
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    c.startCacheRun()
+    for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i, 2))
+    c.persistCaches()
+    // the run's own file is damaged (a failing disk), opened again by the next read
+    c.finishCaches()
+    const own = runFiles().find((f) => !committedFiles().includes(f))!
+    const readAll = async () => {
+      const read = await Promise.allSettled(
+        Array.from({ length: 300 }, (_, i) => c.getCache("plugin").get(`key-${i}`)),
+      )
+      expect(read.filter((r) => r.status === "rejected")).toEqual([])
+      return read.map((r) => (r as PromiseFulfilledResult<unknown>).value)
+    }
+    damagePages(path.join(lsm, own), (page) => page >= 6 && page % 4 === 2)
+    const values = await readAll()
+    const misses = values.filter((v) => v === undefined).length
+    expect(misses).toBeGreaterThan(0)
+    expect(misses).toBeLessThan(300)
+    for (const [i, v] of values.entries()) if (v !== undefined) expect(v).toEqual(value(i, 2))
+    expect(warn.mock.calls).toEqual([
+      [
+        "The plugin cache could not be read, cache entries are treated as missing: database disk image is malformed",
+      ],
+    ])
+    // a file whose schema can't be read, or that can't be opened any more: misses on every read
+    c.finishCaches()
+    const schema = fs.readFileSync(path.join(lsm, own))
+    schema.fill(0xff, 100, 4096)
+    fs.writeFileSync(path.join(lsm, own), schema)
+    expect(await readAll()).toEqual(Array(300).fill(undefined))
+    c.finishCaches()
+    fs.writeFileSync(path.join(lsm, own), crypto.randomBytes(8192))
+    expect(await readAll()).toEqual(Array(300).fill(undefined))
+    expect(await readAll()).toEqual(Array(300).fill(undefined))
+  })
+
   it("keeps the entries in memory when the directory can't be used", async () => {
     const c = await proc()
     vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
