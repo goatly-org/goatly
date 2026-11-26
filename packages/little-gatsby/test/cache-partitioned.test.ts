@@ -258,275 +258,6 @@ describe("partitioned plugin cache", () => {
     expect(fs.existsSync(file)).toBe(false)
   })
 
-  it("a start keeps what query workers and scopes wrote in a run that did not commit", async () => {
-    await build(async (c) => {
-      await c.getCache("source").set("token", "v1")
-      for (let i = 0; i < 700; i++) await c.getCache("remark").set(`ast-${i}`, value(i, 1))
-    })
-    const failed = await proc()
-    failed.startCacheRun()
-    const remark = failed.getCache("remark")
-    await failed.getCache("source").set("token", "v2")
-    // (buffered when the scope starts: logged)
-    await remark.set("ast-0", value(0, 2))
-    await failed.withPermanentCacheWrites(async () => {
-      // (more than a batch: the write-behind writes inside the scope)
-      for (let i = 1; i <= 600; i++) await remark.set(`ast-${i}`, value(i, 2))
-    })
-    // overlapping scopes: permanent until the last one has ended
-    let endFirst!: () => void
-    let endSecond!: () => void
-    const first = failed.withPermanentCacheWrites(() => new Promise<void>((r) => (endFirst = r)))
-    const second = failed.withPermanentCacheWrites(() => new Promise<void>((r) => (endSecond = r)))
-    await remark.del("ast-601")
-    endFirst()
-    await first
-    await remark.set("ast-602", value(602, 2))
-    endSecond()
-    await second
-    // (a scope that throws: its writes are permanent too)
-    await expect(
-      failed.withPermanentCacheWrites(async () => {
-        await remark.set("ast-603", value(603, 2))
-        throw new Error("query failed")
-      }),
-    ).rejects.toThrow("query failed")
-    await remark.set("ast-604", value(604, 2))
-    const w = await worker(failed)
-    await w.getCache("remark").set("ast-605", value(605, 2))
-    w.finishCaches()
-    // (the write-behind wrote them, then the process was killed before its nodes were persisted)
-    failed.persistCaches()
-
-    const next = await proc()
-    // (the token, ast-0 and ast-604: logged)
-    expect(next.startCacheRun()).toBe(3)
-    const kept = next.getCache("remark")
-    expect(await next.getCache("source").get("token")).toBe("v1")
-    expect(await kept.get("ast-0")).toEqual(value(0, 1))
-    for (let i = 1; i <= 600; i++) expect(await kept.get(`ast-${i}`)).toEqual(value(i, 2))
-    expect(await kept.get("ast-601")).toBeUndefined()
-    expect(await kept.get("ast-602")).toEqual(value(602, 2))
-    expect(await kept.get("ast-603")).toEqual(value(603, 2))
-    expect(await kept.get("ast-604")).toEqual(value(604, 1))
-    expect(await kept.get("ast-605")).toEqual(value(605, 2))
-    // (copied into the starting run's file: no other file is created)
-    expect(runFiles().sort()).toEqual(["run-1.sqlite", `run-${next.getCacheRun()}.sqlite`])
-    await next.commitCacheRun()
-    next.finishCaches()
-    const after = await proc()
-    expect(after.startCacheRun()).toBe(0)
-    expect(await after.getCache("remark").get("ast-605")).toEqual(value(605, 2))
-  })
-
-  it("keeps a key when all the run's writes of it were permanent, a reset() when its first was", async () => {
-    await build(async (c) => {
-      for (const name of ["a", "b", "c", "d"]) await c.getCache(name).set("old", "v1")
-      for (const key of ["logged-first", "permanent-first", "deleted"])
-        await c.getCache("a").set(key, "v1")
-    })
-    const failed = await proc()
-    failed.startCacheRun()
-    const permanently = (fn: () => Promise<unknown>) => failed.withPermanentCacheWrites(fn)
-    const a = failed.getCache("a")
-    // (as with the undo log: the key goes back to its state before the run)
-    await a.set("logged-first", "logged")
-    await permanently(() => a.set("logged-first", "permanent"))
-    // (unlike the undo log, which keeps the permanent value: lost)
-    await permanently(() => a.set("permanent-first", "permanent"))
-    await a.set("permanent-first", "logged")
-    await permanently(() => a.del("deleted"))
-    // a logged reset, then a permanent one: not kept, the writes after them are
-    await failed.getCache("b").reset()
-    await permanently(async () => {
-      await failed.getCache("b").reset()
-      await failed.getCache("b").set("new", "permanent")
-    })
-    // a permanent reset, then a logged one: kept
-    await permanently(() => failed.getCache("c").reset())
-    await failed.getCache("c").reset()
-    failed.persistCaches()
-
-    const next = await proc()
-    // (a's logged-first and permanent-first, b's reset)
-    expect(next.startCacheRun()).toBe(3)
-    expect(await next.getCache("a").get("logged-first")).toBe("v1")
-    expect(await next.getCache("a").get("permanent-first")).toBe("v1")
-    expect(await next.getCache("a").get("deleted")).toBeUndefined()
-    expect(await next.getCache("b").get("old")).toBe("v1")
-    expect(await next.getCache("b").get("new")).toBe("permanent")
-    expect(await next.getCache("c").get("old")).toBeUndefined()
-    expect(await next.getCache("d").get("old")).toBe("v1")
-  })
-
-  it("keeps the permanent writes of several runs that did not commit, the later ones winning", async () => {
-    await build(async (c) => {
-      await c.getCache("a").set("key", "v1")
-      await c.getCache("b").set("old", "v1")
-    })
-    const failed = await proc()
-    failed.startCacheRun()
-    const w1 = await worker(failed)
-    await w1.getCache("a").set("key", "first")
-    await w1.getCache("a").set("only-first", "first")
-    await w1.getCache("b").set("first", "first")
-    w1.finishCaches()
-    // a persist that failed: the first run is not committed, the next one starts
-    await expect(
-      failed.commitCacheRun(async () => {
-        throw new Error("disk full")
-      }),
-    ).rejects.toThrow("disk full")
-    const w2 = await worker(failed)
-    await w2.getCache("a").set("key", "second")
-    // (also hides what was kept of the first run)
-    await w2.getCache("b").reset()
-    w2.finishCaches()
-    failed.closeCaches()
-
-    const next = await proc()
-    expect(next.startCacheRun()).toBe(0)
-    expect(await next.getCache("a").get("key")).toBe("second")
-    expect(await next.getCache("a").get("only-first")).toBe("first")
-    expect(await next.getCache("b").get("first")).toBeUndefined()
-    expect(await next.getCache("b").get("old")).toBeUndefined()
-    // what a start kept is kept again when its run fails too
-    const w3 = await worker(next)
-    await w3.getCache("a").set("third", "third")
-    w3.finishCaches()
-    next.closeCaches()
-    const last = await proc()
-    expect(last.startCacheRun()).toBe(0)
-    expect(await last.getCache("a").get("key")).toBe("second")
-    expect(await last.getCache("a").get("third")).toBe("third")
-  })
-
-  it("keeps nothing of a run older than a committed file, which may have newer values", async () => {
-    const a = await proc()
-    a.startCacheRun()
-    const w = await worker(a)
-    await w.getCache("plugin").set("key", "a")
-    w.finishCaches()
-    // b's start fails, so it doesn't discard a's run: b starts its run at the first write
-    const { DatabaseSync } = require("node:sqlite")
-    const meta = new DatabaseSync(path.join(lsm, "meta.sqlite"))
-    meta.exec("CREATE TRIGGER fail BEFORE INSERT ON cache_runs BEGIN SELECT RAISE(ABORT, 'x'); END")
-    const b = await proc()
-    vi.spyOn(b.reporter, "warn").mockImplementation(() => {})
-    b.startCacheRun()
-    meta.exec("DROP TRIGGER fail")
-    meta.close()
-    await b.getCache("plugin").set("key", "b")
-    await b.commitCacheRun()
-    b.finishCaches()
-    // (and b's next run, listed without a file: nothing to keep)
-    const listed = manifest().filter((r) => !r.committed)
-    expect(listed.map((r) => fs.existsSync(path.join(lsm, r.file)))).toEqual([true, false])
-
-    const next = await proc()
-    expect(next.startCacheRun()).toBe(1)
-    expect(await next.getCache("plugin").get("key")).toBe("b")
-    for (const r of listed) expect(fs.existsSync(path.join(lsm, r.file))).toBe(false)
-  })
-
-  for (const damage of ["damaged", "of an earlier version"] as const)
-    it(`keeps nothing of a run file that is ${damage}`, async () => {
-      await build(async (c) => {
-        await c.getCache("plugin").set("key", "v1")
-      })
-      const failed = await proc()
-      failed.startCacheRun()
-      const file = path.join(lsm, `run-${failed.getCacheRun()}.sqlite`)
-      const w = await worker(failed)
-      await w.getCache("plugin").set("key", "v2")
-      await w.getCache("plugin").set("other", "v2")
-      w.finishCaches()
-      failed.closeCaches()
-      if (damage === "damaged") fs.writeFileSync(file, Buffer.alloc(8192, 7))
-      else {
-        const { DatabaseSync } = require("node:sqlite")
-        const db = new DatabaseSync(file)
-        db.exec("ALTER TABLE cache DROP COLUMN permanent")
-        db.exec("ALTER TABLE cache_resets DROP COLUMN permanent")
-        db.close()
-      }
-      const next = await proc()
-      // (a damaged file's entries can't be counted)
-      expect(next.startCacheRun()).toBe(damage === "damaged" ? 0 : 2)
-      expect(await next.getCache("plugin").get("key")).toBe("v1")
-      expect(await next.getCache("plugin").get("other")).toBeUndefined()
-      expect(fs.existsSync(file)).toBe(false)
-    })
-
-  it("keeps the permanent writes of a run killed while writing: its hot journal is rolled back", async () => {
-    await build(async (c) => {
-      await c.getCache("plugin").set("key", "committed")
-    })
-    const failed = await proc()
-    failed.startCacheRun()
-    await failed.getCache("plugin").set("key", "uncommitted")
-    const w = await worker(failed)
-    await w.getCache("plugin").set("worker", "kept")
-    w.finishCaches()
-    failed.persistCaches()
-    const file = path.join(lsm, `run-${failed.getCacheRun()}.sqlite`)
-    const script = `
-      process.emitWarning = () => {}
-      const { DatabaseSync } = require("node:sqlite")
-      const db = new DatabaseSync(process.argv[1])
-      db.exec("PRAGMA cache_size = 1")
-      db.exec("BEGIN IMMEDIATE")
-      const insert = db.prepare("INSERT OR REPLACE INTO cache (name, key, value, permanent) VALUES ('plugin', ?, ?, 1)")
-      for (let i = 0; i < 200; i++) insert.run("filler-" + i, Buffer.alloc(8192, 1))
-      process.kill(process.pid, "SIGKILL")
-    `
-    spawnSync(process.execPath, ["-e", script, file])
-    expect(fs.existsSync(`${file}-journal`)).toBe(true)
-
-    const next = await proc()
-    expect(next.startCacheRun()).toBe(1)
-    expect(await next.getCache("plugin").get("key")).toBe("committed")
-    expect(await next.getCache("plugin").get("worker")).toBe("kept")
-    expect(await next.getCache("plugin").get("filler-0")).toBeUndefined()
-    expect(fs.readdirSync(lsm).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
-  })
-
-  it("merges committed files of an earlier version, which have no permanent tag", async () => {
-    await build(async (c) => {
-      for (let i = 0; i < 50; i++) await c.getCache("plugin").set(`key-${i}`, value(i, 1))
-      await c.getCache("gone").set("key", 1)
-    })
-    await build(async (c) => {
-      await c.getCache("plugin").set("key-1", value(1, 2))
-      await c.getCache("plugin").del("key-2")
-      await c.getCache("gone").reset()
-    })
-    // (as the previous version wrote them)
-    const { DatabaseSync } = require("node:sqlite")
-    for (const f of committedFiles()) {
-      const db = new DatabaseSync(path.join(lsm, f))
-      db.exec("ALTER TABLE cache DROP COLUMN permanent")
-      db.exec("ALTER TABLE cache_resets DROP COLUMN permanent")
-      db.close()
-    }
-    expect(committedFiles()).toHaveLength(2)
-    const c = await proc()
-    c.startCacheRun()
-    await c.getCache("plugin").set("key-3", value(3, 3))
-    await c.commitCacheRun()
-    c.setMergePolicy({ maxFiles: 1 })
-    c.mergeCacheRuns()
-    c.finishCaches()
-    expect(committedFiles()).toHaveLength(1)
-    const next = await proc()
-    next.startCacheRun()
-    expect(await next.getCache("plugin").get("key-0")).toEqual(value(0, 1))
-    expect(await next.getCache("plugin").get("key-1")).toEqual(value(1, 2))
-    expect(await next.getCache("plugin").get("key-2")).toBeUndefined()
-    expect(await next.getCache("plugin").get("key-3")).toEqual(value(3, 3))
-    expect(await next.getCache("gone").get("key")).toBeUndefined()
-  })
-
   it("query workers write into the run's file: each thread sees what the others flushed", async () => {
     const main = await proc()
     main.startCacheRun()
@@ -1324,7 +1055,7 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
       .filter((entry) => entry.run === run)
   const lsm = () => path.join(site, ".cache/caches-lsm")
 
-  it("keeps the query workers' writes of a failed or killed build, then only creates files", () => {
+  it("discards the query workers' writes of a failed or killed build, then only creates files", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
     expect(fs.existsSync(path.join(site, ".cache/caches.sqlite"))).toBe(false)
@@ -1344,15 +1075,16 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
       ).toEqual([false, false, false, false])
       const next = build(String(Number(run) + 1))
       expect(next.status, next.output).toBe(0)
-      // (createPages' write was committed with the nodes before the queries ran, the query
-      // workers' writes are permanent once written: kept by the next start)
+      // (createPages' write was committed with the nodes before the queries ran)
       expect(trace(String(Number(run) + 1)).find((e) => e.api === "onPluginInit")).toEqual({
         run: String(Number(run) + 1),
         api: "onPluginInit",
         pages: run,
-        resolved: run,
+        resolved: String(Number(run) - 1),
       })
-      expect(next.output).not.toContain("Reverted")
+      expect(next.output).toContain(
+        "Reverted 4 plugin cache entries written after the last run that saved its nodes",
+      )
     }
 
     // a build that writes nothing modifies only meta.sqlite
@@ -1371,6 +1103,19 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     expect(changes.modified).toEqual(["meta.sqlite"])
     expect(changes.created.length).toBeGreaterThan(0)
     expect(fs.readdirSync(lsm()).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
+  })
+
+  it("keeps the cache when a terminated worker left a temp module in a local plugin", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    // (importModule's temp module, as a query worker terminated while it imported the plugin
+    // leaves it: it must not change the cache key)
+    const temp = path.join(site, "plugins/cache-writer/gatsby-node.js.lg-0123abcd-4242-1.mjs")
+    fs.writeFileSync(temp, "export {}\n")
+    const next = build("2")
+    expect(next.status, next.output).toBe(0)
+    expect(next.output).not.toContain("deleting the cache")
+    expect(trace("2").find((e) => e.api === "onPluginInit")?.pages).toBe("1")
   })
 
   it("an earlier format of the partitioned plugin cache: one cold build", () => {

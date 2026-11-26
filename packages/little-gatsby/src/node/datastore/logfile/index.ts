@@ -179,6 +179,40 @@ const digestOf = (node: Node) =>
     ? node.internal.contentDigest
     : null
 const indexCodec = () => new Packr({ useRecords: false, moreTypes: true })
+// (decoded index sections and log frames are checked: a corrupt one restores nothing)
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null
+const isSize = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
+const hasMeta = (v: Record<string, unknown>) =>
+  typeof v.maxCounter === "number" && Array.isArray(v.types) && Array.isArray(v.structures)
+/** single mode: the data file's length and live bytes */
+const hasFile = (v: Record<string, unknown>) => isSize(v.length) && typeof v.liveBytes === "number"
+const hasSegments = (v: Record<string, unknown>) =>
+  Array.isArray(v.segments) &&
+  v.segments.every(
+    (s) =>
+      isObject(s) &&
+      typeof s.id === "string" &&
+      isSize(s.base) &&
+      isSize(s.length) &&
+      typeof s.live === "number",
+  )
+const hasNodes = (v: Record<string, unknown>) =>
+  typeof v.snapshotId === "string" &&
+  Array.isArray(v.ids) &&
+  v.addresses instanceof Float64Array &&
+  v.addresses.length === v.ids.length &&
+  Array.isArray(v.parents)
+const hasEntries = (v: Record<string, unknown>) =>
+  Array.isArray(v.entries) &&
+  v.entries.every((e) => Array.isArray(e) && typeof e[1] === "string" && typeof e[2] === "number")
+const isIndexMain = (v: unknown): v is IndexMain =>
+  isObject(v) && hasMeta(v) && hasFile(v) && hasNodes(v) && typeof v.dataId === "string"
+const isSegmentedIndexMain = (v: unknown): v is SegmentedIndexMain =>
+  isObject(v) && hasMeta(v) && hasSegments(v) && hasNodes(v)
+const isLogFrame = (v: unknown): v is LogFrame =>
+  isObject(v) && hasMeta(v) && hasFile(v) && hasEntries(v)
+const isSegmentLogFrame = (v: unknown): v is SegmentLogFrame =>
+  isObject(v) && hasMeta(v) && hasSegments(v) && hasEntries(v)
 /**
  * A write that is not in the data file yet: the node as it was encoded when it was set (changing
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
@@ -196,6 +230,100 @@ interface PendingWrite {
   node?: Node
   /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
   work?: Node
+}
+/** see `LogFileDataStore.inspect()` */
+export interface LogFileRecordInfo {
+  /**
+   * offset of the node's latest record (segmented: in the virtual address space of the segments);
+   * null: not written yet (pending)
+   */
+  offset: number | null
+  /** index into `types` of the record (or of the pending write) */
+  typeIndex: number | null
+  /**
+   * the file that holds the record (`data-<id>`, or `segment-<id>` when segmented) and where in it;
+   * null: not written, or outside the files the index lists
+   */
+  file: string | null
+  fileOffset: number | null
+  /** record size in bytes, header included; null: not written, or not readable */
+  size: number | null
+  header: Header | null
+  /** a newer version of the node waits in memory (not in the data file yet) */
+  pending: boolean
+}
+/** see `LogFileDataStore.inspect()`: a segment file of a segmented store */
+export interface LogFileSegmentInfo {
+  /** the file is `segment-<id>` */
+  id: string
+  /** its first offset in the virtual address space */
+  base: number
+  /** bytes of it the persisted index covers (the segment this run appends to: bytes written) */
+  length: number
+  /** bytes of the file (a run that did not persist may have written more than `length`) */
+  size: number
+  /** bytes of live records */
+  live: number
+  /** this run appends to it */
+  current: boolean
+}
+/** see `LogFileDataStore.inspect()` */
+export interface LogFileInspection {
+  dir: string
+  readonly: boolean
+  /** records in segment files (the `"partitioned"` cache layout) instead of one data file */
+  segmented: boolean
+  /** the on-disk format version this store reads (an index of another version is not restored) */
+  formatVersion: number
+  /**
+   * changes whenever the store's data or files change (writes, flushes, persist, load, compaction,
+   * new record structures); not when reads fill or use the node cache
+   */
+  version: number
+  /** the data file (`data-<dataId>`; null when segmented) and the persisted index snapshot */
+  dataId: string | null
+  snapshotId: string | null
+  /**
+   * bytes written to the data file (including records the persisted index does not cover yet);
+   * read-only: the persisted length (the data file can be longer). Segmented: the bytes of the
+   * segment files
+   */
+  fileEnd: number
+  /**
+   * bytes of superseded and deleted records in the data file (segmented: in the segments, and the
+   * bytes of segments past what the index covers)
+   */
+  garbage: number
+  /** segmented: the segments by base (empty otherwise) */
+  segments: LogFileSegmentInfo[]
+  /** writes buffered in memory, not in the data file yet */
+  pendingWrites: number
+  /** ids set or deleted since the last persist() */
+  changed: number
+  /** changed since the last persist() or load() */
+  dirty: boolean
+  /** entries in the index log (segmented: in its files) after the last snapshot */
+  logEntries: number
+  /**
+   * segmented: the index log files of the snapshot that were replayed or written
+   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read); 0 otherwise
+   */
+  logFiles: number
+  /** msgpackr shared record structures */
+  structures: number
+  /** the type table: `typeIndex` of records and addresses indexes it */
+  types: string[]
+  /** the node cache when inspect() was called (reads change `size` without changing `version`) */
+  cache: { size: number; max: number }
+  /** all node ids in insertion order (a live iterator: consume it before the store changes) */
+  ids(): IterableIterator<string>
+  record(id: string): LogFileRecordInfo | undefined
+  /**
+   * The node's latest value, read without changing the store: no encode, no cache fill, nothing
+   * kept. Can be the store's own objects: a cached or pending node, or the working copy of
+   * `getNodeForUpdate()` (what the next flush encodes): read only, do not modify.
+   */
+  value(id: string): Node | undefined
 }
 /** the file starts with these bytes */
 function logHeaderIs(file: string, header: Buffer) {
@@ -254,6 +382,8 @@ export class LogFileDataStore implements DataStore {
 
   private readonly dir: string
   private readonly readonly: boolean
+  /** the writer and main-thread readers keep the index digests; query workers read the record's */
+  private readonly withDigests: boolean
   private readonly cache: NodeCache<Node>
   /** id → address (record offset × TYPE_SLOTS + type index; PENDING: not written), insertion order */
   private readonly addresses = new Map<string, number>()
@@ -305,6 +435,8 @@ export class LogFileDataStore implements DataStore {
   /** writer: ids set or deleted since the last persist(); ids (re)appended, in insertion order */
   private changed = new Set<string>()
   private appended = new Set<string>()
+  /** counts changes of the store's state (see inspect()) */
+  private version = 0
   private readBuffer = Buffer.allocUnsafe(64 * 1024)
   /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
@@ -312,14 +444,16 @@ export class LogFileDataStore implements DataStore {
   private windowEnd = 0
   private writeBuffer = Buffer.allocUnsafe(1024 * 1024)
 
-  constructor(options: LogFileDataStoreOptions & { cacheDir?: string } = {}) {
+  constructor(options: LogFileDataStoreOptions & { cacheDir?: string; readonly?: boolean } = {}) {
     this.dir = path.resolve(
       options.dir ?? path.join(options.cacheDir ?? ".cache", "data", "logfile"),
     )
-    this.readonly = !isMainThread
+    // (query workers are always read-only; the main thread when asked: inspection tools)
+    this.readonly = options.readonly === true || !isMainThread
+    this.withDigests = isMainThread
     this.segmented = options.segmented ?? false
     // (query workers read most nodes once per page: a small cache is enough there)
-    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
+    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)))
     this.codec = this.createCodec([])
   }
 
@@ -332,6 +466,8 @@ export class LogFileDataStore implements DataStore {
       load: () => [...this.structures],
       save: (s) => {
         this.structures = sharedStructures(s)
+        // (also when a read encodes a working copy)
+        this.version++
         return !this.readonly
       },
     })
@@ -401,8 +537,27 @@ export class LogFileDataStore implements DataStore {
     }
   }
 
+  /** the file that holds `position` */
+  private fileAt(position: number) {
+    return this.segmented
+      ? this.segmentFile(this.segmentAt(position).id)
+      : this.dataFile(this.dataId!)
+  }
+
+  /**
+   * throws unless `length` bytes at `position` are persisted bytes of one file (a corrupt index or
+   * record)
+   */
+  private inBounds(position: number, length: number) {
+    if (!(position >= 0 && length > 0 && position + length <= this.endAt(position)))
+      throw new Error(
+        `The logfile datastore could not read ${this.fileAt(position)}: a record at ${position} is past the persisted length`,
+      )
+  }
+
   /** reads `length` bytes at `position` into the read buffer (from its start) */
   private readAt(position: number, length: number): Buffer {
+    this.inBounds(position, length)
     if (length > this.readBuffer.length)
       this.readBuffer = Buffer.allocUnsafe(Math.max(length, this.readBuffer.length * 2))
     this.readInto(this.readBuffer, position, length)
@@ -430,7 +585,7 @@ export class LogFileDataStore implements DataStore {
   private decode(address: number): Node {
     // (header fields read in place: no header object per read)
     const offset = offsetOf(address)
-    const first = Math.min(READ_AHEAD, this.endAt(offset) - offset)
+    const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
     let buffer = this.readAt(offset, first)
     const start = dataStartAt(buffer, 0)
     const end = start + buffer.readUInt32LE(0)
@@ -460,6 +615,7 @@ export class LogFileDataStore implements DataStore {
   }
 
   private fillWindow(offset: number, size = 0) {
+    this.inBounds(offset, Math.max(size, HEADER_BYTES))
     // (a window never crosses a segment: its records are read from one file)
     const length = Math.min(Math.max(SCAN_WINDOW, size), this.endAt(offset) - offset)
     if (length > this.window.length) this.window = Buffer.allocUnsafe(length)
@@ -559,30 +715,47 @@ export class LogFileDataStore implements DataStore {
     segment.live += used
   }
 
-  /** encodes buffered writes and appends them to the data file (one write) */
+  /** encodes buffered writes and appends them to the data file (a write buffer at a time) */
   private flush() {
     if (!this.pending.size || this.readonly) return
+    this.version++
     const written: Array<[id: string, at: number, typeIndex: number]> = []
+    // (the records in the write buffer: a full buffer is written out, not grown and copied, as a
+    // batch of large nodes can take tens of MB)
+    let chunk: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
-    for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
-      // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
-      const data = encoded ?? this.encodeWork(id, work!, false)
-      const size = encodedSize(id, parent, digest, data)
-      if (used + size > this.writeBuffer.length) {
-        const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
-        this.writeBuffer.copy(grown, 0, 0, used)
-        this.writeBuffer = grown
-      }
-      const typeIndex = this.typeIndex(type)
-      written.push([id, used, typeIndex])
-      used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+    const append = () => {
+      if (!used) return
+      const start = this.appendWriteBuffer(used)
+      for (const [id, at, typeIndex] of chunk) written.push([id, start + at, typeIndex])
+      chunk = []
+      used = 0
     }
-    const start = this.appendWriteBuffer(used)
+    try {
+      for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
+        // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
+        const data = encoded ?? this.encodeWork(id, work!, false)
+        const size = encodedSize(id, parent, digest, data)
+        if (used + size > this.writeBuffer.length) {
+          append()
+          if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
+        }
+        const typeIndex = this.typeIndex(type)
+        chunk.push([id, used, typeIndex])
+        used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+      }
+      append()
+    } catch (e) {
+      // (e.g. a working copy that can't be encoded: the batch stays pending, and the pieces
+      // appended before are referenced by nothing, so they are garbage for the compaction)
+      for (const [, at, typeIndex] of written) this.supersede(at * TYPE_SLOTS + typeIndex)
+      throw e
+    }
     for (const [id, at, typeIndex] of written) {
       const previous = this.addresses.get(id)
       if (previous !== undefined && previous !== PENDING) this.supersede(previous)
       // (an existing key keeps its position: insertion order is not changed by updates)
-      this.addresses.set(id, (start + at) * TYPE_SLOTS + typeIndex)
+      this.addresses.set(id, at * TYPE_SLOTS + typeIndex)
       // later reads get what was written, like a query worker would (mutating a node without
       // setting it again does not change the stored node)
       this.cache.delete(id)
@@ -632,6 +805,7 @@ export class LogFileDataStore implements DataStore {
 
   /** copies the live records into a new data file */
   private compact() {
+    this.version++
     const dataId = newId()
     const out = fs.openSync(this.dataFile(dataId), "w+")
     let written = 0
@@ -680,6 +854,7 @@ export class LogFileDataStore implements DataStore {
         .slice(0, small.length - MAX_SEGMENTS / 2))
         choose(s)
     if (!chosen.size) return
+    this.version++
     // (the current segment is created only when there is something to copy: dropping empty
     // segments writes nothing)
     this.copyRecords(
@@ -696,6 +871,7 @@ export class LogFileDataStore implements DataStore {
    * they are in their files: only addresses change, so the index gets a new snapshot.
    */
   private rebase() {
+    this.version++
     const bases = new Map<Segment, number>()
     let end = 0
     for (const s of this.segments) {
@@ -763,6 +939,7 @@ export class LogFileDataStore implements DataStore {
     pending.node = undefined
     this.changed.add(id)
     this.dirty = true
+    this.version++
     return pending.work
   }
 
@@ -837,7 +1014,7 @@ export class LogFileDataStore implements DataStore {
     if (pending) return pending.digest ?? undefined
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
-    if (!this.readonly) return this.digests.get(id)
+    if (this.withDigests) return this.digests.get(id)
     const header = this.readHead(address)
     if (!header.digestLength) return undefined
     const start = digestStart(header)
@@ -890,7 +1067,10 @@ export class LogFileDataStore implements DataStore {
   }
 
   setNode(node: Node, oldNode?: Node): void {
-    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    if (this.readonly)
+      throw new Error(
+        "The logfile datastore is read-only (a query worker, or opened with readonly: true)",
+      )
     const { id } = node
     const type = node.internal.type
     const current = this.pending.get(id)
@@ -909,6 +1089,7 @@ export class LogFileDataStore implements DataStore {
       if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
       this.changed.add(id)
       this.dirty = true
+      this.version++
       return
     }
     // (encoded first: a node the codec can't encode changes nothing; copied right away: the
@@ -946,11 +1127,15 @@ export class LogFileDataStore implements DataStore {
     if (typeof counter === "number" && counter > this.maxCounter) this.maxCounter = counter
     this.pending.set(id, { data, type, parent, digest })
     this.dirty = true
+    this.version++
     if (this.pending.size >= FLUSH_EVERY || this.pendingBytes.full) this.flush()
   }
 
   deleteNode(node: Node): void {
-    if (this.readonly) throw new Error("The logfile datastore is read-only in worker threads")
+    if (this.readonly)
+      throw new Error(
+        "The logfile datastore is read-only (a query worker, or opened with readonly: true)",
+      )
     const { id } = node
     const address = this.addresses.get(id)
     if (address === undefined) return
@@ -966,6 +1151,7 @@ export class LogFileDataStore implements DataStore {
     this.owners.delete(id)
     this.cache.delete(id)
     this.dirty = true
+    this.version++
   }
 
   private setOwner(id: string, owner: string | null | undefined) {
@@ -1021,6 +1207,7 @@ export class LogFileDataStore implements DataStore {
     this.changed.clear()
     this.appended.clear()
     this.dirty = true
+    this.version++
   }
 
   private closeFile() {
@@ -1038,7 +1225,7 @@ export class LogFileDataStore implements DataStore {
   async load(): Promise<boolean> {
     this.clear()
     if (this.segmented) return this.loadSegmented()
-    const index = this.readIndex<IndexMain>(MAGIC, FORMAT_VERSION)
+    const index = this.readIndex(MAGIC, FORMAT_VERSION, isIndexMain)
     if (!index) return false
     const { main, writer } = index
     const { frames, end } = this.readLog(main.snapshotId)
@@ -1078,7 +1265,7 @@ export class LogFileDataStore implements DataStore {
    * does not list, which the next persist() deletes).
    */
   private loadSegmented(): boolean {
-    const index = this.readIndex<SegmentedIndexMain>(SEG_MAGIC, SEG_FORMAT_VERSION)
+    const index = this.readIndex(SEG_MAGIC, SEG_FORMAT_VERSION, isSegmentedIndexMain)
     if (!index) return false
     const { main, writer } = index
     const { frames, seq } = this.readSegmentLog(main.snapshotId)
@@ -1136,6 +1323,7 @@ export class LogFileDataStore implements DataStore {
     this.logEntries = frames.reduce((n, f) => n + f.entries.length, 0)
     // (an index without owners is written again once, with them)
     this.dirty = this.readonly || this.ownersIncomplete
+    this.version++
   }
 
   /** applies an index log entry (load) */
@@ -1159,7 +1347,7 @@ export class LogFileDataStore implements DataStore {
     this.idsOf(this.types[typeIndex]!).add(id)
     if (parent) this.parents.set(id, parent)
     else this.parents.delete(id)
-    if (this.readonly) return
+    if (!this.withDigests) return
     if (digest) this.digests.set(id, digest)
     else this.digests.delete(id)
     this.setOwner(id, owner)
@@ -1169,6 +1357,7 @@ export class LogFileDataStore implements DataStore {
   private readIndex<M>(
     magic: string,
     version: number,
+    isMain: (v: unknown) => v is M,
   ): { main: M; writer?: IndexWriter } | undefined {
     let raw: Buffer
     try {
@@ -1181,12 +1370,18 @@ export class LogFileDataStore implements DataStore {
       if (at < 0) return undefined
       const codec = indexCodec()
       const mainLength = raw.readUInt32LE(at)
-      const main = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength)) as M
+      const main: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength))
+      if (!isMain(main)) return undefined
       at += 4 + mainLength
-      if (this.readonly) return { main }
+      if (!this.withDigests) return { main }
       const writerLength = raw.readUInt32LE(at)
-      const writer = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength)) as IndexWriter
-      return { main, writer }
+      const writer: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + writerLength))
+      if (!isObject(writer) || !Array.isArray(writer.digests)) return undefined
+      // (owners: missing in older indexes, then filled in from the nodes)
+      const { owners, ownerNames } = writer
+      if (!(owners instanceof Int32Array) || !Array.isArray(ownerNames))
+        return { main, writer: { digests: writer.digests } }
+      return { main, writer: { digests: writer.digests, owners, ownerNames } }
     } catch {
       return undefined
     }
@@ -1194,7 +1389,8 @@ export class LogFileDataStore implements DataStore {
 
   /**
    * The index log: LOG_MAGIC, version, the snapshot id, then length-prefixed frames. Frames of
-   * another snapshot are ignored, and so is a frame that was not completely written.
+   * another snapshot are ignored, and so is a frame that was not completely written (or does not
+   * decode to a frame: the log ends before it).
    */
   private readLog(snapshotId: string): { frames: LogFrame[]; end?: number } {
     let raw: Buffer
@@ -1215,11 +1411,14 @@ export class LogFileDataStore implements DataStore {
     while (at + 4 <= raw.length) {
       const length = raw.readUInt32LE(at)
       if (at + 4 + length > raw.length) break
+      let frame: unknown
       try {
-        frames.push(codec.unpack(raw.subarray(at + 4, at + 4 + length)) as LogFrame)
+        frame = codec.unpack(raw.subarray(at + 4, at + 4 + length))
       } catch {
         break
       }
+      if (!isLogFrame(frame)) break
+      frames.push(frame)
       at += 4 + length
     }
     return { frames, end: at }
@@ -1245,7 +1444,9 @@ export class LogFileDataStore implements DataStore {
         const raw = fs.readFileSync(path.join(this.dir, files.get(seq)!))
         const at = headEnd(raw, SEG_LOG_MAGIC, SEG_FORMAT_VERSION)
         if (at < 0 || raw.readUInt32LE(at) !== raw.length - at - 4) break
-        frames.push(codec.unpack(raw.subarray(at + 4)) as SegmentLogFrame)
+        const frame: unknown = codec.unpack(raw.subarray(at + 4))
+        if (!isSegmentLogFrame(frame)) break
+        frames.push(frame)
       } catch {
         break
       }
@@ -1312,8 +1513,10 @@ export class LogFileDataStore implements DataStore {
       // (not written: the next persist() writes a snapshot, which does not need the marks)
       this.snapshotId = undefined
       this.dirty = true
+      this.version++
       throw e
     }
+    this.version++
     if (this.segmented) return this.removeUnlisted()
     // data files of earlier runs or compactions, temporary files of runs that did not finish
     for (const name of await fs.promises.readdir(this.dir))
@@ -1322,6 +1525,8 @@ export class LogFileDataStore implements DataStore {
         (name.startsWith("index.") && name.endsWith(".tmp"))
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
+    // (the directory changed too: a reader keyed on the version lists the files again)
+    this.version++
   }
 
   /**
@@ -1343,6 +1548,8 @@ export class LogFileDataStore implements DataStore {
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
     }
+    // (the directory changed too: a reader keyed on the version lists the files again)
+    this.version++
   }
 
   /** what every snapshot and log frame holds besides the nodes */
@@ -1478,6 +1685,107 @@ export class LogFileDataStore implements DataStore {
       await fs.promises.appendFile(logFile, Buffer.concat([u32(bytes.length), bytes]))
     else await fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes]))
     this.logEntries += entries.length
+  }
+
+  /**
+   * A read-only view of the store's internal state, for inspection tools (e.g. a devtools panel).
+   * Experimental: not covered by semver. Reading it changes nothing: it does not flush, encode or
+   * use the node cache (`value()` reads a node without keeping it).
+   */
+  inspect(): LogFileInspection {
+    const segments = this.segments.map(({ id, base, length, size, live }): LogFileSegmentInfo => ({
+      id,
+      base,
+      length,
+      size,
+      live,
+      current: this.current?.id === id,
+    }))
+    return {
+      dir: this.dir,
+      readonly: this.readonly,
+      segmented: this.segmented,
+      formatVersion: this.segmented ? SEG_FORMAT_VERSION : FORMAT_VERSION,
+      version: this.version,
+      dataId: this.dataId ?? null,
+      snapshotId: this.snapshotId ?? null,
+      fileEnd: this.segmented ? segments.reduce((n, s) => n + s.size, 0) : this.fileEnd,
+      garbage: this.segmented ? segments.reduce((n, s) => n + s.size - s.live, 0) : this.garbage,
+      segments,
+      pendingWrites: this.pending.size,
+      changed: this.changed.size,
+      dirty: this.dirty,
+      logEntries: this.logEntries,
+      logFiles: this.segmented ? this.logSeq : 0,
+      structures: this.structures.length,
+      types: this.types.slice(),
+      cache: { size: this.cache.size, max: this.cache.max },
+      ids: () => this.addresses.keys(),
+      record: (id) => this.recordInfo(id),
+      value: (id) => this.inspectValue(id),
+    }
+  }
+
+  private inspectValue(id: string): Node | undefined {
+    const pending = this.pending.get(id)
+    if (pending) {
+      if (pending.node) return pending.node
+      // (a changed working copy: itself, not encoded; else decoded, not kept)
+      if (pending.work) return pending.work
+      return this.codec.unpack(pending.data!) as Node
+    }
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    return this.cache.peek(id) ?? this.decode(address)
+  }
+
+  /** a file with records is open (segmented: a segment) */
+  private get readable() {
+    return this.segmented ? this.segments.length > 0 : this.dataFd !== undefined
+  }
+
+  private recordInfo(id: string): LogFileRecordInfo | undefined {
+    const address = this.addresses.get(id)
+    if (address === undefined) return undefined
+    const pending = this.pending.get(id)
+    if (address === PENDING)
+      return {
+        offset: null,
+        typeIndex: this.typeIndexes.get(pending!.type) ?? null,
+        file: null,
+        fileOffset: null,
+        size: null,
+        header: null,
+        pending: true,
+      }
+    const offset = offsetOf(address)
+    let header: Header | null = null
+    // (an address outside the files the index lists: no header)
+    if (this.readable && this.headerFits(offset))
+      header = { ...readHeader(this.readAt(offset, HEADER_BYTES)) }
+    const segment = this.segmented
+      ? this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
+      : undefined
+    const file = this.segmented
+      ? segment && `segment-${segment.id}`
+      : this.dataId !== undefined && `data-${this.dataId}`
+    return {
+      offset,
+      typeIndex: address % TYPE_SLOTS,
+      file: file || null,
+      fileOffset: file ? offset - (segment?.base ?? 0) : null,
+      size: header ? recordSize(header) : null,
+      header,
+      pending: pending !== undefined,
+    }
+  }
+
+  /** a record header at `offset` is in the bytes of one file (without throwing) */
+  private headerFits(offset: number) {
+    if (offset < 0) return false
+    if (!this.segmented) return offset + HEADER_BYTES <= this.fileEnd
+    const s = this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
+    return s !== undefined && offset + HEADER_BYTES <= s.base + s.length
   }
 
   /** flushes buffered writes and closes the data file */

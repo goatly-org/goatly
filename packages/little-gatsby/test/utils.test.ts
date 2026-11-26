@@ -1,7 +1,13 @@
-import { realpathSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import fs, { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
+import os from "node:os"
+import path from "node:path"
 import { fileURLToPath } from "node:url"
+import vm from "node:vm"
 import { describe, expect, it } from "vitest"
+import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { murmurhash } from "../src/node/utils/murmurhash"
@@ -46,6 +52,243 @@ describe("Gatsby compatible utilities", () => {
   it("createContentDigest matches gatsby-core-utils", () => {
     for (const input of ["hello", { b: 2, a: [1, { z: 1, y: 2 }] }, Buffer.from("buffer"), null]) {
       expect(createContentDigest(input)).toBe(coreUtils.createContentDigest(input))
+    }
+  })
+
+  // the digest, or the class of the error it throws
+  const digestOf = (digest: (input: unknown) => string, input: unknown) => {
+    try {
+      return digest(input)
+    } catch (error) {
+      return (error as Error).constructor
+    }
+  }
+  const expectGatsbyDigest = (label: string, input: unknown) =>
+    expect([label, digestOf(createContentDigest, input)]).toEqual([
+      label,
+      digestOf(coreUtils.createContentDigest, input),
+    ])
+
+  it("createContentDigest matches gatsby-core-utils for values of any type", () => {
+    class Foo {
+      b = 1
+      a = 2
+    }
+    class WithHash {
+      toHashableString() {
+        return "hashable"
+      }
+    }
+    class MyArray extends Array {}
+    // holes are skipped by Array#map and written as "" by Array#toString
+    const sparse: unknown[] = []
+    sparse[1] = 1
+    sparse[3] = 3
+    sparse[7] = "x"
+    sparse.length = 9
+    const onlyHoles: unknown[] = []
+    onlyHoles.length = 3
+    const withProps = Object.assign([1, 2], { extra: 5 })
+    const ctorObject = Object.assign([1, 2], { constructor: Object })
+    const circular: Record<string, unknown> = { a: 1 }
+    circular.self = circular
+    const circularArray: unknown[] = [1]
+    circularArray.push(circularArray)
+    const inputs: Record<string, unknown> = {
+      primitives: {
+        s: "",
+        n: 0,
+        negativeZero: -0,
+        nan: NaN,
+        inf: -Infinity,
+        big: 10n ** 30n,
+        t: true,
+        f: false,
+        u: undefined,
+        nl: null,
+        sym: Symbol("s"),
+        fn: function named(a: number) {
+          return a
+        },
+        arrow: () => 1,
+      },
+      nested: { a: [[1, [2, [3, { z: [], y: {} }]]]], b: { c: { d: { e: "deep" } } } },
+      dates: { d: new Date(0), d2: new Date("2020-02-02T10:00:00.123Z") },
+      map: new Map<unknown, unknown>([
+        ["b", 1],
+        ["a", { y: 2, x: [1] }],
+        [{ k: 1 }, "object key"],
+        [1, 2],
+      ]),
+      set: new Set([3, 1, "b", "a", { o: 1 }]),
+      typed: {
+        u8: new Uint8Array([3, 1, 2]),
+        f64: new Float64Array([1.5, -0]),
+        big64: new BigInt64Array([1n, 2n]),
+        buf: Buffer.from("hello"),
+      },
+      instances: {
+        foo: new Foo(),
+        hashable: new WithHash(),
+        hashableInArray: [new WithHash(), 1],
+        ownHashable: { toHashableString: () => "own", a: 1 },
+        notHashable: { toHashableString: "not a function" },
+        nullPrototype: Object.assign(Object.create(null), { b: 1, a: "x" }),
+        // (a plain object whose prototype has an enumerable key: only own keys are hashed)
+        inherited: Object.assign(Object.create({ inherited: 1 }), { own: 2 }),
+        error: new Error("boom"),
+        regexp: /a+b/gi,
+        myArray: MyArray.from([1, 2]),
+        boxed: [new Number(5), new String("str"), new Boolean(false)],
+      },
+      arrays: { sparse, onlyHoles, withProps, ctorObject, undefs: [undefined, null] },
+      keys: { "": 1, "10": 2, "9": 3, b: 4, B: 5, _: 6, constructor: "not a function" },
+      ownProtoKey: JSON.parse('{"__proto__": {"a": 1}, "b": 2}'),
+      getter: {
+        get z() {
+          return "computed"
+        },
+        a: 1,
+      },
+      otherRealm: vm.runInNewContext("({ b: [1, 2], a: { c: 'x' } })"),
+      // long strings are hashed on their own: non-Latin-1 text and lone surrogates next to them
+      unicode: {
+        ключ: "значение",
+        "😀": "emoji 😀",
+        "a\ud800": "lone \udc00 surrogate",
+        long: "é".repeat(5000),
+        longEmoji: "—".repeat(3000) + "😀".repeat(1000),
+        mixed: ["a".repeat(10000), "—", "é".repeat(5000)],
+        ["k".repeat(3000)]: "v".repeat(3000),
+      },
+      surrogates: {
+        a: "\ud83d",
+        b: "\ude00",
+        c: ["\ud83d", "\ude00"],
+        d: "z".repeat(3000) + "\ud83d",
+        e: "\ude00" + "z".repeat(3000),
+        f: ["q".repeat(3000) + "\ud83d", "\ude00" + "q".repeat(3000)],
+        ["x".repeat(3000) + "\ud83d"]: "\ude00" + "y".repeat(3000),
+      },
+      lengths: {
+        a: "x".repeat(2047),
+        b: "x".repeat(2048),
+        c: ["😀".repeat(1024), "", "y".repeat(2048)],
+      },
+      array: [1, "a", { b: [2] }],
+      date: new Date(5),
+      nullPrototype: Object.create(null),
+      hashable: new WithHash(),
+      ctorObjectOwn: { constructor: Object },
+      // these throw in both
+      ctorArrayOwn: { constructor: Array },
+      invalidDate: { d: new Date(NaN) },
+      circular,
+      circularArray,
+    }
+    for (const [label, input] of Object.entries(inputs)) expectGatsbyDigest(label, input)
+    expectGatsbyDigest("all", inputs)
+  })
+
+  it("createContentDigest matches gatsby-core-utils (seeded random values)", () => {
+    let seed = 7
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    const string = () => {
+      let s = ""
+      const length = Math.floor(random() * (random() < 0.05 ? 5000 : 20))
+      for (let i = 0; i < length; i++) {
+        const r = random()
+        const code =
+          r < 0.8
+            ? 32 + Math.floor(random() * 95)
+            : r < 0.9
+              ? 0x80 + Math.floor(random() * 0x2000)
+              : 0xd800 + Math.floor(random() * 0x800)
+        s += String.fromCharCode(code)
+      }
+      return s
+    }
+    const value = (depth: number): unknown => {
+      const r = random()
+      if (depth > 4 || r < 0.35) {
+        const p = random()
+        if (p < 0.4) return string()
+        if (p < 0.6) return Math.floor(random() * 1e6) / (random() < 0.5 ? 1 : 7)
+        if (p < 0.7) return random() < 0.5
+        if (p < 0.8) return null
+        if (p < 0.85) return undefined
+        if (p < 0.9) return new Date(Math.floor(random() * 2e12))
+        return -0
+      }
+      if (r < 0.65) {
+        const list = Array.from({ length: Math.floor(random() * 6) }, () => value(depth + 1))
+        if (random() < 0.1) list[list.length + 2] = 1
+        return list
+      }
+      if (r < 0.7) return new Map([[string(), value(depth + 1)]])
+      if (r < 0.72) return new Set([value(depth + 1), value(depth + 1)])
+      const object: Record<string, unknown> = {}
+      const keys = Math.floor(random() * 7)
+      for (let i = 0; i < keys; i++) object[string()] = value(depth + 1)
+      return object
+    }
+    const mismatches: unknown[] = []
+    for (let i = 0; i < 500; i++) {
+      const input = { root: value(0), i }
+      const digest = digestOf(createContentDigest, input)
+      if (digest !== digestOf(coreUtils.createContentDigest, input)) mismatches.push(input)
+    }
+    expect(mismatches).toEqual([])
+  })
+
+  it("md5File matches gatsby-core-utils", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-md5-file-"))
+    try {
+      const sizes = { empty: 0, max: WHOLE_FILE_MAX, "max+1": WHOLE_FILE_MAX + 1, large: 5 << 20 }
+      for (const [name, size] of Object.entries(sizes))
+        fs.writeFileSync(path.join(dir, name), randomBytes(size))
+      fs.symlinkSync(path.join(dir, "max"), path.join(dir, "link"))
+      for (const name of [...Object.keys(sizes), "link"]) {
+        const file = path.join(dir, name)
+        expect([name, await md5File(file)]).toEqual([name, await coreUtils.md5File(file)])
+      }
+      fs.mkdirSync(path.join(dir, "dir"))
+      for (const [name, code] of [
+        ["missing", "ENOENT"],
+        ["dir", "EISDIR"],
+      ]) {
+        const file = path.join(dir, name)
+        await expect(coreUtils.md5File(file)).rejects.toMatchObject({ code })
+        await expect(md5File(file)).rejects.toMatchObject({ code })
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("md5File streams a FIFO", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-md5-file-"))
+    try {
+      const fifo = path.join(dir, "fifo")
+      execFileSync("mkfifo", [fifo])
+      const source = new URL("../src/compat/md5-file.ts", import.meta.url).href
+      const script = `
+        import fs from "node:fs"
+        const { md5File } = await import(${JSON.stringify(source)})
+        const fifo = ${JSON.stringify(fifo)}
+        const [digest] = await Promise.all([md5File(fifo), fs.promises.writeFile(fifo, "fifo")])
+        console.log(digest)
+      `
+      // (in a process of its own, as opening the FIFO synchronously would wait for the writer
+      // forever; node strips the source's types)
+      const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+        timeout: 30_000,
+      })
+      fs.writeFileSync(path.join(dir, "file"), "fifo")
+      expect(out.trim()).toBe(await coreUtils.md5File(path.join(dir, "file")))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 

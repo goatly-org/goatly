@@ -4,10 +4,24 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { afterAll, describe, expect, it } from "vitest"
-import { openBuiltinSqlite } from "../src/node/cache"
+import { afterAll, describe, expect, it, vi } from "vitest"
+import { openBuiltinSqlite, type SqliteDb } from "../src/node/cache"
 import { getLmdb, releaseCoreUtilsMutexes } from "../src/node/compat/core-utils-lmdb"
 import { mapInternalSpecifier } from "../src/node/compat/module-hooks"
+
+// the connections the store opens (to read their settings)
+const connections = vi.hoisted(() => [] as SqliteDb[])
+vi.mock("../src/node/cache", async (importOriginal) => {
+  const cache = await importOriginal<typeof import("../src/node/cache")>()
+  return {
+    ...cache,
+    openBuiltinSqlite: (file: string) => {
+      const db = cache.openBuiltinSqlite(file)
+      if (db) connections.push(db)
+      return db
+    },
+  }
+})
 
 const pkg = fileURLToPath(new URL("..", import.meta.url))
 const blog = fileURLToPath(new URL("../../../examples/blog", import.meta.url))
@@ -50,6 +64,19 @@ try {
 } finally {
   server?.close()
 }
+`
+
+/** `<path>`: writes to the database at `path` (the built package), then gets killed */
+const KILLED_SCRIPT = `import { getLmdb } from ${JSON.stringify(
+  pathToFileURL(path.join(pkg, "dist/node/compat/core-utils-lmdb.js")).href,
+)}
+const root = getLmdb().open({ path: process.argv[2] })
+const files = root.openDB({ name: "remote-file" })
+const mutex = root.openDB({ name: "mutex" })
+for (let i = 0; i < 100; i++) await files.put("https://x/" + i + ".png", { path: i + ".png" })
+await mutex.ifNoExists("lock", () => void mutex.put("lock", 0))
+await files.remove("https://x/0.png")
+process.kill(process.pid, "SIGKILL")
 `
 
 describe("gatsby-core-utils' get-lmdb", () => {
@@ -95,6 +122,17 @@ describe("gatsby-core-utils' get-lmdb", () => {
     await a.close()
     await b.close()
     expect(fs.existsSync(`${dbPath}.sqlite`)).toBe(true)
+  })
+
+  it("does not fsync on every commit", async () => {
+    const root = getLmdb().open({
+      path: path.join(tmp, "sync", ".cache", "data", "gatsby-core-utils"),
+    })
+    const db = connections.at(-1)!
+    // (1: NORMAL; FULL, the default, fsyncs the WAL on every put and remove: about 3 per remote file)
+    expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 1 })
+    expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" })
+    await root.close()
   })
 
   it("releases the mutexes an interrupted build left behind, and keeps the downloaded files", async () => {
@@ -173,6 +211,23 @@ describe("gatsby-core-utils' get-lmdb", () => {
       const second = run(first.url)
       expect(second.file).toBe(first.file)
       expect(second.text).toBe("remote file")
+    })
+
+    it(`keeps every commit of a killed process on ${runtime}`, () => {
+      const script = path.join(tmp, "killed.mjs")
+      fs.writeFileSync(script, KILLED_SCRIPT)
+      const dbPath = path.join(tmp, `killed-${runtime}`, ".cache", "data", "gatsby-core-utils")
+      const child = spawnSync(runtime === "node" ? process.execPath : "bun", [script, dbPath], {
+        encoding: "utf8",
+      })
+      expect(child.signal, child.stderr).toBe("SIGKILL")
+      const root = getLmdb().open({ path: dbPath })
+      const files = root.openDB({ name: "remote-file" })
+      expect(files.get("https://x/0.png")).toBeUndefined()
+      for (let i = 1; i < 100; i++)
+        expect(files.get(`https://x/${i}.png`)).toEqual({ path: `${i}.png` })
+      expect(root.openDB({ name: "mutex" }).get("lock")).toBe(0)
+      return root.close()
     })
   }
 })

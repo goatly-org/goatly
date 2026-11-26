@@ -15,6 +15,8 @@ import {
   setCacheLayout,
   setCacheRoot,
   setCacheRun,
+  setJobMark,
+  setPermanentCacheWrites,
   startCacheRun,
   startCacheRunWithReport,
 } from "./cache"
@@ -57,7 +59,7 @@ import {
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
-import { MODULE_COPY, resolveApiFile } from "./loader/import-module"
+import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
 
@@ -156,9 +158,13 @@ function readPluginFiles(dir: string): string[] {
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (out.length >= 2000) return
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue
-      // (importModule's copies too: one that a terminated worker left behind would change the key)
-      if (MODULE_COPY.test(entry.name)) continue
+      // (not importModule's temp modules: one a terminated worker left would change the key)
+      if (
+        entry.name.startsWith(".") ||
+        entry.name === "node_modules" ||
+        TEMP_MODULE.test(entry.name)
+      )
+        continue
       const full = path.join(current, entry.name)
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) {
@@ -440,10 +446,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const coreUtilsDamage = releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
-  // permanent with its nodes (persistState), except those of gatsby build's query workers and of
-  // its queries in the main thread (withPermanentCacheWrites: the partitioned layout keeps them out
-  // of a run file it discards). A damaged database (caches.sqlite, or the partitioned layout's
-  // meta.sqlite with its run files) is replaced here, before plugins and query workers use it.
+  // permanent with its nodes (persistState), except most of what gatsby build writes after
+  // sourcing, in the single layout (setPermanentCacheWrites). A damaged database (caches.sqlite,
+  // or the partitioned layout's meta.sqlite with its run files) is replaced here, before plugins
+  // and query workers use it.
   const { reverted, replaced } = startCacheRunWithReport()
 
   let activity: ReturnType<typeof reporter.activityTimer>
@@ -645,8 +651,10 @@ export async function bootstrapWorker(options: {
   renderer?: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes?: boolean
-  /** the main thread's plugin cache run (partitioned layout): the worker writes into its file */
+  /** the main thread's plugin cache run: the worker's writes become permanent with it */
   cacheRun?: number
+  /** the main thread's job mark (`getJobMark`) */
+  jobMark?: Int32Array
   /** the main thread's cache layout (the plugin cache is opened before gatsby-config is loaded) */
   cacheLayout?: CacheLayout
 }) {
@@ -662,16 +670,14 @@ export async function bootstrapWorker(options: {
   const pluginCache = openPluginCache()
   if (!pluginCache.shared)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
-  // (the worker's plugin cache writes are permanent once written, not logged: it can't write
-  // nodes, so its queries' writes are derived from the nodes the main thread persisted for it,
-  // which a failed build's next run restores – see withPermanentCacheWrites. Its onPluginInit and
-  // createSchemaCustomization write what the main thread's wrote before those nodes were
-  // persisted, from the same remote state unless that changed in between: gatsby-source-wordpress
-  // stores the md5 of the remote schema, which decides between a full and a delta fetch next time.
-  // A successful build kept such a write before too, and Gatsby's workers write it to its cache.
-  // The partitioned layout writes them into the main thread's run file, tagged permanent: see
-  // RunFilesBackend.)
   setCacheRun(options.cacheRun)
+  setJobMark(options.jobMark)
+  // (single layout: its writes are permanent once written until the build creates a job, as the
+  // main thread's after sourcing – see setPermanentCacheWrites. Also its onPluginInit's and
+  // createSchemaCustomization's: they repeat the main thread's, unless the remote state changed in
+  // between, e.g. gatsby-source-wordpress's md5 of the remote schema, which a successful build kept
+  // before too, as Gatsby's workers do)
+  setPermanentCacheWrites(true)
   const quiet = reporter.silent
   reporter.silent = true
   try {

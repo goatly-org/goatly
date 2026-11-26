@@ -25,11 +25,10 @@ export function resolveApiFile(dir: string, base: string): string | undefined {
 }
 
 /**
- * The name of the copy importModule writes next to a file it bundles (and removes after the
- * import). A worker terminated meanwhile leaves it behind: e.g. a query worker still loading the
- * plugins when the others have built every page.
+ * The temp modules `importModule` writes next to a file: removed once imported, but left behind by
+ * a thread terminated meanwhile (e.g. a query worker still starting when the queries are done)
  */
-export const MODULE_COPY = /\.lg-[0-9a-f]{8}-\d+-\d+\.mjs$/
+export const TEMP_MODULE = /\.lg-[0-9a-f]{8}-\d+-\d+\.mjs$/
 
 function isInNodeModules(file: string) {
   return file.split(path.sep).includes("node_modules")
@@ -67,7 +66,6 @@ export async function importModule<T = any>(
   const code = await bundleFile(file, options)
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
   // Write next to the original so that bare specifiers resolve exactly like in the source.
-  // (see MODULE_COPY)
   const tmpFile = `${file}.lg-${hash}-${process.pid}-${threadId}.mjs`
   await fs.promises.writeFile(tmpFile, code)
   try {

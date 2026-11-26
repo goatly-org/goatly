@@ -3,8 +3,10 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Worker } from "node:worker_threads"
+import { Packr } from "msgpackr"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import { LogFileDataStore, logFileDataStore } from "../src/node/datastore/logfile"
+import { recordSize } from "../src/node/datastore/logfile/record"
 import type { Node } from "../src/node/types"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-logfile-segmented-"))
@@ -348,6 +350,33 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
     expect(segmentFiles(dir)).toHaveLength(segments.length + 1)
   })
 
+  it("writes a flush larger than the write buffer across segments", async () => {
+    const dir = tmpDir()
+    const cap = 1024 * 1024
+    // (the write buffer has 1 MB: one flush of records larger than it and of many small ones)
+    const sizes = [700_000, 400_000, 5, 1_500_000, 2_500_000, 10, 900_000]
+    for (let i = 0; i < 400; i++) sizes.push(10_000 + i)
+    const ds = capped(dir, cap, 1)
+    for (const [i, size] of sizes.entries())
+      ds.setNode(node(`n${i}`, "T", { body: String(i % 10).repeat(size), rev: 0 }))
+    // (a changed working copy: encoded during the flush)
+    ds.getNodeForUpdate("n1")!.rev = 1
+    await ds.persist()
+    // (each write buffer is its own append: the cap closes segments within a flush too)
+    const segments = (ds as any).segments as Array<{ length: number }>
+    expect(segments.length).toBeGreaterThan(3)
+    expect(ds.getNode("n4")!.body).toHaveLength(2_500_000)
+    ds.close()
+    const restored = capped(dir, cap, 1)
+    expect(await restored.load()).toBe(true)
+    expect([...restored.iterateNodes()].map((x) => x.id)).toEqual(sizes.map((_, i) => `n${i}`))
+    sizes.forEach((size, i) =>
+      expect(restored.getNode(`n${i}`)!.body).toBe(String(i % 10).repeat(size)),
+    )
+    expect(restored.getNode("n1")!.rev).toBe(1)
+    restored.close()
+  })
+
   it("copies at most twice the cap per persist when it compacts, and the rest later", async () => {
     const dir = tmpDir()
     const cap = 1024 * 1024
@@ -622,6 +651,9 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
       ds.setNode({ ...node(`n${i}`, "T", { i }), parent: i ? `n${i - 1}` : null })
     await ds.persist()
     ds.close()
+    // (the first run's segment; picked now: segment names sort by their millisecond, then randomly)
+    const [initial, ...others] = segmentFiles(dir)
+    expect(others).toEqual([])
     const main = open(dir)
     await main.load()
     main.setNode(node("n1", "T", { i: -1 }))
@@ -662,7 +694,6 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
       }
       expect(await next()).toEqual(expected)
       // the main thread writes on, and its compaction deletes the segment the worker reads
-      const [initial] = segmentFiles(dir)
       for (let i = 0; i < 1000; i++) main.setNode(node(`n${i}`, "T", { i: i + 1 }))
       main.setNode(node("late", "T"))
       await main.persist()
@@ -686,5 +717,268 @@ describe("segmented logfile store: directories", () => {
     const again = open(dir)
     expect(await again.load()).toBe(false)
     again.close()
+  })
+})
+
+/** rewrites the main section of a store's index (magic, version, then length-prefixed sections) */
+function rewriteIndex(dir: string, change: (main: any) => unknown) {
+  const file = path.join(dir, "index")
+  const raw = fs.readFileSync(file)
+  const codec = new Packr({ useRecords: false, moreTypes: true })
+  const end = 13 + raw.readUInt32LE(9)
+  const main = Buffer.from(codec.pack(change(codec.unpack(raw.subarray(13, end)))))
+  const length = Buffer.alloc(4)
+  length.writeUInt32LE(main.length)
+  fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 9), length, main, raw.subarray(end)]))
+}
+
+describe("segmented logfile store: read-only opens and inspect()", () => {
+  /**
+   * three runs in small segments: a tail the index does not cover (written after the last
+   * persist), a segment of a run that did not persist, and an index log file a writer would remove
+   */
+  async function saved() {
+    const dir = tmpDir()
+    const first = capped(dir, 2048)
+    await first.load()
+    for (let i = 0; i < 40; i++)
+      first.setNode({
+        ...node(`n${i}`, "T", { i, pad: "x".repeat(100) }),
+        parent: i ? `n${i - 1}` : null,
+      })
+    await first.persist()
+    first.close()
+    const second = capped(dir, 2048)
+    await second.load()
+    second.setNode(node("n1", "T", { i: -1 }))
+    second.deleteNode(node("n2", "T"))
+    second.setNode(node("u", "U"))
+    await second.persist()
+    // (written after the persist: past what the index covers of this run's segment)
+    second.setNode(node("late", "T"))
+    second.close()
+    const third = capped(dir, 2048)
+    await third.load()
+    third.setNode(node("unpersisted", "T"))
+    third.close()
+    const [log] = logFiles(dir)
+    const snapshotId = /^index-log-\d+-(.+)$/.exec(log!)![1]!
+    fs.writeFileSync(path.join(dir, `index-log-000002-${snapshotId}`), "torn")
+    return dir
+  }
+
+  it("restores the persisted state without changing a file", async () => {
+    const dir = await saved()
+    const before = files(dir)
+    const dirStat = fs.statSync(dir)
+    const writes = [
+      ...(
+        [
+          "writeSync",
+          "writeFileSync",
+          "appendFileSync",
+          "truncateSync",
+          "ftruncateSync",
+          "mkdirSync",
+          "rmSync",
+          "renameSync",
+          "unlinkSync",
+        ] as const
+      ).map((name) => [name, vi.spyOn(fs, name)] as const),
+      ...(["writeFile", "appendFile", "rename", "rm", "mkdir"] as const).map(
+        (name) => [`promises.${name}`, vi.spyOn(fs.promises, name)] as const,
+      ),
+    ]
+    const opens = vi.spyOn(fs, "openSync")
+    let written: string[] = []
+    let openFlags: unknown[] = []
+    let ro!: LogFileDataStore
+    let loaded = false
+    let writeError = ""
+    try {
+      ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+      loaded = await ro.load()
+      expect([...ro.iterateNodes()]).toHaveLength(40)
+      try {
+        ro.setNode(node("x", "T"))
+      } catch (e) {
+        writeError = (e as Error).message
+      }
+      await ro.persist()
+      ro.close()
+    } finally {
+      written = writes.filter(([, spy]) => spy.mock.calls.length).map(([name]) => name)
+      openFlags = opens.mock.calls.map(([, flags]) => flags)
+      for (const [, spy] of writes) spy.mockRestore()
+      opens.mockRestore()
+    }
+    expect(written).toEqual([])
+    expect(openFlags.length).toBeGreaterThan(1)
+    expect(openFlags.every((flags) => flags === "r")).toBe(true)
+    expect(writeError).toMatch(/read-only/)
+    expect(loaded).toBe(true)
+    expect(diff(before, dir)).toEqual({ added: [], deleted: [] })
+    expect(fs.statSync(dir).mtimeMs).toBe(dirStat.mtimeMs)
+
+    // the persisted state: the second run's persist, not its later write or the third run's
+    const again = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    expect(await again.load()).toBe(true)
+    expect(again.getNode("n1")!.i).toBe(-1)
+    expect(again.getNode("n2")).toBeUndefined()
+    expect(again.getNode("u")).toBeDefined()
+    expect(again.getNode("late")).toBeUndefined()
+    expect(again.getNode("unpersisted")).toBeUndefined()
+    expect(again.getNodeParent("n39")).toBe("n38")
+    again.close()
+
+    // negative control: a writer's load() removes the torn index log file
+    const copy = tmpDir()
+    fs.cpSync(dir, copy, { recursive: true })
+    const writer = open(copy)
+    expect(await writer.load()).toBe(true)
+    writer.close()
+    expect(logFiles(copy)).toHaveLength(1)
+  })
+
+  it("inspects the segments: what the index covers, tails, live bytes, records", async () => {
+    const dir = await saved()
+    const ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    await ro.load()
+    const view = ro.inspect()
+    expect(view).toMatchObject({
+      readonly: true,
+      segmented: true,
+      dataId: null,
+      formatVersion: 1,
+      pendingWrites: 0,
+      dirty: true,
+    })
+    const listed = view.segments.map((s) => `segment-${s.id}`)
+    // (one per run that persisted; the third run's segment is not listed)
+    expect(listed).toHaveLength(2)
+    expect(segmentFiles(dir).filter((f) => !listed.includes(f))).toHaveLength(1)
+    for (const s of view.segments) {
+      expect(s.current).toBe(false)
+      expect(s.size).toBe(fs.statSync(path.join(dir, `segment-${s.id}`)).size)
+      expect(s.size).toBeGreaterThanOrEqual(s.length)
+    }
+    // the second run's tail
+    expect(view.segments.filter((s) => s.size > s.length)).toHaveLength(1)
+    expect(view.fileEnd).toBe(view.segments.reduce((n, s) => n + s.size, 0))
+    expect(view.garbage).toBe(view.segments.reduce((n, s) => n + s.size - s.live, 0))
+    expect(view.garbage).toBeGreaterThan(0)
+    const ids = [...view.ids()]
+    expect(ids).toHaveLength(40)
+    for (const id of ids) {
+      const record = view.record(id)!
+      const segment = view.segments.find(
+        (s) => record.offset! >= s.base && record.offset! < s.base + s.length,
+      )!
+      expect(segment).toBeDefined()
+      expect(record.size).toBe(recordSize(record.header!))
+      expect(record.offset! + record.size!).toBeLessThanOrEqual(segment.base + segment.length)
+      expect(view.value(id)!.internal.contentDigest).toBe(ro.getNodeDigest(id))
+      expect(view.types[record.typeIndex!]).toBe(id === "u" ? "U" : "T")
+      expect(record.file).toBe(`segment-${segment.id}`)
+      expect(record.fileOffset).toBe(record.offset! - segment.base)
+    }
+    // (the torn log file after the first: not read)
+    expect(view.logFiles).toBe(1)
+    ro.close()
+  })
+
+  it("reports the segment a writer appends to, and changes `version` when it compacts", async () => {
+    const dir = tmpDir()
+    const ds = capped(dir, 4096)
+    await ds.load()
+    for (let i = 0; i < 20; i++) ds.setNode(node(`n${i}`, "T", { pad: "x".repeat(200) }))
+    expect(ds.inspect().record("n0")).toMatchObject({ offset: null, pending: true })
+    await ds.persist()
+    const written = ds.inspect()
+    expect(written.record("n0")).toMatchObject({ pending: false, offset: expect.any(Number) })
+    expect(written.segments.filter((s) => s.current).length).toBeLessThanOrEqual(1)
+    // every record superseded: the next persist drops (compacts) the full segments
+    for (let i = 0; i < 20; i++) ds.setNode(node(`n${i}`, "T", { pad: "y".repeat(200) }))
+    const before = ds.inspect()
+    // (the version when compacted segments are deleted: it changes again after the deletes)
+    const atRemove: number[] = []
+    const rm = vi.spyOn(fs.promises, "rm")
+    rm.mockImplementation(async (...args) => {
+      atRemove.push(ds.inspect().version)
+      rm.mockRestore()
+      return fs.promises.rm(...args)
+    })
+    try {
+      await ds.persist()
+    } finally {
+      rm.mockRestore()
+    }
+    const after = ds.inspect()
+    expect(after.version).toBeGreaterThan(before.version)
+    expect(atRemove).toHaveLength(1)
+    expect(after.version).toBeGreaterThan(atRemove[0]!)
+    expect(after.segments.map((s) => s.id)).not.toEqual(written.segments.map((s) => s.id))
+    for (const id of after.ids()) expect(after.value(id)!.pad).toBe("y".repeat(200))
+    ds.close()
+  })
+
+  it("throws on an index address outside the segments or across a segment's end", async () => {
+    const dir = tmpDir()
+    const ds = open(dir)
+    await ds.load()
+    for (const id of ["a", "b", "c"]) ds.setNode(node(id, "T"))
+    await ds.persist()
+    ds.close()
+    rewriteIndex(dir, (main) => {
+      const [s] = main.segments
+      const end = s.base + s.length
+      for (const [id, offset] of [
+        ["b", end],
+        ["c", end - 3],
+      ]) {
+        const i = main.ids.indexOf(id)
+        main.addresses[i] = offset * 65536 + (main.addresses[i] % 65536)
+      }
+      return main
+    })
+    const ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    expect(await ro.load()).toBe(true)
+    expect(ro.getNode("a")).toBeDefined()
+    expect(() => ro.getNode("b")).toThrow(/no segment for offset/)
+    expect(() => ro.getNode("c")).toThrow(/past the persisted length/)
+    expect(() => [...ro.iterateNodes()]).toThrow()
+    // (inspection reports them without a header instead of throwing)
+    expect(ro.inspect().record("b")).toMatchObject({ header: null, size: null })
+    expect(ro.inspect().record("c")).toMatchObject({ header: null, size: null })
+    ro.close()
+  })
+
+  it("restores nothing from an index or index log file of the wrong shape", async () => {
+    const dir = tmpDir()
+    const ds = open(dir)
+    await ds.load()
+    ds.setNode(node("a", "T"))
+    await ds.persist()
+    ds.setNode(node("b", "T"))
+    await ds.persist()
+    ds.close()
+    // an index log file that decodes to something else ends the log before it
+    const [log] = logFiles(dir)
+    const bytes = Buffer.from(new Packr({ useRecords: false }).pack({ entries: 1 }))
+    const head = fs.readFileSync(path.join(dir, log!)).subarray(0, 10)
+    const length = Buffer.alloc(4)
+    length.writeUInt32LE(bytes.length)
+    const copy = tmpDir()
+    fs.cpSync(dir, copy, { recursive: true })
+    fs.writeFileSync(path.join(copy, log!), Buffer.concat([head, length, bytes]))
+    const ro = new LogFileDataStore({ dir: copy, segmented: true, readonly: true })
+    expect(await ro.load()).toBe(true)
+    expect(ro.getNodeIdsByType("T")).toEqual(["a"])
+    ro.close()
+    // an index without its segments restores nothing
+    rewriteIndex(dir, ({ segments: _, ...main }) => main)
+    const broken = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    expect(await broken.load()).toBe(false)
+    broken.close()
   })
 })

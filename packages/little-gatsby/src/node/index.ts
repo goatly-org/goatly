@@ -8,7 +8,11 @@ export {
   logFileDataStore,
   type DataStore,
   type LogFileDataStoreOptions,
+  type LogFileInspection,
+  type LogFileRecordInfo,
+  type LogFileSegmentInfo,
 } from "./datastore"
+export type { LittleGatsbyVitePluginApi } from "./vite/plugin"
 export { reporter } from "./reporter"
 export { createContentDigest } from "./utils/content-digest"
 export { createNodeId } from "./utils/create-node-id"

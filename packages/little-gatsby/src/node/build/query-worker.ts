@@ -22,8 +22,10 @@ export interface QueryWorkerData {
   renderer: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes: boolean
-  /** the main thread's plugin cache run (partitioned layout: the worker writes into its file) */
+  /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
+  /** the main thread's job mark (shared memory: a job in any thread makes all of them log) */
+  jobMark?: Int32Array
   /** the main thread's cache layout */
   cacheLayout?: CacheLayout
 }
@@ -158,6 +160,7 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
+      jobMark: data.jobMark,
       cacheLayout: data.cacheLayout,
     })
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -286,9 +289,10 @@ async function main(data: QueryWorkerData) {
           out.skipped++
           continue
         }
-        let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page.path)
-        if (item.resultJson === undefined && resultJson !== undefined)
-          readChars += resultJson.length
+        const cached =
+          item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
+        let resultJson = item.resultJson ?? cached?.resultJson
+        if (cached) readChars += cached.resultJson.length
         if (resultJson === undefined) {
           // the cached result is gone: run the query after all
           const t = clock()
@@ -312,6 +316,7 @@ async function main(data: QueryWorkerData) {
           pageDataUrl: `${job.pagePrefix}/page-data/${fixed}/page-data.json`,
           htmlFile,
           pageDataFile,
+          pageDataStaticQueryHashes: cached?.staticQueryHashes,
         })
         taskChars += resultJson.length
         if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()

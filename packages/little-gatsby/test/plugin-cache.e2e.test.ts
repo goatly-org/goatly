@@ -2,11 +2,10 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, openBuiltinSqlite, setCacheRoot } from "../src/node/cache"
-import { freePort, waitForOutput } from "./e2e-helpers"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -197,12 +196,12 @@ describe("e2e: plugin cache lifecycle", () => {
     expect(entry("9", "onPluginInit").token).toBe("7")
   })
 
-  it("keeps the cache when a terminated worker left a copy of a local plugin's module behind", () => {
+  it("keeps the cache when a terminated worker left a temp module in a local plugin", () => {
     build("10")
-    // (the copy importModule bundles a module to: a worker terminated while loading the plugins
-    // leaves it behind, e.g. a query worker still starting when the others have built every page)
-    const copy = path.join(site, "plugins/cache-probe/gatsby-node.js.lg-0123abcd-4242-2.mjs")
-    fs.writeFileSync(copy, fs.readFileSync(path.join(site, "plugins/cache-probe/gatsby-node.js")))
+    // (importModule's temp module, as a query worker terminated while it imported the plugin
+    // leaves it: it must not change the cache key)
+    const temp = path.join(site, "plugins/cache-probe/gatsby-node.js.lg-0123abcd-4242-2.mjs")
+    fs.writeFileSync(temp, fs.readFileSync(path.join(site, "plugins/cache-probe/gatsby-node.js")))
     build("11")
     expect(entry("11", "onPluginInit").token).toBe("10")
   })
@@ -596,164 +595,228 @@ exports.onPostBuild = async ({ cache }) => {
 }
 `
 
-// (in the partitioned layout, the run file of the failed build keeps the queries' writes tagged)
-for (const layout of ["single", "partitioned"] as const)
-  describe(`e2e: plugin cache writes of queries (${layout} layout)`, () => {
-    let site: string
-    beforeAll(() => {
-      site = createSite({
-        "gatsby-config.js": `module.exports = { plugins: ["cache-writer"] }\n`,
-        "plugins/cache-writer/package.json": JSON.stringify({
-          name: "cache-writer",
-          version: "1.0.0",
-        }),
-        "plugins/cache-writer/gatsby-node.js": WRITER,
-        "src/templates/page.js": `import { graphql, useStaticQuery } from "gatsby"
+describe("e2e: plugin cache writes of queries", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["cache-writer"] }\n`,
+      "plugins/cache-writer/package.json": JSON.stringify({
+        name: "cache-writer",
+        version: "1.0.0",
+      }),
+      "plugins/cache-writer/gatsby-node.js": WRITER,
+      "src/templates/page.js": `import { graphql, useStaticQuery } from "gatsby"
 export default function Page({ data }) {
   const staticData = useStaticQuery(graphql\`{ resolved(i: 0) }\`)
   return <p>{data.resolved + staticData.resolved}</p>
 }
 export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
 `,
-      })
-    })
-    afterAll(() => {
-      if (site) fs.rmSync(site, { recursive: true, force: true })
-    })
-
-    const build = (run: string, env: Record<string, string> = {}) => {
-      const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
-        cwd: site,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          LITTLE_GATSBY_SILENT: "",
-          CI: "1",
-          CACHE_PROBE_RUN: run,
-          LITTLE_GATSBY_CACHE_LAYOUT: layout,
-          LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
-          LITTLE_GATSBY_RENDER_WORKERS: "2",
-          ...env,
-        },
-      })
-      return { status, output: stdout + stderr }
-    }
-    const trace = (run: string) =>
-      fs
-        .readFileSync(path.join(site, "trace.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-        .filter((entry) => entry.run === run)
-
-    /** where the resolver ran for each `i` (0: the static query) */
-    const resolvers = (run: string) =>
-      Object.fromEntries(
-        trace(run)
-          .filter((entry) => entry.api === "resolver")
-          .map((entry) => [entry.i, entry.mainThread]),
-      )
-
-    it("keeps what the queries of a failed build wrote in query workers", () => {
-      const first = build("1")
-      expect(first.status, first.output).toBe(0)
-      // the next build fails after its queries wrote to the cache
-      const failed = build("2", { CACHE_PROBE_FAIL: "1" })
-      expect(failed.status, failed.output).not.toBe(0)
-      expect(resolvers("2")).toEqual({ 0: true, 1: false, 2: false, 3: false, 4: false })
-
-      const next = build("3")
-      expect(next.status, next.output).toBe(0)
-      // createPages wrote before the nodes for the workers were persisted: committed with them. The
-      // queries' writes are permanent once written, onPostBuild's is reverted.
-      expect(trace("3").find((entry) => entry.api === "onPluginInit")).toEqual({
-        run: "3",
-        api: "onPluginInit",
-        pages: "2",
-        page: "2",
-        staticQuery: "2",
-        postBuild: "1",
-      })
-      expect(next.output).toContain(
-        "Reverted 1 plugin cache entry written after the last run that saved its nodes",
-      )
-    })
-
-    it("keeps what the queries of a failed build wrote in the main thread, reverts the rest", () => {
-      const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
-      const first = build("4", mainThread)
-      expect(first.status, first.output).toBe(0)
-      const failed = build("5", { ...mainThread, CACHE_PROBE_FAIL: "1" })
-      expect(failed.status, failed.output).not.toBe(0)
-      expect(resolvers("5")).toEqual({ 0: true, 1: true, 2: true, 3: true, 4: true })
-
-      const next = build("6", mainThread)
-      expect(next.status, next.output).toBe(0)
-      // nothing was persisted before the queries: createPages' write is reverted too
-      expect(trace("6").find((entry) => entry.api === "onPluginInit")).toEqual({
-        run: "6",
-        api: "onPluginInit",
-        pages: "4",
-        page: "5",
-        staticQuery: "5",
-        postBuild: "4",
-      })
-      expect(next.output).toContain(
-        "Reverted 2 plugin cache entries written after the last run that saved its nodes",
-      )
-    })
-
-    it("reverts what develop's queries wrote when it stopped without saving its nodes", async () => {
-      const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
-      const first = build("7", mainThread)
-      expect(first.status, first.output).toBe(0)
-      const port = await freePort()
-      const child = spawn(
-        process.execPath,
-        [bin, "develop", "-H", "127.0.0.1", "-p", String(port)],
-        {
-          cwd: site,
-          stdio: "pipe",
-          env: {
-            ...process.env,
-            LITTLE_GATSBY_SILENT: "",
-            CI: "1",
-            CACHE_PROBE_RUN: "8",
-            LITTLE_GATSBY_CACHE_LAYOUT: layout,
-          },
-        },
-      )
-      const exited = new Promise((resolve) => child.once("exit", resolve))
-      try {
-        // (the static query ran while it started)
-        await waitForOutput(child, "/___graphql", "dev server")
-        const res = await fetch(`http://127.0.0.1:${port}/page-data/p/1/page-data.json`)
-        expect((await res.json()).result.data).toEqual({ resolved: "8" })
-        // (after the cache's write-behind (2 s) committed the queries' writes)
-        await new Promise((resolve) => setTimeout(resolve, 2500))
-      } finally {
-        // a crash: its nodes are not saved
-        child.kill("SIGKILL")
-        await exited
-      }
-      expect(resolvers("8")).toEqual({ 0: true, 1: true })
-
-      const next = build("9", mainThread)
-      expect(next.status, next.output).toBe(0)
-      // (unlike gatsby build's: a refresh can source nodes while develop's queries run)
-      expect(trace("9").find((entry) => entry.api === "onPluginInit")).toEqual({
-        run: "9",
-        api: "onPluginInit",
-        pages: "7",
-        page: "7",
-        staticQuery: "7",
-        postBuild: "7",
-      })
-      expect(next.output).toContain(
-        "Reverted 3 plugin cache entries written after the last run that saved its nodes",
-      )
     })
   })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (run: string, env: Record<string, string> = {}) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CI: "1",
+        CACHE_PROBE_RUN: run,
+        LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+        LITTLE_GATSBY_RENDER_WORKERS: "2",
+        ...env,
+      },
+    })
+    return { status, output: stdout + stderr }
+  }
+  const trace = (run: string) =>
+    fs
+      .readFileSync(path.join(site, "trace.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.run === run)
+
+  /** where the resolver ran for each `i` (0: the static query) */
+  const resolvers = (run: string) =>
+    Object.fromEntries(
+      trace(run)
+        .filter((entry) => entry.api === "resolver")
+        .map((entry) => [entry.i, entry.mainThread]),
+    )
+
+  it("keeps what the queries of a failed build wrote in query workers", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    // the next build fails after its queries wrote to the cache
+    const failed = build("2", { CACHE_PROBE_FAIL: "1" })
+    expect(failed.status, failed.output).not.toBe(0)
+    expect(resolvers("2")).toEqual({ 0: true, 1: false, 2: false, 3: false, 4: false })
+
+    const next = build("3")
+    expect(next.status, next.output).toBe(0)
+    // createPages and the static query wrote before the nodes for the workers were persisted:
+    // committed with them. The page queries' writes are permanent once written, onPostBuild's is
+    // reverted.
+    expect(trace("3").find((entry) => entry.api === "onPluginInit")).toEqual({
+      run: "3",
+      api: "onPluginInit",
+      pages: "2",
+      page: "2",
+      staticQuery: "2",
+      postBuild: "1",
+    })
+    expect(next.output).toContain(
+      "Reverted 1 plugin cache entry written after the last run that saved its nodes",
+    )
+  })
+
+  it("keeps what the queries of a failed build wrote in the main thread, reverts the rest", () => {
+    const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
+    const first = build("4", mainThread)
+    expect(first.status, first.output).toBe(0)
+    const failed = build("5", { ...mainThread, CACHE_PROBE_FAIL: "1" })
+    expect(failed.status, failed.output).not.toBe(0)
+    expect(resolvers("5")).toEqual({ 0: true, 1: true, 2: true, 3: true, 4: true })
+
+    const next = build("6", mainThread)
+    expect(next.status, next.output).toBe(0)
+    // nothing was persisted before the queries: createPages' write is reverted too
+    expect(trace("6").find((entry) => entry.api === "onPluginInit")).toEqual({
+      run: "6",
+      api: "onPluginInit",
+      pages: "4",
+      page: "5",
+      staticQuery: "5",
+      postBuild: "4",
+    })
+    expect(next.output).toContain(
+      "Reverted 2 plugin cache entries written after the last run that saved its nodes",
+    )
+  })
+})
+
+/**
+ * a plugin whose resolver memo names the output of a job it doesn't wait for (like remark's HTML with
+ * gatsby-remark-images' srcset, which gatsby-plugin-sharp's createJobV2 writes)
+ */
+const IMAGES = `
+const fs = require("fs")
+const path = require("path")
+const { isMainThread } = require("worker_threads")
+const run = process.env.CACHE_PROBE_RUN
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
+
+exports.createSchemaCustomization = ({ actions }) => {
+  actions.createTypes("type Query { image(name: String!): String }")
+}
+exports.createResolvers = ({ createResolvers, cache, actions }) => {
+  createResolvers({ Query: { image: { resolve: async (_, { name }) => {
+    const memo = await cache.get(name)
+    log({ api: "resolver", name, mainThread: isMainThread, hit: Boolean(memo) })
+    if (memo) return memo
+    // (the build waits for its jobs after onPostBuild)
+    const outputDir = path.resolve("public/static")
+    actions.createJobV2({ name: "COPY", inputPaths: [path.resolve("images", name)], outputDir, args: { name } })
+    await cache.set(name, "/static/" + name)
+    return "/static/" + name
+  } } } })
+}
+exports.createPages = ({ actions }) => {
+  // (the run in the context: the page queries run again in every build)
+  const component = path.resolve("src/templates/image.js")
+  for (const name of process.env.CACHE_PROBE_IMAGES.split(","))
+    actions.createPage({ path: "/" + name, component, context: { name, run } })
+}
+exports.onPostBuild = () => {
+  if (process.env.CACHE_PROBE_FAIL) throw new Error("cache-probe: failing build")
+}
+`
+
+const IMAGES_WORKER = `
+const fs = require("fs")
+const path = require("path")
+exports.COPY = async ({ inputPaths, outputDir, args }) => {
+  // (the failing build ends first)
+  if (process.env.CACHE_PROBE_FAIL) await new Promise(() => {})
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.copyFileSync(inputPaths[0].path, path.join(outputDir, args.name))
+}
+`
+
+describe("e2e: plugin cache memos that name a job's output", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["images"] }\n`,
+      "plugins/images/package.json": JSON.stringify({ name: "images", version: "1.0.0" }),
+      "plugins/images/gatsby-node.js": IMAGES,
+      "plugins/images/gatsby-worker.js": IMAGES_WORKER,
+      "images/a.txt": "a",
+      "images/b.txt": "b",
+      "src/templates/image.js": `import { graphql } from "gatsby"
+export default function Image({ data }) {
+  return <img src={data.image} />
+}
+export const query = graphql\`query ($name: String!) { image(name: $name) }\`
+`,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (run: string, env: Record<string, string>) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", CACHE_PROBE_RUN: run, ...env },
+    })
+    return { status, output: stdout + stderr }
+  }
+  const resolver = (run: string, name: string) =>
+    readTrace(site, run).find((entry) => entry.api === "resolver" && entry.name === name)
+  const image = (name: string) => path.join(site, "public/static", name)
+
+  const paths = {
+    "query workers": {
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    },
+    "the main thread": { LITTLE_GATSBY_PARALLEL_QUERIES: "false" },
+  }
+  for (const [where, env] of Object.entries(paths))
+    it(`runs the job of a failed build again (queries in ${where})`, () => {
+      for (const dir of [".cache", "public"])
+        fs.rmSync(path.join(site, dir), { recursive: true, force: true })
+      const first = build(`${where} 1`, { ...env, CACHE_PROBE_IMAGES: "a.txt" })
+      expect(first.status, first.output).toBe(0)
+      // a new image: the build fails before its job ended
+      const images = { ...env, CACHE_PROBE_IMAGES: "a.txt,b.txt" }
+      const failed = build(`${where} 2`, { ...images, CACHE_PROBE_FAIL: "1" })
+      expect(failed.status, failed.output).not.toBe(0)
+      expect(resolver(`${where} 2`, "b.txt")).toMatchObject({
+        hit: false,
+        mainThread: where === "the main thread",
+      })
+      expect(fs.existsSync(image("b.txt"))).toBe(false)
+
+      const next = build(`${where} 3`, images)
+      expect(next.status, next.output).toBe(0)
+      // the memo that names the missing output was reverted: the job runs again (the main thread
+      // waits for its jobs, query workers don't wait for theirs)
+      expect(resolver(`${where} 3`, "b.txt")).toMatchObject({ hit: false })
+      if (where === "the main thread") expect(fs.readFileSync(image("b.txt"), "utf8")).toBe("b")
+      // (what the successful build wrote is kept)
+      expect(resolver(`${where} 3`, "a.txt")).toMatchObject({ hit: true })
+    })
+})
 
 describe("e2e: plugin cache without public/", () => {
   let site: string

@@ -31,7 +31,7 @@ import { partitionHash } from "./utils/partition-hash"
  * computes the value again), and the writes it can't take stay in that thread's memory (up to 32 MB,
  * misses beyond): SQLite rejects every statement of a batch after the first damaged page, and the
  * thread must not read back the older values the database still has (the other threads do; in
- * `gatsby build` they are resolver memos, see `withPermanentCacheWrites`, and the main thread runs
+ * `gatsby build` they are resolver memos, see `setPermanentCacheWrites`, and the main thread runs
  * the page queries itself when it holds such writes before the workers start). (That is the single
  * layout's caches.sqlite. The partitioned layout leaves out a listed run file that is missing or
  * damaged, deletes a damaged meta.sqlite with the run files when the next run starts, and a read
@@ -58,18 +58,15 @@ import { partitionHash } from "./utils/partition-hash"
  * nodes persisted after the write are on disk (`commitCacheRun`: what is written while they are
  * being written is logged under the next run id). The next run reverts what was never committed
  * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
- * restores. What `gatsby build`'s query workers write (also while they start: `bootstrapWorker`)
- * and what its static and page queries write in the main thread is permanent once written (query
- * workers never log, nor does the main thread while it runs them: `withPermanentCacheWrites`):
- * sourcing is over then, and resolvers write memos of node contents, which must hold up in a later
- * run with changed nodes anyway.
+ * restores. Query workers log their writes under the main thread's run. What `gatsby build` writes
+ * from its static queries until onPostBuild, also in its query workers, is permanent once written,
+ * until the build creates a job (`setPermanentCacheWrites`).
  *
  * With `cacheLayout: "partitioned"` each run writes a SQLite file of its own in `caches-lsm/`, and
- * earlier runs' files are only read (`RunFilesBackend`): the same semantics, made for caches kept
- * as image layers or synced file by file. The writes that are permanent once written go into the
- * run's file there too, tagged: a start that discards the file of a run that did not commit copies
- * them into the file of its own run. (Another process's commits are seen within a second there, or
- * at the next check of a value served from memory.)
+ * earlier runs' files are only read (`RunFilesBackend`): the same semantics, except that nothing is
+ * permanent once written (a failed build's file is deleted), made for caches kept as image layers or
+ * synced file by file. (Another process's commits are seen within a second there, or at the next
+ * check of a value served from memory.)
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
@@ -241,10 +238,8 @@ interface CacheBackend {
    */
   startRun(): number
   /**
-   * the run the writes are logged under until it is committed (partitioned layout: whose file they
-   * go into, also the query workers', the main thread's run). undefined: in the single layout the
-   * writes are permanent once written (e.g. its query workers'), in the partitioned layout no run
-   * has started yet
+   * the run the writes are logged under until it is committed (query workers: the main thread's),
+   * undefined: writes are permanent once written
    */
   run: number | undefined
   /**
@@ -532,17 +527,12 @@ abstract class BufferedBackend implements CacheBackend {
 }
 
 /**
- * `withPermanentCacheWrites` scopes running in this thread: while there are any, the writes are
- * permanent once written (read when they are written to SQLite: the single database doesn't log
- * them under the run, a run file tags them)
+ * `setPermanentCacheWrites` in this thread: the single database's writes are not logged under the
+ * run, unless a thread of the build created a job (both read when the writes are written to SQLite)
  */
-let permanentScopes = 0
-
-/** whether this thread writes into the main thread's run (`setCacheRun`): a query worker */
-let queryWorker = false
-
-/** whether the run file's writes made now are permanent once written (see `RunFilesBackend`) */
-const permanentWrites = () => queryWorker || permanentScopes > 0
+let permanentWrites = false
+/** 1 once a thread of the build created a job (`noteJobCreated`): shared with its query workers */
+let jobMark: Int32Array = new Int32Array(new SharedArrayBuffer(4))
 
 /** the single layout's backend: one database, `caches.sqlite` */
 class SqliteBackend extends BufferedBackend {
@@ -605,7 +595,7 @@ class SqliteBackend extends BufferedBackend {
 
   /** the run a write made now is logged under (undefined: permanent once written) */
   private loggedRun(): number | undefined {
-    return permanentScopes ? undefined : this.run
+    return permanentWrites && !Atomics.load(jobMark, 0) ? undefined : this.run
   }
 
   /**
@@ -857,8 +847,10 @@ function openWritable(
   const db = openSqlite(file)
   try {
     db.exec("PRAGMA busy_timeout = 60000")
-    db.exec(`PRAGMA journal_mode = ${journalMode}`)
+    // (before journal_mode: switching a new database to WAL is a write transaction, which
+    // fsyncs 4 times with the default synchronous = FULL)
     db.exec("PRAGMA synchronous = OFF")
+    db.exec(`PRAGMA journal_mode = ${journalMode}`)
     if (userVersion(db) !== version) migrate(db, tables, version)
     return db
   } catch (e) {
@@ -1026,19 +1018,6 @@ class MemoryBackend implements CacheBackend {
  *   commit sets it to 1, so all of the run's
  *   writes, also those of query workers, become permanent at once. A start deletes the files of
  *   the runs that did not commit (also another live process's run, as with the single database).
- * - the writes that are permanent once written in the single database (query workers', those in a
- *   `withPermanentCacheWrites` scope) are tagged `permanent` in the run's file. A start that
- *   deletes the file of a run that did not commit copies them into the file of its own run (still
- *   tagged: kept again if that run fails too), not out of a run older than a committed file
- *   (another process's: its values may be outdated) or out of a file it can't read (damaged, or of
- *   an earlier version without the tag). A key is kept when all of the run's writes of it since the
- *   last reset() of its cache were permanent, a reset() when the run's first one of the cache was:
- *   a key the run also wrote logged goes back to its state before the run, as with the undo log,
- *   but unlike there a permanent write that a later logged write or reset() overwrote is lost, and
- *   one made after a logged reset() is kept. (The copy reads all of the failed run's file and,
- *   while that file still exists, needs as much free disk as the kept rows take: when it fails,
- *   nothing of the file is kept. Run files are written without fsync: after an OS crash or power
- *   loss what is kept is as reliable as the failed run's file, like a committed file.)
  * - files of committed runs are never written again, only read, newest first: a run's entry wins
  *   over older ones, a tombstone is a deleted entry, and a `reset()` (`cache_resets`) hides the
  *   cache's entries in older files. A file other than the oldest is only probed when a hash of the
@@ -1084,45 +1063,11 @@ const STALE_MS = 10 * 60_000
 /** the page cache of a merge (KiB): the index of the entries is built in random order */
 const MERGE_CACHE_KIB = 64 * 1024
 
-// a rowid table, as the single database's (see `TABLES.cache`). `tombstone` 1: deleted in the run,
-// `permanent` 1: kept when the run is discarded (see above; files of earlier versions lack it, so
-// the files are read and merged with explicit columns)
+// a rowid table, as the single database's (see `TABLES.cache`). `tombstone` 1: deleted in the run
 const RUN_TABLES = [
-  "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, tombstone INTEGER NOT NULL DEFAULT 0, permanent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, key))",
-  "CREATE TABLE IF NOT EXISTS cache_resets (name TEXT PRIMARY KEY, permanent INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, tombstone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, key))",
+  "CREATE TABLE IF NOT EXISTS cache_resets (name TEXT PRIMARY KEY)",
 ]
-
-/** a run file's logged writes (`permanent` 0, also for a row that was permanent) */
-const LOGGED_WRITES = {
-  set: "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)",
-  del: "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, NULL, 1)",
-  // (the first reset() of the cache in the run decides whether it is kept)
-  resetName: "INSERT OR IGNORE INTO cache_resets (name) VALUES (?)",
-}
-
-/** its permanent writes: a row the run wrote logged stays logged */
-const PERMANENT_WRITES = {
-  set: `INSERT INTO cache (name, key, value, tombstone, permanent) VALUES (?, ?, ?, 0, 1)
-        ON CONFLICT (name, key) DO UPDATE SET value = excluded.value, tombstone = 0`,
-  del: `INSERT INTO cache (name, key, value, tombstone, permanent) VALUES (?, ?, NULL, 1, 1)
-        ON CONFLICT (name, key) DO UPDATE SET value = NULL, tombstone = 1`,
-  resetName: "INSERT OR IGNORE INTO cache_resets (name, permanent) VALUES (?, 1)",
-}
-
-/**
- * copies the permanent entries of a discarded run's file (attached as `discarded`) into the file of
- * the starting run, as written after those of older discarded runs: a reset of a cache also hides
- * what was kept of them
- */
-const KEEP_SQL = {
-  hide: "DELETE FROM cache WHERE name IN (SELECT name FROM discarded.cache_resets WHERE permanent = 1)",
-  copy: [
-    "INSERT OR REPLACE INTO cache_resets (name, permanent) SELECT name, 1 FROM discarded.cache_resets WHERE permanent = 1",
-    `INSERT INTO cache (name, key, value, tombstone, permanent)
-     SELECT name, key, value, tombstone, 1 FROM discarded.cache WHERE permanent = 1
-     ON CONFLICT (name, key) DO UPDATE SET value = excluded.value, tombstone = excluded.tombstone`,
-  ],
-}
 
 const ROW_SQL = "SELECT value, tombstone FROM cache WHERE name = ? AND key = ?"
 // (a run that is still written: also whether another thread reset the cache in it)
@@ -1194,14 +1139,11 @@ function isDamaged(e: unknown): boolean {
   )
 }
 
-/** a run file's statements for one kind of write (`LOGGED_WRITES`, `PERMANENT_WRITES`) */
-type RunWrites = WriteStatements & { resetName: Statement }
-
 /** a run of this thread that is not committed: its file is written by this and other threads */
 class OpenRun {
   private db: SqliteDb | undefined
   private rowStmt: Statement | undefined
-  private writes: { logged: RunWrites; permanent: RunWrites; reset: Statement } | undefined
+  private writes: (WriteStatements & { reset: Statement; resetName: Statement }) | undefined
   private dataVersionStmt: Statement | undefined
   private dataVersion = 0
   /** whether the file may have appeared since it was found missing (another thread created it) */
@@ -1277,74 +1219,33 @@ class OpenRun {
       this.created = true
       created()
     }
-    const prepare = (sql: typeof LOGGED_WRITES): RunWrites => ({
-      set: db.prepare(sql.set),
-      del: db.prepare(sql.del),
-      resetName: db.prepare(sql.resetName),
-    })
     this.writes = {
-      logged: prepare(LOGGED_WRITES),
-      permanent: prepare(PERMANENT_WRITES),
+      set: db.prepare(
+        "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)",
+      ),
+      del: db.prepare(
+        "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, NULL, 1)",
+      ),
       reset: db.prepare(RESET_SQL),
+      resetName: db.prepare("INSERT OR IGNORE INTO cache_resets (name) VALUES (?)"),
     }
     return this.writes
   }
 
-  /** writes in one transaction (never throws). `permanent`: see `permanentWrites` */
-  write(rows: PendingWrite[], permanent: boolean) {
+  /** writes in one transaction (never throws) */
+  write(rows: PendingWrite[]) {
     this.wrote = true
-    const writes = this.writes!
-    const { error } = writeRows(
-      this.db!,
-      permanent ? writes.permanent : writes.logged,
-      rows,
-      undefined,
-    )
+    const { error } = writeRows(this.db!, this.writes!, rows, undefined)
     if (error !== undefined) warnWriteFailure(error)
   }
 
-  reset(name: string, permanent: boolean) {
+  reset(name: string) {
     this.wrote = true
-    const writes = this.writes!
+    const { reset, resetName } = this.writes!
     transaction(this.db!, () => {
-      ;(permanent ? writes.permanent : writes.logged).resetName.run(name)
-      writes.reset.run(name)
+      resetName.run(name)
+      reset.run(name)
     })
-  }
-
-  /**
-   * Copies what the run of a discarded file wrote permanently (rows and resets, see above) into this
-   * run's file, still tagged. Returns the entries copied: 0 when the file can't be read (missing,
-   * damaged, of an earlier version without the tag), then nothing of it is kept.
-   */
-  keep(file: string): number {
-    // (written: the file and its tables exist. ATTACH would create a missing file.)
-    if (!this.writes || !fs.existsSync(file)) return 0
-    const db = this.db!
-    try {
-      db.prepare("ATTACH DATABASE ? AS discarded").run(file)
-    } catch {
-      return 0
-    }
-    let kept = 0
-    try {
-      transaction(db, () => {
-        db.exec(KEEP_SQL.hide)
-        // (counted as they are copied: reading the tag of each row reads all of the file)
-        for (const sql of KEEP_SQL.copy) {
-          db.exec(sql)
-          kept += Number(db.prepare("SELECT changes() AS n").get().n)
-        }
-      })
-    } catch {
-      kept = 0
-    } finally {
-      try {
-        db.exec("DETACH DATABASE discarded")
-      } catch {}
-    }
-    if (kept) this.wrote = true
-    return kept
   }
 
   /** whether another connection wrote to the file since the last call (a new file counts) */
@@ -1510,7 +1411,6 @@ class RunFilesBackend extends BufferedBackend {
     | "list"
     | "insert"
     | "uncommitted"
-    | "newest"
     | "deleteUncommitted"
     | "row"
     | "commit"
@@ -1531,8 +1431,7 @@ class RunFilesBackend extends BufferedBackend {
       metaVersion: prepare("PRAGMA data_version"),
       list: prepare("SELECT run, file, bytes, committed FROM files ORDER BY run DESC"),
       insert: prepare("INSERT INTO files (run, file, committed) VALUES (?, ?, 0)"),
-      uncommitted: prepare("SELECT run, file FROM files WHERE committed = 0 ORDER BY run"),
-      newest: prepare("SELECT max(run) AS run FROM files WHERE committed = 1"),
+      uncommitted: prepare("SELECT file FROM files WHERE committed = 0"),
       deleteUncommitted: prepare("DELETE FROM files WHERE committed = 0"),
       row: prepare("SELECT committed FROM files WHERE run = ?"),
       commit: prepare("UPDATE files SET committed = 1, bytes = ? WHERE run = ?"),
@@ -1639,31 +1538,22 @@ class RunFilesBackend extends BufferedBackend {
     this.flush()
     this.unstarted = true
     let run = 0
-    let discarded: { run: number; file: string }[] = []
-    let newest = 0
+    let discarded: string[] = []
     // every run that did not commit is discarded, also one of another process that is still
-    // running (as with the single database: its logged writes are lost, no locking between
-    // processes)
+    // running (as with the single database: its writes are lost, no locking between processes)
     transaction(this.meta, () => {
-      discarded = this.stmts.uncommitted
-        .all()
-        .map((row: any) => ({ run: Number(row.run), file: row.file as string }))
-      newest = Number(this.stmts.newest.get().run ?? 0)
+      discarded = this.stmts.uncommitted.all().map((row: any) => row.file as string)
       this.stmts.deleteUncommitted.run()
       run = this.newRun()
     })
     this.unstarted = false
     for (const r of this.open) r.close()
     this.open = [this.openRun(run)]
-    const current = this.writable(false)
+    this.writable(false)
     let reverted = 0
-    // (oldest first: a later run's permanent writes win)
-    for (const { run: failed, file: name } of discarded) {
+    for (const name of discarded) {
       const file = path.join(this.dir, name)
-      // (opened for writing first: a hot journal is rolled back)
-      const entries = countEntries(file)
-      const kept = failed > newest ? (current?.keep(file) ?? 0) : 0
-      reverted += Math.max(0, entries - kept)
+      reverted += countEntries(file)
       removeRunFile(file)
     }
     this.removeUnlisted()
@@ -1863,13 +1753,13 @@ class RunFilesBackend extends BufferedBackend {
   }
 
   protected writeBatch(rows: PendingWrite[]) {
-    this.writable()?.write(rows, permanentWrites())
+    this.writable()?.write(rows)
   }
 
   reset(name: string) {
     this.flush()
     try {
-      this.writable()?.reset(name, permanentWrites())
+      this.writable()?.reset(name)
     } catch (e) {
       warnWriteFailure(e)
     }
@@ -1949,19 +1839,15 @@ class RunFilesBackend extends BufferedBackend {
         db.prepare("ATTACH DATABASE ? AS newer").run(newer.file)
         db.prepare("ATTACH DATABASE ? AS older").run(older.file)
         db.exec("BEGIN")
-        // (explicit columns: files of earlier versions have no `permanent`, which only matters
-        // in a file that is not committed)
         db.exec(
-          `INSERT INTO cache (name, key, value, tombstone) SELECT name, key, value, tombstone FROM older.cache
+          `INSERT INTO cache SELECT name, key, value, tombstone FROM older.cache
            WHERE name NOT IN (SELECT name FROM newer.cache_resets)${intoBase ? " AND tombstone = 0" : ""}`,
         )
-        db.exec(
-          "INSERT OR REPLACE INTO cache (name, key, value, tombstone) SELECT name, key, value, tombstone FROM newer.cache",
-        )
+        db.exec("INSERT OR REPLACE INTO cache SELECT name, key, value, tombstone FROM newer.cache")
         if (intoBase) db.exec("DELETE FROM cache WHERE tombstone = 1")
         else
           db.exec(
-            "INSERT OR IGNORE INTO cache_resets (name) SELECT name FROM older.cache_resets UNION SELECT name FROM newer.cache_resets",
+            "INSERT OR IGNORE INTO cache_resets SELECT name FROM older.cache_resets UNION SELECT name FROM newer.cache_resets",
           )
         db.exec("COMMIT")
         db.exec("DETACH DATABASE newer")
@@ -2398,6 +2284,9 @@ export interface CacheRunStart {
 export function startCacheRunWithReport(): CacheRunStart {
   // (the query workers of an earlier build in this process are gone)
   sharedWithWorkers = false
+  // (logged again, also after a build in this process that failed while its writes were permanent)
+  permanentWrites = false
+  jobMark = new Int32Array(new SharedArrayBuffer(4))
   // (the partitioned layout's start reads all of the small meta.sqlite, and leaves out damaged run
   // files: no marker, see `RunFilesBackend`)
   let damage = getEffectiveLayout() === "partitioned" ? undefined : recordedDamage(cacheRoot)
@@ -2458,25 +2347,16 @@ function beginRun(backend: CacheBackend): number {
   return reverted
 }
 
-/**
- * query workers, partitioned layout: their writes go into the file of the main thread's run
- * (`getCacheRun()` there), tagged permanent (see `withPermanentCacheWrites`). Without a run (the
- * single layout) nothing changes: their writes are not logged.
- */
+/** query workers: logs their writes under the main thread's run (`getCacheRun()` there) */
 export function setCacheRun(run: number | undefined) {
-  if (run === undefined) return
-  getBackend(cacheRoot).run = run
-  queryWorker = true
+  if (run !== undefined) getBackend(cacheRoot).run = run
 }
 
-/**
- * the run query workers write under (main thread): the partitioned layout's current run, whose file
- * they write into. Undefined in the single layout, where their writes are not logged.
- */
+/** the run the writes to the current cache root are logged under */
 export function getCacheRun(): number | undefined {
   const backend = backends.get(cacheRoot)
   // (query workers ask before the main thread may have written)
-  return backend instanceof RunFilesBackend ? backend.ensureRun() : undefined
+  return backend instanceof RunFilesBackend ? backend.ensureRun() : backend?.run
 }
 
 /**
@@ -2496,31 +2376,40 @@ export async function commitCacheRun(persist?: () => unknown): Promise<void> {
 }
 
 /**
- * Runs `fn` with the plugin cache writes made meanwhile not logged: they are permanent once written
- * (main thread; query workers never log, see `bootstrapWorker`). For `gatsby build`'s static and
- * page queries: the undo log keeps state that describes the nodes (a source plugin's sync token)
- * from getting ahead of the nodes the next run restores, and a build's sourcing is over when its
- * queries run. What resolvers write is a memo of node contents (gatsby-transformer-remark keys its
- * ASTs by content digest and checks the digests of the files they used): it must already hold up in
- * a later run whose nodes changed, so one written by a failed run is no different, and reverting it
- * only makes the next build transform again. Everything else the thread writes meanwhile is not
- * logged either (e.g. a Vite plugin while bundling runs next to the page queries). Not for develop:
- * sourcing (refreshes, refetches) can run while its queries do. A key the run wrote before (logged)
- * still goes back to its state before the run. Scopes may overlap: logging resumes when the last
- * one has ended. (The partitioned layout tags these writes in the run's file: see
- * `RunFilesBackend`.)
+ * From `on` until `off` (or the next `startCacheRun`), what this thread writes to the plugin cache
+ * is permanent once written (single layout; the partitioned layout writes it into the run's file):
+ * `gatsby build` from its static queries until onPostBuild, and its query workers. Sourcing is over
+ * then, and what resolvers write is a memo of node contents (gatsby-transformer-remark keys its
+ * HTML by content digest), which must hold up in a later run with changed nodes anyway. Not once
+ * the build created a job, in any thread (`noteJobCreated`): a memo may name the job's output, e.g.
+ * remark's AST with gatsby-remark-images' srcset, which a failed build leaves unwritten, and
+ * another thread may derive a memo from it (remark's HTML). Not for develop: a refresh can source
+ * nodes while its queries run. A key the run wrote before still goes back to its state before the
+ * run.
  */
-export async function withPermanentCacheWrites<T>(fn: () => Promise<T>): Promise<T> {
-  // (the buffered writes were made before: logged under the run)
-  if (permanentScopes === 0) persistCaches()
-  permanentScopes++
-  try {
-    return await fn()
-  } finally {
-    // (what the scopes buffered is written before logging resumes)
-    if (permanentScopes === 1) persistCaches()
-    permanentScopes--
-  }
+export function setPermanentCacheWrites(on: boolean) {
+  if (getEffectiveLayout() === "partitioned") return
+  // (the buffered writes were made before the switch)
+  persistCaches()
+  permanentWrites = on
+}
+
+/**
+ * createJobV2: from now on, every thread of the build logs its plugin cache writes (marked before
+ * the plugin writes a memo that names the job's output, so before another thread can read it)
+ */
+export function noteJobCreated() {
+  Atomics.store(jobMark, 0, 1)
+}
+
+/** the build's job mark (main thread), for its query workers' `setJobMark` */
+export function getJobMark(): Int32Array {
+  return jobMark
+}
+
+/** query workers: share the main thread's job mark (`getJobMark()` there) */
+export function setJobMark(mark: Int32Array | undefined) {
+  if (mark) jobMark = mark
 }
 
 /**
