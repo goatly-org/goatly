@@ -359,27 +359,35 @@ export class LogFileDataStore implements DataStore {
     this.fileEnd = 0
   }
 
-  /** encodes buffered writes and appends them to the data file (one write) */
+  /** encodes buffered writes and appends them to the data file (a write buffer at a time) */
   private flush() {
     if (!this.pending.size || this.readonly) return
     this.openForAppend()
     const written: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
+    // (bytes of the batch written so far: a full buffer is written out, not grown and copied, as
+    // a batch of large nodes can take tens of MB)
+    let flushed = 0
+    const chunk = () => {
+      const at = this.fileEnd + flushed
+      for (let done = 0; done < used;)
+        done += fs.writeSync(this.fd!, this.writeBuffer, done, used - done, at + done)
+      flushed += used
+      used = 0
+    }
     for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
       // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
       const data = encoded ?? this.encodeWork(id, work!, false)
       const size = encodedSize(id, parent, digest, data)
       if (used + size > this.writeBuffer.length) {
-        const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
-        this.writeBuffer.copy(grown, 0, 0, used)
-        this.writeBuffer = grown
+        chunk()
+        if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
       }
       const typeIndex = this.typeIndex(type)
-      written.push([id, used, typeIndex])
+      written.push([id, flushed + used, typeIndex])
       used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
     }
-    for (let done = 0; done < used;)
-      done += fs.writeSync(this.fd!, this.writeBuffer, done, used - done, this.fileEnd + done)
+    chunk()
     for (const [id, at, typeIndex] of written) {
       const previous = this.addresses.get(id)
       if (previous !== undefined && previous !== PENDING) this.garbage += this.sizeAt(previous)
@@ -389,7 +397,7 @@ export class LogFileDataStore implements DataStore {
       // setting it again does not change the stored node)
       this.cache.delete(id)
     }
-    this.fileEnd += used
+    this.fileEnd += flushed
     this.pending.clear()
     this.pendingBytes.clear()
     if (this.writeBuffer.length > 16 * 1024 * 1024)

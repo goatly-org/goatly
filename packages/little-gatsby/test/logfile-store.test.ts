@@ -254,6 +254,41 @@ describe("LogFileDataStore (the default datastore)", () => {
     restored.close()
   })
 
+  it("writes batches larger than the write buffer as single-node flushes would", async () => {
+    // (the write buffer has 1 MB: records larger than it, a batch of several buffers, then one of
+    // many small records after the buffer grew)
+    const sizes = [700_000, 400_000, 5, 1_500_000, 2_500_000, 3_000_000, 10, 900_000, 300_000]
+    for (let i = 0; i < 400; i++) sizes.push(10_000 + i)
+    const write = async (dir: string, flushEach: boolean) => {
+      const ds = new LogFileDataStore({ dir, cacheSize: 1 })
+      await ds.load()
+      for (const [i, size] of sizes.entries()) {
+        ds.setNode(node(`n${i}`, "T", { body: String(i % 10).repeat(size), rev: 0 }))
+        // (a changed working copy: encoded during the flush, its record starts a new piece)
+        if (i === 1) ds.getNodeForUpdate("n1")!.rev = 1
+        if (flushEach || i === 8) await ds.ready()
+      }
+      await ds.persist()
+      // (read back at the offset the batch gave it)
+      expect(ds.getNode("n5")!.body).toHaveLength(3_000_000)
+      ds.close()
+    }
+    const batched = tmpDir()
+    const single = tmpDir()
+    await write(batched, false)
+    await write(single, true)
+    const bytes = (dir: string) => fs.readFileSync(path.join(dir, dataFiles(dir)[0]!))
+    expect(bytes(batched).equals(bytes(single))).toBe(true)
+    const restored = new LogFileDataStore({ dir: batched, cacheSize: 1 })
+    await restored.load()
+    sizes.forEach((size, i) =>
+      expect(restored.getNode(`n${i}`)!.body).toBe(String(i % 10).repeat(size)),
+    )
+    expect(restored.getNode("n1")!.rev).toBe(1)
+    expect([...restored.iterateNodes()]).toHaveLength(sizes.length)
+    restored.close()
+  })
+
   it("starts empty when opened without load() and replaces the persisted nodes", async () => {
     const dir = tmpDir()
     const first = new LogFileDataStore({ dir })
