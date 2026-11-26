@@ -31,12 +31,7 @@ import {
   getCacheRun,
   openPluginCache,
 } from "../cache"
-import {
-  createQueryWorkers,
-  mergeRunResults,
-  type QueryWorkers,
-  type QueryWorkersTimings,
-} from "./query-workers"
+import { createQueryWorkers, mergeRunResults, type QueryWorkers } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
