@@ -542,6 +542,7 @@ export async function develop(options: DevelopOptions) {
    * not while a refresh builds the schema with the current customization.
    */
   async function reloadData(webhookBody: unknown) {
+    // oxlint-disable-next-line no-unmodified-loop-condition -- reassigned by the running refresh / reload while awaited
     while (runningRefresh || reloading)
       await Promise.all([runningRefresh, reloading?.catch(() => {})])
     const run = (async () => {
@@ -574,6 +575,7 @@ export async function develop(options: DevelopOptions) {
     let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
       await waitForCascade()
+      // oxlint-disable-next-line no-unmodified-loop-condition -- reassigned by the running reload while awaited
       while (reloading) await reloading.catch(() => {})
       activity = reporter.activityTimer("refreshing data")
       activity.start()
