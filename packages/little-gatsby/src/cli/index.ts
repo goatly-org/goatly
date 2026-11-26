@@ -22,6 +22,8 @@ Options:
   -H, --host <host>  Host (develop/serve)          [default: localhost]
   -p, --port <port>  Port (develop: 8000, serve: 9000)
       --prefix-paths Build/serve with the configured pathPrefix
+      --docker       Build with a .cache laid out for Docker layer caching
+                     (the "partitioned" cache layout, see README)
       --verbose      Verbose logging
       --json         Print "info" as JSON
   -o, --open         Open the site in the browser (develop/serve)
@@ -39,6 +41,7 @@ const OPTIONS = {
   version: { type: "boolean", short: "v" },
   json: { type: "boolean" },
   https: { type: "boolean", short: "S" },
+  docker: { type: "boolean" },
 } as const
 
 const COMMANDS = ["develop", "build", "serve", "clean", "info"]
@@ -48,6 +51,22 @@ export function unknownOptions(values: Record<string, unknown>): string[] {
   return Object.keys(values)
     .filter((name) => !(name in OPTIONS))
     .map((name) => (name.length === 1 ? `-${name}` : `--${name}`))
+}
+
+/**
+ * `build --docker`: the "partitioned" cache layout, through the variable that already takes
+ * precedence over gatsby-config (query worker threads see it too). Returns a warning for another
+ * command, which ignores the option.
+ */
+export function applyDockerOption(
+  command: string,
+  values: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (!values.docker) return undefined
+  if (command !== "build") return `--docker only applies to "build". It will be ignored.`
+  env.LITTLE_GATSBY_CACHE_LAYOUT = "partitioned"
+  return undefined
 }
 
 /** the closest command to a mistyped one (at most 2 edits away), for "did you mean" hints */
@@ -123,6 +142,8 @@ export async function run(argv: string[]) {
   }
   for (const option of unknownOptions(values))
     reporter.warn(`Unknown option ${option}. It will be ignored.`)
+  const dockerWarning = applyDockerOption(command, values)
+  if (dockerWarning) reporter.warn(dockerWarning)
   const directory = process.cwd()
   const verbose = !!values.verbose
   if (verbose) reporter.setVerbose(true)

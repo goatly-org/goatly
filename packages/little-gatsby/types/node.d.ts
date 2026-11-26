@@ -65,6 +65,12 @@ export interface LogFileDataStoreOptions {
   dir?: string
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
+  /**
+   * Writes each persist's records to a new immutable segment file and index changes to new files,
+   * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files
+   * of earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
+   */
+  segmented?: boolean
 }
 /**
  * The default datastore: nodes are msgpack-encoded and appended to a file in `.cache`, read back with
@@ -125,20 +131,40 @@ export interface LogFileRecordHeader {
 }
 /** see `LogFileDataStore.inspect()` */
 export interface LogFileRecordInfo {
-  /** offset of the node's latest record in the data file; null: not written yet (pending) */
+  /**
+   * offset of the node's latest record (segmented: in the virtual address space of the segments);
+   * null: not written yet (pending)
+   */
   offset: number | null
   /** index into `types` of the record (or of the pending write) */
   typeIndex: number | null
-  /** record size in bytes, header included; null: not written */
+  /** record size in bytes, header included; null: not written, or not readable */
   size: number | null
   header: LogFileRecordHeader | null
   /** a newer version of the node waits in memory (not in the data file yet) */
   pending: boolean
 }
+/** see `LogFileDataStore.inspect()`: a segment file of a segmented store */
+export interface LogFileSegmentInfo {
+  /** the file is `segment-<id>` */
+  id: string
+  /** its first offset in the virtual address space */
+  base: number
+  /** bytes of it the persisted index covers (the segment this run appends to: bytes written) */
+  length: number
+  /** bytes of the file (a run that did not persist may have written more than `length`) */
+  size: number
+  /** bytes of live records */
+  live: number
+  /** this run appends to it */
+  current: boolean
+}
 /** Experimental (not covered by semver): see `LogFileDataStore.inspect()` */
 export interface LogFileInspection {
   dir: string
   readonly: boolean
+  /** records in segment files (the `"partitioned"` cache layout) instead of one data file */
+  segmented: boolean
   /** the on-disk format version this store reads (an index of another version is not restored) */
   formatVersion: number
   /**
@@ -146,23 +172,29 @@ export interface LogFileInspection {
    * new record structures); not when reads fill or use the node cache
    */
   version: number
-  /** the data file (`data-<dataId>`) and the persisted index snapshot */
+  /** the data file (`data-<dataId>`; null when segmented) and the persisted index snapshot */
   dataId: string | null
   snapshotId: string | null
   /**
    * bytes written to the data file (including records the persisted index does not cover yet);
-   * read-only: the persisted length (the data file can be longer)
+   * read-only: the persisted length (the data file can be longer). Segmented: the bytes of the
+   * segment files
    */
   fileEnd: number
-  /** bytes of superseded and deleted records in the data file */
+  /**
+   * bytes of superseded and deleted records in the data file (segmented: in the segments, and the
+   * bytes of segments past what the index covers)
+   */
   garbage: number
+  /** segmented: the segments by base (empty otherwise) */
+  segments: LogFileSegmentInfo[]
   /** writes buffered in memory, not in the data file yet */
   pendingWrites: number
   /** ids set or deleted since the last persist() */
   changed: number
   /** changed since the last persist() or load() */
   dirty: boolean
-  /** entries in the index log after the last snapshot */
+  /** entries in the index log (segmented: in its files) after the last snapshot */
   logEntries: number
   /** msgpackr shared record structures */
   structures: number
@@ -194,7 +226,7 @@ export interface LittleGatsbyVitePluginApi {
 /** The logfile datastore (the default) with options: `datastore: logFileDataStore({ cacheSize })` */
 export declare function logFileDataStore(
   options?: LogFileDataStoreOptions,
-): (ctx: { cacheDir: string }) => LogFileDataStore
+): (ctx: { cacheDir: string; cacheLayout?: "single" | "partitioned" }) => LogFileDataStore
 export declare function createContentDigest(input: string | object): string
 export declare function createNodeId(id: string, namespace?: string): string
 /** Identity helper for typed gatsby-config files */

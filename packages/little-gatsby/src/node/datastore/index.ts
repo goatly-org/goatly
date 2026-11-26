@@ -11,6 +11,7 @@ export {
   type LogFileDataStoreOptions,
   type LogFileInspection,
   type LogFileRecordInfo,
+  type LogFileSegmentInfo,
 } from "./logfile"
 
 // (replaced by the configured store during bootstrap; the constructor touches no files)
