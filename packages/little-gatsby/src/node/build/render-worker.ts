@@ -15,6 +15,11 @@ export interface RenderTask {
   pageDataUrl: string
   htmlFile: string
   pageDataFile: string
+  /**
+   * the static query hashes (JSON) of the page-data.json the result was read from, when that file
+   * is otherwise what this task writes: it is written again only if they changed
+   */
+  pageDataStaticQueryHashes?: string
 }
 
 export interface RendererOptions {
@@ -115,12 +120,18 @@ export async function createRenderer(options: RendererOptions) {
         generator: options.generator,
       }),
     )
-    const pageDataJson =
-      pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
-      `${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":{}}`
-    await Promise.all([ensureDir(task.htmlFile), ensureDir(task.pageDataFile)])
+    const sq = JSON.stringify(staticQueryHashes)
+    // (the same hashes: the file already holds what this would write – it keeps its mtime, and
+    // rendering again after a template edit writes only the HTML)
+    const writePageData = sq !== task.pageDataStaticQueryHashes
+    await Promise.all([ensureDir(task.htmlFile), writePageData && ensureDir(task.pageDataFile)])
     await Promise.all([
-      fs.promises.writeFile(task.pageDataFile, pageDataJson),
+      writePageData &&
+        fs.promises.writeFile(
+          task.pageDataFile,
+          pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
+            `${task.resultJson},"staticQueryHashes":${sq},"slicesMap":{}}`,
+        ),
       fs.promises.writeFile(task.htmlFile, html),
     ])
     return { staticQueryHashes }

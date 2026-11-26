@@ -449,16 +449,41 @@ describe("incremental query running", () => {
     }))
     expect((await renderBatch(tasks)).errors).toEqual([])
     for (const [i, [p]] of cases.entries()) {
-      const resultJson = readCachedResult(publicDir, p)
-      expect(resultJson).toBe(tasks[i]!.resultJson)
+      const cached = readCachedResult(publicDir, p)
+      expect(cached?.resultJson).toBe(tasks[i]!.resultJson)
       // (the same as parsing the file)
-      const file = fs.readFileSync(generatePageDataPath(publicDir, p.path), "utf8")
-      expect(resultJson).toBe(JSON.stringify(JSON.parse(file).result))
+      const file = JSON.parse(fs.readFileSync(generatePageDataPath(publicDir, p.path), "utf8"))
+      expect(cached?.resultJson).toBe(JSON.stringify(file.result))
+      expect(cached?.staticQueryHashes).toBe(JSON.stringify(file.staticQueryHashes))
     }
     // (taken out of the file as it is: parsing it would turn `1.0` into `1`)
     const verbatim = '{"data":{"a":1.0},"pageContext":{"sq":[]}}'
     expect((await renderBatch([{ ...tasks[0]!, resultJson: verbatim }])).errors).toEqual([])
-    expect(readCachedResult(publicDir, cases[0]![0])).toBe(verbatim)
+    expect(readCachedResult(publicDir, cases[0]![0])?.resultJson).toBe(verbatim)
+
+    // rendered again from its page-data.json: the file is written again only if it would change
+    const task = tasks[1]!
+    const written = fs.readFileSync(task.pageDataFile, "utf8")
+    const rendersAgain = async () => {
+      fs.utimesSync(task.pageDataFile, 946684800, 946684800)
+      fs.utimesSync(task.htmlFile, 946684800, 946684800)
+      const cached = readCachedResult(publicDir, cases[1]![0])!
+      expect(cached.resultJson).toBe(task.resultJson)
+      const again = { ...task, pageDataStaticQueryHashes: cached.staticQueryHashes }
+      expect((await renderBatch([again])).errors).toEqual([])
+      expect(fs.readFileSync(task.pageDataFile, "utf8")).toBe(written)
+      expect(fs.statSync(task.htmlFile).mtimeMs).not.toBe(946684800000)
+      return fs.statSync(task.pageDataFile).mtimeMs !== 946684800000
+    }
+    expect(await rendersAgain()).toBe(false)
+    // (written with other static queries, e.g. before a template edit, or in another format)
+    fs.writeFileSync(
+      task.pageDataFile,
+      written.replace('"staticQueryHashes":["2961437231","63159454"]', '"staticQueryHashes":[]'),
+    )
+    expect(await rendersAgain()).toBe(true)
+    fs.writeFileSync(task.pageDataFile, JSON.stringify(JSON.parse(written), null, 2))
+    expect(await rendersAgain()).toBe(true)
   })
 
   it("parses cached results of page-data.json in other formats, and ignores broken files", () => {
@@ -478,16 +503,16 @@ describe("incremental query running", () => {
       slicesMap: {},
     }
     const json = JSON.stringify(pageData)
-    expect(read(json)).toBe(JSON.stringify(result))
-    // rewritten by a plugin, or written before the page's fields changed
-    expect(read(JSON.stringify(pageData, null, 2))).toBe(JSON.stringify(result))
-    expect(read(JSON.stringify({ ...pageData, extra: 1 }))).toBe(JSON.stringify(result))
-    expect(read(JSON.stringify({ ...pageData, componentChunkName: "component---old" }))).toBe(
-      JSON.stringify(result),
+    const cached = { resultJson: JSON.stringify(result) }
+    expect(read(json)).toEqual({ ...cached, staticQueryHashes: "[]" })
+    // rewritten by a plugin, or written before the page's fields changed (without static query
+    // hashes: written again in any case)
+    expect(read(JSON.stringify(pageData, null, 2))).toEqual(cached)
+    expect(read(JSON.stringify({ ...pageData, extra: 1 }))).toEqual(cached)
+    expect(read(JSON.stringify({ ...pageData, componentChunkName: "component---old" }))).toEqual(
+      cached,
     )
-    expect(read(JSON.stringify({ ...pageData, matchPath: "/cached/*" }))).toBe(
-      JSON.stringify(result),
-    )
+    expect(read(JSON.stringify({ ...pageData, matchPath: "/cached/*" }))).toEqual(cached)
     // cut off, or without a result: its query runs again
     expect(read(json.slice(0, -1))).toBeUndefined()
     expect(read(json.replace(/"result":.*,"static/, '"static'))).toBeUndefined()

@@ -286,10 +286,18 @@ export function htmlDigest(page: Page, resultHash: string) {
 }
 
 /** what render workers write after the result */
-const PAGE_DATA_END = /^,"staticQueryHashes":\[(?:"[^"\\]*"(?:,"[^"\\]*")*)?\],"slicesMap":\{\}\}$/
+const PAGE_DATA_END =
+  /^,"staticQueryHashes":(\[(?:"[^"\\]*"(?:,"[^"\\]*")*)?\]),"slicesMap":\{\}\}$/
 
-/** The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json. */
-export function readCachedResult(publicDir: string, page: Page): string | undefined {
+/**
+ * The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json, with
+ * the file's static query hashes (JSON) when it is exactly what a render worker writes for the
+ * page with this result: then it needs to be written again only if they changed.
+ */
+export function readCachedResult(
+  publicDir: string,
+  page: Page,
+): { resultJson: string; staticQueryHashes?: string } | undefined {
   let text: string
   try {
     text = fs.readFileSync(generatePageDataPath(publicDir, page.path), "utf8")
@@ -300,12 +308,15 @@ export function readCachedResult(publicDir: string, page: Page): string | undefi
   // static query hashes (parsing and serializing it again costs several times the read)
   const prefix = pageDataPrefix(page.componentChunkName, page.path, page.matchPath)
   const end = text.lastIndexOf(',"staticQueryHashes":')
-  if (end > prefix.length && text.startsWith(prefix) && PAGE_DATA_END.test(text.slice(end)))
-    return text.slice(prefix.length, end)
+  const tail =
+    end > prefix.length && text.startsWith(prefix) ? PAGE_DATA_END.exec(text.slice(end)) : null
+  if (tail) return { resultJson: text.slice(prefix.length, end), staticQueryHashes: tail[1] }
   // (written by an older version, rewritten by a plugin, or the page's fields changed)
   try {
     const pageData = JSON.parse(text)
-    return pageData?.result === undefined ? undefined : JSON.stringify(pageData.result)
+    return pageData?.result === undefined
+      ? undefined
+      : { resultJson: JSON.stringify(pageData.result) }
   } catch {
     return undefined
   }

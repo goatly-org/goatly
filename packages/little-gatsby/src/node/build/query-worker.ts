@@ -282,9 +282,10 @@ async function main(data: QueryWorkerData) {
           out.skipped++
           continue
         }
-        let resultJson = item.resultJson ?? readCachedResult(job.publicDir, page)
-        if (item.resultJson === undefined && resultJson !== undefined)
-          readChars += resultJson.length
+        const cached =
+          item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
+        let resultJson = item.resultJson ?? cached?.resultJson
+        if (cached) readChars += cached.resultJson.length
         if (resultJson === undefined) {
           // the cached result is gone: run the query after all
           const t = clock()
@@ -308,6 +309,7 @@ async function main(data: QueryWorkerData) {
           pageDataUrl: `${job.pagePrefix}/page-data/${fixed}/page-data.json`,
           htmlFile,
           pageDataFile,
+          pageDataStaticQueryHashes: cached?.staticQueryHashes,
         })
         taskChars += resultJson.length
         if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()
