@@ -348,6 +348,33 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
     expect(segmentFiles(dir)).toHaveLength(segments.length + 1)
   })
 
+  it("writes a flush larger than the write buffer across segments", async () => {
+    const dir = tmpDir()
+    const cap = 1024 * 1024
+    // (the write buffer has 1 MB: one flush of records larger than it and of many small ones)
+    const sizes = [700_000, 400_000, 5, 1_500_000, 2_500_000, 10, 900_000]
+    for (let i = 0; i < 400; i++) sizes.push(10_000 + i)
+    const ds = capped(dir, cap, 1)
+    for (const [i, size] of sizes.entries())
+      ds.setNode(node(`n${i}`, "T", { body: String(i % 10).repeat(size), rev: 0 }))
+    // (a changed working copy: encoded during the flush)
+    ds.getNodeForUpdate("n1")!.rev = 1
+    await ds.persist()
+    // (each write buffer is its own append: the cap closes segments within a flush too)
+    const segments = (ds as any).segments as Array<{ length: number }>
+    expect(segments.length).toBeGreaterThan(3)
+    expect(ds.getNode("n4")!.body).toHaveLength(2_500_000)
+    ds.close()
+    const restored = capped(dir, cap, 1)
+    expect(await restored.load()).toBe(true)
+    expect([...restored.iterateNodes()].map((x) => x.id)).toEqual(sizes.map((_, i) => `n${i}`))
+    sizes.forEach((size, i) =>
+      expect(restored.getNode(`n${i}`)!.body).toBe(String(i % 10).repeat(size)),
+    )
+    expect(restored.getNode("n1")!.rev).toBe(1)
+    restored.close()
+  })
+
   it("copies at most twice the cap per persist when it compacts, and the rest later", async () => {
     const dir = tmpDir()
     const cap = 1024 * 1024

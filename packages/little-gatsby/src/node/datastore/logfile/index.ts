@@ -559,30 +559,46 @@ export class LogFileDataStore implements DataStore {
     segment.live += used
   }
 
-  /** encodes buffered writes and appends them to the data file (one write) */
+  /** encodes buffered writes and appends them to the data file (a write buffer at a time) */
   private flush() {
     if (!this.pending.size || this.readonly) return
     const written: Array<[id: string, at: number, typeIndex: number]> = []
+    // (the records in the write buffer: a full buffer is written out, not grown and copied, as a
+    // batch of large nodes can take tens of MB)
+    let chunk: Array<[id: string, at: number, typeIndex: number]> = []
     let used = 0
-    for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
-      // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
-      const data = encoded ?? this.encodeWork(id, work!, false)
-      const size = encodedSize(id, parent, digest, data)
-      if (used + size > this.writeBuffer.length) {
-        const grown = Buffer.allocUnsafe(Math.max(used + size, this.writeBuffer.length * 2))
-        this.writeBuffer.copy(grown, 0, 0, used)
-        this.writeBuffer = grown
-      }
-      const typeIndex = this.typeIndex(type)
-      written.push([id, used, typeIndex])
-      used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+    const append = () => {
+      if (!used) return
+      const start = this.appendWriteBuffer(used)
+      for (const [id, at, typeIndex] of chunk) written.push([id, start + at, typeIndex])
+      chunk = []
+      used = 0
     }
-    const start = this.appendWriteBuffer(used)
+    try {
+      for (const [id, { data: encoded, work, type, parent, digest }] of this.pending) {
+        // (a working copy changed since it was encoded: into msgpackr's buffer, copied right below)
+        const data = encoded ?? this.encodeWork(id, work!, false)
+        const size = encodedSize(id, parent, digest, data)
+        if (used + size > this.writeBuffer.length) {
+          append()
+          if (size > this.writeBuffer.length) this.writeBuffer = Buffer.allocUnsafe(size)
+        }
+        const typeIndex = this.typeIndex(type)
+        chunk.push([id, used, typeIndex])
+        used += writeRecord(this.writeBuffer, used, id, typeIndex, parent, digest, data)
+      }
+      append()
+    } catch (e) {
+      // (e.g. a working copy that can't be encoded: the batch stays pending, and the pieces
+      // appended before are referenced by nothing, so they are garbage for the compaction)
+      for (const [, at, typeIndex] of written) this.supersede(at * TYPE_SLOTS + typeIndex)
+      throw e
+    }
     for (const [id, at, typeIndex] of written) {
       const previous = this.addresses.get(id)
       if (previous !== undefined && previous !== PENDING) this.supersede(previous)
       // (an existing key keeps its position: insertion order is not changed by updates)
-      this.addresses.set(id, (start + at) * TYPE_SLOTS + typeIndex)
+      this.addresses.set(id, at * TYPE_SLOTS + typeIndex)
       // later reads get what was written, like a query worker would (mutating a node without
       // setting it again does not change the stored node)
       this.cache.delete(id)
