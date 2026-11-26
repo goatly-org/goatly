@@ -1,3 +1,4 @@
+import { createRequire } from "node:module"
 import { Packr, RESET_BUFFER_MODE } from "msgpackr"
 
 /**
@@ -125,4 +126,20 @@ export function createMemoryNodeCodec() {
  */
 export function createSelfContainedNodeCodec() {
   return new Packr({ structuredClone: true, copyBuffers: true })
+}
+
+/**
+ * A decoder for many small self-contained messages (the plugin cache: one per value), from
+ * msgpackr's build without `new Function` – the same format and values. msgpackr compiles a reader
+ * for a record structure once it has read three records of it, which pays off for shared structures
+ * (the node stores), but every self-contained message defines its structures anew: each decode
+ * compiled fresh readers. V8 finds them in its compilation cache, JSC (Bun) compiled every one:
+ * decoding a remark AST took 2× as long on Bun (39 vs 20 µs) and 1.3× as long on Node (18 vs 13 µs).
+ */
+export function createSelfContainedNodeDecoder(): Pick<Packr, "unpack"> {
+  // (CommonJS only, and without types of its own: the API is msgpackr's)
+  const { Unpackr } = createRequire(import.meta.url)(
+    "msgpackr/unpack-no-eval",
+  ) as typeof import("msgpackr")
+  return new Unpackr({ structuredClone: true, copyBuffers: true })
 }

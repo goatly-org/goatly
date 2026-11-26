@@ -149,6 +149,31 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     expect(read.buffer.buffer.byteLength).toBe(read.buffer.byteLength)
   })
 
+  it("reads back values with many records of the same shapes, like ASTs", async () => {
+    // (more than 3 records of a shape: where msgpackr's default decoder compiles a reader)
+    const point = (offset: number) => ({ line: 1, column: offset + 1, offset })
+    const ast = {
+      type: "root",
+      children: Array.from({ length: 50 }, (_, i) => ({
+        type: i % 2 ? "text" : "emphasis",
+        value: `word ${i}`,
+        position: { start: point(i * 10), end: point(i * 10 + 6) },
+        ...(i % 7 ? {} : { data: { hProperties: { id: `w${i}` } } }),
+      })),
+      shared: undefined as unknown,
+    }
+    ast.shared = ast.children[3]
+    const a = getCache("plugin-a")
+    await a.set("ast", ast)
+    fromBackend()
+    const read = await a.get("ast")
+    expect(read).toEqual(ast)
+    // (references within a value are kept)
+    expect(read.shared).toBe(read.children[3])
+    nextRun()
+    expect(await getCache("plugin-a").get("ast")).toEqual(ast)
+  })
+
   it("stores large typed arrays without walking their elements", async () => {
     const a = getCache("plugin-a")
     // 12 MB each (checked element by element before encoding, they took up to a second), 24 MB in

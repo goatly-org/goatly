@@ -1,6 +1,8 @@
+import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   collectInfo,
@@ -73,6 +75,20 @@ describe("info", () => {
     expect(text).not.toContain("secret")
   })
 
+  it("reports Bun's settings and a runtime without a heap limit", () => {
+    const info = collectInfo(tempSite({}), {
+      BUN_OPTIONS: "--smol",
+      BUN_JSC_smallHeapGrowthFactor: "1.5",
+      HOME: "/root",
+    })
+    expect(info.env).toEqual({ BUN_OPTIONS: "--smol", BUN_JSC_smallHeapGrowthFactor: "1.5" })
+    const text = formatInfo({
+      ...info,
+      memory: { ...info.memory, heapLimitMb: undefined, heapLimitSource: "none – on Bun" },
+    })
+    expect(text).toMatch(/Heap limit: +none – on Bun\n/)
+  })
+
   it("never throws in a directory without a site", () => {
     const dir = tempSite({})
     const info = collectInfo(dir, {})
@@ -135,5 +151,38 @@ describe("cli diagnostics", () => {
       "--prot",
       "-x",
     ])
+  })
+})
+
+const bin = fileURLToPath(new URL("../bin/little-gatsby.js", import.meta.url))
+const bunInstalled = spawnSync("bun", ["--version"]).status === 0
+
+describe.runIf(bunInstalled)("info with Bun (the built package: run `pnpm build` first)", () => {
+  const info = (env: Record<string, string> = {}) => {
+    const clean = { ...process.env }
+    for (const key of Object.keys(clean))
+      if (/^(LITTLE_GATSBY_|BUN_JSC_)|^BUN_OPTIONS$|^NODE_OPTIONS$/.test(key)) delete clean[key]
+    return execFileSync("bun", ["--bun", bin, "info"], {
+      cwd: tempSite({}),
+      encoding: "utf8",
+      env: { ...clean, ...env },
+    })
+  }
+
+  it("Bun keeps JavaScriptCore's heap growth unless LITTLE_GATSBY_HEAP_GROWING_PERCENT is set", () => {
+    const plain = info()
+    expect(plain).toMatch(/Heap limit: +none – JavaScriptCore's heap growth default/)
+    expect(plain).not.toMatch(/LITTLE_GATSBY_RESPAWNED/)
+    // the CLI restarts Bun with JSC's settings (read once, when Bun starts)
+    const limited = info({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })
+    expect(limited).toMatch(/heap growth 1\.5× \(BUN_JSC_smallHeapGrowthFactor\)/)
+    expect(limited).toMatch(/BUN_JSC_minEdenToOldGenerationRatio: +0\.2222/)
+    expect(limited).toMatch(/LITTLE_GATSBY_RESPAWNED: +1/)
+    // the user's own setting wins
+    const own = info({
+      LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50",
+      BUN_JSC_smallHeapGrowthFactor: "1.8",
+    })
+    expect(own).toMatch(/heap growth 1\.8×/)
   })
 })

@@ -59,6 +59,7 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  heapText,
   planQueryWorkers,
   planRenderWorkers,
 } from "../utils/memory"
@@ -359,9 +360,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     sharedDatastore: !!ds.sharedAcrossThreads,
   })
   if (wantParallel)
-    reporter.verbose(
-      `query workers: ${workerPlan.count}, heap limit ${workerPlan.heap.limitMb ?? "none"} MB (${workerPlan.heap.source})`,
-    )
+    reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
   if (wantParallel && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
@@ -684,9 +683,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               batches: Math.ceil(outdated.length / BATCH_SIZE),
             })
       if (renderPlan)
-        reporter.verbose(
-          `render workers: ${renderPlan.count}, heap limit ${renderPlan.heap.limitMb ?? "none"} MB (${renderPlan.heap.source})`,
-        )
+        reporter.verbose(`render workers: ${renderPlan.count}, ${heapText(renderPlan.heap)}`)
       const pool: RenderPool =
         !renderPlan || renderPlan.count < 2
           ? await createInProcessPool(setup.rendererOptions)

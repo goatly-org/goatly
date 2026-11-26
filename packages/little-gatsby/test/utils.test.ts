@@ -19,7 +19,10 @@ import {
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 import {
+  bunHeapGrowthEnv,
   createHeapGuard,
+  heapRatio,
+  heapText,
   maxOldSpaceSizeArg,
   nodeDefaultHeapMb,
   outOfMemoryHint,
@@ -521,6 +524,158 @@ describe("worker heap limits", () => {
       workers: 2,
     })
     expect(outOfMemoryHint(user, 100)).not.toMatch(/renderWorkers/)
+  })
+})
+
+describe("worker heap budgets on Bun", () => {
+  const bun = { ...machine, runtime: "bun" as const }
+  const MB = 1024 * 1024
+
+  it("plans the same numbers as budgets, with one rung (no thread runs out of memory alone)", () => {
+    const heap = planWorkerHeap({ ...bun, workers: 3, availableMb: 12500 })
+    expect(heap).toEqual({
+      limitMb: 2869,
+      ladder: [2869, 2869, 2869],
+      source: "default",
+      soft: true,
+    })
+    expect([0, 1, 2].map((rung) => workerLimitMb(heap, rung))).toEqual([2869, 2869, 2869])
+    expect(heapText(heap)).toBe("heap budget 2869 MB (default)")
+    // workers that copy the data layer, and the floor without limited heap growth
+    expect(planWorkerHeap({ ...bun, workers: 3, availableMb: 4000, minMb: 6009 }).limitMb).toBe(
+      6009,
+    )
+    expect(
+      planWorkerHeap({
+        ...bun,
+        env: { LITTLE_GATSBY_HEAP_LIMIT: "off" },
+        workers: 3,
+        availableMb: 12500,
+      }).limitMb,
+    ).toBe(2096)
+    // (Node keeps its limits and replacement ladder)
+    expect(planWorkerHeap({ ...machine, workers: 3, availableMb: 12500 }).soft).toBeUndefined()
+  })
+
+  it("takes budgets the user chose from little-gatsby's variables only: Bun ignores V8's flags", () => {
+    const heap = (env: NodeJS.ProcessEnv, execArgv: string[] = []) =>
+      planWorkerHeap({ ...bun, env, execArgv, workers: 3, availableMb: 12500 })
+    expect(heap({ NODE_OPTIONS: "--max-old-space-size=3000" })).toMatchObject({
+      limitMb: 2869,
+      source: "default",
+    })
+    expect(heap({}, ["--max-old-space-size=3000"])).toMatchObject({ limitMb: 2869 })
+    expect(heap({ LITTLE_GATSBY_HEAP_LIMIT: "3000" })).toEqual({
+      limitMb: 3000,
+      ladder: [3000, 3000, 3000],
+      source: "LITTLE_GATSBY_HEAP_LIMIT",
+      soft: true,
+    })
+    expect(heap({ LITTLE_GATSBY_WORKER_HEAP_MB: "700" })).toMatchObject({
+      limitMb: 700,
+      source: "LITTLE_GATSBY_WORKER_HEAP_MB",
+      soft: true,
+    })
+    // the floor is the formula: Bun's v8.getHeapStatistics() reports 10× the peak memory
+    const total = totalMemoryMb()
+    const formula = Math.min(Math.floor(total / 2), total >= 15360 ? 4096 : 2048) + 48
+    expect(nodeDefaultHeapMb({}, [], "bun")).toBe(formula)
+    expect(nodeDefaultHeapMb({ LITTLE_GATSBY_RESPAWNED: "1" }, [], "bun")).toBe(formula)
+    expect(userHeapLimit({ NODE_OPTIONS: "--max-old-space-size=3000" }, [], "bun")).toBeUndefined()
+  })
+
+  it("measures a worker's heap against its budget", () => {
+    const usage = (heapUsed: number, heapTotal: number) => () => ({
+      heapUsed: heapUsed * MB,
+      heapTotal: heapTotal * MB,
+    })
+    // the larger of the live objects (as of the last GC) and the heap's blocks (garbage included)
+    expect(heapRatio(1000, "bun", usage(300, 500))).toBe(0.5)
+    expect(heapRatio(1000, "bun", usage(700, 500))).toBe(0.7)
+    // without a budget: nothing to measure against
+    expect(heapRatio(undefined, "bun", usage(700, 500))).toBe(0)
+    // (Node: V8's heap and limit of this thread)
+    const node = heapRatio(1, "node", usage(1e6, 1e6))
+    expect(node).toBeGreaterThan(0)
+    expect(node).toBeLessThan(1)
+  })
+
+  it("drops a Bun worker's caches when its heap stays above 70% of the budget", () => {
+    let heapUsed = 750 * MB
+    let heapTotal = 760 * MB
+    const calls: string[] = []
+    const guard = createHeapGuard({
+      env: {},
+      ratio: () => heapRatio(1000, "bun", () => ({ heapUsed, heapTotal })),
+      release: () => calls.push("release"),
+      gc: (full) => {
+        calls.push(full ? "full gc" : "gc")
+        // (Bun.gc(true) sweeps: the blocks shrink to the live objects)
+        heapTotal = heapUsed
+        if (full) heapUsed = heapTotal = 300 * MB
+      },
+    })
+    guard.afterBatch()
+    expect(calls).toEqual(["gc", "release", "full gc"])
+    expect(guard.releases).toBe(1)
+  })
+
+  it("explains what to do on Bun, where no thread has a heap limit", () => {
+    const heap = planWorkerHeap({ ...bun, workers: 2, availableMb: 9000 })
+    expect(outOfMemoryHint(heap)).toMatch(/Bun has no heap limit per thread/)
+    expect(outOfMemoryHint(heap)).toMatch(/LITTLE_GATSBY_RENDER_WORKERS/)
+  })
+})
+
+describe("bunHeapGrowthEnv", () => {
+  it("limits JSC's heap growth only when LITTLE_GATSBY_HEAP_GROWING_PERCENT is set", () => {
+    expect(bunHeapGrowthEnv({})).toBeUndefined()
+    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })).toEqual({
+      BUN_JSC_smallHeapGrowthFactor: "1.5",
+      BUN_JSC_mediumHeapGrowthFactor: "1.5",
+      BUN_JSC_largeHeapGrowthFactor: "1.24",
+      BUN_JSC_heapGrowthFunctionThresholdInMB: "1000000",
+      // (as far below the limit as JSC's default 1/3 with its factor 2)
+      BUN_JSC_minEdenToOldGenerationRatio: "0.2222",
+    })
+    // JSC's own defaults for factor 2
+    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "100" })).toMatchObject({
+      BUN_JSC_smallHeapGrowthFactor: "2",
+      BUN_JSC_minEdenToOldGenerationRatio: "0.3333",
+    })
+    expect(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "25" })).toMatchObject({
+      BUN_JSC_smallHeapGrowthFactor: "1.25",
+      BUN_JSC_mediumHeapGrowthFactor: "1.25",
+      BUN_JSC_largeHeapGrowthFactor: "1.24",
+    })
+  })
+
+  it("keeps what is set, and does nothing when switched off or already restarted", () => {
+    for (const env of [
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "0" },
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "fast" },
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50", LITTLE_GATSBY_HEAP_LIMIT: "off" },
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50", LITTLE_GATSBY_RESPAWNED: "1" },
+    ])
+      expect(bunHeapGrowthEnv(env)).toBeUndefined()
+    // a factor that is set wins, and the other settings follow it
+    const user = bunHeapGrowthEnv({
+      LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50",
+      BUN_JSC_smallHeapGrowthFactor: "2",
+      BUN_JSC_heapGrowthFunctionThresholdInMB: "16384",
+    })
+    expect(user).toEqual({
+      BUN_JSC_mediumHeapGrowthFactor: "1.5",
+      BUN_JSC_largeHeapGrowthFactor: "1.24",
+      BUN_JSC_minEdenToOldGenerationRatio: "0.3333",
+    })
+    const all = Object.fromEntries(
+      Object.keys(bunHeapGrowthEnv({ LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })!).map((name) => [
+        name,
+        "1",
+      ]),
+    )
+    expect(bunHeapGrowthEnv({ ...all, LITTLE_GATSBY_HEAP_GROWING_PERCENT: "50" })).toBeUndefined()
   })
 })
 

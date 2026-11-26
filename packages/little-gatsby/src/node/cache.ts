@@ -2,7 +2,12 @@ import fs from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
 import { isMainThread } from "node:worker_threads"
-import { createSelfContainedNodeCodec, encodeReused, PendingBytes } from "./datastore/codec"
+import {
+  createSelfContainedNodeCodec,
+  createSelfContainedNodeDecoder,
+  encodeReused,
+  PendingBytes,
+} from "./datastore/codec"
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 import { isSerializable, sanitize } from "./utils/serializable"
@@ -1571,9 +1576,11 @@ const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 
 
 /**
  * How values are encoded: the node stores' codec (structured clone, decoded Buffers are copies),
- * without shared record structures (every value carries its own: nothing else to store)
+ * without shared record structures (every value carries its own: nothing else to store), decoded
+ * without compiling record readers for each value (see createSelfContainedNodeDecoder)
  */
 const codec = createSelfContainedNodeCodec()
+const decoder = createSelfContainedNodeDecoder()
 
 /**
  * Incremented when the decoded values of all caches of the thread may be outdated (another
@@ -1667,7 +1674,7 @@ export class GatsbyCache {
     if (!bytes) return undefined
     let value: unknown
     try {
-      value = codec.unpack(bytes)
+      value = decoder.unpack(bytes)
     } catch {
       // not a value of this codec: a miss
       return undefined

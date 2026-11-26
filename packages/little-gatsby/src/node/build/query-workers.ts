@@ -40,7 +40,7 @@ const FIRST_BATCH = 10
  * (measured – the buffer's size is only estimated; it includes garbage not collected yet)
  */
 const HEAP_PARK_RATIO = 0.6
-/** heap assumed for budgets when workers have no limit (Bun) */
+/** heap assumed for budgets when workers have no limit (on Bun: their budget, see planWorkerHeap) */
 const UNLIMITED_HEAP_MB = 2048
 const OOM = "ERR_WORKER_OUT_OF_MEMORY"
 
@@ -179,7 +179,7 @@ export function mergeRunResults(
 /** Spawns query/render workers (parallel query running). */
 export function createQueryWorkers(
   count: number,
-  data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId">,
+  data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId" | "heapBudgetMb">,
   options: { heap: WorkerHeap; minFreeMb?: number },
 ): QueryWorkers {
   const { heap } = options
@@ -204,11 +204,13 @@ export function createQueryWorkers(
       workerData: {
         ...data,
         workerId: id,
+        // (Bun: the budget its heap guard measures against)
+        heapBudgetMb: heap.soft ? limitMb : undefined,
         __littleGatsbyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
-      // (worker threads get V8's default limit otherwise – see planWorkerHeap)
-      ...(limitMb ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
+      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
     })
     const slot: Slot = {
       id,

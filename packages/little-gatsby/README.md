@@ -189,6 +189,24 @@ Memory at these sizes:
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
   `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
+On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `resourceLimits` of
+worker threads):
+
+- The workers' limits are budgets: a query worker measures its heap against its budget, so it waits
+  for the bundles and drops its caches at the same shares of it as on Node.
+  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` and `LITTLE_GATSBY_HEAP_LIMIT=<MB>` set the budget (V8's flags
+  in `NODE_OPTIONS` don't apply). Nothing stops a heap from growing beyond its budget, and no worker
+  runs out of memory on its own: when the system has no memory left, the whole build is killed.
+  Fewer worker threads (`renderWorkers`) need less memory.
+- A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
+  benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
+  variation between runs); with 256 MB, 3% less memory.
+- JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
+  collection, about 3× on machines with 16 GB of memory or more): limiting it costs more time than
+  it saves memory. `LITTLE_GATSBY_HEAP_GROWING_PERCENT=<P>` makes the CLI restart Bun with a growth
+  of 1 + P/100 (`BUN_JSC_*` settings, which JavaScriptCore reads only when Bun starts; ones you set
+  win): with 50, the benchmark built 11% slower with 3–8% less peak memory.
+
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
 operation varied by up to 70%, so differences under about a third are within noise):

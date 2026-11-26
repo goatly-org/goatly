@@ -26,6 +26,11 @@ export interface QueryWorkerData {
   cacheRun?: number
   /** the main thread's cache layout */
   cacheLayout?: CacheLayout
+  /**
+   * Bun: the heap budget (MB) of this worker – Bun has no heap limit per thread, so its heap guard
+   * and the buffer's parking measure against this instead (see planWorkerHeap)
+   */
+  heapBudgetMb?: number
 }
 
 export interface WorkerRenderJob {
@@ -102,7 +107,7 @@ export type FromWorker =
       bytes: number
       /** estimated heap bytes of all buffered results */
       bufferedBytes: number
-      /** used heap / heap limit after this message (0 under Bun) */
+      /** used heap / heap limit after this message (on Bun: / its budget) */
       heapRatio: number
       /** the worker's query and render time so far */
       timings: WorkerTimings
@@ -178,8 +183,11 @@ async function main(data: QueryWorkerData) {
     const itemBytes = (item: Item) => resultBytes(item.resultJson?.length ?? 0)
     /** characters of cached results render() read (they count towards a batch's bytes) */
     let readChars = 0
+    // used heap / heap limit (Bun: / budget)
+    const ratio = () => heapRatio(data.heapBudgetMb)
     // under memory pressure: drop what is only kept for reuse, then collect garbage
     const guard = createHeapGuard({
+      ratio,
       release() {
         clearQueryEngineCaches()
         releaseCaches()
@@ -331,7 +339,7 @@ async function main(data: QueryWorkerData) {
         buffered: false,
         bytes: 0,
         bufferedBytes,
-        heapRatio: heapRatio(),
+        heapRatio: ratio(),
         timings,
         queries: [],
         queryErrors: [],

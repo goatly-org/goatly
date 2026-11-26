@@ -3,8 +3,9 @@ import os from "node:os"
 import v8 from "node:v8"
 import { spawn } from "node:child_process"
 
+const isBun = typeof process.versions.bun === "string"
 /** the heap limit Node gives every thread when nobody chose one (worker threads too) */
-const nodeHeapMb = v8.getHeapStatistics().heap_size_limit / 1048576
+const nodeHeapMb = isBun ? 0 : v8.getHeapStatistics().heap_size_limit / 1048576
 
 /**
  * V8's default heap limit (about 2 GB, 4 GB with 15 GB of memory or more) is too small for the main
@@ -12,12 +13,14 @@ const nodeHeapMb = v8.getHeapStatistics().heap_size_limit / 1048576
  * NODE_OPTIONS or the node arguments, or LITTLE_GATSBY_HEAP_LIMIT=<MB>|off), Node is restarted with a
  * heap limit of 75% of the available memory. Worker threads get their limits from the build
  * (src/node/utils/memory.ts): it is told Node's default (LITTLE_GATSBY_NODE_HEAP_MB), which the
- * restarted process can no longer see. Bun has no fixed heap limit.
+ * restarted process can no longer see. Bun has no fixed heap limit: it is restarted only to limit
+ * the heap growth of JavaScriptCore when LITTLE_GATSBY_HEAP_GROWING_PERCENT=<P> is set (JSC reads
+ * its settings once, when Bun starts: bunHeapGrowthEnv in src/node/utils/memory.ts).
  */
 function heapLimitMb() {
   const setting = process.env.LITTLE_GATSBY_HEAP_LIMIT
   if (setting === "off" || process.env.LITTLE_GATSBY_RESPAWNED) return 0
-  if (typeof process.versions.bun === "string") return 0
+  if (isBun) return 0
   // (as V8 accepts it: `-` or `_` between the words, a share of the memory with `-percentage`, and
   // NODE_OPTIONS may double-quote it – the same check as src/node/utils/memory.ts)
   const chosen = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)].some(
@@ -33,16 +36,25 @@ function heapLimitMb() {
 }
 
 const limit = heapLimitMb()
-if (limit) {
+const bunEnv =
+  isBun && process.env.LITTLE_GATSBY_HEAP_GROWING_PERCENT && !process.env.LITTLE_GATSBY_RESPAWNED
+    ? (await import("../dist/node/utils/memory.js")).bunHeapGrowthEnv(process.env)
+    : undefined
+if (limit || bunEnv) {
   const child = spawn(
     process.execPath,
-    [`--max-old-space-size=${limit}`, ...process.execArgv, ...process.argv.slice(1)],
+    [
+      ...(limit ? [`--max-old-space-size=${limit}`] : []),
+      ...process.execArgv,
+      ...process.argv.slice(1),
+    ],
     {
       stdio: "inherit",
       env: {
         ...process.env,
+        ...bunEnv,
         LITTLE_GATSBY_RESPAWNED: "1",
-        LITTLE_GATSBY_NODE_HEAP_MB: String(Math.round(nodeHeapMb)),
+        ...(limit ? { LITTLE_GATSBY_NODE_HEAP_MB: String(Math.round(nodeHeapMb)) } : {}),
       },
     },
   )
@@ -51,7 +63,7 @@ if (limit) {
   for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal))
   child.on("exit", (code, signal) => {
     // V8 aborts the whole process when one allocation doesn't fit into a heap (no recovery possible)
-    if (signal === "SIGABRT")
+    if (signal === "SIGABRT" && !isBun)
       console.error(
         '\nThe build was aborted. If the output above says "JavaScript heap out of memory", a thread' +
           " ran out of memory: LITTLE_GATSBY_HEAP_LIMIT=<MB> raises the heap limit of the main" +
