@@ -4,12 +4,12 @@ import {
   fieldSelectorToPath,
   getValueAt,
   isLazyStore,
-  nodesByIds,
+  queryResultNode,
+  queryResultNodes,
   resolveFieldPath,
   runQuery,
   runQueryIds,
 } from "./query-engine"
-import { getDataStore } from "../datastore"
 import { rootFree } from "./inline-objects"
 
 export interface PaginationArgs {
@@ -101,7 +101,7 @@ export function paginateIds(
     return node
   }
   if (pageIds.length <= LAZY_LIST_THRESHOLD) {
-    const items = nodesByIds(pageIds).map(track)
+    const items = queryResultNodes(pageIds).map(track)
     return {
       totalCount,
       edges: items.map((node, i, arr) => ({ node, next: arr[i + 1], previous: arr[i - 1] })),
@@ -111,7 +111,7 @@ export function paginateIds(
   }
   const nodeAt = (i: number) => {
     const id = pageIds[i]
-    const node = id === undefined ? undefined : getDataStore().getNode(id)
+    const node = id === undefined ? undefined : queryResultNode(id)
     return node ? track(node) : undefined
   }
   return {

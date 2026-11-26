@@ -903,6 +903,81 @@ export function isLazyStore(): boolean {
   return getDataStore().lazy === true
 }
 
+/**
+ * The fields of a lazy result node that are read from the store on first access (non-enumerable):
+ * inline-object tracking skips them (they are strings)
+ */
+export const LAZY_FIELDS = Symbol.for("little-gatsby.lazyFields")
+
+/**
+ * A node a query returns, from the slim nodes of its type when they are current: a copy of the
+ * slim node whose left-out fields (large strings, e.g. a post's HTML) read the whole node from
+ * the store when they are first accessed (or set), so a query that selects other fields (e.g.
+ * `id` and `slug` of every post) decodes no whole node. Keys keep their order. Undefined: the
+ * node's type has no current slim nodes.
+ */
+function lazyResultNode(id: string): Node | undefined {
+  const ds = getDataStore()
+  const type = typeof ds.getNodeType === "function" ? ds.getNodeType(id) : undefined
+  const set = type === undefined ? undefined : slimSets.get(type)
+  if (!set || set.tooLarge !== undefined || set.stamp !== typesStamp([type!])) return undefined
+  set.positions ??= new Map(set.ids.map((nodeId, i) => [nodeId, i]))
+  const at = set.positions.get(id)
+  if (at === undefined) return undefined
+  const slim = set.nodes[at]
+  const left = set.omitted.get(at)
+  if (!left) return { ...slim }
+  let whole: Node | undefined
+  const out: any = {}
+  for (const key of set.keys.get(at)!) {
+    if (!left.includes(key)) {
+      out[key] = slim[key]
+      continue
+    }
+    const settle = (value: unknown) =>
+      Object.defineProperty(out, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    Object.defineProperty(out, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        const value = (whole ??= ds.getNode(id) as Node | undefined)?.[key]
+        settle(value)
+        return value
+      },
+      set: settle,
+    })
+  }
+  Object.defineProperty(out, LAZY_FIELDS, { value: left })
+  return out
+}
+
+/**
+ * Nodes for ids that a query returns (connections): lazy result nodes where the slim nodes of
+ * their type are current, else the store's nodes. Missing ones are skipped.
+ */
+export function queryResultNodes(ids: readonly string[]): Node[] {
+  if (!ids.length) return []
+  const nodes: Array<Node | undefined> = ids.map(lazyResultNode)
+  const missing: string[] = []
+  for (let i = 0; i < ids.length; i++) if (!nodes[i]) missing.push(ids[i]!)
+  if (missing.length === ids.length) return nodesByIds(ids)
+  if (missing.length) {
+    const found = new Map(nodesByIds(missing).map((n) => [n.id, n]))
+    for (let i = 0; i < ids.length; i++) nodes[i] ??= found.get(ids[i]!)
+  }
+  return nodes.filter((n): n is Node => !!n)
+}
+
+/** a node a query returns (see queryResultNodes) */
+export function queryResultNode(id: string): Node | undefined {
+  return lazyResultNode(id) ?? getDataStore().getNode(id)
+}
+
 /** nodes for ids (missing ones are skipped) */
 export function nodesByIds(ids: readonly string[]): Node[] {
   if (!ids.length) return []
@@ -1036,6 +1111,10 @@ type SlimSet = {
   nodes: any[]
   /** position → the fields left out of that node */
   omitted: Map<number, string[]>
+  /** position → all keys of a node with fields left out, in their order (lazy result nodes) */
+  keys: Map<number, string[]>
+  /** id → position (built when needed) */
+  positions?: Map<string, number>
   bytes: number
 }
 const slimSets = new Map<string, SlimSet>()
@@ -1067,7 +1146,14 @@ function slimSetOf(type: string): SlimSet | undefined {
       slimBytes -= set.bytes
       slimSets.delete(t)
     }
-  const set: SlimSet = { stamp, ids: [], nodes: [], omitted: new Map(), bytes: 0 }
+  const set: SlimSet = {
+    stamp,
+    ids: [],
+    nodes: [],
+    omitted: new Map(),
+    keys: new Map(),
+    bytes: 0,
+  }
   for (const node of getDataStore().iterateNodesByType(type)) {
     let slim: any = node
     let omitted: string[] | undefined
@@ -1082,6 +1168,7 @@ function slimSetOf(type: string): SlimSet | undefined {
       slim = {}
       for (const key in node) if (!omitted.includes(key)) slim[key] = (node as any)[key]
       set.omitted.set(set.nodes.length, omitted)
+      set.keys.set(set.nodes.length, Object.keys(node))
     }
     set.bytes += size
     // (after a sample: the estimate for all of the type's nodes)
@@ -1097,6 +1184,7 @@ function slimSetOf(type: string): SlimSet | undefined {
         ids: [],
         nodes: [],
         omitted: new Map(),
+        keys: new Map(),
         bytes: 0,
       })
       return undefined

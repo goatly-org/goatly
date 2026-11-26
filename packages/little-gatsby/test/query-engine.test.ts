@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
@@ -255,6 +255,16 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
           n: "Int",
           // (reads another field of the node: never given a slim node)
           bodyLength: { type: "Int", resolve: (source: any) => source.body.length },
+          keys: { type: "[String]", resolve: (source: any) => Object.keys(source) },
+          copy: {
+            type: "String",
+            // (a spread, JSON and a write: like a whole node)
+            resolve: (source: any) => {
+              const copy = JSON.parse(JSON.stringify({ ...source }))
+              source.body = "changed"
+              return `${copy.body.length} ${source.body}`
+            },
+          },
         },
       }),
     ] as any)
@@ -354,6 +364,48 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     } finally {
       setSlimNodesBudget(128 * 1024 * 1024)
     }
+  })
+
+  it("returns nodes that read their large fields from the store only when they are accessed", async () => {
+    // (the slim nodes of P and Q)
+    await runGql(
+      `{ allP(sort: { n: DESC }) { nodes { id } } allQ(sort: { n: DESC }) { nodes { id } } }`,
+    )
+    const ds = getDataStore()
+    const reads = vi.spyOn(ds, "getNode")
+    try {
+      const list = await runGql(`{ allP(sort: { n: ASC }, limit: 2) { nodes { id n tag } } }`)
+      expect(list.data.allP.nodes).toEqual([
+        { id: "p-0", n: 0, tag: "t0" },
+        { id: "p-1", n: 1, tag: "t1" },
+      ])
+      expect(reads).not.toHaveBeenCalled()
+      const withBody = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id body } } }`)
+      expect(withBody.data.allP.nodes).toEqual([{ id: "p-0", body: body(0) }])
+      expect(reads.mock.calls.map(([id]) => id)).toEqual(["p-0"])
+      reads.mockClear()
+      const q = await runGql(
+        `{ allQ(sort: { n: ASC }, limit: 3) { nodes { id bodyLength keys copy } } }`,
+      )
+      const stored = getNode("q-0")!
+      expect(q.data.allQ.nodes[0]).toEqual({
+        id: "q-0",
+        bodyLength: body(0).length,
+        keys: Object.keys(stored),
+        copy: `${body(0).length} changed`,
+      })
+      expect(q.data.allQ.nodes[2]).toMatchObject({ id: "q-2", bodyLength: 5 })
+      // (the write changed the returned object only)
+      expect(getNode("q-0")!.body).toBe(body(0))
+    } finally {
+      reads.mockRestore()
+    }
+    // a changed node: the slim nodes are not current, the store's nodes are returned
+    await actionsFor("src").createNode(
+      node("P", "p-0", { n: 0, tag: "new", body: body(10), author: "a1" }),
+    )
+    const changed = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { tag body } } }`)
+    expect(changed.data.allP.nodes).toEqual([{ tag: "new", body: body(10) }])
   })
 
   it("follows node changes, and scans per shape when over the memory budget", async () => {
