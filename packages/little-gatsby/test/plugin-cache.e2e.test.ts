@@ -196,6 +196,16 @@ describe("e2e: plugin cache lifecycle", () => {
     expect(entry("9", "createPages").items).toEqual([1, 2, 3, 4, 5])
     expect(entry("9", "onPluginInit").token).toBe("7")
   })
+
+  it("keeps the cache when a terminated worker left a copy of a local plugin's module behind", () => {
+    build("10")
+    // (the copy importModule bundles a module to: a worker terminated while loading the plugins
+    // leaves it behind, e.g. a query worker still starting when the others have built every page)
+    const copy = path.join(site, "plugins/cache-probe/gatsby-node.js.lg-0123abcd-4242-2.mjs")
+    fs.writeFileSync(copy, fs.readFileSync(path.join(site, "plugins/cache-probe/gatsby-node.js")))
+    build("11")
+    expect(entry("11", "onPluginInit").token).toBe("10")
+  })
 })
 
 /** a source plugin that hands data from sourceNodes (main thread) to a resolver (query workers) */
