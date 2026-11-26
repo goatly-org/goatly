@@ -73,6 +73,7 @@ export function initialState(): State {
       graphqlTypegen: false,
       flags: {},
       mapping: {},
+      cacheLayout: "single",
       headers: [],
     },
     flattenedPlugins: [],
