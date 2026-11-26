@@ -422,12 +422,66 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     // an aggregation of a left-out field: whole nodes
     const bodies = await runGql(`{ allP(sort: { n: ASC }) { distinct(field: { body: SELECT }) } }`)
     expect(bodies.data.allP.distinct).toEqual([0, 1, 2, 3, 4, 5].map(body).sort())
+    // left-out fields read in nested selections, through an alias or a fragment
+    const nested = await runGql(
+      `{ allP(sort: { n: ASC }, limit: 2) {
+          group(field: { tag: SELECT }) { nodes { id text: body } }
+          edges { next { ...Body } }
+        }
+      }
+      fragment Body on P { body }`,
+    )
+    expect(nested.data.allP.group[0].nodes[0]).toEqual({ id: "p-0", text: body(0) })
+    expect(nested.data.allP.edges[0].next).toEqual({ body: body(1) })
+    // an aggregation of a field whose resolver reads a left-out field
+    const lengths = await runGql(
+      `{ allQ(sort: { n: ASC }) { distinct(field: { bodyLength: SELECT }) max(field: { bodyLength: SELECT }) } }`,
+    )
+    // (whole nodes: q-0's body is the one the copy resolver above changed in the store's cache)
+    expect(lengths.data.allQ.max).toBe(body(5).length)
+    expect(lengths.data.allQ.distinct).toEqual([String(body(5).length), "7"])
+    // (the changed node below: its tag, read from the store's node)
+    const tags = `{ allP(sort: { n: ASC }, limit: 1) { nodes { id tag } } }`
     // a changed node: the slim nodes are not current, the store's nodes are returned
     await actionsFor("src").createNode(
       node("P", "p-0", { n: 0, tag: "new", body: body(10), author: "a1" }),
     )
     const changed = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { tag body } } }`)
     expect(changed.data.allP.nodes).toEqual([{ tag: "new", body: body(10) }])
+    expect((await runGql(tags)).data.allP.nodes).toEqual([{ id: "p-0", tag: "new" }])
+  })
+
+  it("gives a resolver that wraps a connection's resolver whole nodes", async () => {
+    // (createResolvers: the wrapper reads a field the query does not select)
+    freshState([
+      {
+        name: "site",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Query: {
+                allP: {
+                  resolve: async (source: any, args: any, context: any, info: any) => {
+                    const result = await info.originalResolver(source, args, context, info)
+                    return {
+                      ...result,
+                      nodes: [...result.nodes].filter((n: any) => n.body.endsWith(" 1</p>")),
+                    }
+                  },
+                },
+              },
+            }),
+        },
+      },
+    ])
+    actionsFor("site", "createSchemaCustomization").createTypes(
+      `type P implements Node @dontInfer { n: Int, body: String }`,
+    )
+    const { createNode } = actionsFor("site")
+    for (let i = 0; i < 6; i++) await createNode(node("P", `p-${i}`, { n: i, body: body(i) }))
+    await buildSchema()
+    await runGql(`{ allP(sort: { n: DESC }) { nodes { id } } }`)
+    expect(await ids(`{ allP(sort: { n: ASC }) { nodes { id } } }`)).toEqual(["p-1"])
   })
 
   it("follows node changes, and scans per shape when over the memory budget", async () => {

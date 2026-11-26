@@ -953,8 +953,10 @@ export function connectionReadFields(
     if (!def) return false
     try {
       const path = fieldSelectorToPath(getArgumentValues(def, field, info.variableValues).field)
-      if (!path) return false
-      heads.add(path.split(".")[0]!)
+      const head = path.split(".")[0]!
+      // (the aggregation resolves the field on the node, e.g. a custom resolver of the type)
+      if (!path || !fields[head] || !readsOwnFieldOnly(fields[head]!.resolve)) return false
+      heads.add(head)
       return true
     } catch {
       return false

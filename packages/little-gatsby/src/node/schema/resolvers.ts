@@ -160,11 +160,15 @@ export function findManyPaginatedResolver(typeName: string) {
         { type: info.schema.getType(typeName)!, query: { filter: args.filter, sort: args.sort } },
         { schema: info.schema, context },
       )
+      // (slim nodes only when this resolver answers the field itself: a resolver wrapping it,
+      // e.g. of createResolvers, may read any field of the nodes)
+      const direct: boolean =
+        info.parentType.getFields()[info.fieldName]?.resolve === resolveFindMany
       return paginateIds(
         ids,
         { skip: args.skip ?? 0, limit: args.limit },
         context,
-        connectionReadFields(info, typeName),
+        direct ? connectionReadFields(info, typeName) : undefined,
       )
     }
     const type = info.schema.getType(typeName)!
