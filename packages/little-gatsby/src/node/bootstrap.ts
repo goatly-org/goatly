@@ -54,7 +54,7 @@ import {
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
-import { resolveApiFile } from "./loader/import-module"
+import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
 
@@ -153,7 +153,13 @@ function readPluginFiles(dir: string): string[] {
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (out.length >= 2000) return
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue
+      // (not importModule's temp modules: one a terminated worker left would change the key)
+      if (
+        entry.name.startsWith(".") ||
+        entry.name === "node_modules" ||
+        TEMP_MODULE.test(entry.name)
+      )
+        continue
       const full = path.join(current, entry.name)
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) {

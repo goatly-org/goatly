@@ -450,16 +450,16 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
 | JSON a full sync downloads           |       44 MB |        44 MB |      711 MB |       711 MB |
 | HTML / page-data per post page       | 3 KB / 2 KB |  3 KB / 2 KB |  38 / 37 KB |   38 / 37 KB |
 | `public` (HTML + page-data)          |      125 MB |       125 MB |    1,553 MB |     1,553 MB |
-| **Cold build**                       |   **9.8 s** |   **10.6 s** |  **28.0 s** |   **29.5 s** |
-| **Warm build**, nothing changed      |       2.4 s |        1.6 s |       9.0 s |        3.5 s |
-| **Warm build**, one post edited      |       2.6 s |        2.1 s |      11.0 s |        6.1 s |
-| **Warm build**, one author edited    |           – |            – |      11.1 s |        5.8 s |
-| **Warm build**, post template edited |       5.6 s |        5.4 s |      20.5 s |       14.9 s |
-| Sourcing, warm builds                |   0.5–0.6 s |    0.0–0.1 s |   5.6–5.9 s |    0.0–0.1 s |
-| Peak PSS, cold build                 |      789 MB |       795 MB |    2,531 MB |     2,502 MB |
-| Peak PSS, nothing changed            |      470 MB |       425 MB |    1,200 MB |     1,096 MB |
+| **Cold build**                       |   **9.2 s** |   **14.6 s** |  **27.6 s** |   **28.9 s** |
+| **Warm build**, nothing changed      |       2.0 s |        1.6 s |       8.4 s |        1.9 s |
+| **Warm build**, one post edited      |       2.5 s |        1.9 s |      10.3 s |        3.9 s |
+| **Warm build**, one author edited    |           – |            – |       9.9 s |        4.4 s |
+| **Warm build**, post template edited |       5.4 s |        5.1 s |      20.5 s |       14.7 s |
+| Sourcing, warm builds                |   0.6–0.7 s |    0.0–0.1 s |   5.9–6.3 s |    0.0–0.1 s |
+| Peak PSS, cold build                 |      739 MB |       739 MB |    2,093 MB |     2,199 MB |
+| Peak PSS, nothing changed            |      423 MB |       425 MB |      585 MB |       503 MB |
 
-- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,600/s → 1,100/s):
+- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,800/s → 1,200/s):
   the page-data of a post page holds its 33 KB body, and each related post adds a node to read and
   resolve.
 - **Delta sync matters more with big entries**: a full sync downloads and hashes 711 MB on every
@@ -471,7 +471,7 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   posts, and the list and category pages with one of its posts).
 - **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
   1,021 of the small profile. Changes this profile led to (median of 5 post-edit builds with delta
-  sync, the query step: 8.0 s → about 2 s):
+  sync, the query step: 8.0 s → about 1.1 s):
   - the query engine merges what the resolvers of a view set read once, instead of for every query
     that filters on a linked field (each author and category page merged the dependencies of all
     20,000 posts);
@@ -482,11 +482,13 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   - one scan per node type: the first scan keeps slim copies of the nodes (without their
     top-level strings of 1 KB or more, within 128 MB per thread) and every filter/sort shape and
     value index of the type is built from them, instead of one scan of every whole node per shape
-    (four per build here). Query workers keep their own, so cold builds take about 70 MB (small
-    profile) to 200 MB (large) more at their peak.
+    (four per build here). Query workers keep their own;
+  - connections return copies of the slim nodes when the query reads none of their left-out
+    fields (every selected field read as is or by `@link`/`@dateformat` of its own field), instead
+    of decoding whole posts: createPages' `id` and `slug` of every post, the 20 posts of each list
+    page. This also halves the peak memory of warm builds (about 1.1 GB → 500–600 MB).
 
-  What remains is mostly decoding whole posts for the nodes the queries return (createPages' `id`
-  and `slug` of every post, the 20 posts of each list page) and the garbage collection it causes.
+  What remains is the one scan per type (about 0.4 s) and the post pages, which read the body.
 
 - Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and

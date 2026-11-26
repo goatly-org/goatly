@@ -3,6 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
+import { pageDataPrefix } from "./page-data"
 
 export interface RenderTask {
   pagePath: string
@@ -115,9 +116,8 @@ export async function createRenderer(options: RendererOptions) {
       }),
     )
     const pageDataJson =
-      `{"componentChunkName":${JSON.stringify(task.componentChunkName)},"path":${JSON.stringify(task.pagePath)},` +
-      (task.matchPath ? `"matchPath":${JSON.stringify(task.matchPath)},` : "") +
-      `"result":${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":{}}`
+      pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
+      `${task.resultJson},"staticQueryHashes":${JSON.stringify(staticQueryHashes)},"slicesMap":{}}`
     await Promise.all([ensureDir(task.htmlFile), ensureDir(task.pageDataFile)])
     await Promise.all([
       fs.promises.writeFile(task.pageDataFile, pageDataJson),

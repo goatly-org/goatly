@@ -1,8 +1,13 @@
-import { realpathSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import fs, { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
+import os from "node:os"
+import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { describe, expect, it } from "vitest"
+import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { murmurhash } from "../src/node/utils/murmurhash"
@@ -236,6 +241,57 @@ describe("Gatsby compatible utilities", () => {
     expect(mismatches).toEqual([])
   })
 
+  it("md5File matches gatsby-core-utils", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-md5-file-"))
+    try {
+      const sizes = { empty: 0, max: WHOLE_FILE_MAX, "max+1": WHOLE_FILE_MAX + 1, large: 5 << 20 }
+      for (const [name, size] of Object.entries(sizes))
+        fs.writeFileSync(path.join(dir, name), randomBytes(size))
+      fs.symlinkSync(path.join(dir, "max"), path.join(dir, "link"))
+      for (const name of [...Object.keys(sizes), "link"]) {
+        const file = path.join(dir, name)
+        expect([name, await md5File(file)]).toEqual([name, await coreUtils.md5File(file)])
+      }
+      fs.mkdirSync(path.join(dir, "dir"))
+      for (const [name, code] of [
+        ["missing", "ENOENT"],
+        ["dir", "EISDIR"],
+      ]) {
+        const file = path.join(dir, name)
+        await expect(coreUtils.md5File(file)).rejects.toMatchObject({ code })
+        await expect(md5File(file)).rejects.toMatchObject({ code })
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("md5File streams a FIFO", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-md5-file-"))
+    try {
+      const fifo = path.join(dir, "fifo")
+      execFileSync("mkfifo", [fifo])
+      const source = new URL("../src/compat/md5-file.ts", import.meta.url).href
+      const script = `
+        import fs from "node:fs"
+        const { md5File } = await import(${JSON.stringify(source)})
+        const fifo = ${JSON.stringify(fifo)}
+        const [digest] = await Promise.all([md5File(fifo), fs.promises.writeFile(fifo, "fifo")])
+        console.log(digest)
+      `
+      // (in a process of its own, as opening the FIFO synchronously would wait for the writer
+      // forever; node strips the source's types)
+      const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+        timeout: 30_000,
+      })
+      fs.writeFileSync(path.join(dir, "file"), "fifo")
+      expect(out.trim()).toBe(await coreUtils.md5File(path.join(dir, "file")))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("murmurhash matches gatsby-core-utils (static query hashes)", () => {
     const text = "query { site { siteMetadata { title } } }"
     expect(murmurhash(text, 0)).toBe(coreUtils.murmurhash(text, 0))
@@ -252,6 +308,14 @@ describe("Gatsby compatible utilities", () => {
     expect(createNodeId("foo", "plugin-a")).toBe(createNodeId("foo", "plugin-a"))
     expect(createNodeId("foo", "plugin-a")).not.toBe(createNodeId("foo", "plugin-b"))
     expect(createNodeId(42)).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it("createNodeId matches Gatsby", () => {
+    // gatsby@5.16.1 dist/utils/create-node-id
+    expect(createNodeId("foo", "plugin-a")).toBe("2cdb1932-7913-5522-88f1-06a6fe34efce")
+    expect(createNodeId("x", "")).toBe("79a3dd9a-4500-5377-80a0-e9690d3d0f09")
+    expect(createNodeId(42, "")).toBe("76360206-5d63-5f1c-b3ef-38221c52a174")
+    expect(createNodeId("", "")).toBe("2c3e624a-5b35-5c6a-818b-f6db49925fd8")
   })
 
   it("applies the trailingSlash option like Gatsby", () => {

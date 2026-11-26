@@ -24,6 +24,12 @@ export function resolveApiFile(dir: string, base: string): string | undefined {
   return undefined
 }
 
+/**
+ * The temp modules `importModule` writes next to a file: removed once imported, but left behind by
+ * a thread terminated meanwhile (e.g. a query worker still starting when the queries are done)
+ */
+export const TEMP_MODULE = /\.lg-[0-9a-f]{8}-\d+-\d+\.mjs$/
+
 function isInNodeModules(file: string) {
   return file.split(path.sep).includes("node_modules")
 }
