@@ -22,10 +22,7 @@ export interface QueryWorkerData {
   renderer: RendererDescriptor | null
   /** the nodes include SitePage nodes (see `site-page-nodes.ts`) */
   sitePageNodes: boolean
-  /**
-   * the main thread's plugin cache run (partitioned layout: the worker's cache writes are committed
-   * with it)
-   */
+  /** the main thread's plugin cache run (partitioned layout: the worker writes into its file) */
   cacheRun?: number
   /** the main thread's cache layout */
   cacheLayout?: CacheLayout

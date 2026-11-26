@@ -155,8 +155,7 @@ export async function develop(options: DevelopOptions) {
 
   // ---- static queries --------------------------------------------------------------------
   // (the plugin cache writes of develop's queries are logged like all others, unlike gatsby
-  // build's in the single layout: a refresh or refetch can source nodes while they run, see
-  // withPermanentCacheWrites)
+  // build's: a refresh or refetch can source nodes while they run, see withPermanentCacheWrites)
   const staticResults = new Map<string, unknown>()
   let extraction: Promise<void> = Promise.resolve()
   async function runStaticQueries(): Promise<string[]> {

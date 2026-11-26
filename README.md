@@ -363,9 +363,14 @@ What the layout changes:
   looks into the newest file that may have the key (each thread keeps a compact hash filter per
   file). Uncommitted files are deleted by the next start: a run's writes still become permanent
   together with its nodes, as in the `"single"` layout, and query workers see each other's writes.
-  Unlike there, this includes what `gatsby build`'s query workers and queries write (see
-  [Node datastore](#node-datastore)): a failed build's are discarded, so the next build transforms
-  those nodes again.
+  What is permanent once written there (what `gatsby build`'s queries and query workers write, see
+  [Node datastore](#node-datastore)) is tagged in the file, and the start that deletes it copies
+  those entries into its own run's file (not out of a damaged file or one written by an earlier
+  little-gatsby version, nor out of a run older than a committed file, i.e. another process's;
+  written without fsync, they are only as reliable as that file after an OS crash or power loss).
+  That spares the rebuild after a failed build where `.cache` survives the failure (a persistent
+  build directory or cache mount, a file-level sync that also runs after failures, Ctrl+C): a failed
+  `RUN` step leaves no image layer.
   Files are merged in size tiers at the end of a build (when there are more than 12, or a file is at
   least a quarter of the next older one's size), so a build sometimes rewrites a few small files
   and, rarely (once the plugin cache grew by about a quarter), the whole plugin cache. A listed file
@@ -631,8 +636,7 @@ the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache sto
 run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
 [Node datastore](#node-datastore)). What `gatsby build`'s query workers write (also in their
 `onPluginInit` and `createSchemaCustomization`) and what its static and page queries write in the
-main thread is permanent once written (with [`cacheLayout: "partitioned"`](#cachelayout-partitioned)
-it becomes permanent with the nodes too).
+main thread is permanent once written.
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -1015,9 +1019,10 @@ HTML by content digest and checks the digests of the files they used), which mus
 run whose nodes changed anyway, so the rebuild after a failed build doesn't transform those nodes
 again. (What else the main thread writes while it runs queries is kept too, e.g. a Vite plugin's
 writes while bundling.) In `gatsby develop`, the queries' writes are reverted like the others: a
-refresh can source nodes while they run. So are `gatsby build`'s with
-[`cacheLayout: "partitioned"`](#cachelayout-partitioned), whose plugin cache keeps a run's writes in
-a file that the next start deletes as a whole. A datastore without `load()` (e.g. a custom in-memory
+refresh can source nodes while they run. With
+[`cacheLayout: "partitioned"`](#cachelayout-partitioned) a run's writes go into a file of its own,
+which the next start deletes when the run did not commit: it copies the permanent ones into its
+own run's file first. A datastore without `load()` (e.g. a custom in-memory
 store) starts empty on every run while the plugin caches are kept, so source plugins that keep a
 sync token in their cache can miss content. little-gatsby warns when such a run finds the plugin
 caches of an earlier run. Use a store that restores its nodes or run `gatsby clean` before each run.
