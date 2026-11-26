@@ -88,7 +88,8 @@ function write(out: Digest, v: unknown): void {
 }
 
 export function createContentDigest(input: unknown): string {
-  if (typeof input === "object" && input !== null && !Buffer.isBuffer(input)) {
+  // (null too: node-object-hash hashes it as "<:null>", like gatsby-core-utils)
+  if (typeof input === "object" && !Buffer.isBuffer(input)) {
     const out: Digest = { s: "", hash: null }
     write(out, input)
     return out.hash === null ? md5Hex(out.s) : out.hash.update(out.s).digest("hex")

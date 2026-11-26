@@ -45,7 +45,7 @@ const coreUtils = require("gatsby-core-utils")
 
 describe("Gatsby compatible utilities", () => {
   it("createContentDigest matches gatsby-core-utils", () => {
-    for (const input of ["hello", { b: 2, a: [1, { z: 1, y: 2 }] }, Buffer.from("buffer")]) {
+    for (const input of ["hello", { b: 2, a: [1, { z: 1, y: 2 }] }, Buffer.from("buffer"), null]) {
       expect(createContentDigest(input)).toBe(coreUtils.createContentDigest(input))
     }
   })
