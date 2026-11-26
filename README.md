@@ -508,6 +508,11 @@ the `LITTLE_GATSBY_*` / `NODE_OPTIONS` settings. It doesn't load gatsby-config, 
 directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
 pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
 
+`gatsby build` and `gatsby develop` keep Node's (Bun's) compile cache of the ~1,000 modules every
+thread of a build loads in `.cache/compile-cache`, from the second build on (a first build, e.g. on CI
+without a cache, would spend more time writing it than it saves). `NODE_COMPILE_CACHE=<dir>` puts it
+elsewhere, `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
+
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
 ## API compatibility

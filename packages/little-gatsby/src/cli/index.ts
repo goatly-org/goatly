@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import module from "node:module"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import pc from "picocolors"
@@ -85,6 +86,22 @@ function packageVersion(): string {
   }
 }
 
+/**
+ * V8's (Bun: JSC's) on-disk code cache for the ~1,000 modules every thread of a build loads, in the
+ * site's .cache: `clean` deletes it, CI caches of .cache keep it. Entries are checked against the
+ * file's contents. Only when .cache is there from an earlier run: writing the cache costs a first
+ * build more than it saves, and on CI without a cache every build is a first one.
+ * NODE_COMPILE_CACHE=<dir> chooses another directory, NODE_DISABLE_COMPILE_CACHE=1 turns it off.
+ */
+function enableCompileCache(directory: string) {
+  const cacheDir = path.join(directory, ".cache")
+  if (!fs.existsSync(cacheDir)) return
+  const result = module.enableCompileCache?.(path.join(cacheDir, "compile-cache"))
+  // (worker threads read the variable, not this call)
+  if (result?.status === module.constants.compileCacheStatus.ENABLED)
+    process.env.NODE_COMPILE_CACHE = result.directory
+}
+
 async function loadReporterModule(directory: string, specifier: string) {
   const { importModule, normalizeModuleExports } = await import("../node/loader/import-module")
   const { createRequire } = await import("node:module")
@@ -141,6 +158,7 @@ export async function run(argv: string[]) {
   try {
     switch (command) {
       case "build": {
+        enableCompileCache(directory)
         const { build } = await import("../node/build/index")
         await build({ directory, prefixPaths: !!values["prefix-paths"], verbose })
         await reporter.flush()
@@ -148,6 +166,7 @@ export async function run(argv: string[]) {
         break
       }
       case "develop": {
+        enableCompileCache(directory)
         const { develop } = await import("../node/develop/index")
         // Ctrl+C / SIGTERM: persist nodes and caches before exiting (a second one exits right
         // away). Installed before starting, and the server is known from right before the ready

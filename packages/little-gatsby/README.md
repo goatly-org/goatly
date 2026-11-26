@@ -499,6 +499,11 @@ gatsby serve    [-p port]               # serve public/ (client-only routes + 40
 gatsby clean                            # delete .cache and public
 ```
 
+`gatsby build` and `gatsby develop` keep Node's (Bun's) compile cache of the ~1,000 modules every
+thread of a build loads in `.cache/compile-cache`, from the second build on (a first build, e.g. on CI
+without a cache, would spend more time writing it than it saves). `NODE_COMPILE_CACHE=<dir>` puts it
+elsewhere, `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
+
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
 ## API compatibility

@@ -1,5 +1,5 @@
 import fs from "node:fs"
-import { createRequire } from "node:module"
+import Module, { createRequire } from "node:module"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
@@ -59,7 +59,29 @@ export async function importModule<T = any>(
   }
   const code = await bundleFile(file, options)
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
-  // Write next to the original so that bare specifiers resolve exactly like in the source.
+  if (typeof Module.registerHooks === "function") {
+    // served from memory under the original's URL plus the code's hash (bare specifiers resolve
+    // exactly like in the source): nothing is written next to it, and the URL stays the same while
+    // the code does (the compile cache keeps one entry per file, not one per build and thread).
+    // The directory's real path, as Node's resolver makes it (symlinked plugin dirs and sites), but
+    // the file's own name (a symlinked file resolves from the link's directory, like a file next to
+    // it), and resolved here, so the load hook gets exactly this URL
+    const real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file))
+    const url = `${pathToFileURL(real).href}?lg=${hash}`
+    const hooks = Module.registerHooks({
+      resolve: (specifier, context, nextResolve) =>
+        specifier === url ? { url, shortCircuit: true } : nextResolve(specifier, context),
+      load: (u, context, nextLoad) =>
+        u === url ? { format: "module", source: code, shortCircuit: true } : nextLoad(u, context),
+    })
+    try {
+      return (await import(url)) as T
+    } finally {
+      hooks.deregister()
+    }
+  }
+  // Bun (no registerHooks): write next to the original so that bare specifiers resolve exactly
+  // like in the source.
   const tmpFile = `${file}.lg-${hash}-${process.pid}-${threadId}.mjs`
   await fs.promises.writeFile(tmpFile, code)
   try {

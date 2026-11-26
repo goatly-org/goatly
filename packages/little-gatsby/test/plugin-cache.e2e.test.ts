@@ -607,3 +607,94 @@ export default {
     }
   })
 })
+
+describe("e2e: compile cache", () => {
+  let site: string
+  let plugin: string
+  beforeAll(() => {
+    // (TypeScript site files: on Node they are bundled and imported from memory)
+    site = createSite({
+      "gatsby-config.ts": `export default { plugins: ["ts-probe"] }\n`,
+      "src/templates/probe.js": `import { graphql } from "gatsby"
+export default function Probe({ data }) {
+  return <p>{data.site.buildTime}</p>
+}
+export const query = graphql\`{ site { buildTime } }\`
+`,
+    })
+    // a local plugin reached through a symlink, as in monorepos (its source alone would not load:
+    // an enum and an extensionless import). It records the query workers' compile cache directory.
+    plugin = fs.mkdtempSync(path.join(os.tmpdir(), "lg-ts-probe-"))
+    const write = (file: string, content: string) =>
+      fs.writeFileSync(path.join(plugin, file), content)
+    write("package.json", JSON.stringify({ name: "ts-probe", version: "1.0.0" }))
+    write("kind.ts", `export enum Kind { A = "a" }\n`)
+    write(
+      "gatsby-node.ts",
+      `import fs from "node:fs"
+import module from "node:module"
+import path from "node:path"
+import { isMainThread } from "node:worker_threads"
+import { Kind } from "./kind"
+if (!isMainThread) fs.writeFileSync("worker-compile-cache.txt", String(module.getCompileCacheDir()))
+export const onPreInit = () => Kind.A
+// (a new context: the page query runs again, in query workers, in every build)
+export const createPages = ({ actions }) =>
+  actions.createPage({ path: "/probe/", component: path.resolve("src/templates/probe.js"), context: { t: Date.now() } })
+`,
+    )
+    fs.mkdirSync(path.join(site, "plugins"))
+    fs.symlinkSync(plugin, path.join(site, "plugins/ts-probe"), "dir")
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (plugin) fs.rmSync(plugin, { recursive: true, force: true })
+  })
+
+  const build = (env: Record<string, string> = {}) =>
+    execFileSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      stdio: "pipe",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "1",
+        LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+        LITTLE_GATSBY_RENDER_WORKERS: "2",
+        NODE_COMPILE_CACHE: undefined,
+        NODE_DISABLE_COMPILE_CACHE: undefined,
+        ...env,
+      },
+    })
+  const dir = () => path.join(site, ".cache/compile-cache")
+  const entries = () => fs.readdirSync(dir(), { recursive: true }).length
+  const workerCache = () => fs.readFileSync(path.join(site, "worker-compile-cache.txt"), "utf8")
+
+  it("is written from the second build on, by query workers too, and then stops growing", () => {
+    // (without a .cache, e.g. on CI without a cache, the build doesn't write it)
+    build()
+    expect(fs.existsSync(dir())).toBe(false)
+    build()
+    const written = entries()
+    expect(written).toBeGreaterThan(100)
+    // (worker threads only read NODE_COMPILE_CACHE)
+    expect(path.dirname(workerCache())).toBe(dir())
+    build()
+    expect(entries()).toBe(written)
+  })
+
+  it("goes where NODE_COMPILE_CACHE says, NODE_DISABLE_COMPILE_CACHE turns it off", () => {
+    fs.rmSync(dir(), { recursive: true, force: true })
+    const custom = fs.mkdtempSync(path.join(os.tmpdir(), "lg-compile-cache-"))
+    try {
+      build({ NODE_COMPILE_CACHE: custom })
+      expect(fs.existsSync(dir())).toBe(false)
+      // (the workers' version subdirectory of it, not one inside the main thread's)
+      expect(path.dirname(workerCache())).toBe(custom)
+    } finally {
+      fs.rmSync(custom, { recursive: true, force: true })
+    }
+    build({ NODE_DISABLE_COMPILE_CACHE: "1" })
+    expect(fs.existsSync(dir())).toBe(false)
+    expect(workerCache()).toBe("undefined")
+  })
+})
