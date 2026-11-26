@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
@@ -255,6 +255,16 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
           n: "Int",
           // (reads another field of the node: never given a slim node)
           bodyLength: { type: "Int", resolve: (source: any) => source.body.length },
+          keys: { type: "[String]", resolve: (source: any) => Object.keys(source) },
+          copy: {
+            type: "String",
+            // (a spread, JSON and a write: like a whole node)
+            resolve: (source: any) => {
+              const copy = JSON.parse(JSON.stringify({ ...source }))
+              source.body = "changed"
+              return `${copy.body.length} ${source.body}`
+            },
+          },
         },
       }),
     ] as any)
@@ -354,6 +364,124 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     } finally {
       setSlimNodesBudget(128 * 1024 * 1024)
     }
+  })
+
+  it("returns slim nodes to queries that read none of their left-out fields", async () => {
+    // (the slim nodes of P and Q)
+    await runGql(
+      `{ allP(sort: { n: DESC }) { nodes { id } } allQ(sort: { n: DESC }) { nodes { id } } }`,
+    )
+    const ds = getDataStore()
+    const reads = vi.spyOn(ds, "getNode")
+    try {
+      const list = await runGql(`{ allP(sort: { n: ASC }, limit: 2) { nodes { id n tag } } }`)
+      expect(list.data.allP.nodes).toEqual([
+        { id: "p-0", n: 0, tag: "t0" },
+        { id: "p-1", n: 1, tag: "t1" },
+      ])
+      expect(reads).not.toHaveBeenCalled()
+      const withBody = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id body } } }`)
+      expect(withBody.data.allP.nodes).toEqual([{ id: "p-0", body: body(0) }])
+      expect(reads.mock.calls.map(([id]) => id)).toEqual(["p-0"])
+      reads.mockClear()
+      const q = await runGql(
+        `{ allQ(sort: { n: ASC }, limit: 3) { nodes { id bodyLength keys copy } } }`,
+      )
+      const stored = getNode("q-0")!
+      expect(q.data.allQ.nodes[0]).toEqual({
+        id: "q-0",
+        bodyLength: body(0).length,
+        keys: Object.keys(stored),
+        copy: `${body(0).length} changed`,
+      })
+      expect(q.data.allQ.nodes[2]).toMatchObject({ id: "q-2", bodyLength: 5 })
+    } finally {
+      reads.mockRestore()
+    }
+    // aggregations, fragments, edges and variables
+    reads.mockClear()
+    const agg = await runGql(
+      `query($f: PFieldSelector!) {
+        allP(sort: { n: ASC }) {
+          distinct(field: $f)
+          group(field: { tag: SELECT }) { fieldValue nodes { ...P } }
+          edges { node { id } next { n } }
+        }
+      }
+      fragment P on P { id author { name } }`,
+      { f: { tag: "SELECT" } },
+    )
+    expect(agg.data.allP.distinct).toEqual(["t0", "t1"])
+    expect(agg.data.allP.group.map((g: any) => [g.fieldValue, g.nodes.length])).toEqual([
+      ["t0", 3],
+      ["t1", 3],
+    ])
+    expect(agg.data.allP.group[0].nodes[0]).toEqual({ id: "p-0", author: { name: "Grace" } })
+    expect(agg.data.allP.edges[0]).toEqual({ node: { id: "p-0" }, next: { n: 1 } })
+    expect(reads.mock.calls.filter(([id]) => String(id).startsWith("p-"))).toEqual([])
+    // an aggregation of a left-out field: whole nodes
+    const bodies = await runGql(`{ allP(sort: { n: ASC }) { distinct(field: { body: SELECT }) } }`)
+    expect(bodies.data.allP.distinct).toEqual([0, 1, 2, 3, 4, 5].map(body).sort())
+    // left-out fields read in nested selections, through an alias or a fragment
+    const nested = await runGql(
+      `{ allP(sort: { n: ASC }, limit: 2) {
+          group(field: { tag: SELECT }) { nodes { id text: body } }
+          edges { next { ...Body } }
+        }
+      }
+      fragment Body on P { body }`,
+    )
+    expect(nested.data.allP.group[0].nodes[0]).toEqual({ id: "p-0", text: body(0) })
+    expect(nested.data.allP.edges[0].next).toEqual({ body: body(1) })
+    // an aggregation of a field whose resolver reads a left-out field
+    const lengths = await runGql(
+      `{ allQ(sort: { n: ASC }) { distinct(field: { bodyLength: SELECT }) max(field: { bodyLength: SELECT }) } }`,
+    )
+    // (whole nodes: q-0's body is the one the copy resolver above changed in the store's cache)
+    expect(lengths.data.allQ.max).toBe(body(5).length)
+    expect(lengths.data.allQ.distinct).toEqual([String(body(5).length), "7"])
+    // (the changed node below: its tag, read from the store's node)
+    const tags = `{ allP(sort: { n: ASC }, limit: 1) { nodes { id tag } } }`
+    // a changed node: the slim nodes are not current, the store's nodes are returned
+    await actionsFor("src").createNode(
+      node("P", "p-0", { n: 0, tag: "new", body: body(10), author: "a1" }),
+    )
+    const changed = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { tag body } } }`)
+    expect(changed.data.allP.nodes).toEqual([{ tag: "new", body: body(10) }])
+    expect((await runGql(tags)).data.allP.nodes).toEqual([{ id: "p-0", tag: "new" }])
+  })
+
+  it("gives a resolver that wraps a connection's resolver whole nodes", async () => {
+    // (createResolvers: the wrapper reads a field the query does not select)
+    freshState([
+      {
+        name: "site",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Query: {
+                allP: {
+                  resolve: async (source: any, args: any, context: any, info: any) => {
+                    const result = await info.originalResolver(source, args, context, info)
+                    return {
+                      ...result,
+                      nodes: [...result.nodes].filter((n: any) => n.body.endsWith(" 1</p>")),
+                    }
+                  },
+                },
+              },
+            }),
+        },
+      },
+    ])
+    actionsFor("site", "createSchemaCustomization").createTypes(
+      `type P implements Node @dontInfer { n: Int, body: String }`,
+    )
+    const { createNode } = actionsFor("site")
+    for (let i = 0; i < 6; i++) await createNode(node("P", `p-${i}`, { n: i, body: body(i) }))
+    await buildSchema()
+    await runGql(`{ allP(sort: { n: DESC }) { nodes { id } } }`)
+    expect(await ids(`{ allP(sort: { n: ASC }) { nodes { id } } }`)).toEqual(["p-1"])
   })
 
   it("follows node changes, and scans per shape when over the memory budget", async () => {
