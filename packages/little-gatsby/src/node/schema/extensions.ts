@@ -5,7 +5,7 @@ import { formatDate } from "./date"
 import { getValueAt } from "./query-engine"
 import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
-import { isRootFree, ownField, rootFree } from "./inline-objects"
+import { isRootFree, ownField, rootFree, sharedArgsIf } from "./inline-objects"
 
 /** Gatsby's default field resolver – supports `info.from` / `info.fromNode` set by `@proxy`. */
 export const defaultFieldResolver: GraphQLFieldResolver<any, any> = function defaultFieldResolver(
@@ -110,12 +110,18 @@ export function linkResolver(
   const resolveLink = function resolveLink(source: any, args: any, context: any, info: any) {
     const resolver = fieldConfig.resolve || defaultFieldResolver
     // (without `from`, withFrom's copy of info would read the same values)
-    const fieldValue = resolver(source, args, context, options.from ? withFrom(info, options) : info)
+    const fieldValue = resolver(
+      source,
+      args,
+      context,
+      options.from ? withFrom(info, options) : info,
+    )
     return isPromiseLike(fieldValue)
       ? Promise.resolve(fieldValue).then((value) => linked(value, context, info))
       : linked(fieldValue, context, info)
   }
   syncResolvers.add(resolveLink)
+  sharedArgsIf(resolveLink, fieldConfig.resolve)
   // (a root node lookup only with `fromNode`, or in the field's own resolver)
   if (!options.from && !fieldConfig.resolve) ownField(resolveLink)
   return options.from && options.fromNode ? resolveLink : rootFreeIf(resolveLink, fieldConfig)
@@ -165,6 +171,7 @@ function dateResolver(options: any, prevFieldConfig: any) {
       : format(date, args)
   }
   syncResolvers.add(resolve)
+  sharedArgsIf(resolve, prevFieldConfig.resolve)
   // Without formatting arguments the resolver returns the raw value -> no need to resolve for filter/sort
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)
     resolve.__lgPassthrough = true
@@ -244,6 +251,7 @@ export const builtInFieldExtensions: Record<string, FieldExtension> = {
           fromNode: options.fromNode,
         })
       }
+      sharedArgsIf(resolve, fieldConfig.resolve)
       return { resolve: options.fromNode ? resolve : rootFreeIf(resolve, fieldConfig) }
     },
   },

@@ -45,6 +45,28 @@ export function isRootFree(resolve: unknown): boolean {
 }
 
 /**
+ * Resolvers that never change their arguments object and pass it only to resolvers that don't
+ * (little-gatsby's own, e.g. `@dateformat` and `@link`): the query executor gives all their calls
+ * in a query the same object instead of computing the arguments for every node of a list.
+ */
+const argsSharingResolvers = new WeakSet<Function>()
+
+export function sharedArgs<F extends Function>(resolve: F): F {
+  argsSharingResolvers.add(resolve)
+  return resolve
+}
+
+/** whether a field resolver's calls can share one arguments object (see `sharedArgs`) */
+export function sharesArgs(resolve: unknown): boolean {
+  return typeof resolve === "function" && argsSharingResolvers.has(resolve)
+}
+
+/** marks a wrapping resolver when the resolver it calls (none: the default one) shares them */
+export function sharedArgsIf<F extends Function>(resolve: F, inner: unknown): F {
+  return inner == null || sharesArgs(inner) ? sharedArgs(resolve) : resolve
+}
+
+/**
  * Whether inline objects are tracked: until a schema is built, and with any resolver that may
  * look up root nodes (a custom resolver, `@fileByRelativePath`, `fromNode`, ...). Without them
  * nothing reads `inlineObjectRoots`, and tracking would walk every node read (e.g. every post of

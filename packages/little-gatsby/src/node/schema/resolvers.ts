@@ -13,7 +13,7 @@ import {
   runQueryIds,
   type RunQueryArgs,
 } from "./query-engine"
-import { rootFree } from "./inline-objects"
+import { rootFree, sharedArgs } from "./inline-objects"
 
 export interface PaginationArgs {
   skip?: number
@@ -261,8 +261,10 @@ export function createChildrenField(typeName: string) {
   return {
     type: () => `[${typeName}]`,
     description: `Returns all children nodes filtered by type ${typeName}`,
-    resolve: rootFree((source: Node, _args: unknown, context: any) =>
-      context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+    resolve: sharedArgs(
+      rootFree((source: Node, _args: unknown, context: any) =>
+        context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+      ),
     ),
   }
 }
@@ -271,9 +273,11 @@ export function createChildField(typeName: string) {
   return {
     type: () => typeName,
     description: `Returns the first child node of type ${typeName} or null if there are no children of given type on this node`,
-    resolve: rootFree((source: Node, _args: unknown, context: any) => {
-      const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
-      return result.length ? result[0] : null
-    }),
+    resolve: sharedArgs(
+      rootFree((source: Node, _args: unknown, context: any) => {
+        const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
+        return result.length ? result[0] : null
+      }),
+    ),
   }
 }

@@ -1,5 +1,4 @@
 import {
-  execute,
   parse,
   specifiedRules,
   validate,
@@ -10,6 +9,7 @@ import {
   type GraphQLSchema,
 } from "../gql"
 import { createGraphQLContext, getSchema } from "../schema"
+import { executeQuery } from "./execute"
 import {
   registerRunningQuery,
   unregisterRunningQuery,
@@ -77,7 +77,7 @@ export async function runGraphQL(
   const track = dependencies && path ? path : undefined
   if (track) registerRunningQuery(track, dependencies!)
   try {
-    return (await execute({
+    return (await executeQuery({
       schema,
       document,
       variableValues: variables,
