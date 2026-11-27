@@ -544,21 +544,20 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
 The page queries alone, without bundling and rendering: every page of the API site's large profile
 (posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
 and tag, author and category pages that filter all posts), run the way a query worker runs them,
-with the default logfile store. Median of 5 (10k), 3 (50k) and 2 (200k) runs, the code before
-these changes (853bbab) and after them interleaved, on a 4-core / 15 GB Linux VM:
+with the default logfile store. Median of 5 (10k), 3 (50k) and 2 (200k) runs of the code before
+the compiled query execution (cccf823) and after it, interleaved, on a 4-core / 15 GB Linux VM:
 
 | Pages   | Node 22.23 before |  after | speed-up | Bun 1.4.4 before |  after | speed-up |
 | ------- | ----------------: | -----: | -------: | ---------------: | -----: | -------: |
-| 10,001  |            2.82 s | 1.46 s |    1.94× |           2.53 s | 1.25 s |    2.02× |
-| 50,001  |            15.6 s | 7.08 s |    2.21× |           12.2 s | 6.82 s |    1.79× |
-| 200,000 |            60.7 s | 31.9 s |    1.90× |           50.5 s | 28.7 s |    1.76× |
+| 10,001  |            2.86 s | 1.16 s |    2.47× |           2.55 s | 0.99 s |    2.59× |
+| 50,001  |            14.6 s | 7.48 s |    1.95× |           13.3 s | 6.45 s |    2.07× |
+| 200,000 |            68.3 s | 26.3 s |    2.59× |           57.8 s | 26.9 s |    2.15× |
 
-| Memory (MB)          | Node heap peak | retained heap | peak RSS | Bun heap peak | retained | peak RSS |
-| -------------------- | -------------: | ------------: | -------: | ------------: | -------: | -------: |
-| 50,001 pages, before |            555 |           408 |      909 |           395 |      400 |      865 |
-| 50,001 pages, after  |            246 |            88 |      555 |           110 |       99 |      391 |
-| 200,000, before      |          3,149 |         1,582 |    3,511 |         1,421 |    1,522 |    2,903 |
-| 200,000, after       |            613 |           299 |    1,407 |           320 |      307 |      926 |
+| Memory (MB): retained heap / peak RSS | Node before |       after |  Bun before |     after |
+| ------------------------------------- | ----------: | ----------: | ----------: | --------: |
+| 10,001 pages                          |    69 / 234 |    48 / 236 |    55 / 220 |  55 / 213 |
+| 50,001 pages                          |   135 / 679 |    91 / 585 |   120 / 391 | 116 / 373 |
+| 200,000 pages                         | 472 / 2,022 | 310 / 1,532 | 372 / 1,079 | 376 / 982 |
 
 The results and the recorded dependencies of all queries are the same (the benchmark compares a
 digest of them). In a build, the query workers render the pages of each batch right after
