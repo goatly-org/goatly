@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { graphql } from "../src/node/gql"
+import { isBun } from "../src/node/utils/runtime"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
 import {
@@ -508,6 +509,38 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
       ])
       // (the slim set given up after its first node, then one scan per shape)
       expect(scans.filter((t) => t === "P").length).toBe(3)
+    } finally {
+      setSlimNodesBudget(128 * 1024 * 1024)
+    }
+  })
+})
+
+describe("slim node estimates", () => {
+  // (V8 keeps strings of Latin-1 characters at one byte per character; Bun's estimate stays at two)
+  it.skipIf(isBun)("count V8's one-byte strings at one byte per character", async () => {
+    freshState()
+    actionsFor("src", "createSchemaCustomization").createTypes(`
+      type Latin implements Node @dontInfer { n: Int, text: String }
+      type Wide implements Node @dontInfer { n: Int, text: String }
+    `)
+    const { createNode } = actionsFor("src")
+    for (let i = 0; i < 8; i++) {
+      await createNode(node("Latin", `l-${i}`, { n: i, text: "a".repeat(900) }))
+      await createNode(node("Wide", `w-${i}`, { n: i, text: "\u8a9e".repeat(900) }))
+    }
+    await buildSchema()
+    // (room for 8 slim nodes with 900 one-byte characters each, not for 8 with two-byte ones)
+    setSlimNodesBudget(12_000)
+    try {
+      for (const type of ["Latin", "Wide"]) {
+        const scans = countScans()
+        for (const order of ["DESC", "ASC"])
+          await runGql(`{ all${type}(sort: { n: ${order} }, limit: 1) { nodes { id } } }`)
+        // (one scan for the slim nodes of both shapes, else one per shape)
+        const count = scans.filter((t) => t === type).length
+        if (type === "Latin") expect(count).toBe(1)
+        else expect(count).toBeGreaterThan(1)
+      }
     } finally {
       setSlimNodesBudget(128 * 1024 * 1024)
     }

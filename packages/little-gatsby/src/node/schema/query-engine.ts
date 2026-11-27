@@ -19,6 +19,7 @@ import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../da
 import { QueryDependencies } from "../query/dependencies"
 import { readsOwnFieldOnly, syncVariantOf, trackInlineObjects } from "./inline-objects"
 import { detachString, detachValue } from "../utils/strings"
+import { isBun } from "../utils/runtime"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 
@@ -1364,9 +1365,31 @@ let slimBytes = 0
 /** nodes after which the size of a type's slim set is estimated (to give up early) */
 const SLIM_SAMPLE = 255
 
+/**
+ * Characters of the one-byte strings that approxSize and sizeUpTo counted since it was reset, on
+ * V8 (they count every character as 2 bytes): V8 keeps strings of Latin-1 characters at one byte
+ * per character, so a slim set's estimate subtracts them. JavaScriptCore's strings take more
+ * memory besides: there the estimate stays as it is.
+ */
+let oneByteChars = 0
+const countOneByte = !isBun
+/** any character beyond Latin-1 (V8 then keeps the string at two bytes per character) */
+const TWO_BYTE = /[\u0100-\uffff]/
+/**
+ * strings this long are counted at 2 bytes per character (unread: a field with one is left out
+ * of slim nodes, unless it is one of SLIM_KEEP's)
+ */
+const ONE_BYTE_CHECKED = (SLIM_OMIT_BYTES - 16) / 2
+
+function stringSize(value: string): number {
+  if (countOneByte && value.length < ONE_BYTE_CHECKED && !TWO_BYTE.test(value))
+    oneByteChars += value.length
+  return 16 + value.length * 2
+}
+
 /** a rough size of a value in memory (strings 2 bytes per character) */
 function approxSize(value: unknown, depth = 0): number {
-  if (typeof value === "string") return 16 + value.length * 2
+  if (typeof value === "string") return stringSize(value)
   if (value === null || typeof value !== "object") return 8
   if (depth > 4) return 64
   let size = 32
@@ -1380,13 +1403,13 @@ function approxSize(value: unknown, depth = 0): number {
  * nested JSON, whose content approxSize counts as 64 bytes per object from depth 5 on)
  */
 function sizeUpTo(value: unknown, limit: number): number {
-  if (typeof value === "string") return 16 + value.length * 2
+  if (typeof value === "string") return stringSize(value)
   if (value === null || typeof value !== "object") return 8
   let size = 0
   const stack: unknown[] = [value]
   while (stack.length && size < limit) {
     const v = stack.pop()
-    if (typeof v === "string") size += 16 + v.length * 2
+    if (typeof v === "string") size += stringSize(v)
     else if (v === null || typeof v !== "object") size += 8
     else if (Array.isArray(v)) {
       size += 32
@@ -1430,16 +1453,24 @@ function slimSetOf(type: string): SlimSet | undefined {
     let omitted: string[] | undefined
     // (the node's entries in ids, positions and nodes)
     let size = 96
+    oneByteChars = 0
     for (const key in node) {
       const value = (node as any)[key]
       if (SLIM_KEEP.has(key)) {
         size += 24 + approxSize(value)
         continue
       }
+      const chars = oneByteChars
       const bytes = sizeUpTo(value, SLIM_OMIT_BYTES)
-      if (bytes >= SLIM_OMIT_BYTES) (omitted ??= []).push(key)
-      else size += 24 + bytes
+      if (bytes >= SLIM_OMIT_BYTES) {
+        ;(omitted ??= []).push(key)
+        // (a field left out takes no memory)
+        oneByteChars = chars
+      } else size += 24 + bytes
     }
+    // (the fields kept, at their size in memory: what is left out is decided at 2 bytes per
+    // character, as before)
+    size -= oneByteChars
     if (omitted) {
       // (copies: the decoded node's strings would keep its string blocks alive – with the strings
       // of the fields left out, see detachString)
