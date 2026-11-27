@@ -20,7 +20,8 @@ import { partitionHash } from "./utils/partition-hash"
  *
  * Storage backend: the runtime's built-in SQLite (`node:sqlite` / `bun:sqlite`) – similar to
  * Gatsby's LMDB cache it is shared by the main process and all query workers, reads are lazy
- * (per key) and writes are incremental (batched transactions). When the database cannot be opened,
+ * (per key) and writes are incremental (batched transactions). A successful build or develop's
+ * close gives back the pages its run freed (`vacuumCaches`). When the database cannot be opened,
  * the entries are kept in memory instead (with a warning): correct within the thread, but neither
  * persisted nor shared with the other threads – the page queries then run in the main thread, and
  * a query worker that cannot open it fails to start (unless it is damaged, below).
@@ -587,6 +588,18 @@ class SqliteBackend extends BufferedBackend {
     this.damage(writeRows(this.db, this.writeStmts, rows, this.loggedRun()))
   }
 
+  /** see `vacuumCaches` */
+  vacuum() {
+    try {
+      // (exec: the pragma returns a row per page it frees, and node:sqlite's run() stops at the
+      // first. It writes nothing without free pages, or in a database without auto-vacuum)
+      this.db.exec("PRAGMA incremental_vacuum")
+    } catch (e) {
+      // (e.g. a lock timeout: the pages stay free for later writes)
+      this.damage(e)
+    }
+  }
+
   close() {
     this.flush()
     this.db.close()
@@ -653,6 +666,13 @@ function openWritable(
     // (before journal_mode: switching a new database to WAL is a write transaction, which
     // fsyncs 4 times with the default synchronous = FULL)
     db.exec("PRAGMA synchronous = OFF")
+    // a new single database gives free pages back (`vacuumCaches`): set before journal_mode = WAL
+    // writes its first page. Not on an existing one: the pragma can't change its layout there
+    // (that takes a VACUUM, which rewrites the file and needs it to itself), and on one created
+    // with it the pragma writes (it waits for the lock, and the other connections drop their
+    // decoded values)
+    if (journalMode === "WAL" && Number(db.prepare("PRAGMA page_count").get().page_count) === 0)
+      db.exec("PRAGMA auto_vacuum = INCREMENTAL")
     db.exec(`PRAGMA journal_mode = ${journalMode}`)
     if (userVersion(db) !== version) migrate(db, tables, version)
     return db
@@ -1641,6 +1661,19 @@ const keptRuns = new Map<string, number[]>()
 export function mergeCacheRuns() {
   const backend = backends.get(cacheRoot)
   if (isMainThread && backend instanceof RunFilesBackend) backend.merge()
+}
+
+/**
+ * The end of a successful build or of develop (after the commit): the single database gives back
+ * the pages the run freed (e.g. those of the undo log's copies of values it overwrote), so the file
+ * shrinks to its entries when the WAL is checkpointed (at the close, unless another process has it
+ * open). Only a database created with auto_vacuum = INCREMENTAL (`openWritable`): an older one
+ * keeps them for later writes until the cache is deleted. (Not after a failed build: the next
+ * start's revert and writes reuse them. The partitioned layout's run files are written once.)
+ */
+export function vacuumCaches() {
+  const backend = backends.get(cacheRoot)
+  if (backend instanceof SqliteBackend) backend.vacuum()
 }
 
 let warnedOpenFailure = false

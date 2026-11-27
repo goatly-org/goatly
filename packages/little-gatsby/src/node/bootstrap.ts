@@ -18,6 +18,7 @@ import {
   setJobMark,
   setPermanentCacheWrites,
   startCacheRun,
+  vacuumCaches,
 } from "./cache"
 import { markUnsynced, syncCache, UNSYNCED_MARKER } from "./cache-sync"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
@@ -763,6 +764,8 @@ export async function persistState(generation?: string) {
     writeInferenceState(cacheDir)
     fs.writeFileSync(generationFile(cacheDir), generation)
   }
+  // (after the records of the build: they don't wait for the pass or for the lock it takes)
+  vacuumCaches()
   if (cacheDir) {
     // the end of a build or of develop: what the run wrote to .cache, through to the disk (once the
     // plugin caches are closed: the last connection writes its WAL into the database file)
