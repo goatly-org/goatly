@@ -9,7 +9,10 @@ export default {
           plugins: [
             (await import("@vitejs/devtools")).DevTools({
               clientAuth: process.env.LG_DEVTOOLS_AUTH === "1",
-              builtinDevTools: { integrations: false, terminals: false },
+              // (no Messages dock: in @vitejs/devtools 0.8.3 its setup defines a getter on its dock
+              // entry after awaiting, and when that takes over the hub's 10 ms dock refresh, the
+              // entry is already frozen in the docks shared state: develop exits with DTK0014)
+              builtinDevTools: { integrations: false, terminals: false, messages: false },
             }),
             (await import("little-gatsby-devtools")).datastoreInspector(),
           ],
