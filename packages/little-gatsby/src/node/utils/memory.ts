@@ -184,6 +184,14 @@ export interface WorkerHeap {
   ladder: number[]
   source: WorkerHeapSource
   soft?: true
+  /**
+   * Node: the heap a query worker measures its heap guard and buffer against (heapRatio), when it
+   * is smaller than its limit: its share of the free memory. The limits of the workers may together
+   * be far more than the free memory (each one at least Node's default, or the user's
+   * --max-old-space-size): measured against them, their caches would only be dropped once the
+   * machine is out of memory. On Bun the budget is `limitMb`.
+   */
+  budgetMb?: number
 }
 
 export interface HeapInputs {
@@ -225,47 +233,59 @@ export function planWorkerHeap(
   const execArgv = options.execArgv ?? process.execArgv
   const runtime = options.runtime ?? RUNTIME
   const soft = runtime === "bun"
-  const fixed = (mb: number, source: WorkerHeapSource): WorkerHeap => ({
+  const fixed = (mb: number, source: WorkerHeapSource, budgetMb?: number): WorkerHeap => ({
     limitMb: mb,
     ladder: [mb, mb, mb],
     source,
     ...(soft ? { soft: true as const } : {}),
+    ...(budgetMb !== undefined && budgetMb < mb ? { budgetMb } : {}),
   })
+  let available: number | undefined
+  /** an equal share of the free memory among the workers and the main thread (its reserve left) */
+  const share = () => {
+    available ??= options.availableMb ?? availableMemoryMb()
+    const mb = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
+    return Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), mb)
+  }
   const override = Number(env.LITTLE_GATSBY_WORKER_HEAP_MB)
   if (override > 0) return fixed(Math.round(override), "LITTLE_GATSBY_WORKER_HEAP_MB")
   const user = userHeapLimit(env, execArgv, runtime)
-  if (user) return fixed(user.mb, user.source)
-  if (soft) {
-    const available = options.availableMb ?? availableMemoryMb()
-    const share = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
-    return fixed(Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), share), "default")
-  }
+  // (a limit for every thread, e.g. --max-old-space-size=6144, is no share of the free memory)
+  if (user) return fixed(user.mb, user.source, soft ? undefined : share())
+  if (soft) return fixed(share(), "default")
   const floor = Math.max(
     options.nodeDefaultMb ?? nodeDefaultHeapMb(env, execArgv),
     Math.ceil(options.minMb ?? 0),
   )
   const growing = Number(env.LITTLE_GATSBY_HEAP_GROWING_PERCENT ?? 50)
   let first = floor
-  if (env.LITTLE_GATSBY_HEAP_LIMIT !== "off" && growing > 0) {
-    const available = options.availableMb ?? availableMemoryMb()
-    const share = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
-    first = Math.max(floor, share)
-  }
+  if (env.LITTLE_GATSBY_HEAP_LIMIT !== "off" && growing > 0) first = Math.max(floor, share())
   // (internal, for tests: a small first limit that replacements raise – not a user limit)
   const start = Number(env.LITTLE_GATSBY_WORKER_HEAP_START_MB)
   if (start > 0) first = Math.round(start)
   const main = options.mainMb ?? Math.round(v8.getHeapStatistics().heap_size_limit / MB)
+  const budgetMb = env.LITTLE_GATSBY_HEAP_LIMIT === "off" ? undefined : share()
   return {
     limitMb: first,
     ladder: [first, 2 * first, Math.max(2 * first, main)],
     source: "default",
+    ...(budgetMb !== undefined && budgetMb < first ? { budgetMb } : {}),
   }
+}
+
+/** the heap (MB) a worker measures itself against: its budget, else its limit */
+export function workerBudgetMb(heap: WorkerHeap, limitMb: number | undefined): number | undefined {
+  if (heap.soft) return limitMb
+  return heap.budgetMb !== undefined && limitMb !== undefined
+    ? Math.min(heap.budgetMb, limitMb)
+    : limitMb
 }
 
 /** e.g. "heap limit 2869 MB (default)", "heap budget 2869 MB (default)" (Bun), for messages */
 export function heapText(heap: WorkerHeap): string {
   if (heap.limitMb === undefined) return "no heap limit"
-  return `heap ${heap.soft ? "budget" : "limit"} ${heap.limitMb} MB (${heap.source})`
+  const budget = heap.budgetMb !== undefined ? `, budget ${heap.budgetMb} MB` : ""
+  return `heap ${heap.soft ? "budget" : "limit"} ${heap.limitMb} MB${budget} (${heap.source})`
 }
 
 /**
@@ -379,7 +399,8 @@ export function configureBuildHeap() {
 }
 
 /**
- * used heap / heap limit of this thread. Bun: / `budgetMb`, the worker's budget (0 without one).
+ * used heap / heap limit of this thread – / `budgetMb` when that is smaller (a worker's share of
+ * the free memory, see WorkerHeap). Bun: / `budgetMb`, the worker's budget (0 without one).
  * Its heap in use is the larger of `heapUsed` (the live objects as of the last collection, plus
  * strings and buffers at once) and `heapTotal` (the heap's blocks, garbage included – down to the
  * live objects after `Bun.gc(true)`, see collectGarbage), like V8's used heap. (Not
@@ -397,7 +418,10 @@ export function heapRatio(
     return Math.max(heapUsed, heapTotal) / (budgetMb * MB)
   }
   const heap = v8.getHeapStatistics()
-  return heap.used_heap_size / heap.heap_size_limit
+  // (a budget below the limit: the worker's share of the free memory, see WorkerHeap)
+  const limit =
+    budgetMb && budgetMb * MB < heap.heap_size_limit ? budgetMb * MB : heap.heap_size_limit
+  return heap.used_heap_size / limit
 }
 
 /**

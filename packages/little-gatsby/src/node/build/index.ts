@@ -30,6 +30,7 @@ import {
   getCacheLayout,
   getCacheRun,
   openPluginCache,
+  releaseCaches,
 } from "../cache"
 import { createQueryWorkers, mergeRunResults, type QueryWorkers } from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
@@ -346,8 +347,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     wantParallel = false
   }
-  // (query workers build their own: not kept here meanwhile, nor counted against them)
-  if (wantParallel) clearSlimNodes()
+  // (query workers build their own: not kept here meanwhile, nor counted against them – nor what
+  // sourcing and createPages left here: decoded nodes and plugin cache values, read again if needed)
+  if (wantParallel) {
+    clearSlimNodes()
+    ds.trimCache?.()
+    releaseCaches()
+  }
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
@@ -378,6 +384,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
    * SitePage nodes the workers didn't have)
    */
   let leftovers: WorkItem[] = []
+  /**
+   * of those, pages whose query has to run and that no query worker could build: queried when
+   * their render batch comes (their results would otherwise be held here all at once until
+   * rendering – the memory the workers may just have run out of)
+   */
+  const queriedLater = new Set<string>()
   let rendered = 0
   let renderErrors: RenderError[] = []
   const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
@@ -572,13 +584,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       reporter.warn(
         `Building ${leftovers.length} page(s) in the main thread: no query worker could be started any more.`,
       )
+    for (const item of leftovers)
+      if (item.resultHash === undefined) queriedLater.add(item.page.path)
     leftovers = [...leftovers, ...deferredItems]
   }
   if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------
     // (or the pages query workers left)
     const queryPages = parallel
-      ? leftovers.filter((item) => item.resultHash === undefined).map((item) => item.page)
+      ? leftovers
+          .filter((item) => item.resultHash === undefined && !queriedLater.has(item.page.path))
+          .map((item) => item.page)
       : dirty
     const renderPages = parallel ? leftovers.map((item) => item.page) : pages
     const tQueries = performance.now()
@@ -627,6 +643,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const outdated: Page[] = []
     let skippedHere = 0
     for (const page of renderPages) {
+      if (queriedLater.has(page.path)) {
+        outdated.push(page)
+        continue
+      }
       const digest = htmlDigest(page, nextQueries.pages[page.path]!.r)
       nextState.pages[page.path] = digest
       if (
@@ -645,10 +665,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     renderProgress.total = outdated.length
     // results of unchanged queries are read from page-data.json right before rendering
     const toTask = async (page: Page): Promise<RenderTask> => {
-      const cached = results.has(page.path) ? undefined : readCachedResult(publicDir, page)
+      const cached =
+        results.has(page.path) || queriedLater.has(page.path)
+          ? undefined
+          : readCachedResult(publicDir, page)
       let resultJson = results.get(page.path) ?? cached?.resultJson
       if (resultJson === undefined) {
-        // the cached result is gone: run the query after all
+        // the cached result is gone (or the query runs now): run the query
         resultJson = await runPageQuery(page)
         nextState.pages[page.path] = htmlDigest(page, nextQueries.pages[page.path]!.r)
       }
