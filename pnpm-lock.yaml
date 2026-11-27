@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-patchedDependencies:
-  '@vitejs/devtools@0.8.3':
-    hash: abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4
-    path: patches/@vitejs__devtools@0.8.3.patch
-
 importers:
 
   .:
@@ -211,7 +206,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       '@vitejs/devtools':
         specifier: 0.8.3
-        version: 0.8.3(patch_hash=abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
+        version: 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       '@vitejs/devtools-kit':
         specifier: 0.8.3
         version: 0.8.3(@devframes/agentic@1.4.0)(cac@7.1.0)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
@@ -238,7 +233,7 @@ importers:
     dependencies:
       '@vitejs/devtools':
         specifier: 0.8.3
-        version: 0.8.3(patch_hash=abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
+        version: 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       gatsby:
         specifier: workspace:little-gatsby@*
         version: link:../../../../little-gatsby
@@ -3651,7 +3646,7 @@ snapshots:
       - ocache
       - srvx
 
-  '@vitejs/devtools@0.8.3(patch_hash=abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)':
+  '@vitejs/devtools@0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)':
     dependencies:
       '@devframes/agentic': 1.4.0(crossws@0.4.17(srvx@1.0.8))(devframe@1.4.0)
       '@devframes/hub': 1.4.0(@devframes/agentic@1.4.0)(crossws@0.4.17(srvx@1.0.8))(devframe@1.4.0)
@@ -5116,7 +5111,7 @@ snapshots:
       unconfig-core: 7.5.0
       verkit: 0.5.0
     optionalDependencies:
-      '@vitejs/devtools': 0.8.3(patch_hash=abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
+      '@vitejs/devtools': 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       typescript: 6.0.3
     transitivePeerDependencies:
       - '@volar/typescript'
@@ -5251,7 +5246,7 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       '@types/node': 22.18.13
-      '@vitejs/devtools': 0.8.3(patch_hash=abb0889eba17e30fb6c7c788b96057b177febb8afc5465d5b34e44df97844ff4)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
+      '@vitejs/devtools': 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       fsevents: 2.3.3
 
   vitest@5.1.0(@types/node@22.18.13)(vite@8.3.8):

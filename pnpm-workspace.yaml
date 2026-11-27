@@ -27,10 +27,3 @@ supportedArchitectures:
 
 # Don't resolve versions published less than a day (in minutes) ago.
 minimumReleaseAge: 1440
-
-# @vitejs/devtools 0.8.3: its Messages dock entry hides itself by defining a getter on the
-# registered entry, which throws once the hub's debounced dock refresh has put that entry in the
-# (frozen) docks shared state, i.e. when the plugin setups before it take over 10 ms (a slow or
-# loaded machine): develop exits. The patch updates the entry with a copy instead.
-patchedDependencies:
-  "@vitejs/devtools@0.8.3": patches/@vitejs__devtools@0.8.3.patch
