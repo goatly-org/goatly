@@ -40,12 +40,13 @@ import {
 import { sharesArgs, syncVariantOf } from "../schema/inline-objects"
 
 /**
- * Executes page queries like graphql-js' `execute`, from a plan compiled once per document: the
- * fields of each selection set are collected once (not for every object of a list), the arguments
- * of little-gatsby's own resolvers are computed once per query (not for every node), fields
- * without a resolver are read without a resolve info, and the results are plain objects of one
- * shape per selection (graphql-js builds prototype-less dictionary objects, which are slower to
- * build and to `JSON.stringify`).
+ * Executes queries like graphql-js' `execute`, from a plan compiled once per document: the fields
+ * of each selection set are collected once (not for every object of a list), the arguments of
+ * little-gatsby's own resolvers are computed once per query (not for every node), fields without
+ * a resolver are read without a resolve info, and little-gatsby's own resolvers run their
+ * synchronous variants (no promise per field). Page queries, whose results are only serialized,
+ * get plain objects (`plainObjects`): graphql-js' prototype-less ones are dictionaries in V8,
+ * slower to build and to `JSON.stringify`.
  *
  * The result is graphql-js': the same data in the same key order, the same resolver calls (with
  * the same arguments, context and resolve info, `path` included) in the same order. Anything
