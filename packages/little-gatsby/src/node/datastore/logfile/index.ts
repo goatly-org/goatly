@@ -25,10 +25,11 @@ import {
  * The default node datastore: log-structured.
  *
  * Nodes are msgpack-encoded (msgpackr with shared record structures) and appended to a data file.
- * Reads are positional reads (`pread`) of single records, so the node data lives in the OS page
- * cache: shared by all threads and processes, not part of any process's memory, and dropped by the
- * kernel when memory is needed. Every thread keeps a compact index (id → position and type) and
- * the recently used nodes decoded. Query workers read the same file.
+ * Reads are positional reads (`pread`) of single records (or of small windows of them, for runs of
+ * records read one after another), so the node data lives in the OS page cache: shared by all
+ * threads and processes, not part of any process's memory, and dropped by the kernel when memory
+ * is needed. Every thread keeps a compact index (id → position and type) and the recently used
+ * nodes decoded. Query workers read the same file.
  *
  * Segmented (`segmented: true`, the `"partitioned"` cache layout): the data lives in segment files
  * instead of one data file. A run appends only to segments it creates (a new one every 64 MiB);
@@ -98,6 +99,19 @@ const SEGMENT_LOG = /^index-log-(\d+)-(.+)$/
 const READ_AHEAD = 8192
 /** scans read the file in windows of this size (records of a scan are mostly in file order) */
 const SCAN_WINDOW = 256 * 1024
+/**
+ * A read of a record (a cache miss) that starts at most READ_GAP bytes after the end of a recent
+ * one continues a run: it is read ahead in a window of this size, and the run's next records come
+ * from the window. Query workers run pages in createPage order, so their nodes are often runs of
+ * records written one after another, and so are linked nodes (one read per window instead of one
+ * per record: the syscall costs about as much as copying 8 KB).
+ */
+const READ_WINDOW = 32 * 1024
+/** … at most this many windows (runs that interleave, e.g. the pages' posts and their related posts) */
+const READ_WINDOWS = 4
+const READ_GAP = 8192
+/** the ends of this many recent reads outside of windows are kept (where a run may start) */
+const READ_RUNS = 8
 
 /** the index file: what every thread needs */
 interface IndexMain {
@@ -230,6 +244,16 @@ interface PendingWrite {
   node?: Node
   /** the store's working copy (`getNodeForUpdate()`), changed in place by actions */
   work?: Node
+}
+/** a read-ahead window of record reads: bytes [start, end) of one file (see READ_WINDOW) */
+interface ReadWindow {
+  buffer: Buffer
+  start: number
+  end: number
+  /** the end of the last record read from it (where its run continues) */
+  next: number
+  /** when it was last used (the least recently used one is filled for a new run) */
+  used: number
 }
 /** see `LogFileDataStore.inspect()` */
 export interface LogFileRecordInfo {
@@ -442,6 +466,12 @@ export class LogFileDataStore implements DataStore {
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
   private windowStart = 0
   private windowEnd = 0
+  /** read-ahead windows of record reads (created for the first runs: random reads need none) */
+  private readWindows: ReadWindow[] = []
+  /** the ends of recent record reads outside of the windows (a ring), and the reads so far */
+  private readonly readEnds = new Float64Array(READ_RUNS).fill(-Infinity)
+  private readEndAt = 0
+  private reads = 0
   private writeBuffer = Buffer.allocUnsafe(1024 * 1024)
 
   constructor(options: LogFileDataStoreOptions & { cacheDir?: string; readonly?: boolean } = {}) {
@@ -517,8 +547,11 @@ export class LogFileDataStore implements DataStore {
     return segment.base + segment.length
   }
 
-  /** reads into `buffer` from the file that holds `position` (a virtual offset when segmented) */
-  private readInto(buffer: Buffer, position: number, length: number) {
+  /**
+   * reads into `buffer` (from `into` on) from the file that holds `position` (a virtual offset when
+   * segmented)
+   */
+  private readInto(buffer: Buffer, position: number, length: number, into = 0) {
     let fd = this.dataFd!
     let at = position
     let segment: Segment | undefined
@@ -528,7 +561,7 @@ export class LogFileDataStore implements DataStore {
       at -= segment.base
     }
     for (let done = 0; done < length;) {
-      const n = fs.readSync(fd, buffer, done, length - done, at + done)
+      const n = fs.readSync(fd, buffer, into + done, length - done, at + done)
       if (n <= 0)
         throw new Error(
           `The logfile datastore could not read ${segment ? this.segmentFile(segment.id) : this.dataFile(this.dataId!)}`,
@@ -583,14 +616,82 @@ export class LogFileDataStore implements DataStore {
   }
 
   private decode(address: number): Node {
-    // (header fields read in place: no header object per read)
     const offset = offsetOf(address)
+    const window = this.readWindowFor(offset)
+    if (window) return this.decodeAt(window.buffer, offset - window.start)
+    // (header fields read in place: no header object per read)
     const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
-    let buffer = this.readAt(offset, first)
+    const buffer = this.readAt(offset, first)
+    const size = recordSizeAt(buffer, 0)
+    // (the rest of a larger record: the first bytes are not read again)
+    if (size > first) this.readRest(offset, first, size)
+    // (a run of records that do not fit twice in a window would not save reads)
+    if (size <= READ_WINDOW / 2) this.readEnds[this.readEndAt++ % READ_RUNS] = offset + size
+    return this.decodeRead()
+  }
+
+  /** decodes the record at the start of the read buffer */
+  private decodeRead(): Node {
+    const buffer = this.readBuffer
     const start = dataStartAt(buffer, 0)
-    const end = start + buffer.readUInt32LE(0)
-    if (end > first) buffer = this.readAt(offset, end)
-    return this.codec.unpack(buffer, { start, end }) as Node
+    return this.codec.unpack(buffer, { start, end: start + buffer.readUInt32LE(0) }) as Node
+  }
+
+  /** reads the rest of a record whose first `first` bytes are in the read buffer */
+  private readRest(offset: number, first: number, size: number) {
+    this.inBounds(offset, size)
+    if (size > this.readBuffer.length) {
+      const grown = Buffer.allocUnsafe(Math.max(size, this.readBuffer.length * 2))
+      this.readBuffer.copy(grown, 0, 0, first)
+      this.readBuffer = grown
+    }
+    this.readInto(this.readBuffer, offset + first, size - first, first)
+  }
+
+  /**
+   * The read-ahead window that holds the whole record at `offset`: one that has it, or one filled
+   * from `offset` when the read continues a run. Undefined: a read of its own (not in a run, or
+   * a record larger than a window, or one past the persisted length: the read throws).
+   */
+  private readWindowFor(offset: number): ReadWindow | undefined {
+    const used = ++this.reads
+    let run: ReadWindow | undefined
+    for (const w of this.readWindows) {
+      if (offset >= w.start && offset + HEADER_BYTES <= w.end) {
+        const end = offset + recordSizeAt(w.buffer, offset - w.start)
+        if (end <= w.end) {
+          w.next = end
+          w.used = used
+          return w
+        }
+        // (the record continues past the window: filled from it)
+        run = w
+      } else if (!run && offset >= w.next && offset - w.next <= READ_GAP) run = w
+    }
+    if (!run) {
+      let starts = false
+      for (const end of this.readEnds) starts ||= offset >= end && offset - end <= READ_GAP
+      if (!starts) return undefined
+      // a new run: a window of its own until READ_WINDOWS, then the least recently used one's
+      if (this.readWindows.length < READ_WINDOWS) {
+        run = { buffer: Buffer.allocUnsafe(READ_WINDOW), start: 0, end: 0, next: 0, used }
+        this.readWindows.push(run)
+      } else run = this.readWindows.reduce((a, b) => (b.used < a.used ? b : a))
+    }
+    // (a window never crosses a segment and holds persisted bytes only, which never change: the
+    // windows are dropped when records move, see dropWindow)
+    const length = Math.min(READ_WINDOW, this.endAt(offset) - offset)
+    run.start = run.end = 0
+    run.next = -Infinity
+    if (length < HEADER_BYTES) return undefined
+    this.readInto(run.buffer, offset, length)
+    const end = offset + recordSizeAt(run.buffer, 0)
+    if (end > offset + length) return undefined
+    run.start = offset
+    run.end = offset + length
+    run.next = end
+    run.used = used
+    return run
   }
 
   /**
@@ -608,8 +709,22 @@ export class LogFileDataStore implements DataStore {
 
   /** decodes a record for a scan, from the scan window */
   private decodeInWindow(address: number): Node {
+    // (the record first: a larger one gets a larger window)
     const at = this.inWindow(offsetOf(address))
-    const window = this.window
+    return this.decodeAt(this.window, at)
+  }
+
+  /**
+   * Decodes the record at `at` of a window. A record that fits in the read buffer is copied to its
+   * start and decoded there, like a single read: on Bun, msgpackr decoded nodes in place, at their
+   * offset in a window, up to twice as slowly (scans and read-ahead reads of 2–4 KB nodes).
+   */
+  private decodeAt(window: Buffer, at: number): Node {
+    const size = recordSizeAt(window, at)
+    if (size <= this.readBuffer.length) {
+      window.copy(this.readBuffer, 0, at, at + size)
+      return this.decodeRead()
+    }
     const start = at + dataStartAt(window, at)
     return this.codec.unpack(window, { start, end: start + window.readUInt32LE(at) }) as Node
   }
@@ -624,10 +739,15 @@ export class LogFileDataStore implements DataStore {
     this.windowEnd = offset + length
   }
 
-  /** the file changed under the window (another file, or bytes replaced) */
+  /**
+   * the file changed under the windows (another file, records moved or offsets changed); appends
+   * do not: a window ends at or before the end of the bytes written when it was filled
+   */
   private dropWindow() {
     this.windowStart = 0
     this.windowEnd = 0
+    this.readWindows = []
+    this.readEnds.fill(-Infinity)
   }
 
   private sizeAt(address: number): number {
