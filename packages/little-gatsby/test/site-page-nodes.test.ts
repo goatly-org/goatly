@@ -428,6 +428,7 @@ describe("SitePage nodes in query workers", () => {
       unfinished: [],
       deferred: [],
       sitePagesRead: false,
+      workers: { initial: 2, min: 2, peak: 2, added: 0, retired: 0, shed: 0 },
       recovered: 0,
       ...o,
     })

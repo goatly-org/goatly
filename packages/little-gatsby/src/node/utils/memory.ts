@@ -1,53 +1,20 @@
-import { execFileSync } from "node:child_process"
-import fs from "node:fs"
 import os from "node:os"
 import v8 from "node:v8"
 import vm from "node:vm"
+import { sampleMemoryOnce } from "./memory-signals"
+
+export { parseVmStatAvailableMb } from "./memory-signals"
 
 const MB = 1024 * 1024
 
 /**
- * Memory (MB) that is available on macOS, like Activity Monitor computes it:
- * total − (app memory + wired + compressed), from `vm_stat` output. Unlike os.freemem() (only
- * completely free pages – often ~100 MB on a busy Mac) this counts reclaimable file cache and
- * inactive memory as available. undefined when the output can't be parsed.
- */
-export function parseVmStatAvailableMb(vmStat: string, totalBytes: number): number | undefined {
-  const pageSize = Number(/page size of (\d+) bytes/.exec(vmStat)?.[1])
-  const pages = (label: string) => {
-    const match = new RegExp(`^${label}:\\s+(\\d+)\\.`, "m").exec(vmStat)
-    return match ? Number(match[1]) : NaN
-  }
-  const appPages = pages("Anonymous pages") - pages("Pages purgeable")
-  const usedPages = appPages + pages("Pages wired down") + pages("Pages occupied by compressor")
-  if (!(pageSize > 0) || Number.isNaN(usedPages)) return undefined
-  return Math.max(0, (totalBytes - usedPages * pageSize) / MB)
-}
-
-/**
- * Memory (MB) the process can still use: the kernel's MemAvailable (free + reclaimable page cache)
- * on Linux, Activity Monitor's "available" on macOS, os.freemem() elsewhere – bounded by a
- * cgroup / container limit.
+ * Memory (MB) the process can still use now (see sampleMemoryOnce): free + reclaimable memory, the
+ * lowest of the system's and every cgroup level's headroom on Linux (other processes in a container
+ * count, its clean page cache is free), Activity Monitor's "available" on macOS, os.freemem()
+ * elsewhere.
  */
 export function availableMemoryMb(): number {
-  let available = os.freemem() / MB
-  try {
-    const meminfo = fs.readFileSync("/proc/meminfo", "utf8")
-    const match = /^MemAvailable:\s+(\d+) kB/m.exec(meminfo)
-    if (match) available = Number(match[1]) / 1024
-  } catch {}
-  if (process.platform === "darwin") {
-    try {
-      const vmStat = execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: 2000 })
-      available = parseVmStatAvailableMb(vmStat, os.totalmem()) ?? available
-    } catch {}
-  }
-  const constrained =
-    typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0
-  if (constrained > 0 && constrained < os.totalmem()) {
-    available = Math.min(available, (constrained - process.memoryUsage().rss) / MB)
-  }
-  return Math.max(0, Math.floor(available))
+  return Math.max(0, Math.floor(sampleMemoryOnce().availMb))
 }
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
@@ -425,6 +392,18 @@ export function heapRatio(
 }
 
 /**
+ * The heap (MB) this thread uses: V8's used heap; Bun: the larger of `heapUsed` and `heapTotal`
+ * (see heapRatio)
+ */
+export function heapUsedMb(runtime: Runtime = RUNTIME): number {
+  if (runtime === "bun") {
+    const { heapUsed, heapTotal } = process.memoryUsage()
+    return Math.max(heapUsed, heapTotal) / MB
+  }
+  return v8.getHeapStatistics().used_heap_size / MB
+}
+
+/**
  * Whether a query worker checks its heap (see createHeapGuard): `used` – the heap in use now, `live`
  * – what was left after the last check (shares of the heap limit), `since` – batches since then,
  * `futile` – the last release freed little.
@@ -468,9 +447,30 @@ export function createHeapGuard(options: {
   let spacing = 8
   let futile = false
   let releases = 0
+  let checked = false
+  let checks = 0
   return {
     get releases() {
       return releases
+    },
+    /** heap checks so far (each collected garbage) */
+    get checks() {
+      return checks
+    },
+    /** the share of the heap in use after the last check (garbage collected), 0: none yet */
+    get live() {
+      return checked ? live : 0
+    },
+    /**
+     * Forgets what the last checks found (e.g. the budget it measures against was lowered): the
+     * next batch is checked
+     */
+    rebase() {
+      since = Infinity
+      live = 0
+      spacing = 8
+      futile = false
+      checked = false
     },
     afterBatch() {
       if (mode === "off") return
@@ -483,6 +483,8 @@ export function createHeapGuard(options: {
         gc(false)
         used = ratio()
         since = 0
+        checked = true
+        checks++
         if (used < Math.min(0.85, Math.max(0.7, live + 0.15))) {
           live = used
           spacing = Math.min(64, spacing * 2)
@@ -496,6 +498,8 @@ export function createHeapGuard(options: {
       spacing = futile ? Math.min(64, spacing * 2) : 8
       live = after
       since = 0
+      checked = true
+      checks++
       releases++
     },
   }

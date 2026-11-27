@@ -1,10 +1,23 @@
 import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
+import fs from "node:fs"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
+import { createMemorySampler } from "../utils/memory-signals"
+import {
+  CONTROL_SLOTS,
+  createMemoryGovernor,
+  WorkerControl,
+  type GovernorInput,
+  type GovernorSample,
+  type MemoryGovernor,
+  type WorkerView,
+} from "./memory-governor"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import {
   availableMemoryMb,
+  RUNTIME,
+  type QueryWorkerPlan,
   outOfMemoryHint,
   workerBudgetMb,
   workerLimitMb,
@@ -78,6 +91,36 @@ export interface QueryWorkersRunResult {
   sitePagesRead: boolean
   /** workers that ran out of memory and whose pages were built again */
   recovered: number
+  /** how many workers ran (adaptive pool: the count followed the free memory) */
+  workers: WorkerStats
+}
+
+export interface WorkerStats {
+  initial: number
+  /** fewest and most at a time */
+  min: number
+  peak: number
+  /** started because memory was free, retired or stopped because it was not */
+  added: number
+  retired: number
+  shed: number
+}
+
+/**
+ * The adaptive pool: a governor (memory-governor.ts) samples the free memory every tick and adjusts
+ * the workers' budgets and their number to it
+ */
+export interface AdaptivePool {
+  governor: MemoryGovernor
+  sample(progress: { queried: number }): GovernorSample
+  /** the most query workers */
+  maxWorkers: number
+  /** the most budget (MB) a worker with this heap limit may get */
+  capMb(limitMb: number | undefined): number
+  /** scales the tick (tests) */
+  timeScale?: number
+  /** a CSV line per tick (internal: LITTLE_GATSBY_GOVERNOR_TRACE) */
+  traceFile?: string
 }
 
 export interface QueryWorkers {
@@ -111,6 +154,9 @@ interface Unit {
   kind: "query" | "render" | "flush" | "finish"
   items: number[]
   id: number
+  /** adaptive pool: the worker's heap and budget (MB) when it was sent */
+  heapMb?: number
+  budgetMb?: number
 }
 
 interface Slot {
@@ -121,6 +167,12 @@ interface Slot {
   limitMb?: number
   /** the heap the worker measures itself against (its budget, else its limit) */
   budgetMb?: number
+  /** its control word (adaptive pool): budget written here, heap published by the worker */
+  ctl?: Int32Array
+  /** started by the adaptive pool during a run (not counted for the start-up time) */
+  added?: boolean
+  /** adaptive pool: it gets no more pages, renders what it holds, then finishes and stops */
+  retiring?: boolean
   worker: Worker
   ready: boolean
   dead: boolean
@@ -142,6 +194,8 @@ interface RunHooks {
   dispatch(slot: Slot): void
   onMessage(slot: Slot, msg: FromWorker): void
   onDeath(slot: Slot, error: Error, oom: boolean): void
+  /** adaptive pool: may a worker that ran out of memory be replaced now */
+  admitRespawn?(): boolean
 }
 
 const pageList = (paths: string[]) =>
@@ -181,6 +235,73 @@ export function mergeRunResults(
     deferred: second.deferred,
     sitePagesRead: first.sitePagesRead || second.sitePagesRead,
     recovered: first.recovered + second.recovered,
+    workers: {
+      initial: first.workers.initial,
+      min: Math.min(first.workers.min, second.workers.min),
+      peak: Math.max(first.workers.peak, second.workers.peak),
+      added: first.workers.added + second.workers.added,
+      retired: first.workers.retired + second.workers.retired,
+      shed: first.workers.shed + second.workers.shed,
+    },
+  }
+}
+
+const formatMb = (n: number) =>
+  n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.max(0, Math.round(n))} MB`
+
+/**
+ * The adaptive pool of a build (see AdaptivePool): `maxWorkers` is the most query workers, the
+ * plan's heap limits stay their hard limits (budgets are kept below them).
+ * LITTLE_GATSBY_MEMORY_RESERVE_MB: the memory always left free; internal (tests):
+ * LITTLE_GATSBY_GOVERNOR_TIME_SCALE, LITTLE_GATSBY_GOVERNOR_TRACE=<file>, LITTLE_GATSBY_TEST_MEMORY.
+ */
+export function createAdaptivePool(
+  maxWorkers: number,
+  plan: QueryWorkerPlan,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const sampler = createMemorySampler({ env })
+  const reserve = Number(env.LITTLE_GATSBY_MEMORY_RESERVE_MB)
+  const timeScale = Number(env.LITTLE_GATSBY_GOVERNOR_TIME_SCALE) || 1
+  const governor = createMemoryGovernor({
+    runtime: RUNTIME,
+    maxWorkers,
+    needMb: plan.perWorkerMb,
+    reserveMb: reserve > 0 ? reserve : undefined,
+    timeScale,
+  })
+  const { heap } = plan
+  // (Node: below the hard limit, where V8 would stop the worker; Bun: a budget the user set, else
+  // up to 4 GB)
+  const capMb = (limitMb: number | undefined) =>
+    heap.soft
+      ? heap.source === "default"
+        ? 4096
+        : (heap.limitMb ?? 4096)
+      : Math.floor(0.9 * (limitMb ?? 4096))
+  const sample = (progress: { queried: number }) => sampler.sample(progress)
+  const first = sample({ queried: 0 })
+  // (at least one: with little memory a worker that renders as it goes, on a small budget, needs
+  // less than the main thread, which holds every result until it renders – and more workers can
+  // start once memory frees up; when even that one has to stop, the main thread builds the rest a
+  // render batch at a time)
+  const initialCount = Math.max(1, Math.min(maxWorkers, governor.initialCount(first)))
+  const pool: AdaptivePool = {
+    governor,
+    sample,
+    maxWorkers,
+    capMb,
+    timeScale,
+    traceFile: env.LITTLE_GATSBY_GOVERNOR_TRACE || undefined,
+  }
+  return {
+    pool,
+    initialCount,
+    /** the count to start a later run with (the memory free now) */
+    countNow: () =>
+      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
+    startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
+    close: () => sampler.close(),
   }
 }
 
@@ -188,9 +309,9 @@ export function mergeRunResults(
 export function createQueryWorkers(
   count: number,
   data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId" | "heapBudgetMb">,
-  options: { heap: WorkerHeap; minFreeMb?: number },
+  options: { heap: WorkerHeap; minFreeMb?: number; adaptive?: AdaptivePool },
 ): QueryWorkers {
-  const { heap } = options
+  const { heap, adaptive } = options
   const top = heap.ladder.length - 1
   reporter.receiveWorkerOutput()
   const slots: Slot[] = []
@@ -201,14 +322,35 @@ export function createQueryWorkers(
   let fatal: Error | undefined
   let closed = false
   const clock = () => performance.timeOrigin + performance.now()
-  /** workers that started (replacements included): when `count` did, the workers are ready */
-  let readyCount = 0
+  /**
+   * the first `count` workers (or their replacements) still starting: when none is left, the
+   * workers are ready (workers the adaptive pool adds later don't count)
+   */
+  const initialStarting = new Set<Slot>()
   let readyAt = 0
   let lastReadyAt = 0
+  /** stops the adaptive pool's tick of the current run */
+  let stopTick: (() => void) | undefined
+  /** a slot of the first ones is ready, or gone without a replacement */
+  const settleStarting = (slot: Slot) => {
+    if (initialStarting.delete(slot) && !initialStarting.size && !readyAt)
+      readyAt = lastReadyAt || clock()
+  }
 
-  function spawn(id: number, rung: number): Slot {
+  /** `startBudgetMb`: its budget in the adaptive pool */
+  function spawn(id: number, rung: number, startBudgetMb?: number): Slot {
     const limitMb = workerLimitMb(heap, rung)
-    const budgetMb = workerBudgetMb(heap, limitMb)
+    let budgetMb = workerBudgetMb(heap, limitMb)
+    let control: SharedArrayBuffer | undefined
+    let ctl: Int32Array | undefined
+    if (adaptive) {
+      control = new SharedArrayBuffer(CONTROL_SLOTS * 4)
+      ctl = new Int32Array(control)
+      budgetMb = Math.round(
+        Math.min(startBudgetMb ?? budgetMb ?? adaptive.capMb(limitMb), adaptive.capMb(limitMb)),
+      )
+      Atomics.store(ctl, WorkerControl.BUDGET, budgetMb)
+    }
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
@@ -216,6 +358,7 @@ export function createQueryWorkers(
         // (the heap its guard and buffer measure against: Bun's budget, or on Node a share of the
         // free memory below its limit)
         heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
+        control,
         __littleGatsbyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
@@ -227,6 +370,7 @@ export function createQueryWorkers(
       rung,
       limitMb,
       budgetMb,
+      ctl,
       worker,
       ready: false,
       dead: false,
@@ -241,7 +385,7 @@ export function createQueryWorkers(
       if (msg.type === "ready") {
         slot.ready = true
         lastReadyAt = clock()
-        if (++readyCount === count) readyAt = lastReadyAt
+        settleStarting(slot)
         hooks?.dispatch(slot)
       } else if (msg.type === "error")
         die(slot, new Error(`query worker failed to start:\n${msg.error}`))
@@ -256,12 +400,20 @@ export function createQueryWorkers(
 
   /** a replacement for a worker that ran out of memory – with the next heap limit, if any */
   function respawn(dead: Slot): Slot | undefined {
-    if (respawnsLeft <= 0 || availableMemoryMb() < (options.minFreeMb ?? 512)) return undefined
+    if (respawnsLeft <= 0) return undefined
+    // (adaptive pool: when memory allows – else it adds a worker later, once it does)
+    const admitted = hooks?.admitRespawn
+      ? hooks.admitRespawn()
+      : availableMemoryMb() >= (options.minFreeMb ?? 512)
+    if (!admitted) return undefined
     respawnsLeft--
     let rung = Math.min(dead.rung + 1, top)
     // one worker at the highest limit at a time (several could exhaust the machine's memory)
     if (rung === top && top > 0 && live().some((s) => s.rung === top)) rung = top - 1
-    return spawn(dead.id, rung)
+    const replacement = spawn(dead.id, rung)
+    // (it takes the place of one of the first workers that didn't start)
+    if (initialStarting.delete(dead)) initialStarting.add(replacement)
+    return replacement
   }
 
   function die(slot: Slot, error: Error) {
@@ -270,7 +422,10 @@ export function createQueryWorkers(
     if (closed) return
     void slot.worker.terminate()
     const oom = (error as NodeJS.ErrnoException).code === OOM
-    if (hooks) return hooks.onDeath(slot, error, oom)
+    if (hooks) {
+      hooks.onDeath(slot, error, oom)
+      return settleStarting(slot)
+    }
     // before the run: the worker had no pages yet
     if (oom) {
       const next = respawn(slot)
@@ -280,12 +435,15 @@ export function createQueryWorkers(
         }.`,
       )
     } else fatal ??= error
+    settleStarting(slot)
   }
 
-  for (let i = 0; i < count; i++) spawn(i, 0)
+  for (let i = 0; i < count; i++) initialStarting.add(spawn(i, 0))
 
   return {
-    size: count,
+    get size() {
+      return live().filter((s) => !s.retiring).length
+    },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
         const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
@@ -326,9 +484,19 @@ export function createQueryWorkers(
         let sitePagesRead = false
 
         const heapBytes = (s: Slot) => (s.budgetMb ?? s.limitMb ?? UNLIMITED_HEAP_MB) * MB
+        const stats: WorkerStats = {
+          initial: live().length,
+          min: live().length,
+          peak: live().length,
+          added: 0,
+          retired: 0,
+          shed: 0,
+        }
+        let ticker: ReturnType<typeof setInterval> | undefined
         const done = (unfinished: WorkItem[]) => {
           if (settled) return
           settled = true
+          if (ticker) clearInterval(ticker)
           timings.ready = readyAt || lastReadyAt || clock()
           // (workers that died count, too: their time so far came with each reply)
           for (const slot of slots) {
@@ -348,11 +516,13 @@ export function createQueryWorkers(
             recovered,
             deferred: [...deferred].map((i) => items[i]!),
             sitePagesRead,
+            workers: stats,
           })
         }
         const fail = (e: Error) => {
           if (settled) return
           settled = true
+          if (ticker) clearInterval(ticker)
           reject(e)
         }
         /** pages for the next batch: as many as fit into the batch's (or buffer's) share of the heap */
@@ -389,11 +559,20 @@ export function createQueryWorkers(
         }
         const post = (s: Slot, kind: Unit["kind"], indices: number[], msg: ToWorker) => {
           s.unit = { kind, items: indices, id: msg.id }
+          if (s.ctl) {
+            s.unit.heapMb = Atomics.load(s.ctl, WorkerControl.HEAP)
+            s.unit.budgetMb = s.budgetMb
+          }
           s.worker.postMessage(msg)
         }
         const dispatch = (s: Slot) => {
           if (settled || s.dead || !s.ready || s.unit || s.finished) return
           const id = messageId++
+          // retiring: no more pages – it renders what it holds (once the bundles exist), then stops
+          if (s.retiring) {
+            if (!s.buffered.length) return post(s, "finish", [], { type: "finish", id })
+            if (!job) return
+          }
           if (job && !s.jobSent) {
             s.jobSent = true
             return post(s, "render", [], { type: "render", id, job })
@@ -416,7 +595,7 @@ export function createQueryWorkers(
           // before the bundles exist a worker buffers its results: only as many as its heap holds
           if (
             !s.jobSent &&
-            (s.bufferedBytes >= heapBytes(s) * BUFFER_SHARE || s.heapRatio >= HEAP_PARK_RATIO)
+            (s.bufferedBytes >= heapBytes(s) * BUFFER_SHARE || heapRatioOf(s) >= HEAP_PARK_RATIO)
           )
             return
           const batch = take(s)
@@ -433,6 +612,23 @@ export function createQueryWorkers(
         const dispatchAll = () => {
           for (const s of slots) dispatch(s)
         }
+        /** (adaptive pool) pages are left: one worker that isn't retiring builds them */
+        const keepOneWorking = () => {
+          if (live().some((s) => !s.retiring)) return
+          // (not one that saves its caches already: it stops when that's done)
+          const workers = live().filter((s) => s.unit?.kind !== "finish" && !s.finished)
+          if (!workers.length) return
+          const keep = workers.reduce((a, b) =>
+            (a.ctl ? Atomics.load(a.ctl, WorkerControl.HEAP) : 0) <=
+            (b.ctl ? Atomics.load(b.ctl, WorkerControl.HEAP) : 0)
+              ? a
+              : b,
+          )
+          keep.retiring = false
+        }
+        /** used heap / budget: published by the worker (adaptive pool), else from its last reply */
+        const heapRatioOf = (s: Slot) =>
+          s.ctl ? (Atomics.load(s.ctl, WorkerControl.HEAP) * MB) / heapBytes(s) : s.heapRatio
         const complete = (indices: number[], r: WorkerRenderResult) => {
           remaining -= indices.length
           render.rendered += r.rendered
@@ -467,8 +663,226 @@ export function createQueryWorkers(
           return rest.map((i) => items[i]!)
         }
 
+        /**
+         * Builds the pages a stopped worker held again: those it was building are suspects
+         * (`counted`: the try counts – tried again in smaller batches, a page failing alone on its
+         * last try fails the build), the buffered ones are not. Returns that failure, if any.
+         */
+        const requeueHeld = (s: Slot, suspects: number[], counted: boolean, ranOut = true) => {
+          const others = s.buffered
+          s.buffered = []
+          forget(others)
+          forget(suspects)
+          for (const i of others) requeue[attempt[i]!]!.push(i)
+          for (const i of suspects) {
+            if (!counted) {
+              requeue[attempt[i]!]!.push(i)
+              continue
+            }
+            const limits = tried.get(i) ?? []
+            // (a heap limit it ran out of: not when it was stopped below it)
+            if (s.limitMb && ranOut) limits.push(s.limitMb)
+            tried.set(i, limits)
+            if (++attempt[i]! >= MAX_ATTEMPTS) {
+              // (only a page that ran out of memory alone fails: batch mates are tried alone)
+              if (suspects.length > 1) attempt[i] = MAX_ATTEMPTS - 1
+              else {
+                const list = [...new Set(limits)].join(", ")
+                return new Error(
+                  `The page "${items[i]!.page.path}" ran out of memory in a query worker${
+                    list ? ` (heap limits tried: ${list} MB)` : ""
+                  }. ${outOfMemoryHint(heap, Math.max(0, ...limits))}`,
+                )
+              }
+            }
+            requeue[attempt[i]!]!.push(i)
+          }
+          return undefined
+        }
+
+        // ---- adaptive pool: the governor's tick ------------------------------------------------
+        /** pages queried so far, and (time, count) of the last 10 s for the rate */
+        let queriedTotal = 0
+        const queriedHistory: Array<[number, number]> = []
+        const queriedPerSec = (now: number) => {
+          while (queriedHistory.length > 1 && queriedHistory[0]![0] < now - 10_000)
+            queriedHistory.shift()
+          const first = queriedHistory[0]
+          return first && now > first[0] ? ((queriedTotal - first[1]) * 1000) / (now - first[0]) : 0
+        }
+        const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
+        const view = (s: Slot): WorkerView => {
+          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) : 0
+          const unit = s.unit
+          return {
+            id: s.id,
+            starting: !s.ready,
+            retiring: !!s.retiring,
+            heapMb,
+            liveMb: (s.ctl && Atomics.load(s.ctl, WorkerControl.LIVE)) || heapMb,
+            bufferedMb: s.bufferedBytes / MB,
+            budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
+            capMb: adaptive!.capMb(s.limitMb),
+            unit: unit?.kind,
+            unitHeapMb: unit?.heapMb,
+            unitBudgetMb: unit?.budgetMb,
+            finished: s.finished,
+            finalAttempt:
+              (unit?.kind === "query" || unit?.kind === "flush") &&
+              unit.items.length === 1 &&
+              attempt[unit.items[0]!]! >= MAX_ATTEMPTS - 1,
+          }
+        }
+        const governorInput = (now: number, sample: GovernorSample): GovernorInput => ({
+          t: now,
+          sample,
+          bundlesReady: !!job,
+          pending: pending(),
+          queriedPerSec: queriedPerSec(now),
+          workers: live().map(view),
+        })
+        const setBudget = (s: Slot, mb: number) => {
+          s.budgetMb = mb
+          if (s.ctl) Atomics.store(s.ctl, WorkerControl.BUDGET, mb)
+        }
+        let lastShedWarning = -Infinity
+        const mb = formatMb
+        const shed = (s: Slot, own: boolean, sample: GovernorSample) => {
+          const unit = s.unit
+          s.unit = undefined
+          s.dead = true
+          void s.worker.terminate()
+          const suspects =
+            unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
+          const held = s.buffered.length + suspects.length
+          const failure = requeueHeld(s, suspects, own, false)
+          stats.shed++
+          settleStarting(s)
+          const message = `Memory is nearly exhausted (${mb(sample.availMb)} free): stopped a query worker${held ? ` – its ${held} page(s) are built again` : ""}.`
+          const now = performance.now()
+          if (now - lastShedWarning >= 30_000) {
+            lastShedWarning = now
+            reporter.warn(message)
+          } else reporter.verbose(message)
+          return failure
+        }
+        const tick = () => {
+          if (settled || !adaptive) return
+          const now = performance.now()
+          const sample = adaptive.sample({ queried: queriedTotal })
+          const input = governorInput(now, sample)
+          const before = input.workers.filter((w) => !w.retiring).length
+          const d = adaptive.governor.step(input)
+          const byId = new Map(live().map((s) => [s.id, s]))
+          for (const [id, budget] of d.budgets) {
+            const s = byId.get(id)
+            if (s) setBudget(s, budget)
+          }
+          if (d.shed) {
+            const victim = byId.get(d.shed.id)
+            if (victim) {
+              const failure = shed(victim, d.shed.own, sample)
+              if (failure) return fail(failure)
+            }
+          }
+          for (const id of d.retire) {
+            const s = byId.get(id)
+            if (!s || s.dead) continue
+            s.retiring = true
+            // (still starting: it holds nothing)
+            if (!s.ready) {
+              s.dead = true
+              void s.worker.terminate()
+              stats.retired++
+              settleStarting(s)
+            }
+          }
+          for (const id of d.ping) {
+            const s = byId.get(id)
+            if (s && !s.dead && s.ready && !s.unit && !s.finished)
+              post(s, "query", [], { type: "query", id: messageId++, items: [] })
+          }
+          if (d.spawn) {
+            // (the rung of the pages that wait for a retry, one worker at the highest at a time)
+            let rung = 0
+            for (let level = requeue.length - 1; level > 0; level--)
+              if (requeue[level]!.length) {
+                rung = Math.min(level, top)
+                break
+              }
+            if (rung === top && top > 0 && live().some((o) => o.rung === top)) rung = top - 1
+            const used = new Set(live().map((o) => o.id))
+            let id = 0
+            while (used.has(id)) id++
+            const n = live().filter((o) => !o.retiring).length + 1
+            const added = spawn(
+              id,
+              rung,
+              adaptive.governor.initialBudget(
+                sample,
+                n,
+                adaptive.capMb(workerLimitMb(heap, rung)),
+                !!job,
+              ),
+            )
+            added.added = true
+            stats.added++
+          }
+          const after = live().filter((o) => !o.retiring).length
+          stats.min = Math.min(stats.min, after)
+          stats.peak = Math.max(stats.peak, after)
+          const state = adaptive.governor.state
+          if (after !== before && state) {
+            const budgets = live()
+              .filter((o) => !o.retiring)
+              .map((o) => o.budgetMb ?? 0)
+            reporter.verbose(
+              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, ${d.note}${
+                budgets.length ? `; budgets ${mb(Math.min(...budgets))}` : ""
+              })`,
+            )
+          }
+          if (adaptive.traceFile && state) {
+            const row = [
+              Math.round(now),
+              Math.round(sample.availMb),
+              Math.round(sample.ownMb),
+              Math.round(state.capacityMb),
+              Math.round(sample.limitMb),
+              Math.round(state.fallRate),
+              Math.round(state.reserveMb),
+              Math.round(state.poolMb),
+              Math.round(state.needMb),
+              after,
+              d.zone,
+              queriedTotal,
+              live()
+                .map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`)
+                .join(" "),
+              d.note,
+            ]
+            try {
+              fs.appendFileSync(adaptive.traceFile, `${row.join(",")}\n`)
+            } catch {}
+          }
+          // (every page is built: a stop may have left only finished workers)
+          if (remaining === 0) {
+            maybeDone()
+            return dispatchAll()
+          }
+          keepOneWorking()
+          if (!live().length) return done(leftovers())
+          dispatchAll()
+        }
+
         hooks = {
           dispatch,
+          admitRespawn: adaptive
+            ? () =>
+                adaptive.governor.admitRespawn(
+                  governorInput(performance.now(), adaptive.sample({ queried: queriedTotal })),
+                )
+            : undefined,
           onMessage(s, msg) {
             // (only replies to the message in flight: plugins may use the port, too)
             if ((msg.type !== "batch" && msg.type !== "finished") || msg.id !== s.unit?.id) return
@@ -482,6 +896,15 @@ export function createQueryWorkers(
             s.timings = msg.timings
             if (msg.type === "finished") {
               s.finished = true
+              if (s.retiring && remaining > 0) {
+                // (its caches are saved: it stops, the others build the rest)
+                s.dead = true
+                void s.worker.terminate()
+                stats.retired++
+                keepOneWorking()
+                if (!live().length) return done(leftovers())
+                return dispatchAll()
+              }
               return maybeDone()
             }
             if (msg.sitePagesRead) sitePagesRead = true
@@ -497,7 +920,11 @@ export function createQueryWorkers(
               queryErrors.delete(items[i]!.page.path)
             }
             for (const q of msg.queries) queries.set(q[0], q)
-            if (msg.queries.length) progress.onQueried(msg.queries.length)
+            if (msg.queries.length) {
+              progress.onQueried(msg.queries.length)
+              queriedTotal += msg.queries.length
+              queriedHistory.push([performance.now(), queriedTotal])
+            }
             for (const e of msg.queryErrors) {
               const list = queryErrors.get(e.pagePath)
               if (list) list.push(e)
@@ -534,7 +961,13 @@ export function createQueryWorkers(
               reporter.warn(
                 `A query worker ${oom ? "ran out of memory" : "stopped"} while saving its caches: some plugin cache entries of this build are not saved.`,
               )
-              maybeDone()
+              if (remaining === 0) {
+                maybeDone()
+                return dispatchAll()
+              }
+              // (a retiring worker: the others – or the main thread – build the rest)
+              keepOneWorking()
+              if (!live().length) return done(leftovers())
               return dispatchAll()
             }
             const suspects =
@@ -544,36 +977,12 @@ export function createQueryWorkers(
               if (paths.length) error.message += ` (while building ${pageList(paths)})`
               return fail(error)
             }
-            // the pages it was building are suspects (tried again in smaller batches), the
-            // buffered ones are not
-            const others = s.buffered
-            s.buffered = []
-            forget(others)
-            forget(suspects)
-            for (const i of others) requeue[attempt[i]!]!.push(i)
-            for (const i of suspects) {
-              const limits = tried.get(i) ?? []
-              if (s.limitMb) limits.push(s.limitMb)
-              tried.set(i, limits)
-              if (++attempt[i]! >= MAX_ATTEMPTS) {
-                // (only a page that ran out of memory alone fails: batch mates are tried alone)
-                if (suspects.length > 1) attempt[i] = MAX_ATTEMPTS - 1
-                else {
-                  const list = [...new Set(limits)].join(", ")
-                  return fail(
-                    new Error(
-                      `The page "${items[i]!.page.path}" ran out of memory in a query worker${
-                        list ? ` (heap limits tried: ${list} MB)` : ""
-                      }. ${outOfMemoryHint(heap, Math.max(0, ...limits))}`,
-                    ),
-                  )
-                }
-              }
-              requeue[attempt[i]!]!.push(i)
-            }
+            const others = s.buffered.length
+            const failure = requeueHeld(s, suspects, true)
+            if (failure) return fail(failure)
             recovered++
             const replacement = respawn(s)
-            const lost = others.length + suspects.length
+            const lost = others + suspects.length
             const where = !s.ready
               ? " while starting"
               : suspects.length
@@ -589,12 +998,19 @@ export function createQueryWorkers(
                   ? ` Starting a new worker with a heap limit of ${limitText(replacement.limitMb)}.`
                   : ""),
             )
+            keepOneWorking()
             if (!live().length) return done(leftovers())
             dispatchAll()
           },
         }
 
         if (fatal) return fail(fatal)
+        if (adaptive) {
+          queriedHistory.push([performance.now(), 0])
+          // (not unref'd: the tick may be what settles the run – done and fail clear it)
+          ticker = setInterval(tick, Math.max(10, 250 * (adaptive.timeScale ?? 1)))
+          stopTick = () => clearInterval(ticker)
+        }
         renderJob.then((j) => {
           job = j
           timings.renderJob = clock()
@@ -606,6 +1022,7 @@ export function createQueryWorkers(
     },
     async close() {
       closed = true
+      stopTick?.()
       hooks = undefined
       await Promise.all(slots.map((s) => s.worker.terminate()))
     },
