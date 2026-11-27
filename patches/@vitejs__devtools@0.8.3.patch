@@ -1,0 +1,21 @@
+diff --git a/dist/plugins-DUV0uq-j.js b/dist/plugins-DUV0uq-j.js
+index b274febcbdae19450388eefa2ce9c716ee7e0404..220dd51b75eed30c8881c2c4616bd4a7809cc1f4 100644
+--- a/dist/plugins-DUV0uq-j.js
++++ b/dist/plugins-DUV0uq-j.js
+@@ -371,11 +371,15 @@ var version = "0.8.3";
+ function hideDockWhenEmpty(ctx, dockId, isEmpty) {
+ 	const view = ctx.docks.views.get(dockId);
+ 	if (!view) return;
+-	Object.defineProperty(view, "when", {
++	// (a copy: the registered entry may already be in the docks shared state, which freezes it,
++	// when the debounced dock refresh ran during an earlier plugin's async setup)
++	const next = { ...view };
++	Object.defineProperty(next, "when", {
+ 		enumerable: true,
+ 		configurable: true,
+ 		get: () => isEmpty() ? "false" : void 0
+ 	});
++	ctx.docks.update(next);
+ }
+ // src/node/plugins/builtin.ts
+ const BUILTIN_LAUNCHER_INTEGRATIONS = [
