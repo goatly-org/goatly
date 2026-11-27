@@ -521,7 +521,13 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   the cache is a miss. The next start deletes the cache, nodes included, as after a change of
   `gatsby-config`: one cold build. The same holds for the `meta.sqlite` and run files of
   [`cacheLayout: "partitioned"`](#cachelayout-partitioned) and gatsby-core-utils' database of downloaded files
-  (whose new entries a thread keeps in memory).
+  (whose new entries a thread keeps in memory). Most of `.cache` is not fsynced while a run writes,
+  so an OS crash or a power loss can also leave files there torn without an error. A run therefore
+  marks `.cache` until a successful build or a stopped `gatsby develop` has fsynced what it changed,
+  and a start after a system restart that finds the mark deletes `.cache`: one cold build, also
+  after a reboot that followed a failed or killed run (e.g. a `gatsby develop` whose terminal was
+  closed). `public/` is not synced: a power loss shortly after a build can leave torn files there
+  until `gatsby clean`.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose
