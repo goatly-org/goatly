@@ -179,8 +179,11 @@ async function main(data: QueryWorkerData) {
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
     const budget = () =>
       (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
-    const heapLimitMb = (await import("node:v8")).getHeapStatistics().heap_size_limit / 1048576
-    let slimFor = budget() ?? heapLimitMb
+    // (only without a budget – on Bun the statistics walk the whole heap)
+    const v8 = await import("node:v8")
+    let limitMb: number | undefined
+    const heapLimitMb = () => (limitMb ??= v8.getHeapStatistics().heap_size_limit / 1048576)
+    let slimFor = budget() ?? heapLimitMb()
     setSlimNodesHeap(slimFor)
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
@@ -218,22 +221,26 @@ async function main(data: QueryWorkerData) {
       },
     })
 
-    /** the budget the guard measured against at its last check */
+    /** the budget the guard measured against at its last check (or rebase) */
     let guardBudget = budget()
     /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: a budget cut
-     * by the adaptive pool is checked at once; the slim nodes follow the budget, too
+     * by the adaptive pool – also step by step – is checked at once; the slim nodes follow it, too
      */
     const checkHeap = () => {
       const now = budget()
-      if (now !== undefined && guardBudget !== undefined && now < 0.9 * guardBudget) guard.rebase()
-      guardBudget = now
-      const forSlim = now ?? heapLimitMb
+      let rebased = false
+      if (now !== undefined && guardBudget !== undefined && now < 0.9 * guardBudget) {
+        guard.rebase()
+        rebased = true
+      }
+      const forSlim = now ?? heapLimitMb()
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
       guard.afterBatch()
-      if (control && guard.checks !== checks)
-        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+      const checked = guard.checks !== checks
+      if (rebased || checked || (now ?? 0) > (guardBudget ?? 0)) guardBudget = now
+      if (control && checked) Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
       publish()
     }
 

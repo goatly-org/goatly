@@ -39,9 +39,9 @@ const input = (
 describe("memory governor rules", () => {
   it("starts as many workers as fit next to the reserve and the main thread's room", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
-    // (8700 − 900 reserve − 512 main) / 640 = 11 → the most, 5
+    // (8700 − 2 × 900 reserve − 512 main) / 640 = 10 → the most, 5
     expect(g.initialCount({ availMb: 8700, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(5)
-    expect(g.initialCount({ availMb: 2900, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(2)
+    expect(g.initialCount({ availMb: 3600, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(2)
     expect(g.initialCount({ availMb: 1200, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(0)
     const fixed = createMemoryGovernor({
       runtime: "node",
@@ -49,17 +49,17 @@ describe("memory governor rules", () => {
       needMb: 512,
       reserveMb: 4000,
     })
-    // (a reserve the user set: (5000 − 4000 − 512) / 640 = 0)
+    // (a reserve the user set: (5000 − 2 × 4000 − 512) / 640 < 0)
     expect(fixed.initialCount({ availMb: 5000, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(0)
   })
 
   it("cuts budgets at once and raises them slowly while memory is free", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     const ws = [worker(0, { budgetMb: 4000 }), worker(1, { budgetMb: 4000 })]
-    // pool: 5000 + 600 − 900 − 256 = 4444 → 2222 each → 2176 (multiples of 64)
+    // pool: 5000 + 600 − 2 × 900 − 256 = 3544 → 1772 each → 1728 (multiples of 64)
     const d = g.step(input(0, 5000, ws))
     expect(d.zone).toBe("green")
-    expect(d.budgets.get(0)).toBe(2176)
+    expect(d.budgets.get(0)).toBe(1728)
     // (up from 1024 by at most 5% per tick)
     const up = g.step(input(250, 5000, [worker(0, { budgetMb: 1024 }), worker(1)]))
     expect(up.budgets.get(0)).toBe(1088)
@@ -91,8 +91,9 @@ describe("memory governor rules", () => {
     ]
     const d = g.step(input(0, 600, ws))
     expect(d.zone).toBe("red")
-    // (not the one saving its caches, not a page on its last try)
-    expect(d.shed).toEqual({ id: 2, own: true })
+    // (not the one saving its caches, not a page on its last try; its heap didn't grow since its
+    // batch was sent: no try of its pages)
+    expect(d.shed).toEqual({ id: 2, own: false })
     // at most one per tick
     expect(
       g.step(
@@ -153,6 +154,76 @@ describe("memory governor rules", () => {
     expect(g.admitRespawn(input(0, 1000, [worker(0)]))).toBe(false)
     // (the last one: when its need fits next to the reserve)
     expect(g.admitRespawn(input(0, 1600, []))).toBe(true)
+  })
+})
+
+describe("memory governor: what a stop costs, and whom", () => {
+  it("doesn't count a stop as a try of the pages when the governor cut the budget itself", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    // (heaps unchanged since their batches were sent, budgets cut to 256 since)
+    const ws = [0, 1].map((id) =>
+      worker(id, {
+        heapMb: 700,
+        budgetMb: 256,
+        unit: "query",
+        unitHeapMb: 700,
+        unitBudgetMb: 1536,
+      }),
+    )
+    const d = g.step(input(0, 600, ws))
+    expect(d.shed?.own).toBe(false)
+    // a heap that grew far beyond the budget it had: its pages had a try
+    const h = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    const grown = [
+      worker(0, {
+        heapMb: 2600,
+        budgetMb: 512,
+        unit: "query",
+        unitHeapMb: 400,
+        unitBudgetMb: 1024,
+      }),
+      worker(1, { heapMb: 300 }),
+    ]
+    expect(h.step(input(0, 600, grown)).shed).toEqual({ id: 0, own: true })
+  })
+
+  it("never stops the last worker that still builds pages, nor a finished one", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    const ws = [
+      worker(0, { heapMb: 400, unit: "query" }),
+      worker(1, { heapMb: 900, retiring: true, unit: "finish" }),
+      worker(2, { heapMb: 1200, finished: true }),
+    ]
+    // red, not dire (600 MB free, reserve 900)
+    const d = g.step(input(0, 600, ws))
+    expect(d.zone).toBe("red")
+    expect(d.shed).toBeUndefined()
+    // nearly nothing left: then it is
+    expect(g.step(input(250, 300, ws)).shed?.id).toBe(0)
+  })
+
+  it("counts retiring workers' heaps as memory that comes back (no retiring down to one)", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    const ws = [0, 1, 2, 3].map((id) => worker(id, { heapMb: 400, bufferedMb: 20 }))
+    let retired: number[] = []
+    for (let t = 0; t <= 10_000; t += 250) {
+      // yellow: room for 2 (1760 + 1600 − 2 × 900 − 512 = 1048 MB); retirees hold their heaps,
+      // they render their buffers first
+      const d = g.step(input(t, 1760, ws, { bundlesReady: false }))
+      for (const id of d.retire) ws.find((w) => w.id === id)!.retiring = true
+      retired = retired.concat(d.retire)
+    }
+    expect(retired).toHaveLength(2)
+  })
+
+  it("keeps the reserve the user set, also when it is more than a quarter of the memory", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512, reserveMb: 4000 })
+    const at = (availMb: number) => ({
+      ...input(0, availMb, [worker(0)]),
+      sample: { availMb, ownMb: 2000, limitMb: 8192, ageMs: 0 },
+    })
+    expect(g.step(at(5000)).zone).toBe("yellow")
+    expect(g.state?.reserveMb).toBe(4000)
   })
 })
 
@@ -291,13 +362,16 @@ function randomWalk(seed: number, step: number) {
 }
 
 describe("memory governor on a model of a shared 30 GB machine", () => {
-  it("keeps its workers on a quiet machine", () => {
-    const r = simulate({ limit: 30000, others: () => 20000, seconds: 120 })
-    expect(r.n0).toBe(5)
-    expect(r.oom).toBe(0)
-    expect(r.sheds + r.retires).toBe(0)
-    expect(r.counts.at(-1)).toBe(5)
-  })
+  for (const runtime of ["node", "bun"] as const)
+    it(`keeps its workers on a quiet machine, and its heaps don't squeeze themselves (${runtime})`, () => {
+      const r = simulate({ limit: 30000, others: () => 20000, seconds: 300, runtime })
+      expect(r.n0).toBe(5)
+      expect(r.oom).toBe(0)
+      expect(r.sheds + r.retires).toBe(0)
+      expect(r.counts.at(-1)).toBe(5)
+      // (the heaps fill their budgets: free memory stays above the yellow line)
+      expect(r.decisions.filter((d) => d.zone !== "green")).toHaveLength(0)
+    })
 
   for (const runtime of ["node", "bun"] as const) {
     it(`survives other processes taking 5 GB at 2 GB/s (${runtime})`, () => {

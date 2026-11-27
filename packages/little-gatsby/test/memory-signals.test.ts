@@ -307,7 +307,7 @@ describe("createMemorySampler (Linux)", () => {
     ).toMatchObject({ availMb: 512, limitMb: 1024, source: "cgroup-v1" })
   })
 
-  it("counts clean page cache as free, active or inactive, but not dirty pages", () => {
+  it("counts page cache as free: active or inactive, also dirty (the build's own output)", () => {
     const stat = v2Stat
     const cgroupRoot = tree(
       v2Level("job.scope/", { max: 4 * GB, current: 3 * GB, stat: stat({ inactive: 1 * GB }) }),
@@ -318,15 +318,16 @@ describe("createMemorySampler (Linux)", () => {
     // a file read again: its pages become active – still reclaimable
     fs.writeFileSync(statFile, stat({ active: 768 * MB, inactive: 256 * MB }))
     expect(sampler.sample().availMb).toBe(2048)
-    // dirty pages and pages under writeback must be written before they can be dropped
+    // dirty pages and pages under writeback: reclaimable once written back, as MemAvailable counts
+    // them – the HTML a build writes would else look like memory other processes took
     fs.writeFileSync(
       statFile,
       stat({ active: 768 * MB, inactive: 256 * MB, dirty: 128 * MB, writeback: 64 * MB }),
     )
-    expect(sampler.sample().availMb).toBe(2048 - 192)
-    // (more dirty than file pages: nothing is clean)
+    expect(sampler.sample().availMb).toBe(2048)
+    // (anonymous memory grew: less is free)
     fs.writeFileSync(statFile, stat({ inactive: 64 * MB, dirty: 128 * MB }))
-    expect(sampler.sample().availMb).toBe(1024)
+    expect(sampler.sample().availMb).toBe(1024 + 64)
     // over the limit (memory.high can be exceeded): nothing
     fs.writeFileSync(path.join(cgroupRoot, "job.scope/memory.current"), `${5 * GB}\n`)
     expect(sampler.sample().availMb).toBe(0)

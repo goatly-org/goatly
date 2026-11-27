@@ -185,9 +185,10 @@ Memory at these sizes:
 
   The 50k-post large profile below with 5 workers in a 6 GB cgroup, while another process took
   3.5 GB at 1 GB/s for 25 s: the fixed pool ran the cgroup out of memory (the kernel killed the
-  build on Node, the other process on Bun); the adaptive pool built every page (4 → 1 workers, 1.3
-  GB peak). With 3.5 GB taken at the start and given back after 30 s it started 1 worker and grew
-  to 4. On a quiet machine both are the same (48.8 s and 51.8 s of page queries, 2.3 GB peak).
+  build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
+  of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given
+  back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same
+  (40.8 s and 44.6 s of page queries, 2.3 GB peak).
 
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,

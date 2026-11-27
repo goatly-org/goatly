@@ -63,8 +63,13 @@ export interface WorkerView {
   capMb: number
   /** the kind of its message in flight */
   unit?: "query" | "render" | "flush" | "finish"
+  /** its heap and budget (MB) when its message in flight was sent */
+  unitHeapMb?: number
+  unitBudgetMb?: number
   /** its message in flight is one page on its last try (never stopped for memory) */
   finalAttempt: boolean
+  /** it built its last page and saved its caches (it stops when the run ends) */
+  finished?: boolean
 }
 
 export interface GovernorInput {
@@ -158,6 +163,8 @@ export interface Assessment {
   /** pool P for the workers' heaps (MB), and P − 1 s of the fall rate */
   poolMb: number
   effectivePoolMb: number
+  /** heaps (MB) of retiring workers: back once they stopped */
+  retiringMb: number
   /** what a worker needs (MB) */
   needMb: number
   /** memory is under pressure (PSI) */
@@ -194,6 +201,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
   function reserveFor(limitMb: number): number {
     return options.reserveMb ?? clamp(Math.round(0.03 * limitMb), 512, 1536)
   }
+  /** the reserve now: more after fast drops (at most a quarter of the memory – not the user's) */
+  function reserveNow(limitMb: number, peakRate: number, reactS: number): number {
+    const grown = Math.min(0.25 * limitMb, Math.max(reserveFor(limitMb), peakRate * reactS))
+    return Math.max(options.reserveMb ?? 0, grown)
+  }
 
   /** the fall rate of C over the last second (MB/s, 0 within the deadband) */
   function fallRate(t: number, c: number): number {
@@ -219,17 +231,23 @@ export function createMemoryGovernor(options: GovernorOptions) {
   function assess(input: GovernorInput, t: number, rate: number, peakRate: number): Assessment {
     const { availMb: a, ownMb: u, limitMb: l } = input.sample
     const reactS = clamp(TICK + lagPeak + secs(input.sample.ageMs) + killLatency, 0.5, 3)
-    const reserve = Math.min(0.25 * l, Math.max(reserveFor(l), peakRate * reactS))
+    const reserve = reserveNow(l, peakRate, reactS)
     const mainRoom = input.bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING
     let heaps = 0
+    let retiring = 0
     let need = options.needMb
     for (const w of input.workers) {
-      if (w.retiring) continue
+      if (w.finished) continue
+      if (w.retiring) {
+        retiring += w.heapMb
+        continue
+      }
       heaps += w.heapMb
       const x = live.get(w.id)
       if (x !== undefined) need = Math.max(need, 1.25 * x)
     }
-    const pool = a + heaps - reserve - mainRoom
+    // (the heaps filling their budgets leave 2 × the reserve free: the build stays green on its own)
+    const pool = a + heaps - 2 * reserve - mainRoom
     const zone: Zone =
       a - rate * reactS < reserve ? "red" : a - rate * 1 < 2 * reserve ? "yellow" : "green"
     return {
@@ -241,6 +259,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       mainRoomMb: mainRoom,
       poolMb: pool,
       effectivePoolMb: pool - rate * 1,
+      retiringMb: retiring,
       needMb: need,
       pressure: psiShare(t, input.sample.psiSomeUs) > PSI_PRESSURE,
     }
@@ -258,7 +277,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
     initialCount(sample: GovernorSample, bundlesReady = false): number {
       const room =
         sample.availMb -
-        reserveFor(sample.limitMb) -
+        2 * reserveFor(sample.limitMb) -
         (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
       return clamp(Math.floor(room / (1.25 * options.needMb)), 0, options.maxWorkers)
     },
@@ -267,7 +286,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
     initialBudget(sample: GovernorSample, workers: number, capMb: number, bundlesReady = false) {
       const room =
         sample.availMb -
-        reserveFor(sample.limitMb) -
+        2 * reserveFor(sample.limitMb) -
         (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
       return clamp(floor64(room / Math.max(1, workers)), MIN_BUDGET, Math.max(MIN_BUDGET, capMb))
     },
@@ -277,7 +296,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const t = secs(input.t)
       const s = assess(input, t, fallRate(t, input.sample.availMb + input.sample.ownMb), peak)
       if (s.zone === "red") return false
-      const n = input.workers.filter((w) => !w.retiring).length
+      const n = input.workers.filter((w) => !w.retiring && !w.finished).length
       return (
         s.effectivePoolMb / (n + 1) >= s.needMb ||
         (n === 0 && input.sample.availMb >= s.reserveMb + s.needMb)
@@ -336,8 +355,12 @@ export function createMemoryGovernor(options: GovernorOptions) {
       let workers = input.workers
       const shedEvery = options.runtime === "bun" ? 2 * TICK : TICK
       if (s.zone === "red" && t - lastShed >= shedEvery - 1e-9) {
-        const candidates = workers.filter((w) => w.unit !== "finish" && !w.finalAttempt)
-        if (candidates.length && (workers.length > 1 || a < s.reserveMb / 2)) {
+        const candidates = workers.filter(
+          (w) => w.unit !== "finish" && !w.finished && !w.finalAttempt,
+        )
+        // (never the last one that still builds pages, unless memory is nearly gone)
+        const building = workers.filter((w) => w.unit !== "finish" && !w.finished).length
+        if (candidates.length && (building > 1 || a < s.reserveMb / 2)) {
           const victim = candidates.reduce((best, w) =>
             w.heapMb > best.heapMb ||
             (w.heapMb === best.heapMb &&
@@ -346,7 +369,14 @@ export function createMemoryGovernor(options: GovernorOptions) {
               ? w
               : best,
           )
-          decision.shed = { id: victim.id, own: victim.heapMb > 1.25 * victim.budgetMb }
+          // (its pages had a try only when its heap grew far beyond the budget it had when they
+          // were sent – a budget the governor cut since is no measure of them)
+          const atPost = victim.unitHeapMb ?? victim.heapMb
+          const budgetAtPost = victim.unitBudgetMb ?? victim.budgetMb
+          const own =
+            victim.heapMb - atPost > Math.max(512, 0.5 * budgetAtPost) &&
+            victim.heapMb > 1.25 * Math.max(budgetAtPost, options.needMb)
+          decision.shed = { id: victim.id, own }
           notes.push(`stopped a worker (${Math.round(victim.heapMb)} MB)`)
           workers = workers.filter((w) => w !== victim)
           lastShed = t
@@ -356,12 +386,13 @@ export function createMemoryGovernor(options: GovernorOptions) {
       }
 
       // 2. budgets: an equal share of the pool, cut at once, raised slowly while memory is free
-      const active = workers.filter((w) => !w.retiring)
+      const active = workers.filter((w) => !w.retiring && !w.finished)
       const n = Math.max(1, active.length)
       const share = floor64(s.effectivePoolMb / n)
       const raise = s.zone === "green" && !s.pressure
       let squeezed = 0
       for (const w of workers) {
+        if (w.finished) continue
         const cur = w.budgetMb
         const target = clamp(share, MIN_BUDGET, Math.max(MIN_BUDGET, w.capMb))
         let next = cur
@@ -373,6 +404,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
           s.zone !== "green" &&
           !w.starting &&
           !w.retiring &&
+          w.unit !== "finish" &&
           t - (lastSqueeze.get(w.id) ?? -Infinity) >= SQUEEZE_EVERY
         ) {
           // (its budget at its heap: it drops its caches at its next heap check)
@@ -400,12 +432,13 @@ export function createMemoryGovernor(options: GovernorOptions) {
         t - lowSince >= RETIRE_AFTER - 1e-9 &&
         t - lastRetire >= RETIRE_EVERY - 1e-9 &&
         active.length >= 2 &&
-        s.effectivePoolMb / active.length < s.needMb
+        (s.effectivePoolMb + s.retiringMb) / active.length < s.needMb
       ) {
-        const keep = Math.max(1, Math.floor(s.effectivePoolMb / s.needMb))
+        // (retiring workers' heaps come back once they stopped)
+        const keep = Math.max(1, Math.floor((s.effectivePoolMb + s.retiringMb) / s.needMb))
         const k = Math.min(Math.ceil(active.length / 2), active.length - keep)
         const order = active
-          .filter((w) => !w.finalAttempt)
+          .filter((w) => !w.finalAttempt && w.unit !== "finish")
           .sort(
             (x, y) =>
               Number(y.starting) - Number(x.starting) ||
@@ -422,7 +455,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
 
       // 4. spawn: memory stayed free and work is left
       const recentPool = history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p)
-      const count = workers.filter((w) => !w.retiring).length
+      const count = workers.filter((w) => !w.retiring && !w.finished).length
       if (
         !decision.shed &&
         !decision.retire.length &&

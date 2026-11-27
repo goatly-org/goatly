@@ -2,7 +2,7 @@
  * Measured memory signals: how much memory this build process may still use, sampled often (an
  * adaptive worker pool samples every 250 ms – a Linux sample reads a few small /proc and cgroup
  * files, tens of µs). Correct in containers: on Linux the headroom of every cgroup level counts, its
- * clean page cache as free. (Not process.availableMemory(): on Node it counts the page cache as used
+ * page cache as free. (Not process.availableMemory(): on Node it counts the page cache as used
  * – it fell by 1 GB after a 1 GB file was written – and on Bun it ignores cgroups.)
  */
 import { type ChildProcess, execFile, execFileSync } from "node:child_process"
@@ -281,8 +281,11 @@ function readLevel(level: LevelFiles): { limit: number; headroom: number } | und
     const usage = parseBytes(read(level.usage))
     stat ??= parseCgroupStat(read(level.stat), level.version)
     if (!(usage >= 0)) return undefined
-    // clean page cache is reclaimable – active or inactive (reading a file again makes it active)
-    const clean = Math.max(0, stat.activeFile + stat.inactiveFile - stat.dirty - stat.writeback)
+    // page cache is reclaimable – active or inactive (reading a file again makes it active), dirty
+    // pages once they are written back, as the kernel's MemAvailable counts them: the HTML a build
+    // writes stays dirty for up to 30 s, and counting it as used would make the build's own output
+    // look like memory other processes took (the reserve covers the writeback)
+    const clean = Math.max(0, stat.activeFile + stat.inactiveFile)
     return { limit, headroom: limit - Math.max(0, usage - clean) }
   } catch {
     return undefined
@@ -352,15 +355,18 @@ function darwinSampler(poll: boolean): MemorySampler {
   let closed = false
   let timer: NodeJS.Timeout | undefined
   let child: ChildProcess | undefined
-  const record = (out: string) => {
+  /** `ownMb` and `t`: when vm_stat ran (not when its output arrived: the build grew meanwhile) */
+  const record = (out: string, ownMb: number, t: number) => {
     const availMb = parseVmStatAvailableMb(out, os.totalmem())
-    if (availMb !== undefined) reading = { availMb, ownMb: rssMb(), t: performance.now() }
+    if (availMb !== undefined) reading = { availMb, ownMb, t }
   }
   const next = () => {
     if (closed) return
+    const ownMb = rssMb()
+    const t = performance.now()
     child = execFile(VM_STAT, { encoding: "utf8", timeout: 2000 }, (error, out) => {
       child = undefined
-      if (!error) record(out)
+      if (!error) record(out, ownMb, t)
       if (closed) return
       timer = setTimeout(next, VM_STAT_INTERVAL_MS)
       timer.unref()
@@ -373,7 +379,9 @@ function darwinSampler(poll: boolean): MemorySampler {
       if (!reading && !synchronous) {
         synchronous = true
         try {
-          record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }))
+          const ownMb = rssMb()
+          const at = performance.now()
+          record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, at)
         } catch {}
       }
       const ownMb = rssMb()
@@ -433,7 +441,7 @@ function createSampler(options: MemorySamplerOptions, poll: boolean): MemorySamp
 /**
  * A sampler of the memory this process may still use (see MemorySample). Linux: the cgroup levels
  * are found once, their files read on every sample – the lowest of MemAvailable and each level's
- * headroom (limit − usage, clean page cache counted as free). macOS: `vm_stat` every second in the
+ * headroom (limit − usage, page cache counted as free). macOS: `vm_stat` every second in the
  * background (close() stops it). Elsewhere: os.freemem(). LITTLE_GATSBY_TEST_MEMORY (tests, every
  * OS): a capacity by pages queried, see parseTestMemory.
  */

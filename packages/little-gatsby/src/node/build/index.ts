@@ -443,180 +443,191 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await buildState.writeQueries(pending, { pending: true })
   }
 
-  if (parallel) {
-    // ---- parallel query running: workers query and render (pipelined) ---------------------------
-    const tWork = performance.now()
-    const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
-    // (the progress counts written pages: the status shows the queries)
-    let queried = 0
-    /** the query workers running now (the adaptive pool changes their number) */
-    let workersNow = workerPlan.count
-    const liveStatus = () =>
-      queried
-        ? `${workersNow} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
-        : `starting ${workersNow} query workers`
-    progress.setStatus(liveStatus())
-    progress.start()
-    // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
-    // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
-    const sitePageNodes = sitePageNodesCreated()
-    // the plugin cache writes so far become permanent with these nodes (later ones, also the
-    // workers', are logged under the next run id and committed by the final persistState)
-    await commitCacheRun(() => ds.persist!())
-    // the workers rebuild the schema from the same nodes: give them the inference results
-    const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
-    const inference = getInferenceMetadata()
-    if (inference) writeFileIfChanged(inferenceFile, v8.serialize(inference))
-    // the workers start with the main thread's bootstrap garbage collected
-    collectGarbage()
-    const persistMs = performance.now() - tWork
-    // each query text once (MDX pages have a component path each, with the same query)
-    const queryTexts: string[] = []
-    const queryIndex = new Map<string, number>()
-    const workerQueries: Record<string, number> = {}
-    for (const [componentPath, query] of Object.entries(componentQueries)) {
-      let index = queryIndex.get(query)
-      if (index === undefined) queryIndex.set(query, (index = queryTexts.push(query) - 1))
-      workerQueries[componentPath] = index
-    }
-    const setupPromise = bundlePromise.then(prepareRender)
-    const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
-      renderer: s.rendererOptions,
-      manifest: s.manifest,
-      root: program.directory,
-      base,
-      pagePrefix,
-      publicDir,
-      ssrHash: s.ssrHash,
-      previousSsrHash: previous?.ssrHash ?? null,
-    }))
-    // queries first, pages with valid results are only rendered (when their HTML is outdated)
-    // (each with its previous HTML digest – not the whole map for every worker)
-    const items: WorkItem[] = dirty.map((page) => ({ page, previous: previous?.pages[page.path] }))
-    for (const page of clean)
-      items.push({
-        page,
-        resultHash: nextQueries.pages[page.path]!.r,
-        previous: previous?.pages[page.path],
-      })
-    let startedWorkers = 0
-    /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
-    const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-      // (a later run starts with as many as the memory free now allows – at least one)
-      const count = adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
-      const queryWorkers: QueryWorkers = createQueryWorkers(
-        count,
-        {
-          directory: program.directory,
-          prefixPaths: program.prefixPaths,
-          queryTexts,
-          componentQueries: workerQueries,
-          inferenceFile: inference ? inferenceFile : undefined,
-          renderer: getRendererDescriptor() ?? null,
-          sitePageNodes: withSitePages,
-          // (the current run: a second pass logs under the run its persist started)
-          cacheRun: getCacheRun(),
-          cacheLayout: getCacheLayout(),
-        },
-        { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb, adaptive: adaptive?.pool },
+  // (the adaptive pool's sampler is closed also when the build fails: on macOS it runs vm_stat)
+  if (parallel)
+    try {
+      // ---- parallel query running: workers query and render (pipelined) ---------------------------
+      const tWork = performance.now()
+      const progress = reporter.createProgress(
+        "run page queries and build static HTML",
+        pages.length,
       )
-      startedWorkers ||= queryWorkers.size
-      try {
-        return await queryWorkers.run(work, renderJob, {
-          onQueried: (n) => {
-            queried += n
-            workersNow = queryWorkers.size
-            progress.setStatus(liveStatus())
-          },
-          onRendered: (n) => progress.tick(n),
-        })
-      } finally {
-        await queryWorkers.close()
-      }
-    }
-    let res = await runWorkers(items, sitePageNodes)
-    // SitePage nodes read in a worker: created now (and up front by the next build)
-    if (res.sitePagesRead || res.deferred.length)
-      readSitePageNodes("a page query in a query worker")
-    // the pages the workers left because their queries read SitePage nodes the workers didn't have:
-    // built again with the nodes – in workers when there are many, else in the main thread (below)
-    const rebuilt = res.deferred.length
-    const again = rebuilt >= parallelQueryThreshold(pages.length)
-    if (rebuilt)
-      reporter.info(
-        `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
-      )
-    if (again) {
-      // (the first pass's plugin cache writes become permanent with these nodes, as above)
+      // (the progress counts written pages: the status shows the queries)
+      let queried = 0
+      /** the query workers running now (the adaptive pool changes their number) */
+      let workersNow = workerPlan.count
+      const liveStatus = () =>
+        queried
+          ? `${workersNow} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
+          : `starting ${workersNow} query workers`
+      progress.setStatus(liveStatus())
+      progress.start()
+      // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
+      // nodes created meanwhile (a read while bundling, e.g. in onCreateBabelConfig) are not in them
+      const sitePageNodes = sitePageNodesCreated()
+      // the plugin cache writes so far become permanent with these nodes (later ones, also the
+      // workers', are logged under the next run id and committed by the final persistState)
       await commitCacheRun(() => ds.persist!())
-      res = mergeRunResults(res, await runWorkers(res.deferred, true))
-    }
-    adaptive?.close()
-    setup = await setupPromise
-    reportQueryErrors(res.queryErrors)
-    for (const q of res.queries) recordQuery(q)
-    const queriesRun = res.queries.length
-    const workerTimings = res.timings
-    Object.assign(nextState.pages, res.render.digests)
-    skipped = res.render.skipped
-    rendered = res.render.rendered
-    renderErrors = res.render.errors
-    leftovers = res.unfinished
-    const deferredItems = res.deferred
-    // (the pages left to the main thread are counted there)
-    progress.total = pages.length - leftovers.length - deferredItems.length
-    progress.setStatus(
-      [
-        workersText(startedWorkers, res.workers),
-        `${queriesRun} queries`,
-        skipped && `${skipped} unchanged`,
-        res.recovered && `${res.recovered} out of memory`,
-        again && `${rebuilt} again with SitePage nodes`,
-        leftovers.length + deferredItems.length &&
-          `${leftovers.length + deferredItems.length} left to the main thread`,
-      ]
-        .filter(Boolean)
-        .join(", "),
-    )
-    const stepEnd = performance.timeOrigin + performance.now()
-    progress.end()
-    // the parts of the step: worker start-up, page queries, HTML
-    const start = performance.timeOrigin + tWork
-    reporter.activityParts(
-      progress,
-      pipelineParts({
-        start,
-        end: stepEnd,
-        persistMs,
-        workers: startedWorkers,
-        timings: workerTimings,
-        queries: queriesRun,
-        rendered,
-        skipped,
-      }),
-    )
-    timings.queriesAndRender = performance.now() - tWork
-    // the pipelined step on the critical path: worker start-up, queries, waiting for
-    // the bundles once all queries ran, then the rest of the rendering
-    const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
-    const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
-    // (with persisting the data for the workers)
-    segments.until("queryWorkers", toLocal(workerTimings.ready))
-    segments.until("pageQueries", toLocal(queriesDone))
-    if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
-    segments.until("render")
-    timings.queryWorkers = workerTimings.ready - start
-    timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
-    timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
-    panicOnQueryErrors()
-    if (leftovers.length)
-      reporter.warn(
-        `Building ${leftovers.length} page(s) in the main thread: no query worker could be started any more.`,
+      // the workers rebuild the schema from the same nodes: give them the inference results
+      const inferenceFile = path.join(program.cacheDir, "data", "inference.v8")
+      const inference = getInferenceMetadata()
+      if (inference) writeFileIfChanged(inferenceFile, v8.serialize(inference))
+      // the workers start with the main thread's bootstrap garbage collected
+      collectGarbage()
+      const persistMs = performance.now() - tWork
+      // each query text once (MDX pages have a component path each, with the same query)
+      const queryTexts: string[] = []
+      const queryIndex = new Map<string, number>()
+      const workerQueries: Record<string, number> = {}
+      for (const [componentPath, query] of Object.entries(componentQueries)) {
+        let index = queryIndex.get(query)
+        if (index === undefined) queryIndex.set(query, (index = queryTexts.push(query) - 1))
+        workerQueries[componentPath] = index
+      }
+      const setupPromise = bundlePromise.then(prepareRender)
+      const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
+        renderer: s.rendererOptions,
+        manifest: s.manifest,
+        root: program.directory,
+        base,
+        pagePrefix,
+        publicDir,
+        ssrHash: s.ssrHash,
+        previousSsrHash: previous?.ssrHash ?? null,
+      }))
+      // queries first, pages with valid results are only rendered (when their HTML is outdated)
+      // (each with its previous HTML digest – not the whole map for every worker)
+      const items: WorkItem[] = dirty.map((page) => ({
+        page,
+        previous: previous?.pages[page.path],
+      }))
+      for (const page of clean)
+        items.push({
+          page,
+          resultHash: nextQueries.pages[page.path]!.r,
+          previous: previous?.pages[page.path],
+        })
+      let startedWorkers = 0
+      /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
+      const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+        // (a later run starts with as many as the memory free now allows – at least one)
+        const count =
+          adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
+        const queryWorkers: QueryWorkers = createQueryWorkers(
+          count,
+          {
+            directory: program.directory,
+            prefixPaths: program.prefixPaths,
+            queryTexts,
+            componentQueries: workerQueries,
+            inferenceFile: inference ? inferenceFile : undefined,
+            renderer: getRendererDescriptor() ?? null,
+            sitePageNodes: withSitePages,
+            // (the current run: a second pass logs under the run its persist started)
+            cacheRun: getCacheRun(),
+            cacheLayout: getCacheLayout(),
+          },
+          { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb, adaptive: adaptive?.pool },
+        )
+        startedWorkers ||= queryWorkers.size
+        try {
+          return await queryWorkers.run(work, renderJob, {
+            onQueried: (n) => {
+              queried += n
+              workersNow = queryWorkers.size
+              progress.setStatus(liveStatus())
+            },
+            onRendered: (n) => progress.tick(n),
+          })
+        } finally {
+          await queryWorkers.close()
+        }
+      }
+      let res = await runWorkers(items, sitePageNodes)
+      // SitePage nodes read in a worker: created now (and up front by the next build)
+      if (res.sitePagesRead || res.deferred.length)
+        readSitePageNodes("a page query in a query worker")
+      // the pages the workers left because their queries read SitePage nodes the workers didn't have:
+      // built again with the nodes – in workers when there are many, else in the main thread (below)
+      const rebuilt = res.deferred.length
+      const again = rebuilt >= parallelQueryThreshold(pages.length)
+      if (rebuilt)
+        reporter.info(
+          `Building ${rebuilt} page(s) ${again ? "again in query workers" : "in the main thread"}: their queries read SitePage nodes, which the query workers did not have. The next build creates them up front.`,
+        )
+      if (again) {
+        // (the first pass's plugin cache writes become permanent with these nodes, as above)
+        await commitCacheRun(() => ds.persist!())
+        res = mergeRunResults(res, await runWorkers(res.deferred, true))
+      }
+      adaptive?.close()
+      setup = await setupPromise
+      reportQueryErrors(res.queryErrors)
+      for (const q of res.queries) recordQuery(q)
+      const queriesRun = res.queries.length
+      const workerTimings = res.timings
+      Object.assign(nextState.pages, res.render.digests)
+      skipped = res.render.skipped
+      rendered = res.render.rendered
+      renderErrors = res.render.errors
+      leftovers = res.unfinished
+      const deferredItems = res.deferred
+      // (the pages left to the main thread are counted there)
+      progress.total = pages.length - leftovers.length - deferredItems.length
+      progress.setStatus(
+        [
+          workersText(startedWorkers, res.workers),
+          `${queriesRun} queries`,
+          skipped && `${skipped} unchanged`,
+          res.recovered && `${res.recovered} out of memory`,
+          again && `${rebuilt} again with SitePage nodes`,
+          leftovers.length + deferredItems.length &&
+            `${leftovers.length + deferredItems.length} left to the main thread`,
+        ]
+          .filter(Boolean)
+          .join(", "),
       )
-    for (const item of leftovers)
-      if (item.resultHash === undefined) queriedLater.add(item.page.path)
-    leftovers = [...leftovers, ...deferredItems]
-  }
+      const stepEnd = performance.timeOrigin + performance.now()
+      progress.end()
+      // the parts of the step: worker start-up, page queries, HTML
+      const start = performance.timeOrigin + tWork
+      reporter.activityParts(
+        progress,
+        pipelineParts({
+          start,
+          end: stepEnd,
+          persistMs,
+          workers: startedWorkers,
+          timings: workerTimings,
+          queries: queriesRun,
+          rendered,
+          skipped,
+        }),
+      )
+      timings.queriesAndRender = performance.now() - tWork
+      // the pipelined step on the critical path: worker start-up, queries, waiting for
+      // the bundles once all queries ran, then the rest of the rendering
+      const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
+      const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
+      // (with persisting the data for the workers)
+      segments.until("queryWorkers", toLocal(workerTimings.ready))
+      segments.until("pageQueries", toLocal(queriesDone))
+      if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
+      segments.until("render")
+      timings.queryWorkers = workerTimings.ready - start
+      timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
+      timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
+      panicOnQueryErrors()
+      if (leftovers.length)
+        reporter.warn(
+          `Building ${leftovers.length} page(s) in the main thread: no query worker could be started any more.`,
+        )
+      for (const item of leftovers)
+        if (item.resultHash === undefined) queriedLater.add(item.page.path)
+      leftovers = [...leftovers, ...deferredItems]
+    } finally {
+      adaptive?.close()
+    }
   if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------
     // (or the pages query workers left)
