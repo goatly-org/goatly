@@ -97,6 +97,19 @@ function customize() {
             items: new Set(["a", "b"]),
           }),
         },
+        pulls: {
+          type: "[Extra]",
+          // (items are completed while the list is read, like graphql-js does)
+          resolve: function* (_s: unknown, _a: unknown, _c: unknown, info: any) {
+            for (let i = 0; i < 3; i++) {
+              record(`pull${i}`, {}, info)
+              yield {
+                label: `L${i}`,
+                greet: (args: any) => (calls.push(`greet${i} ${args.who}`), `hi ${i}`),
+              }
+            }
+          },
+        },
         gen: {
           type: "[Int]",
           resolve: function* () {
@@ -236,6 +249,7 @@ const PLANNED: Array<[string, Record<string, unknown>?]> = [
         ok ok2: ok(by: "y", list: [1, 2]) later plain
         extra { label greet(who: "you") items }
         gen
+        pulls { label greet(who: "me") }
         anything { __typename ... on Post { title } ... on Page { body } }
         parent { __typename ... on Post { title } }
         skipped: plain @skip(if: true)

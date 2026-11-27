@@ -480,25 +480,26 @@ function completer(plan: Plan, field: FieldPlan, type: GraphQLOutputType): Compl
       if (value == null) return null
       if (typeof value !== "object" || typeof (value as any)[Symbol.iterator] !== "function")
         throw new Error(`Expected Iterable for field "${field.parentType.name}.${field.name}".`)
-      const items = Array.isArray(value) ? value : Array.from(value as Iterable<unknown>)
-      const out: unknown[] = Array.from({ length: items.length })
+      // (an iterable is completed while it is read, like graphql-js does: e.g. the lazy node
+      // lists of large connections, which load one node at a time)
+      const out: unknown[] = []
       let promises = false
-      for (let i = 0; i < items.length; i++) {
-        const itemPath: Path | undefined = field.needsPath
-          ? { prev: path, key: i, typename: undefined }
-          : undefined
-        const raw = items[i]
-        let completed: unknown
-        try {
-          completed = isPromise(raw)
-            ? raw.then((resolved) => item(run, resolved, itemPath, info))
-            : item(run, raw, itemPath, info)
-        } catch (e) {
-          if (promises) settle(out)
-          throw e
-        }
-        if (isPromise(completed)) promises = true
-        out[i] = completed
+      try {
+        if (Array.isArray(value))
+          for (let i = 0; i < value.length; i++) {
+            const completed = completeItem(run, field, item, value[i], i, path, info)
+            if (isPromise(completed)) promises = true
+            out.push(completed)
+          }
+        else
+          for (const raw of value as Iterable<unknown>) {
+            const completed = completeItem(run, field, item, raw, out.length, path, info)
+            if (isPromise(completed)) promises = true
+            out.push(completed)
+          }
+      } catch (e) {
+        if (promises) settle(out)
+        throw e
       }
       return promises ? Promise.all(out) : out
     }
@@ -518,6 +519,23 @@ function completer(plan: Plan, field: FieldPlan, type: GraphQLOutputType): Compl
     if (value == null) return null
     return completeObject(run, object, value, path, info)
   }
+}
+
+function completeItem(
+  run: Run,
+  field: FieldPlan,
+  item: Complete,
+  raw: unknown,
+  index: number,
+  path: Path | undefined,
+  info: Info | undefined,
+): unknown {
+  const itemPath: Path | undefined = field.needsPath
+    ? { prev: path, key: index, typename: undefined }
+    : undefined
+  return isPromise(raw)
+    ? raw.then((resolved) => item(run, resolved, itemPath, info))
+    : item(run, raw, itemPath, info)
 }
 
 function completeObject(
