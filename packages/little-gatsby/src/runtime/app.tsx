@@ -174,8 +174,10 @@ export interface AppRootProps {
    * `pathname` passed to `wrapRootElement` (default: the location). SSR passes the page path, like
    * Gatsby: plugins key per-page state by it across `wrapRootElement` and `onRenderBody` (e.g.
    * gatsby-plugin-styled-components' style sheet), which would otherwise miss for matchPath pages.
+   * `null`: no `pathname` (the Head render of portal head mode, after `onRenderBody`, like Gatsby:
+   * plugins that free per-page state in `onRenderBody` would keep it for every page otherwise).
    */
-  wrapRootPathname?: string
+  wrapRootPathname?: string | null
   /**
    * The page element's key instead of its path (client only): a hydration with another location
    * than the real one (see `startClient`) keeps the page mounted when it switches to the real one.
@@ -251,9 +253,14 @@ function useAppContexts(props: AppRootProps, body: AppBody) {
   const { location, pageResources, runner } = props
   const navigate = props.navigate ?? routerNavigate
   const [wrapped] = useState<ReactNode>(() =>
-    wrapElement(runner, "wrapRootElement", createElement(LocationContexts, { body }), {
-      pathname: props.wrapRootPathname ?? location.pathname,
-    }),
+    wrapElement(
+      runner,
+      "wrapRootElement",
+      createElement(LocationContexts, { body }),
+      props.wrapRootPathname === null
+        ? {}
+        : { pathname: props.wrapRootPathname ?? location.pathname },
+    ),
   )
   const { pageKey } = props
   const route = useMemo(
