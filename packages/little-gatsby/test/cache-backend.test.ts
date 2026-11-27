@@ -84,9 +84,8 @@ describe("plugin cache backend", () => {
     expect(warn.mock.calls[0][0]).toMatch(
       /^The plugin cache could not be opened, cache entries are kept in memory and not saved \(on every run until the cause is fixed\): \S/,
     )
-    // nothing else is written (no snapshot files, no damage marker; the run's unsynced marker)
+    // nothing else is written (no snapshot files, no damage marker)
     expect(listFiles(dir)).toEqual([
-      "caches.sqlite.unsynced",
       "caches.sqlite/",
       "caches/",
       "caches/plugin-a/",
@@ -322,102 +321,6 @@ describe("plugin cache backend", () => {
     ])
   })
 
-  /**
-   * A database whose index sends the lookups of "a" and "b" to each other's rows, with no error from
-   * SQLite (as an index page older than the table's can after a power loss): the index page of a
-   * database with a in row 1 and b in row 2, put into one with b in row 1 and a in row 2
-   */
-  const swappedRows = async () => {
-    const a = cache.getCache("plugin-a")
-    await a.set("a", "value of a")
-    await a.set("b", "value of b")
-    cache.closeCaches()
-    const raw = () => cache.openBuiltinSqlite(file())!
-    let db = raw()
-    const root = Number(
-      db.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'sqlite_autoindex_cache_1'").get()
-        .rootpage,
-    )
-    db.close()
-    const page = fs.readFileSync(file()).subarray((root - 1) * 4096, root * 4096)
-    cache.setCacheRoot(dir)
-    const b = cache.getCache("plugin-a")
-    await b.del("a")
-    await b.del("b")
-    cache.persistCaches()
-    await b.set("b", "value of b")
-    await b.set("a", "value of a")
-    cache.closeCaches()
-    const fd = fs.openSync(file(), "r+")
-    fs.writeSync(fd, page, 0, 4096, (root - 1) * 4096)
-    fs.closeSync(fd)
-    // (what a lookup by the key alone finds: b's row for a)
-    db = raw()
-    const byKey = "SELECT name, key, value FROM cache WHERE name = ? AND key = ?"
-    const keyOf = (rowid: number) =>
-      db.prepare("SELECT key FROM cache WHERE rowid = ?").get(rowid).key
-    expect([keyOf(1), keyOf(2)]).toEqual(["b", "a"])
-    const row = db.prepare(byKey).get("plugin-a", "a")
-    // (the index's key, the table's value)
-    expect(row.key).toBe("a")
-    expect(Buffer.from(row.value)).toEqual(
-      Buffer.from(db.prepare("SELECT value FROM cache WHERE rowid = 1").get().value),
-    )
-    db.close()
-    cache.setCacheRoot(dir)
-  }
-  const wrongRow = (key: string) =>
-    `database disk image is malformed (the lookup of key "${key}" of cache "plugin-a" found another entry's row)`
-
-  it("treats a lookup that finds another entry's row as damage: replaced right away before query workers start", async () => {
-    await swappedRows()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    const a = cache.getCache("plugin-a")
-    // a miss, not b's value (the database is replaced: b is gone too)
-    expect(await a.get("a")).toBeUndefined()
-    expect(warn.mock.calls).toEqual([[cache.replacedMessage(wrongRow("a"))]])
-    expect(await a.get("b")).toBeUndefined()
-    await a.set("a", "new")
-    cache.releaseCaches()
-    expect(await a.get("a")).toBe("new")
-  })
-
-  it("treats a lookup that finds another entry's row as damage: recorded once query workers have it open", async () => {
-    await swappedRows()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    cache.shareCachesWithWorkers()
-    const a = cache.getCache("plugin-a")
-    expect(await a.get("a")).toBeUndefined()
-    expect(await a.get("b")).toBeUndefined()
-    expect(fs.readFileSync(marker(), "utf8")).toBe(wrongRow("a"))
-    expect(warn.mock.calls).toEqual([[damagedWarning.replace(/: [^:]+$/, `: ${wrongRow("a")}`)]])
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0, replaced: wrongRow("a") })
-    expect(await cache.getCache("plugin-a").get("b")).toBeUndefined()
-  })
-
-  it("finds the entries of keys that read back from SQLite as other strings (no damage)", async () => {
-    // (a lone surrogate, e.g. text cut in the middle of an emoji, reads back as U+FFFD, on Node
-    // and Bun; node:sqlite returns text up to a NUL)
-    const keys = ["excerpt-\uD83D", "\uDC00x", "a\0b", "x😀"]
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    for (const key of keys) await cache.getCache("plugin-a").set(key, key.length)
-    await cache.getCache("plugin-a").set("plain", "plain")
-    await cache.commitCacheRun()
-    // (in the main thread before query workers start, a damaged database would be replaced right
-    // away; once they have it open, recorded)
-    for (const run of [1, 2]) {
-      reopen()
-      expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-      if (run === 2) cache.shareCachesWithWorkers()
-      const a = cache.getCache("plugin-a")
-      for (const key of keys) expect(await a.get(key)).toBe(key.length)
-      expect(await a.get("plain")).toBe("plain")
-    }
-    expect(warn).not.toHaveBeenCalled()
-    expect(fs.existsSync(marker())).toBe(false)
-  })
-
   it("keeps up to 32 MB of the writes a damaged database rejects, misses beyond", async () => {
     await cache.getCache("plugin-a").set("key", 1)
     cache.closeCaches()
@@ -503,7 +406,6 @@ describe("plugin cache backend", () => {
     expect(cache.openPluginCache()).toEqual({ shared: true })
     expect(listFiles(dir).filter((f) => !f.startsWith("caches.sqlite-"))).toEqual([
       "caches.sqlite",
-      "caches.sqlite.unsynced",
       "caches/",
       "caches/plugin-a/",
     ])

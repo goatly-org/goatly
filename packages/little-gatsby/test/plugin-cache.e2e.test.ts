@@ -23,16 +23,13 @@ const run = process.env.CACHE_PROBE_RUN
 const log = (entry) =>
   fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
 
-exports.onPreInit = () => {
-  log({ api: "onPreInit", unsynced: fs.existsSync(path.join(process.cwd(), ".cache/caches.sqlite.unsynced")) })
-  if (process.env.CACHE_PROBE_PREINIT_FAIL) throw new Error("cache-probe: onPreInit fails")
-}
+exports.onPreInit = () => log({ api: "onPreInit" })
 exports.onPluginInit = async ({ cache }) => {
   log({ api: "onPluginInit", token: await cache.get("token") })
   await cache.set("init", run)
 }
 exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDigest }) => {
-  log({ api: "sourceNodes", init: await cache.get("init"), restored: getNodesByType("Item").length })
+  log({ api: "sourceNodes", init: await cache.get("init") })
   await cache.set("token", run)
   // delta sourcing: keeps the restored items, creates the ones added since the stored "since"
   for (const node of getNodesByType("Item")) actions.touchNode(node)
@@ -44,8 +41,6 @@ exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDige
 }
 exports.createPages = async ({ getNodesByType }) => {
   log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
-  // (until the process is killed)
-  if (process.env.CACHE_PROBE_HANG) await new Promise(() => setInterval(() => {}, 1000))
   if (process.env.CACHE_PROBE_FAIL) {
     // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
     await new Promise((resolve) => setTimeout(resolve, 2500))
@@ -900,169 +895,5 @@ export default {
       // the caches of that run are kept for the next one
       expect(buildWarnings("load,persist")).toHaveLength(1)
     }
-  })
-})
-
-describe("e2e: plugin cache when the system goes down", () => {
-  let site: string
-  beforeAll(() => {
-    site = createSite({
-      "gatsby-config.js": `module.exports = { plugins: ["cache-probe"] }\n`,
-      "plugins/cache-probe/package.json": JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
-      "plugins/cache-probe/gatsby-node.js": PLUGIN,
-    })
-  })
-  afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
-  })
-
-  const env = (run: string, extra: Record<string, string>) => ({
-    ...process.env,
-    LITTLE_GATSBY_SILENT: "",
-    CI: "1",
-    // (the CLI doesn't restart Node with a heap limit: the spawned process is the build that
-    // writes the marker, and SIGKILL reaches it)
-    LITTLE_GATSBY_HEAP_LIMIT: "off",
-    CACHE_PROBE_RUN: run,
-    ...extra,
-  })
-  const build = (run: string, extra: Record<string, string> = {}) => {
-    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
-      cwd: site,
-      encoding: "utf8",
-      env: env(run, extra),
-    })
-    return { status, output: stdout + stderr }
-  }
-  const entry = (run: string, api: string) => readTrace(site, run).find((e) => e.api === api)
-  const marker = () => path.join(site, ".cache/caches.sqlite.unsynced")
-  const until = async (done: () => boolean) => {
-    for (let i = 0; i < 600 && !done(); i++) await new Promise((r) => setTimeout(r, 100))
-    expect(done()).toBe(true)
-  }
-
-  it("marks a run's writes as unsynced until a build or develop ends, also a failed build", async () => {
-    const first = build("1", { CACHE_PROBE_ITEMS: "1,2" })
-    expect(first.status, first.output).toBe(0)
-    expect(entry("1", "onPreInit").unsynced).toBe(true)
-    expect(fs.existsSync(marker())).toBe(false)
-    const failed = build("2", { CACHE_PROBE_ITEMS: "1,2", CACHE_PROBE_FAIL: "1" })
-    expect(failed.status, failed.output).not.toBe(0)
-    expect(entry("2", "onPreInit").unsynced).toBe(true)
-    expect(fs.existsSync(marker())).toBe(false)
-
-    const port = await freePort()
-    const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
-      cwd: site,
-      stdio: "pipe",
-      env: env("3", { CACHE_PROBE_ITEMS: "1,2" }),
-    })
-    const exited = new Promise((resolve) => child.once("exit", resolve))
-    try {
-      await waitForOutput(child, "/___graphql", "dev server")
-      expect(JSON.parse(fs.readFileSync(marker(), "utf8")).pid).toBe(child.pid)
-    } finally {
-      // (Ctrl+C or SIGTERM: develop saves its nodes and caches, then exits)
-      child.kill("SIGTERM")
-      await exited
-    }
-    expect(fs.existsSync(marker())).toBe(false)
-    expect(build("4", { CACHE_PROBE_ITEMS: "1,2" }).status).toBe(0)
-    expect(entry("4", "onPluginInit").token).toBe("3")
-  })
-
-  it("ends the run when build() returns and when develop's server closes (programmatic API)", async () => {
-    const port = await freePort()
-    const out = execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import fs from "node:fs"
-const { build, develop } = await import(${JSON.stringify(
-          pathToFileURL(path.join(pkgDir, "dist/node/index.js")).href,
-        )})
-const marked = () => fs.existsSync(".cache/caches.sqlite.unsynced")
-await build({ directory: process.cwd() })
-const afterBuild = marked()
-const server = await develop({ directory: process.cwd(), host: "127.0.0.1", port: ${port} })
-const developing = marked()
-await server.close()
-console.log("RESULT " + JSON.stringify({ afterBuild, developing, afterClose: marked() }))
-process.exit(0)`,
-      ],
-      { cwd: site, encoding: "utf8", env: env("api", { LITTLE_GATSBY_SILENT: "1" }) },
-    )
-    expect(JSON.parse(out.slice(out.indexOf("RESULT ") + 7))).toEqual({
-      afterBuild: false,
-      developing: true,
-      afterClose: false,
-    })
-  })
-
-  it("keeps the plugin cache after a run of this boot was killed, deletes it after one of another boot", async () => {
-    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
-    expect(build("5", { CACHE_PROBE_ITEMS: "1,2,3" }).status).toBe(0)
-    // killed while it runs (init, token and since = 4 written, its nodes not saved)
-    const child = spawn(process.execPath, [bin, "build"], {
-      cwd: site,
-      stdio: "ignore",
-      env: env("6", { CACHE_PROBE_ITEMS: "1,2,3,4", CACHE_PROBE_HANG: "1" }),
-    })
-    const exited = new Promise((resolve) => child.once("exit", resolve))
-    await until(() => fs.existsSync(path.join(site, "trace.jsonl")) && !!entry("6", "createPages"))
-    // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
-    await new Promise((resolve) => setTimeout(resolve, 2500))
-    child.kill("SIGKILL")
-    await exited
-    expect(JSON.parse(fs.readFileSync(marker(), "utf8")).pid).toBe(child.pid)
-    // the OS still has the killed build's writes: kept (and its uncommitted writes reverted)
-    const kept = build("7", { CACHE_PROBE_ITEMS: "1,2,3,4" })
-    expect(kept.status, kept.output).toBe(0)
-    expect(kept.output).not.toContain("The cache is deleted")
-    expect(kept.output).toContain("Reverted 3 plugin cache entries")
-    expect(entry("7", "onPluginInit").token).toBe("5")
-    expect(entry("7", "sourceNodes").restored).toBe(3)
-    expect(entry("7", "createPages").items).toEqual([1, 2, 3, 4])
-    expect(fs.existsSync(marker())).toBe(false)
-
-    // a run of another boot did not finish: its writes may not have reached the disk (e.g. a page
-    // whose file came back empty)
-    fs.writeFileSync(marker(), JSON.stringify({ boot: "another boot", pid: 1234 }))
-    const page = path.join(site, "public/index.html")
-    fs.truncateSync(page, 0)
-    const deleted = build("8", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
-    expect(deleted.status, deleted.output).toBe(0)
-    expect(deleted.output.match(/The cache is deleted: process 1234 wrote/g)).toEqual([
-      "The cache is deleted: process 1234 wrote",
-    ])
-    expect(deleted.output).toContain("and the system has restarted since")
-    // (the source plugin fetches everything again, not only what changed since its token, and the
-    // nodes, whose files were not synced either, are not restored)
-    expect(entry("8", "onPluginInit").token).toBeUndefined()
-    expect(entry("8", "sourceNodes").init).toBe("8")
-    expect(entry("8", "sourceNodes").restored).toBe(0)
-    expect(entry("8", "createPages").items).toEqual([1, 2, 3, 4, 5])
-    // (the pages are rendered again)
-    expect(fs.statSync(page).size).toBeGreaterThan(0)
-    expect(fs.existsSync(marker())).toBe(false)
-  })
-
-  it("deletes the nodes after a run of another boot also when the next start fails early", () => {
-    expect(build("9", { CACHE_PROBE_ITEMS: "1,2,3" }).status).toBe(0)
-    fs.writeFileSync(marker(), JSON.stringify({ boot: "another boot", pid: 1234 }))
-    // (e.g. a source plugin's option check fails: an environment variable is gone after the reboot)
-    const failed = build("10", { CACHE_PROBE_ITEMS: "1,2,3", CACHE_PROBE_PREINIT_FAIL: "1" })
-    expect(failed.status, failed.output).not.toBe(0)
-    expect(failed.output).toContain("The cache is deleted: process 1234 wrote")
-    expect(entry("10", "onPluginInit")).toBeUndefined()
-    // (this run's marker removed when it exited: the next start trusts the cache)
-    expect(fs.existsSync(marker())).toBe(false)
-    const next = build("11", { CACHE_PROBE_ITEMS: "1,2,3" })
-    expect(next.status, next.output).toBe(0)
-    expect(next.output).not.toContain("The cache is deleted")
-    expect(entry("11", "onPluginInit").token).toBeUndefined()
-    expect(entry("11", "sourceNodes").restored).toBe(0)
-    expect(entry("11", "createPages").items).toEqual([1, 2, 3])
   })
 })

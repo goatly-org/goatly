@@ -630,12 +630,6 @@ export interface DataStore {
   load?(): Promise<boolean>
   /** Persist nodes. Required for parallel query running. */
   persist?(): Promise<void>
-  /**
-   * Write the store's files through to the disk (fsync), so that what persist() wrote survives an OS
-   * crash or power loss: called at the end of a run (synchronously, also while the process exits).
-   * Throw when that fails. A store without it is taken to be on disk once persist() resolved.
-   */
-  sync?(): void
 }
 
 /**

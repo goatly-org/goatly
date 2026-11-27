@@ -4,13 +4,7 @@ import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
-import {
-  bootstrap,
-  datastoreRestored,
-  finishRun,
-  persistState,
-  restoredGeneration,
-} from "../bootstrap"
+import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
@@ -817,9 +811,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // queries that depend on SitePage nodes want them in the next build, also when they don't run
   if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
-  // what the build wrote to the plugin cache and the node store, through to the disk (the query
-  // workers are gone)
-  finishRun()
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)

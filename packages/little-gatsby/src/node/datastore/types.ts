@@ -66,12 +66,4 @@ export interface DataStore {
   load?(): Promise<boolean>
   /** Persist nodes (called at the end of a build / on dev shutdown) */
   persist?(): Promise<void>
-  /**
-   * Writes the store's files through to the disk (fsync): what `persist()` and `load()` wrote, so
-   * that the nodes survive an OS crash or power loss. Called at the end of a run (main thread, also
-   * while the process exits: synchronous), before little-gatsby takes the run's plugin cache writes
-   * to be on disk. Throws when that fails. A store without it is taken to be on disk once persist()
-   * resolved.
-   */
-  sync?(): void
 }

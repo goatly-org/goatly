@@ -4,7 +4,6 @@ import path from "node:path"
 import { Worker } from "node:worker_threads"
 import { afterAll, describe, expect, it } from "vitest"
 import { SqliteDataStore, sqliteDataStore, type Node } from "../src/index"
-import { openDatabase } from "../src/sqlite"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-sqlite-store-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -225,31 +224,6 @@ describe("SqliteDataStore", () => {
     expect(await last.load()).toBe(true)
     expect(last.getNodeIdsByType("T")).toEqual(["fresh"])
     last.close()
-  })
-
-  it("writes what persist() wrote through to the disk with sync(), unless a reader keeps it from that", async () => {
-    const file = tmpFile()
-    const ds = new SqliteDataStore({ file })
-    await ds.load()
-    for (let i = 0; i < 2500; i++) ds.setNode(node(`n${i}`, "T", { i }))
-    await ds.persist()
-    // (e.g. a query worker in the middle of a read)
-    const reader = openDatabase(file, { readonly: true })
-    const rows = reader.prepare("SELECT id FROM nodes").iterate()
-    rows.next()
-    expect(() => ds.sync()).toThrow("another connection keeps the checkpoint from completing")
-    rows.return?.()
-    reader.close()
-    // all of it in the database file (the WAL emptied)
-    ds.sync()
-    expect(fs.statSync(`${file}-wal`).size).toBe(0)
-    ds.setNode(node("after", "T"))
-    await ds.persist()
-    ds.close()
-    const restored = new SqliteDataStore({ file })
-    expect(await restored.load()).toBe(true)
-    expect(restored.countNodes("T")).toBe(2501)
-    restored.close()
   })
 
   it("writes recreated nodes in the order of the type index", async () => {

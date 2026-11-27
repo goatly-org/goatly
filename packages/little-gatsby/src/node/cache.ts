@@ -1,11 +1,9 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { createRequire } from "node:module"
 import { isMainThread } from "node:worker_threads"
 import { createSelfContainedNodeCodec, encodeReused, PendingBytes } from "./datastore/codec"
 import { reporter } from "./reporter"
-import { syncDirectory, syncFile } from "./utils/fsync"
 import { isBun } from "./utils/runtime"
 import { isSerializable, sanitize } from "./utils/serializable"
 
@@ -50,28 +48,6 @@ import { isSerializable, sanitize } from "./utils/serializable"
  * workers never log, nor does the main thread while it runs them: `withPermanentCacheWrites`):
  * sourcing is over then, and resolvers write memos of node contents, which must hold up in a later
  * run with changed nodes anyway.
- *
- * Durability: the database is written with synchronous = OFF, without fsync. (NORMAL would keep
- * the database itself intact after a power loss, but not keep it from getting ahead of the nodes,
- * which are written without fsync too: the marker below is needed anyway, and with it NORMAL only
- * adds fsyncs to every checkpoint of the run.) A process that ends, also by a crash or a kill,
- * loses nothing: the OS writes the files out later. An OS crash or a power loss can leave any mix
- * of older and newer pages on disk: a damaged database (see above), one whose index sends a lookup
- * to another entry's row without an error (a lookup compares the row's key: damaged too), or a
- * run's commit without its nodes. So the main thread marks a run's writes as unsynced
- * (caches.sqlite.unsynced, with the boot of the system, on disk before the run's first write:
- * `startCacheRun`) until the run ends (`finishCacheRun`: the database closed and synced, the node
- * store's files synced, then the marker removed). A start that finds a marker of another boot
- * deletes the database, and bootstrap the rest of the cache (the nodes, cache.directory, the state
- * of the rendered pages), before this run's marker replaces that one; one of this boot (the
- * process was killed) keeps it. Suspend and hibernation keep the boot (its id, and the time it
- * started). Not covered: public/ and the files plugins write to cache.directory (e.g.
- * gatsby-core-utils' downloads) are not synced at the end of a run (after an unclean shutdown
- * during one, all pages are rendered again, the rest of public/ is kept); a process that still
- * writes when another one on the same .cache finishes; a drive whose write cache is lost (Bun's
- * fsync on macOS doesn't flush it, Node's uses F_FULLFSYNC: a few full flushes of the drive at the
- * end of each run, not measured); a VM resumed from a snapshot of a running system; boot times
- * that moved by less than 2 minutes (where there is no boot id, i.e. not on Linux).
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
  * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
@@ -164,12 +140,6 @@ export function isDamagedDatabaseError(e: unknown): boolean {
 }
 
 export const errorMessage = (e: unknown) => String((e as Error)?.message ?? e)
-
-/** a lookup of `key` found the row of another entry: the database is damaged */
-const wrongRowError = (name: string, key: string) =>
-  new Error(
-    `database disk image is malformed (the lookup of key "${key}" of cache "${name}" found another entry's row)`,
-  )
 
 /**
  * The files of an SQLite database (by the database's name), deleted together: a WAL or rollback
@@ -340,16 +310,7 @@ class SqliteBackend implements CacheBackend {
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA synchronous = OFF")
     if (userVersion(db) !== SCHEMA_VERSION) migrate(db)
-    // `same`: whether the row the index sends the lookup to is the entry's own – no error from
-    // SQLite otherwise, e.g. an index page older than the table's after a power loss. Its name and
-    // key are read from the table, by the rowid the index has (a plain `WHERE name = ? AND key = ?`
-    // takes them from the index), and compared in SQL: a key read back into JavaScript can differ
-    // from the one bound (a lone surrogate is stored as U+FFFD, node:sqlite cuts text at a NUL).
-    // (An index entry whose row is missing is a miss then, not SQLITE_CORRUPT: the next write of
-    // the key reports it.)
-    this.getStmt = db.prepare(
-      "SELECT value, name = ?1 AND key = ?2 AS same FROM cache WHERE rowid = (SELECT rowid FROM cache WHERE name = ?1 AND key = ?2)",
-    )
+    this.getStmt = db.prepare("SELECT value FROM cache WHERE name = ? AND key = ?")
     this.setStmt = db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
     this.delStmt = db.prepare("DELETE FROM cache WHERE name = ? AND key = ?")
     this.resetStmt = db.prepare("DELETE FROM cache WHERE name = ?")
@@ -381,14 +342,10 @@ class SqliteBackend implements CacheBackend {
    * Handles a statement's error `e` if it says that the database is damaged (else undefined): the
    * database is replaced by a new one right away when no other thread has it open ("replaced"),
    * else that is recorded for the next start, which replaces it ("recorded": not now, other threads
-   * and processes have it open, and most of its entries can still be read). `damaged`: whether it
-   * does (e.g. a lookup that found another entry's row).
+   * and processes have it open, and most of its entries can still be read).
    */
-  private damage(
-    e: unknown,
-    damaged = isDamagedDatabaseError(e),
-  ): "replaced" | "recorded" | undefined {
-    if (!damaged) return undefined
+  private damage(e: unknown): "replaced" | "recorded" | undefined {
+    if (!isDamagedDatabaseError(e)) return undefined
     if (this.replace(e)) return "replaced"
     if (!this.damaged) {
       this.damaged = true
@@ -545,11 +502,6 @@ class SqliteBackend implements CacheBackend {
       return undefined
     }
     if (!row || row.value == null) return undefined
-    if (!row.same) {
-      // (a miss: it is another entry's value)
-      this.damage(wrongRowError(name, key), true)
-      return undefined
-    }
     const value = row.value as Uint8Array
     // (a Buffer, not a copy: Buffers in the value are decoded as Buffers then)
     return Buffer.from(value.buffer, value.byteOffset, value.byteLength)
@@ -834,85 +786,6 @@ function recordedDamage(rootDir: string): string | undefined {
 }
 
 /**
- * Written next to the database by `startCacheRun` before the run's first write, and removed by
- * `finishCacheRun` once what the run wrote (to the database and the node store) is on disk. It holds
- * the boot of the system and the process: a marker of another boot means that the system restarted
- * before the run's writes were synced (an OS crash or power loss while it ran, or a reboot after it
- * was killed), so the database may be damaged in ways SQLite doesn't notice, and ahead of the nodes.
- */
-const UNSYNCED_MARKER = `${DATABASE}.unsynced`
-
-/** the cache root whose unsynced marker this process wrote (its run is not finished) */
-let unsyncedRoot: string | undefined
-
-/** the run `finishCacheRun` ended: its cache root, and the id its last writes were logged under */
-let finishedRun: { rootDir: string; run: number | undefined } | undefined
-
-/**
- * The boot of the system: Linux's boot id, elsewhere the time it booted (ms, from the clock and the
- * uptime: it moves with adjustments of the clock, see sameBoot)
- */
-function currentBoot(): string | number {
-  try {
-    const id = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
-    if (id) return id
-  } catch {}
-  return Math.round(Date.now() - os.uptime() * 1000)
-}
-
-/** boot times at most this far apart are the same boot (a wrong "another boot" costs one empty cache) */
-const BOOT_TIME_TOLERANCE = 2 * 60 * 1000
-
-function sameBoot(boot: unknown, current: string | number): boolean {
-  if (typeof boot === "number" && typeof current === "number")
-    return Math.abs(boot - current) <= BOOT_TIME_TOLERANCE
-  return boot === current
-}
-
-/** the unsynced marker of `rootDir` (null: none; {}: one that can't be read, e.g. a torn one) */
-function readUnsynced(rootDir: string): { boot?: unknown; pid?: unknown } | null {
-  let marker: unknown
-  try {
-    marker = JSON.parse(fs.readFileSync(path.join(rootDir, UNSYNCED_MARKER), "utf8"))
-  } catch (e) {
-    return (e as NodeJS.ErrnoException)?.code === "ENOENT" ? null : {}
-  }
-  return marker && typeof marker === "object" ? marker : {}
-}
-
-/**
- * The run whose unsynced marker `rootDir` holds, when it was written in another boot of the system
- * (e.g. "process 1234"): the system restarted before that run's writes were synced. Undefined: no
- * marker, or one of this boot (that process was killed or crashed: the OS still has its writes, and
- * the undo log reverts what the run did not commit). A marker that can't be read counts as one of
- * another boot.
- */
-function unsyncedRun(rootDir: string): string | undefined {
-  const marker = readUnsynced(rootDir)
-  if (!marker || sameBoot(marker.boot, currentBoot())) return undefined
-  return typeof marker.pid === "number" ? `process ${marker.pid}` : "an earlier run"
-}
-
-/**
- * Writes the unsynced marker of `rootDir` for this process, through to the disk: before any write of
- * the run can get there. (When it can't be written, e.g. to a read-only directory, the run goes on
- * without one.)
- */
-function markUnsynced(rootDir: string) {
-  const file = path.join(rootDir, UNSYNCED_MARKER)
-  try {
-    fs.mkdirSync(rootDir, { recursive: true })
-    // (renamed into place: a marker left half written by a full disk, or read so by a start next
-    // to this one, would count as one of another boot)
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ boot: currentBoot(), pid: process.pid }))
-    fs.renameSync(`${file}.tmp`, file)
-    unsyncedRoot = rootDir
-    syncFile(file)
-    syncDirectory(rootDir)
-  } catch {}
-}
-
-/**
  * The backend when the database cannot be opened: keeps the encoded entries in memory until
  * `closeCaches` (nothing is persisted, and the other threads don't see them)
  */
@@ -999,14 +872,6 @@ function getBackend(rootDir: string, report = true): CacheBackend {
   if (!backend) {
     backend = openBackend(rootDir)
     backends.set(rootDir, backend)
-    if (finishedRun?.rootDir === rootDir) {
-      // used again after its run ended (e.g. by a watcher after develop's close()): the writes are
-      // logged under the run's last id (the next start reverts them) and unsynced again, until the
-      // process exits
-      backend.run = finishedRun.run
-      finishedRun = undefined
-      markUnsynced(rootDir)
-    }
     if (report && backend instanceof MemoryBackend) {
       // (a damaged database is left as it is: other threads and processes may have it open)
       if (backend.damaged) recordDamage(rootDir, backend.error)
@@ -1265,12 +1130,6 @@ export interface CacheRunStart {
   reverted: number
   /** the database was damaged and has been replaced by a new one: the error */
   replaced?: string
-  /**
-   * the database has been replaced by a new one because the system restarted after a run wrote to
-   * it without syncing: that run (e.g. "process 1234", see `unsyncedRun`; instead of `replaced`
-   * when it was damaged as well)
-   */
-  unsynced?: string
 }
 
 /**
@@ -1278,36 +1137,22 @@ export interface CacheRunStart {
  * query workers use them): reverts what was written and never committed, then logs this run's
  * writes until `commitCacheRun`. A damaged database (recorded by a thread that found it damaged,
  * or it can't be opened or reverted because it is) is deleted first and created again: the run's
- * other threads don't use it yet. So is a database whose unsynced marker is of another boot of the
- * system, and `deleteUnsynced` then deletes what else that run wrote (bootstrap: the nodes …)
- * before this run's marker replaces that one. (A process running next to this one keeps the
- * deleted file, as when bootstrap deletes the caches.) The unsynced marker of this run is on disk
- * before its first write is (see `finishCacheRun`). Returns what the caller reports (once
- * gatsby-config's reporter is set up).
+ * other threads don't use it yet. (A process running next to this one keeps the deleted file, as
+ * when bootstrap deletes the caches.) Returns what the caller reports (once gatsby-config's
+ * reporter is set up).
  */
-export function startCacheRun(deleteUnsynced?: () => void): CacheRunStart {
+export function startCacheRun(): CacheRunStart {
   // (the query workers of an earlier build in this process are gone)
   sharedWithWorkers = false
-  finishedRun = undefined
   let damage = recordedDamage(cacheRoot)
-  // (also when a damage marker has the database deleted anyway: what else that run wrote goes too)
-  const unsynced = unsyncedRun(cacheRoot)
-  if (damage === undefined && unsynced === undefined) {
-    markUnsynced(cacheRoot)
+  if (damage === undefined) {
     try {
       return { reverted: beginRun(getBackend(cacheRoot, false)) }
     } catch (e) {
       damage = errorMessage(e)
     }
   }
-  const deleted = deleteDatabase(
-    cacheRoot,
-    damage ?? `${unsynced} wrote to it without syncing, and the system has restarted since`,
-  )
-  // (a marker of another boot stays until what that run wrote is deleted: when the database could
-  // not be deleted, or the process ends before `deleteUnsynced` did, the next start tries again)
-  if (deleted && unsynced !== undefined) deleteUnsynced?.()
-  if (deleted || unsynced === undefined) markUnsynced(cacheRoot)
+  const deleted = deleteDatabase(cacheRoot, damage)
   const backend = getBackend(cacheRoot, false)
   let reverted = 0
   try {
@@ -1320,8 +1165,7 @@ export function startCacheRun(deleteUnsynced?: () => void): CacheRunStart {
       warnRunFailure(e)
     }
   }
-  if (!deleted) return { reverted }
-  return unsynced !== undefined ? { reverted, unsynced } : { reverted, replaced: damage }
+  return deleted ? { reverted, replaced: damage } : { reverted }
 }
 
 /**
@@ -1409,40 +1253,4 @@ export function closeCaches() {
   backends.clear()
   // (a new connection can't tell what other connections committed in the meantime)
   lruGeneration++
-}
-
-/**
- * Ends the run that `startCacheRun` started in this process (main thread, once the query workers
- * are gone: at the end of `gatsby build` and of develop, and when the process exits): closes the
- * database (the last connection writes the WAL into the database file and deletes it), writes it
- * through to the disk, then what `syncNodes` writes through (the node store's files), and removes
- * the unsynced marker (only this process's: a process that started a run later removes its own).
- * Returns whether the run's writes are on disk. The marker stays when another connection still has
- * the database open (a query worker that is still running, another process: the WAL is still there,
- * and it may go on writing) or a file could not be synced: then the next start deletes the database
- * if the system went down meanwhile. (Not synced while connections are open: closing a descriptor of
- * the database file drops the locks SQLite holds on it in this process. Nor with a checkpoint under
- * synchronous = NORMAL: it syncs nothing when earlier checkpoints copied everything already.)
- * When the process goes on to use the caches (the programmatic API), the marker is written again,
- * and later writes are logged as before: `getBackend`.
- */
-export function finishCacheRun(syncNodes?: () => void): boolean {
-  const rootDir = unsyncedRoot
-  if (rootDir === undefined) return false
-  unsyncedRoot = undefined
-  finishedRun = { rootDir, run: backends.get(rootDir)?.run }
-  closeCaches()
-  const file = path.join(rootDir, DATABASE)
-  try {
-    if (fs.existsSync(`${file}-wal`)) return false
-    // (not a directory in its place: entries kept in memory)
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) syncFile(file)
-    syncNodes?.()
-    syncDirectory(rootDir)
-    if (readUnsynced(rootDir)?.pid === process.pid)
-      fs.rmSync(path.join(rootDir, UNSYNCED_MARKER), { force: true })
-  } catch {
-    return false
-  }
-  return true
 }

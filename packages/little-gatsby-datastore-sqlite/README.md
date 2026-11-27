@@ -70,6 +70,4 @@ database. The stores are compared in the [root README](../../README.md#large-sit
 - The database is a cache. It is rebuilt when little-gatsby's cache is invalidated (which includes a
   build on another runtime or Node.js major version) and when the schema version changes. Nodes of a
   run that did not finish (a crash, Ctrl+C while sourcing) are not restored: the next run starts
-  empty instead of trusting a half-written state. It is written with `synchronous = OFF`; `sync()`
-  writes it through to the disk when the run ends (little-gatsby calls it at the end of a build,
-  when develop stops and when the process exits).
+  empty instead of trusting a half-written state.

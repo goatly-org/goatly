@@ -3,7 +3,7 @@ import http from "node:http"
 import path from "node:path"
 import sirv from "sirv"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
-import { bootstrap, finishRun, persistState } from "../bootstrap"
+import { bootstrap, persistState } from "../bootstrap"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { graphqlEnvFile } from "../query/graphql-env"
@@ -719,12 +719,8 @@ export async function develop(options: DevelopOptions) {
       // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
       // settled state: nodes of a refresh still running would be restored half-transformed (not
       // kept: the next start reverts the session's plugin cache writes)
-      if (!refreshing && activeSourcing === 0 && cascadeIdle()) {
-        await persistState()
-        // through to the disk (while a refresh still runs, only when the process exits: it may
-        // still write)
-        finishRun()
-      } else
+      if (!refreshing && activeSourcing === 0 && cascadeIdle()) await persistState()
+      else
         reporter.warn(
           "Data was still being refreshed: this session's nodes and caches are not kept",
         )

@@ -7,7 +7,6 @@ import {
   closeCaches,
   commitCacheRun,
   DATABASE_FILES,
-  finishCacheRun,
   getCache,
   openPluginCache,
   replacedMessage,
@@ -252,31 +251,12 @@ function deleteOrphanSitePages() {
     )
 }
 
-/** `finishRun` is registered to run when the process exits */
-let finishOnExit = false
-
-/**
- * Ends the run (main thread, once the query workers are gone): writes what it wrote to the plugin
- * cache and the node store through to the disk, and then removes the plugin cache's unsynced marker
- * (`finishCacheRun`; both are written without fsync). At the end of `gatsby build` and of develop,
- * and when the process exits (a failed build, process.exit() in a plugin …). After an OS crash or a
- * power loss before that, the next start deletes the cache (the plugin cache, .cache/data and the
- * pages' state): it may be damaged, or the plugin cache ahead of the nodes.
- */
-export function finishRun() {
-  finishCacheRun(() => getDataStore().sync?.())
-}
-
-/** Deletes the given entries of `.cache`. */
-function deleteEntries(cacheDir: string, entries: string[]) {
-  for (const sub of entries) fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
-}
-
 /** Deletes the plugin caches (`cache`, `getCache`) and the given other entries of `.cache`. */
 function deleteCaches(cacheDir: string, other: string[] = []) {
   // (the plugin cache database is open: close it before deleting it)
   closeCaches()
-  deleteEntries(cacheDir, [...other, "caches", ...DATABASE_FILES])
+  for (const sub of [...other, "caches", ...DATABASE_FILES])
+    fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
   // (the run's log was deleted with the database: the run starts again in the new one)
   startCacheRun()
@@ -423,29 +403,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState), except those of gatsby build's query workers and of
   // its queries in the main thread (withPermanentCacheWrites). A damaged database is replaced
-  // here, before plugins and query workers use it, and so is one that a run wrote to without
-  // syncing before the system restarted (see finishRun). The rest of the cache goes with that one
-  // (like after a changed cache key): the node store's files, cache.directory's and the pages'
-  // state (html-state.json: their files in public/ may be torn) were not synced either. (Right
-  // away: the marker of that run stays until they are deleted, also when this run fails early.)
-  const { reverted, replaced, unsynced } = startCacheRun(() =>
-    deleteEntries(cacheDir, ["data", "caches", "html-state.json"]),
-  )
-  if (!finishOnExit) {
-    finishOnExit = true
-    // (also after a failed build or process.exit() in a plugin; not on a signal that kills the
-    // process, after which the next start in this boot still trusts the files: the OS has them)
-    process.on("exit", finishRun)
-  }
+  // here, before plugins and query workers use it.
+  const { reverted, replaced } = startCacheRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
   // (reported once gatsby-config's reporter transports are set)
   if (replaced !== undefined) reporter.warn(replacedMessage(replaced))
-  if (unsynced !== undefined)
-    reporter.warn(
-      `The cache is deleted: ${unsynced} wrote to it without syncing to disk, and the system has restarted since (e.g. a crash or power loss while it ran), so it could be damaged, or the plugin cache ahead of the saved nodes. Nodes are sourced, plugins compute what they had cached and pages are rendered again.`,
-    )
   if (coreUtilsDamage !== undefined)
     reporter.warn(
       `gatsby-core-utils' database of downloaded files was damaged and has been deleted, remote files are downloaded again: ${coreUtilsDamage}`,
@@ -473,9 +437,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.info(
       "We've detected an incomplete cache (public is missing or empty) – deleting the cache",
     )
-  if (keyChanged || cacheIncomplete) deleteCaches(cacheDir, ["data"])
-  // (after an OS crash or a power loss while a run wrote to it: deleted by startCacheRun)
-  const cacheDeleted = keyChanged || cacheIncomplete || unsynced !== undefined
+  const cacheDeleted = keyChanged || cacheIncomplete
+  if (cacheDeleted) deleteCaches(cacheDir, ["data"])
   // like Gatsby, for both commands: develop writes nothing to public/, and an empty public/ would
   // delete the cache on every start. (after the deletion, so a run that stops before it still finds
   // the cache incomplete)
@@ -484,8 +447,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // a store without load() starts empty on every run, and the plugin caches are kept for it (the
   // rule below needs load()): e.g. a source plugin's sync token then makes it fetch only what
   // changed since. Only when an earlier run's caches are kept: not on a fresh or cleaned .cache,
-  // nor after a changed cache key, an incomplete cache, an unclean shutdown or a damaged database
-  // deleted them.
+  // nor after a changed cache key, an incomplete cache or a damaged database deleted them.
   if (!ds.load && pluginCacheExisted && !cacheDeleted && replaced === undefined)
     reporter.warn(
       `The datastore${ds.name ? ` "${ds.name}"` : ""} does not restore nodes (no load()), but ` +
@@ -494,7 +456,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
         "default logfile store or SQLite) or run `gatsby clean` before each run.",
     )
   const cacheRestored =
-    previousKey === cacheKey && !cacheDeleted && ds.load ? await ds.load() : false
+    previousKey === cacheKey && !cacheIncomplete && ds.load ? await ds.load() : false
   // A store that keeps nodes restored none (the run that wrote the plugin caches did not persist
   // its nodes, or the cache key is missing): the plugin caches go too. They may describe nodes that
   // are gone, e.g. a source plugin's sync token makes it fetch only what changed since. (Gatsby

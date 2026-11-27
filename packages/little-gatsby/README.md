@@ -417,16 +417,7 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   the memory of the thread that made them, which reads them back (up to 32 MB per thread, misses
   beyond). When it can't be opened for another reason (permissions, a directory in its place), the
   entries are kept in memory and the page queries run in the main thread, with a warning on every run
-  until the cause is fixed. It is written without fsync (`synchronous = OFF`, like the node files): a
-  run marks its writes as unsynced (`caches.sqlite.unsynced`, with the system's boot) until it ends
-  and has synced the plugin cache and the node files, and a start that finds the mark of a run from
-  before a reboot (an OS crash or power loss while it ran) deletes the cache before any plugin runs
-  (the plugin cache with `cache.directory`, `.cache/data`: the nodes, and the state of the rendered
-  pages: all pages are rendered again), with a warning. A build stopped with Ctrl+C or killed leaves
-  the mark too: the next run in the same boot keeps the cache. `public/` and the files plugins write
-  to `cache.directory` (e.g. gatsby-core-utils' downloads) are not synced when a run ends (the
-  deletion keeps `public/`). A lookup also checks that the row it found is its key's (another
-  entry's row, from an index page older than the table's, counts as damage).
+  until the cause is fixed.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose
@@ -533,9 +524,7 @@ the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache sto
 run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
 [Node datastore](#node-datastore)). What `gatsby build`'s query workers write (also in their
 `onPluginInit` and `createSchemaCustomization`) and what its static and page queries write in the
-main thread is permanent once written. After an OS crash or power loss during a run, the next start
-deletes the cache instead (the plugin caches and the nodes): the run's last writes, or the nodes they
-belong with, may not have reached the disk.
+main thread is permanent once written.
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -893,36 +882,27 @@ Things to know about the logfile store. All but the last apply to the SQLite sto
   where nodes are created and deleted, gets plain arrays.
 - The files are a cache. Only `persist()` changes the persisted state: a run that did not persist (a
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
-  little-gatsby's cache is invalidated and when the format version changes. The files are written
-  without fsync; the store's `sync()` writes them through to the disk when the run ends (at the end of
-  a build, when develop stops, and when the process exits). After an OS crash or power loss during a
-  run, the next start deletes them with the plugin caches: some records may not have reached the disk,
-  and the logfile store checks that its index is complete and the data file long enough, not the
-  records themselves.
+  little-gatsby's cache is invalidated and when the format version changes.
 
-When a store restores no nodes (before its first `persist()`, and with the SQLite store after a run
-that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they may
-describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their nodes
-again too. A run's plugin cache writes become permanent when the nodes are next persisted (also with
-a store without `persist()`, at the same points); what a run wrote after it last persisted its nodes
-(a failed build, a crash, develop stopped during a refresh) is reverted at the next start (after an
-OS crash or power loss during the run, the plugin caches and the nodes are deleted, see
-[Why it is faster](#why-it-is-faster)), so the plugin caches match the nodes that are restored,
-except what `gatsby build`'s query workers write (also while they start) and what its static and
-page queries write in the main thread: that is permanent once written (a key the run wrote earlier,
-e.g. in `createPages`, still goes back to its state before the run). Sourcing is over when they run,
-and query workers can't change nodes. Resolvers write memos of node contents
-(gatsby-transformer-remark keys its ASTs and HTML by content digest and checks the digests of the
-files they used), which must hold up in a later run whose nodes changed anyway, so the rebuild after
-a failed build doesn't transform those nodes again. (What else the main thread writes while it runs
-queries is kept too, e.g. a Vite plugin's writes while bundling.) In `gatsby develop`, the queries'
-writes are reverted like the others: a refresh can source nodes while they run. A datastore without
-`load()` (e.g. a custom in-memory store) starts empty on every run while the plugin caches are kept,
-so source plugins that keep a sync token in their cache can miss content. little-gatsby warns when
-such a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
-`gatsby clean` before each run. A store's `sync()` (optional, synchronous) writes what it persisted
-through to the disk when the run ends; a store without it is taken to be on disk once `persist()`
-resolved.
+When a store restores no nodes (before its first `persist()`, and with the SQLite store
+after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
+may describe nodes that are gone, e.g. a source plugin's sync token. Plugins then transform their
+nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
+(also with a store without `persist()`, at the same points); what a run wrote after it last
+persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
+next start, so the plugin caches match the nodes that are restored, except what `gatsby build`'s
+query workers write (also while they start) and what its static and page queries write in the main
+thread: that is permanent once written (a key the run wrote earlier, e.g. in `createPages`, still
+goes back to its state before the run). Sourcing is over when they run, and query workers can't
+change nodes. Resolvers write memos of node contents (gatsby-transformer-remark keys its ASTs and
+HTML by content digest and checks the digests of the files they used), which must hold up in a later
+run whose nodes changed anyway, so the rebuild after a failed build doesn't transform those nodes
+again. (What else the main thread writes while it runs queries is kept too, e.g. a Vite plugin's
+writes while bundling.) In `gatsby develop`, the queries' writes are reverted like the others: a
+refresh can source nodes while they run. A datastore without `load()` (e.g. a custom in-memory
+store) starts empty on every run while the plugin caches are kept, so source plugins that keep a
+sync token in their cache can miss content. little-gatsby warns when such a run finds the plugin
+caches of an earlier run. Use a store that restores its nodes or run `gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 
