@@ -18,6 +18,7 @@ import {
 import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
 import { readsOwnFieldOnly, trackInlineObjects } from "./inline-objects"
+import { detachString, detachValue } from "../utils/strings"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 
@@ -472,8 +473,62 @@ interface CacheEntry {
   deps?: QueryDependencies
 }
 
+const MAX_RESULT_CACHE = 1000
+/**
+ * list items (nodes or ids) of all results of a result cache: results whose filter has a value of
+ * one page (e.g. `id: { ne: $id }`) are lists of almost every node, one per page
+ */
+const MAX_RESULT_ITEMS = 4_000_000
+
+/**
+ * Results cached by key, at most MAX_RESULT_CACHE of them and MAX_RESULT_ITEMS list items in all
+ * (each is a list of up to all nodes of its types): the least recently used ones are evicted.
+ */
+class ResultCache<V> {
+  private readonly entries = new Map<string, { value: V; items: number }>()
+  private items = 0
+
+  get size() {
+    return this.entries.size
+  }
+
+  get(key: string): V | undefined {
+    return this.entries.get(key)?.value
+  }
+
+  /** the entry is now the most recently used */
+  touch(key: string) {
+    const entry = this.entries.get(key)
+    if (!entry) return
+    this.entries.delete(key)
+    this.entries.set(key, entry)
+  }
+
+  /** `items`: the length of the result's list */
+  set(key: string, value: V, items: number) {
+    this.delete(key)
+    if (items > MAX_RESULT_ITEMS) return
+    this.entries.set(key, { value, items })
+    this.items += items
+    while (this.entries.size > MAX_RESULT_CACHE || this.items > MAX_RESULT_ITEMS)
+      this.delete(this.entries.keys().next().value!)
+  }
+
+  delete(key: string) {
+    const entry = this.entries.get(key)
+    if (!entry) return
+    this.entries.delete(key)
+    this.items -= entry.items
+  }
+
+  clear() {
+    this.entries.clear()
+    this.items = 0
+  }
+}
+
 const indexCache = new Map<string, { version: number; index: Map<unknown, Node[]> }>()
-const resultCache = new Map<string, CacheEntry>()
+const resultCache = new ResultCache<CacheEntry>()
 const viewCache = new WeakMap<object, Map<string, any>>()
 
 /**
@@ -492,18 +547,6 @@ function shared<T>(key: string, compute: () => Promise<T>): Promise<T> {
 }
 /** dependencies collected while materializing a (cached) view */
 const viewDeps = new WeakMap<object, QueryDependencies>()
-const MAX_RESULT_CACHE = 1000
-
-/** a cached result, now the most recently used (the least recently used ones are evicted) */
-function touch<K, V>(cache: Map<K, V>, key: K, value: V) {
-  cache.delete(key)
-  cache.set(key, value)
-}
-function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
-  cache.delete(key)
-  if (cache.size >= MAX_RESULT_CACHE) cache.delete(cache.keys().next().value!)
-  cache.set(key, value)
-}
 
 /**
  * `keepSlimNodes`: the slim nodes of unchanged types stay (e.g. from createPages for the page
@@ -572,6 +615,12 @@ interface Indexable {
 
 /** `in` lists longer than this are filtered by a scan */
 const MAX_INDEXED_IN = 1000
+/**
+ * Lazy stores: an indexed `eq` with more matches than this takes them from the projections of all
+ * nodes (one streaming scan per view set, of slim nodes when the type has them), like an `in`:
+ * loading them would decode most of the type's whole nodes for every page that starts meanwhile.
+ */
+const MAX_EQ_CANDIDATES = 256
 
 const isPrimitive = (v: unknown) =>
   typeof v === "string" || typeof v === "number" || typeof v === "boolean"
@@ -594,6 +643,35 @@ function findIndexable(
     findIndexableOp(filter, type, [], schema, "eq") ??
     (needsResolve ? undefined : findIndexableOp(filter, type, [], schema, "in"))
   )
+}
+
+/** every indexable `eq` of the filter (see findIndexableOp) */
+function findIndexableEqs(
+  filter: any,
+  type: GraphQLNamedType,
+  prefix: string[],
+  schema: GraphQLSchema,
+  out: Indexable[] = [],
+): Indexable[] {
+  const fields = fieldsOf(type)
+  if (!fields || !filter) return out
+  const possible = isInterfaceType(type)
+    ? (schema.getPossibleTypes(type) as readonly GraphQLNamedType[])
+    : []
+  for (const [key, value] of Object.entries(filter)) {
+    if (value == null || typeof value !== "object") continue
+    const def = fields[key]
+    if (!def || hasCustomResolver(def)) continue
+    if (possible.some((t) => fieldsOf(t)?.[key] && hasCustomResolver(fieldsOf(t)![key]!))) continue
+    const named = getNamedType(def.type)
+    if (isLeafType(named)) {
+      const operand = (value as any).eq
+      if (operand !== undefined && operand !== null && typeof operand !== "object")
+        out.push({ op: "eq", path: [...prefix, key], values: [operand] })
+    } else if (!("elemMatch" in value) && isObjectType(named))
+      findIndexableEqs(value, named, [...prefix, key], schema, out)
+  }
+  return out
 }
 
 function findIndexableOp(
@@ -779,7 +857,7 @@ async function runQueryInternal(
   // a cached result first: building the candidate list is O(nodes)
   const cached = resultCache.get(cacheKey)
   if (cached && cached.version === dataVersion) {
-    touch(resultCache, cacheKey, cached)
+    resultCache.touch(cacheKey)
     return { nodes: cached.value, deps: cached.deps }
   }
   // (a single-node query without a sort stops at the first match: its result is not the list's)
@@ -884,7 +962,7 @@ async function sortAndFilter(
   }
 
   const result = pairs.map((p) => p.node)
-  if (cacheKey) remember(resultCache, cacheKey, { version, value: result, deps })
+  if (cacheKey) resultCache.set(cacheKey, { version, value: result, deps }, result.length)
   return { nodes: result, deps }
 }
 
@@ -1061,6 +1139,15 @@ export function nodesByIds(ids: readonly string[]): Node[] {
   return nodes.filter((n): n is Node => !!n)
 }
 
+/** nodes for ids, in the order of `ids` (undefined: missing) */
+function nodesAt(ids: readonly string[]): Array<Node | undefined> {
+  if (!ids.length) return []
+  const ds = getDataStore()
+  return typeof ds.getNodesByIds === "function"
+    ? ds.getNodesByIds(ids)
+    : ids.map((id) => ds.getNode(id))
+}
+
 const lazyIndexCache = new Map<string, { stamp: string; index: Map<unknown, string[]> }>()
 type LazyViews = {
   /** like result cache entries: `dataStamp()` with resolvers, `typesStamp()` for projections */
@@ -1069,6 +1156,8 @@ type LazyViews = {
   /** the full scan in progress (concurrent queries wait for it) */
   scanning?: Promise<void>
   views: Map<string, { view: any; counter: number }>
+  /** what the views' resolvers read, one object per distinct set (see internDeps) */
+  deps?: Map<string, QueryDependencies>
   /**
    * The views of a complete set in insertion order (the type's ids, or by counter for several
    * types): the candidates of unindexed queries without a lookup and an object per node.
@@ -1081,16 +1170,25 @@ type ViewList = {
   /** field path → value → positions of the views with it (`in` filters, built when needed) */
   indexes?: Map<string, Map<unknown, number[]>>
   /**
+   * sort (JSON) → the positions of all views in that order, and the rank of each position: queries
+   * of one page each (e.g. `id: { ne: $id }` sorted by date) filter in this order instead of
+   * sorting what matched (built when needed)
+   */
+  orders?: Map<string, SortOrder>
+  /**
    * What the resolvers read to materialize all views (`viewsDeps`), computed once: a complete
    * set's views never change (null: none). Shared by the results: read-only.
    */
   deps?: QueryDependencies | null
 }
+/** positions of a view list in a sort order: `order[i]` is the i-th, `rank[k]` the place of k */
+type SortOrder = { order: Uint32Array; rank: Uint32Array }
 const lazyViewCache = new Map<string, LazyViews>()
-const lazyResultCache = new Map<
-  string,
-  { stamp: string; ids: string[]; deps?: QueryDependencies }
->()
+const lazyResultCache = new ResultCache<{
+  stamp: string
+  ids: string[]
+  deps?: QueryDependencies
+}>()
 const MAX_LAZY_VIEW_SETS = 32
 
 export function clearLazyQueryCaches() {
@@ -1131,7 +1229,7 @@ function lazyIdsEntry(typeNames: string[]): LazyIds {
     const all: Array<{ id: string; counter: number }> = []
     for (const t of typeNames) {
       for (const node of ds.iterateNodesByType(t))
-        all.push({ id: node.id, counter: node.internal.counter ?? 0 })
+        all.push({ id: detachString(node.id), counter: node.internal.counter ?? 0 })
     }
     ids = all.sort((a, b) => a.counter - b.counter).map((e) => e.id)
   }
@@ -1151,8 +1249,12 @@ function lazyPositions(typeNames: string[]): Required<LazyIds> {
 // slim nodes: one scan of a type for all its view sets and indexes
 // ---------------------------------------------------------------------------
 
-/** top-level strings from this length on are left out of slim nodes (e.g. a post's HTML) */
-const SLIM_OMIT_LENGTH = 1024
+/**
+ * Top-level fields of about this size or more are left out of slim nodes: strings of 1,024
+ * characters or more (e.g. a post's HTML) and objects or lists that large (e.g. rich text as JSON,
+ * a list of images).
+ */
+const SLIM_OMIT_BYTES = 16 + 2 * 1024
 /** slim sets of a thread take at most about this much memory (estimated), else types are scanned */
 let SLIM_BUDGET = slimBudgetMb(process.env.LITTLE_GATSBY_SLIM_NODES_MB) * 1024 * 1024
 function slimBudgetMb(value: string | undefined): number {
@@ -1161,6 +1263,16 @@ function slimBudgetMb(value: string | undefined): number {
 }
 /** fields the engine reads from every node it gets: never left out */
 const SLIM_KEEP = new Set(["id", "parent", "children", "internal"])
+
+/**
+ * Query workers: slim nodes take a tenth of the worker's heap (`heapMb`, its budget or limit),
+ * 128–512 MB, unless LITTLE_GATSBY_SLIM_NODES_MB is set. A type over the budget costs more than its
+ * slim nodes would: each of its view sets and indexes decodes every whole node of the type.
+ */
+export function setSlimNodesHeap(heapMb: number) {
+  if (process.env.LITTLE_GATSBY_SLIM_NODES_MB !== undefined || !(heapMb > 0)) return
+  SLIM_BUDGET = Math.min(512, Math.max(128, Math.round(heapMb / 10))) * 1024 * 1024
+}
 
 /** (tests) the memory for slim nodes in bytes */
 export function setSlimNodesBudget(bytes: number) {
@@ -1205,6 +1317,36 @@ function approxSize(value: unknown, depth = 0): number {
   return size
 }
 
+/**
+ * approxSize without its depth limit, up to `limit`: whether a field is large (e.g. rich text as
+ * nested JSON, whose content approxSize counts as 64 bytes per object from depth 5 on)
+ */
+function sizeUpTo(value: unknown, limit: number): number {
+  if (typeof value === "string") return 16 + value.length * 2
+  if (value === null || typeof value !== "object") return 8
+  let size = 0
+  const stack: unknown[] = [value]
+  while (stack.length && size < limit) {
+    const v = stack.pop()
+    if (typeof v === "string") size += 16 + v.length * 2
+    else if (v === null || typeof v !== "object") size += 8
+    else if (Array.isArray(v)) {
+      size += 32
+      for (const item of v) {
+        if ((size += 8) >= limit) break
+        stack.push(item)
+      }
+    } else {
+      size += 32
+      for (const k in v) {
+        if ((size += 24) >= limit) break
+        stack.push((v as any)[k])
+      }
+    }
+  }
+  return size
+}
+
 function slimSetOf(type: string): SlimSet | undefined {
   const stamp = typesStamp([type])
   const cached = slimSets.get(type)
@@ -1232,13 +1374,20 @@ function slimSetOf(type: string): SlimSet | undefined {
     let size = 96
     for (const key in node) {
       const value = (node as any)[key]
-      if (typeof value === "string" && value.length >= SLIM_OMIT_LENGTH && !SLIM_KEEP.has(key))
-        (omitted ??= []).push(key)
-      else size += 24 + approxSize(value)
+      if (SLIM_KEEP.has(key)) {
+        size += 24 + approxSize(value)
+        continue
+      }
+      const bytes = sizeUpTo(value, SLIM_OMIT_BYTES)
+      if (bytes >= SLIM_OMIT_BYTES) (omitted ??= []).push(key)
+      else size += 24 + bytes
     }
     if (omitted) {
+      // (copies: the decoded node's strings would keep its string blocks alive – with the strings
+      // of the fields left out, see detachString)
       slim = {}
-      for (const key in node) if (!omitted.includes(key)) slim[key] = (node as any)[key]
+      for (const key in node)
+        if (!omitted.includes(key)) slim[key] = detachValue((node as any)[key])
       set.omitted.set(set.nodes.length, omitted)
     }
     set.bytes += size
@@ -1259,7 +1408,7 @@ function slimSetOf(type: string): SlimSet | undefined {
       })
       return undefined
     }
-    set.ids.push(node.id)
+    set.ids.push(slim.id)
     set.nodes.push(slim)
   }
   slimBytes += set.bytes
@@ -1321,14 +1470,16 @@ function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> 
   for (const t of typeNames) {
     for (const node of scanNodes(t, heads)) {
       const v = getValueAt(node, path)
+      // (copies: the index outlives the nodes, see detachString)
+      let id: string | undefined
       for (const value of Array.isArray(v) ? new Set(v) : [v]) {
         if (value === undefined || value === null) continue
         let bucket = index.get(value)
         if (!bucket) {
           bucket = []
-          index.set(value, bucket)
+          index.set(typeof value === "string" ? detachString(value) : value, bucket)
         }
-        bucket.push(node.id)
+        bucket.push((id ??= detachString(node.id)))
       }
     }
   }
@@ -1342,10 +1493,17 @@ function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> 
   return index
 }
 
-/** a copy of the parts of `value` the field tree needs (small, unlike the node) */
+/**
+ * a copy of the parts of `value` the field tree needs (small, unlike the node). Its strings are
+ * copies (detachString): views outlive the nodes they were made of, and a decoded node's strings
+ * would keep the node's string blocks alive.
+ */
 function project(value: any, tree: FieldTree | null): any {
-  if (!tree || value === null || typeof value !== "object" || value instanceof Date) return value
+  if (typeof value === "string") return detachString(value)
+  if (value === null || typeof value !== "object" || value instanceof Date) return value
   if (Array.isArray(value)) return value.map((v) => project(v, tree))
+  // (a leaf with an object value, e.g. a JSON field)
+  if (!tree) return detachValue(value)
   const out: Record<string, unknown> = {}
   for (const [key, sub] of tree) if (key in value) out[key] = project(value[key], sub)
   return out
@@ -1389,14 +1547,24 @@ async function lazyViews(
     trackInlineObjects(node)
     // only the filter/sort values are kept (materialize copies whole nodes)
     const view = project(await materialize(node, concrete, tree, viewRc), tree)
-    if (collected.size && view !== null && typeof view === "object") viewDeps.set(view, collected)
+    if (collected.size && view !== null && typeof view === "object")
+      viewDeps.set(view, internDeps((entry!.deps ??= new Map()), collected))
     return view
   }
   const views = entry.views
   if (ids) {
+    // (keyed by the ids asked for – e.g. an index's copies –, not by strings of the decoded nodes)
     const missing = ids.filter((id) => !views.has(id))
-    for (const node of nodesByIds(missing))
-      views.set(node.id, { view: await viewOf(node), counter: node.internal.counter ?? 0 })
+    // (a chunk of whole nodes at a time)
+    for (let start = 0; start < missing.length; start += 64) {
+      const chunk = missing.slice(start, start + 64)
+      const found = nodesAt(chunk)
+      for (let i = 0; i < chunk.length; i++) {
+        const node = found[i]
+        if (node)
+          views.set(chunk[i]!, { view: await viewOf(node), counter: node.internal.counter ?? 0 })
+      }
+    }
     return entry
   }
   if (entry.scanning) {
@@ -1410,9 +1578,17 @@ async function lazyViews(
       const batch: Promise<void>[] = []
       for (const node of scanNodes(t, heads)) {
         if (views.has(node.id)) continue
+        // (copies of the node's strings: the views outlive it, see detachString)
+        const id = detachString(node.id)
+        const counter = node.internal.counter ?? 0
+        // projections at once: a pending view would keep its whole node until the batch is done
+        if (!needsResolve) {
+          views.set(id, { view: project(node, tree), counter })
+          continue
+        }
         batch.push(
           viewOf(node).then((view) => {
-            views.set(node.id, { view, counter: node.internal.counter ?? 0 })
+            views.set(id, { view, counter })
           }),
         )
         // resolvers may be async: bounded concurrency keeps memory flat
@@ -1456,7 +1632,7 @@ async function runLazyQueryIds(
   const cacheKey = resultKey(type, typeNames, filter, sorts)
   const cached = cacheKey !== undefined ? lazyResultCache.get(cacheKey) : undefined
   if (cached && cached.stamp === stamp) {
-    touch(lazyResultCache, cacheKey!, cached)
+    lazyResultCache.touch(cacheKey!)
     return { ids: cached.ids, deps: cached.deps }
   }
   const compute = () =>
@@ -1477,14 +1653,26 @@ async function computeLazyQueryIds(
   const filter = args.query?.filter
   const sorts = normalizeSort(args.query?.sort)
   const hasFilter = !!filter && Object.keys(filter).length > 0
-  const indexable = hasFilter ? findIndexable(filter, type, rc.schema, needsResolve) : undefined
+  let indexable = hasFilter ? findIndexable(filter, type, rc.schema, needsResolve) : undefined
   // An `in` takes its candidates from the projections of all nodes (one scan, like an unindexed
   // query): many candidates (e.g. a tag's posts) would otherwise be loaded node by node after the
-  // index scan, for every value. An `eq` (e.g. one slug per page) loads its few candidates.
-  const candidates =
-    indexable?.op === "eq"
-      ? (lazyIndex(typeNames, indexable.path).get(indexable.values[0]) ?? [])
-      : undefined
+  // index scan, for every value. An `eq` (e.g. one slug per page) loads its few candidates – the
+  // most selective `eq` of the filter (e.g. the slug, not a locale that comes first); one with many
+  // (e.g. `published: { eq: true }`) is like an `in`.
+  let candidates: string[] | undefined
+  if (indexable?.op === "eq") {
+    candidates = lazyIndex(typeNames, indexable.path).get(indexable.values[0]) ?? []
+    if (candidates.length > MAX_EQ_CANDIDATES)
+      for (const eq of findIndexableEqs(filter, type, [], rc.schema)) {
+        if (eq.path.join(".") === indexable.path.join(".")) continue
+        const ids = lazyIndex(typeNames, eq.path).get(eq.values[0]) ?? []
+        if (ids.length < candidates.length) {
+          candidates = ids
+          indexable = eq
+        }
+      }
+    if (candidates.length > MAX_EQ_CANDIDATES) candidates = undefined
+  }
   const entry = await lazyViews(typeNames, type, tree, needsResolve, rc, candidates)
   let list: ViewList
   let positions: ArrayLike<number> | undefined
@@ -1504,9 +1692,29 @@ async function computeLazyQueryIds(
       ? listDeps(list)
       : viewsDeps(list.views)
     : undefined
-  const ids = filterAndSort(list.views, type, filter, sorts, positions).map((k) => list.ids[k]!)
-  if (cacheKey !== undefined) remember(lazyResultCache, cacheKey, { stamp, ids, deps })
+  const order = list === entry.list && sorts.length ? sortOrder(list, sorts) : undefined
+  const ids = filterAndSort(list.views, type, filter, sorts, positions, order).map(
+    (k) => list.ids[k]!,
+  )
+  if (cacheKey !== undefined) lazyResultCache.set(cacheKey, { stamp, ids, deps }, ids.length)
   return { ids, deps }
+}
+
+/**
+ * One QueryDependencies per distinct set of what views' resolvers read: the views of a set mostly
+ * read the same few nodes (e.g. 200 authors of 50k posts), and an id read from a decoded node would
+ * keep the node's string block alive (see detachString) – the kept ids are copies.
+ */
+function internDeps(pool: Map<string, QueryDependencies>, deps: QueryDependencies) {
+  const key = `${[...deps.nodes].sort().join("\0")}\u0001${[...deps.connections].sort().join("\0")}`
+  let shared = pool.get(key)
+  if (!shared) {
+    shared = new QueryDependencies()
+    for (const id of deps.nodes) shared.addNode(detachString(id))
+    for (const type of deps.connections) shared.addConnection(type)
+    pool.set(key, shared)
+  }
+  return shared
 }
 
 /** the views of a view set in insertion order */
@@ -1567,20 +1775,53 @@ function viewsDeps(views: readonly unknown[]): QueryDependencies | undefined {
   return deps
 }
 
+/** the positions of all views of a (complete) list in the sort's order, computed once per sort */
+function sortOrder(list: ViewList, sorts: SortSpec[]): SortOrder {
+  const key = JSON.stringify(sorts)
+  let sorted = list.orders?.get(key)
+  if (!sorted) {
+    const order = Uint32Array.from(filterAndSort(list.views, undefined, undefined, sorts))
+    const rank = new Uint32Array(order.length)
+    for (let i = 0; i < order.length; i++) rank[order[i]!] = i
+    sorted = { order, rank }
+    ;(list.orders ??= new Map()).set(key, sorted)
+  }
+  return sorted
+}
+
 /**
  * Positions of the views matching the filter (of all views, or of the `candidates`: ascending
- * positions), sorted – ties keep the order of the list, like Gatsby.
+ * positions), sorted – ties keep the order of the list, like Gatsby. With `order` (the views'
+ * positions in the sort's order, see sortOrder) nothing is sorted: the matches are taken in that
+ * order (ties are in list order there, too).
  */
 function filterAndSort(
   views: readonly unknown[],
-  type: GraphQLNamedType,
+  type: GraphQLNamedType | undefined,
   filter: Record<string, any> | undefined,
   sorts: SortSpec[],
   candidates?: ArrayLike<number>,
+  order?: SortOrder,
 ): number[] {
+  const hasFilter = !!filter && Object.keys(filter).length > 0
+  if (order && sorts.length) {
+    const predicate = hasFilter ? compileFilter(filter, type!) : undefined
+    const out: number[] = []
+    if (!candidates) {
+      for (const k of order.order)
+        if (!predicate || (views[k] !== undefined && predicate(views[k]))) out.push(k)
+      return out
+    }
+    for (let c = 0; c < candidates.length; c++) {
+      const k = candidates[c]!
+      if (!predicate || (views[k] !== undefined && predicate(views[k]))) out.push(k)
+    }
+    const { rank } = order
+    return out.sort((a, b) => rank[a]! - rank[b]!)
+  }
   let positions: number[]
-  if (filter && Object.keys(filter).length > 0) {
-    const predicate = compileFilter(filter, type)
+  if (hasFilter) {
+    const predicate = compileFilter(filter, type!)
     positions = []
     const count = candidates ? candidates.length : views.length
     for (let c = 0; c < count; c++) {
