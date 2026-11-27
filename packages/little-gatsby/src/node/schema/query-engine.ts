@@ -1510,6 +1510,8 @@ async function lazyViews(
         view: await viewOf(node),
         counter: node.internal.counter ?? 0,
       })
+    // (shared within the views built now: they are kept, the pool isn't)
+    entry.deps = undefined
     return entry
   }
   if (entry.scanning) {
