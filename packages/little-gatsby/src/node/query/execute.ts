@@ -130,8 +130,10 @@ function fallback(args: Parameters<typeof execute>[0]) {
   return execute(args)
 }
 
+/** graphql-js' isPromise (primitives first: no `then` lookup on their prototype) */
 const isPromise = (value: unknown): value is Promise<unknown> =>
-  typeof (value as any)?.then === "function"
+  ((typeof value === "object" && value !== null) || typeof value === "function") &&
+  typeof (value as any).then === "function"
 
 /**
  * `execute()` of graphql-js for the queries little-gatsby runs (page, static and API queries):

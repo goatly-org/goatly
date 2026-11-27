@@ -41,7 +41,11 @@ function createSelector(by: string, value: unknown): Record<string, any> {
 
 /** what a resolver returns: a value or a promise of one (graphql-js' `isPromise`) */
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return typeof (value as any)?.then === "function"
+  // (primitives first: no `then` lookup on their prototype)
+  return (
+    ((typeof value === "object" && value !== null) || typeof value === "function") &&
+    typeof (value as any).then === "function"
+  )
 }
 
 /**
