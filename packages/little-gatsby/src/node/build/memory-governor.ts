@@ -257,14 +257,18 @@ export function createMemoryGovernor(options: GovernorOptions) {
     /** how many workers to start with (0: none fits – the main thread builds) */
     initialCount(sample: GovernorSample, bundlesReady = false): number {
       const room =
-        sample.availMb - reserveFor(sample.limitMb) - (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
+        sample.availMb -
+        reserveFor(sample.limitMb) -
+        (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
       return clamp(Math.floor(room / (1.25 * options.needMb)), 0, options.maxWorkers)
     },
 
     /** the budget (MB) of a worker that starts now, next to `others` */
     initialBudget(sample: GovernorSample, workers: number, capMb: number, bundlesReady = false) {
       const room =
-        sample.availMb - reserveFor(sample.limitMb) - (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
+        sample.availMb -
+        reserveFor(sample.limitMb) -
+        (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
       return clamp(floor64(room / Math.max(1, workers)), MIN_BUDGET, Math.max(MIN_BUDGET, capMb))
     },
 
@@ -274,7 +278,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const s = assess(input, t, fallRate(t, input.sample.availMb + input.sample.ownMb), peak)
       if (s.zone === "red") return false
       const n = input.workers.filter((w) => !w.retiring).length
-      return s.effectivePoolMb / (n + 1) >= s.needMb || (n === 0 && input.sample.availMb >= s.reserveMb + s.needMb)
+      return (
+        s.effectivePoolMb / (n + 1) >= s.needMb ||
+        (n === 0 && input.sample.availMb >= s.reserveMb + s.needMb)
+      )
     },
 
     step(input: GovernorInput): Decision {

@@ -158,9 +158,37 @@ Memory at these sizes:
 
 - The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
   memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
-- The number of query workers depends on the free memory: each one needs about 512 MB (a custom
-  store that is not shared between threads: about 1.25 × the main thread's heap plus 256 MB). If the
-  configured number doesn't fit, the build uses fewer workers and says so.
+- Query workers follow the memory that is free now, also while other processes on the machine take
+  or give back memory during the build (an adaptive pool, on Node and Bun). Every 250 ms the main
+  thread samples the free memory and adjusts, cheapest first:
+  - each worker's budget, an equal share of what the build may use: a worker measures its heap
+    against it (it drops its caches, sizes its batches and buffers results by it), and a lower
+    budget takes effect after the worker's current batch, without a message;
+  - when memory gets low, the workers' budgets are set to their heaps (they drop their caches);
+  - when it stays too low for them, workers retire: they render what they hold, save their caches
+    and stop;
+  - when memory runs out faster than that (another process takes gigabytes within seconds), the
+    largest worker is stopped at once and its pages are built again (that is no try of theirs);
+  - when memory stayed free for a few seconds and enough pages are left, one more worker starts,
+    up to the configured number (`renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`, or the cores − 1).
+    A worker stopped soon after it started makes the next one wait longer (20 s up to 5 min).
+
+  The build starts as many workers as fit (each needs about 512 MB; a custom store that is not
+  shared between threads: about 1.25 × the main thread's heap plus 256 MB), at least one. It keeps
+  a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
+  `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it). The free memory is measured like the kernel
+  does: on Linux the least of `MemAvailable` and every cgroup level's limit minus its usage, with
+  clean file cache (e.g. the HTML the build writes) counted as free. Only other processes change
+  what the build may use – its own growth doesn't. `--verbose` logs every change.
+  `LITTLE_GATSBY_ADAPTIVE_WORKERS=false` keeps the number of workers and their budgets fixed at
+  the start.
+
+  The 50k-post large profile below with 5 workers in a 6 GB cgroup, while another process took
+  3.5 GB at 1 GB/s for 25 s: the fixed pool ran the cgroup out of memory (the kernel killed the
+  build on Node, the other process on Bun); the adaptive pool built every page (4 → 1 workers, 1.3
+  GB peak). With 3.5 GB taken at the start and given back after 30 s it started 1 worker and grew
+  to 4. On a quiet machine both are the same (48.8 s and 51.8 s of page queries, 2.3 GB peak).
+
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
@@ -169,13 +197,11 @@ Memory at these sizes:
   too, as in plain Node.
   `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
 - Together these limits can be far more than the free memory (5 workers × 4 GB, or × the 6 GB of a
-  `--max-old-space-size=6144`, on a machine with 10 GB free). A query worker whose limit is more
-  than its share of the free memory measures its heap against that share instead (its budget, as on
-  Bun): it waits for the bundles and drops its caches at the same shares of it, long before the
-  machine runs out. The limit stays the ceiling. With `LITTLE_GATSBY_WORKER_HEAP_MB` the workers'
-  limit is their budget. In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post
-  large profile below with 3.2 GB of peak memory; without budgets the build ran out of memory at
-  4.8 GB.
+  `--max-old-space-size=6144`, on a machine with 10 GB free). They are fixed when a worker starts and
+  stay its ceiling; the query workers' budgets stay below them (90%; `LITTLE_GATSBY_WORKER_HEAP_MB`
+  caps them, too). With a fixed pool a worker's budget is its share of the free memory at the start.
+  In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post large profile below with
+  3.2 GB of peak memory; without budgets the build ran out of memory at 4.8 GB.
 - Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
@@ -216,12 +242,13 @@ On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `reso
 worker threads):
 
 - Worker threads get budgets instead: a query worker measures its heap against its budget, so it
-  waits for the bundles and drops its caches at the same shares of it as on Node. The budget is
-  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>`, `LITTLE_GATSBY_HEAP_LIMIT=<MB>` or an equal share of the free
-  memory (without Node's default as the lower bound: the budgets fit into the free memory together).
+  waits for the bundles and drops its caches at the same shares of it as on Node. The adaptive pool
+  sets them as on Node, up to `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`
+  (else up to 4 GB); a fixed pool's budget is one of those or an equal share of the free memory.
   V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
-  no worker runs out of memory on its own: when the system has no memory left, the whole build is
-  killed. Fewer worker threads (`renderWorkers`) need less memory.
+  no worker runs out of memory on its own: the adaptive pool stops workers before the system has no
+  memory left; when it runs out anyway, the kernel kills the whole build (or another process).
+  Fewer worker threads (`renderWorkers`) need less memory.
 - A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
   benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
   variation between runs); with 256 MB, 3% less memory.

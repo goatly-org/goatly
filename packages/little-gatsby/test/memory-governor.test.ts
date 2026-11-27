@@ -20,7 +20,12 @@ const worker = (id: number, more: Partial<WorkerView> = {}): WorkerView => ({
   ...more,
 })
 
-const input = (t: number, availMb: number, workers: WorkerView[], more: Partial<GovernorInput> = {}) =>
+const input = (
+  t: number,
+  availMb: number,
+  workers: WorkerView[],
+  more: Partial<GovernorInput> = {},
+) =>
   ({
     t,
     sample: { availMb, ownMb: 2000, limitMb: 30000, ageMs: 0 },
@@ -38,7 +43,12 @@ describe("memory governor rules", () => {
     expect(g.initialCount({ availMb: 8700, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(5)
     expect(g.initialCount({ availMb: 2900, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(2)
     expect(g.initialCount({ availMb: 1200, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(0)
-    const fixed = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512, reserveMb: 4000 })
+    const fixed = createMemoryGovernor({
+      runtime: "node",
+      maxWorkers: 5,
+      needMb: 512,
+      reserveMb: 4000,
+    })
     // (a reserve the user set: (5000 − 4000 − 512) / 640 = 0)
     expect(fixed.initialCount({ availMb: 5000, ownMb: 600, limitMb: 30000, ageMs: 0 })).toBe(0)
   })
@@ -84,7 +94,15 @@ describe("memory governor rules", () => {
     // (not the one saving its caches, not a page on its last try)
     expect(d.shed).toEqual({ id: 2, own: true })
     // at most one per tick
-    expect(g.step(input(100, 600, ws.filter((w) => w.id !== 2))).shed).toBeUndefined()
+    expect(
+      g.step(
+        input(
+          100,
+          600,
+          ws.filter((w) => w.id !== 2),
+        ),
+      ).shed,
+    ).toBeUndefined()
     const one = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     expect(one.step(input(0, 600, [worker(0, { heapMb: 900 })])).shed).toBeUndefined()
     expect(one.step(input(250, 300, [worker(0, { heapMb: 900 })])).shed?.id).toBe(0)
@@ -181,7 +199,13 @@ function simulate(options: {
   })
   const n0 = g.initialCount(sample(startT))
   for (let i = 0; i < n0; i++)
-    ws.push({ id: nextId++, heap: 150, startsAt: 0, budget: g.initialBudget(sample(0), n0, 3600), retiring: false })
+    ws.push({
+      id: nextId++,
+      heap: 150,
+      startsAt: 0,
+      budget: g.initialBudget(sample(0), n0, 3600),
+      retiring: false,
+    })
   const counts: number[] = []
   let minAvail = Infinity
   let oom = 0
@@ -218,7 +242,14 @@ function simulate(options: {
       capMb: 3600,
       finalAttempt: false,
     }))
-    const d = g.step({ t: ms, sample: sample(t), bundlesReady: t > 10, pending, queriedPerSec: 300 * ws.length, workers: views })
+    const d = g.step({
+      t: ms,
+      sample: sample(t),
+      bundlesReady: t > 10,
+      pending,
+      queriedPerSec: 300 * ws.length,
+      workers: views,
+    })
     decisions.push(d)
     for (const w of ws) w.budget = d.budgets.get(w.id) ?? w.budget
     if (d.shed) {
@@ -233,14 +264,18 @@ function simulate(options: {
       events++
     }
     if (d.spawn) {
-      ws.push({ id: nextId++, heap: 150, startsAt: t, budget: g.initialBudget(sample(t), ws.length + 1, 3600, true), retiring: false })
+      ws.push({
+        id: nextId++,
+        heap: 150,
+        startsAt: t,
+        budget: g.initialBudget(sample(t), ws.length + 1, 3600, true),
+        retiring: false,
+      })
       spawns++
       events++
     }
     counts.push(ws.filter((w) => !w.retiring).length)
   }
-  if (process.env.DEBUG_GOVERNOR)
-    console.log(JSON.stringify({ n0, minAvail: Math.round(minAvail), oom, sheds, retires, spawns, end: counts.at(-1), counts: counts.filter((_, i) => i % 20 === 0).join("") }))
   return { counts, minAvail, oom, sheds, retires, spawns, events, n0, decisions }
 }
 
@@ -250,7 +285,8 @@ function randomWalk(seed: number, step: number) {
   const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1
   const values: number[] = []
   let v = 0
-  for (let i = 0; i < 4000; i++) values.push((v = Math.max(-step, Math.min(step, v + rnd() * step * 0.3))))
+  for (let i = 0; i < 4000; i++)
+    values.push((v = Math.max(-step, Math.min(step, v + rnd() * step * 0.3))))
   return (t: number) => values[Math.floor(t * 4)] ?? 0
 }
 

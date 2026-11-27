@@ -278,7 +278,11 @@ export function createAdaptivePool(
       : Math.max(256, Math.floor(0.9 * (limitMb ?? 4096)))
   const sample = (progress: { queried: number }) => sampler.sample(progress)
   const first = sample({ queried: 0 })
-  const initialCount = Math.min(maxWorkers, governor.initialCount(first))
+  // (at least one: with little memory a worker that renders as it goes, on a small budget, needs
+  // less than the main thread, which holds every result until it renders – and more workers can
+  // start once memory frees up; when even that one has to stop, the main thread builds the rest a
+  // render batch at a time)
+  const initialCount = Math.max(1, Math.min(maxWorkers, governor.initialCount(first)))
   const pool: AdaptivePool = {
     governor,
     sample,
@@ -291,7 +295,8 @@ export function createAdaptivePool(
     pool,
     initialCount,
     /** the count to start a later run with (the memory free now) */
-    countNow: () => Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true)),
+    countNow: () =>
+      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
     close: () => sampler.close(),
   }
@@ -581,7 +586,7 @@ export function createQueryWorkers(
           post(s, "finish", [], { type: "finish", id })
         }
         const dispatchAll = () => {
-          for (const s of [...slots]) dispatch(s)
+          for (const s of slots) dispatch(s)
         }
         /** (adaptive pool) pages are left: one worker that isn't retiring builds them */
         const keepOneWorking = () => {
@@ -599,7 +604,9 @@ export function createQueryWorkers(
         }
         /** used heap / budget: published by the worker (adaptive pool), else from its last reply */
         const heapRatioOf = (s: Slot) =>
-          s.ctl ? Math.max(s.heapRatio, (Atomics.load(s.ctl, WorkerControl.HEAP) * MB) / heapBytes(s)) : s.heapRatio
+          s.ctl
+            ? Math.max(s.heapRatio, (Atomics.load(s.ctl, WorkerControl.HEAP) * MB) / heapBytes(s))
+            : s.heapRatio
         const complete = (indices: number[], r: WorkerRenderResult) => {
           remaining -= indices.length
           render.rendered += r.rendered
@@ -719,7 +726,8 @@ export function createQueryWorkers(
           s.unit = undefined
           s.dead = true
           void s.worker.terminate()
-          const suspects = unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
+          const suspects =
+            unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
           const held = s.buffered.length + suspects.length
           const failure = requeueHeld(s, suspects, own)
           stats.shed++
@@ -782,7 +790,12 @@ export function createQueryWorkers(
             const added = spawn(
               id,
               rung,
-              adaptive.governor.initialBudget(sample, n, adaptive.capMb(workerLimitMb(heap, rung)), !!job),
+              adaptive.governor.initialBudget(
+                sample,
+                n,
+                adaptive.capMb(workerLimitMb(heap, rung)),
+                !!job,
+              ),
             )
             added.added = true
             stats.added++
@@ -811,7 +824,9 @@ export function createQueryWorkers(
               after,
               d.zone,
               queriedTotal,
-              live().map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`).join(" "),
+              live()
+                .map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`)
+                .join(" "),
               d.note,
             ]
             try {
@@ -826,7 +841,10 @@ export function createQueryWorkers(
         hooks = {
           dispatch,
           admitRespawn: adaptive
-            ? () => adaptive.governor.admitRespawn(governorInput(performance.now(), adaptive.sample({ queried: queriedTotal })))
+            ? () =>
+                adaptive.governor.admitRespawn(
+                  governorInput(performance.now(), adaptive.sample({ queried: queriedTotal })),
+                )
             : undefined,
           onMessage(s, msg) {
             // (only replies to the message in flight: plugins may use the port, too)

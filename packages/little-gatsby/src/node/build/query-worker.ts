@@ -40,7 +40,6 @@ export interface QueryWorkerData {
   control?: SharedArrayBuffer
 }
 
-
 export interface WorkerRenderJob {
   renderer: RendererOptions
   manifest: Manifest

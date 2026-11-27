@@ -117,14 +117,21 @@ function build(dir: string, env: Record<string, string>, { clean = true } = {}) 
     : []
   // (columns: t, avail, own, capacity, limit, fall rate, reserve, pool, need, workers, zone, …)
   const counts = rows.map((r) => Number(r[9]))
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, queried, counts, zones: rows.map((r) => r[10]) }
+  return {
+    code: r.status,
+    out: `${r.stdout}${r.stderr}`,
+    queried,
+    counts,
+    zones: rows.map((r) => r[10]),
+  }
 }
 
 function expectAllPages(dir: string) {
   for (let i = 1; i <= PAGES; i++)
-    expect(fs.readFileSync(path.join(dir, "public", `p${i}/index.html`), "utf8"), `/p${i}/`).toContain(
-      `<h1>Page <!-- -->${i}</h1>`,
-    )
+    expect(
+      fs.readFileSync(path.join(dir, "public", `p${i}/index.html`), "utf8"),
+      `/p${i}/`,
+    ).toContain(`<h1>Page <!-- -->${i}</h1>`)
 }
 
 /** the build's own memory (MB) while it plans its workers */
@@ -168,8 +175,9 @@ describe("adaptive query workers", () => {
   })
 
   it("start with one worker and add more when memory frees up", () => {
-    // (planning: room for one worker next to the reserve and the main thread's room)
-    const r = build(dir, { LITTLE_GATSBY_TEST_MEMORY: `0:${own + 2100},40:64000`, QUERY_MS: "12" })
+    // (planning: room for one worker of 512 MB × 1.25 next to the reserve of 1000 MB and the main
+    // thread's room of 512 MB – 2152 to 2791 MB free)
+    const r = build(dir, { LITTLE_GATSBY_TEST_MEMORY: `0:${own + 2470},40:64000`, QUERY_MS: "12" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/query workers follow the free memory: 1 of at most 3 to start/)
     expect(r.counts[0]).toBe(1)
