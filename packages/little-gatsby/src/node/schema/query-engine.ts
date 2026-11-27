@@ -20,6 +20,7 @@ import { QueryDependencies } from "../query/dependencies"
 import { readsOwnFieldOnly, trackInlineObjects } from "./inline-objects"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
+import { isBun } from "../utils/runtime"
 
 /**
  * In-memory query engine used by `nodeModel.findAll/findOne` and the `allX`/`x`
@@ -637,12 +638,13 @@ function findIndexableOp(
  * Positions (in a node list) of the nodes in some buckets, ascending and each once: candidates in
  * the order of the list, i.e. the order of an unindexed query (never bucket or value order).
  */
-function unionOfPositions(buckets: Array<readonly number[] | undefined>): Uint32Array {
+function unionOfPositions(buckets: Array<ArrayLike<number> | undefined>): Uint32Array {
   let total = 0
   for (const bucket of buckets) if (bucket) total += bucket.length
   const all = new Uint32Array(total)
   let k = 0
-  for (const bucket of buckets) if (bucket) for (const i of bucket) all[k++] = i
+  for (const bucket of buckets)
+    if (bucket) for (let j = 0; j < bucket.length; j++) all[k++] = bucket[j]!
   all.sort()
   let n = 0
   for (let j = 0; j < total; j++) if (j === 0 || all[j] !== all[j - 1]) all[n++] = all[j]!
@@ -1043,17 +1045,27 @@ export function connectionReadFields(
  * and none of the fields `reads` was left out of it (a query that selects e.g. `id` and `slug` of
  * every post decodes no whole node). Undefined: the store's node is needed.
  */
-function slimResultNode(id: string, reads: ReadonlySet<string>): Node | undefined {
+function slimResultNode(
+  id: string,
+  reads: ReadonlySet<string>,
+  setOf: (type: string | undefined) => SlimSet | undefined = currentSlimSet,
+): Node | undefined {
   const ds = getDataStore()
-  const type = typeof ds.getNodeType === "function" ? ds.getNodeType(id) : undefined
-  const set = type === undefined ? undefined : slimSets.get(type)
-  if (!set || set.tooLarge !== undefined || set.stamp !== typesStamp([type!])) return undefined
+  const set = setOf(typeof ds.getNodeType === "function" ? ds.getNodeType(id) : undefined)
+  if (!set) return undefined
   set.positions ??= new Map(set.ids.map((nodeId, i) => [nodeId, i]))
   const at = set.positions.get(id)
   if (at === undefined) return undefined
   const left = set.omitted.get(at)
   if (left && left.some((key) => reads.has(key))) return undefined
   return { ...set.nodes[at] }
+}
+
+/** the slim set of a type, when it has all of the type's current nodes */
+function currentSlimSet(type: string | undefined): SlimSet | undefined {
+  const set = type === undefined ? undefined : slimSets.get(type)
+  if (!set || set.tooLarge !== undefined || set.stamp !== typesStamp([type!])) return undefined
+  return set
 }
 
 /**
@@ -1064,7 +1076,19 @@ function slimResultNode(id: string, reads: ReadonlySet<string>): Node | undefine
 export function queryResultNodes(ids: readonly string[], reads?: ReadonlySet<string>): Node[] {
   if (!ids.length) return []
   if (!reads) return nodesByIds(ids)
-  const nodes: Array<Node | undefined> = ids.map((id) => slimResultNode(id, reads))
+  // (the slim set of the last type looked up: the nodes of a connection are mostly of one)
+  let looked = false
+  let lastType: string | undefined
+  let lastSet: SlimSet | undefined
+  const setOf = (type: string | undefined) => {
+    if (!looked || type !== lastType) {
+      looked = true
+      lastType = type
+      lastSet = currentSlimSet(type)
+    }
+    return lastSet
+  }
+  const nodes: Array<Node | undefined> = ids.map((id) => slimResultNode(id, reads, setOf))
   const missing: string[] = []
   for (let i = 0; i < ids.length; i++) if (!nodes[i]) missing.push(ids[i]!)
   if (missing.length === ids.length) return nodesByIds(ids)
@@ -1102,12 +1126,14 @@ type LazyViews = {
    * types): the candidates of unindexed queries without a lookup and an object per node.
    */
   list?: ViewList
+  /** the distinct dependencies of the views (`sharedDeps`): of one node by its id, others by key */
+  deps?: { nodes: Map<string, QueryDependencies>; other: Map<string, QueryDependencies> }
 }
 type ViewList = {
   ids: string[]
   views: unknown[]
-  /** field path → value → positions of the views with it (`in` filters, built when needed) */
-  indexes?: Map<string, Map<unknown, number[]>>
+  /** value indexes of the views (`listCandidates`, `viewCandidates`; built when needed) */
+  indexes?: Map<string, PositionIndex>
   /**
    * What the resolvers read to materialize all views (`viewsDeps`), computed once: a complete
    * set's views never change (null: none). Shared by the results: read-only.
@@ -1120,6 +1146,21 @@ const lazyResultCache = new Map<
   { stamp: string; ids: string[]; deps?: QueryDependencies }
 >()
 const MAX_LAZY_VIEW_SETS = 32
+
+/**
+ * Strings that the lazy path's caches keep (the ids and values of views, the ids resolvers read)
+ * made independent of the string they were cut from: the store's decoder (msgpackr's native
+ * string extraction) returns slices of one string per record, and a slice keeps all of the
+ * record's strings alive (V8: sliced strings of 13 characters or more, JSC: substrings) – a whole
+ * post for its date. A property lookup with the string internalizes it: V8 turns it into a thin
+ * string to a flat copy, JSC into an atom; equal strings then share that copy.
+ */
+const FLAT_MIN_LENGTH = isBun ? 2 : 13
+const internTable: Record<string, unknown> = Object.create(null)
+function flatten<T>(value: T): T {
+  if (typeof value === "string" && value.length >= FLAT_MIN_LENGTH) Reflect.has(internTable, value)
+  return value
+}
 
 export function clearLazyQueryCaches() {
   slimSets.clear()
@@ -1159,7 +1200,7 @@ function lazyIdsEntry(typeNames: string[]): LazyIds {
     const all: Array<{ id: string; counter: number }> = []
     for (const t of typeNames) {
       for (const node of ds.iterateNodesByType(t))
-        all.push({ id: node.id, counter: node.internal.counter ?? 0 })
+        all.push({ id: flatten(node.id), counter: node.internal.counter ?? 0 })
     }
     ids = all.sort((a, b) => a.counter - b.counter).map((e) => e.id)
   }
@@ -1354,9 +1395,9 @@ function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> 
         let bucket = index.get(value)
         if (!bucket) {
           bucket = []
-          index.set(value, bucket)
+          index.set(flatten(value), bucket)
         }
-        bucket.push(node.id)
+        bucket.push(flatten(node.id))
       }
     }
   }
@@ -1370,13 +1411,45 @@ function lazyIndex(typeNames: string[], path: string[]): Map<unknown, string[]> 
   return index
 }
 
-/** a copy of the parts of `value` the field tree needs (small, unlike the node) */
-function project(value: any, tree: FieldTree | null): any {
-  if (!tree || value === null || typeof value !== "object" || value instanceof Date) return value
-  if (Array.isArray(value)) return value.map((v) => project(v, tree))
+/**
+ * a copy of the parts of `value` the field tree needs (small, unlike the node); `flat`: with
+ * flattened strings (a cached view)
+ */
+function project(value: any, tree: FieldTree | null, flat = false): any {
+  if (!tree || value === null || typeof value !== "object" || value instanceof Date) {
+    if (flat) {
+      if (Array.isArray(value)) for (const v of value) flatten(v)
+      else flatten(value)
+    }
+    return value
+  }
+  if (Array.isArray(value)) return value.map((v) => project(v, tree, flat))
   const out: Record<string, unknown> = {}
-  for (const [key, sub] of tree) if (key in value) out[key] = project(value[key], sub)
+  for (const [key, sub] of tree) if (key in value) out[key] = project(value[key], sub, flat)
   return out
+}
+
+/**
+ * The dependencies of a view, shared with the views of the set that read the same (most read the
+ * same few nodes, e.g. a post's author), with flattened strings. Read-only, like viewDeps.
+ */
+function sharedDeps(entry: LazyViews, deps: QueryDependencies): QueryDependencies {
+  const pool = (entry.deps ??= { nodes: new Map(), other: new Map() })
+  if (deps.nodes.size === 1 && deps.connections.size === 0) {
+    const id = deps.nodes.values().next().value!
+    const shared = pool.nodes.get(id)
+    if (shared) return shared
+    pool.nodes.set(flatten(id), deps)
+    return deps
+  }
+  // (in the order of the reads: merges see the same order)
+  const key = JSON.stringify([[...deps.nodes], [...deps.connections]])
+  const shared = pool.other.get(key)
+  if (shared) return shared
+  for (const id of deps.nodes) flatten(id)
+  for (const t of deps.connections) flatten(t)
+  pool.other.set(key, deps)
+  return deps
 }
 
 /**
@@ -1404,8 +1477,9 @@ async function lazyViews(
   if (entry.complete) return entry
   const { schema } = rc
   const nodeModel = rc.context?.nodeModel
+  const target = entry
   const viewOf = async (node: Node) => {
-    if (!needsResolve) return project(node, tree)
+    if (!needsResolve) return project(node, tree, true)
     const concrete = isAbstractType(type)
       ? (schema.getType(node.internal.type) as GraphQLObjectType)
       : type
@@ -1416,31 +1490,42 @@ async function lazyViews(
         : rc
     trackInlineObjects(node)
     // only the filter/sort values are kept (materialize copies whole nodes)
-    const view = project(await materialize(node, concrete, tree, viewRc), tree)
-    if (collected.size && view !== null && typeof view === "object") viewDeps.set(view, collected)
+    const view = project(await materialize(node, concrete, tree, viewRc), tree, true)
+    if (collected.size && view !== null && typeof view === "object")
+      viewDeps.set(view, sharedDeps(target, collected))
     return view
   }
   const views = entry.views
   if (ids) {
     const missing = ids.filter((id) => !views.has(id))
     for (const node of nodesByIds(missing))
-      views.set(node.id, { view: await viewOf(node), counter: node.internal.counter ?? 0 })
+      views.set(flatten(node.id), {
+        view: await viewOf(node),
+        counter: node.internal.counter ?? 0,
+      })
     return entry
   }
   if (entry.scanning) {
     await entry.scanning
     return entry
   }
-  const target = entry
   const heads = slimHeads(tree, typeNames, schema, needsResolve)
+  // (keys: the store's id strings of the view list, in the order of the scan, else flattened)
+  const listIds =
+    typeNames.length === 1 && typeof getDataStore().getNodeIdsByType === "function"
+      ? lazyIds(typeNames)
+      : undefined
   target.scanning = (async () => {
     for (const t of typeNames) {
       const batch: Promise<void>[] = []
+      let i = 0
       for (const node of scanNodes(t, heads)) {
-        if (views.has(node.id)) continue
+        const known = listIds?.[i++]
+        const id = known === node.id ? known : flatten(node.id)
+        if (views.has(id)) continue
         batch.push(
           viewOf(node).then((view) => {
-            views.set(node.id, { view, counter: node.internal.counter ?? 0 })
+            views.set(id, { view, counter: node.internal.counter ?? 0 })
           }),
         )
         // resolvers may be async: bounded concurrency keeps memory flat
@@ -1521,6 +1606,11 @@ async function computeLazyQueryIds(
   else if (entry.complete) {
     list = entry.list ??= viewList(entry, typeNames)
     if (indexable) positions = listCandidates(list, indexable)
+    else if (hasFilter) {
+      // (e.g. posts by a linked author's id: the views hold the ids the resolvers found)
+      const found = findViewIndexable(filter, type)
+      if (found) positions = viewCandidates(list, found)
+    }
   } else {
     // (nodes changed during the scan: the views found, not kept as the set's list)
     list = viewList(entry, typeNames)
@@ -1559,24 +1649,167 @@ function viewList(entry: LazyViews, typeNames: string[]): ViewList {
  * paths have no resolvers), so the value index of a view list loads no node.
  */
 function listCandidates(list: ViewList, { path, values }: Indexable): ArrayLike<number> {
-  const key = path.join(".")
+  const index = listIndex(list, JSON.stringify(path), (view, add) => {
+    const v = getValueAt(view, path)
+    if (Array.isArray(v)) for (const value of v) add(value)
+    else add(v)
+  })
+  return candidatesOf(index, values)
+}
+
+/**
+ * A filter's `eq` (else `in` of primitive values) that the index of a complete view set answers:
+ * its leaf at the end of a path through the filter's objects and `elemMatch`es. The views hold
+ * the materialized values (also of fields with resolvers, e.g. a `@link`ed author's id), so the
+ * views with one of the values where the predicate reads them are a superset of the matches.
+ */
+type ViewIndexable = {
+  /** the fields to the leaf, each read like the predicate reads it (elemMatch or object) */
+  steps: Array<{ field: string; elemMatch: boolean }>
+  leaf: string
+  values: readonly unknown[]
+}
+
+function findViewIndexable(
+  filter: Record<string, any>,
+  type: GraphQLNamedType | undefined,
+): ViewIndexable | undefined {
+  return findViewOp(filter, type, [], "eq") ?? findViewOp(filter, type, [], "in")
+}
+
+/** walks the filter like compileFilter: one of the conjuncts of its predicate */
+function findViewOp(
+  filter: any,
+  type: GraphQLNamedType | undefined,
+  steps: ViewIndexable["steps"],
+  op: "eq" | "in",
+): ViewIndexable | undefined {
+  if (!filter || typeof filter !== "object") return undefined
+  const fields = fieldsOf(type)
+  for (const [field, value] of Object.entries(filter)) {
+    if (value === undefined || value === null) continue
+    const def = fields?.[field]
+    const named = def ? getNamedType(def.type) : undefined
+    if (named ? isLeafType(named) : isOperatorObject(value)) {
+      const values = indexedValues(value, op)
+      if (values) return { steps, leaf: field, values }
+    } else if (typeof value === "object") {
+      const elemMatch = "elemMatch" in value
+      const sub = elemMatch ? (value as any).elemMatch : value
+      const found = findViewOp(sub, named, [...steps, { field, elemMatch }], op)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
+/**
+ * The values a leaf's `eq` (non-null, not an object) or `in` (primitives, so no null) matches –
+ * from the operands compileLeaf reads (own enumerable ones).
+ */
+function indexedValues(ops: unknown, op: "eq" | "in"): readonly unknown[] | undefined {
+  for (const [key, operand] of Object.entries(ops as object)) {
+    if (key !== op || operand === undefined) continue
+    if (op === "eq") return operand !== null && typeof operand !== "object" ? [operand] : undefined
+    const list = ([] as unknown[]).concat(operand)
+    return list.length <= MAX_INDEXED_IN && list.every(isPrimitive) ? list : undefined
+  }
+  return undefined
+}
+
+/** positions (ascending) of the views with one of the values where the predicate reads them */
+function viewCandidates(list: ViewList, { steps, leaf, values }: ViewIndexable): ArrayLike<number> {
+  const index = listIndex(list, JSON.stringify({ steps, leaf }), (view, add) =>
+    readLeaf(view, steps, 0, leaf, add),
+  )
+  return candidatesOf(index, values)
+}
+
+/** the values compileFilter's predicate compares at the leaf (elemMatch, objects and lists) */
+function readLeaf(
+  obj: any,
+  steps: ViewIndexable["steps"],
+  i: number,
+  leaf: string,
+  add: (value: unknown) => void,
+) {
+  if (i === steps.length) {
+    const v = obj?.[leaf]
+    if (Array.isArray(v)) for (const x of v) add(x)
+    else add(v)
+    return
+  }
+  const { field, elemMatch } = steps[i]!
+  const v = obj?.[field]
+  if (elemMatch) {
+    if (v == null) return
+    if (!Array.isArray(v)) readLeaf(v, steps, i + 1, leaf, add)
+    else for (const e of v) if (e != null) readLeaf(e, steps, i + 1, leaf, add)
+  } else if (!Array.isArray(v)) readLeaf(v ?? EMPTY, steps, i + 1, leaf, add)
+  else if (!v.length) readLeaf(EMPTY, steps, i + 1, leaf, add)
+  else for (const e of v) readLeaf(e ?? EMPTY, steps, i + 1, leaf, add)
+}
+
+/**
+ * value → positions of the views with it, ascending: the buckets are ranges of one typed array
+ * (an index costs 4 bytes per entry, not an array per value)
+ */
+type PositionIndex = { buckets: Map<unknown, number>; starts: Uint32Array; positions: Uint32Array }
+const NO_POSITIONS = new Uint32Array(0)
+
+function listIndex(
+  list: ViewList,
+  key: string,
+  valuesOf: (view: unknown, add: (value: unknown) => void) => void,
+): PositionIndex {
   let index = list.indexes?.get(key)
   if (!index) {
-    index = new Map()
-    const { views } = list
-    for (let k = 0; k < views.length; k++) {
-      const v = getValueAt(views[k], path)
-      for (const value of Array.isArray(v) ? new Set(v) : [v]) {
-        if (value === undefined || value === null) continue
-        let bucket = index.get(value)
-        if (!bucket) index.set(value, (bucket = []))
-        bucket.push(k)
-      }
-    }
+    index = positionIndex(list.views, valuesOf)
     ;(list.indexes ??= new Map()).set(key, index)
   }
-  if (values.length === 1) return index.get(values[0]) ?? []
-  return unionOfPositions([...new Set(values)].map((value) => index.get(value)))
+  return index
+}
+
+function positionIndex(
+  views: readonly unknown[],
+  valuesOf: (view: unknown, add: (value: unknown) => void) => void,
+): PositionIndex {
+  const lists = new Map<unknown, number[] | number>()
+  let total = 0
+  let k = 0
+  const add = (value: unknown) => {
+    if (value === undefined || value === null) return
+    let list = lists.get(value) as number[] | undefined
+    if (!list) lists.set(value, (list = []))
+    // (each view once per value)
+    else if (list[list.length - 1] === k) return
+    list.push(k)
+    total++
+  }
+  // (filterAndSort skips missing views)
+  for (; k < views.length; k++) if (views[k] !== undefined) valuesOf(views[k], add)
+  const starts = new Uint32Array(lists.size + 1)
+  const positions = new Uint32Array(total)
+  let b = 0
+  let at = 0
+  for (const [value, list] of lists) {
+    starts[b] = at
+    for (const p of list as number[]) positions[at++] = p
+    lists.set(value, b++)
+  }
+  starts[b] = at
+  return { buckets: lists as Map<unknown, number>, starts, positions }
+}
+
+function candidatesOf(index: PositionIndex, values: readonly unknown[]): ArrayLike<number> {
+  const bucket = (value: unknown) => {
+    const b = index.buckets.get(value)
+    return b === undefined
+      ? undefined
+      : index.positions.subarray(index.starts[b], index.starts[b + 1])
+  }
+  if (values.length === 1) return bucket(values[0]) ?? NO_POSITIONS
+  return unionOfPositions([...new Set(values)].map(bucket))
 }
 
 /** `viewsDeps` of a complete set's list, computed once (the views of the list never change) */
@@ -1588,9 +1821,11 @@ function listDeps(list: ViewList): QueryDependencies | undefined {
 /** what resolvers read to materialize the views (a result depends on the values of all of them) */
 function viewsDeps(views: readonly unknown[]): QueryDependencies | undefined {
   let deps: QueryDependencies | undefined
+  let last: QueryDependencies | undefined
   for (const view of views) {
     const d = view !== null && typeof view === "object" ? viewDeps.get(view) : undefined
-    if (d) (deps ??= new QueryDependencies()).merge(d)
+    // (merging a shared one again adds nothing)
+    if (d && d !== last) (deps ??= new QueryDependencies()).merge((last = d))
   }
   return deps
 }
@@ -1601,7 +1836,7 @@ function viewsDeps(views: readonly unknown[]): QueryDependencies | undefined {
  */
 function filterAndSort(
   views: readonly unknown[],
-  type: GraphQLNamedType,
+  type: GraphQLNamedType | undefined,
   filter: Record<string, any> | undefined,
   sorts: SortSpec[],
   candidates?: ArrayLike<number>,
@@ -1615,23 +1850,128 @@ function filterAndSort(
       const k = candidates ? candidates[c]! : c
       if (views[k] !== undefined && predicate(views[k])) positions.push(k)
     }
-  } else positions = Array.from(views, (_, k) => k)
-  if (sorts.length) {
-    const getters = sorts.map((s) => ({ path: s.path, dir: s.order === "DESC" ? -1 : 1 }))
-    const keyed = positions.map((k) => ({
-      k,
-      keys: getters.map((g) => getValueAt(views[k], g.path)),
-    }))
-    keyed.sort((a, b) => {
-      for (let g = 0; g < getters.length; g++) {
-        const c = compareAscending(a.keys[g], b.keys[g])
-        if (c !== 0) return c * getters[g]!.dir
-      }
-      return a.k - b.k
-    })
-    positions = keyed.map((e) => e.k)
-  }
+  } else positions = range(views.length)
+  if (sorts.length && positions.length > 1) positions = sortPositions(views, positions, sorts)
   return positions
+}
+
+/**
+ * Sorts positions (ascending) like `compareAscending` per sort field, ties in list order. With
+ * the values of each field all numbers or all strings (after its Date/array/boolean conversions,
+ * nil aside), that comparison is a total order: a comparison of precomputed keys gives the one
+ * sorted order. Other values (e.g. numbers and strings mixed, which `>`/`<` do not order
+ * transitively) are sorted with `compareAscending` itself, exactly as always.
+ */
+function sortPositions(views: readonly unknown[], positions: number[], sorts: SortSpec[]) {
+  const values = sorts.map((s) => positions.map((k) => getValueAt(views[k], s.path)))
+  const compares: Array<(a: number, b: number) => number> = []
+  for (let g = 0; g < sorts.length; g++) {
+    const compare = keyCompare(values[g]!, sorts[g]!.order === "DESC" ? -1 : 1)
+    if (compare === undefined) return compareSort(positions, values, sorts)
+    // (all nil: ties)
+    if (compare) compares.push(compare)
+  }
+  // indexes into `positions`; the sort is stable: ties stay in list order
+  const order = range(positions.length)
+  if (compares.length === 1) order.sort(compares[0])
+  else if (compares.length > 1)
+    order.sort((a, b) => {
+      for (const compare of compares) {
+        const c = compare(a, b)
+        if (c !== 0) return c
+      }
+      return 0
+    })
+  return order.map((i) => positions[i]!)
+}
+
+/**
+ * `compareAscending(values[a], values[b]) * dir` from keys: numbers (Float64Array, NaN for nil)
+ * or strings (undefined for nil). Null: all values are nil; undefined: no such keys.
+ */
+function keyCompare(
+  values: unknown[],
+  dir: number,
+): ((a: number, b: number) => number) | null | undefined {
+  let numbers: Float64Array | undefined
+  let strings: Array<string | undefined> | undefined
+  for (let i = 0; i < values.length; i++) {
+    let v: any = values[i]
+    if (v === null || v === undefined || (typeof v === "number" && Number.isNaN(v))) continue
+    if (v instanceof Date) v = v.getTime()
+    if (Array.isArray(v)) v = v[0]
+    if (typeof v === "boolean") v = v ? 1 : 0
+    // (NaN from an invalid Date or an array: not nil there, and ordered by nothing)
+    if (typeof v === "number" && !Number.isNaN(v) && !strings)
+      (numbers ??= new Float64Array(values.length).fill(NaN))[i] = v
+    else if (typeof v === "string" && !numbers)
+      (strings ??= Array(values.length).fill(undefined))[i] = v
+    else return undefined
+  }
+  if (numbers) {
+    const keys = numbers
+    return (a, b) => {
+      const x = keys[a]!
+      const y = keys[b]!
+      if (x === y) return 0
+      // (nil last, before the direction)
+      if (x !== x) return y !== y ? 0 : dir
+      if (y !== y) return -dir
+      return x < y ? -dir : dir
+    }
+  }
+  if (strings) {
+    const keys = strings
+    return (a, b) => {
+      const x = keys[a]
+      const y = keys[b]
+      if (x === y) return 0
+      if (x === undefined) return dir
+      if (y === undefined) return -dir
+      return x < y ? -dir : dir
+    }
+  }
+  return null
+}
+
+/** [0, 1, …, n - 1] */
+function range(n: number): number[] {
+  const out: number[] = []
+  for (let i = 0; i < n; i++) out.push(i)
+  return out
+}
+
+/** the sort by `compareAscending` (any values) */
+function compareSort(positions: number[], values: unknown[][], sorts: SortSpec[]): number[] {
+  const dirs = sorts.map((s) => (s.order === "DESC" ? -1 : 1))
+  const keyed = positions.map((k, i) => ({ k, keys: values.map((v) => v[i]) }))
+  keyed.sort((a, b) => {
+    for (let g = 0; g < dirs.length; g++) {
+      const c = compareAscending(a.keys[g], b.keys[g])
+      if (c !== 0) return c * dirs[g]!
+    }
+    return a.k - b.k
+  })
+  return keyed.map((e) => e.k)
+}
+
+/**
+ * (tests) A filter and sort over views like over a complete view set's: the candidates of the
+ * view index (undefined: none answers the filter), the result from them and from a scan.
+ */
+export function viewListQuery(
+  views: unknown[],
+  filter: Record<string, any> | undefined,
+  sorts: SortSpec[] = [],
+  type?: GraphQLNamedType,
+) {
+  const found = filter ? findViewIndexable(filter, type) : undefined
+  const candidates = found && viewCandidates({ ids: [], views }, found)
+  return {
+    candidates: candidates && Array.from(candidates),
+    positions: filterAndSort(views, type, filter, sorts, candidates),
+    scan: filterAndSort(views, type, filter, sorts),
+  }
 }
 
 /**
