@@ -618,7 +618,7 @@ export class LogFileDataStore implements DataStore {
   private decode(address: number): Node {
     const offset = offsetOf(address)
     const window = this.readWindowFor(offset)
-    if (window) return this.decodeAt(window.buffer, offset - window.start)
+    if (window) return this.decodeAt(window.buffer, offset - window.start, window.end - offset)
     // (header fields read in place: no header object per read)
     const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
     const buffer = this.readAt(offset, first)
@@ -711,7 +711,7 @@ export class LogFileDataStore implements DataStore {
   private decodeInWindow(address: number): Node {
     // (the record first: a larger one gets a larger window)
     const at = this.inWindow(offsetOf(address))
-    return this.decodeAt(this.window, at)
+    return this.decodeAt(this.window, at, this.windowEnd - this.windowStart - at)
   }
 
   /**
@@ -719,10 +719,15 @@ export class LogFileDataStore implements DataStore {
    * start and decoded there, like a single read: on Bun, msgpackr decoded nodes in place, at their
    * offset in a window, up to twice as slowly (scans and read-ahead reads of 2–4 KB nodes).
    */
-  private decodeAt(window: Buffer, at: number): Node {
+  private decodeAt(window: Buffer, at: number, available: number): Node {
     const size = recordSizeAt(window, at)
     if (size <= this.readBuffer.length) {
-      window.copy(this.readBuffer, 0, at, at + size)
+      // (with the bytes after it that a single read has too: a damaged record fails alike)
+      const length = Math.min(
+        this.readBuffer.length,
+        Math.max(size, Math.min(READ_AHEAD, available)),
+      )
+      window.copy(this.readBuffer, 0, at, at + length)
       return this.decodeRead()
     }
     const start = at + dataStartAt(window, at)
@@ -1301,6 +1306,8 @@ export class LogFileDataStore implements DataStore {
   /** drops decoded nodes kept for reuse (memory pressure in query workers) */
   trimCache(): void {
     this.cache.clear()
+    // (memory pressure: the read-ahead windows are allocated again for the next runs)
+    this.readWindows = []
   }
 
   clear(): void {
