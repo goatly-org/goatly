@@ -1,4 +1,6 @@
-import { Packr, RESET_BUFFER_MODE } from "msgpackr"
+import { createRequire } from "node:module"
+import { isNativeAccelerationEnabled, Packr, RESET_BUFFER_MODE } from "msgpackr"
+import { isBun } from "../utils/runtime"
 
 /**
  * How nodes are encoded, by the built-in logfile datastore and by the
@@ -125,4 +127,43 @@ export function createMemoryNodeCodec() {
  */
 export function createSelfContainedNodeCodec() {
   return new Packr({ structuredClone: true, copyBuffers: true })
+}
+
+/** the largest values createSelfContainedNodeDecoder decodes with msgpackr's no-eval build */
+const NO_EVAL_MAX_BYTES = 128 * 1024
+
+/**
+ * A decoder for many self-contained messages (the plugin cache: one per value): on Bun, values up
+ * to 128 KB are decoded by msgpackr's build without `new Function` – the same format and values.
+ * msgpackr compiles a reader for a record structure once it has read three records of it, which
+ * pays off for shared structures (the node stores) and large messages, but every self-contained
+ * message defines its structures anew. V8 finds the readers in its compilation cache, JSC compiles
+ * every one: remark's ASTs (gatsby-transformer-remark) decoded 1.4–3× faster on Bun without them,
+ * from 2 to 180 KB (on Node only up to about 3 KB: elsewhere the compiled readers are faster).
+ * The no-eval build is given msgpackr's native string extractor (msgpackr-extract, an optional
+ * dependency of msgpackr), like msgpackr's default entry: without it, strings are decoded in
+ * JavaScript, 5–10× slower for values of many short strings.
+ */
+export function createSelfContainedNodeDecoder(
+  codec: Pick<Packr, "unpack">,
+  bun = isBun,
+): Pick<Packr, "unpack"> {
+  if (!bun) return codec
+  // (CommonJS only, and without types of its own: the API is msgpackr's)
+  const require = createRequire(import.meta.url)
+  const file = require.resolve("msgpackr/unpack-no-eval")
+  const noEval = require(file) as typeof import("msgpackr") & {
+    setExtractor(extractStrings: unknown): void
+  }
+  // (unless MSGPACKR_NATIVE_ACCELERATION_DISABLED, or the native module doesn't load)
+  if (isNativeAccelerationEnabled && !noEval.isNativeAccelerationEnabled) {
+    try {
+      noEval.setExtractor(createRequire(file)("msgpackr-extract").extractStrings)
+    } catch {}
+  }
+  const unpackr = new noEval.Unpackr({ structuredClone: true, copyBuffers: true })
+  return {
+    unpack: (bytes: Uint8Array) =>
+      bytes.length <= NO_EVAL_MAX_BYTES ? unpackr.unpack(bytes) : codec.unpack(bytes),
+  } as Pick<Packr, "unpack">
 }

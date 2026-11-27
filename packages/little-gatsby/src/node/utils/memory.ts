@@ -52,12 +52,22 @@ export function availableMemoryMb(): number {
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
 
+/**
+ * The runtime whose heaps are planned (a parameter of the functions below, for tests: vitest runs
+ * on Node). Bun's JavaScriptCore has no heap limit per thread: Bun ignores `resourceLimits`, so the
+ * limits planned for its worker threads are budgets they measure their heaps against (heapRatio).
+ */
+export type Runtime = "node" | "bun"
+export const RUNTIME: Runtime = isBun ? "bun" : "node"
+
 /** head room for the main thread (rendering, page-data, Vite) when workers are planned */
 const MAIN_RESERVE_MB = 1024
 /** estimate for one render worker: the SSR bundle and one batch (measured 15–30 MB) – generous */
 const RENDER_WORKER_MB = 256
 /** the smallest heap limit a replacement worker is started with (MB of free memory kept) */
 const REPLACEMENT_RESERVE_MB = 512
+/** the smallest heap budget of a worker thread on Bun (with little free memory) */
+const MIN_BUDGET_MB = 256
 
 /** memory (MB) of the machine, or of the container (cgroup limit) when that is smaller */
 export function totalMemoryMb(): number {
@@ -116,15 +126,17 @@ function percentageLimitMb(args: readonly string[]): number {
  * The heap limit (MB) the user chose for Node: `--max-old-space-size` in NODE_OPTIONS or the node
  * arguments (the latter win), or LITTLE_GATSBY_HEAP_LIMIT=<MB>. The `--max-old-space-size` the bin
  * sets when it restarts Node (LITTLE_GATSBY_RESPAWNED) is not one: the bin only restarts Node when
- * the user chose no limit.
+ * the user chose no limit. On Bun only LITTLE_GATSBY_HEAP_LIMIT counts: Bun ignores V8's flags,
+ * also in NODE_OPTIONS.
  */
 export function userHeapLimit(
   env: NodeJS.ProcessEnv = process.env,
   execArgv: readonly string[] = process.execArgv,
+  runtime: Runtime = RUNTIME,
 ):
   | { mb: number; source: Exclude<WorkerHeapSource, "default" | "LITTLE_GATSBY_WORKER_HEAP_MB"> }
   | undefined {
-  if (!env.LITTLE_GATSBY_RESPAWNED) {
+  if (runtime === "node" && !env.LITTLE_GATSBY_RESPAWNED) {
     const args = [...nodeOptions(env), ...execArgv]
     // (it wins over --max-old-space-size, in every thread)
     const share = percentageLimitMb(args)
@@ -160,12 +172,18 @@ export function nodeDefaultHeapMb(
 /**
  * Heap limits of worker threads (query and render workers). `limitMb` is the limit of a worker,
  * `ladder` the limits of its replacements after it ran out of memory (the same limit when the user
- * chose one). Undefined `limitMb`: no limit (Bun ignores resource limits).
+ * chose one). Undefined `limitMb`: no limit.
+ *
+ * `soft` (Bun): `limitMb` is a budget, not a limit – Bun ignores `resourceLimits`, and nothing stops
+ * a heap from growing beyond it. Query workers measure their heaps against it (heapRatio), so the
+ * heap guard and the buffer's parking work as on Node, but no thread runs out of memory on its own
+ * (the whole process does, when the system has no memory left): the ladder has one rung.
  */
 export interface WorkerHeap {
   limitMb?: number
   ladder: number[]
   source: WorkerHeapSource
+  soft?: true
 }
 
 export interface HeapInputs {
@@ -176,6 +194,7 @@ export interface HeapInputs {
   /** the main thread's heap limit (MB): the most a replacement worker gets */
   mainMb?: number
   availableMb?: number
+  runtime?: Runtime
 }
 
 /**
@@ -192,21 +211,35 @@ export interface HeapInputs {
  * LITTLE_GATSBY_HEAP_LIMIT=off) workers get Node's default.
  * A replacement worker gets twice the limit, then the main thread's (both at most the memory that is
  * free when it starts) unless the user chose a limit.
+ *
+ * On Bun these are budgets (`soft`, see WorkerHeap): LITTLE_GATSBY_WORKER_HEAP_MB,
+ * LITTLE_GATSBY_HEAP_LIMIT, or else the share of the free memory, without Node's default as the
+ * floor – a budget fails nothing, and the budgets of workers that stay within them fit into the free
+ * memory together, the main thread's reserve left (unless `minMb`, the estimated heap of a worker
+ * that copies the data layer, is larger). V8's growth settings don't apply.
  */
 export function planWorkerHeap(
   options: HeapInputs & { workers: number; minMb?: number },
 ): WorkerHeap {
   const env = options.env ?? process.env
   const execArgv = options.execArgv ?? process.execArgv
+  const runtime = options.runtime ?? RUNTIME
+  const soft = runtime === "bun"
   const fixed = (mb: number, source: WorkerHeapSource): WorkerHeap => ({
-    limitMb: isBun ? undefined : mb,
+    limitMb: mb,
     ladder: [mb, mb, mb],
     source,
+    ...(soft ? { soft: true as const } : {}),
   })
   const override = Number(env.LITTLE_GATSBY_WORKER_HEAP_MB)
   if (override > 0) return fixed(Math.round(override), "LITTLE_GATSBY_WORKER_HEAP_MB")
-  const user = userHeapLimit(env, execArgv)
+  const user = userHeapLimit(env, execArgv, runtime)
   if (user) return fixed(user.mb, user.source)
+  if (soft) {
+    const available = options.availableMb ?? availableMemoryMb()
+    const share = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
+    return fixed(Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), share), "default")
+  }
   const floor = Math.max(
     options.nodeDefaultMb ?? nodeDefaultHeapMb(env, execArgv),
     Math.ceil(options.minMb ?? 0),
@@ -223,10 +256,16 @@ export function planWorkerHeap(
   if (start > 0) first = Math.round(start)
   const main = options.mainMb ?? Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   return {
-    limitMb: isBun ? undefined : first,
+    limitMb: first,
     ladder: [first, 2 * first, Math.max(2 * first, main)],
     source: "default",
   }
+}
+
+/** e.g. "heap limit 2869 MB (default)", "heap budget 2869 MB (default)" (Bun), for messages */
+export function heapText(heap: WorkerHeap): string {
+  if (heap.limitMb === undefined) return "no heap limit"
+  return `heap ${heap.soft ? "budget" : "limit"} ${heap.limitMb} MB (${heap.source})`
 }
 
 /**
@@ -247,6 +286,8 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
  * higher.
  */
 export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): string {
+  if (heap.soft)
+    return "Bun has no heap limit per thread: worker threads only drop their caches when their heaps reach their budgets (LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets it). Fewer worker threads (`renderWorkers` in gatsby-config, or LITTLE_GATSBY_RENDER_WORKERS=<n>) need less memory."
   const mainMb = Math.round(v8.getHeapStatistics().heap_size_limit / MB)
   // (a limit the user set for Node is the main thread's, too; its heap limit includes the young
   // generation – up to 192 MB, depending on the V8 version – the workers' limits don't)
@@ -325,6 +366,8 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
  * - V8 lets a heap grow to about 4× its live size before a major GC once its limit is 2 GB or more;
  *   `--heap-growing-percent` keeps heaps closer to their live size (LITTLE_GATSBY_HEAP_GROWING_PERCENT,
  *   0: V8's default)
+ * (Bun: JavaScriptCore's heap growth is kept – limiting it with BUN_JSC_* settings cost more time
+ * than it saved memory; a smaller worker budget is the better lever, see planWorkerHeap)
  */
 export function configureBuildHeap() {
   if (isBun) return
@@ -335,9 +378,24 @@ export function configureBuildHeap() {
   } catch {}
 }
 
-/** used heap / heap limit of this thread (0 under Bun: it has no fixed limit) */
-export function heapRatio(): number {
-  if (isBun) return 0
+/**
+ * used heap / heap limit of this thread. Bun: / `budgetMb`, the worker's budget (0 without one).
+ * Its heap in use is the larger of `heapUsed` (the live objects as of the last collection, plus
+ * strings and buffers at once) and `heapTotal` (the heap's blocks, garbage included – down to the
+ * live objects after `Bun.gc(true)`, see collectGarbage), like V8's used heap. (Not
+ * `v8.getHeapStatistics()`: on Bun it walks the whole heap, tens of milliseconds per million
+ * objects, and its limit is 10× the process's peak memory.)
+ */
+export function heapRatio(
+  budgetMb?: number,
+  runtime: Runtime = RUNTIME,
+  usage: () => { heapUsed: number; heapTotal: number } = () => process.memoryUsage(),
+): number {
+  if (runtime === "bun") {
+    if (!budgetMb) return 0
+    const { heapUsed, heapTotal } = usage()
+    return Math.max(heapUsed, heapTotal) / (budgetMb * MB)
+  }
   const heap = v8.getHeapStatistics()
   return heap.used_heap_size / heap.heap_size_limit
 }
@@ -367,7 +425,8 @@ export function shouldReleaseHeap(
  * 10%), at 85% at once (unless the last release freed little). A GC runs first: when it frees
  * enough, the pressure was garbage and the caches stay (checks are spaced out further). Those caches
  * are bounded by entries, not bytes: large nodes or many views of a large type could otherwise run a
- * worker out of memory. Node only.
+ * worker out of memory. On Bun `ratio` measures against the worker's budget (heapRatio), without one
+ * it is 0 and nothing is released.
  * (LITTLE_GATSBY_HEAP_GUARD=off|always: internal, for tests)
  */
 export function createHeapGuard(options: {
@@ -390,7 +449,7 @@ export function createHeapGuard(options: {
       return releases
     },
     afterBatch() {
-      if ((isBun && !options.ratio) || mode === "off") return
+      if (mode === "off") return
       since++
       let used = ratio()
       if (mode !== "always") {

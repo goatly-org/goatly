@@ -151,8 +151,8 @@ export function createWorkerPool(
     const worker = new Worker(workerFile, {
       workerData: { __littleGatsbyRenderWorker: true, options },
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
-      // (worker threads get V8's default limit otherwise – see planWorkerHeap)
-      ...(limitMb ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
+      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
     })
     const slot: Slot = { rung, limitMb, worker, ready: false, dead: false }
     worker.on(
@@ -236,7 +236,7 @@ export function createWorkerPool(
       if (!left)
         stop(
           new Error(
-            `No render worker is left: the last one ran out of memory${loading} (heap limit ${limitMb ?? "none"} MB). ${outOfMemoryHint(heap, limitMb)}`,
+            `No render worker is left: the last one ran out of memory${loading} (heap limit ${limitMb ? `${limitMb} MB` : "none"}). ${outOfMemoryHint(heap, limitMb)}`,
           ),
           pageFailed,
         )

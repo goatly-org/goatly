@@ -20,6 +20,8 @@ import {
 import { camelCase } from "../src/node/schema/naming"
 import {
   createHeapGuard,
+  heapRatio,
+  heapText,
   maxOldSpaceSizeArg,
   nodeDefaultHeapMb,
   outOfMemoryHint,
@@ -574,6 +576,104 @@ describe("worker heap limits", () => {
       workers: 2,
     })
     expect(outOfMemoryHint(user, 100)).not.toMatch(/renderWorkers/)
+  })
+})
+
+describe("worker heap budgets on Bun", () => {
+  const bun = { ...machine, runtime: "bun" as const }
+  const MB = 1024 * 1024
+
+  it("plans the same numbers as budgets, with one rung (no thread runs out of memory alone)", () => {
+    const heap = planWorkerHeap({ ...bun, workers: 3, availableMb: 12500 })
+    expect(heap).toEqual({
+      limitMb: 2869,
+      ladder: [2869, 2869, 2869],
+      source: "default",
+      soft: true,
+    })
+    expect([0, 1, 2].map((rung) => workerLimitMb(heap, rung))).toEqual([2869, 2869, 2869])
+    expect(heapText(heap)).toBe("heap budget 2869 MB (default)")
+    // no floor of Node's default (2096 here): the budgets fit into the free memory together
+    const many = planWorkerHeap({ ...bun, workers: 7, availableMb: 8192 })
+    expect(many.limitMb).toBe(896)
+    expect(7 * many.limitMb! + 1024).toBeLessThanOrEqual(8192)
+    expect(planWorkerHeap({ ...bun, workers: 3, availableMb: 1500 }).limitMb).toBe(256)
+    // workers that copy the data layer need their estimate
+    expect(planWorkerHeap({ ...bun, workers: 3, availableMb: 4000, minMb: 6009 }).limitMb).toBe(
+      6009,
+    )
+    // (V8's growth settings don't apply)
+    for (const env of [
+      { LITTLE_GATSBY_HEAP_LIMIT: "off" },
+      { LITTLE_GATSBY_HEAP_GROWING_PERCENT: "0" },
+    ])
+      expect(planWorkerHeap({ ...bun, env, workers: 3, availableMb: 12500 }).limitMb).toBe(2869)
+    // (Node keeps its limits and replacement ladder)
+    expect(planWorkerHeap({ ...machine, workers: 3, availableMb: 12500 }).soft).toBeUndefined()
+  })
+
+  it("takes budgets the user chose from little-gatsby's variables only: Bun ignores V8's flags", () => {
+    const heap = (env: NodeJS.ProcessEnv, execArgv: string[] = []) =>
+      planWorkerHeap({ ...bun, env, execArgv, workers: 3, availableMb: 12500 })
+    expect(heap({ NODE_OPTIONS: "--max-old-space-size=3000" })).toMatchObject({
+      limitMb: 2869,
+      source: "default",
+    })
+    expect(heap({}, ["--max-old-space-size=3000"])).toMatchObject({ limitMb: 2869 })
+    expect(heap({ LITTLE_GATSBY_HEAP_LIMIT: "3000" })).toEqual({
+      limitMb: 3000,
+      ladder: [3000, 3000, 3000],
+      source: "LITTLE_GATSBY_HEAP_LIMIT",
+      soft: true,
+    })
+    expect(heap({ LITTLE_GATSBY_WORKER_HEAP_MB: "700" })).toMatchObject({
+      limitMb: 700,
+      source: "LITTLE_GATSBY_WORKER_HEAP_MB",
+      soft: true,
+    })
+    expect(userHeapLimit({ NODE_OPTIONS: "--max-old-space-size=3000" }, [], "bun")).toBeUndefined()
+  })
+
+  it("measures a worker's heap against its budget", () => {
+    const usage = (heapUsed: number, heapTotal: number) => () => ({
+      heapUsed: heapUsed * MB,
+      heapTotal: heapTotal * MB,
+    })
+    // the larger of the live objects (as of the last GC) and the heap's blocks (garbage included)
+    expect(heapRatio(1000, "bun", usage(300, 500))).toBe(0.5)
+    expect(heapRatio(1000, "bun", usage(700, 500))).toBe(0.7)
+    // without a budget: nothing to measure against
+    expect(heapRatio(undefined, "bun", usage(700, 500))).toBe(0)
+    // (Node: V8's heap and limit of this thread)
+    const node = heapRatio(1, "node", usage(1e6, 1e6))
+    expect(node).toBeGreaterThan(0)
+    expect(node).toBeLessThan(1)
+  })
+
+  it("drops a Bun worker's caches when its heap stays above 70% of the budget", () => {
+    let heapUsed = 750 * MB
+    let heapTotal = 760 * MB
+    const calls: string[] = []
+    const guard = createHeapGuard({
+      env: {},
+      ratio: () => heapRatio(1000, "bun", () => ({ heapUsed, heapTotal })),
+      release: () => calls.push("release"),
+      gc: (full) => {
+        calls.push(full ? "full gc" : "gc")
+        // (Bun.gc(true) sweeps: the blocks shrink to the live objects)
+        heapTotal = heapUsed
+        if (full) heapUsed = heapTotal = 300 * MB
+      },
+    })
+    guard.afterBatch()
+    expect(calls).toEqual(["gc", "release", "full gc"])
+    expect(guard.releases).toBe(1)
+  })
+
+  it("explains what to do on Bun, where no thread has a heap limit", () => {
+    const heap = planWorkerHeap({ ...bun, workers: 2, availableMb: 9000 })
+    expect(outOfMemoryHint(heap)).toMatch(/Bun has no heap limit per thread/)
+    expect(outOfMemoryHint(heap)).toMatch(/LITTLE_GATSBY_RENDER_WORKERS/)
   })
 })
 

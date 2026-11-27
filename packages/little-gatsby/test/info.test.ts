@@ -1,6 +1,8 @@
+import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   collectInfo,
@@ -73,6 +75,20 @@ describe("info", () => {
     expect(text).not.toContain("secret")
   })
 
+  it("reports Bun's settings and a runtime without a heap limit", () => {
+    const info = collectInfo(tempSite({}), {
+      BUN_OPTIONS: "--smol",
+      BUN_JSC_smallHeapGrowthFactor: "1.5",
+      HOME: "/root",
+    })
+    expect(info.env).toEqual({ BUN_OPTIONS: "--smol", BUN_JSC_smallHeapGrowthFactor: "1.5" })
+    const text = formatInfo({
+      ...info,
+      memory: { ...info.memory, heapLimitMb: undefined, heapLimitSource: "none – on Bun" },
+    })
+    expect(text).toMatch(/Heap limit: +none – on Bun\n/)
+  })
+
   it("never throws in a directory without a site", () => {
     const dir = tempSite({})
     const info = collectInfo(dir, {})
@@ -135,5 +151,27 @@ describe("cli diagnostics", () => {
       "--prot",
       "-x",
     ])
+  })
+})
+
+const bin = fileURLToPath(new URL("../bin/little-gatsby.js", import.meta.url))
+const bunInstalled = spawnSync("bun", ["--version"]).status === 0
+
+describe.runIf(bunInstalled)("info with Bun (the built package: run `pnpm build` first)", () => {
+  const info = (env: Record<string, string> = {}) => {
+    const clean = { ...process.env }
+    for (const key of Object.keys(clean))
+      if (/^(LITTLE_GATSBY_|BUN_JSC_)|^BUN_OPTIONS$|^NODE_OPTIONS$/.test(key)) delete clean[key]
+    return execFileSync("bun", ["--bun", bin, "info"], {
+      cwd: tempSite({}),
+      encoding: "utf8",
+      env: { ...clean, ...env },
+    })
+  }
+
+  it("Bun: no heap limit, and Bun's settings", () => {
+    const out = info({ BUN_JSC_smallHeapGrowthFactor: "1.8" })
+    expect(out).toMatch(/Heap limit: +none on Bun \(worker threads have budgets\)\n/)
+    expect(out).toMatch(/BUN_JSC_smallHeapGrowthFactor: +1\.8/)
   })
 })

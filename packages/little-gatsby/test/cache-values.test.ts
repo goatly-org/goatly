@@ -12,6 +12,11 @@ import {
   setCacheRoot,
 } from "../src/node/cache"
 import { reporter } from "../src/node/reporter"
+import {
+  createSelfContainedNodeCodec,
+  createSelfContainedNodeDecoder,
+  encodeReused,
+} from "../src/node/datastore/codec"
 
 const require = createRequire(import.meta.url)
 
@@ -147,6 +152,31 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     check(read)
     // (not a view of a shared buffer)
     expect(read.buffer.buffer.byteLength).toBe(read.buffer.byteLength)
+  })
+
+  it("reads back values with many records of the same shapes, like ASTs", async () => {
+    // (more than 3 records of a shape: where msgpackr's default decoder compiles a reader)
+    const point = (offset: number) => ({ line: 1, column: offset + 1, offset })
+    const ast = {
+      type: "root",
+      children: Array.from({ length: 50 }, (_, i) => ({
+        type: i % 2 ? "text" : "emphasis",
+        value: `word ${i}`,
+        position: { start: point(i * 10), end: point(i * 10 + 6) },
+        ...(i % 7 ? {} : { data: { hProperties: { id: `w${i}` } } }),
+      })),
+      shared: undefined as unknown,
+    }
+    ast.shared = ast.children[3]
+    const a = getCache("plugin-a")
+    await a.set("ast", ast)
+    fromBackend()
+    const read = await a.get("ast")
+    expect(read).toEqual(ast)
+    // (references within a value are kept)
+    expect(read.shared).toBe(read.children[3])
+    nextRun()
+    expect(await getCache("plugin-a").get("ast")).toEqual(ast)
   })
 
   it("stores large typed arrays without walking their elements", async () => {
@@ -287,4 +317,56 @@ describe("plugin cache database version", () => {
       expect(await getCache("plugin-a").get("truncated")).toBeUndefined()
     },
   )
+})
+
+describe("the plugin cache's decoder on Bun (msgpackr's no-eval build)", () => {
+  const codec = createSelfContainedNodeCodec()
+  // (the Bun decoder, on any runtime)
+  const decoder = createSelfContainedNodeDecoder(codec, true)
+  const roundTrip = (value: unknown) => decoder.unpack(Buffer.from(encodeReused(codec, value)))
+  const point = (offset: number) => ({ line: 1, column: offset + 1, offset })
+  const ast = (n: number) => ({
+    type: "root",
+    children: Array.from({ length: n }, (_, i) => ({
+      type: i % 2 ? "text" : "emphasis",
+      value: `word ${i}`,
+      position: { start: point(i * 10), end: point(i * 10 + 6) },
+    })),
+  })
+
+  it("decodes what the codec encodes, small and large values (the latter with the codec)", () => {
+    const shared = { id: "shared" }
+    const value = {
+      ast: ast(60),
+      map: new Map([["a", shared]]),
+      set: new Set([1]),
+      date: new Date(5),
+      buffer: Buffer.from("hey"),
+      bigint: 2n ** 70n,
+      undefinedField: undefined,
+      a: shared,
+    }
+    const read = roundTrip(value)
+    expect(read).toEqual(value)
+    expect("undefinedField" in read).toBe(true)
+    expect(read.a).toBe(read.map.get("a"))
+    expect(Buffer.isBuffer(read.buffer)).toBe(true)
+    // larger than 128 KB
+    const large = ast(4000)
+    const bytes = Buffer.from(encodeReused(codec, large))
+    expect(bytes.length).toBeGreaterThan(128 * 1024)
+    expect(decoder.unpack(bytes)).toEqual(large)
+  })
+
+  it("decodes strings with msgpackr's native extractor when msgpackr has it", async () => {
+    const msgpackr = await import("msgpackr")
+    const noEval = createRequire(import.meta.url)("msgpackr/unpack-no-eval")
+    expect(noEval.isNativeAccelerationEnabled).toBe(msgpackr.isNativeAccelerationEnabled)
+    const slugs = Array.from({ length: 500 }, (_, i) => `/posts/some-post-title-number-${i}/`)
+    expect(roundTrip(slugs)).toEqual(slugs)
+  })
+
+  it("is the codec itself on Node", () => {
+    expect(createSelfContainedNodeDecoder(codec, false)).toBe(codec)
+  })
 })

@@ -39,7 +39,8 @@ export interface EnvironmentInfo {
   memory: {
     totalMb: number
     availableMb: number
-    heapLimitMb: number
+    /** undefined: Bun (no heap limit per thread) */
+    heapLimitMb?: number
     heapLimitSource: string
   }
   site: {
@@ -60,7 +61,7 @@ const API_FILES = ["gatsby-config", "gatsby-node", "gatsby-browser", "gatsby-ssr
 /** packages always reported, listed in the site's package.json or not */
 const CORE_PACKAGES = ["gatsby", "little-gatsby", "react", "react-dom", "vite", "typescript"]
 /** environment variables that are safe to print and affect builds (not GATSBY_*: may hold keys) */
-const ENV_NAMES = ["NODE_ENV", "NODE_OPTIONS", "CI", "GATSBY_VERBOSE"]
+const ENV_NAMES = ["NODE_ENV", "NODE_OPTIONS", "BUN_OPTIONS", "CI", "GATSBY_VERBOSE"]
 
 function readJson(file: string): any {
   try {
@@ -199,7 +200,12 @@ export function collectInfo(
   const reported: Record<string, string> = {}
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue
-    if (name.startsWith("LITTLE_GATSBY_") || ENV_NAMES.includes(name)) reported[name] = value
+    if (
+      name.startsWith("LITTLE_GATSBY_") ||
+      name.startsWith("BUN_JSC_") ||
+      ENV_NAMES.includes(name)
+    )
+      reported[name] = value
   }
 
   return {
@@ -221,8 +227,9 @@ export function collectInfo(
     memory: {
       totalMb: totalMemoryMb(),
       availableMb: availableMemoryMb(),
-      heapLimitMb: Math.round(v8.getHeapStatistics().heap_size_limit / MB),
-      heapLimitSource: bun ? "Bun (no fixed limit)" : heapLimitSource(env),
+      // (not on Bun: its v8.getHeapStatistics() walks the heap and reports 10× the peak memory)
+      ...(bun ? {} : { heapLimitMb: Math.round(v8.getHeapStatistics().heap_size_limit / MB) }),
+      heapLimitSource: bun ? "none on Bun (worker threads have budgets)" : heapLimitSource(env),
     },
     site: {
       directory,
@@ -290,7 +297,12 @@ export function formatInfo(info: EnvironmentInfo): string {
   ])
   section("Runtime", [
     [runtime.name, runtime.version],
-    ["Heap limit", `${formatBytes(memory.heapLimitMb * MB)} (${memory.heapLimitSource})`],
+    [
+      "Heap limit",
+      memory.heapLimitMb === undefined
+        ? memory.heapLimitSource
+        : `${formatBytes(memory.heapLimitMb * MB)} (${memory.heapLimitSource})`,
+    ],
     ["Package manager", runtime.packageManager],
   ])
   section("Site", [

@@ -189,6 +189,24 @@ Memory at these sizes:
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
   `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
+On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `resourceLimits` of
+worker threads):
+
+- Worker threads get budgets instead: a query worker measures its heap against its budget, so it
+  waits for the bundles and drops its caches at the same shares of it as on Node. The budget is
+  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>`, `LITTLE_GATSBY_HEAP_LIMIT=<MB>` or an equal share of the free
+  memory (without Node's default as the lower bound: the budgets fit into the free memory together).
+  V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
+  no worker runs out of memory on its own: when the system has no memory left, the whole build is
+  killed. Fewer worker threads (`renderWorkers`) need less memory.
+- A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
+  benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
+  variation between runs); with 256 MB, 3% less memory.
+- JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
+  collection, about 3× on machines with 16 GiB of memory or more). Limiting it costs more time than
+  it saves memory: with `BUN_JSC_smallHeapGrowthFactor=1.5` (read when Bun starts) the benchmark
+  built 11% slower with 3–8% less peak memory. `LITTLE_GATSBY_HEAP_GROWING_PERCENT` is for Node.
+
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
 operation varied by up to 70%, so differences under about a third are within noise):
@@ -592,9 +610,9 @@ gatsby --version
 ```
 
 `gatsby info` prints the little-gatsby, runtime and OS versions, memory and the heap limit (and where
-it comes from), the site's gatsby-* files, the size of `.cache` and `public`, the installed versions
-of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in `package.json`, and
-the `LITTLE_GATSBY_*` / `NODE_OPTIONS` settings. It doesn't load gatsby-config, prints the home
+it comes from), the site's gatsby-* files, the size of `.cache` and `public`,
+the installed versions of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in
+`package.json`, and the `LITTLE_GATSBY_*`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*` settings. It doesn't load gatsby-config, prints the home
 directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
 pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
 
