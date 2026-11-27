@@ -466,6 +466,14 @@ describe("worker heap limits", () => {
     expect(heap(2, 12500).limitMb).toBe(3825)
     expect(heap(3, 4000).limitMb).toBe(2096)
     expect(heap(15, 50000, { nodeDefaultMb: 4144 }).limitMb).toBe(4144)
+    // a limit above the share (Node's default): the share is the budget the workers' heap guard
+    // and buffer measure against – 6 cores and 10 GB free of 30 GB: 5 × 4144 MB would be 20 GB
+    expect(heap(5, 10240, { nodeDefaultMb: 4144 })).toEqual({
+      limitMb: 4144,
+      ladder: [4144, 8288, 10303],
+      source: "default",
+      budgetMb: 1536,
+    })
     // workers that copy the data layer
     expect(heap(3, 4000, { minMb: 6009 }).limitMb).toBe(6009)
     // without limited heap growth a higher limit costs memory: Node's default
@@ -476,11 +484,22 @@ describe("worker heap limits", () => {
   it("applies a limit the user chose for Node to the workers, but not the bin's own", () => {
     const heap = (env: NodeJS.ProcessEnv, execArgv: string[] = []) =>
       planWorkerHeap({ ...machine, env, execArgv, workers: 3, availableMb: 12500 })
+    // (a limit for every thread, not a share of the free memory: the share is the budget)
     expect(heap({ NODE_OPTIONS: "--max-old-space-size=3000" })).toEqual({
       limitMb: 3000,
       ladder: [3000, 3000, 3000],
       source: "--max-old-space-size",
+      budgetMb: 2869,
     })
+    expect(
+      planWorkerHeap({
+        ...machine,
+        env: { NODE_OPTIONS: "--max-old-space-size=6144" },
+        execArgv: [],
+        workers: 5,
+        availableMb: 10240,
+      }),
+    ).toMatchObject({ limitMb: 6144, budgetMb: 1536 })
     // the node arguments win over NODE_OPTIONS
     expect(
       heap({ NODE_OPTIONS: "--max-old-space-size=3000" }, ["--max_old_space_size=5000"]),
@@ -495,9 +514,13 @@ describe("worker heap limits", () => {
       source: "LITTLE_GATSBY_HEAP_LIMIT",
     })
     // LITTLE_GATSBY_WORKER_HEAP_MB wins – also below Node's default
-    expect(
-      heap({ NODE_OPTIONS: "--max-old-space-size=3000", LITTLE_GATSBY_WORKER_HEAP_MB: "700" }),
-    ).toMatchObject({ limitMb: 700, source: "LITTLE_GATSBY_WORKER_HEAP_MB" })
+    const workers = heap({
+      NODE_OPTIONS: "--max-old-space-size=3000",
+      LITTLE_GATSBY_WORKER_HEAP_MB: "700",
+    })
+    expect(workers).toMatchObject({ limitMb: 700, source: "LITTLE_GATSBY_WORKER_HEAP_MB" })
+    // (the workers' own limit: no budget besides it)
+    expect(workers.budgetMb).toBeUndefined()
   })
 
   it("parses --max-old-space-size and Node's default heap limit", () => {
@@ -644,10 +667,14 @@ describe("worker heap budgets on Bun", () => {
     expect(heapRatio(1000, "bun", usage(700, 500))).toBe(0.7)
     // without a budget: nothing to measure against
     expect(heapRatio(undefined, "bun", usage(700, 500))).toBe(0)
-    // (Node: V8's heap and limit of this thread)
-    const node = heapRatio(1, "node", usage(1e6, 1e6))
+    // (Node: V8's heap and limit of this thread – or a budget below the limit)
+    const node = heapRatio(undefined, "node", usage(1e6, 1e6))
     expect(node).toBeGreaterThan(0)
     expect(node).toBeLessThan(1)
+    // (a budget above the limit: the limit)
+    expect(heapRatio(1e9, "node", usage(1e6, 1e6))).toBeLessThan(1)
+    // (1 MB: any thread uses more)
+    expect(heapRatio(1, "node", usage(1e6, 1e6))).toBeGreaterThan(1)
   })
 
   it("drops a Bun worker's caches when its heap stays above 70% of the budget", () => {

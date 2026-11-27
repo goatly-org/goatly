@@ -33,6 +33,11 @@ export interface SqliteDataStoreOptions {
   file?: string
   /** deserialized nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
+  /**
+   * about the most bytes of nodes kept deserialized per thread, counted as their encoded size
+   * (default: 256 MB; 64 MB in query workers)
+   */
+  cacheBytes?: number
   /** SQLite page cache per connection in MB (default: 64) */
   sqliteCacheMb?: number
 }
@@ -178,7 +183,10 @@ export class SqliteDataStore {
     this.file = options.file ?? path.join(options.cacheDir ?? ".cache", "data", "nodes.sqlite")
     this.readonly = !isMainThread
     // (query workers read most nodes once per page: a small cache is enough there)
-    this.cache = new LruCache(Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)))
+    this.cache = new LruCache(
+      Math.max(1, options.cacheSize ?? (this.readonly ? 2_000 : 10_000)),
+      options.cacheBytes ?? (this.readonly ? 64 : 256) * 1024 * 1024,
+    )
   }
 
   // ---- database -------------------------------------------------------------------------------
@@ -399,7 +407,7 @@ export class SqliteDataStore {
     const row = this.stmt.get.get(id)
     if (!row) return undefined
     const node = this.decode(row.data)
-    this.cache.set(id, node)
+    this.cache.set(id, node, row.data.byteLength)
     return node
   }
 
@@ -435,7 +443,7 @@ export class SqliteDataStore {
         const data = byId.get(ids[i]!)
         if (!data) continue
         const node = this.decode(data)
-        if (cache) this.cache.set(ids[i]!, node)
+        if (cache) this.cache.set(ids[i]!, node, data.byteLength)
         result[i] = node
       }
     }

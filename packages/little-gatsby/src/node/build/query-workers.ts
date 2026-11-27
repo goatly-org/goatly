@@ -3,7 +3,13 @@ import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
-import { availableMemoryMb, outOfMemoryHint, workerLimitMb, type WorkerHeap } from "../utils/memory"
+import {
+  availableMemoryMb,
+  outOfMemoryHint,
+  workerBudgetMb,
+  workerLimitMb,
+  type WorkerHeap,
+} from "../utils/memory"
 import type {
   FromWorker,
   QueryError,
@@ -113,6 +119,8 @@ interface Slot {
   /** 0: started with the first heap limit, 1, 2: a replacement with a higher one */
   rung: number
   limitMb?: number
+  /** the heap the worker measures itself against (its budget, else its limit) */
+  budgetMb?: number
   worker: Worker
   ready: boolean
   dead: boolean
@@ -200,12 +208,14 @@ export function createQueryWorkers(
 
   function spawn(id: number, rung: number): Slot {
     const limitMb = workerLimitMb(heap, rung)
+    const budgetMb = workerBudgetMb(heap, limitMb)
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
         workerId: id,
-        // (Bun: the budget its heap guard measures against)
-        heapBudgetMb: heap.soft ? limitMb : undefined,
+        // (the heap its guard and buffer measure against: Bun's budget, or on Node a share of the
+        // free memory below its limit)
+        heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
         __littleGatsbyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
@@ -216,6 +226,7 @@ export function createQueryWorkers(
       id,
       rung,
       limitMb,
+      budgetMb,
       worker,
       ready: false,
       dead: false,
@@ -314,7 +325,7 @@ export function createQueryWorkers(
         const deferred = new Set<number>()
         let sitePagesRead = false
 
-        const heapBytes = (s: Slot) => (s.limitMb ?? UNLIMITED_HEAP_MB) * MB
+        const heapBytes = (s: Slot) => (s.budgetMb ?? s.limitMb ?? UNLIMITED_HEAP_MB) * MB
         const done = (unfinished: WorkItem[]) => {
           if (settled) return
           settled = true

@@ -168,6 +168,14 @@ Memory at these sizes:
   `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
   too, as in plain Node.
   `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
+- Together these limits can be far more than the free memory (5 workers × 4 GB, or × the 6 GB of a
+  `--max-old-space-size=6144`, on a machine with 10 GB free). A query worker whose limit is more
+  than its share of the free memory measures its heap against that share instead (its budget, as on
+  Bun): it waits for the bundles and drops its caches at the same shares of it, long before the
+  machine runs out. The limit stays the ceiling. With `LITTLE_GATSBY_WORKER_HEAP_MB` the workers'
+  limit is their budget. In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post
+  large profile below with 3.2 GB of peak memory; without budgets the build ran out of memory at
+  4.8 GB.
 - Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
@@ -178,6 +186,21 @@ Memory at these sizes:
   chunks of at most 64 pages or 8 million characters of page data.
 - A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
   nodes) and collects garbage.
+- The caches are bounded by bytes, not only by entries, so large nodes (rich text, long bodies)
+  don't multiply them: decoded nodes up to 64 MB of encoded nodes per query worker and 256 MB in
+  the main thread (the logfile and SQLite stores' `cacheBytes` option), decoded plugin cache values
+  up to 32 MB (128 MB) per cache, and cached query results up to 4 million ids per thread. The main
+  thread drops its decoded nodes and plugin cache values before the query workers start.
+- Query engine structures that outlive the nodes they were built from (views of filter and sort
+  values, indexes, slim nodes) keep copies of the nodes' strings: msgpackr decodes a node's short
+  strings as slices of one string of up to 6,000 characters, and keeping one id or date of a node
+  would keep all of it (1.5–6 KB per node and view set instead of a few dozen bytes).
+- Slim nodes leave out every top-level field of 2 KB or more (long strings, and rich text or
+  lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
+  MB; `LITTLE_GATSBY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
+  of its view sets and indexes.
+- A query worker runs at most 8 page queries of a batch at a time, and renders a page while the
+  files of the one before are written.
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
   building in smaller batches, the third time alone. The replacement gets twice the heap limit, then
   the main thread's, unless you set one. A page that runs out of memory alone on its third try fails
@@ -569,9 +592,6 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 - Filters on the values of resolvers (e.g. `author: { id: { eq: $id } }` on a `@link` field, or
   `elemMatch` on linked nodes) use a value index of the materialized values, instead of testing
   every node for each page. Sorts compare precomputed keys.
-- The query engine's caches keep strings independent of the node records they were decoded from:
-  msgpackr's native decoder returns slices of one string per record, and a cached slice kept the
-  whole record alive (about 1.6 GB after the page queries of 200k posts, now 0.3 GB).
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes

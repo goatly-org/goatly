@@ -46,6 +46,12 @@ export interface LogFileDataStoreOptions {
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
   /**
+   * about the most bytes of nodes kept decoded per thread, counted as their encoded size (default:
+   * 256 MB; 64 MB in query workers): with large nodes (e.g. rich text) `cacheSize` nodes could take
+   * gigabytes per thread
+   */
+  cacheBytes?: number
+  /**
    * Writes each persist's records to a new immutable segment file and index changes to new files
    * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files of
    * earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
@@ -409,6 +415,8 @@ export class LogFileDataStore implements DataStore {
   /** the writer and main-thread readers keep the index digests; query workers read the record's */
   private readonly withDigests: boolean
   private readonly cache: NodeCache<Node>
+  /** the encoded size of the record decode() read last (the cache's size of its node) */
+  private decodedBytes = 0
   /** id → address (record offset × TYPE_SLOTS + type index; PENDING: not written), insertion order */
   private readonly addresses = new Map<string, number>()
   /** type → ids in insertion order */
@@ -483,7 +491,10 @@ export class LogFileDataStore implements DataStore {
     this.withDigests = isMainThread
     this.segmented = options.segmented ?? false
     // (query workers read most nodes once per page: a small cache is enough there)
-    this.cache = new NodeCache(Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)))
+    this.cache = new NodeCache(
+      Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)),
+      options.cacheBytes ?? (isMainThread ? 256 : 64) * 1024 * 1024,
+    )
     this.codec = this.createCodec([])
   }
 
@@ -634,7 +645,8 @@ export class LogFileDataStore implements DataStore {
   private decodeRead(): Node {
     const buffer = this.readBuffer
     const start = dataStartAt(buffer, 0)
-    return this.codec.unpack(buffer, { start, end: start + buffer.readUInt32LE(0) }) as Node
+    this.decodedBytes = buffer.readUInt32LE(0)
+    return this.codec.unpack(buffer, { start, end: start + this.decodedBytes }) as Node
   }
 
   /** reads the rest of a record whose first `first` bytes are in the read buffer */
@@ -731,7 +743,8 @@ export class LogFileDataStore implements DataStore {
       return this.decodeRead()
     }
     const start = at + dataStartAt(window, at)
-    return this.codec.unpack(window, { start, end: start + window.readUInt32LE(at) }) as Node
+    this.decodedBytes = window.readUInt32LE(at)
+    return this.codec.unpack(window, { start, end: start + this.decodedBytes }) as Node
   }
 
   private fillWindow(offset: number, size = 0) {
@@ -1084,7 +1097,7 @@ export class LogFileDataStore implements DataStore {
     const address = this.addresses.get(id)
     if (address === undefined || address === PENDING) return undefined
     const node = this.decode(address)
-    this.cache.set(id, node)
+    this.cache.set(id, node, this.decodedBytes)
     if (this.ownersIncomplete && !this.owners.has(id)) this.setOwner(id, ownerOf(node))
     return node
   }
