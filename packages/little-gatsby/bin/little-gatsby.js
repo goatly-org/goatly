@@ -55,7 +55,17 @@ if (limit) {
       console.error(
         '\nThe build was aborted. If the output above says "JavaScript heap out of memory", a thread' +
           " ran out of memory: LITTLE_GATSBY_HEAP_LIMIT=<MB> raises the heap limit of the main" +
-          " thread, LITTLE_GATSBY_WORKER_HEAP_MB=<MB> the one of worker threads.",
+          " thread, LITTLE_GATSBY_WORKER_HEAP_MB=<MB> the one of worker threads. If the machine" +
+          " itself ran out of memory (other processes use it, too), raising them doesn't help:" +
+          " LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB> keeps more of it free.",
+      )
+    // (the kernel's out-of-memory killer, usually)
+    if (signal === "SIGKILL")
+      console.error(
+        "\nThe build was killed – most likely by the kernel because the machine (or container) ran" +
+          " out of memory. Query workers follow the free memory, but memory other processes take" +
+          " faster than they can give it back still runs out: LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>" +
+          " keeps more of it free, fewer workers (`renderWorkers`) need less.",
       )
     if (signal) {
       process.removeAllListeners(signal)
