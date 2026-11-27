@@ -9,3 +9,5 @@ coverage/
 /examples/benchmark/content.meta.json
 /examples/benchmark-api/data/
 /examples/benchmark-api/bench-logs/
+crates/target/
+packages/little-gatsby-wasm/dist/

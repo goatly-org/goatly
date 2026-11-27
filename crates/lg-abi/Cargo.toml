@@ -1,0 +1,9 @@
+[package]
+name = "lg-abi"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"

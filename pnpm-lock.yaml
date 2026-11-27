@@ -300,6 +300,15 @@ importers:
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
 
+  packages/little-gatsby-wasm:
+    dependencies:
+      little-gatsby:
+        specifier: workspace:*
+        version: link:../little-gatsby
+      msgpackr:
+        specifier: ^2.1.4
+        version: 2.1.4
+
   packages/little-gatsby/test/fixtures/kitchen-sink:
     dependencies:
       gatsby:

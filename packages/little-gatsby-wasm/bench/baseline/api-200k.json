@@ -1,0 +1,252 @@
+{
+  "count": 190456,
+  "profile": "small",
+  "sections": 0,
+  "pages": {
+    "api": 200001
+  },
+  "runtime": "node",
+  "latency": 0,
+  "runs": 1,
+  "apiBytes": 422299245,
+  "results": {
+    "api": {
+      "cold": [
+        {
+          "wall": 79.68,
+          "pss": 2182,
+          "anon": 2145,
+          "rss": 2217,
+          "pages": 200001,
+          "queries": 200001,
+          "phases": {
+            "load gatsby config": {
+              "seconds": 0.012
+            },
+            "load plugins": {
+              "seconds": 0.007
+            },
+            "initialize cache": {
+              "seconds": 0.001
+            },
+            "createSchemaCustomization": {
+              "seconds": 0
+            },
+            "source and transform nodes": {
+              "seconds": 5.711,
+              "detail": "190463 nodes"
+            },
+            "building schema": {
+              "seconds": 0.03
+            },
+            "createPages": {
+              "seconds": 6.036
+            },
+            "createPagesStatefully": {
+              "seconds": 0.005,
+              "detail": "200001 pages"
+            },
+            "extract queries from components": {
+              "seconds": 0.019
+            },
+            "run static queries": {
+              "seconds": 0.003,
+              "detail": "1 queries"
+            },
+            "build JavaScript and HTML renderer (Vite + Rolldown)": {
+              "seconds": 1.873
+            },
+            "run page queries and build static HTML": {
+              "seconds": 66.18,
+              "detail": "200001/200001 3022.06/s - 3 workers, 200001 queries"
+            },
+            "onPostBuild": {
+              "seconds": 0
+            }
+          },
+          "output": {
+            "pages": 200000,
+            "html": 705157821,
+            "pageData": 482052955,
+            "postHtml": 648712065,
+            "postPageData": 434313723,
+            "posts": 190456
+          }
+        }
+      ],
+      "warm": [
+        {
+          "wall": 18.52,
+          "pss": 1358,
+          "anon": 1324,
+          "rss": 1390,
+          "pages": 200001,
+          "queries": 0,
+          "phases": {
+            "load gatsby config": {
+              "seconds": 0.016
+            },
+            "load plugins": {
+              "seconds": 0.039
+            },
+            "initialize cache": {
+              "seconds": 0.284
+            },
+            "createSchemaCustomization": {
+              "seconds": 0
+            },
+            "source and transform nodes": {
+              "seconds": 4.582,
+              "detail": "190463 nodes"
+            },
+            "building schema": {
+              "seconds": 0.028
+            },
+            "createPages": {
+              "seconds": 6.54
+            },
+            "createPagesStatefully": {
+              "seconds": 0.012,
+              "detail": "200001 pages"
+            },
+            "extract queries from components": {
+              "seconds": 0.02
+            },
+            "run static queries": {
+              "seconds": 0.004,
+              "detail": "1 queries"
+            },
+            "run page queries": {
+              "seconds": 0,
+              "detail": "0/0 0.00/s - 200001 unchanged"
+            },
+            "build JavaScript and HTML renderer (Vite + Rolldown)": {
+              "seconds": 2.989
+            },
+            "build static HTML for pages": {
+              "seconds": 1.86,
+              "detail": "0/0 0.00/s - 200001 unchanged"
+            },
+            "onPostBuild": {
+              "seconds": 0
+            }
+          }
+        }
+      ],
+      "post": [
+        {
+          "wall": 23.73,
+          "pss": 1693,
+          "anon": 1656,
+          "rss": 1728,
+          "pages": 200001,
+          "queries": 9544,
+          "phases": {
+            "load gatsby config": {
+              "seconds": 0.013
+            },
+            "load plugins": {
+              "seconds": 0.007
+            },
+            "initialize cache": {
+              "seconds": 0.301
+            },
+            "createSchemaCustomization": {
+              "seconds": 0
+            },
+            "source and transform nodes": {
+              "seconds": 4.626,
+              "detail": "190463 nodes"
+            },
+            "building schema": {
+              "seconds": 0.025
+            },
+            "createPages": {
+              "seconds": 6.519
+            },
+            "createPagesStatefully": {
+              "seconds": 0.004,
+              "detail": "200001 pages"
+            },
+            "extract queries from components": {
+              "seconds": 0.018
+            },
+            "run static queries": {
+              "seconds": 0.006,
+              "detail": "1 queries"
+            },
+            "build JavaScript and HTML renderer (Vite + Rolldown)": {
+              "seconds": 4.147
+            },
+            "run page queries and build static HTML": {
+              "seconds": 6.755,
+              "detail": "200001/200001 29607.68/s - 3 workers, 9544 queries, 200000 unchanged"
+            },
+            "onPostBuild": {
+              "seconds": 0
+            }
+          }
+        }
+      ],
+      "template": [
+        {
+          "wall": 58.96,
+          "pss": 1629,
+          "anon": 1593,
+          "rss": 1665,
+          "pages": 200001,
+          "queries": 0,
+          "phases": {
+            "load gatsby config": {
+              "seconds": 0.016
+            },
+            "load plugins": {
+              "seconds": 0.008
+            },
+            "initialize cache": {
+              "seconds": 0.327
+            },
+            "createSchemaCustomization": {
+              "seconds": 0.001
+            },
+            "source and transform nodes": {
+              "seconds": 4.755,
+              "detail": "190463 nodes"
+            },
+            "building schema": {
+              "seconds": 0.024
+            },
+            "createPages": {
+              "seconds": 5.587
+            },
+            "createPagesStatefully": {
+              "seconds": 0.006,
+              "detail": "200001 pages"
+            },
+            "extract queries from components": {
+              "seconds": 0.022
+            },
+            "run static queries": {
+              "seconds": 0.003,
+              "detail": "1 queries"
+            },
+            "run page queries": {
+              "seconds": 0,
+              "detail": "0/0 0.00/s - 200001 unchanged"
+            },
+            "build JavaScript and HTML renderer (Vite + Rolldown)": {
+              "seconds": 2.837
+            },
+            "build static HTML for pages": {
+              "seconds": 43.227,
+              "detail": "200001/200001 4626.77/s - 3 workers"
+            },
+            "onPostBuild": {
+              "seconds": 0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

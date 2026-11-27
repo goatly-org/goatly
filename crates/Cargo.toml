@@ -1,0 +1,19 @@
+# Rust/WASM spike of little-gatsby internals (see packages/little-gatsby-wasm/README.md).
+# Every crate builds as an rlib (native `cargo test` parity tests) and as a cdylib for
+# wasm32-unknown-unknown (raw extern "C" ABI from lg-abi, no wasm-bindgen).
+[workspace]
+resolver = "2"
+members = ["lg-abi", "lg-runtime", "lg-node-index", "lg-columns", "lg-incremental", "lg-hash"]
+
+[workspace.package]
+edition = "2021"
+version = "0.0.0"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
