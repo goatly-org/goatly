@@ -26,7 +26,6 @@ import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import {
   commitCacheRun,
-  finishCaches,
   getCacheLayout,
   getCacheRun,
   getJobMark,
@@ -796,7 +795,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // queries that depend on SitePage nodes want them in the next build, also when they don't run
   if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
-  finishCaches()
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)

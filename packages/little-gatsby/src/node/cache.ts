@@ -34,7 +34,9 @@ import { partitionHash } from "./utils/partition-hash"
  * `enableStatefulSourceNodes` it keeps the nodes of items deleted since), and a plugin that hands
  * data from `sourceNodes` to its resolvers through the cache hands a miss. (In the partitioned
  * layout that is meta.sqlite or the run's own file. A committed run file that is missing or damaged
- * is left out with the older files, see `RunFilesBackend`, and recorded too.)
+ * is left out with the older files, see `RunFilesBackend`, and recorded too.) An OS crash or a power
+ * loss can also leave the files torn without an error (e.g. an index page older than its table's):
+ * the next start after one deletes `.cache` (cache-sync.ts).
  *
  * Between threads and processes: a thread sees the writes of the others once they are committed
  * (all its decoded values are dropped whenever another connection has committed: `PRAGMA
@@ -2017,10 +2019,10 @@ export function releaseCaches() {
 }
 
 /**
- * The end of a build, of develop or of a query worker: the partitioned layout writes the buffered
- * entries and closes its files, so they are complete and no connection holds them when `.cache` is
- * copied into an image layer (reopened if something reads later). The single layout keeps its
- * connection, as it always did.
+ * The end of develop or of a query worker: the partitioned layout writes the buffered entries and
+ * closes its files, so they are complete and no connection holds them when `.cache` is copied into
+ * an image layer (reopened if something reads later). The single layout keeps its connection, as it
+ * always did. (persistState closes both, at the end of a build too.)
  */
 export function finishCaches() {
   if (getEffectiveLayout() === "partitioned") closeCaches()
