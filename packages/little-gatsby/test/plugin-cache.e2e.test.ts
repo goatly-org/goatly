@@ -1002,6 +1002,111 @@ export const query = graphql\`query ($name: String!) { image(name: $name) }\`
     })
 })
 
+/**
+ * a static query that creates a job (main thread, before the page queries) and page queries that
+ * memoize in the cache (query workers): a memo may be derived from one that names the job's output,
+ * so the workers log their writes from then on too (they share the build's job mark)
+ */
+const STATIC_JOB = `
+const fs = require("fs")
+const path = require("path")
+const { isMainThread } = require("worker_threads")
+const run = process.env.CACHE_PROBE_RUN
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
+
+exports.createSchemaCustomization = ({ actions }) => {
+  actions.createTypes("type Query { image: String, memo(i: Int!): String }")
+}
+exports.createResolvers = ({ createResolvers, cache, actions }) => {
+  createResolvers({ Query: {
+    image: { resolve: () => {
+      if (!process.env.CACHE_PROBE_JOB) return null
+      log({ api: "job", mainThread: isMainThread })
+      const outputDir = path.resolve("public/static")
+      actions.createJobV2({ name: "COPY", inputPaths: [path.resolve("images/s.txt")], outputDir, args: { name: "s.txt" } })
+      return "/static/s.txt"
+    } },
+    memo: { resolve: async (_, { i }) => {
+      log({ api: "memo", i, mainThread: isMainThread, before: (await cache.get("memo-" + i)) ?? null })
+      await cache.set("memo-" + i, run)
+      return run
+    } },
+  } })
+}
+exports.createPages = ({ actions }) => {
+  // (the run in the context: the page queries run again in every build)
+  const component = path.resolve("src/templates/memo.js")
+  for (let i = 1; i <= 4; i++) actions.createPage({ path: "/memo/" + i, component, context: { i, run } })
+}
+exports.onPostBuild = () => {
+  if (process.env.CACHE_PROBE_FAIL) throw new Error("cache-probe: failing build")
+}
+`
+
+describe("e2e: plugin cache writes of query workers after a job in the main thread", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["static-job"] }\n`,
+      "plugins/static-job/package.json": JSON.stringify({ name: "static-job", version: "1.0.0" }),
+      "plugins/static-job/gatsby-node.js": STATIC_JOB,
+      "plugins/static-job/gatsby-worker.js": IMAGES_WORKER,
+      "images/s.txt": "s",
+      "src/templates/memo.js": `import { graphql, useStaticQuery } from "gatsby"
+export default function Memo({ data }) {
+  const staticData = useStaticQuery(graphql\`{ image }\`)
+  return <p>{data.memo + staticData.image}</p>
+}
+export const query = graphql\`query ($i: Int!) { memo(i: $i) }\`
+`,
+    })
+  })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (run: string, env: Record<string, string> = {}) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        LITTLE_GATSBY_SILENT: "",
+        CI: "1",
+        CACHE_PROBE_RUN: run,
+        LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+        LITTLE_GATSBY_RENDER_WORKERS: "2",
+        ...env,
+      },
+    })
+    return { status, output: stdout + stderr }
+  }
+  const entries = (run: string, api: string) =>
+    readTrace(site, run).filter((entry) => entry.api === api)
+
+  it("reverts what the query workers of a failed build wrote after its job", () => {
+    const first = build("1")
+    expect(first.status, first.output).toBe(0)
+    // the build creates a job and fails before it ended
+    const env = { CACHE_PROBE_JOB: "1", CACHE_PROBE_FAIL: "1", LITTLE_GATSBY_VERBOSE: "1" }
+    const failed = build("2", env)
+    expect(failed.status, failed.output).not.toBe(0)
+    expect(failed.output).toContain("query workers: 2,")
+    // (the job in the main thread, the memos in the query workers)
+    expect(entries("2", "job").map((e) => e.mainThread)).toEqual([true])
+    expect(entries("2", "memo").map((e) => e.mainThread)).toEqual([false, false, false, false])
+
+    const next = build("3")
+    expect(next.status, next.output).toBe(0)
+    // the query workers logged their writes once the main thread had created the job: reverted
+    expect(entries("3", "memo").map((e) => e.before)).toEqual(["1", "1", "1", "1"])
+    expect(next.output).toContain(
+      "Reverted 4 plugin cache entries written after the last run that saved its nodes",
+    )
+  })
+})
+
 describe("e2e: plugin cache without public/", () => {
   let site: string
   beforeAll(() => {
