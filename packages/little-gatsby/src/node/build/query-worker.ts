@@ -6,6 +6,7 @@ import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
 import type { CacheLayout } from "../cache-layout"
+import { WorkerControl } from "./memory-governor"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -32,7 +33,13 @@ export interface QueryWorkerData {
    * memory is smaller than its heap limit (see planWorkerHeap)
    */
   heapBudgetMb?: number
+  /**
+   * The adaptive pool's control word (see WorkerControl in memory-governor.ts): the main thread
+   * writes this worker's budget into it, the worker its heap
+   */
+  control?: SharedArrayBuffer
 }
+
 
 export interface WorkerRenderJob {
   renderer: RendererOptions
@@ -154,7 +161,7 @@ async function main(data: QueryWorkerData) {
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
-    const { createHeapGuard, heapRatio } = await import("../utils/memory")
+    const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
     const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
@@ -169,9 +176,19 @@ async function main(data: QueryWorkerData) {
       cacheRun: data.cacheRun,
       cacheLayout: data.cacheLayout,
     })
-    setSlimNodesHeap(
-      data.heapBudgetMb ?? (await import("node:v8")).getHeapStatistics().heap_size_limit / 1048576,
-    )
+    const control = data.control ? new Int32Array(data.control) : undefined
+    /** the heap (MB) this worker measures itself against: the budget it was given, if any */
+    const budget = () =>
+      (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
+    const heapLimitMb = (await import("node:v8")).getHeapStatistics().heap_size_limit / 1048576
+    let slimFor = budget() ?? heapLimitMb
+    setSlimNodesHeap(slimFor)
+    /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
+    const publish = () => {
+      if (!control) return
+      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
+      Atomics.add(control, WorkerControl.BEAT, 1)
+    }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes
     const deferrals = createSitePageDeferrals()
@@ -191,7 +208,7 @@ async function main(data: QueryWorkerData) {
     /** characters of cached results render() read (they count towards a batch's bytes) */
     let readChars = 0
     // used heap / heap limit (/ budget when it has one)
-    const ratio = () => heapRatio(data.heapBudgetMb)
+    const ratio = () => heapRatio(budget())
     // under memory pressure: drop what is only kept for reuse, then collect garbage
     const guard = createHeapGuard({
       ratio,
@@ -201,6 +218,25 @@ async function main(data: QueryWorkerData) {
         getDataStore().trimCache?.()
       },
     })
+
+    /** the budget the guard measured against at its last check */
+    let guardBudget = budget()
+    /**
+     * Checks the heap after a batch (see createHeapGuard) against the current budget: a budget cut
+     * by the adaptive pool is checked at once; the slim nodes follow the budget, too
+     */
+    const checkHeap = () => {
+      const now = budget()
+      if (now !== undefined && guardBudget !== undefined && now < 0.9 * guardBudget) guard.rebase()
+      guardBudget = now
+      const forSlim = now ?? heapLimitMb
+      if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
+      const checks = guard.checks
+      guard.afterBatch()
+      if (control && guard.checks !== checks)
+        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+      publish()
+    }
 
     // (milliseconds since the epoch: the main thread merges the spans of all workers)
     const clock = () => performance.timeOrigin + performance.now()
@@ -283,6 +319,7 @@ async function main(data: QueryWorkerData) {
         tasks = []
         taskChars = 0
         const res = await renderer!.renderBatch(chunk)
+        publish()
         out.rendered += res.rendered
         out.errors.push(...res.errors)
       }
@@ -377,6 +414,7 @@ async function main(data: QueryWorkerData) {
               continue
             }
             const result = await runQuery(item.page, out)
+            publish()
             ran[i] = result && { ...result, previous: item.previous }
           }
         }
@@ -391,7 +429,7 @@ async function main(data: QueryWorkerData) {
           readChars = 0
           const result = await render(items, out)
           bytes += 2 * readChars
-          guard.afterBatch()
+          checkHeap()
           reply(msg.id, { bytes, ...outputOf(out), render: result })
           return
         }
@@ -403,7 +441,7 @@ async function main(data: QueryWorkerData) {
           )
           bufferedBytes += itemBytes(item)
         }
-        guard.afterBatch()
+        checkHeap()
         reply(msg.id, { buffered: true, bytes, ...outputOf(out) })
         return
       }
@@ -433,7 +471,7 @@ async function main(data: QueryWorkerData) {
         }
         const out = queryOutput()
         const result = await render(items, out)
-        guard.afterBatch()
+        checkHeap()
         reply(msg.id, { ...outputOf(out), render: result })
         return
       }
@@ -443,7 +481,7 @@ async function main(data: QueryWorkerData) {
         finishCaches()
         if (guard.releases)
           reporter.verbose(
-            `query worker ${data.workerId} dropped its caches ${guard.releases} time(s): its heap was full${data.heapBudgetMb ? ` (budget ${data.heapBudgetMb} MB)` : ""}`,
+            `query worker ${data.workerId} dropped its caches ${guard.releases} time(s): its heap was full${budget() ? ` (budget ${data.heapBudgetMb && data.heapBudgetMb !== budget() ? `${data.heapBudgetMb} → ` : ""}${budget()} MB)` : ""}`,
           )
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
       }
@@ -465,6 +503,7 @@ async function main(data: QueryWorkerData) {
         }),
       )
     })
+    publish()
     port.postMessage({ type: "ready" } satisfies FromWorker)
   } catch (e) {
     port.postMessage({

@@ -32,7 +32,13 @@ import {
   openPluginCache,
   releaseCaches,
 } from "../cache"
-import { createQueryWorkers, mergeRunResults, type QueryWorkers } from "./query-workers"
+import {
+  createAdaptivePool,
+  createQueryWorkers,
+  mergeRunResults,
+  type QueryWorkers,
+  type WorkerStats,
+} from "./query-workers"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
@@ -104,6 +110,13 @@ function parallelQueryThreshold(pageCount: number) {
   const configured = Number(process.env.LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD)
   if (configured > 0) return configured
   return Math.max(500, Math.min(2000, Math.round(pageCount / 4)))
+}
+
+/** e.g. "3 workers", "2–5 workers, 1 stopped for memory" (the adaptive pool) */
+function workersText(started: number, w: WorkerStats): string {
+  const range = w.min === w.peak ? `${started}` : `${w.min}–${w.peak}`
+  const stopped = w.shed ? `, ${w.shed} stopped for memory` : ""
+  return `${range} workers${stopped}`
 }
 
 async function mapLimit<T, R>(
@@ -360,9 +373,18 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
   })
-  if (wantParallel)
+  // the adaptive pool (default): the number of workers and their budgets follow the free memory
+  // during the run – `workerCount` is the most
+  const adaptive =
+    wantParallel && workerCount > 1 && process.env.LITTLE_GATSBY_ADAPTIVE_WORKERS !== "false"
+      ? createAdaptivePool(workerCount, workerPlan)
+      : undefined
+  if (adaptive) {
+    workerPlan.count = adaptive.initialCount
+    reporter.verbose(adaptive.startText)
+  } else if (wantParallel)
     reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
-  if (wantParallel && workerPlan.count < workerCount) {
+  if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
         workerPlan.count >= 2 ? workerPlan.count : "the main thread"
@@ -373,7 +395,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }`,
     )
   }
-  const parallel = wantParallel && workerPlan.count >= 2
+  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : 2)
+  if (wantParallel && !parallel) adaptive?.close()
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
   // (set by both paths – the main-thread path for leftovers of the parallel one uses its setup)
@@ -426,10 +449,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const progress = reporter.createProgress("run page queries and build static HTML", pages.length)
     // (the progress counts written pages: the status shows the queries)
     let queried = 0
+    /** the query workers running now (the adaptive pool changes their number) */
+    let workersNow = workerPlan.count
     const liveStatus = () =>
       queried
-        ? `${workerPlan.count} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
-        : `starting ${workerPlan.count} query workers`
+        ? `${workersNow} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
+        : `starting ${workersNow} query workers`
     progress.setStatus(liveStatus())
     progress.start()
     // whether the nodes the workers load include SitePage nodes – taken before they are persisted:
@@ -477,8 +502,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     let startedWorkers = 0
     /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
     const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+      // (a later run starts with as many as the memory free now allows – at least one)
+      const count = adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
       const queryWorkers: QueryWorkers = createQueryWorkers(
-        workerPlan.count,
+        count,
         {
           directory: program.directory,
           prefixPaths: program.prefixPaths,
@@ -491,13 +518,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           cacheRun: getCacheRun(),
           cacheLayout: getCacheLayout(),
         },
-        { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb },
+        { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb, adaptive: adaptive?.pool },
       )
       startedWorkers ||= queryWorkers.size
       try {
         return await queryWorkers.run(work, renderJob, {
           onQueried: (n) => {
             queried += n
+            workersNow = queryWorkers.size
             progress.setStatus(liveStatus())
           },
           onRendered: (n) => progress.tick(n),
@@ -523,6 +551,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       await commitCacheRun(() => ds.persist!())
       res = mergeRunResults(res, await runWorkers(res.deferred, true))
     }
+    adaptive?.close()
     setup = await setupPromise
     reportQueryErrors(res.queryErrors)
     for (const q of res.queries) recordQuery(q)
@@ -538,7 +567,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     progress.total = pages.length - leftovers.length - deferredItems.length
     progress.setStatus(
       [
-        `${startedWorkers} workers`,
+        workersText(startedWorkers, res.workers),
         `${queriesRun} queries`,
         skipped && `${skipped} unchanged`,
         res.recovered && `${res.recovered} out of memory`,

@@ -425,6 +425,18 @@ export function heapRatio(
 }
 
 /**
+ * The heap (MB) this thread uses: V8's used heap; Bun: the larger of `heapUsed` and `heapTotal`
+ * (see heapRatio)
+ */
+export function heapUsedMb(runtime: Runtime = RUNTIME): number {
+  if (runtime === "bun") {
+    const { heapUsed, heapTotal } = process.memoryUsage()
+    return Math.max(heapUsed, heapTotal) / MB
+  }
+  return v8.getHeapStatistics().used_heap_size / MB
+}
+
+/**
  * Whether a query worker checks its heap (see createHeapGuard): `used` – the heap in use now, `live`
  * – what was left after the last check (shares of the heap limit), `since` – batches since then,
  * `futile` – the last release freed little.
@@ -468,9 +480,30 @@ export function createHeapGuard(options: {
   let spacing = 8
   let futile = false
   let releases = 0
+  let checked = false
+  let checks = 0
   return {
     get releases() {
       return releases
+    },
+    /** heap checks so far (each collected garbage) */
+    get checks() {
+      return checks
+    },
+    /** the share of the heap in use after the last check (garbage collected), 0: none yet */
+    get live() {
+      return checked ? live : 0
+    },
+    /**
+     * Forgets what the last checks found (e.g. the budget it measures against was lowered): the
+     * next batch is checked
+     */
+    rebase() {
+      since = Infinity
+      live = 0
+      spacing = 8
+      futile = false
+      checked = false
     },
     afterBatch() {
       if (mode === "off") return
@@ -483,6 +516,8 @@ export function createHeapGuard(options: {
         gc(false)
         used = ratio()
         since = 0
+        checked = true
+        checks++
         if (used < Math.min(0.85, Math.max(0.7, live + 0.15))) {
           live = used
           spacing = Math.min(64, spacing * 2)
@@ -496,6 +531,8 @@ export function createHeapGuard(options: {
       spacing = futile ? Math.min(64, spacing * 2) : 8
       live = after
       since = 0
+      checked = true
+      checks++
       releases++
     },
   }
