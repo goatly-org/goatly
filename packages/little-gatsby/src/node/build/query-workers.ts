@@ -278,7 +278,7 @@ export function createAdaptivePool(
       ? heap.source === "default"
         ? 4096
         : (heap.limitMb ?? 4096)
-      : Math.max(256, Math.floor(0.9 * (limitMb ?? 4096)))
+      : Math.floor(0.9 * (limitMb ?? 4096))
   const sample = (progress: { queried: number }) => sampler.sample(progress)
   const first = sample({ queried: 0 })
   // (at least one: with little memory a worker that renders as it goes, on a small budget, needs

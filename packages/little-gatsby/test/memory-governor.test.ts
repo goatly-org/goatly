@@ -66,6 +66,20 @@ describe("memory governor rules", () => {
     for (const [, b] of up.budgets) expect(b % 64).toBe(0)
   })
 
+  it("keeps budgets within a worker's cap, also below the least budget (a limit the user set)", () => {
+    const g = createMemoryGovernor({ runtime: "bun", maxWorkers: 2, needMb: 512 })
+    const ws = [
+      worker(0, { capMb: 16, budgetMb: 16, heapMb: 40 }),
+      worker(1, { capMb: 16, budgetMb: 16 }),
+    ]
+    for (const availMb of [9000, 1500, 600])
+      for (const [, b] of g.step(
+        input(availMb === 9000 ? 0 : availMb === 1500 ? 250 : 500, availMb, ws),
+      ).budgets)
+        expect(b).toBe(16)
+    expect(g.initialBudget({ availMb: 9000, ownMb: 500, limitMb: 16000, ageMs: 0 }, 2, 16)).toBe(16)
+  })
+
   it("squeezes workers to their heaps when memory gets low and pings idle ones", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     // (free 1500 MB < 2 × reserve 900: yellow)

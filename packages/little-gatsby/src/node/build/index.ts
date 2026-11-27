@@ -379,11 +379,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     wantParallel && workerCount > 1 && process.env.LITTLE_GATSBY_ADAPTIVE_WORKERS !== "false"
       ? createAdaptivePool(workerCount, workerPlan)
       : undefined
-  if (adaptive) {
-    workerPlan.count = adaptive.initialCount
-    reporter.verbose(adaptive.startText)
-  } else if (wantParallel)
+  if (adaptive) workerPlan.count = adaptive.initialCount
+  if (wantParallel)
     reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
+  if (adaptive) reporter.verbose(adaptive.startText)
   if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${

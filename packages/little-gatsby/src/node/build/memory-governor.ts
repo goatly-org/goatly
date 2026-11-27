@@ -146,6 +146,8 @@ const CALM = 120
 const PSI_PRESSURE = 0.05
 
 const ceil64 = (mb: number) => Math.ceil(mb / BUDGET_STEP) * BUDGET_STEP
+/** a budget of at least MIN_BUDGET – unless the worker's cap is lower (e.g. a limit the user set) */
+const withinCap = (mb: number, capMb: number) => Math.min(capMb, Math.max(MIN_BUDGET, mb))
 const floor64 = (mb: number) => Math.floor(mb / BUDGET_STEP) * BUDGET_STEP
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -288,7 +290,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
         sample.availMb -
         2 * reserveFor(sample.limitMb) -
         (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
-      return clamp(floor64(room / Math.max(1, workers)), MIN_BUDGET, Math.max(MIN_BUDGET, capMb))
+      return withinCap(floor64(room / Math.max(1, workers)), capMb)
     },
 
     /** whether a worker that ran out of memory may be replaced now */
@@ -394,9 +396,9 @@ export function createMemoryGovernor(options: GovernorOptions) {
       for (const w of workers) {
         if (w.finished) continue
         const cur = w.budgetMb
-        const target = clamp(share, MIN_BUDGET, Math.max(MIN_BUDGET, w.capMb))
-        let next = cur
-        if (w.retiring) next = Math.min(cur, Math.max(MIN_BUDGET, ceil64(w.heapMb)))
+        const target = withinCap(share, w.capMb)
+        let next = Math.min(cur, w.capMb)
+        if (w.retiring) next = Math.min(next, withinCap(ceil64(w.heapMb), w.capMb))
         else if (target < cur) next = target
         else if (raise) next = Math.min(target, Math.max(cur, ceil64(cur * RAISE)))
         let squeeze = false
@@ -408,7 +410,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
           t - (lastSqueeze.get(w.id) ?? -Infinity) >= SQUEEZE_EVERY
         ) {
           // (its budget at its heap: it drops its caches at its next heap check)
-          next = Math.min(next, Math.max(MIN_BUDGET, ceil64(w.heapMb)))
+          next = Math.min(next, withinCap(ceil64(w.heapMb), w.capMb))
           lastSqueeze.set(w.id, t)
           squeeze = true
           squeezed++
