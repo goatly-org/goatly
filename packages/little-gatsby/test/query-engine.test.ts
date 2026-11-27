@@ -507,8 +507,9 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
         "p-2",
         "p-4",
       ])
-      // (the slim set given up after its first node, then one scan per shape)
-      expect(scans.filter((t) => t === "P").length).toBe(3)
+      // (the slim set given up after its first node: its scan goes on for that shape's view, then
+      // one scan for the other shape)
+      expect(scans.filter((t) => t === "P").length).toBe(2)
     } finally {
       setSlimNodesBudget(128 * 1024 * 1024)
     }
@@ -517,30 +518,70 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
 
 describe("slim node estimates", () => {
   // (V8 keeps strings of Latin-1 characters at one byte per character; Bun's estimate stays at two)
-  it.skipIf(isBun)("count V8's one-byte strings at one byte per character", async () => {
+  it.skipIf(isBun)("count V8's one-byte strings at about their size", async () => {
     freshState()
     actionsFor("src", "createSchemaCustomization").createTypes(`
-      type Latin implements Node @dontInfer { n: Int, text: String }
-      type Wide implements Node @dontInfer { n: Int, text: String }
+      type Latin implements Node @dontInfer { n: Int, m: Int, text: String }
+      type Wide implements Node @dontInfer { n: Int, m: Int, text: String }
     `)
     const { createNode } = actionsFor("src")
     for (let i = 0; i < 8; i++) {
-      await createNode(node("Latin", `l-${i}`, { n: i, text: "a".repeat(900) }))
-      await createNode(node("Wide", `w-${i}`, { n: i, text: "\u8a9e".repeat(900) }))
+      await createNode(node("Latin", `l-${i}`, { n: i, m: -i, text: "a".repeat(900) }))
+      await createNode(node("Wide", `w-${i}`, { n: i, m: -i, text: "\u8a9e".repeat(900) }))
     }
     await buildSchema()
     // (room for 8 slim nodes with 900 one-byte characters each, not for 8 with two-byte ones)
-    setSlimNodesBudget(12_000)
+    setSlimNodesBudget(14_000)
     try {
       for (const type of ["Latin", "Wide"]) {
         const scans = countScans()
-        for (const order of ["DESC", "ASC"])
-          await runGql(`{ all${type}(sort: { n: ${order} }, limit: 1) { nodes { id } } }`)
+        for (const field of ["n", "m"])
+          await runGql(`{ all${type}(sort: { ${field}: DESC }, limit: 1) { nodes { id } } }`)
         // (one scan for the slim nodes of both shapes, else one per shape)
         const count = scans.filter((t) => t === type).length
         if (type === "Latin") expect(count).toBe(1)
         else expect(count).toBeGreaterThan(1)
       }
+    } finally {
+      setSlimNodesBudget(128 * 1024 * 1024)
+    }
+  })
+})
+
+describe("slim sets given up during their scan", () => {
+  it("decode no node twice: the scan goes on for its view", async () => {
+    // (Latin-1 texts first, then CJK ones: the sample of the first nodes fits the budget, the
+    // whole set does not – it is given up close to the end of its scan)
+    freshState()
+    actionsFor("src", "createSchemaCustomization").createTypes(
+      `type Mixed implements Node @dontInfer { n: Int, text: String }`,
+    )
+    const { createNode } = actionsFor("src")
+    for (let i = 0; i < 600; i++)
+      await createNode(
+        node("Mixed", `m-${i}`, { n: i, text: (i < 300 ? "a" : "\u8a9e").repeat(900) }),
+      )
+    await buildSchema()
+    setSlimNodesBudget(1_000_000)
+    try {
+      const ds = getDataStore() as any
+      let decoded = 0
+      const iterate = ds.iterateNodesByType.bind(ds)
+      ds.iterateNodesByType = function* (t: string) {
+        for (const n of iterate(t)) {
+          decoded++
+          yield n
+        }
+      }
+      const desc = await runGql(`{ allMixed(sort: { n: DESC }, limit: 2) { nodes { id } } }`)
+      expect(desc.data.allMixed.nodes).toEqual([{ id: "m-599" }, { id: "m-598" }])
+      expect(decoded).toBe(600)
+      // (the type's other shapes: a scan each)
+      const byText = await runGql(
+        `{ allMixed(filter: { text: { regex: "/^a/" } }, sort: { n: DESC }, limit: 1) { totalCount nodes { id } } }`,
+      )
+      expect(byText.data.allMixed).toEqual({ totalCount: 300, nodes: [{ id: "m-299" }] })
+      expect(decoded).toBe(1200)
     } finally {
       setSlimNodesBudget(128 * 1024 * 1024)
     }
