@@ -26,7 +26,6 @@ import { waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import {
   commitCacheRun,
-  finishCaches,
   getCacheLayout,
   getCacheRun,
   getJobMark,
@@ -348,7 +347,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     typeof ds.load === "function"
   // resolvers in the workers read what the main thread put into the plugin cache: only when it is
   // in the database (opened here, so the main thread creates it before the workers start). When it
-  // could not be opened, its entries are in this thread's memory (that was warned).
+  // could not be opened, its entries are in this thread's memory (that was warned). When this
+  // thread found it damaged, its writes were dropped: the workers could read older values.
   if (wantParallel && !openPluginCache().shared) {
     reporter.verbose(
       "plugin cache not shared between threads – running the page queries in the main thread",
@@ -795,7 +795,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // queries that depend on SitePage nodes want them in the next build, also when they don't run
   if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
-  finishCaches()
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)

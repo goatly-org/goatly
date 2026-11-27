@@ -1,12 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterAll, describe, expect, it, vi } from "vitest"
-import type { SqliteDb } from "../src/node/cache"
+import { openBuiltinSqlite, readCacheDamage, type SqliteDb } from "../src/node/cache"
 import { getLmdb, releaseCoreUtilsMutexes } from "../src/node/compat/core-utils-lmdb"
 import { mapInternalSpecifier } from "../src/node/compat/module-hooks"
+import { reporter } from "../src/node/reporter"
 
 // the connections the store opens (to read their settings)
 const connections = vi.hoisted(() => [] as SqliteDb[])
@@ -149,6 +151,54 @@ describe("gatsby-core-utils' get-lmdb", () => {
     )
     expect(after.openDB({ name: "remote-file" }).get("https://x/f.png")).toEqual({ path: "f.png" })
     await after.close()
+  })
+
+  it("reads a damaged database as empty for the rest of the build, and records it for the next start", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const cacheDir = path.join(tmp, "damaged", ".cache")
+    const dbPath = path.join(cacheDir, "data", "gatsby-core-utils")
+    const write = getLmdb().open({ path: dbPath })
+    for (let i = 0; i < 100; i++)
+      await write
+        .openDB({ name: "remote-file" })
+        .put(`https://x/${i}.png`, { path: "x".repeat(2000) })
+    await write.close()
+    // its pages after the schema damaged
+    const fd = fs.openSync(`${dbPath}.sqlite`, "r+")
+    for (let page = 3; page <= fs.fstatSync(fd).size / 4096; page++)
+      fs.writeSync(fd, crypto.randomBytes(4096), 0, 4096, (page - 1) * 4096)
+    fs.closeSync(fd)
+    const during = getLmdb().open({ path: dbPath })
+    const files = during.openDB({ name: "remote-file" })
+    expect(files.get("https://x/50.png")).toBeUndefined()
+    expect(readCacheDamage(cacheDir)).toBe("database disk image is malformed")
+    // (from then on in this thread's memory, as without SQLite: its mutexes still work)
+    await files.put("https://x/new.png", { path: "new.png" })
+    expect(files.get("https://x/new.png")).toEqual({ path: "new.png" })
+    expect(files.get("https://x/1.png")).toBeUndefined()
+    const mutex = during.openDB({ name: "mutex" })
+    expect(await mutex.ifNoExists("lock", () => void mutex.put("lock", 0))).toBe(true)
+    expect(await mutex.ifNoExists("lock", () => void mutex.put("lock", 0))).toBe(false)
+    await during.close()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toMatch(/^The cache is damaged and is deleted at the next start/)
+    // a file that is not a database: found when it is opened, and by the next start (bootstrap
+    // deletes the cache then)
+    fs.writeFileSync(`${dbPath}.sqlite`, crypto.randomBytes(8192))
+    const garbled = getLmdb().open({ path: dbPath })
+    expect(garbled.openDB({ name: "remote-file" }).get("https://x/1.png")).toBeUndefined()
+    await garbled.close()
+    expect(readCacheDamage(cacheDir)).toBe("file is not a database")
+    expect(releaseCoreUtilsMutexes(cacheDir)).toBe("file is not a database")
+    // any other error is the caller's (e.g. "database is locked" when threads create the database
+    // at the same time: a store of the thread's own would hide the other threads' mutexes)
+    const other = path.join(tmp, "other-error", "gatsby-core-utils")
+    fs.mkdirSync(path.dirname(other), { recursive: true })
+    const db = openBuiltinSqlite(`${other}.sqlite`)!
+    db.exec("CREATE TABLE kv (other TEXT)")
+    db.close()
+    expect(() => getLmdb().open({ path: other })).toThrow(/no such column/)
+    warn.mockRestore()
   })
 
   // lmdb 2.5.3 (gatsby-core-utils' own) does not load on Bun

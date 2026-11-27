@@ -370,7 +370,8 @@ What the layout changes:
   least a quarter of the next older one's size), so a build sometimes rewrites a few small files
   and, rarely (once the plugin cache grew by about a quarter), the whole plugin cache. A listed file
   that is missing or damaged (e.g. a sync that stopped halfway) turns its entries and those of older
-  files into misses, with a warning: plugins then do that work again.
+  files into misses, with a warning, and the next start deletes the whole cache, nodes included: one
+  cold build.
 - **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
   split into partition files of about 256 KB (at least 64 per map). A partition file is named after
   its content and written only when the content changed; a small `head.json` is written last and
@@ -512,7 +513,21 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime).
+  LMDB cache, but built into the runtime). A damaged database (e.g. pages lost in a power loss) does
+  not fail the build: a thread that finds it warns, and its cache reads are misses and its writes are
+  dropped for the rest of the build. That build renders what plugins render without their cache: a
+  source plugin that misses its sync token fetches everything (with `enableStatefulSourceNodes` it
+  keeps the nodes of items deleted since), and a value handed from `sourceNodes` to resolvers through
+  the cache is a miss. The next start deletes the cache, nodes included, as after a change of
+  `gatsby-config`: one cold build. The same holds for the `meta.sqlite` and run files of
+  [`cacheLayout: "partitioned"`](#cachelayout-partitioned) and gatsby-core-utils' database of downloaded files
+  (whose new entries a thread keeps in memory). Most of `.cache` is not fsynced while a run writes,
+  so an OS crash or a power loss can also leave files there torn without an error. A run therefore
+  marks `.cache` until a successful build or a stopped `gatsby develop` has fsynced what it changed,
+  and a start after a system restart that finds the mark deletes `.cache`: one cold build, also
+  after a reboot that followed a failed or killed run (e.g. a `gatsby develop` whose terminal was
+  closed). `public/` is not synced: a power loss shortly after a build can leave torn files there
+  until `gatsby clean`.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose

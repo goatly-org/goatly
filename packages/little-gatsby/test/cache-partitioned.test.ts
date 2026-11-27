@@ -502,6 +502,8 @@ describe("partitioned plugin cache", () => {
     expect(await next.getCache("plugin").get("overwritten")).toBeUndefined()
     expect(await next.getCache("plugin").get("base")).toBeUndefined()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("is missing or damaged"))
+    // (the next start deletes the cache: the nodes may depend on what the file held)
+    expect(next.readCacheDamage(dir)).toContain(`${files[1]!.file} is missing or damaged`)
     // the next merge unlists it and the older files
     await next.getCache("plugin").set("after", 4)
     await next.commitCacheRun()
@@ -541,6 +543,7 @@ describe("partitioned plugin cache", () => {
       for (let i = 0; i < 300; i++)
         expect([undefined, value(i)]).toContainEqual(await next.getCache("plugin").get(`key-${i}`))
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${base} is missing or damaged`))
+      expect(next.readCacheDamage(dir)).toContain(`${base} is missing or damaged`)
       for (const key of ["key-0", "key-150", "key-299", "missing"])
         expect(await next.getCache("plugin").get(key)).toBeUndefined()
       await next.getCache("plugin").set("key-0", "rewritten")
@@ -575,6 +578,7 @@ describe("partitioned plugin cache", () => {
     c.setMergePolicy()
     c.finishCaches()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${middle} is missing or damaged`))
+    expect(c.readCacheDamage(dir)).toContain(`${middle} is missing or damaged`)
     expect(runFiles()).toHaveLength(1)
     expect(runFiles()).not.toContain(oldest)
     const next = await proc()
@@ -729,6 +733,135 @@ describe("partitioned plugin cache", () => {
     main.closeCaches()
     expect(fs.readdirSync(lsm).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
   })
+
+  /** overwrites the pages of `file` (4 KB, numbered from 1 like SQLite's) that `which` selects */
+  const damagePages = (file: string, which: (page: number) => boolean) => {
+    const fd = fs.openSync(file, "r+")
+    try {
+      for (let page = 1; page <= fs.fstatSync(fd).size / 4096; page++)
+        if (which(page)) fs.writeSync(fd, Buffer.alloc(4096, 0xff), 0, 4096, (page - 1) * 4096)
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+  const meta = () => path.join(lsm, "meta.sqlite")
+
+  for (const [damage, tear, error] of [
+    [
+      "not a database",
+      (file: string) => fs.writeFileSync(file, crypto.randomBytes(8192)),
+      "file is not a database",
+    ],
+    [
+      "truncated",
+      (file: string) => fs.truncateSync(file, Math.floor(fs.statSync(file).size / 2)),
+      "database disk image is malformed",
+    ],
+    [
+      "damaged in its pages",
+      (file: string) => damagePages(file, (page) => page > 1),
+      "database disk image is malformed",
+    ],
+  ] as const)
+    it(`records a meta.sqlite that is ${damage} when the run starts, its entries are misses`, async () => {
+      await build(async (c) => {
+        for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i))
+      })
+      tear(meta())
+      const c = await proc()
+      const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+      // (without a warning: bootstrap deletes the cache then, and reports it)
+      expect(c.startCacheRun()).toBe(0)
+      expect(warn).not.toHaveBeenCalled()
+      expect(c.readCacheDamage(dir)).toBe(error)
+      expect(c.openPluginCache()).toEqual({ shared: false, damaged: true })
+      await c.getCache("plugin").set("key-0", "new")
+      c.persistCaches()
+      for (const key of ["key-0", "key-1"])
+        expect(await c.getCache("plugin").get(key)).toBeUndefined()
+    })
+
+  for (const loss of ["deleted", "emptied", "rolled back"] as const)
+    it(`a new run never takes over a file left by a manifest that was ${loss}`, async () => {
+      await build(async (c) => {
+        await c.getCache("source").set("token", "v1")
+      })
+      const saved = fs.readFileSync(meta())
+      // a run sources a newer sync token, and stops before its nodes are saved
+      const failed = await proc()
+      failed.startCacheRun()
+      await failed.getCache("source").set("token", "v2")
+      failed.persistCaches()
+      failed.closeCaches()
+      // the run files stay: a torn copy or sync of .cache without the manifest, or the manifest
+      // back at its state after the first build (a power loss: it is written without fsync)
+      if (loss === "deleted") fs.rmSync(meta())
+      else if (loss === "emptied") fs.truncateSync(meta(), 0)
+      else fs.writeFileSync(meta(), saved)
+      // (a new manifest knows none of the files: a cold plugin cache)
+      const token = loss === "rolled back" ? "v1" : undefined
+      for (let i = 0; i < 3; i++)
+        await build(async (c) => {
+          expect(await c.getCache("source").get("token")).toBe(token)
+          await c.getCache("memo").set(`build-${i}`, i)
+        })
+    })
+
+  it("reads misses once a read finds the run's own file damaged, never a value of an older file", async () => {
+    await build(async (c) => {
+      for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i, 1))
+    })
+    const c = await proc()
+    const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+    c.startCacheRun()
+    for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i, 2))
+    c.persistCaches()
+    // the run's own file is damaged (a failing disk), opened again by the next read
+    c.finishCaches()
+    const own = runFiles().find((f) => !committedFiles().includes(f))!
+    damagePages(path.join(lsm, own), (page) => page >= 6 && page % 4 === 2)
+    const read = await Promise.allSettled(
+      Array.from({ length: 300 }, (_, i) => c.getCache("plugin").get(`key-${i}`)),
+    )
+    expect(read.filter((r) => r.status === "rejected")).toEqual([])
+    const values = read.map((r) => (r as PromiseFulfilledResult<unknown>).value)
+    // this run's values until the first damaged page, misses from then on
+    const first = values.indexOf(undefined)
+    expect(first).toBeGreaterThanOrEqual(0)
+    expect(values.slice(0, first)).toEqual(values.slice(0, first).map((_, i) => value(i, 2)))
+    expect(values.slice(first).filter((v) => v !== undefined)).toEqual([])
+    expect(c.readCacheDamage(dir)).toBe("database disk image is malformed")
+    expect(warn.mock.calls).toEqual([
+      [
+        "The cache is damaged and is deleted at the next start. Until then plugins miss some or all of its entries, so this build's output may be incomplete or outdated: database disk image is malformed",
+      ],
+    ])
+  })
+
+  for (const [damage, tear] of [
+    ["damaged in its pages", (file: string) => damagePages(file, (page) => page > 1)],
+    ["not a database", (file: string) => fs.writeFileSync(file, crypto.randomBytes(8192))],
+  ] as const)
+    it(`drops the writes once a write finds the run's own file ${damage}`, async () => {
+      await build(async (c) => {
+        await c.getCache("plugin").set("key", 1)
+      })
+      const c = await proc()
+      const warn = vi.spyOn(c.reporter, "warn").mockImplementation(() => {})
+      c.startCacheRun()
+      await c.getCache("plugin").set("key", 2)
+      c.persistCaches()
+      c.finishCaches()
+      const own = runFiles().find((f) => !committedFiles().includes(f))!
+      tear(path.join(lsm, own))
+      await c.getCache("plugin").set("key", 3)
+      c.persistCaches()
+      expect(warn.mock.calls.map(([text]) => text)).toEqual([
+        expect.stringMatching(/^The cache is damaged and is deleted at the next start/),
+      ])
+      expect(c.readCacheDamage(dir)).toBeDefined()
+      expect(await c.getCache("plugin").get("key")).toBeUndefined()
+    })
 
   it("keeps the entries in memory when the directory can't be used", async () => {
     const c = await proc()

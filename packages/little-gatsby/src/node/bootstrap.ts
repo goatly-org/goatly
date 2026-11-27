@@ -6,10 +6,12 @@ import { apiRunnerNode, waitForCascade } from "./api-runner"
 import {
   closeCaches,
   commitCacheRun,
+  DAMAGE_MARKER,
   getCache,
   getCacheLayout,
   mergeCacheRuns,
   openPluginCache,
+  readCacheDamage,
   setCacheLayout,
   setCacheRoot,
   setCacheRun,
@@ -17,6 +19,7 @@ import {
   setPermanentCacheWrites,
   startCacheRun,
 } from "./cache"
+import { markUnsynced, syncCache, UNSYNCED_MARKER } from "./cache-sync"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import {
   detectCacheLayout,
@@ -58,6 +61,7 @@ import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
+import { openBuildState } from "./build/state"
 import type { Node } from "./types"
 
 export interface BootstrapOptions {
@@ -290,6 +294,8 @@ function deleteCaches(cacheDir: string, other: string[] = []) {
     "caches.sqlite",
     "caches.sqlite-wal",
     "caches.sqlite-shm",
+    // (last: a deletion that fails part way leaves it for the next start)
+    DAMAGE_MARKER,
   ])
     fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
   setCacheRoot(cacheDir)
@@ -440,17 +446,43 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const legacyFormat = hasLegacyCacheFormat(cacheDir)
   setCacheLayout(previousLayout ?? resolveCacheLayout())
   setCacheRoot(cacheDir)
+  // An earlier run that the system went down during (an OS crash, a power loss) may have left any
+  // file of .cache torn, unnoticed: .cache is deleted before this run writes to it (see
+  // markUnsynced), except the list of the pages earlier builds wrote (their files are removed once
+  // the pages are gone). Every page is rendered again.
+  const interrupted = markUnsynced(cacheDir, () => {
+    const buildState = openBuildState(cacheDir)
+    const written = Object.keys(buildState.readHtml()?.pages ?? {})
+    deleteCaches(
+      cacheDir,
+      fs.readdirSync(cacheDir).filter((name) => name !== UNSYNCED_MARKER),
+    )
+    buildState.markHtmlPending(null, written)
+  })
+  // A cache that a thread found damaged (its marker, see recordCacheDamage), or that this start
+  // finds damaged, is deleted before any plugin runs, as after a changed cache key below: one cold
+  // build, nodes included.
   // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
-  releaseCoreUtilsMutexes(cacheDir)
+  let damage = readCacheDamage(cacheDir) ?? releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState), except most of what gatsby build writes after
   // sourcing, in the single layout (setPermanentCacheWrites).
-  const reverted = startCacheRun()
+  const reverted = damage === undefined ? startCacheRun() : 0
+  damage ??= readCacheDamage(cacheDir)
+  if (damage !== undefined) deleteCaches(cacheDir, ["data"])
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
   // (reported once gatsby-config's reporter transports are set)
+  if (damage !== undefined)
+    reporter.warn(
+      `The cache was damaged and has been deleted, this run starts without it: ${damage}`,
+    )
+  if (interrupted)
+    reporter.warn(
+      "The cache has been deleted, this run starts without it: the system restarted before an earlier run's writes to it reached the disk (e.g. a power loss while it ran, or a reboot after it failed)",
+    )
   if (reverted) {
     const entries = reverted === 1 ? "entry" : "entries"
     reporter.info(
@@ -492,7 +524,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       "We've detected an incomplete cache (public is missing or empty) – deleting the cache",
     )
   if (keyChanged || cacheIncomplete) deleteCaches(cacheDir, ["data"])
-  const cacheDeleted = layoutSwitched || keyChanged || cacheIncomplete
+  const cacheDeleted =
+    layoutSwitched || keyChanged || cacheIncomplete || damage !== undefined || interrupted
   // like Gatsby, for both commands: develop writes nothing to public/, and an empty public/ would
   // delete the cache on every start. (after the deletion, so a run that stops before it still finds
   // the cache incomplete)
@@ -659,7 +692,8 @@ export async function bootstrapWorker(options: {
   // (the main thread only starts workers when it could open the plugin cache: a worker that keeps
   // its entries in memory would not see the main thread's – it fails to start instead)
   const pluginCache = openPluginCache()
-  if (!pluginCache.shared)
+  // (damaged: its reads are misses)
+  if (!pluginCache.shared && !pluginCache.damaged)
     throw new Error(`query worker: could not open the plugin cache: ${pluginCache.error}`)
   setCacheRun(options.cacheRun)
   setJobMark(options.jobMark)
@@ -707,7 +741,8 @@ export async function bootstrapWorker(options: {
 /**
  * Persists plugin caches and nodes, and makes the run's plugin cache writes permanent with the
  * nodes. `generation`: the marker of a completed build (see `restoredGeneration`), written once the
- * nodes are on disk.
+ * nodes are on disk. Then closes the plugin caches and syncs `.cache` (`syncCache`): nothing may
+ * write to it after this call.
  */
 export async function persistState(generation?: string) {
   const { cacheDir } = store.getState().program
@@ -727,6 +762,12 @@ export async function persistState(generation?: string) {
     fs.mkdirSync(path.join(cacheDir, "data"), { recursive: true })
     writeInferenceState(cacheDir)
     fs.writeFileSync(generationFile(cacheDir), generation)
+  }
+  if (cacheDir) {
+    // the end of a build or of develop: what the run wrote to .cache, through to the disk (once the
+    // plugin caches are closed: the last connection writes its WAL into the database file)
+    closeCaches()
+    syncCache(cacheDir)
   }
 }
 
