@@ -27,7 +27,6 @@ import { reporter } from "../reporter"
 import { GraphQLDate } from "./date"
 import {
   builtInFieldExtensions,
-  asOriginalResolver,
   defaultFieldResolver,
   processFieldExtensions,
   registerFieldExtensionDirectives,
@@ -457,7 +456,7 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
             if (fieldConfig.type) newConfig.type = fieldConfig.type
             if (fieldConfig.args) newConfig.args = fieldConfig.args
             if (fieldConfig.resolve) {
-              const originalResolver = asOriginalResolver(original.resolve ?? defaultFieldResolver)
+              const originalResolver = original.resolve ?? defaultFieldResolver
               const resolve = (source: any, args: any, context: any, info: any) =>
                 fieldConfig.resolve(source, args, context, { ...info, originalResolver })
               // (root free only when both resolvers are, e.g. little-gatsby's own `Site.buildTime`)

@@ -67,6 +67,24 @@ export function sharedArgsIf<F extends Function>(resolve: F, inner: unknown): F 
 }
 
 /**
+ * Synchronous variants of little-gatsby's own resolvers (`@link`, `@dateformat`, `x(id: { eq })`).
+ * The resolvers in the schema return a promise, as Gatsby's do (plugins chain on them, graphql-js
+ * orders sibling fields' errors by it). The variant returns its value when everything it reads
+ * is synchronous: the query executor and the query engine, which handle both, call it instead.
+ */
+const syncVariants = new WeakMap<Function, Function>()
+
+export function withSyncVariant<F extends Function>(resolve: F, sync: Function): F {
+  syncVariants.set(resolve, sync)
+  return resolve
+}
+
+/** the synchronous variant of a resolver, or the resolver itself */
+export function syncVariantOf<F extends Function | undefined>(resolve: F): F {
+  return ((resolve && syncVariants.get(resolve)) ?? resolve) as F
+}
+
+/**
  * Whether inline objects are tracked: until a schema is built, and with any resolver that may
  * look up root nodes (a custom resolver, `@fileByRelativePath`, `fromNode`, ...). Without them
  * nothing reads `inlineObjectRoots`, and tracking would walk every node read (e.g. every post of

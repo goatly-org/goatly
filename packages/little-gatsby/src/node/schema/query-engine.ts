@@ -17,7 +17,7 @@ import {
 } from "../gql"
 import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
-import { readsOwnFieldOnly, trackInlineObjects } from "./inline-objects"
+import { readsOwnFieldOnly, syncVariantOf, trackInlineObjects } from "./inline-objects"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 import { isBun } from "../utils/runtime"
@@ -447,7 +447,13 @@ async function materialize(
     const def = fields[field]
     if (!def) continue
     let value = hasCustomResolver(def)
-      ? await def.resolve!(obj, defaultArgs(def), rc.context, fakeInfo(def, type!, rc.schema))
+      ? // (the synchronous variant of a built-in resolver: no promise per node when it needs none)
+        await syncVariantOf(def.resolve)!(
+          obj,
+          defaultArgs(def),
+          rc.context,
+          fakeInfo(def, type!, rc.schema),
+        )
       : obj[field]
     if (sub && value != null) {
       const named = getNamedType(def.type)
@@ -717,13 +723,14 @@ export function runIdQuery(args: RunQueryArgs, rc: ResolveContext): Node[] | und
   const typeNames = getNodeTypeNames(type, schema)
   if (typeNames.length === 0) return []
   readingNodesOfTypes(typeNames)
+  // (runQuery normalizes the sort first: a malformed one throws)
+  const sorts = normalizeSort(args.query?.sort)
   followDataStore()
   const node = getDataStore().getNode(id)
   const nodes = node && typeNames.includes(node.internal.type) ? [node] : []
   const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
   if (tracked) {
-    if (args.firstOnly && nodes[0] && !normalizeSort(args.query?.sort).length)
-      tracked.addNode(nodes[0].id)
+    if (args.firstOnly && nodes[0] && !sorts.length) tracked.addNode(nodes[0].id)
     else for (const t of typeNames) tracked.addConnection(t)
   }
   return nodes
@@ -1540,6 +1547,8 @@ async function lazyViews(
     await target.scanning
   } finally {
     target.scanning = undefined
+    // (the views of a scan share their dependencies: no view is built again from it)
+    target.deps = undefined
   }
   return target
 }

@@ -13,7 +13,7 @@ import {
   runQueryIds,
   type RunQueryArgs,
 } from "./query-engine"
-import { rootFree, sharedArgs } from "./inline-objects"
+import { rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
 
 export interface PaginationArgs {
   skip?: number
@@ -52,25 +52,39 @@ export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
 }
 
 export function findOneResolver(typeName: string) {
-  return function resolveFindOne(
+  const query = (args: Record<string, any>, info: GraphQLResolveInfo): RunQueryArgs => ({
+    type: info.schema.getType(typeName)!,
+    query: { filter: Object.keys(args).length ? args : undefined },
+    firstOnly: true,
+  })
+  const found = (result: Node[], context: any) => {
+    const node = result[0] ?? null
+    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
+    return node
+  }
+  const resolveFindOne = async function resolveFindOne(
     _source: unknown,
     args: Record<string, any>,
     context: any,
     info: GraphQLResolveInfo,
-  ): Node | null | Promise<Node | null> {
-    const type = info.schema.getType(typeName)!
-    const filter = Object.keys(args).length ? args : undefined
-    const query: RunQueryArgs = { type, query: { filter }, firstOnly: true }
-    const rc = { schema: info.schema, context }
-    const found = (result: Node[]) => {
-      const node = result[0] ?? null
-      if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
-      return node
-    }
-    // (a lookup by id answers without a promise)
-    const byId = runIdQuery(query, rc)
-    return byId ? found(byId) : runQuery(query, rc).then(found)
+  ) {
+    return found(await runQuery(query(args, info), { schema: info.schema, context }), context)
   }
+  // (a lookup by id answers without a promise)
+  return withSyncVariant(
+    resolveFindOne,
+    function resolveFindOneSync(
+      _source: unknown,
+      args: Record<string, any>,
+      context: any,
+      info: GraphQLResolveInfo,
+    ): Node | null | Promise<Node | null> {
+      const q = query(args, info)
+      const rc = { schema: info.schema, context }
+      const byId = runIdQuery(q, rc)
+      return byId ? found(byId, context) : runQuery(q, rc).then((result) => found(result, context))
+    },
+  )
 }
 
 /** connections with more nodes than this are resolved node by node (lazy datastores) */

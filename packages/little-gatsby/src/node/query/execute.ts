@@ -37,7 +37,7 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from "../gql"
-import { sharesArgs } from "../schema/inline-objects"
+import { sharesArgs, syncVariantOf } from "../schema/inline-objects"
 
 /**
  * Executes page queries like graphql-js' `execute`, from a plan compiled once per document: the
@@ -70,6 +70,8 @@ interface Run {
   context: unknown
   /** arguments of resolvers that share them, by field plan */
   args: Map<FieldPlan, Record<string, unknown>> | undefined
+  /** result objects with Object.prototype (they are only serialized), else prototype-less ones */
+  plainObjects: boolean
 }
 
 /** completes a resolved value of a field (a promise when part of it is asynchronous) */
@@ -89,7 +91,7 @@ interface FieldPlan {
   nodes: FieldNode[]
   def: GraphQLField<unknown, unknown>
   parentType: GraphQLObjectType
-  /** undefined: graphql-js' default field resolver */
+  /** undefined: graphql-js' default field resolver (else the resolver's synchronous variant) */
   resolve: GraphQLField<unknown, unknown>["resolve"]
   /** `__typename` */
   typename: boolean
@@ -139,14 +141,26 @@ const isPromise = (value: unknown): value is Promise<unknown> =>
  * `execute()` of graphql-js for the queries little-gatsby runs (page, static and API queries):
  * the same result, faster. Rejects nothing graphql-js would not reject.
  */
-export function executeQuery(args: {
-  schema: GraphQLSchema
-  document: DocumentNode
-  variableValues?: Record<string, unknown>
-  contextValue?: unknown
-}): ExecutionResult | Promise<ExecutionResult> {
+export function executeQuery(
+  args: {
+    schema: GraphQLSchema
+    document: DocumentNode
+    variableValues?: Record<string, unknown>
+    contextValue?: unknown
+  },
+  options: {
+    /**
+     * Results with Object.prototype objects, which `JSON.stringify` writes faster on Node (page
+     * queries, whose results are only serialized). Without it they have no prototype, like
+     * graphql-js' (what API callers such as createPages get).
+     */
+    plainObjects?: boolean
+  } = {},
+): ExecutionResult | Promise<ExecutionResult> {
   const plan = planFor(args.schema, args.document)
-  if (!plan) return fallback(args)
+  // (graphql-js rejects variables that are not an object)
+  if (!plan || (args.variableValues != null && typeof args.variableValues !== "object"))
+    return fallback(args)
   const coerced = getVariableValues(
     args.schema,
     plan.operation.variableDefinitions ?? [],
@@ -163,6 +177,7 @@ export function executeQuery(args: {
     variableValues: coerced.coerced,
     context: args.contextValue,
     args: undefined,
+    plainObjects: options.plainObjects === true,
   }
   let data: unknown
   try {
@@ -338,7 +353,7 @@ function fieldPlans(
       nodes,
       def,
       parentType: type,
-      resolve: def.resolve,
+      resolve: syncVariantOf(def.resolve),
       typename: def === TypeNameMetaFieldDef,
       hasArgs: def.args.length > 0,
       shareArgs: def.resolve !== undefined && sharesArgs(def.resolve),
@@ -370,7 +385,7 @@ function executeFields(
     plan.type,
     plan.nodes.flatMap((node) => (node.selectionSet ? [node.selectionSet] : [])),
   ))
-  const out: Record<string, unknown> = {}
+  const out: Record<string, unknown> = run.plainObjects ? {} : Object.create(null)
   let pending: unknown[] | undefined
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]!
@@ -405,7 +420,8 @@ function executeField(run: Run, field: FieldPlan, source: unknown, parent: Path 
   let value: unknown
   const resolve = field.resolve
   if (resolve === undefined) {
-    // graphql-js' defaultFieldResolver
+    // graphql-js' defaultFieldResolver (graphql-js coerces the arguments first: they may fail)
+    if (field.hasArgs) argsOf(run, field, true)
     if (source !== null && (typeof source === "object" || typeof source === "function")) {
       value = (source as any)[field.name]
       if (typeof value === "function") {
@@ -445,9 +461,11 @@ function resolveInfo(run: Run, field: FieldPlan, path: Path): Info {
 
 const EMPTY_ARGS = Object.freeze({}) as Record<string, unknown>
 
-function argsOf(run: Run, field: FieldPlan): Record<string, unknown> {
+/** a field's arguments (`check`: only coerced, once per query, for a field without resolver) */
+function argsOf(run: Run, field: FieldPlan, check = false): Record<string, unknown> {
   if (!field.hasArgs) return field.shareArgs ? EMPTY_ARGS : {}
-  if (!field.shareArgs) return getArgumentValues(field.def, field.nodes[0]!, run.variableValues)
+  if (!field.shareArgs && !check)
+    return getArgumentValues(field.def, field.nodes[0]!, run.variableValues)
   const cache = (run.args ??= new Map())
   let args = cache.get(field)
   if (!args) {
@@ -501,6 +519,8 @@ function completer(plan: Plan, field: FieldPlan, type: GraphQLOutputType): Compl
           }
       } catch (e) {
         if (promises) settle(out)
+        // (graphql-js reads every item, and handles the rejections of the promises among them)
+        if (Array.isArray(value)) settle(value)
         throw e
       }
       return promises ? Promise.all(out) : out
@@ -547,9 +567,8 @@ function completeObject(
   path: Path | undefined,
   info: Info | undefined,
 ): unknown {
-  const isTypeOf = object.type.isTypeOf
-  if (isTypeOf) {
-    const matches = isTypeOf(value, run.context, info!)
+  if (object.type.isTypeOf) {
+    const matches = object.type.isTypeOf(value, run.context, info!)
     if (isPromise(matches))
       return matches.then((ok) => {
         if (!ok) throw new Error(`Expected value of type "${object.type.name}".`)

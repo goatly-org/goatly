@@ -43,6 +43,8 @@ function customize() {
         type Page implements Node & Entry @dontInfer { title: String! body: String }
         type Author implements Node @dontInfer { name: String! posts: [Post] @link(by: "author.id", from: "id") }
         enum Kind { ARTICLE NOTE }
+        type Item { title: String! }
+        type Thing { greet(who: String!): String }
         `,
     buildObjectType({
       name: "Extra",
@@ -50,6 +52,14 @@ function customize() {
         label: "String",
         greet: { type: "String", args: { who: "String" } },
         items: "[String]",
+      },
+    }),
+    buildObjectType({
+      name: "Typed",
+      fields: { v: "String" },
+      // (called as a method of its type, like graphql-js does)
+      isTypeOf(this: any, value: any) {
+        return value.kind === this.name
       },
     }),
     buildUnionType({
@@ -110,6 +120,13 @@ function customize() {
             }
           },
         },
+        thing: { type: "Thing", resolve: () => ({ greet: "static" }) },
+        mixed: {
+          type: "[Item]",
+          // (an item that fails, then a promise that rejects: graphql-js handles both)
+          resolve: () => [{ title: null }, Promise.reject(new Error("remote failed"))],
+        },
+        typed: { type: "Typed", resolve: () => ({ kind: "Typed", v: "ok" }) },
         gen: {
           type: "[Int]",
           resolve: function* () {
@@ -250,6 +267,7 @@ const PLANNED: Array<[string, Record<string, unknown>?]> = [
         extra { label greet(who: "you") items }
         gen
         pulls { label greet(who: "me") }
+        typed { v }
         anything { __typename ... on Post { title } ... on Page { body } }
         parent { __typename ... on Post { title } }
         skipped: plain @skip(if: true)
@@ -272,6 +290,12 @@ const FALLBACKS: Array<[string, Record<string, unknown>?]> = [
   [`{ probe(id: { eq: "probe1" }) { plain rejects later } }`],
   [`query($id: String!) { post(id: { eq: $id }) { id } }`, { id: 5 }],
   [`query A { post(id: { eq: "p1" }) { id } } query B { post(id: { eq: "p2" }) { id } }`],
+  // (graphql-js coerces the arguments of fields without a resolver too)
+  [
+    `query($w: String = "x") { probe(id: { eq: "probe1" }) { thing { greet(who: $w) } } }`,
+    { w: null },
+  ],
+  [`{ probe(id: { eq: "probe1" }) { plain mixed { title } } }`],
 ]
 
 describe("query executor", () => {
@@ -326,5 +350,115 @@ describe("query executor", () => {
     const reference = await run("graphql-js", schema, query)
     expect(planned.json).toBe(reference.json)
     expect(JSON.parse(planned.json).data.allPage.totalCount).toBe(1101)
+  })
+})
+
+describe("query executor: what plugins and callers see", () => {
+  async function site(plugins: any[] = []) {
+    freshState(plugins)
+    actionsFor("contracts", "createSchemaCustomization").createFieldExtension({
+      name: "chained",
+      // (a plugin's extension that chains on the resolver it wraps, as on Gatsby's promises)
+      extend: (_options: unknown, prev: any) => ({
+        resolve: (s: any, a: any, c: any, i: any) => prev.resolve(s, a, c, i).then((v: any) => v),
+      }),
+    })
+    actionsFor("contracts", "createSchemaCustomization").createTypes(`
+      type P implements Node @dontInfer {
+        author: A @link
+        date: Date @dateformat
+        wrappedAuthor: A @link(from: "author") @chained
+        wrappedDate: Date @dateformat @chained @proxy(from: "date")
+        required: A! @link(from: "missing")
+        slow: String
+        bad: String
+      }
+      type A implements Node @dontInfer { name: String }
+    `)
+    const { createNode } = actionsFor("contracts")
+    await createNode(node("A", "a1", { name: "Ada" }))
+    await createNode(node("P", "p1", { author: "a1", date: "2020-05-01", missing: "nope" }))
+    return buildSchema()
+  }
+
+  it("keeps the promises of the built-in resolvers for createResolvers and field extensions", async () => {
+    const chain = (s: any, a: any, c: any, info: any) =>
+      info.originalResolver(s, a, c, info).then((v: any) => v)
+    await site([
+      {
+        name: "contracts",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Query: { p: { resolve: chain } },
+              P: { author: { resolve: chain }, date: { resolve: chain } },
+            }),
+        },
+      },
+    ])
+    const result = await runGraphQL(
+      `{ p(id: { eq: "p1" }) { author { name } date(formatString: "YYYY") wrappedAuthor { name }
+         wrappedDate(formatString: "MMMM") } }`,
+    )
+    expect(result).toEqual({
+      data: {
+        p: {
+          author: { name: "Ada" },
+          date: "2020",
+          wrappedAuthor: { name: "Ada" },
+          wrappedDate: "May",
+        },
+      },
+    })
+  })
+
+  it("reports the errors of sibling fields like graphql-js with Gatsby's async resolvers", async () => {
+    await site([
+      {
+        name: "contracts",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              P: {
+                slow: { resolve: async () => Promise.reject(new Error("async sibling")) },
+                bad: {
+                  resolve: () => {
+                    throw new Error("bad sibling")
+                  },
+                },
+              },
+            }),
+        },
+      },
+    ])
+    const result = await runGraphQL(`{ p(id: { eq: "p1" }) { slow required { name } bad } }`)
+    expect(result.data).toEqual({ p: null })
+    expect(result.errors!.map((e) => e.message).sort()).toEqual([
+      "Cannot return null for non-nullable field P.required.",
+      "async sibling",
+      "bad sibling",
+    ])
+  })
+
+  it("gives results without prototype like graphql-js, plain objects for serialized page queries", async () => {
+    await site()
+    const query = `{ p(id: { eq: "p1" }) { author { name } } }`
+    const api = await runGraphQL(query)
+    expect(Object.getPrototypeOf(api.data)).toBe(null)
+    expect(Object.getPrototypeOf(api.data!.p.author)).toBe(null)
+    const page = await runGraphQL(query, {}, "/p/", new QueryDependencies(), { plainObjects: true })
+    expect(Object.getPrototypeOf(page.data!.p.author)).toBe(Object.prototype)
+    expect(JSON.stringify(page)).toBe(JSON.stringify(api))
+  })
+
+  it("rejects what graphql-js rejects: variables that are not an object, malformed sorts", async () => {
+    const schema = await site()
+    const document = parse(`query($id: String) { p(id: { eq: $id }) { id } }`)
+    const args = { schema, document, variableValues: '{"id":"p1"}' as any }
+    expect(() => execute(args)).toThrow(/Variables must be provided as an Object/)
+    expect(() => executeQuery(args)).toThrow(/Variables must be provided as an Object/)
+    const nodeModel = createGraphQLContext("/").nodeModel
+    const query = { filter: { id: { eq: "p1" } }, sort: { fields: [null] } }
+    await expect(nodeModel.findOne({ type: "P", query })).rejects.toThrow(TypeError)
   })
 })

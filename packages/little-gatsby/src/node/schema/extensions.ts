@@ -5,7 +5,14 @@ import { formatDate } from "./date"
 import { getValueAt } from "./query-engine"
 import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
-import { isRootFree, ownField, rootFree, sharedArgsIf } from "./inline-objects"
+import {
+  isRootFree,
+  ownField,
+  rootFree,
+  sharedArgsIf,
+  syncVariantOf,
+  withSyncVariant,
+} from "./inline-objects"
 
 /** Gatsby's default field resolver – supports `info.from` / `info.fromNode` set by `@proxy`. */
 export const defaultFieldResolver: GraphQLFieldResolver<any, any> = function defaultFieldResolver(
@@ -46,25 +53,6 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     ((typeof value === "object" && value !== null) || typeof value === "function") &&
     typeof (value as any).then === "function"
   )
-}
-
-/**
- * Built-in resolvers that return their value synchronously when the resolver they wrap does (no
- * promise per field, e.g. for each `date` and `author` of a list of posts). Gatsby's versions
- * always return a promise: `info.originalResolver` of `createResolvers` keeps that contract.
- */
-const syncResolvers = new WeakSet<Function>()
-
-/** `resolve` as `info.originalResolver`: a promise when it is one of the resolvers above */
-export function asOriginalResolver<F extends (...args: any[]) => any>(resolve: F): F {
-  if (!syncResolvers.has(resolve)) return resolve
-  return function originalResolver(this: unknown, ...args: any[]) {
-    try {
-      return Promise.resolve(resolve.apply(this, args))
-    } catch (e) {
-      return Promise.reject(e)
-    }
-  } as F
 }
 
 export function linkResolver(
@@ -111,20 +99,29 @@ export function linkResolver(
       query: { filter: createSelector(by, { eq: fieldValue }) },
     })
   }
-  const resolveLink = function resolveLink(source: any, args: any, context: any, info: any) {
+  // (as Gatsby's: a promise, read with the field value's withFrom info)
+  const resolveLink = async function resolveLink(source: any, args: any, context: any, info: any) {
     const resolver = fieldConfig.resolve || defaultFieldResolver
-    // (without `from`, withFrom's copy of info would read the same values)
-    const fieldValue = resolver(
-      source,
-      args,
-      context,
-      options.from ? withFrom(info, options) : info,
-    )
-    return isPromiseLike(fieldValue)
-      ? Promise.resolve(fieldValue).then((value) => linked(value, context, info))
-      : linked(fieldValue, context, info)
+    return linked(await resolver(source, args, context, withFrom(info, options)), context, info)
   }
-  syncResolvers.add(resolveLink)
+  // (without `from` and a resolver of its own, the default resolver reads the same of info
+  // without withFrom's copy)
+  const inner = syncVariantOf(fieldConfig.resolve)
+  const copyInfo = !!options.from || !!inner
+  withSyncVariant(
+    resolveLink,
+    function resolveLinkSync(source: any, args: any, context: any, info: any) {
+      const fieldValue = (inner || defaultFieldResolver)(
+        source,
+        args,
+        context,
+        copyInfo ? withFrom(info, options) : info,
+      )
+      return isPromiseLike(fieldValue)
+        ? Promise.resolve(fieldValue).then((value) => linked(value, context, info))
+        : linked(fieldValue, context, info)
+    },
+  )
   sharedArgsIf(resolveLink, fieldConfig.resolve)
   // (a root node lookup only with `fromNode`, or in the field's own resolver)
   if (!options.from && !fieldConfig.resolve) ownField(resolveLink)
@@ -166,15 +163,29 @@ export function fileByPathResolver(
 function dateResolver(options: any, prevFieldConfig: any) {
   const { locale, formatString, fromNow, difference } = options
   const format = (date: unknown, args: any) => (date == null ? null : formatDate(date, args ?? {}))
-  const resolve: any = function resolveDate(source: any, args: any, context: any, info: any) {
+  // (as Gatsby's: a promise, read with the field value's withFrom info)
+  const resolve: any = async function resolveDate(source: any, args: any, context: any, info: any) {
     const resolver = prevFieldConfig.resolve || defaultFieldResolver
-    // (without `from`, withFrom's copy of info would read the same values)
-    const date = resolver(source, args, context, options.from ? withFrom(info, options) : info)
-    return isPromiseLike(date)
-      ? Promise.resolve(date).then((value) => format(value, args))
-      : format(date, args)
+    return format(await resolver(source, args, context, withFrom(info, options)), args)
   }
-  syncResolvers.add(resolve)
+  // (without `from` and a resolver of its own, the default resolver reads the same of info
+  // without withFrom's copy)
+  const inner = syncVariantOf(prevFieldConfig.resolve)
+  const copyInfo = !!options.from || !!inner
+  withSyncVariant(
+    resolve,
+    function resolveDateSync(source: any, args: any, context: any, info: any) {
+      const date = (inner || defaultFieldResolver)(
+        source,
+        args,
+        context,
+        copyInfo ? withFrom(info, options) : info,
+      )
+      return isPromiseLike(date)
+        ? Promise.resolve(date).then((value) => format(value, args))
+        : format(date, args)
+    },
+  )
   sharedArgsIf(resolve, prevFieldConfig.resolve)
   // Without formatting arguments the resolver returns the raw value -> no need to resolve for filter/sort
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)

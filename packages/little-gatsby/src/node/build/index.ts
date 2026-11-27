@@ -590,7 +590,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       const deps = new QueryDependencies()
       let data: unknown
       if (query) {
-        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
+          // (only serialized)
+          plainObjects: true,
+        })
         if (res.errors?.length)
           reportQueryErrors([
             { pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") },
