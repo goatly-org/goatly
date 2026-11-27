@@ -8,8 +8,10 @@ import {
   queryResultNode,
   queryResultNodes,
   resolveFieldPath,
+  runIdQuery,
   runQuery,
   runQueryIds,
+  type RunQueryArgs,
 } from "./query-engine"
 import { rootFree } from "./inline-objects"
 
@@ -50,21 +52,24 @@ export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
 }
 
 export function findOneResolver(typeName: string) {
-  return async function resolveFindOne(
+  return function resolveFindOne(
     _source: unknown,
     args: Record<string, any>,
     context: any,
     info: GraphQLResolveInfo,
-  ) {
+  ): Node | null | Promise<Node | null> {
     const type = info.schema.getType(typeName)!
     const filter = Object.keys(args).length ? args : undefined
-    const result = await runQuery(
-      { type, query: { filter }, firstOnly: true },
-      { schema: info.schema, context },
-    )
-    const node = result[0] ?? null
-    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
-    return node
+    const query: RunQueryArgs = { type, query: { filter }, firstOnly: true }
+    const rc = { schema: info.schema, context }
+    const found = (result: Node[]) => {
+      const node = result[0] ?? null
+      if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
+      return node
+    }
+    // (a lookup by id answers without a promise)
+    const byId = runIdQuery(query, rc)
+    return byId ? found(byId) : runQuery(query, rc).then(found)
   }
 }
 

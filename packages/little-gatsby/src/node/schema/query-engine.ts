@@ -680,6 +680,8 @@ function getIndex(typeNames: string[], path: string[]): Map<unknown, Node[]> {
  * plus the nodes read by resolvers to filter/sort.
  */
 export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<Node[]> {
+  const byId = runIdQuery(args, rc)
+  if (byId) return byId
   const { schema } = rc
   const type = typeof args.type === "string" ? schema.getType(args.type) : args.type
   if (!type) throw new Error(`Unknown type "${String(args.type)}"`)
@@ -692,6 +694,32 @@ export async function runQuery(args: RunQueryArgs, rc: ResolveContext): Promise<
     tracked.merge(deps)
     // a single node query depends on the node found – unless it is sorted (which node comes first
     // depends on all nodes of the type) or nothing was found
+    if (args.firstOnly && nodes[0] && !normalizeSort(args.query?.sort).length)
+      tracked.addNode(nodes[0].id)
+    else for (const t of typeNames) tracked.addConnection(t)
+  }
+  return nodes
+}
+
+/**
+ * `runQuery` of the most common page query, `x(id: { eq })`, answered synchronously (a node
+ * lookup) with the same result and dependencies. Undefined: another query (or an unknown type,
+ * which `runQuery` reports).
+ */
+export function runIdQuery(args: RunQueryArgs, rc: ResolveContext): Node[] | undefined {
+  const id = idEq(args.query?.filter)
+  if (id === undefined) return undefined
+  const { schema } = rc
+  const type = typeof args.type === "string" ? schema.getType(args.type) : args.type
+  if (!type) return undefined
+  const typeNames = getNodeTypeNames(type, schema)
+  if (typeNames.length === 0) return []
+  readingNodesOfTypes(typeNames)
+  followDataStore()
+  const node = getDataStore().getNode(id)
+  const nodes = node && typeNames.includes(node.internal.type) ? [node] : []
+  const tracked: QueryDependencies | undefined = rc.context?.nodeModel?.dependencies
+  if (tracked) {
     if (args.firstOnly && nodes[0] && !normalizeSort(args.query?.sort).length)
       tracked.addNode(nodes[0].id)
     else for (const t of typeNames) tracked.addConnection(t)
