@@ -1,9 +1,10 @@
 import fs from "node:fs"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { freePort, stopProcess, waitForOutput } from "./e2e-helpers"
+import { stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
@@ -315,6 +316,18 @@ describe("SitePage nodes in builds", () => {
     expect(record(dir)).toEqual({ version: 1, wanted: true })
   })
 })
+
+/** a free TCP port for a develop server */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo
+      server.close(() => resolve(port))
+    })
+  })
+}
 
 /** a running `develop` (verbose) of the site in `dir` */
 async function develop(dir: string, env: Record<string, string> = {}) {

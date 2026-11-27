@@ -362,35 +362,46 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
 | JSON a full sync downloads           |       44 MB |        44 MB |      711 MB |       711 MB |
 | HTML / page-data per post page       | 3 KB / 2 KB |  3 KB / 2 KB |  38 / 37 KB |   38 / 37 KB |
 | `public` (HTML + page-data)          |      125 MB |       125 MB |    1,553 MB |     1,553 MB |
-| **Cold build**                       |  **10.4 s** |   **12.9 s** |  **32.6 s** |   **34.7 s** |
-| **Warm build**, nothing changed      |       2.3 s |        1.7 s |       9.8 s |        4.7 s |
-| **Warm build**, one post edited      |       3.0 s |        2.4 s |      14.4 s |       10.4 s |
-| **Warm build**, one author edited    |           – |            – |      14.2 s |        8.0 s |
-| **Warm build**, post template edited |       6.7 s |        5.5 s |      22.1 s |       16.6 s |
-| Sourcing, warm builds                |   0.6–0.7 s |    0.1–0.2 s |   6.1–6.5 s |    0.7–0.9 s |
-| Peak PSS, cold build                 |      719 MB |       722 MB |    2,323 MB |     2,317 MB |
-| Peak PSS, nothing changed            |      437 MB |       385 MB |    1,053 MB |     1,214 MB |
+| **Cold build**                       |   **9.2 s** |   **14.6 s** |  **27.6 s** |   **28.9 s** |
+| **Warm build**, nothing changed      |       2.0 s |        1.6 s |       8.4 s |        1.9 s |
+| **Warm build**, one post edited      |       2.5 s |        1.9 s |      10.3 s |        3.9 s |
+| **Warm build**, one author edited    |           – |            – |       9.9 s |        4.4 s |
+| **Warm build**, post template edited |       5.4 s |        5.1 s |      20.5 s |       14.7 s |
+| Sourcing, warm builds                |   0.6–0.7 s |    0.0–0.1 s |   5.9–6.3 s |    0.0–0.1 s |
+| Peak PSS, cold build                 |      739 MB |       739 MB |    2,093 MB |     2,199 MB |
+| Peak PSS, nothing changed            |      423 MB |       425 MB |      585 MB |       503 MB |
 
-- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,500/s → 950/s):
+- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,800/s → 1,200/s):
   the page-data of a post page holds its 33 KB body, and each related post adds a node to read and
   resolve.
 - **Delta sync matters more with big entries**: a full sync downloads and hashes 711 MB on every
-  build (6–7 s), a delta sync two small requests per collection (under 1 s).
+  build (about 6 s), a delta sync two small requests per collection (under 0.1 s).
 - **Edits re-run more queries** because of the references: editing one post re-runs 1,257 queries
   (the post, the 6 posts that relate to it, and all 1,250 list, tag, category and author pages,
   which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
   written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
   posts, and the list and category pages with one of its posts).
-- **Incremental queries are still the slow part**: those 1,257 queries run on the main thread at
-  230–270/s (about 5 s), compared with 1,400–1,900/s for the 1,021 of the small profile. They took
-  8.0 s before two changes this profile led to (median of 5 post-edit builds with delta sync: 12.2 s
-  → 8.8 s in all): the query engine merges what the resolvers of a view set read once instead of
-  for every query that filters on a linked field (each author and category page merged the
-  dependencies of all 20,000 posts), and inline objects are only tracked when a resolver may look
-  up root nodes (custom resolvers, `@fileByRelativePath`, `fromNode`), instead of walking every
-  node read. What remains is mostly decoding whole 35 KB post nodes from the store (four scans of
-  all posts for the four filter/sort shapes, and single reads) and the garbage collection it
-  causes.
+- **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
+  1,021 of the small profile. Changes this profile led to (median of 5 post-edit builds with delta
+  sync, the query step: 8.0 s → about 1.1 s):
+  - the query engine merges what the resolvers of a view set read once, instead of for every query
+    that filters on a linked field (each author and category page merged the dependencies of all
+    20,000 posts);
+  - inline objects are only tracked when a resolver may look up root nodes (custom resolvers,
+    `@fileByRelativePath`, `fromNode`), instead of walking every node read;
+  - stale-node checks skip the nodes of stateful source plugins without reading them (the
+    logfile store keeps each node's owner in its index);
+  - one scan per node type: the first scan keeps slim copies of the nodes (without their
+    top-level strings of 1 KB or more, within 128 MB per thread) and every filter/sort shape and
+    value index of the type is built from them, instead of one scan of every whole node per shape
+    (four per build here). Query workers keep their own;
+  - connections return copies of the slim nodes when the query reads none of their left-out
+    fields (every selected field read as is or by `@link`/`@dateformat` of its own field), instead
+    of decoding whole posts: createPages' `id` and `slug` of every post, the 20 posts of each list
+    page. This also halves the peak memory of warm builds (about 1.1 GB → 500–600 MB).
+
+  What remains is the one scan per type (about 0.4 s) and the post pages, which read the body.
+
 - Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
   `--profile small`). `--sections <n>` changes the size of the bodies, `--latency <ms>` delays every
@@ -410,14 +421,15 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime). A damaged `caches.sqlite` (e.g. pages lost in a power loss)
-  is deleted and created again, with a warning: right away when the main process finds it before the
-  query workers start (while sourcing, or in `develop`), else when the next build or `develop` starts.
-  Until then the entries that can't be read are cache misses, and the writes it can't take stay in
-  the memory of the thread that made them, which reads them back (up to 32 MB per thread, misses
-  beyond). When it can't be opened for another reason (permissions, a directory in its place), the
-  entries are kept in memory and the page queries run in the main thread, with a warning on every run
-  until the cause is fixed.
+  LMDB cache, but built into the runtime). A damaged database (e.g. pages lost in a power loss) does
+  not fail the build: a thread that finds it warns, and its cache reads are misses and its writes are
+  dropped for the rest of the build. That build renders what plugins render without their cache: a
+  source plugin that misses its sync token fetches everything (with `enableStatefulSourceNodes` it
+  keeps the nodes of items deleted since), and a value handed from `sourceNodes` to resolvers through
+  the cache is a miss. The next start deletes the cache, nodes included, as after a change of
+  `gatsby-config`: one cold build. The same holds for the `meta.sqlite` and run files of
+  [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) and gatsby-core-utils' database of downloaded files
+  (whose new entries a thread keeps in memory).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose
@@ -522,9 +534,8 @@ the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache sto
 `Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
 `cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
 run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
-[Node datastore](#node-datastore)). What `gatsby build`'s query workers write (also in their
-`onPluginInit` and `createSchemaCustomization`) and what its static and page queries write in the
-main thread is permanent once written.
+[Node datastore](#node-datastore)). In the `"single"` layout, most of what `gatsby build` writes
+after sourcing is permanent once written, as described there.
 
 **Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
 `createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
@@ -850,6 +861,9 @@ export default {
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
+`new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
+throw (experimental); [`little-gatsby-devtools`](../little-gatsby-devtools) uses it.
+
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
 (structured clone), whether the node is read in the main thread or a query worker, before or after
@@ -890,19 +904,19 @@ may describe nodes that are gone, e.g. a source plugin's sync token. Plugins the
 nodes again too. A run's plugin cache writes become permanent when the nodes are next persisted
 (also with a store without `persist()`, at the same points); what a run wrote after it last
 persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
-next start, so the plugin caches match the nodes that are restored, except what `gatsby build`'s
-query workers write (also while they start) and what its static and page queries write in the main
-thread: that is permanent once written (a key the run wrote earlier, e.g. in `createPages`, still
-goes back to its state before the run). Sourcing is over when they run, and query workers can't
-change nodes. Resolvers write memos of node contents (gatsby-transformer-remark keys its ASTs and
-HTML by content digest and checks the digests of the files they used), which must hold up in a later
-run whose nodes changed anyway, so the rebuild after a failed build doesn't transform those nodes
-again. (What else the main thread writes while it runs queries is kept too, e.g. a Vite plugin's
-writes while bundling.) In `gatsby develop`, the queries' writes are reverted like the others: a
-refresh can source nodes while they run. A datastore without `load()` (e.g. a custom in-memory
-store) starts empty on every run while the plugin caches are kept, so source plugins that keep a
-sync token in their cache can miss content. little-gatsby warns when such a run finds the plugin
-caches of an earlier run. Use a store that restores its nodes or run `gatsby clean` before each run.
+next start, so the plugin caches match the nodes that are restored. In the `"single"` layout, what
+`gatsby build` writes from its static queries until `onPostBuild`, also in query workers, is
+permanent once written: sourcing is over, and resolvers write memos of node contents
+(gatsby-transformer-remark keys its HTML by content digest), so the rebuild after a failed build
+doesn't transform those nodes again. Not once the build created a job (`createJobV2`, in any
+thread): a memo, or one derived from it, may name the job's output (gatsby-remark-images' srcset),
+which a failed build leaves unwritten. (A key the run wrote earlier still goes back.)
+`gatsby develop` logs all its writes (a refresh can source nodes while its queries run), and so does
+`gatsby build` with `cacheLayout: "partitioned"`. A datastore without `load()` (e.g. a custom
+in-memory store) starts empty on every run while the plugin caches are kept, so source plugins that
+keep a sync token in their cache can miss content. little-gatsby warns when such a run finds the
+plugin caches of an earlier run. Use a store that restores its nodes or run `gatsby clean` before
+each run.
 
 ### Logging (pluggable reporter)
 
@@ -968,6 +982,9 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
   [`little-gatsby-redact`](../little-gatsby-redact) (TanStack Redact as the renderer),
+  [`little-gatsby-devtools`](../little-gatsby-devtools) (a Vite DevTools panel that shows
+  the live datastore in develop, and a CLI for stores saved on disk; see the
+  [DevTools guide](../../docs/devtools.md)),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
 

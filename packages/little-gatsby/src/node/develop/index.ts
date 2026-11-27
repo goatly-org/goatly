@@ -4,6 +4,7 @@ import path from "node:path"
 import sirv from "sirv"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
+import { finishCaches } from "../cache"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries } from "../query/compile"
 import { graphqlEnvFile } from "../query/graphql-env"
@@ -29,6 +30,7 @@ import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
+import { localUrl } from "./local-url"
 import { runtimeName } from "../utils/runtime"
 import type { Page } from "../types"
 import {
@@ -153,8 +155,6 @@ export async function develop(options: DevelopOptions) {
   const devSSR = config.devSSR !== false
 
   // ---- static queries --------------------------------------------------------------------
-  // (the plugin cache writes of develop's queries are logged like all others, unlike gatsby
-  // build's: a refresh or refetch can source nodes while they run, see withPermanentCacheWrites)
   const staticResults = new Map<string, unknown>()
   let extraction: Promise<void> = Promise.resolve()
   async function runStaticQueries(): Promise<string[]> {
@@ -705,6 +705,10 @@ export async function develop(options: DevelopOptions) {
     }
   }
   store.dispatch({ type: "SET_PROGRAM", payload: { port } })
+  const url = localUrl(host, port)
+  // (null in middleware mode: Vite DevTools builds links, e.g. its auth link, from it, else from
+  // Vite's default port)
+  vite.resolvedUrls = { local: [url], network: [] }
   const devServer: DevServer = {
     server: httpServer,
     vite,
@@ -724,13 +728,14 @@ export async function develop(options: DevelopOptions) {
         reporter.warn(
           "Data was still being refreshed: this session's nodes and caches are not kept",
         )
+      finishCaches()
     },
   }
   options.onReady?.(devServer)
   const viteVersion = (await import("vite")).version
   reporter.log("")
   reporter.success(
-    `You can now view your site in the browser:\n\n  http://${host}:${port}/\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  http://${host}:${port}/___graphql\n`,
+    `You can now view your site in the browser:\n\n  ${url}\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  ${url}___graphql\n`,
   )
   reporter.info(`development server running on ${runtimeName} (Vite ${viteVersion})`)
   return devServer

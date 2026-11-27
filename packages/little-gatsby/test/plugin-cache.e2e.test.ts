@@ -2,11 +2,16 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { closeCaches, getCache, openBuiltinSqlite, setCacheRoot } from "../src/node/cache"
-import { freePort, waitForOutput } from "./e2e-helpers"
+import {
+  closeCaches,
+  DAMAGE_MARKER,
+  getCache,
+  openBuiltinSqlite,
+  setCacheRoot,
+} from "../src/node/cache"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -386,7 +391,7 @@ export const query = graphql\`query ($skip: Int!) {
   })
 
   const file = () => path.join(site, ".cache/caches.sqlite")
-  const build = (run: string, settings = "") => {
+  const build = (run: string, settings = "", env: Record<string, string> = {}) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
       cwd: site,
       encoding: "utf8",
@@ -398,6 +403,7 @@ export const query = graphql\`query ($skip: Int!) {
         CACHE_PROBE_SETTINGS: settings,
         LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
         LITTLE_GATSBY_RENDER_WORKERS: "2",
+        ...env,
       },
     })
     return { status, output: stdout + stderr }
@@ -435,11 +441,19 @@ export const query = graphql\`query ($skip: Int!) {
       fs.closeSync(fd)
     }
   }
-  const damagedWarning = "The plugin cache is damaged and is deleted at the next start"
-  const deletedWarning = "The plugin cache was damaged and has been deleted"
+  const damagedWarning = "The cache is damaged and is deleted at the next start"
+  const deletedWarning = "The cache was damaged and has been deleted, this run starts without it"
   const occurrences = (output: string, text: string) => output.split(text).length - 1
+  const marker = () => path.join(site, ".cache", DAMAGE_MARKER)
+  /** a warm build after a cold one: every memo found, nothing about the cache */
+  const expectWarm = (run: string, settings = "") => {
+    const warm = build(run, settings)
+    expect(warm.status, warm.output).toBe(0)
+    expect(resolvers(run)).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toMatch(/damaged|plugin cache/)
+  }
 
-  it("reads damaged pages as misses, and deletes the database at the next start", () => {
+  it("reads damaged pages as misses, and deletes the cache at the next start", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
     expect(resolvers("1")).toEqual({ count: 200, hits: 0, mainThread: 0 })
@@ -449,68 +463,94 @@ export const query = graphql\`query ($skip: Int!) {
     expect(damaged.status, damaged.output).toBe(0)
     const { count, hits, mainThread } = resolvers("2")
     expect({ count, mainThread }).toEqual({ count: 200, mainThread: 0 })
-    expect(hits).toBeGreaterThan(100)
     expect(hits).toBeLessThan(200)
     expectPages()
-    // (found by the query workers: once, by the one that recorded it)
-    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBe(1)
-    expect(damaged.output).toMatch(
-      new RegExp(`${damagedWarning}\\. .*: database disk image is malformed`),
-    )
+    // (once in each thread that found it: the query workers, maybe the main thread's commit)
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBeGreaterThanOrEqual(1)
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBeLessThanOrEqual(3)
+    expect(damaged.output).toContain(`${damagedWarning}. Until then plugins miss`)
     expect(damaged.output).not.toContain(deletedWarning)
-    expect(fs.readFileSync(`${file()}.damaged`, "utf8")).toBe("database disk image is malformed")
+    expect(fs.readFileSync(marker(), "utf8")).toBe("database disk image is malformed")
 
     const next = build("3")
     expect(next.status, next.output).toBe(0)
+    expect(occurrences(next.output, deletedWarning), next.output).toBe(1)
+    expect(next.output).toContain(`${deletedWarning}: database disk image is malformed`)
+    expect(next.output).not.toContain(damagedWarning)
+    expect(fs.existsSync(marker())).toBe(false)
     expect(resolvers("3")).toEqual({ count: 200, hits: 0, mainThread: 0 })
     expectPages()
-    expect(next.output.match(new RegExp(deletedWarning, "g"))).toHaveLength(1)
-    expect(next.output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
-    )
-    expect(next.output).not.toContain(damagedWarning)
-    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
+    expectWarm("4")
   })
 
-  it("deletes a database that can't be opened at the start, the query workers use the new one", () => {
+  it("deletes the cache when the start finds its database damaged: the same build is cold", () => {
     for (const suffix of ["-wal", "-shm"]) fs.rmSync(file() + suffix, { force: true })
     fs.writeFileSync(file(), crypto.randomBytes(8192))
-    const { status, output } = build("4")
+    const { status, output } = build("5")
     expect(status, output).toBe(0)
-    expect(output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: file is not a database`,
-    )
+    expect(occurrences(output, deletedWarning), output).toBe(1)
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(output).not.toContain(damagedWarning)
     expect(output).not.toContain("The plugin cache could not be opened")
-    expect(resolvers("4")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    // (the query workers use the new database)
+    expect(resolvers("5")).toEqual({ count: 200, hits: 0, mainThread: 0 })
     expectPages()
-    const warm = build("5")
-    expect(warm.status, warm.output).toBe(0)
-    expect(resolvers("5")).toEqual({ count: 200, hits: 200, mainThread: 0 })
-    expect(warm.output).not.toContain("plugin cache")
+    expectWarm("6")
   })
 
-  it("replaces a database the main thread finds damaged while sourcing, the queries read this build's settings", () => {
-    const first = build("6", "1")
+  it("reads misses for the rest of the build once the main thread finds the database damaged while sourcing", () => {
+    const first = build("7", "1")
     expect(first.status, first.output).toBe(0)
     expectPages("1")
     damagePages()
     // (the source plugin reads its entries: damaged pages)
-    const damaged = build("7", "2")
+    const damaged = build("8", "2")
     expect(damaged.status, damaged.output).toBe(0)
-    expect(occurrences(damaged.output, deletedWarning), damaged.output).toBe(1)
-    expect(damaged.output).toContain(
-      `${deletedWarning}, plugins compute what they had cached again: database disk image is malformed`,
-    )
-    expect(damaged.output).not.toContain(damagedWarning)
-    expect(fs.existsSync(`${file()}.damaged`)).toBe(false)
-    // the settings written while sourcing, in the new database: not those of the build before
-    expectPages("2")
-    expect(resolvers("7")).toEqual({ count: 200, hits: 0, mainThread: 0 })
-    const next = build("8", "3")
+    expect(occurrences(damaged.output, damagedWarning), damaged.output).toBe(1)
+    // the settings written while sourcing are dropped too: a miss, never those of the build before
+    // (the page queries run in the main thread, whose reads are misses)
+    expectPages("none")
+    expect(resolvers("8")).toEqual({ count: 200, hits: 0, mainThread: 200 })
+    const next = build("9", "3")
     expect(next.status, next.output).toBe(0)
-    expect(next.output).not.toContain("plugin cache")
+    expect(occurrences(next.output, deletedWarning), next.output).toBe(1)
     expectPages("3")
-    expect(resolvers("8")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(resolvers("9")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectWarm("10", "3")
+  })
+
+  it("deletes the cache when the start finds gatsby-core-utils' database damaged", () => {
+    const store = path.join(site, ".cache/data/gatsby-core-utils.sqlite")
+    fs.mkdirSync(path.dirname(store), { recursive: true })
+    fs.writeFileSync(store, crypto.randomBytes(8192))
+    const { status, output } = build("11")
+    expect(status, output).toBe(0)
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(fs.existsSync(store)).toBe(false)
+    expect(resolvers("11")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectWarm("12")
+  })
+
+  it("deletes the cache when the start finds meta.sqlite damaged (partitioned layout)", () => {
+    const partitioned = { LITTLE_GATSBY_CACHE_LAYOUT: "partitioned" }
+    // (switches the layout: deletes the cache)
+    const cold = build("13", "", partitioned)
+    expect(cold.status, cold.output).toBe(0)
+    const lsm = path.join(site, ".cache/caches-lsm")
+    expect(fs.readdirSync(lsm).filter((f) => f.startsWith("run-")).length).toBeGreaterThan(0)
+    fs.writeFileSync(path.join(lsm, "meta.sqlite"), crypto.randomBytes(8192))
+    const { status, output } = build("14", "", partitioned)
+    expect(status, output).toBe(0)
+    expect(occurrences(output, deletedWarning), output).toBe(1)
+    expect(output).toContain(`${deletedWarning}: file is not a database`)
+    expect(output).not.toContain(damagedWarning)
+    // (the query workers use the new files)
+    expect(resolvers("14")).toEqual({ count: 200, hits: 0, mainThread: 0 })
+    expectPages()
+    const warm = build("15", "", partitioned)
+    expect(warm.status, warm.output).toBe(0)
+    expect(resolvers("15")).toEqual({ count: 200, hits: 200, mainThread: 0 })
+    expect(warm.output).not.toMatch(/damaged|plugin cache/)
   })
 })
 
@@ -623,8 +663,9 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
 
     const next = build("3")
     expect(next.status, next.output).toBe(0)
-    // createPages wrote before the nodes for the workers were persisted: committed with them. The
-    // queries' writes are permanent once written, onPostBuild's is reverted.
+    // createPages and the static query wrote before the nodes for the workers were persisted:
+    // committed with them. The page queries' writes are permanent once written, onPostBuild's is
+    // reverted.
     expect(trace("3").find((entry) => entry.api === "onPluginInit")).toEqual({
       run: "3",
       api: "onPluginInit",
@@ -661,47 +702,123 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
       "Reverted 2 plugin cache entries written after the last run that saved its nodes",
     )
   })
+})
 
-  it("reverts what develop's queries wrote when it stopped without saving its nodes", async () => {
-    const mainThread = { LITTLE_GATSBY_PARALLEL_QUERIES: "false" }
-    const first = build("7", mainThread)
-    expect(first.status, first.output).toBe(0)
-    const port = await freePort()
-    const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
-      cwd: site,
-      stdio: "pipe",
-      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", CACHE_PROBE_RUN: "8" },
-    })
-    const exited = new Promise((resolve) => child.once("exit", resolve))
-    try {
-      // (the static query ran while it started)
-      await waitForOutput(child, "/___graphql", "dev server")
-      const res = await fetch(`http://127.0.0.1:${port}/page-data/p/1/page-data.json`)
-      expect((await res.json()).result.data).toEqual({ resolved: "8" })
-      // (after the cache's write-behind (2 s) committed the queries' writes)
-      await new Promise((resolve) => setTimeout(resolve, 2500))
-    } finally {
-      // a crash: its nodes are not saved
-      child.kill("SIGKILL")
-      await exited
-    }
-    expect(resolvers("8")).toEqual({ 0: true, 1: true })
+/**
+ * a plugin whose resolver memo names the output of a job it doesn't wait for (like remark's HTML with
+ * gatsby-remark-images' srcset, which gatsby-plugin-sharp's createJobV2 writes)
+ */
+const IMAGES = `
+const fs = require("fs")
+const path = require("path")
+const { isMainThread } = require("worker_threads")
+const run = process.env.CACHE_PROBE_RUN
+const log = (entry) =>
+  fs.appendFileSync(path.join(process.cwd(), "trace.jsonl"), JSON.stringify({ run, ...entry }) + "\\n")
 
-    const next = build("9", mainThread)
-    expect(next.status, next.output).toBe(0)
-    // (unlike gatsby build's: a refresh can source nodes while develop's queries run)
-    expect(trace("9").find((entry) => entry.api === "onPluginInit")).toEqual({
-      run: "9",
-      api: "onPluginInit",
-      pages: "7",
-      page: "7",
-      staticQuery: "7",
-      postBuild: "7",
+exports.createSchemaCustomization = ({ actions }) => {
+  actions.createTypes("type Query { image(name: String!): String }")
+}
+exports.createResolvers = ({ createResolvers, cache, actions }) => {
+  createResolvers({ Query: { image: { resolve: async (_, { name }) => {
+    const memo = await cache.get(name)
+    log({ api: "resolver", name, mainThread: isMainThread, hit: Boolean(memo) })
+    if (memo) return memo
+    // (the build waits for its jobs after onPostBuild)
+    const outputDir = path.resolve("public/static")
+    actions.createJobV2({ name: "COPY", inputPaths: [path.resolve("images", name)], outputDir, args: { name } })
+    await cache.set(name, "/static/" + name)
+    return "/static/" + name
+  } } } })
+}
+exports.createPages = ({ actions }) => {
+  // (the run in the context: the page queries run again in every build)
+  const component = path.resolve("src/templates/image.js")
+  for (const name of process.env.CACHE_PROBE_IMAGES.split(","))
+    actions.createPage({ path: "/" + name, component, context: { name, run } })
+}
+exports.onPostBuild = () => {
+  if (process.env.CACHE_PROBE_FAIL) throw new Error("cache-probe: failing build")
+}
+`
+
+const IMAGES_WORKER = `
+const fs = require("fs")
+const path = require("path")
+exports.COPY = async ({ inputPaths, outputDir, args }) => {
+  // (the failing build ends first)
+  if (process.env.CACHE_PROBE_FAIL) await new Promise(() => {})
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.copyFileSync(inputPaths[0].path, path.join(outputDir, args.name))
+}
+`
+
+describe("e2e: plugin cache memos that name a job's output", () => {
+  let site: string
+  beforeAll(() => {
+    site = createSite({
+      "gatsby-config.js": `module.exports = { plugins: ["images"] }\n`,
+      "plugins/images/package.json": JSON.stringify({ name: "images", version: "1.0.0" }),
+      "plugins/images/gatsby-node.js": IMAGES,
+      "plugins/images/gatsby-worker.js": IMAGES_WORKER,
+      "images/a.txt": "a",
+      "images/b.txt": "b",
+      "src/templates/image.js": `import { graphql } from "gatsby"
+export default function Image({ data }) {
+  return <img src={data.image} />
+}
+export const query = graphql\`query ($name: String!) { image(name: $name) }\`
+`,
     })
-    expect(next.output).toContain(
-      "Reverted 3 plugin cache entries written after the last run that saved its nodes",
-    )
   })
+  afterAll(() => {
+    if (site) fs.rmSync(site, { recursive: true, force: true })
+  })
+
+  const build = (run: string, env: Record<string, string>) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "build"], {
+      cwd: site,
+      encoding: "utf8",
+      env: { ...process.env, LITTLE_GATSBY_SILENT: "", CI: "1", CACHE_PROBE_RUN: run, ...env },
+    })
+    return { status, output: stdout + stderr }
+  }
+  const resolver = (run: string, name: string) =>
+    readTrace(site, run).find((entry) => entry.api === "resolver" && entry.name === name)
+  const image = (name: string) => path.join(site, "public/static", name)
+
+  const paths = {
+    "query workers": {
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    },
+    "the main thread": { LITTLE_GATSBY_PARALLEL_QUERIES: "false" },
+  }
+  for (const [where, env] of Object.entries(paths))
+    it(`runs the job of a failed build again (queries in ${where})`, () => {
+      for (const dir of [".cache", "public"])
+        fs.rmSync(path.join(site, dir), { recursive: true, force: true })
+      const first = build(`${where} 1`, { ...env, CACHE_PROBE_IMAGES: "a.txt" })
+      expect(first.status, first.output).toBe(0)
+      // a new image: the build fails before its job ended
+      const images = { ...env, CACHE_PROBE_IMAGES: "a.txt,b.txt" }
+      const failed = build(`${where} 2`, { ...images, CACHE_PROBE_FAIL: "1" })
+      expect(failed.status, failed.output).not.toBe(0)
+      expect(resolver(`${where} 2`, "b.txt")).toMatchObject({
+        hit: false,
+        mainThread: where === "the main thread",
+      })
+      expect(fs.existsSync(image("b.txt"))).toBe(false)
+
+      const next = build(`${where} 3`, images)
+      expect(next.status, next.output).toBe(0)
+      // the memo that names the missing output was reverted: the job runs again (the main thread
+      // waits for its jobs, query workers don't wait for theirs)
+      expect(resolver(`${where} 3`, "b.txt")).toMatchObject({ hit: false })
+      if (where === "the main thread") expect(fs.readFileSync(image("b.txt"), "utf8")).toBe("b")
+      // (what the successful build wrote is kept)
+      expect(resolver(`${where} 3`, "a.txt")).toMatchObject({ hit: true })
+    })
 })
 
 describe("e2e: plugin cache without public/", () => {

@@ -25,7 +25,18 @@ function release() {
   waiting.shift()?.()
 }
 
+/**
+ * regular files up to one chunk of a read stream are read and hashed at once, without thread pool
+ * round trips (larger ones stay streamed: read synchronously, they were slower on a cold page
+ * cache, where reading no longer overlapped hashing)
+ */
+export const WHOLE_FILE_MAX = 64 * 1024
+
 export async function md5File(filePath: string): Promise<string> {
+  // (stat before opening: a FIFO would block the synchronous open)
+  const stats = fs.statSync(filePath)
+  if (stats.isFile() && stats.size <= WHOLE_FILE_MAX)
+    return createHash("md5").update(fs.readFileSync(filePath)).digest("hex")
   await acquire()
   try {
     return await new Promise<string>((resolve, reject) => {

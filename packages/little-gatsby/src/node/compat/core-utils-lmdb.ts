@@ -1,10 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import {
-  errorMessage,
   isDamagedDatabaseError,
   openBuiltinSqlite,
-  SQLITE_FILE_SUFFIXES,
+  recordCacheDamage,
   type SqliteDb,
   type Statement,
 } from "../cache"
@@ -45,6 +44,11 @@ class SqliteStore {
 
   constructor(private db: SqliteDb) {
     db.exec("PRAGMA busy_timeout = 60000")
+    // (the default FULL fsyncs the WAL on every commit, about 3 per remote file, each blocking the
+    // event loop while downloads are in flight; with WAL, NORMAL stays consistent after a crash and
+    // a power loss only drops the last commits: a re-download, or a mutex that
+    // releaseCoreUtilsMutexes clears at the next build start)
+    db.exec("PRAGMA synchronous = NORMAL")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec(
       "CREATE TABLE IF NOT EXISTS kv (db TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (db, key)) WITHOUT ROWID",
@@ -140,36 +144,44 @@ class MemoryStore {
 function open(options: { path?: string } | string): RootDb {
   const dbPath = typeof options === "string" ? options : options?.path
   let store: SqliteStore | MemoryStore = new MemoryStore()
+  /**
+   * `fn` on the store. When it finds the database damaged: `miss`, the next start deletes the
+   * cache (`recordCacheDamage`, in `.cache`), and this thread's store is kept in memory until then,
+   * empty, as without SQLite (the mutexes still work within the thread)
+   */
+  const guard = <T>(fn: () => T, miss: T): T => {
+    try {
+      return fn()
+    } catch (e) {
+      if (!isDamagedDatabaseError(e)) throw e
+      // (`.cache/data/gatsby-core-utils`)
+      recordCacheDamage(path.dirname(path.dirname(dbPath!)), e)
+      store = new MemoryStore()
+      return miss
+    }
+  }
   if (dbPath) {
     // next to the directory lmdb would use (`.cache/data/gatsby-core-utils`), so a database
     // left there by Gatsby or an earlier little-gatsby version is not in the way
     const file = `${dbPath}.sqlite`
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const db = openBuiltinSqlite(file)
-    if (db) {
-      try {
-        store = new SqliteStore(db)
-      } catch (e) {
-        try {
-          db.close()
-        } catch {}
-        // (a damaged database, e.g. a file that is not a database: kept in memory, as without
-        // SQLite, and deleted by the next start, see releaseCoreUtilsMutexes – other threads may
-        // use it now. Any other error is the caller's, e.g. "database is locked" when threads
-        // create the database at the same time: a store of its own would hide the mutexes.)
-        if (!isDamagedDatabaseError(e)) throw e
-      }
-    }
+    if (db) store = guard<SqliteStore | MemoryStore>(() => new SqliteStore(db), store)
   }
   return {
     openDB(dbOptions) {
       const name = typeof dbOptions === "string" ? dbOptions : dbOptions.name
       return {
-        get: (key) => store.get(name, String(key)),
-        put: async (key, value) => (store.put(name, String(key), value), true),
-        remove: async (key) => store.remove(name, String(key)),
-        ifNoExists: async (key, callback) => store.ifNoExists(name, String(key), callback),
-        clearAsync: async () => store.clear(name),
+        get: (key) => guard(() => store.get(name, String(key)), undefined),
+        put: async (key, value) => (
+          guard(() => store.put(name, String(key), value), undefined),
+          true
+        ),
+        remove: async (key) => guard(() => store.remove(name, String(key)), false),
+        // (false: gatsby-core-utils asks again after a while)
+        ifNoExists: async (key, callback) =>
+          guard(() => store.ifNoExists(name, String(key), callback), false),
+        clearAsync: async () => guard(() => store.clear(name), undefined),
       }
     },
     async close() {
@@ -187,34 +199,21 @@ export function getLmdb() {
  * remote file (Ctrl+C during sourcing, a crash) never releases its mutex, and the next build would
  * wait for it forever. Gatsby releases them all when a build starts (releaseAllMutexes in its
  * initialize service); called the same way, in the main process before any plugin runs. The
- * downloaded files' records ("remote-file") are kept. A database that turns out to be damaged
- * (SQLITE_CORRUPT, SQLITE_NOTADB) is deleted, like the plugin cache's at this point: the files are
- * downloaded again. Returns the error then. (Only what these statements read is checked: a damaged
- * record found later fails its fetchRemoteFile. Unlike the plugin cache, the database keeps
- * SQLite's default synchronous = FULL, so an OS crash or power loss is unlikely to damage it.)
+ * downloaded files' records ("remote-file") are kept. Returns the error when the database is
+ * damaged (bootstrap deletes the cache then).
  */
 export function releaseCoreUtilsMutexes(cacheDir: string): string | undefined {
   const file = path.join(cacheDir, "data", "gatsby-core-utils.sqlite")
   if (!fs.existsSync(file)) return
   const db = openBuiltinSqlite(file)
   if (!db) return
-  let damage: unknown
   try {
     db.exec("PRAGMA busy_timeout = 60000")
     db.exec("DELETE FROM kv WHERE db = 'mutex'")
   } catch (e) {
     // (no table yet, or damaged)
-    if (isDamagedDatabaseError(e)) damage = e
+    if (isDamagedDatabaseError(e)) return String((e as Error)?.message ?? e)
   } finally {
     db.close()
   }
-  if (damage === undefined) return
-  try {
-    // (with the WAL and a rollback journal: SQLite would apply them to a new database)
-    for (const suffix of SQLITE_FILE_SUFFIXES) fs.rmSync(file + suffix, { force: true })
-  } catch {
-    // (the stores of this run keep their entries in memory)
-    return
-  }
-  return errorMessage(damage)
 }

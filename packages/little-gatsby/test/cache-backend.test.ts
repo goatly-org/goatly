@@ -1,11 +1,8 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
-import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
-
-const require = createRequire(import.meta.url)
 
 // (a fresh module per test: the cache warns once per thread)
 let cache: typeof import("../src/node/cache")
@@ -17,25 +14,6 @@ function listFiles(dir: string): string[] {
     .readdirSync(dir, { recursive: true, withFileTypes: true })
     .map((e) => path.relative(dir, path.join(e.parentPath, e.name)) + (e.isDirectory() ? "/" : ""))
     .sort()
-}
-
-/**
- * Overwrites the pages of the database `file` (4 KB, numbered from 1 like SQLite's) that `which`
- * selects with `content()`, all but the first page (the schema) by default
- */
-function damagePages(
-  file: string,
-  content: () => Buffer,
-  which: (page: number) => boolean = (page) => page > 1,
-) {
-  const pages = fs.statSync(file).size / 4096
-  const fd = fs.openSync(file, "r+")
-  try {
-    for (let page = 1; page <= pages; page++)
-      if (which(page)) fs.writeSync(fd, content(), 0, 4096, (page - 1) * 4096)
-  } finally {
-    fs.closeSync(fd)
-  }
 }
 
 describe("plugin cache backend", () => {
@@ -55,95 +33,67 @@ describe("plugin cache backend", () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  const file = () => path.join(dir, "caches.sqlite")
-  const marker = () => path.join(dir, "caches.sqlite.damaged")
-
-  it("keeps the entries in memory when caches.sqlite can't be opened (not damaged)", async () => {
-    fs.mkdirSync(file())
-    // (startCacheRun leaves it as it is: it is not a damaged database)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    const a = cache.getCache("plugin-a")
-    const b = cache.getCache("plugin-b")
-    await a.set("key", { html: "<p>a</p>" })
-    await a.set("gone", 1)
-    await b.set("key", "b")
-    await a.del("gone")
-    // (drops the in-memory copies: the values come from the backend)
-    cache.releaseCaches()
-    expect(await a.get("key")).toEqual({ html: "<p>a</p>" })
-    expect(await a.get("gone")).toBeUndefined()
-    expect(await b.get("key")).toBe("b")
-    await b.reset()
-    cache.releaseCaches()
-    expect(await b.get("key")).toBeUndefined()
-    expect(await a.get("key")).toEqual({ html: "<p>a</p>" })
-    expect(() => cache.persistCaches()).not.toThrow()
-    expect(() => cache.closeCaches()).not.toThrow()
-
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toMatch(
-      /^The plugin cache could not be opened, cache entries are kept in memory and not saved \(on every run until the cause is fixed\): \S/,
-    )
-    // nothing else is written (no snapshot files, no damage marker)
-    expect(listFiles(dir)).toEqual([
-      "caches.sqlite/",
-      "caches/",
-      "caches/plugin-a/",
-      "caches/plugin-b/",
-    ])
-  })
-
-  /** the next process: a new connection to the database */
-  const reopen = () => {
-    cache.closeCaches()
-    cache.setCacheRoot(dir)
+  const unopenable = {
+    "a directory": (file: string) => fs.mkdirSync(file),
   }
 
-  it.each([
-    ["not a database", "file is not a database"],
-    ["truncated", "database disk image is malformed"],
-  ])("replaces a database that is %s when the run starts", async (kind, error) => {
-    if (kind === "not a database") fs.writeFileSync(file(), crypto.randomBytes(8192))
-    else {
-      for (let i = 0; i < 300; i++)
-        await cache.getCache("plugin-a").set(i, crypto.randomBytes(3000))
-      cache.closeCaches()
-      fs.truncateSync(file(), Math.floor(fs.statSync(file()).size / 2) + 100)
-      cache.setCacheRoot(dir)
+  it.each(Object.keys(unopenable))(
+    "keeps the entries in memory when caches.sqlite is %s",
+    async (kind) => {
+      const file = path.join(dir, "caches.sqlite")
+      unopenable[kind as keyof typeof unopenable](file)
+      const before = fs.statSync(file).isFile() ? fs.readFileSync(file) : undefined
+      const a = cache.getCache("plugin-a")
+      const b = cache.getCache("plugin-b")
+      await a.set("key", { html: "<p>a</p>" })
+      await a.set("gone", 1)
+      await b.set("key", "b")
+      await a.del("gone")
+      // (drops the in-memory copies: the values come from the backend)
+      cache.releaseCaches()
+      expect(await a.get("key")).toEqual({ html: "<p>a</p>" })
+      expect(await a.get("gone")).toBeUndefined()
+      expect(await b.get("key")).toBe("b")
+      await b.reset()
+      cache.releaseCaches()
+      expect(await b.get("key")).toBeUndefined()
+      expect(await a.get("key")).toEqual({ html: "<p>a</p>" })
+      expect(() => cache.persistCaches()).not.toThrow()
+      expect(() => cache.closeCaches()).not.toThrow()
+
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0][0]).toMatch(
+        /^The plugin cache could not be opened, cache entries are kept in memory for this run only: \S/,
+      )
+      // nothing else is written (no snapshot files), and caches.sqlite is left as it was
+      expect(listFiles(dir)).toEqual(
+        before
+          ? ["caches.sqlite", "caches/", "caches/plugin-a/", "caches/plugin-b/"]
+          : ["caches.sqlite/", "caches/", "caches/plugin-a/", "caches/plugin-b/"],
+      )
+      if (before) expect(fs.readFileSync(file).equals(before)).toBe(true)
+    },
+  )
+
+  const file = () => path.join(dir, "caches.sqlite")
+  const damagedWarning = (error: string) =>
+    `The cache is damaged and is deleted at the next start. Until then plugins miss some or all of its entries, so this build's output may be incomplete or outdated: ${error}`
+  /** overwrites the pages of caches.sqlite (4 KB, numbered from 1 like SQLite's) `which` selects */
+  const damagePages = (
+    which: (page: number) => boolean,
+    content = () => crypto.randomBytes(4096),
+  ) => {
+    const fd = fs.openSync(file(), "r+")
+    try {
+      for (let page = 1; page <= fs.fstatSync(fd).size / 4096; page++)
+        if (which(page)) fs.writeSync(fd, content(), 0, 4096, (page - 1) * 4096)
+    } finally {
+      fs.closeSync(fd)
     }
-    // (reported by bootstrap, once gatsby-config's reporter is set up)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0, replaced: error })
-    expect(warn).not.toHaveBeenCalled()
-    expect(cache.openPluginCache()).toEqual({ shared: true })
-    expect(await cache.getCache("plugin-a").get(1)).toBeUndefined()
-    await cache.getCache("plugin-a").set("key", "new")
-    await cache.commitCacheRun()
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    expect(await cache.getCache("plugin-a").get("key")).toBe("new")
-    expect(fs.existsSync(marker())).toBe(false)
-    expect(warn).not.toHaveBeenCalled()
-  })
-
-  it("replaces a database whose entries of earlier runs can't be reverted", async () => {
-    cache.startCacheRun()
-    for (let i = 0; i < 300; i++) await cache.getCache("plugin-a").set(i, i)
-    // (not committed: logged)
-    cache.closeCaches()
-    damagePages(file(), () => Buffer.alloc(4096))
-    cache.setCacheRoot(dir)
-    expect(cache.startCacheRun()).toEqual({
-      reverted: 0,
-      replaced: "database disk image is malformed",
-    })
-    expect(await cache.getCache("plugin-a").get(1)).toBeUndefined()
-    expect(warn).not.toHaveBeenCalled()
-  })
-
+  }
   /**
-   * 300 entries of 3 KB written (one per page), then every fourth page from page 10 on damaged,
-   * after the tables' first pages (about one in four entries can't be read), or only the page of
-   * entry `only`. Returns the values.
+   * 300 entries of 3 KB written (one per page), then every fourth page from page 10 on damaged
+   * (about one in four entries can't be read), or only the page of entry `only`. Returns the values.
    */
   const damagedDatabase = async (only?: number) => {
     const values = Array.from({ length: 300 }, () => crypto.randomBytes(3000))
@@ -155,260 +105,118 @@ describe("plugin cache backend", () => {
       expect(at).toBeGreaterThan(0)
       damaged = (page) => page === Math.floor(at / 4096) + 1
     }
-    damagePages(file(), () => crypto.randomBytes(4096), damaged)
+    damagePages(damaged)
     cache.setCacheRoot(dir)
     return values
   }
-  /** what a new connection (another module instance, e.g. a query worker started now) reads */
-  const readElsewhere = async (keys: number[]) => {
+  /** what another thread reads (a new module instance, e.g. a query worker), and its warnings */
+  const elsewhere = async (keys: number[]) => {
     vi.resetModules()
+    const { reporter } = await import("../src/node/reporter")
+    const warned = vi.spyOn(reporter, "warn").mockImplementation(() => {})
     const other = await import("../src/node/cache")
     other.setCacheRoot(dir)
     try {
-      return await Promise.all(keys.map((key) => other.getCache("plugin-a").get(key)))
+      const values = await Promise.all(keys.map((key) => other.getCache("plugin-a").get(key)))
+      return { values, warnings: warned.mock.calls.map(([text]) => text) }
     } finally {
       other.closeCaches()
     }
   }
-  const damagedWarning =
-    "The plugin cache is damaged and is deleted at the next start. Until then the entries it can't read are cache misses, and the writes it can't take stay in the memory of the thread that made them (other threads may read older values): database disk image is malformed"
 
-  it("replaces a damaged database right away in the main thread before query workers start", async () => {
-    const values = await damagedDatabase()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    const a = cache.getCache("plugin-a")
-    const read = await Promise.allSettled(values.map((_, i) => a.get(i)))
-    expect(read.filter((r) => r.status === "rejected")).toEqual([])
-    const results = read.map((r) => (r as PromiseFulfilledResult<unknown>).value)
-    // read until the first damaged page, misses from then on (the new database is empty)
-    const first = results.indexOf(undefined)
-    expect(first).toBeGreaterThanOrEqual(0)
-    expect(results.slice(0, first)).toEqual(values.slice(0, first))
-    expect(results.slice(first).filter((value) => value !== undefined)).toEqual([])
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toBe(
-      "The plugin cache was damaged and has been deleted, plugins compute what they had cached again: database disk image is malformed",
-    )
-    expect(fs.existsSync(marker())).toBe(false)
-
-    // the run goes on in the new database: its writes are read back (here and in other threads),
-    // logged under the run and committed with its nodes
-    const updated = values.map(() => crypto.randomBytes(3000))
-    for (const [i, value] of updated.entries()) await a.set(i, value)
-    await cache.commitCacheRun()
-    await a.set("uncommitted", 1)
-    cache.releaseCaches()
-    expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual(updated)
-    expect(await readElsewhere([0, 150, 299])).toEqual([updated[0], updated[150], updated[299]])
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 1 })
-    const b = cache.getCache("plugin-a")
-    expect(await Promise.all(updated.map((_, i) => b.get(i)))).toEqual(updated)
-    expect(await b.get("uncommitted")).toBeUndefined()
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
-
-  it("leaves a damaged database to the next start once query workers have it open, the thread reads its own writes", async () => {
-    const values = await damagedDatabase()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    cache.shareCachesWithWorkers()
-    const a = cache.getCache("plugin-a")
-    const read = await Promise.allSettled(values.map((_, i) => a.get(i)))
-    expect(read.filter((r) => r.status === "rejected")).toEqual([])
-    const results = read.map((r) => (r as PromiseFulfilledResult<unknown>).value)
-    const misses = results.filter((value) => value === undefined).length
-    expect(misses).toBeGreaterThan(0)
-    expect(misses).toBeLessThan(values.length)
-    for (const [i, value] of results.entries())
-      if (value !== undefined) expect(value).toEqual(values[i])
-    // recorded for the next start, warned once
-    expect(fs.readFileSync(marker(), "utf8")).toBe("database disk image is malformed")
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toBe(damagedWarning)
-
-    // new values for every key: SQLite rejects a batch that needs a damaged page as a whole, this
-    // thread reads them from memory, not the older values the database still has
-    const updated = values.map(() => crypto.randomBytes(3000))
-    for (const [i, value] of updated.entries()) await a.set(i, value)
-    await a.del(0)
-    await cache.commitCacheRun()
-    expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual([
-      undefined,
-      ...updated.slice(1),
-    ])
-    // (the page queries run in the main thread then)
-    expect(cache.openPluginCache()).toEqual({
-      shared: false,
-      error: "it is damaged, and this thread holds writes it could not take",
-    })
-    // under memory pressure: misses, never the older values
-    cache.releaseCaches()
-    const released = await Promise.all(updated.map((_, i) => a.get(i)))
-    for (const [i, value] of released.entries())
-      expect(value === undefined || value.equals(updated[i])).toBe(true)
-    expect(warn).toHaveBeenCalledTimes(1)
-
-    reopen()
-    expect(cache.startCacheRun()).toEqual({
-      reverted: 0,
-      replaced: "database disk image is malformed",
-    })
-    expect(fs.existsSync(marker())).toBe(false)
-    expect(cache.openPluginCache()).toEqual({ shared: true })
-    expect(await cache.getCache("plugin-a").get(1)).toBeUndefined()
-    await cache.getCache("plugin-a").set(1, "new")
-    await cache.commitCacheRun()
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    expect(await cache.getCache("plugin-a").get(1)).toBe("new")
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
-
-  it("replaces a damaged database right away when a write finds it, before query workers start", async () => {
-    const values = await damagedDatabase(150)
-    expect(cache.startCacheRun()).toEqual({ reverted: 0 })
-    const a = cache.getCache("plugin-a")
-    // none read: the batch the damaged database rejects is written into the new one
-    const updated = values.map(() => crypto.randomBytes(3000))
-    for (const [i, value] of updated.entries()) await a.set(i, value)
-    // (written while the nodes are persisted: logged under the next run, which the new database
-    // allocates after the run it took over)
-    await cache.commitCacheRun(() => a.set("while persisting", 1))
-    expect(warn.mock.calls).toEqual([[cache.replacedMessage("database disk image is malformed")]])
-    expect(cache.openPluginCache()).toEqual({ shared: true })
-    cache.releaseCaches()
-    expect(await Promise.all(updated.map((_, i) => a.get(i)))).toEqual(updated)
-    expect(await readElsewhere([0, 150, 299])).toEqual([updated[0], updated[150], updated[299]])
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 1 })
-    expect(await cache.getCache("plugin-a").get("while persisting")).toBeUndefined()
-    expect(await cache.getCache("plugin-a").get(150)).toEqual(updated[150])
-  })
-
-  it("reads a later write of a key the damaged database took, a miss when it was dropped (query workers have it open)", async () => {
-    const values = await damagedDatabase(150)
-    cache.startCacheRun()
-    cache.shareCachesWithWorkers()
-    const a = cache.getCache("plugin-a")
-    // (rejected as a whole: entry 150 is on the damaged page)
-    await a.set(0, "rejected")
-    await a.set(150, "rejected")
-    cache.persistCaches()
-    expect(fs.existsSync(marker())).toBe(true)
-    expect(await a.get(0)).toBe("rejected")
-    // dropped (a lock timeout): a miss, not the older value the database has
-    const { prototype } = process.versions.bun
-      ? require("bun:sqlite").Database
-      : require("node:sqlite").DatabaseSync
-    vi.spyOn(prototype, "exec").mockImplementationOnce(() => {
-      throw new Error("database is locked")
-    })
-    await a.set(0, "dropped")
-    cache.persistCaches()
-    expect(await a.get(0)).toBeUndefined()
-    expect(await readElsewhere([0])).toEqual([values[0]])
-    // written (its pages are not damaged): read back, here and elsewhere
-    await a.set(0, "written")
-    cache.persistCaches()
-    expect(await a.get(0)).toBe("written")
-    expect(await readElsewhere([0])).toEqual(["written"])
-    cache.releaseCaches()
-    expect(await a.get(0)).toBe("written")
-    expect(await a.get(150)).toBeUndefined()
-    expect(warn.mock.calls.map(([text]) => text)).toEqual([
-      damagedWarning,
-      "The plugin cache could not be written, cache entries are dropped: database is locked",
-    ])
-  })
-
-  it("keeps up to 32 MB of the writes a damaged database rejects, misses beyond", async () => {
-    await cache.getCache("plugin-a").set("key", 1)
-    cache.closeCaches()
-    // (every write needs a damaged page)
-    damagePages(file(), () => crypto.randomBytes(4096))
-    cache.setCacheRoot(dir)
-    cache.shareCachesWithWorkers()
-    const a = cache.getCache("plugin-a")
-    const values = Array.from({ length: 40 }, (_, i) => Buffer.alloc(1024 * 1024, i))
-    for (const [i, value] of values.entries()) await a.set(i, value)
-    cache.persistCaches()
-    const read: (Buffer | undefined)[] = await Promise.all(values.map((_, i) => a.get(i)))
-    const kept = read.filter((value) => value !== undefined)
-    // (compared with equals(): toEqual compares 1 MB Buffers byte by byte, for seconds)
-    expect(kept.every((value, i) => value.equals(values[i]))).toBe(true)
-    expect(kept.length).toBeGreaterThan(25)
-    expect(kept.length).toBeLessThan(32)
-    // under memory pressure: none kept (misses). A later write of a key replaces its kept value
-    cache.releaseCaches()
-    expect(await a.get(0)).toBeUndefined()
-    for (const value of values) {
-      await a.set("again", value)
-      cache.persistCaches()
-    }
-    expect((await a.get<Buffer>("again"))?.equals(values[39])).toBe(true)
-    expect(warn.mock.calls).toEqual([[damagedWarning]])
-  })
-
-  it("closes a damaged database whose replacement could not be opened", async () => {
-    await damagedDatabase(150)
-    cache.startCacheRun()
-    // (a directory appears in place of the deleted database)
-    const rmSync = fs.rmSync
-    const rm = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
-      rmSync(target, options)
-      if (target === file()) fs.mkdirSync(target)
-    })
-    expect(await cache.getCache("plugin-a").get(150)).toBeUndefined()
-    rm.mockRestore()
-    expect(fs.readFileSync(marker(), "utf8")).toBe("database disk image is malformed")
-    expect(() => cache.closeCaches()).not.toThrow()
-    expect(warn.mock.calls).toEqual([[damagedWarning]])
-  })
-
-  it("warns once per run when several threads find the database damaged", async () => {
-    const values = await damagedDatabase()
-    cache.startCacheRun()
-    cache.shareCachesWithWorkers()
-    vi.resetModules()
-    const { reporter } = await import("../src/node/reporter")
-    const workerWarn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
-    const worker = await import("../src/node/cache")
-    worker.setCacheRoot(dir)
-    worker.shareCachesWithWorkers()
-    try {
-      for (const thread of [worker, cache])
-        await Promise.all(values.map((_, i) => thread.getCache("plugin-a").get(i)))
-      expect(workerWarn.mock.calls).toEqual([[damagedWarning]])
-      expect(warn).not.toHaveBeenCalled()
-    } finally {
-      worker.closeCaches()
-    }
-  })
-
-  it("leaves a damaged database to the next start when it is opened later (e.g. in a query worker)", async () => {
+  it("serves misses from a database that is not a database, and records it for the next start", async () => {
     const garbage = crypto.randomBytes(8192)
     fs.writeFileSync(file(), garbage)
-    // (opened without startCacheRun: other threads and processes may have it open)
+    // (opened during a run, e.g. by a query worker: it runs, with misses)
     const a = cache.getCache("plugin-a")
     await a.set("key", 1)
-    cache.releaseCaches()
-    expect(await a.get("key")).toBe(1)
-    expect(cache.openPluginCache()).toEqual({ shared: false, error: "file is not a database" })
+    cache.persistCaches()
+    expect(await a.get("key")).toBeUndefined()
+    expect(cache.openPluginCache()).toEqual({ shared: false, damaged: true })
+    expect(cache.readCacheDamage(dir)).toBe("file is not a database")
+    expect(warn.mock.calls).toEqual([[damagedWarning("file is not a database")]])
+    // (left as it is: bootstrap deletes it with the rest of the cache)
     expect(fs.readFileSync(file()).equals(garbage)).toBe(true)
-    expect(fs.readFileSync(marker(), "utf8")).toBe("file is not a database")
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toMatch(
-      /^The plugin cache is damaged and is deleted at the next start/,
-    )
+  })
 
-    reopen()
-    expect(cache.startCacheRun()).toEqual({ reverted: 0, replaced: "file is not a database" })
-    expect(cache.openPluginCache()).toEqual({ shared: true })
-    expect(listFiles(dir).filter((f) => !f.startsWith("caches.sqlite-"))).toEqual([
-      "caches.sqlite",
-      "caches/",
-      "caches/plugin-a/",
+  it.each([
+    ["not a database", "file is not a database"],
+    ["damaged in its log of uncommitted writes", "database disk image is malformed"],
+  ])(
+    "records a database that is %s when the run starts, without a warning (bootstrap reports it)",
+    async (kind, error) => {
+      if (kind === "not a database") fs.writeFileSync(file(), crypto.randomBytes(8192))
+      else {
+        cache.startCacheRun()
+        for (let i = 0; i < 300; i++) await cache.getCache("plugin-a").set(i, i)
+        // (not committed: logged, the next start reverts them)
+        cache.closeCaches()
+        damagePages(
+          (page) => page > 1,
+          () => Buffer.alloc(4096),
+        )
+        cache.setCacheRoot(dir)
+      }
+      expect(cache.startCacheRun()).toBe(0)
+      expect(cache.readCacheDamage(dir)).toBe(error)
+      expect(cache.openPluginCache()).toEqual({ shared: false, damaged: true })
+      expect(await cache.getCache("plugin-a").get(1)).toBeUndefined()
+      expect(warn).not.toHaveBeenCalled()
+    },
+  )
+
+  it("reads misses once a read finds the database damaged, and drops the writes, never an older value", async () => {
+    const values = await damagedDatabase(150)
+    expect(cache.startCacheRun()).toBe(0)
+    const a = cache.getCache("plugin-a")
+    const read = await Promise.allSettled(values.map((_, i) => a.get(i)))
+    expect(read.filter((r) => r.status === "rejected")).toEqual([])
+    const results = read.map((r) => (r as PromiseFulfilledResult<unknown>).value)
+    // read until entry 150's damaged page, misses from then on (also of the entries on intact pages)
+    expect(results.slice(0, 150)).toEqual(values.slice(0, 150))
+    expect(results.slice(150)).toEqual(values.slice(150).map(() => undefined))
+    expect(cache.readCacheDamage(dir)).toBe("database disk image is malformed")
+    expect(warn.mock.calls).toEqual([[damagedWarning("database disk image is malformed")]])
+    // (the page queries run in the main thread then: another thread may read older values)
+    expect(cache.openPluginCache()).toEqual({ shared: false, damaged: true })
+
+    for (const i of values.keys()) await a.set(i, Buffer.from(`new ${i}`))
+    await a.reset()
+    await cache.commitCacheRun()
+    cache.releaseCaches()
+    expect(await Promise.all(values.map((_, i) => a.get(i)))).toEqual(values.map(() => undefined))
+    // another thread warns once too, when it finds the damage
+    expect((await elsewhere([0, 150, 299])).warnings).toEqual([
+      damagedWarning("database disk image is malformed"),
     ])
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it("drops a write batch that finds the database damaged, and reads misses from then on", async () => {
+    const values = await damagedDatabase(150)
+    expect(cache.startCacheRun()).toBe(0)
+    const a = cache.getCache("plugin-a")
+    // (none read: the batch needs entry 150's damaged page, SQLite rejects it as a whole)
+    for (const i of values.keys()) await a.set(i, Buffer.from(`new ${i}`))
+    cache.persistCaches()
+    expect(warn.mock.calls).toEqual([[damagedWarning("database disk image is malformed")]])
+    // neither the new values nor the older ones the database still has
+    expect(await Promise.all(values.map((_, i) => a.get(i)))).toEqual(values.map(() => undefined))
+    expect(cache.readCacheDamage(dir)).toBe("database disk image is malformed")
+    // the later writes are dropped, not written (another thread reads what the database had)
+    await a.set(0, "later")
+    cache.persistCaches()
+    expect((await elsewhere([0])).values).toEqual([values[0]])
+  })
+
+  it("resolves a reset that finds the database damaged, and reads misses from then on", async () => {
+    await damagedDatabase()
+    cache.startCacheRun()
+    const a = cache.getCache("plugin-a")
+    // (its log of the entries reads them all)
+    await expect(a.reset()).resolves.toBeUndefined()
+    expect(warn.mock.calls).toEqual([[damagedWarning("database disk image is malformed")]])
+    expect(await a.get(1)).toBeUndefined()
   })
 
   it("does not try to open the database again until closeCaches", async () => {
