@@ -66,6 +66,12 @@ export interface LogFileDataStoreOptions {
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
   /**
+   * about the most bytes of nodes kept decoded per thread, counted as their encoded size (default:
+   * 256 MB; 64 MB in query workers): with large nodes (e.g. rich text) `cacheSize` nodes could take
+   * gigabytes per thread
+   */
+  cacheBytes?: number
+  /**
    * Writes each persist's records to a new immutable segment file and index changes to new files,
    * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files
    * of earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
