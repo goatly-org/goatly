@@ -77,6 +77,8 @@ async function setup(store: "eager" | LazyStore) {
   for (let i = 0; i < POSTS; i++) {
     await createNode(
       node("Post", `p${i}`, {
+        // (first: the first `eq` of a filter by it and a slug is the one with many matches)
+        lang: i % 2 ? "en" : "de",
         title: `Post ${i}`,
         slug: `/post-${i}/`,
         date: new Date(Date.UTC(2020, 0, 1) + ((i * 7919) % POSTS) * 86400000).toISOString(),
@@ -109,6 +111,24 @@ const QUERIES: Array<[string, Record<string, unknown>?]> = [
   [`{ allPost(limit: 50) { group(field: { tags: SELECT }) { fieldValue totalCount } } }`],
   [`query($id: String!) { post(id: { eq: $id }) { title author { name } } }`, { id: "p777" }],
   [`{ post(slug: { eq: "/post-1234/" }) { id } }`],
+  // one value of a page in a filter of almost all nodes ("more posts"): in the sort's order
+  [
+    `query($id: String!) { allPost(filter: { id: { ne: $id } }, sort: { date: DESC }, limit: 3) { totalCount nodes { id } } }`,
+    { id: "p3" },
+  ],
+  [
+    `query($id: String!) { allPost(filter: { id: { ne: $id } }, sort: { date: DESC }, limit: 3) { totalCount nodes { id } } }`,
+    { id: "p1000" },
+  ],
+  [
+    `{ allPost(filter: { lang: { eq: "de" }, id: { ne: "p2" } }, sort: [{ views: ASC }, { title: DESC }], limit: 4) { totalCount nodes { id } } }`,
+  ],
+  // an `eq` with many matches, and one with few next to it (the slug)
+  [
+    `{ allPost(filter: { lang: { eq: "en" } }, sort: { date: DESC }, limit: 5) { totalCount nodes { id } } }`,
+  ],
+  [`{ post(lang: { eq: "en" }, slug: { eq: "/post-1235/" }) { id slug } }`],
+  [`{ post(lang: { eq: "de" }, slug: { eq: "/post-1235/" }) { id } }`],
   [`{ post(slug: { eq: "/nope/" }) { id } }`],
   // more than 1,000 nodes: resolved node by node
   [`{ allPost(sort: { date: ASC }) { nodes { id } edges { previous { id } next { id } } } }`],
@@ -342,6 +362,34 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       // (only the returned nodes)
       expect(loaded.size).toBeLessThanOrEqual(4 * 2)
       expect(Math.min(...counts)).toBeGreaterThan(200)
+      await ds!.close()
+    })
+
+    it("filters an `eq` with many matches like an `in`, without loading them", async () => {
+      const { ds, schema } = await setup(lazyStore)
+      const store = ds as any
+      const loaded = new Set<string>()
+      const byIds = store.getNodesByIds.bind(store)
+      store.getNodesByIds = (ids: string[], o?: object) => (
+        ids.forEach((id) => loaded.add(id)),
+        byIds(ids, o)
+      )
+      const getNode = store.getNode.bind(store)
+      store.getNode = (id: string) => (loaded.add(id), getNode(id))
+      const run = async (lang: string, id: string) => {
+        const result = await graphql({
+          schema,
+          source: `query($lang: String, $id: String) { allPost(filter: { lang: { eq: $lang }, id: { ne: $id } }, sort: { date: DESC }, limit: 2) { totalCount nodes { id } } }`,
+          variableValues: { lang, id },
+          contextValue: createGraphQLContext("/page"),
+        })
+        return (result.data as any).allPost.totalCount
+      }
+      // (750 posts per language: their nodes used to be loaded for every page)
+      expect(await run("en", "p1")).toBe(POSTS / 2 - 1)
+      expect(await run("de", "p1")).toBe(POSTS / 2)
+      expect(await run("en", "p3")).toBe(POSTS / 2 - 1)
+      expect(loaded.size).toBeLessThanOrEqual(3 * 2)
       await ds!.close()
     })
   },

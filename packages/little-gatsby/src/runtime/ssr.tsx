@@ -210,7 +210,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
         pageResources,
         runner,
         ssr,
-        wrapRootPathname: pagePath,
+        // (no pathname, like Gatsby: this render comes after onRenderBody, where plugins free
+        // what they keep per page – e.g. gatsby-plugin-styled-components' style sheets)
+        wrapRootPathname: null,
       }),
     )
     // the Head export's markup is the head sync's (marked); what the renderer hoisted (resources

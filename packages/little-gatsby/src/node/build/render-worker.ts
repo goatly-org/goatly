@@ -41,8 +41,11 @@ export interface RenderBatchResult {
 
 const cssCache = new Map<string, string>()
 
+/** pages of a batch in flight: one renders while the files of the one before are written */
+const RENDER_CONCURRENCY = 2
+
 /**
- * Pages are rendered one at a time (reading page data and writing files still overlap): plugins
+ * Pages are rendered one at a time (writing a page's files overlaps the next render): plugins
  * keep per-page state in module scope between rendering and `onRenderBody` – react-helmet's
  * `Helmet.renderStatic()` in gatsby-plugin-react-helmet, a react-helmet-async context created in
  * `wrapRootElement` – and would read another page's state if pages interleaved (Gatsby renders
@@ -143,8 +146,14 @@ export async function createRenderer(options: RendererOptions) {
       errors: [],
       staticQueryHashes: {},
     }
-    await Promise.all(
-      tasks.map(async (task) => {
+    // (RENDER_CONCURRENCY pages at a time: a page's files are written while the next one renders.
+    // React 19 renders a page in microtasks – with all pages of a batch started at once, no write
+    // would complete before the last page is rendered, and every page's HTML and page data would be
+    // in memory together)
+    let next = 0
+    const run = async () => {
+      while (next < tasks.length) {
+        const task = tasks[next++]!
         try {
           const out = await renderTask(task)
           result.staticQueryHashes[task.pagePath] = out.staticQueryHashes
@@ -157,8 +166,9 @@ export async function createRenderer(options: RendererOptions) {
             stack: err?.stack,
           })
         }
-      }),
-    )
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(RENDER_CONCURRENCY, tasks.length) }, run))
     return result
   }
 

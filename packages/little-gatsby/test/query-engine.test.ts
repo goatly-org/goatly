@@ -513,3 +513,43 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     }
   })
 })
+
+describe("slim nodes leave out large nested values", () => {
+  // (rich text as JSON: no long string at the top level, about 7 KB per node)
+  const blocks = (i: number) =>
+    Array.from({ length: 40 }, (_, k) => ({
+      type: "p",
+      text: `block ${k} of ${i} ${"y".repeat(40)}`,
+    }))
+  beforeEach(async () => {
+    freshState()
+    actionsFor("src", "createSchemaCustomization").createTypes(
+      `type RichBlock { type: String, text: String }
+      type R implements Node @dontInfer { n: Int, title: String, content: [RichBlock] }`,
+    )
+    const { createNode } = actionsFor("src")
+    for (let i = 0; i < 4; i++)
+      await createNode(node("R", `r-${i}`, { n: i, title: `R ${i}`, content: blocks(i) }))
+    await buildSchema()
+  })
+
+  it("reads the whole node only for queries that read such a value", async () => {
+    await runGql(`{ allR(sort: { n: DESC }) { nodes { id } } }`)
+    const reads = vi.spyOn(getDataStore(), "getNode")
+    try {
+      const list = await runGql(`{ allR(sort: { n: ASC }, limit: 2) { nodes { id title } } }`)
+      expect(list.data.allR.nodes).toEqual([
+        { id: "r-0", title: "R 0" },
+        { id: "r-1", title: "R 1" },
+      ])
+      expect(reads).not.toHaveBeenCalled()
+      const whole = await runGql(
+        `{ allR(sort: { n: ASC }, limit: 1) { nodes { id content { text } } } }`,
+      )
+      expect(whole.data.allR.nodes[0].content).toEqual(blocks(0).map(({ text }) => ({ text })))
+      expect(reads.mock.calls.map(([id]) => id)).toEqual(["r-0"])
+    } finally {
+      reads.mockRestore()
+    }
+  })
+})

@@ -27,8 +27,9 @@ export interface QueryWorkerData {
   /** the main thread's cache layout */
   cacheLayout?: CacheLayout
   /**
-   * Bun: the heap budget (MB) of this worker – Bun has no heap limit per thread, so its heap guard
-   * and the buffer's parking measure against this instead (see planWorkerHeap)
+   * The heap budget (MB) of this worker, which its heap guard and the buffer's parking measure
+   * against: on Bun, which has no heap limit per thread, and on Node when its share of the free
+   * memory is smaller than its heap limit (see planWorkerHeap)
    */
   heapBudgetMb?: number
 }
@@ -107,7 +108,7 @@ export type FromWorker =
       bytes: number
       /** estimated heap bytes of all buffered results */
       bufferedBytes: number
-      /** used heap / heap limit after this message (on Bun: / its budget) */
+      /** used heap / heap limit after this message (/ its budget when it has one) */
       heapRatio: number
       /** the worker's query and render time so far */
       timings: WorkerTimings
@@ -139,6 +140,8 @@ export type FromWorker =
 /** pages and characters of page data rendered at a time (cached results are read per chunk, too) */
 const RENDER_CHUNK = 64
 const RENDER_CHUNK_CHARS = 8 * 1024 * 1024
+/** page queries of a batch running at a time (Gatsby: 4) */
+const QUERY_CONCURRENCY = 8
 
 async function main(data: QueryWorkerData) {
   const port = parentPort!
@@ -150,7 +153,7 @@ async function main(data: QueryWorkerData) {
     const { createRenderer } = await import("./render-worker")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
-    const { clearQueryEngineCaches } = await import("../schema/query-engine")
+    const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
@@ -166,6 +169,9 @@ async function main(data: QueryWorkerData) {
       cacheRun: data.cacheRun,
       cacheLayout: data.cacheLayout,
     })
+    setSlimNodesHeap(
+      data.heapBudgetMb ?? (await import("node:v8")).getHeapStatistics().heap_size_limit / 1048576,
+    )
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes
     const deferrals = createSitePageDeferrals()
@@ -184,7 +190,7 @@ async function main(data: QueryWorkerData) {
     const itemBytes = (item: Item) => resultBytes(item.resultJson?.length ?? 0)
     /** characters of cached results render() read (they count towards a batch's bytes) */
     let readChars = 0
-    // used heap / heap limit (Bun: / budget)
+    // used heap / heap limit (/ budget when it has one)
     const ratio = () => heapRatio(data.heapBudgetMb)
     // under memory pressure: drop what is only kept for reuse, then collect garbage
     const guard = createHeapGuard({
@@ -359,13 +365,23 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "query") {
         const out = queryOutput()
         const tQuery = clock()
-        const ran = await Promise.all(
-          msg.items.map(async (item): Promise<Item | undefined> => {
-            if (item.resultHash !== undefined)
-              return { page: item.page, resultHash: item.resultHash, previous: item.previous }
+        // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
+        const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
+        let next = 0
+        const runNext = async () => {
+          while (next < msg.items.length) {
+            const i = next++
+            const item = msg.items[i]!
+            if (item.resultHash !== undefined) {
+              ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
+              continue
+            }
             const result = await runQuery(item.page, out)
-            return result && { ...result, previous: item.previous }
-          }),
+            ran[i] = result && { ...result, previous: item.previous }
+          }
+        }
+        await Promise.all(
+          Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
         )
         const items = ran.filter((item) => item !== undefined)
         if (out.queries.length || out.deferred.length) track(timings.query, tQuery)

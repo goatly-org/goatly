@@ -18,7 +18,8 @@ export default {
 - Nodes are encoded, when they are set, with the same msgpackr codec as little-gatsby's own stores
   and shared record structures (kept in the database). Only recently used nodes stay decoded in
   memory (an LRU of `cacheSize` nodes, default 10,000, and 2,000 in query workers, which read most
-  nodes once per page).
+  nodes once per page, and of at most `cacheBytes` of encoded nodes, default 256 MB and 64 MB in
+  query workers).
   A small type index keeps `countNodes()`, `getTypes()` and node ids per type cheap.
 - Query workers open the same database read-only instead of loading a copy of all nodes. The build
   starts query workers based on the available memory, so large sites keep their parallelism.
@@ -31,8 +32,8 @@ export default {
   pages are only touched on warm builds, stale nodes are found through the parent index, and the
   node counter is restored from the index.
 
-Options: `file` (database path), `cacheSize` (decoded nodes per thread), `sqliteCacheMb` (SQLite
-page cache per connection, default 64).
+Options: `file` (database path), `cacheSize` (decoded nodes per thread), `cacheBytes` (encoded bytes
+of the decoded nodes per thread), `sqliteCacheMb` (SQLite page cache per connection, default 64).
 
 At 200k posts (about 600k nodes, in an earlier run with older code) the benchmark site built in
 546 s cold and 64 s warm (one run each), with 3.4 GB peak memory. With 100k posts on Node its

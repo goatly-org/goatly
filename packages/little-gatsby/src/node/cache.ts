@@ -1573,6 +1573,12 @@ function openBackend(rootDir: string): CacheBackend {
  * cache large values (e.g. remark ASTs) for every node.
  */
 const MEMORY_ENTRIES = Number(process.env.LITTLE_GATSBY_CACHE_MEMORY_ENTRIES ?? 500)
+/**
+ * and at most about this many bytes per cache, counted as the values' encoded size (decoded values
+ * of many small objects, e.g. ASTs, take up to 8 times as much): 500 large values would take
+ * gigabytes per thread
+ */
+const MEMORY_BYTES = (isMainThread ? 128 : 32) * 1024 * 1024
 
 /**
  * How values are encoded: the node stores' codec (structured clone, decoded Buffers are copies),
@@ -1596,7 +1602,9 @@ export class GatsbyCache {
    * LRU of recently read values, decoded (avoids decoding them again; shared by the readers in
    * this thread, like the node stores' decoded nodes)
    */
-  private memory = new Map<string, unknown>()
+  private memory = new Map<string, { value: unknown; bytes: number }>()
+  /** encoded bytes of the values in `memory` */
+  private memoryBytes = 0
   /** the `lruGeneration` the LRU's values belong to */
   private generation = lruGeneration
   private readonly rootDir: string
@@ -1616,10 +1624,27 @@ export class GatsbyCache {
     return getBackend(this.rootDir)
   }
 
-  private remember(key: string, value: unknown) {
+  /** `bytes`: the value's encoded size */
+  private remember(key: string, value: unknown, bytes: number) {
+    this.forget(key)
+    // (a value larger than an eighth of the LRU would only push out the others)
+    if (bytes > MEMORY_BYTES / 8) return
+    this.memory.set(key, { value, bytes })
+    this.memoryBytes += bytes
+    while (this.memory.size > MEMORY_ENTRIES || this.memoryBytes > MEMORY_BYTES)
+      this.forget(this.memory.keys().next().value!)
+  }
+
+  private forget(key: string) {
+    const entry = this.memory.get(key)
+    if (!entry) return
     this.memory.delete(key)
-    this.memory.set(key, value)
-    if (this.memory.size > MEMORY_ENTRIES) this.memory.delete(this.memory.keys().next().value!)
+    this.memoryBytes -= entry.bytes
+  }
+
+  private forgetAll() {
+    this.memory.clear()
+    this.memoryBytes = 0
   }
 
   /**
@@ -1654,7 +1679,7 @@ export class GatsbyCache {
   private dropOutdated(backend?: CacheBackend, key?: string) {
     if (backend?.othersCommitted(this.name, key!)) lruGeneration++
     if (this.generation !== lruGeneration) {
-      this.memory.clear()
+      this.forgetAll()
       this.generation = lruGeneration
     }
   }
@@ -1665,10 +1690,10 @@ export class GatsbyCache {
     const backend = this.backend
     // (checked before a hit only: a value read from the backend is current)
     if (this.memory.has(key)) this.dropOutdated(backend, key)
-    if (this.memory.has(key)) {
-      const hit = this.memory.get(key)
-      this.remember(key, hit)
-      return hit as T
+    const hit = this.memory.get(key)
+    if (hit) {
+      this.remember(key, hit.value, hit.bytes)
+      return hit.value as T
     }
     const bytes = backend.get(this.name, key)
     if (!bytes) return undefined
@@ -1681,7 +1706,7 @@ export class GatsbyCache {
     }
     if (value !== undefined) {
       this.dropOutdated()
-      this.remember(key, value)
+      this.remember(key, value, bytes.length)
     }
     return value as T | undefined
   }
@@ -1701,24 +1726,24 @@ export class GatsbyCache {
     }
     // (copied by the backend before anything else can encode; the next get decodes that copy)
     this.backend.set(this.name, key, bytes)
-    this.memory.delete(key)
+    this.forget(key)
     return value
   }
 
   async del(rawKey: string | number): Promise<void> {
     const key = this.toKey(rawKey)
-    this.memory.delete(key)
+    this.forget(key)
     this.backend.del(this.name, key)
   }
 
   async reset(): Promise<void> {
-    this.memory.clear()
+    this.forgetAll()
     this.backend.reset(this.name)
   }
 
   /** drops the in-memory values (the backend keeps them) */
   release() {
-    this.memory.clear()
+    this.forgetAll()
   }
 }
 
