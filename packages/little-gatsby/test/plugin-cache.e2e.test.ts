@@ -39,6 +39,8 @@ exports.onPluginInit = async ({ cache }) => {
 exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDigest }) => {
   log({ api: "sourceNodes", init: await cache.get("init"), restored: getNodesByType("Item").length })
   await cache.set("token", run)
+  // (a value of 1 MB overwritten in every run: its commit frees the undo log's copy of the old one)
+  if (process.env.CACHE_PROBE_BLOB) await cache.set("blob", run + "x".repeat(1 << 20))
   // delta sourcing: keeps the restored items, creates the ones added since the stored "since"
   for (const node of getNodesByType("Item")) actions.touchNode(node)
   const items = (process.env.CACHE_PROBE_ITEMS ?? "").split(",").filter(Boolean).map(Number)
@@ -208,6 +210,21 @@ describe("e2e: plugin cache lifecycle", () => {
     build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
     expect(entry("9", "createPages").items).toEqual([1, 2, 3, 4, 5])
     expect(entry("9", "onPluginInit").token).toBe("7")
+  })
+
+  it("gives the free pages of caches.sqlite back when a build ends", async () => {
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    for (const run of ["10", "11"]) build(run, { CACHE_PROBE_BLOB: "1" })
+    const db = openBuiltinSqlite(path.join(site, ".cache/caches.sqlite"))!
+    const pragma = (name: string) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get())[0])
+    try {
+      expect([pragma("auto_vacuum"), pragma("freelist_count")]).toEqual([2, 0])
+    } finally {
+      db.close()
+    }
+    setCacheRoot(path.join(site, ".cache"))
+    expect(((await getCache("cache-probe").get("blob")) as string).slice(0, 2)).toBe("11")
+    closeCaches()
   })
 })
 

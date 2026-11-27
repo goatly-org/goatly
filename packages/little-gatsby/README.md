@@ -421,13 +421,15 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime). A damaged database (e.g. pages lost in a power loss) does
-  not fail the build: a thread that finds it warns, and its cache reads are misses and its writes are
-  dropped for the rest of the build. That build renders what plugins render without their cache: a
-  source plugin that misses its sync token fetches everything (with `enableStatefulSourceNodes` it
-  keeps the nodes of items deleted since), and a value handed from `sourceNodes` to resolvers through
-  the cache is a miss. The next start deletes the cache, nodes included, as after a change of
-  `gatsby-config`: one cold build. The same holds for the `meta.sqlite` and run files of
+  LMDB cache, but built into the runtime). After a successful build or a stopped `gatsby develop`,
+  the database gives back the space the run freed (e.g. the old values a source plugin overwrote).
+  A damaged database (e.g. pages lost in a power loss) does not fail the build: a thread that finds
+  it warns, and its cache reads are misses and its writes are dropped for the rest of the build. That
+  build renders what plugins render without their cache: a source plugin that misses its sync token
+  fetches everything (with `enableStatefulSourceNodes` it keeps the nodes of items deleted since),
+  and a value handed from `sourceNodes` to resolvers through the cache is a miss. The next start
+  deletes the cache, nodes included, as after a change of `gatsby-config`: one cold build.
+  The same holds for the `meta.sqlite` and run files of
   [`cacheLayout: "partitioned"`](../../README.md#cachelayout-partitioned) and gatsby-core-utils' database of downloaded files
   (whose new entries a thread keeps in memory). Most of `.cache` is not fsynced while a run writes,
   so an OS crash or a power loss can also leave files there torn without an error. A run therefore
