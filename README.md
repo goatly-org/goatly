@@ -516,6 +516,33 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
   sourcing time and the number of page queries per scenario.
 
+### Page queries
+
+The page queries alone, without bundling and rendering: every page of the API site's large profile
+(posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
+and tag, author and category pages that filter all posts), run the way a query worker runs them,
+with the default logfile store. Median of 5 (10k), 3 (50k) and 2 (200k) runs, the code before
+these changes (853bbab) and after them interleaved, on a 4-core / 15 GB Linux VM:
+
+| Pages   | Node 22.23 before |  after | speed-up | Bun 1.4.4 before |  after | speed-up |
+| ------- | ----------------: | -----: | -------: | ---------------: | -----: | -------: |
+| 10,001  |            2.82 s | 1.46 s |    1.94× |           2.53 s | 1.25 s |    2.02× |
+| 50,001  |            15.6 s | 7.08 s |    2.21× |           12.2 s | 6.82 s |    1.79× |
+| 200,000 |            60.7 s | 31.9 s |    1.90× |           50.5 s | 28.7 s |    1.76× |
+
+| Memory (MB)          | Node heap peak | retained heap | peak RSS | Bun heap peak | retained | peak RSS |
+| -------------------- | -------------: | ------------: | -------: | ------------: | -------: | -------: |
+| 50,001 pages, before |            555 |           408 |      909 |           395 |      400 |      865 |
+| 50,001 pages, after  |            246 |            88 |      555 |           110 |       99 |      391 |
+| 200,000, before      |          3,149 |         1,582 |    3,511 |         1,421 |    1,522 |    2,903 |
+| 200,000, after       |            613 |           299 |    1,407 |           320 |      307 |      926 |
+
+The results and the recorded dependencies of all queries are the same (the benchmark compares a
+digest of them). In a build, the query workers render the pages of each batch right after
+querying it, so the "run page queries" step also contains rendering; its line shows the workers'
+query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
+--pages 50000` (and `bun …`; `--dist <dir>` measures another build of little-gatsby).
+
 ### Why it is faster
 
 - Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
@@ -526,6 +553,25 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
+- **Compiled query execution** instead of graphql-js' `execute`: a query document is compiled once
+  into a plan. The fields of a selection set are collected once, not for every node of a list, the
+  arguments of little-gatsby's own resolvers are computed once per query, fields without a resolver
+  are read without a resolve info, and `@link` by id, `@dateformat` and `x(id: { eq })` answer
+  without promises (the executor calls synchronous variants of them; the schema keeps Gatsby's
+  async resolvers for plugins). Page query results are plain objects: graphql-js' prototype-less
+  ones are dictionaries that Node's `JSON.stringify` writes about 1.7× slower. Results, resolver
+  calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
+  which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
+  with variables).
+- `@dateformat` compiles English format strings once (dayjs' tokens, including its
+  `localizedFormat` and `advancedFormat` ones) and formats the date's UTC fields without dayjs.
+  Other locales, `fromNow`, `difference` and years outside 1000–9999 still use dayjs.
+- Filters on the values of resolvers (e.g. `author: { id: { eq: $id } }` on a `@link` field, or
+  `elemMatch` on linked nodes) use a value index of the materialized values, instead of testing
+  every node for each page. Sorts compare precomputed keys.
+- The query engine's caches keep strings independent of the node records they were decoded from:
+  msgpackr's native decoder returns slices of one string per record, and a cached slice kept the
+  whole record alive (about 1.6 GB after the page queries of 200k posts, now 0.3 GB).
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
