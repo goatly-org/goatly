@@ -282,7 +282,10 @@ async function main(data: QueryWorkerData) {
           return undefined
         }
         const start = deferrals.start()
-        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
+          // (only serialized)
+          plainObjects: true,
+        })
         if (deferrals.missed(start, index!)) {
           out.deferred.push(page.path)
           return undefined

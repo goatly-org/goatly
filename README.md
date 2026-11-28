@@ -567,6 +567,32 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
   sourcing time and the number of page queries per scenario.
 
+### Page queries
+
+The page queries alone, without bundling and rendering: every page of the API site's large profile
+(posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
+and tag, author and category pages that filter all posts), run the way a query worker runs them,
+with the default logfile store. Median of 5 (10k), 3 (50k) and 2 (200k) runs of the code before
+the compiled query execution (cccf823) and after it, interleaved, on a 4-core / 15 GB Linux VM:
+
+| Pages   | Node 22.23 before |  after | speed-up | Bun 1.4.4 before |  after | speed-up |
+| ------- | ----------------: | -----: | -------: | ---------------: | -----: | -------: |
+| 10,001  |            2.86 s | 1.16 s |    2.47× |           2.55 s | 0.99 s |    2.59× |
+| 50,001  |            14.6 s | 7.48 s |    1.95× |           13.3 s | 6.45 s |    2.07× |
+| 200,000 |            68.3 s | 26.3 s |    2.59× |           57.8 s | 26.9 s |    2.15× |
+
+| Memory (MB): retained heap / peak RSS | Node before |       after |  Bun before |     after |
+| ------------------------------------- | ----------: | ----------: | ----------: | --------: |
+| 10,001 pages                          |    69 / 234 |    48 / 236 |    55 / 220 |  55 / 213 |
+| 50,001 pages                          |   135 / 679 |    91 / 585 |   120 / 391 | 116 / 373 |
+| 200,000 pages                         | 472 / 2,022 | 310 / 1,532 | 372 / 1,079 | 376 / 982 |
+
+The results and the recorded dependencies of all queries are the same (the benchmark compares a
+digest of them). In a build, the query workers render the pages of each batch right after
+querying it, so the "run page queries" step also contains rendering; its line shows the workers'
+query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
+--pages 50000` (and `bun …`; `--dist <dir>` measures another build of little-gatsby).
+
 ### Why it is faster
 
 - Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
@@ -577,6 +603,22 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
+- **Compiled query execution** instead of graphql-js' `execute`: a query document is compiled once
+  into a plan. The fields of a selection set are collected once, not for every node of a list, the
+  arguments of little-gatsby's own resolvers are computed once per query, fields without a resolver
+  are read without a resolve info, and `@link` by id, `@dateformat` and `x(id: { eq })` answer
+  without promises (the executor calls synchronous variants of them; the schema keeps Gatsby's
+  async resolvers for plugins). Page query results are plain objects: graphql-js' prototype-less
+  ones are dictionaries that Node's `JSON.stringify` writes about 1.7× slower. Results, resolver
+  calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
+  which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
+  with variables).
+- `@dateformat` compiles English format strings once (dayjs' tokens, including its
+  `localizedFormat` and `advancedFormat` ones) and formats the date's UTC fields without dayjs.
+  Other locales, `fromNow`, `difference` and years outside 1000–9999 still use dayjs.
+- Filters on the values of resolvers (e.g. `author: { id: { eq: $id } }` on a `@link` field, or
+  `elemMatch` on linked nodes) use a value index of the materialized values, instead of testing
+  every node for each page. Sorts compare precomputed keys.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes

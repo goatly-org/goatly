@@ -195,7 +195,9 @@ describe("e2e: kitchen sink incremental builds", () => {
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "")
     expect(plain).toMatch(/^ {8}├─ persist data for the query workers - [\d.]+s \(\d+%\)$/m)
     expect(plain).toMatch(/^ {8}[├└]─ start query workers - [\d.]+s \(\d+%\) - 2 workers$/m)
-    expect(plain).toMatch(/^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries$/m)
+    expect(plain).toMatch(
+      /^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries, workers busy [\d.]+s in total$/m,
+    )
     expect(plain).toMatch(
       /^ {8}└─ build static HTML for pages - [\d.]+s \(\d+%\) - 2 pages, 4 unchanged.*, workers busy [\d.]+s in total$/m,
     )

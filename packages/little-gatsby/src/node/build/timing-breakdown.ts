@@ -97,7 +97,13 @@ export function pipelineParts(o: {
   parts.push({
     text: "run page queries",
     elapsed: until(queried ? query.end : o.timings.ready),
-    status: plural(o.queries, "query", "queries"),
+    // (the step's time includes the pages rendered meanwhile: this is the queries' own)
+    status: [
+      plural(o.queries, "query", "queries"),
+      queried && query.ms > 0 && `workers busy ${seconds(query.ms)} in total`,
+    ]
+      .filter(Boolean)
+      .join(", "),
   })
   if (o.timings.renderJob > last) {
     parts.push({ text: "wait for the JavaScript bundles", elapsed: until(o.timings.renderJob) })

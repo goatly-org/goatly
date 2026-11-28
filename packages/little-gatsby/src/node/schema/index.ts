@@ -40,7 +40,7 @@ import {
   resetInferenceMemo,
   type TypeMetadata,
 } from "./infer"
-import { isRootFree, rootFree, updateInlineRootsNeeded } from "./inline-objects"
+import { isRootFree, rootFree, sharedArgs, updateInlineRootsNeeded } from "./inline-objects"
 import { fieldNames } from "./naming"
 import { LocalNodeModel } from "./node-model"
 import {
@@ -105,13 +105,22 @@ function addBuiltInTypes(sc: SchemaComposer<any>) {
   sc.set("Node", nodeInterface)
 }
 
+/** a resolver that never looks up root nodes nor changes its arguments */
+function rootFreeShared<F extends Function>(resolve: F): F {
+  return sharedArgs(rootFree(resolve))
+}
+
 /** the default resolveType of abstract types: the node's type */
 const nodeTypeOfValue = rootFree((value: any) => value?.internal?.type)
 
-const parentResolver = rootFree(function parentResolver(source: any, _args: unknown, context: any) {
+const parentResolver = rootFreeShared(function parentResolver(
+  source: any,
+  _args: unknown,
+  context: any,
+) {
   return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
 })
-const childrenResolver = rootFree(function childrenResolver(
+const childrenResolver = rootFreeShared(function childrenResolver(
   source: any,
   _args: unknown,
   context: any,
