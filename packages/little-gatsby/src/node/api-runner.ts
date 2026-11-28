@@ -6,7 +6,7 @@ import { createNodeId } from "./utils/create-node-id"
 import { createNodeContentDigest } from "./utils/content-digest"
 import { getActionsForApi } from "./actions"
 import { typeBuilders } from "./schema/type-builders"
-import type { FlattenedPlugin, Node } from "./types"
+import type { FlattenedPlugin, Node, Page } from "./types"
 import { loadNodeContent, getNodeAndSavePathDependency } from "./node-helpers"
 
 export interface ApiRunnerOptions {
@@ -157,10 +157,67 @@ function reportApiError(plugin: FlattenedPlugin, api: string, err: unknown) {
   })
 }
 
-function implementingPlugins(api: string, pluginSource?: string): FlattenedPlugin[] {
-  return store
-    .getState()
-    .flattenedPlugins.filter((p) => p.nodeAPIs.includes(api) && p.name !== pluginSource)
+/**
+ * An internal plugin's static predicate for its onCreatePage (on its module, under this symbol):
+ * false when the call would do nothing for the page. The runner then leaves the plugin out for that
+ * page, and createPage skips the API run when no implementer is left (prod-404-500 is called for
+ * every page of every site, nearly always for nothing). A symbol: a gatsby-node can't export it by
+ * accident, and it is no Node API (`Object.keys` doesn't list it).
+ */
+export const ON_CREATE_PAGE_FILTER = Symbol("little-gatsby.onCreatePageFilter")
+
+export type OnCreatePageFilter = (page: Page) => boolean
+
+/** the plugin's onCreatePage would provably do nothing for `page` */
+function skipsPage(plugin: FlattenedPlugin, page: Page): boolean {
+  const mod = plugin.module as { [ON_CREATE_PAGE_FILTER]?: OnCreatePageFilter } | undefined
+  const filter = mod?.[ON_CREATE_PAGE_FILTER]
+  if (typeof filter !== "function") return false
+  try {
+    return !filter(page)
+  } catch {
+    // (not provably a no-op: the plugin's own call runs, and reports what goes wrong)
+    return false
+  }
+}
+
+// per `flattenedPlugins` array (SET_SITE_FLATTENED_PLUGINS replaces it, nothing changes it in
+// place), then per API and pluginSource: createPage asks for every page, onCreateNode for every node
+const implementersMemo = new WeakMap<
+  readonly FlattenedPlugin[],
+  Map<string, readonly FlattenedPlugin[]>
+>()
+
+function implementingPlugins(api: string, pluginSource?: string): readonly FlattenedPlugin[] {
+  const all = store.getState().flattenedPlugins
+  let byKey = implementersMemo.get(all)
+  if (!byKey) implementersMemo.set(all, (byKey = new Map()))
+  // (no API or plugin name contains \0)
+  const key = pluginSource === undefined ? api : `${api}\0${pluginSource}`
+  let plugins = byKey.get(key)
+  if (!plugins) {
+    plugins = all.filter((p) => p.nodeAPIs.includes(api) && p.name !== pluginSource)
+    byKey.set(key, plugins)
+  }
+  return plugins
+}
+
+/**
+ * onCreatePage for a page createPage just created, a cascade of `traceId`. Nothing is run (nor
+ * tracked) when every implementer's filter says it would do nothing for the page: typically only
+ * prod-404-500 implements it, and it only acts on 404/500 pages (and sections' 404 pages).
+ */
+export function runOnCreatePage(
+  page: Page,
+  traceId: string | undefined,
+  parentSpan: unknown,
+  pluginSource: string | undefined,
+): void {
+  const plugins = implementingPlugins("onCreatePage", pluginSource)
+  // (all filtered out: none runs, so none changes what the others' filters see)
+  if (plugins.every((p) => skipsPage(p, page))) return
+  const run = apiRunnerNode("onCreatePage", { page, traceId, parentSpan }, { pluginSource })
+  trackCascade(traceId, run)
 }
 
 /**
@@ -187,6 +244,8 @@ export async function apiRunnerNode(
     for (const plugin of plugins) {
       // stop when a previous plugin deleted the page (Gatsby semantics)
       if (page && !store.getState().pages.has(page.path)) break
+      // (asked right before its turn: the plugins before it may have changed the state)
+      if (page && skipsPage(plugin, page)) continue
       const name = api === "unstable_onPluginInit" ? "onPluginInit" : api
       const implName = plugin.nodeAPIs.includes(name) ? name : api
       try {

@@ -43,6 +43,7 @@ const reducers: { [T in ActionType]?: Reducer<T> } = {
     s.config = action.payload
   },
   SET_SITE_FLATTENED_PLUGINS(s, action) {
+    // (always a new array, never changed in place: api-runner memoizes the implementers per array)
     s.flattenedPlugins = action.payload
   },
 
