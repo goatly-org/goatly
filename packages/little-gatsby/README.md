@@ -158,9 +158,12 @@ Memory at these sizes:
 
 - The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
   memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
-- The number of query workers depends on the free memory: each one needs about 512 MB (a custom
-  store that is not shared between threads: about 1.25 × the main thread's heap plus 256 MB). If the
-  configured number doesn't fit, the build uses fewer workers and says so.
+- The number of query workers depends on the free memory: each one needs about 512 MB when its
+  page queries run in JS (a custom store that is not shared between threads: about 1.25 × the main
+  thread's heap plus 256 MB); when they run in WASM, 256 MB to start with, then what the workers
+  report (1.25 × the recent peak of a worker's heap and WASM memory, plus 32 MB – about 90–135 MB
+  for 20k–100k posts). If the configured number doesn't fit, the build uses fewer workers and says
+  so.
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A

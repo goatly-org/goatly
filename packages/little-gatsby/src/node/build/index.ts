@@ -581,9 +581,27 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           ),
           cacheDir: program.cacheDir,
         })
+        // what a worker needs: less when every query of the run goes to WASM (the nodes are in its
+        // shared store, not in the workers' heaps) – a run that starts more workers then
+        const queriesInWasm = () =>
+          !!wasm &&
+          !!ds.sharedAcrossThreads &&
+          work.every(
+            (item) => item.resultHash !== undefined || wasm.covers(item.page.componentPath),
+          )
+        const needChanged = adaptive?.queriesInWasm(queriesInWasm()) ?? false
         // (a later run starts with as many as the memory free now allows – at least one)
-        const count =
-          adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
+        const count = !adaptive
+          ? workerPlan.count
+          : startedWorkers
+            ? adaptive.countNow()
+            : needChanged
+              ? Math.max(workerPlan.count, adaptive.countNow(false))
+              : workerPlan.count
+        if (adaptive && needChanged && !startedWorkers && count > workerPlan.count)
+          reporter.verbose(
+            `query workers: the page queries run in WASM – ${count} to start (of at most ${workerCount})`,
+          )
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
         // (the host's data file and shared memory are closed also when starting the workers fails)
@@ -615,8 +633,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           ))
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
-          // (synchronous: the workers get their first pages once it is sealed)
+          // (synchronous: the workers get their first pages once it is sealed – the store may take
+          // fewer queries than were lowered: then workers need what they need in JS)
           wasm?.build()
+          adaptive?.queriesInWasm(queriesInWasm())
           startedWorkers ||= queryWorkers.size
           result = await queryWorkers.run(work, renderJob, {
             onQueried: (n) => {

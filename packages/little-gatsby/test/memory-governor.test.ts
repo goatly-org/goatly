@@ -385,12 +385,24 @@ function simulate(options: {
   reclaimBelow?: number
   thrash?: boolean
   psi?: (t: number) => number
+  /**
+   * page queries in WASM: a ready worker's heap is `heap(t)` MB, whatever its budget (no data layer
+   * to cache), and each worker takes `overhead` MB beside it; the governor's prior and learning
+   */
+  wasm?: { heap: (t: number) => number; overhead: number; needMb: number; learnNeed: boolean }
 }) {
   const runtime = options.runtime ?? "node"
   const f = runtime === "bun" ? 1.7 : 1.2
-  const g = createMemoryGovernor({ runtime, maxWorkers: options.maxWorkers ?? 5, needMb: 512 })
+  const wasm = options.wasm
+  const g = createMemoryGovernor({
+    runtime,
+    maxWorkers: options.maxWorkers ?? 5,
+    needMb: wasm?.needMb ?? 512,
+    learnNeed: wasm?.learnNeed,
+  })
   const main = 700
-  const own = (ws: PlantWorker[]) => main + ws.reduce((n, w) => n + f * w.heap, 0) + 100
+  const own = (ws: PlantWorker[]) =>
+    main + ws.reduce((n, w) => n + f * w.heap + (wasm?.overhead ?? 0), 0) + 100
   let reclaimed = 0
   let psi = 0
   const avail = (t: number, ws: PlantWorker[]) =>
@@ -444,8 +456,11 @@ function simulate(options: {
         w.stopsAt ??= t + 0.5
         continue
       }
-      w.heap = Math.min(w.heap + 0.25 * 400, 0.95 * w.budget + 50)
-      if (ms % 500 === 0 && w.heap >= 0.85 * w.budget) w.heap = Math.min(250, w.heap)
+      if (wasm) w.heap = wasm.heap(t)
+      else {
+        w.heap = Math.min(w.heap + 0.25 * 400, 0.95 * w.budget + 50)
+        if (ms % 500 === 0 && w.heap >= 0.85 * w.budget) w.heap = Math.min(250, w.heap)
+      }
       pending = Math.max(0, pending - 0.25 * 300)
     }
     ws = ws.filter((w) => w.stopsAt === undefined || t < w.stopsAt)
@@ -457,7 +472,7 @@ function simulate(options: {
       starting: t < w.startsAt + 1.5,
       retiring: w.retiring,
       heapMb: t < w.startsAt + 1.5 ? 0 : w.heap,
-      liveMb: Math.min(w.heap, 250),
+      liveMb: wasm ? w.heap : Math.min(w.heap, 250),
       bufferedMb: 0,
       budgetMb: w.budget,
       capMb: 3600,
@@ -634,5 +649,117 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     const r = simulate({ limit: 30000, others, seconds: 120 })
     expect(r.oom).toBe(0)
     expect(r.counts.at(-1)).toBe(1)
+  })
+})
+
+describe("memory governor: what a worker needs", () => {
+  /** a governor stepped every 250 ms with ready workers of `liveMb` (heap and WASM memory) */
+  function stepped(options: { needMb: number; learnNeed?: boolean }) {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, ...options })
+    let t = 0
+    return {
+      g,
+      run(seconds: number, liveMb: number | ((t: number) => number), workers = 2) {
+        for (let i = 0; i < 4 * seconds; i++, t += 250) {
+          const mb = typeof liveMb === "number" ? liveMb : liveMb(t)
+          const ws = Array.from({ length: workers }, (_, id) =>
+            worker(id, { heapMb: mb, liveMb: mb, budgetMb: 2048 }),
+          )
+          g.step(input(t, 20000, ws))
+        }
+        return g.state!.needMb
+      },
+    }
+  }
+
+  it("keeps the prior until a ready worker reported for a few seconds, then follows the reports (WASM)", () => {
+    const { run } = stepped({ needMb: 256, learnNeed: true })
+    // (1.25 × 60 + 32 = 107 MB: below the prior for the first 5 s, then the learned need)
+    expect(run(4, 60)).toBe(256)
+    expect(run(2, 60)).toBeCloseTo(107, 0)
+    // a peak counts at once and decays (half-life 60 s) down to what the workers use now
+    expect(run(0.25, 200)).toBeCloseTo(282, 0)
+    expect(run(60, 60)).toBeCloseTo(1.25 * 100 + 32, 0)
+    expect(run(240, 60)).toBeCloseTo(107, 0)
+    // (at least 64 MB)
+    expect(run(600, 10)).toBe(64)
+  })
+
+  it("only raises the prior by the reports when the page queries run in JS", () => {
+    const { run } = stepped({ needMb: 512 })
+    expect(run(10, 60)).toBe(512)
+    expect(run(10, 600)).toBeGreaterThan(700)
+  })
+
+  it("switches to a run's prior and keeps what the workers reported", () => {
+    const { g, run } = stepped({ needMb: 512 })
+    expect(run(10, 60)).toBe(512)
+    g.setNeed(256, true)
+    expect(run(0.25, 60)).toBeCloseTo(107, 0)
+    // (starting workers by it: (3000 − 1800 − 256) / (1.25 × 107) = 7 → the most, 4)
+    expect(g.initialCount({ availMb: 3000, ownMb: 600, limitMb: 30000, ageMs: 0 }, true)).toBe(4)
+    g.setNeed(512, false)
+    expect(run(0.25, 60)).toBe(512)
+    expect(g.initialCount({ availMb: 3000, ownMb: 600, limitMb: 30000, ageMs: 0 }, true)).toBe(1)
+  })
+
+  it("starts a worker where one in JS wouldn't fit (WASM)", () => {
+    const spawns = (options: { needMb: number; learnNeed?: boolean }) => {
+      const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, ...options })
+      // (pool: 2300 + 80 − 1800 − 256 = 324 MB, 162 MB for each of two – less than 512 MB also
+      // with all the probe takes, 675 MB)
+      for (let t = 0; t <= 30_000; t += 250)
+        if (g.step(input(t, 2300, [worker(0, { heapMb: 80, liveMb: 80 })])).spawn) return t
+      return undefined
+    }
+    expect(spawns({ needMb: 512 })).toBeUndefined()
+    expect(spawns({ needMb: 256, learnNeed: true })).toBeLessThanOrEqual(5000)
+  })
+})
+
+describe("memory governor on a model of a 16 GB machine, page queries in WASM", () => {
+  // (2.6 GB free: room for one worker that needs 512 MB; in WASM a worker's heap is 60–80 MB, and
+  // it takes 32 MB beside it)
+  const tight = { limit: 16384, others: () => 13000, seconds: 120 }
+  const heap = (t: number) => 60 + 20 * Math.sin(t)
+
+  it("starts as many workers as their reports say fit", () => {
+    const js = simulate({
+      ...tight,
+      wasm: { heap, overhead: 32, needMb: 512, learnNeed: false },
+    })
+    const r = simulate({ ...tight, wasm: { heap, overhead: 32, needMb: 256, learnNeed: true } })
+    // (by the prior of the JS path: as many as the probe makes room for, 512 MB each)
+    expect(Math.max(...js.counts)).toBe(3)
+    expect(r.n0).toBe(3)
+    expect(r.counts[30 * 4]).toBe(5)
+    expect(r.counts.at(-1)).toBe(5)
+    expect(r.oom).toBe(0)
+    expect(r.sheds + r.retires).toBe(0)
+    expect(r.decisions.filter((d) => d.zone === "red")).toHaveLength(0)
+  })
+
+  it("gives way when the workers' heaps grow after all (queries that fall back to JS)", () => {
+    // (from 40 s the heaps grow by 20 MB/s to 600 MB)
+    const growing = (t: number) => (t < 40 ? heap(t) : Math.min(600, 60 + 20 * (t - 40)))
+    const r = simulate({
+      ...tight,
+      wasm: { heap: growing, overhead: 32, needMb: 256, learnNeed: true },
+    })
+    expect(r.counts[39 * 4]).toBe(5)
+    expect(r.oom).toBe(0)
+    expect(r.counts.at(-1)).toBeLessThanOrEqual(2)
+    expect(r.minAvail).toBeGreaterThan(0)
+  })
+
+  it("keeps its workers when other processes take what the probe left", () => {
+    const others = (t: number) => 13000 + Math.max(0, Math.min(800, (t - 60) * 200))
+    const r = simulate({
+      ...tight,
+      others,
+      wasm: { heap, overhead: 32, needMb: 256, learnNeed: true },
+    })
+    expect(r.oom).toBe(0)
+    expect(r.counts.at(-1)).toBeGreaterThanOrEqual(1)
   })
 })

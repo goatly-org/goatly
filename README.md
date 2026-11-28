@@ -175,8 +175,13 @@ Memory at these sizes:
     cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min).
 
-  The build starts as many workers as fit (each needs about 512 MB; a custom store that is not
-  shared between threads: about 1.25 × the main thread's heap plus 256 MB), at least one. It keeps
+  The build starts as many workers as fit, at least one. What a worker needs depends on where its
+  page queries run: in JS about 512 MB (a custom store that is not shared between threads: about
+  1.25 × the main thread's heap plus 256 MB), more when a worker's live heap is larger; in WASM
+  (every query of the run, the default for the logfile store) 256 MB until the workers report what
+  they use, then 1.25 × the recent peak of a worker's live heap and WASM memory plus 32 MB for its
+  thread and what V8 keeps beside the heap – about 90–135 MB per worker for 20k–100k posts (a
+  worker measured 35–80 MB of heap there, and added about 90 MB of RSS at 100k). It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it

@@ -150,7 +150,12 @@ buffer and output arena.
 
 **Consequences.** Threads on shared memory need the `atomics` target feature (unstable in rustc,
 one warning in the build) and care at thread exit (decision 12). The store is built once per run of
-query workers, while the workers start.
+query workers, while the workers start. A worker whose queries all run in WASM holds no data layer:
+the memory governor (`build/memory-governor.ts`) starts with 256 MB per worker instead of the JS
+path's 512 MB and then follows the workers' reports (1.25 × the recent peak of the heap and WASM
+memory a worker reports, plus 32 MB beside them) – measured 35–80 MB of heap per worker for
+20k–100k posts, about 90 MB of RSS per added worker at 100k. With 2.8 GB of memory (100k posts) a
+build ran 3 workers instead of 1–2, in 34 s instead of 56 s.
 
 ### 5. WASM by default, JS as the fallback per query and per page
 
