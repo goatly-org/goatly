@@ -13,6 +13,7 @@ import {
   type ElementType,
   type FocusEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
 } from "react"
@@ -45,6 +46,34 @@ const getGlobalPathPrefix = () =>
   typeof __PATH_PREFIX__ !== "undefined" ? __PATH_PREFIX__ : undefined
 const getGlobalTrailingSlash = () =>
   typeof __TRAILING_SLASH__ !== "undefined" ? __TRAILING_SLASH__ : undefined
+/** gatsby-config `prefetch` (default: "viewport", like Gatsby) */
+const getGlobalPrefetch = (): "viewport" | "intent" | false =>
+  typeof __PREFETCH__ !== "undefined" ? __PREFETCH__ : "viewport"
+
+/** how long the pointer has to stay on a link before the page is loaded */
+export const HOVER_DELAY_MS = 50
+
+// One IntersectionObserver for all links
+let observer: IntersectionObserver | undefined
+const observed = new Map<Element, (visible: boolean) => void>()
+
+function observeVisibility(el: Element, onChange: (visible: boolean) => void): () => void {
+  observer ??= new IntersectionObserver((entries) => {
+    for (const entry of entries)
+      observed.get(entry.target)?.(entry.isIntersecting || entry.intersectionRatio > 0)
+  })
+  observed.set(el, onChange)
+  observer.observe(el)
+  return () => {
+    if (observed.get(el) !== onChange) return
+    observed.delete(el)
+    observer?.unobserve(el)
+    if (observed.size === 0) {
+      observer?.disconnect()
+      observer = undefined
+    }
+  }
+}
 
 export function withPrefix(
   path: string,
@@ -99,11 +128,11 @@ declare global {
 }
 
 /**
- * How a link prefetches its page:
- * - `"viewport"` / `true` (default, like Gatsby): queue a prefetch once the link is visible, load the
- *   page right away on hover or focus
- * - `"intent"`: only load the page on hover or focus
- * - `false`: never prefetch
+ * When a link prefetches its page (default: gatsby-config `prefetch`):
+ * - `"viewport"` / `true` (default, like Gatsby): once the link is visible, and on intent (hover,
+ *   focus, touch)
+ * - `"intent"`: only on intent
+ * - `false`: never
  */
 export type LinkPrefetch = boolean | "viewport" | "intent"
 
@@ -132,7 +161,9 @@ export interface UseLinkOptions<TState = any> {
   target?: string
   onClick?: (event: MouseEvent<any>) => void
   onMouseEnter?: (event: MouseEvent<any>) => void
+  onMouseLeave?: (event: MouseEvent<any>) => void
   onFocus?: (event: FocusEvent<any>) => void
+  onPointerDown?: (event: PointerEvent<any>) => void
 }
 
 /** Props to spread on the element that renders the link (an `<a>` or a component that renders one) */
@@ -141,7 +172,9 @@ export interface LinkElementProps {
   ref: (element: HTMLElement | null) => void
   onClick: (event: MouseEvent<any>) => void
   onMouseEnter: (event: MouseEvent<any>) => void
+  onMouseLeave: (event: MouseEvent<any>) => void
   onFocus: (event: FocusEvent<any>) => void
+  onPointerDown: (event: PointerEvent<any>) => void
   "aria-current"?: "page"
 }
 
@@ -159,7 +192,7 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   partiallyActive?: boolean
   replace?: boolean
   state?: TState
-  /** How the link prefetches its page (default `"viewport"`, or the `LinkProvider`'s `prefetch`) */
+  /** When the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
   /** The element or component to render instead of `<a>`; it gets `href`, `onClick`, `ref`, … */
   as?: ElementType
@@ -180,7 +213,7 @@ export interface LinkConfig {
    * built-in one, so it can wrap it: `(props) => <Link {...props} className="link" />`.
    */
   component?: ComponentType<any>
-  /** Default `prefetch` of the links */
+  /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
   /** Default `activeClassName` of the links */
   activeClassName?: string
@@ -242,9 +275,20 @@ export function useLink<TState = any>(
 ): UseLinkResult {
   const config = useContext(LinkConfigContext)
   const { location } = useContext(LocationContext)
-  const { to, state, replace, target, onClick, onMouseEnter, onFocus } = options
+  const {
+    to,
+    state,
+    replace,
+    target,
+    onClick,
+    onMouseEnter,
+    onMouseLeave,
+    onFocus,
+    onPointerDown,
+  } = options
   const partiallyActive = options.partiallyActive ?? config.partiallyActive
-  const prefetch = options.prefetch ?? config.prefetch ?? "viewport"
+  const prefetchOption = options.prefetch ?? config.prefetch ?? getGlobalPrefetch()
+  const prefetch = prefetchOption === true ? "viewport" : prefetchOption
   const href = rewriteLinkPath(to, location.pathname) as string
   const isExternal = !isLocalLink(href)
   const encodedHref = encodeURI(href)
@@ -262,37 +306,40 @@ export function useLink<TState = any>(
   )
 
   // prefetch when the link becomes visible
-  const prefetchOnView = prefetch === true || prefetch === "viewport"
   useEffect(() => {
     const el = elRef.current
     if (
-      !prefetchOnView ||
+      prefetch !== "viewport" ||
       isExternal ||
       !el ||
       typeof window === "undefined" ||
       !("IntersectionObserver" in window)
     )
       return
-    let abort: { abort(): void } | undefined
-    const io = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.target !== el) continue
-        if (entry.isIntersecting || entry.intersectionRatio > 0) {
-          const current = window.location.pathname + window.location.search
-          const { pathname, search } = parsePath(href)
-          if (current !== pathname + search) abort = window.___loader?.enqueue(pathname + search)
-        } else abort?.abort()
+    let queued: { abort(): void } | undefined
+    const unobserve = observeVisibility(el, (visible) => {
+      if (visible) {
+        if (queued) return
+        const current = window.location.pathname + window.location.search
+        const { pathname, search } = parsePath(href)
+        if (current !== pathname + search) queued = window.___loader?.enqueue(pathname + search)
+      } else {
+        queued?.abort()
+        queued = undefined
       }
     })
-    io.observe(el)
     return () => {
-      abort?.abort()
-      io.unobserve(el)
-      io.disconnect()
+      queued?.abort()
+      unobserve()
     }
-  }, [href, isExternal, prefetchOnView])
+  }, [href, isExternal, prefetch])
 
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(hoverTimer.current), [])
+
+  /** hover, focus or touch: the user is likely to follow the link, so the page is loaded */
   const loadOnIntent = () => {
+    clearTimeout(hoverTimer.current)
     if (prefetch === false || isExternal) return
     const { pathname, search } = parsePath(href)
     window.___loader?.hovering(pathname + search)
@@ -303,10 +350,21 @@ export function useLink<TState = any>(
     ref: refProp,
     onMouseEnter(e) {
       onMouseEnter?.(e)
-      loadOnIntent()
+      if (prefetch === false || isExternal) return
+      clearTimeout(hoverTimer.current)
+      hoverTimer.current = setTimeout(loadOnIntent, HOVER_DELAY_MS)
+    },
+    onMouseLeave(e) {
+      onMouseLeave?.(e)
+      clearTimeout(hoverTimer.current)
     },
     onFocus(e) {
       onFocus?.(e)
+      loadOnIntent()
+    },
+    onPointerDown(e) {
+      onPointerDown?.(e)
+      // (touch screens have no hover: the page loads while the finger is down)
       loadOnIntent()
     },
     onClick(e) {
@@ -329,7 +387,9 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
     getProps,
     onClick,
     onMouseEnter,
+    onMouseLeave,
     onFocus,
+    onPointerDown,
     activeClassName = config.activeClassName,
     activeStyle = config.activeStyle,
     innerRef,
@@ -358,7 +418,9 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
       target: rest.target,
       onClick,
       onMouseEnter,
+      onMouseLeave,
       onFocus,
+      onPointerDown,
     },
     ref,
   )

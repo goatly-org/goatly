@@ -7,7 +7,8 @@ vi.stubGlobal("__BASE_PATH__", "")
 vi.stubGlobal("__PATH_PREFIX__", "")
 vi.stubGlobal("__TRAILING_SLASH__", "always")
 
-const { Link, LinkProvider, useLink, useLinkConfig } = await import("../src/runtime/link")
+const { HOVER_DELAY_MS, Link, LinkProvider, useLink, useLinkConfig } =
+  await import("../src/runtime/link")
 const { LocationContext } = await import("../src/runtime/router")
 type GatsbyLinkProps = import("../src/runtime/link").GatsbyLinkProps
 
@@ -87,8 +88,25 @@ describe("Link", () => {
     props.onClick(e)
     expect(e.preventDefault).toHaveBeenCalled()
     expect(win.___navigate).toHaveBeenCalledWith("/about/", { state: { a: 1 }, replace: undefined })
-    props.onMouseEnter({})
+    props.onFocus({})
     expect(win.___loader.hovering).toHaveBeenCalledWith("/about/")
+  })
+
+  it("loads the page after the pointer stayed on the link for HOVER_DELAY_MS", () => {
+    vi.useFakeTimers()
+    try {
+      const { Component, calls } = capture()
+      render(createElement(Link, { to: "/about", as: Component }))
+      calls[0].onMouseEnter({})
+      calls[0].onMouseLeave({})
+      vi.advanceTimersByTime(HOVER_DELAY_MS)
+      expect(win.___loader.hovering).not.toHaveBeenCalled()
+      calls[0].onMouseEnter({})
+      vi.advanceTimersByTime(HOVER_DELAY_MS)
+      expect(win.___loader.hovering).toHaveBeenCalledWith("/about/")
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("leaves modified clicks and links with a target to the browser", () => {
@@ -103,8 +121,8 @@ describe("Link", () => {
   it("prefetch={false} does not load the page on hover", () => {
     const { Component, calls } = capture()
     render(createElement(Link, { to: "/about", as: Component, prefetch: false }))
-    calls[0].onMouseEnter({})
     calls[0].onFocus({})
+    calls[0].onPointerDown({})
     expect(win.___loader.hovering).not.toHaveBeenCalled()
   })
 
@@ -203,7 +221,22 @@ describe("useLink", () => {
       return null
     }
     render(createElement(LinkProvider, { prefetch: false }, createElement(Probe)))
-    result.linkProps.onMouseEnter({})
+    result.linkProps.onFocus({})
     expect(win.___loader.hovering).not.toHaveBeenCalled()
+  })
+
+  it("defaults to gatsby-config's prefetch, which a LinkProvider overrides", () => {
+    vi.stubGlobal("__PREFETCH__", false)
+    let result: any
+    function Probe() {
+      result = useLink({ to: "/a" })
+      return null
+    }
+    render(createElement(Probe))
+    result.linkProps.onFocus({})
+    expect(win.___loader.hovering).not.toHaveBeenCalled()
+    render(createElement(LinkProvider, { prefetch: "intent" }, createElement(Probe)))
+    result.linkProps.onFocus({})
+    expect(win.___loader.hovering).toHaveBeenCalledWith("/a/")
   })
 })

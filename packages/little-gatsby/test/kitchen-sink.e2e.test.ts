@@ -362,6 +362,46 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (little-gatsby serv
     server?.kill()
   })
 
+  it('prefetches visible links, and links with prefetch="intent" on hover, focus and press only', async () => {
+    const { page, errors } = await newPage(browser)
+    const pageData: string[] = []
+    page.on("request", (r: any) => {
+      const m = /\/prefix\/page-data\/(.*)\/page-data\.json$/.exec(r.url())
+      if (m) pageData.push(m[1])
+    })
+    await page.goto(url("/about"))
+    await page.waitForFunction(() => (window as any).___navigate)
+    // visible: prefetched after a pause, when the browser is idle
+    await expect.poll(() => pageData, { timeout: 10_000 }).toContain("scripts")
+
+    // passing over a link does not load its page, staying on it does
+    await page.evaluate(() => {
+      const link = document.getElementById("to-hover")!
+      const init = { bubbles: true, relatedTarget: document.body }
+      link.dispatchEvent(new MouseEvent("mouseover", init))
+      link.dispatchEvent(new MouseEvent("mouseout", init))
+    })
+    await page.waitForTimeout(300)
+    expect(pageData).not.toContain("products/product-2")
+    await page.hover("#to-hover")
+    await expect.poll(() => pageData).toContain("products/product-2")
+
+    await page.focus("#to-focus")
+    await expect.poll(() => pageData).toContain("index")
+
+    await page.dispatchEvent("#to-press", "pointerdown")
+    await expect.poll(() => pageData).toContain("products/product-1")
+
+    // prefetch={false}: not on hover or focus either
+    await page.hover("#to-never")
+    await page.focus("#to-never")
+    await page.waitForTimeout(300)
+    expect(pageData).not.toContain("products/product-3")
+    expect(pageData.filter((p) => p === "scripts")).toHaveLength(1)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
   it("runs Script components after hydration (off-main-thread on the main thread)", async () => {
     const { page, errors } = await newPage(browser)
     await page.goto(url("/scripts"))

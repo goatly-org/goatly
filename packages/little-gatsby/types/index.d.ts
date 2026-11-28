@@ -80,11 +80,11 @@ export type AvailableFeatures =
   | "adapters"
 
 /**
- * How a link prefetches its page:
- * - `"viewport"` / `true` (default, like Gatsby): queue a prefetch once the link is visible, load the
- *   page right away on hover or focus
- * - `"intent"`: only load the page on hover or focus
- * - `false`: never prefetch
+ * little-gatsby: when a link prefetches its page:
+ * - `"viewport"` / `true` (default, like Gatsby): once the link is visible, and on intent (hover,
+ *   focus, touch)
+ * - `"intent"`: only on intent
+ * - `false`: never
  */
 export type LinkPrefetch = boolean | "viewport" | "intent"
 
@@ -106,7 +106,7 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   state?: TState
   /** The URL you want to link to */
   to: string
-  /** little-gatsby: how the link prefetches its page (default `"viewport"`, or the `LinkProvider`'s `prefetch`) */
+  /** little-gatsby: when the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
   getProps?: (props: {
     isCurrent: boolean
@@ -124,7 +124,7 @@ export type LinkProps<
 > = GatsbyLinkProps<TState> & {
   /**
    * little-gatsby: the element or component to render instead of `<a>`. It gets `href`, `onClick`,
-   * `onMouseEnter`, `onFocus`, `aria-current`, `className`/`style` (with the active ones) and the
+   * `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`, `aria-current`, `className`/`style` (with the active ones) and the
    * other props, and should forward its `ref` to the DOM element for `"viewport"` prefetching.
    */
   as?: TAs
@@ -161,7 +161,9 @@ export interface UseLinkOptions<TState = any> {
   target?: string
   onClick?: (event: React.MouseEvent<any>) => void
   onMouseEnter?: (event: React.MouseEvent<any>) => void
+  onMouseLeave?: (event: React.MouseEvent<any>) => void
   onFocus?: (event: React.FocusEvent<any>) => void
+  onPointerDown?: (event: React.PointerEvent<any>) => void
 }
 
 /** Props to spread on the element that renders the link (an `<a>` or a component that renders one) */
@@ -170,7 +172,9 @@ export interface LinkElementProps {
   ref: (element: HTMLElement | null) => void
   onClick: (event: React.MouseEvent<any>) => void
   onMouseEnter: (event: React.MouseEvent<any>) => void
+  onMouseLeave: (event: React.MouseEvent<any>) => void
   onFocus: (event: React.FocusEvent<any>) => void
+  onPointerDown: (event: React.PointerEvent<any>) => void
   "aria-current"?: "page"
 }
 
@@ -201,7 +205,7 @@ export interface LinkConfig {
    * built-in one, so it can wrap it: `forwardRef((props, ref) => <Link {...props} ref={ref} />)`.
    */
   component?: React.ComponentType<any>
-  /** Default `prefetch` of the links */
+  /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
   /** Default `activeClassName` of the links */
   activeClassName?: string
@@ -699,6 +703,16 @@ export interface GatsbyConfig {
    * @example notFoundPages: { "/de": "/de/404/", "/de-at": "/de/404/", "/fr": "/fr/introuvable/" }
    */
   notFoundPages?: ReadonlyArray<string> | Readonly<Record<string, string>>
+  /**
+   * little-gatsby: when `<Link>` prefetches the pages it links to; a Link's `prefetch` prop overrides it.
+   * - `"viewport"` (default, like Gatsby): the page-data and JS/CSS of linked pages once a link is
+   *   visible (a few pages at a time, when the browser is idle), and the whole page on intent
+   * - `"intent"`: only on intent: hovering a link (50 ms), focusing or touching it
+   * - `false`: never (`prefetchPathname()` still prefetches)
+   *
+   * Nothing is prefetched for visitors with Save-Data or a 2G connection.
+   */
+  prefetch?: boolean | "viewport" | "intent"
   /**
    * little-gatsby: React Compiler, run with Oxc's Rust port instead of Babel (experimental; install
    * the `oxc-transform-react` package, and `react-compiler-runtime` for React 17/18). `true` compiles

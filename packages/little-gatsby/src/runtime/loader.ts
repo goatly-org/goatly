@@ -169,21 +169,33 @@ export function createPageDataUrl(pagePath: string): string {
   return `${__PATH_PREFIX__}/page-data/${fixed}/page-data.json`
 }
 
-async function fetchJson<T>(url: string): Promise<T | null> {
+/** null when there is no such JSON file; rejects only when `signal` aborted the request */
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    const res = await fetch(url, { cache: isDev ? "no-store" : "default" })
+    const res = await fetch(url, { cache: isDev ? "no-store" : "default", signal })
     if (!res.ok) return null
     const text = await res.text()
     if (!text || text.trimStart().startsWith("<")) return null
     return JSON.parse(text) as T
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw e
     return null
   }
 }
 
 type Status = { promise: Promise<PageResources | null>; value?: PageResources | null }
 type LoadedPageData = { pageData: PageData | null; notFound: boolean }
-type QueuedPrefetch = { rawPath: string; aborted: boolean }
+/** a page to prefetch, while it is queued or being prefetched */
+type QueuedPrefetch = {
+  rawPath: string
+  pagePath: string
+  /** visible links to the page: prefetching stops when the last one is hidden again */
+  watchers: number
+  /** prefetchPathname / ___loader.prefetch: prefetched in any case */
+  pinned: boolean
+  /** set while its page-data is fetched by the prefetch */
+  controller?: AbortController
+}
 
 /** like Gatsby: prefetch a few pages at a time, with a pause in between, when the browser is idle */
 export const PREFETCH_BATCH_SIZE = 4
@@ -214,6 +226,8 @@ class PageLoader {
   /** page-data loaded by prefetching, by page path (until the page is loaded) */
   private prefetchedPageData = new Map<string, Promise<LoadedPageData>>()
   private prefetchQueue: QueuedPrefetch[] = []
+  /** queued and running prefetches by page path */
+  private prefetchEntries = new Map<string, QueuedPrefetch>()
   private prefetchRunning = false
   private prefetchDisabled: boolean | undefined
   /** chunk-map.json (build): the JS and CSS files of each page component */
@@ -272,10 +286,11 @@ class PageLoader {
     }
   }
 
-  async loadPageDataJson(rawPath: string): Promise<LoadedPageData> {
+  async loadPageDataJson(rawPath: string, signal?: AbortSignal): Promise<LoadedPageData> {
     const pagePath = findPath(rawPath)
-    const pageData = await fetchJson<PageData>(createPageDataUrl(pagePath))
+    const pageData = await fetchJson<PageData>(createPageDataUrl(pagePath), signal)
     if (pageData) return { pageData, notFound: false }
+    signal?.throwIfAborted()
     return { pageData: await this.notFoundPageData(rawPath, pagePath), notFound: true }
   }
 
@@ -407,15 +422,33 @@ class PageLoader {
    * code runs before the page is needed.
    */
   prefetch(rawPath: string): boolean {
-    return this.queuePrefetch(rawPath) !== undefined
+    const queued = this.queuePrefetch(rawPath)
+    if (queued) queued.pinned = true
+    return queued !== undefined
   }
 
-  /** gatsby-link API: prefetch when a link becomes visible (aborted once it is hidden again) */
+  /**
+   * gatsby-link API: prefetch when a link becomes visible. `abort()` once it is hidden again: when no
+   * other visible link wants the page, it is taken out of the queue, or its page-data request is
+   * cancelled if it is running (unless the page is being loaded meanwhile, e.g. hovered).
+   */
   enqueue(rawPath: string): { abort(): void } {
     const queued = this.queuePrefetch(rawPath)
+    if (queued) queued.watchers++
+    let released = false
     return {
-      abort() {
-        if (queued) queued.aborted = true
+      abort: () => {
+        if (!queued || released) return
+        released = true
+        queued.watchers--
+        if (queued.watchers > 0 || queued.pinned) return
+        if (queued.controller) {
+          if (this.resources.has(queued.pagePath)) return
+          // (navigating there meanwhile fetches the page-data again)
+          this.prefetchedPageData.delete(queued.pagePath)
+          queued.controller.abort()
+        } else if (this.prefetchEntries.get(queued.pagePath) === queued)
+          this.prefetchEntries.delete(queued.pagePath)
       },
     }
   }
@@ -425,11 +458,15 @@ class PageLoader {
     this.load(rawPath).catch(() => {})
   }
 
+  /** the queued or running prefetch of the page; null when it is prefetched or loaded already */
   private queuePrefetch(rawPath: string): QueuedPrefetch | null | undefined {
     if (!this.shouldPrefetch()) return undefined
     const pagePath = findPath(rawPath)
+    const existing = this.prefetchEntries.get(pagePath)
+    if (existing) return existing
     if (this.prefetched.has(pagePath) || this.resources.has(pagePath)) return null
-    const queued = { rawPath, aborted: false }
+    const queued: QueuedPrefetch = { rawPath, pagePath, watchers: 0, pinned: false }
+    this.prefetchEntries.set(pagePath, queued)
     this.prefetchQueue.push(queued)
     if (!this.prefetchRunning) {
       this.prefetchRunning = true
@@ -440,39 +477,55 @@ class PageLoader {
 
   private prefetchNextBatch() {
     whenIdle(() => {
-      this.prefetchQueue = this.prefetchQueue.filter((q) => !q.aborted)
+      // (without the pages no visible link wants anymore)
+      this.prefetchQueue = this.prefetchQueue.filter(
+        (q) => this.prefetchEntries.get(q.pagePath) === q,
+      )
       const batch = this.prefetchQueue.splice(0, PREFETCH_BATCH_SIZE)
-      void Promise.all(batch.map((q) => this.runPrefetch(q.rawPath))).then(() => {
+      void Promise.all(batch.map((q) => this.runPrefetch(q))).then(() => {
         if (this.prefetchQueue.length) setTimeout(() => this.prefetchNextBatch(), PREFETCH_DELAY_MS)
         else this.prefetchRunning = false
       })
     })
   }
 
-  private async runPrefetch(rawPath: string) {
-    const pagePath = findPath(rawPath)
-    if (this.prefetched.has(pagePath)) return
+  private async runPrefetch(queued: QueuedPrefetch) {
+    const { rawPath, pagePath } = queued
+    if (this.prefetched.has(pagePath)) {
+      this.prefetchEntries.delete(pagePath)
+      return
+    }
     this.prefetched.add(pagePath)
     const plugins = (globalThis as any).___lgBrowserApiRunner
     const prefetchArgs = { pathname: rawPath }
     plugins?.apiRunner("onPrefetchPathname", prefetchArgs)
     // plugins that take over prefetching (Gatsby asks once)
     this.prefetchDisabled ??= !!plugins?.apiRunner("disableCorePrefetching").some(Boolean)
-    if (this.prefetchDisabled) return
+    if (this.prefetchDisabled) {
+      this.prefetchEntries.delete(pagePath)
+      return
+    }
+    const controller = new AbortController()
+    queued.controller = controller
     try {
-      await this.prefetchResources(rawPath, pagePath)
+      await this.prefetchResources(queued, controller.signal)
       plugins?.apiRunner("onPostPrefetchPathname", prefetchArgs)
     } catch {
+      // cancelled (the link was hidden): it can be prefetched again once it is visible again
       // (a failed prefetch is retried when the page is loaded)
+      if (controller.signal.aborted) this.prefetched.delete(pagePath)
+    } finally {
+      if (this.prefetchEntries.get(pagePath) === queued) this.prefetchEntries.delete(pagePath)
     }
   }
 
-  private async prefetchResources(rawPath: string, pagePath: string) {
+  private async prefetchResources(queued: QueuedPrefetch, signal: AbortSignal) {
+    const { rawPath, pagePath } = queued
     // already loaded (e.g. hovered meanwhile): nothing to prefetch
     if (this.resources.has(pagePath)) return
     let pageData = this.prefetchedPageData.get(pagePath)
     if (!pageData) {
-      pageData = this.loadPageDataJson(rawPath)
+      pageData = this.loadPageDataJson(rawPath, signal)
       this.prefetchedPageData.set(pagePath, pageData)
       pageData.catch(() => {
         if (this.prefetchedPageData.get(pagePath) === pageData)
@@ -480,6 +533,8 @@ class PageLoader {
       })
     }
     const loaded = (await pageData).pageData
+    // (nothing left to cancel: the JS and CSS are prefetched by the browser at low priority)
+    queued.controller = undefined
     if (!loaded || this.componentPromises.has(loaded.componentChunkName)) return
     for (const url of (await this.loadChunkMap())?.[loaded.componentChunkName] ?? []) {
       if (this.prefetchedUrls.has(url)) continue
