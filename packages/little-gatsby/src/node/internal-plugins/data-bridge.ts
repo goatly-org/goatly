@@ -3,6 +3,10 @@ import { store } from "../redux"
 import { rootFree } from "../schema/inline-objects"
 import type { InternalPluginDefinition } from "../plugins/load-plugins"
 import { PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
+import { ON_CREATE_PAGE_FILTER, type OnCreatePageFilter } from "../api-runner"
+
+/** the pages prod-404-500 mirrors to `/404.html` and `/500.html` */
+const ERROR_PAGE = /^\/?(404|500)\/?$/
 
 /**
  * `internal-data-bridge`: creates Site, SiteBuildMetadata and SitePlugin nodes
@@ -163,9 +167,16 @@ export function createProd404Plugin(): InternalPluginDefinition {
     name: PROD_404_PLUGIN,
     resolve: PROD_404_PLUGIN,
     module: {
+      // false exactly when onCreatePage below returns without doing anything (or, for a 404/500
+      // page whose .html copy exists, true all the same): the runner then doesn't call it
+      [ON_CREATE_PAGE_FILTER]: ((page) => {
+        if (ERROR_PAGE.test(page.path)) return true
+        const scopes = store.getState().config.notFoundPages ?? []
+        return scopes.length > 0 && scopedMirrorTargets(page.path, scopes).length > 0
+      }) satisfies OnCreatePageFilter,
       onCreatePage({ page, actions }: any) {
         const { pages, config, flattenedPlugins } = store.getState()
-        const m = /^\/?(404|500)\/?$/.exec(page.path)
+        const m = ERROR_PAGE.exec(page.path)
         if (m && !pages.has(`/${m[1]}.html`))
           actions.createPage({ ...page, path: `/${m[1]}.html`, context: page.context })
         const scopes = config.notFoundPages ?? []
