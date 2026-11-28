@@ -26,6 +26,24 @@ Browser tests (scripts, client navigation) are skipped when Playwright is not in
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`
 and `pnpm test` pass, as CI runs all of them.
 
+## Publishing
+
+`little-gatsby` depends on `little-gatsby-wasm` (`workspace:*`, which `pnpm publish` turns into
+the exact version), so the two are published together, at matching versions:
+
+```bash
+LITTLE_GATSBY_WASM_REQUIRED=1 pnpm build   # fails instead of skipping lg-data.wasm without Rust
+pnpm -r publish                            # little-gatsby-wasm before little-gatsby
+```
+
+- Publish from a machine or CI job with Rust and the `wasm32-wasip1-threads` target (see
+  [Development setup](#development-setup)): the published `little-gatsby-wasm` ships the compiled
+  `dist/lg-data.wasm`, so people who install little-gatsby need no Rust. `prepack` refuses to pack
+  `little-gatsby-wasm` without it.
+- Don't publish `little-gatsby` alone with a version of `little-gatsby-wasm` that isn't on the
+  registry: its install would fail. If `little-gatsby-wasm` is installed but can't be loaded,
+  little-gatsby warns once and runs every page query in JS.
+
 ## Commit messages and pull request titles
 
 We use the [Conventional Commits](https://www.conventionalcommits.org/) style for **commit messages**

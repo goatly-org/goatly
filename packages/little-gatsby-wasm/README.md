@@ -53,3 +53,6 @@ needs Rust and its `wasm32-wasip1-threads` target (`rustup target add wasm32-was
 Without them `pnpm build` warns and skips it (in CI, with `CI=true` or
 `LITTLE_GATSBY_WASM_REQUIRED=1`, it fails), and little-gatsby runs every page query in JS with one
 warning. `prepack` refuses to pack the package without the module.
+
+It is published together with little-gatsby, at the matching version: see
+[Publishing](../../CONTRIBUTING.md#publishing).
