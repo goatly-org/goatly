@@ -139,18 +139,20 @@ export function isRelativeOrAbsolute(p: string): boolean {
 /**
  * Page paths whose segments are too long for a file name (`ENAMETOOLONG` when the page's HTML or
  * page-data.json is written). Same as Gatsby's `truncatePath`: such a segment keeps its first 50
- * characters and the rest is replaced by its content digest. createPage then serves the page at
- * the truncated path, with the original one as its matchPath.
+ * characters and the rest is replaced by its content digest. createPage stores the page at the
+ * shortened path, and deletePage shortens the path it gets the same way. (Idempotent: a shortened
+ * segment has 82 characters.)
  */
 const MAX_PATH_SEGMENT_CHARS = 255
 const MAX_PATH_SEGMENT_BYTES = 255
 const SLICING_INDEX = 50
 const pathSegmentRe = /[^/]+/g
 // macOS (APFS, HFS+) limits file names to 255 UTF-16 characters, other file systems to 255 bytes
+export const segmentLength = (segment: string): number =>
+  process.platform === "darwin" ? segment.length : Buffer.byteLength(segment)
 const isNameTooLong = (segment: string): boolean =>
-  process.platform === "darwin"
-    ? segment.length > MAX_PATH_SEGMENT_CHARS
-    : Buffer.byteLength(segment) > MAX_PATH_SEGMENT_BYTES
+  segmentLength(segment) >
+  (process.platform === "darwin" ? MAX_PATH_SEGMENT_CHARS : MAX_PATH_SEGMENT_BYTES)
 
 export function tooLongSegmentsInPath(pagePath: string): string[] {
   return (pagePath.match(pathSegmentRe) ?? []).filter(isNameTooLong)

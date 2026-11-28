@@ -7,6 +7,7 @@ import { getDataStore, getNode, getNodesByType } from "../src/node/datastore"
 import { store, emitter } from "../src/node/redux"
 import { apiRunnerNode, waitForCascade } from "../src/node/api-runner"
 import { createContentDigest } from "../src/node/utils/content-digest"
+import { reporter } from "../src/node/reporter"
 import { DEV_STATEFUL_TRACE_ID, getActionsForApi } from "../src/node/actions"
 
 const node = (id: string, type: string, data: Record<string, unknown> = {}) => ({
@@ -153,25 +154,44 @@ describe("actions", () => {
     expect(() => createPage({ path: "/x/", component, context: { path: "/other/" } })).toThrow()
   })
 
-  it("truncates path segments too long for a file name, with the path as matchPath", async () => {
+  it("shortens path segments too long for a file name, and deletePage finds the page", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
     const component = path.join(dir, "page.tsx")
     fs.writeFileSync(component, "export default () => null")
     freshState()
-    const { createPage } = actionsFor("creator", "createPages")
-    const long = "a".repeat(300)
-    createPage({ path: `/blog/${long}/`, component })
-    createPage({ path: `/app/${long}/`, matchPath: "/app/*", component })
-    createPage({ path: `/ok/${"b".repeat(255)}/`, component })
-    await waitForCascade()
-    const truncated = `/blog/${"a".repeat(50)}${createContentDigest("a".repeat(250))}/`
-    const page = store.getState().pages.get(truncated)!
-    expect(page.matchPath).toBe(`/blog/${long}/`)
-    expect(store.getState().pages.get(`/blog/${long}/`)).toBeUndefined()
-    const app = [...store.getState().pages.values()].find((p) => p.path.startsWith("/app/"))!
-    expect(app.path.length).toBeLessThan(120)
-    expect(app.matchPath).toBe("/app/*")
-    expect(store.getState().pages.get(`/ok/${"b".repeat(255)}/`)?.matchPath).toBeUndefined()
+    const warnings: string[] = []
+    const warn = reporter.warn
+    reporter.warn = (m: string) => void warnings.push(m)
+    try {
+      const { createPage, deletePage } = actionsFor("creator", "createPages")
+      const long = "a".repeat(300)
+      createPage({ path: `/blog/${long}/`, component, context: { n: 1 } })
+      createPage({ path: `/app/${long}/`, matchPath: "/app/*", component })
+      createPage({ path: `/ok/${"b".repeat(255)}/`, component })
+      await waitForCascade()
+      const truncated = `/blog/${"a".repeat(50)}${createContentDigest("a".repeat(250))}/`
+      const pages = store.getState().pages
+      expect(pages.get(truncated)!.matchPath).toBeUndefined()
+      expect(pages.get(`/blog/${long}/`)).toBeUndefined()
+      expect([...pages.values()].find((p) => p.path.startsWith("/app/"))!.matchPath).toBe("/app/*")
+      expect(pages.get(`/ok/${"b".repeat(255)}/`)).toBeDefined()
+      expect(warnings).toHaveLength(2)
+      expect(warnings[0]).toBe(
+        `Page path too long for a file name (segment of 300 bytes, max. 255): "/blog/${long}/" is shortened to "${truncated}"`,
+      )
+      // (created again: the same page)
+      createPage({ path: `/blog/${long}/`, component, context: { n: 2 } })
+      expect(pages.size).toBe(3)
+      expect(store.getState().pages.get(truncated)!.context).toEqual({ n: 2 })
+      // deletePage with the original path, and with the shortened one
+      deletePage({ path: `/blog/${long}/`, component })
+      expect(store.getState().pages.has(truncated)).toBe(false)
+      const app = [...store.getState().pages.values()].find((p) => p.path.startsWith("/app/"))!
+      deletePage({ path: app.path, component })
+      expect(store.getState().pages.size).toBe(1)
+    } finally {
+      reporter.warn = warn
+    }
   })
 
   it("flags pages of createPagesStatefully runs, also develop's later ones", async () => {

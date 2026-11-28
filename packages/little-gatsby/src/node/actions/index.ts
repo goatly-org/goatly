@@ -8,6 +8,7 @@ import { isSerializable, sanitize } from "../utils/serializable"
 import {
   applyTrailingSlashOption,
   generateComponentChunkName,
+  segmentLength,
   slash,
   tooLongSegmentsInPath,
   truncatePath,
@@ -474,23 +475,23 @@ export function createPage(
   let pagePath: string = page.path
   if (!pagePath.startsWith("/")) pagePath = `/${pagePath}`
   pagePath = applyTrailingSlashOption(pagePath, config.trailingSlash)
-  let matchPath: string | undefined = page.matchPath
-  // (like Gatsby: a segment too long for a file name is truncated, so the page's files can be
-  // written, and the page is still found at its path as the matchPath)
+  // a segment too long for a file name (ENAMETOOLONG when the page's files are written) is
+  // shortened (see truncatePath); deletePage shortens the path it gets the same way
   const tooLong = tooLongSegmentsInPath(pagePath)
   if (tooLong.length > 0) {
     const truncated = truncatePath(pagePath)
+    const unit = process.platform === "darwin" ? "characters" : "bytes"
+    const lengths = tooLong.map(segmentLength).join(", ")
     reporter.warn(
-      `${name} created a page whose path has ${tooLong.length === 1 ? "a segment" : "segments"} too long for a file name (more than 255 ${process.platform === "darwin" ? "characters" : "bytes"}). The page's files are written at the truncated path "${truncated}", and it is still served at "${pagePath}" (its matchPath).`,
+      `Page path too long for a file name (${tooLong.length === 1 ? "segment" : "segments"} of ${lengths} ${unit}, max. 255): "${pagePath}" is shortened to "${truncated}"`,
     )
-    matchPath ??= pagePath
     pagePath = truncated
   }
 
   const internalPage: Page = {
     internalComponentName: pagePath === "/" ? "ComponentIndex" : `Component${pagePath}`,
     path: pagePath,
-    matchPath,
+    matchPath: page.matchPath,
     component,
     componentPath: component,
     componentChunkName: generateComponentChunkName(component, program.directory),
@@ -535,6 +536,8 @@ export function createPage(
 
 export function deletePage(page: { path: string; component?: string }) {
   if (!page?.path) return
+  // (a path that createPage shortened: the page is stored at the shortened one)
+  if (tooLongSegmentsInPath(page.path).length > 0) page = { ...page, path: truncatePath(page.path) }
   store.dispatch({ type: "DELETE_PAGE", payload: page })
   deleteSitePageNode(page.path)
 }
