@@ -364,30 +364,33 @@ to keep that cheap:
   files of a build that failed) is written while the query workers start, without copies of the
   previous state's maps.
 
-The API site with the small profile on Node 22.23, without these changes and with them (a 4-vCPU /
-15 GB VM, ext4; `node bench.mjs --posts <n>`, one run each; the 100k full-sync cold build is the
-median of 3 cold builds per version, each after emptying the output and letting the disk settle):
+The API site with the small profile on Node 22.23, without these changes and with them (4-vCPU /
+15 GB VMs, ext4; `node bench.mjs --posts <n>`, one run each). The 100k and 200k columns ran on two
+VMs (the second one slower): compare within a column.
 
 | Posts (pages)                        | 100k (105,022), full |         delta | 200k (210,022), full |         delta |
 | ------------------------------------ | -------------------: | ------------: | -------------------: | ------------: |
-| **Cold build**                       |    44.7 → **35.6** s | 49.0 → 44.9 s |    80.5 → **63.8** s | 94.0 → 79.3 s |
-| **Warm build**, nothing changed      |      7.3 → **7.6** s |   5.7 → 4.7 s |    14.6 → **14.7** s |  10.2 → 8.4 s |
-| **Warm build**, one post edited      |    11.0 → **11.8** s |   9.8 → 8.0 s |    21.6 → **20.1** s | 16.8 → 14.2 s |
-| **Warm build**, post template edited |    30.9 → **13.8** s |  31.6 → 9.6 s |    63.8 → **23.1** s | 61.5 → 20.2 s |
+| **Cold build**                       |   60.6 → **48.6** s¹ | 45.7 → 30.6 s |   122.7 → **88.0** s | 99.6 → 68.9 s |
+| **Warm build**, nothing changed      |      6.5 → **5.5** s |   4.2 → 3.6 s |    19.0 → **16.7** s | 12.3 → 10.6 s |
+| **Warm build**, one post edited      |     10.0 → **8.5** s |   7.8 → 6.7 s |    27.0 → **25.0** s | 20.7 → 18.2 s |
+| **Warm build**, post template edited |    25.0 → **10.1** s |  23.7 → 8.6 s |    69.2 → **33.5** s | 61.4 → 28.6 s |
 
-- **Cold builds**: in the page query step (queries, rendering and writing) the 3 workers spent
-  21 s on the queries of 210,022 pages and 163 s rendering and writing them; with these changes
-  116 s, and the step took 48.7 s instead of 65.7 s. With 100k posts the step took 25.9–30.3 s
-  instead of 34.1–52.1 s in the 3 controlled cold builds, and varied less.
-- **Code changes**: rendering all pages again from their page-data took 6.2 s instead of 23.6 s
-  (105,022 pages) and 10.5 s instead of 49.2 s (210,022).
-- **Warm builds** write no pages: nothing changed beyond the variation between runs (about ±1 s,
-  sourcing included). With one post edited, saving the state at the end took 0.6 s instead of
-  2.1 s at 200k posts (the pending state is written while the query workers start).
+¹ The median of 3 cold builds per version, each after emptying the output, `sync` and 30 s for the
+disk to settle (on the VM of the 200k runs).
+
+- **Cold builds**: in the page query step (queries, rendering and writing) of the 200k full-sync
+  build the 3 workers spent 28–31 s on the queries and 260 s rendering and writing the pages; with
+  these changes 161 s, and the step took 70.0 s instead of 101.3 s. In the controlled cold builds
+  with 100k posts the step took 39.1–46.2 s instead of 50.5–52.6 s.
+- **Code changes**: rendering all pages again from their page-data took 4.6 s instead of 18.8 s
+  (105,022 pages) and 15.7 s instead of 50.8 s (210,022).
+- **Warm builds** write few or no pages; with one post edited, saving the state at the end took
+  1.0 s instead of 2.6 s at 200k posts (the pending state is written while the query workers start).
 - Cold builds on this disk varied a lot between runs: they create their files right after the
   files of the builds before were deleted, which the disk may still be freeing (ext4 with
-  `discard`). The second cold build of a `bench.mjs` run (delta sync) is the slower one in both
-  versions. Peak memory didn't change beyond the variation between runs.
+  `discard`), and a build that rewrote all HTML files by truncating them leaves more of that work.
+  In `bench.mjs` the second cold build of a run (delta sync) comes right after such a template
+  build. Peak memory didn't change beyond the variation between runs.
 
 ### Incremental builds in Docker (buildx)
 
