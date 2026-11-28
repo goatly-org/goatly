@@ -29,12 +29,7 @@ supportedArchitectures:
 minimumReleaseAge: 1440
 
 # file-type < 21.3.1 has a security advisory (Dependabot). gatsby-core-utils and
-# gatsby-source-filesystem still ask for ^16 and call its old API, so they are patched to use
-# file-type 21's `fileTypeFromFile` and `fileTypeFromBuffer` (ESM, which the CommonJS files `require` as
-# "file-type/node": Bun does not resolve the package root's `module-sync` condition).
+# gatsby-source-filesystem still ask for ^16; little-gatsby gives them its own file-type 21 behind
+# the old API (src/node/compat/file-type-shim.ts), so the override only keeps 16 out of the lockfile.
 overrides:
   file-type: ^21.3.1
-
-patchedDependencies:
-  gatsby-core-utils@4.16.0: patches/gatsby-core-utils@4.16.0.patch
-  gatsby-source-filesystem@5.16.0: patches/gatsby-source-filesystem@5.16.0.patch

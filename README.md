@@ -830,6 +830,11 @@ are ignored with a warning.
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
   of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
+- **`file-type`** for `gatsby-core-utils` and `gatsby-source-filesystem` is little-gatsby's own
+  file-type 21 behind the API of the version 16 they ask for, which has a security advisory below
+  21.3.1. To keep 16 out of your lockfile as well, override it (pnpm: `overrides:` with
+  `file-type: ^21.3.1` in `pnpm-workspace.yaml`; npm: `"overrides"`, Yarn: `"resolutions"` in
+  `package.json`).
 
 ### Not supported (yet)
 

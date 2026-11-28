@@ -29,15 +29,21 @@ const MAP: Record<string, string> = {
   "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
 }
 
+const FILE_TYPE_V16_USERS = /[\\/](?:gatsby-core-utils|gatsby-source-filesystem)[\\/]/
+
 /**
  * Internal modules of Gatsby packages replaced by little-gatsby (see compat/md5-file and
- * compat/core-utils-lmdb)
+ * compat/core-utils-lmdb), and `file-type` for those that use its version 16 (compat/file-type-shim)
  */
 export function mapInternalSpecifier(
   specifier: string,
   parent: string | undefined,
 ): string | undefined {
-  if (!parent || !/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
+  if (!parent) return undefined
+  // file-type 21 behind the API of 16, which these unmaintained packages call (see file-type-shim)
+  if (specifier === "file-type" && FILE_TYPE_V16_USERS.test(parent))
+    return distFile("node/compat/file-type-shim.js")
+  if (!/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
   if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
     return distFile("compat/md5-file.js")
   // required by utils/get-storage (fetchRemoteFile, createMutex): no lmdb 2.5.3
