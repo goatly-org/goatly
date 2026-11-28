@@ -21,6 +21,7 @@ import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, readManifest } from "./assets"
+import { createDirectoryMaker, outputDirs } from "./output-dirs"
 import {
   createInProcessPool,
   createWorkerPool,
@@ -776,9 +777,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       const batches: Array<typeof outdated> = []
       for (let i = 0; i < outdated.length; i += BATCH_SIZE)
         batches.push(outdated.slice(i, i + BATCH_SIZE))
+      // (the directories of a batch's new pages are created before it is sent: once each, here,
+      // instead of two recursive mkdirs per page in the renderer)
+      const dirs = createDirectoryMaker(publicDir)
       try {
         await mapLimit(batches, Math.max(4, pool.size * 3), async (batch) => {
-          const res = await pool.render(await Promise.all(batch.map(toTask)))
+          const tasks = await Promise.all(batch.map(toTask))
+          await dirs.ensure(outputDirs(tasks))
+          const res = await pool.render(tasks)
           rendered += res.rendered
           renderProgress.tick(res.rendered)
           renderErrors = renderErrors.concat(res.errors)
