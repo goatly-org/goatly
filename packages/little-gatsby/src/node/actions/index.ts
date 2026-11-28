@@ -5,7 +5,14 @@ import { store, type Action, type ActionMap, type ActionOf } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
 import { isSerializable, sanitize } from "../utils/serializable"
-import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
+import {
+  applyTrailingSlashOption,
+  generateComponentChunkName,
+  segmentLength,
+  slash,
+  tooLongSegmentsInPath,
+  truncatePath,
+} from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
 import { runOnCreateNode, runOnCreatePage } from "../api-runner"
 import { createJobV2 } from "./jobs"
@@ -468,6 +475,18 @@ export function createPage(
   let pagePath: string = page.path
   if (!pagePath.startsWith("/")) pagePath = `/${pagePath}`
   pagePath = applyTrailingSlashOption(pagePath, config.trailingSlash)
+  // a segment too long for a file name (ENAMETOOLONG when the page's files are written) is
+  // shortened (see truncatePath); deletePage shortens the path it gets the same way
+  const tooLong = tooLongSegmentsInPath(pagePath)
+  if (tooLong.length > 0) {
+    const truncated = truncatePath(pagePath)
+    const unit = process.platform === "darwin" ? "characters" : "bytes"
+    const lengths = tooLong.map(segmentLength).join(", ")
+    reporter.warn(
+      `Page path too long for a file name (${tooLong.length === 1 ? "segment" : "segments"} of ${lengths} ${unit}, max. 255): "${pagePath}" is shortened to "${truncated}"`,
+    )
+    pagePath = truncated
+  }
 
   const internalPage: Page = {
     internalComponentName: pagePath === "/" ? "ComponentIndex" : `Component${pagePath}`,
@@ -517,6 +536,8 @@ export function createPage(
 
 export function deletePage(page: { path: string; component?: string }) {
   if (!page?.path) return
+  // (a path that createPage shortened: the page is stored at the shortened one)
+  if (tooLongSegmentsInPath(page.path).length > 0) page = { ...page, path: truncatePath(page.path) }
   store.dispatch({ type: "DELETE_PAGE", payload: page })
   deleteSitePageNode(page.path)
 }

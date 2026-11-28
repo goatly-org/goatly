@@ -168,17 +168,30 @@ Memory at these sizes:
     and stop;
   - when memory runs out faster than that (another process takes gigabytes within seconds), the
     largest worker is stopped at once and its pages are built again (that is no try of theirs);
-  - when memory stayed free for a few seconds and enough pages are left, one more worker starts,
-    up to the configured number (`renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`, or the cores − 1).
-    A worker stopped soon after it started makes the next one wait longer (20 s up to 5 min).
+  - when the system slows down for memory (Linux: tasks stalled for it 20% of the time, PSI; macOS:
+    memory pressure critical), one worker retires every 5 s;
+  - when memory stayed free for 2 s, nothing pushes back and enough pages are left, one more worker
+    starts, up to the configured number (`renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`, or the
+    cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
+    5 min).
 
   The build starts as many workers as fit (each needs about 512 MB; a custom store that is not
   shared between threads: about 1.25 × the main thread's heap plus 256 MB), at least one. It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
-  `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it). The free memory is measured like the kernel
-  does: on Linux the least of `MemAvailable` and every cgroup level's limit minus its usage, with
-  clean file cache (e.g. the HTML the build writes) counted as free. Only other processes change
-  what the build may use – its own growth doesn't. `--verbose` logs every change.
+  `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
+  memory understates what the build can get: an OS frees more only once a process asks for it (it
+  compresses or swaps out idle memory, other programs drop caches). So while the build could use
+  more memory – one more worker doesn't fit, or the workers' heaps fill their budgets – and nothing
+  pushes back, it leaves 64 MB less free every second, down to 1.25 × the reserve; memory the OS
+  frees then makes room for more workers. Memory pressure (Linux PSI: stalled 5% of the time;
+  macOS: warn or critical) or other processes taking memory hands back half of what was taken every
+  second, and while the system keeps slowing down the build leaves more free, up to 3 × the
+  reserve. Afterwards it waits 20 s, and goes only half as deep as before (a step deeper again for
+  every 30 s without trouble). The free memory is measured like the kernel does: on Linux the least
+  of `MemAvailable` and every cgroup level's limit minus its usage, with clean file cache (e.g. the
+  HTML the build writes) counted as free; on macOS like Activity Monitor (its memory pressure level
+  every second, too). Only other processes change what the build may use – its own growth doesn't.
+  `--verbose` logs every change.
   `LITTLE_GATSBY_ADAPTIVE_WORKERS=false` keeps the number of workers and their budgets fixed at
   the start.
 

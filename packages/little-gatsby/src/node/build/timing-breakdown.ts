@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks"
 import type { ActivityPart } from "../reporter"
-import type { TimingSegment } from "../reporter-transports"
+import { formatRate, type TimingSegment } from "../reporter-transports"
 import type { QueryWorkersTimings } from "./query-workers"
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
@@ -100,6 +100,8 @@ export function pipelineParts(o: {
     // (the step's time includes the pages rendered meanwhile: this is the queries' own)
     status: [
       plural(o.queries, "query", "queries"),
+      // (the average speed while the workers ran queries)
+      queried && o.queries > 0 && formatRate(o.queries, (query.end - query.start) / 1000),
       queried && query.ms > 0 && `workers busy ${seconds(query.ms)} in total`,
     ]
       .filter(Boolean)
@@ -115,6 +117,7 @@ export function pipelineParts(o: {
     elapsed: until(o.end),
     status: [
       plural(o.rendered, "page"),
+      rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
       early > 0 && `started ${seconds(early)} before the queries finished`,
       rendering && `workers busy ${seconds(render.ms)} in total`,

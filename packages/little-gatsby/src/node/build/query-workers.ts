@@ -875,7 +875,7 @@ export function createQueryWorkers(
               .filter((o) => !o.retiring)
               .map((o) => o.budgetMb ?? 0)
             reporter.verbose(
-              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, ${d.note}${
+              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, leaving ${mb(state.freeTargetMb)}, ${d.note}${
                 budgets.length ? `; budgets ${mb(Math.min(...budgets))}` : ""
               })`,
             )
@@ -897,6 +897,7 @@ export function createQueryWorkers(
               live()
                 .map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`)
                 .join(" "),
+              Math.round(state.freeTargetMb),
               d.note,
             ]
             try {

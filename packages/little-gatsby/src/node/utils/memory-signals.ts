@@ -14,6 +14,7 @@ const MB = 1024 * 1024
 /** cgroup limits from here on mean "none" (cgroup v1 reports 2^63 − a page) */
 const UNLIMITED = 2 ** 60
 const VM_STAT = "/usr/bin/vm_stat"
+const SYSCTL = "/usr/sbin/sysctl"
 /** how often macOS's `vm_stat` runs in the background (ms; one run takes ~10 ms) */
 const VM_STAT_INTERVAL_MS = 1000
 
@@ -30,6 +31,8 @@ export interface MemorySample {
   limitMb: number
   /** cumulative PSI "some" stall time (µs), when available */
   psiSomeUs?: number
+  /** the OS's own memory pressure level (macOS: kern.memorystatus_vm_pressure_level), when known */
+  pressureLevel?: "normal" | "warn" | "critical"
   /** age (ms) of the system reading behind availMb (0, except between macOS vm_stat samples) */
   ageMs: number
   source: MemorySource
@@ -76,6 +79,16 @@ export function parseVmStatAvailableMb(vmStat: string, totalBytes: number): numb
   const usedPages = appPages + pages("Pages wired down") + pages("Pages occupied by compressor")
   if (!(pageSize > 0) || Number.isNaN(usedPages)) return undefined
   return Math.max(0, (totalBytes - usedPages * pageSize) / MB)
+}
+
+/**
+ * macOS's memory pressure level – what Activity Monitor's "Memory Pressure" shows – from
+ * `sysctl -n kern.memorystatus_vm_pressure_level` (1 normal, 2 warn, 4 critical), undefined when
+ * the output is something else
+ */
+export function parsePressureLevel(text: string): "normal" | "warn" | "critical" | undefined {
+  const value = text.trim()
+  return value === "1" ? "normal" : value === "2" ? "warn" : value === "4" ? "critical" : undefined
 }
 
 /** MemTotal and MemAvailable (free + reclaimable, the kernel's estimate) of /proc/meminfo, in MB */
@@ -347,10 +360,13 @@ function linuxSampler(options: MemorySamplerOptions): MemorySampler {
 /**
  * macOS: `vm_stat` (Activity Monitor's available memory) runs every second in the background
  * (`poll`); in between, the process's own growth since is subtracted. The first sample before a
- * background result runs it synchronously.
+ * background result runs it synchronously. After each, `sysctl` reads the memory pressure level
+ * (macOS compresses and swaps out idle memory before it runs out: the level, not the available
+ * memory, says when that slows the system down).
  */
 function darwinSampler(poll: boolean): MemorySampler {
   let reading: { availMb: number; ownMb: number; t: number } | undefined
+  let pressureLevel: MemorySample["pressureLevel"]
   let synchronous = false
   let closed = false
   let timer: NodeJS.Timeout | undefined
@@ -368,8 +384,14 @@ function darwinSampler(poll: boolean): MemorySampler {
       child = undefined
       if (!error) record(out, ownMb, t)
       if (closed) return
-      timer = setTimeout(next, VM_STAT_INTERVAL_MS)
-      timer.unref()
+      const args = ["-n", "kern.memorystatus_vm_pressure_level"]
+      child = execFile(SYSCTL, args, { encoding: "utf8", timeout: 2000 }, (failed, level) => {
+        child = undefined
+        pressureLevel = failed ? undefined : parsePressureLevel(level)
+        if (closed) return
+        timer = setTimeout(next, VM_STAT_INTERVAL_MS)
+        timer.unref()
+      })
     })
   }
   if (poll) next()
@@ -392,6 +414,7 @@ function darwinSampler(poll: boolean): MemorySampler {
         availMb: Math.max(0, reading.availMb - (ownMb - reading.ownMb)),
         ownMb,
         limitMb,
+        ...(pressureLevel ? { pressureLevel } : {}),
         ageMs: Math.max(0, performance.now() - reading.t),
         source: "darwin",
       }
