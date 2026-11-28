@@ -6,7 +6,8 @@ import { parseSync, walk } from "../utils/parser"
 
 /**
  * Transforms `graphql` documents (tags and `graphql()` calls): static queries become imports of
- * their result module, page queries and fragments are replaced by their hash.
+ * their result module, page queries and fragments are replaced by their hash. `exportsPageQuery`:
+ * the module exports a page query (which only runs if the module is a page component).
  */
 export function transformGraphQLTags(code: string, id: string, opts: { virtualPrefix: string }) {
   const file = id.split("?")[0]!
@@ -14,7 +15,9 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
   if (extraction.error || extraction.tags.length === 0) return null
   const s = new MagicString(code)
   const imports = new Set<string>()
+  let exportsPageQuery = false
   for (const tag of extraction.tags) {
+    if (tag.kind === "page" && tag.exportName) exportsPageQuery = true
     // a document inside another one (`graphql(q, [graphql(fragment)])`) goes with the outer one
     if (extraction.tags.some((o) => o !== tag && o.start <= tag.start && tag.end <= o.end)) continue
     if (tag.kind === "static") {
@@ -26,7 +29,11 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
     }
   }
   s.prepend(`${[...imports].join("\n")}\n`)
-  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+  return {
+    code: s.toString(),
+    map: s.generateMap({ hires: "boundary", source: file }),
+    exportsPageQuery,
+  }
 }
 
 function langFor(file: string) {

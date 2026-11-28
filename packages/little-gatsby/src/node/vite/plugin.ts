@@ -17,6 +17,7 @@ import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
 import { getDataStore } from "../datastore"
+import { warnIfPageQueryIsIgnored } from "../query/compile"
 import type { DataStore } from "../datastore/types"
 import type { ReactCompilerTransform } from "./react-compiler"
 
@@ -251,8 +252,10 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         if (code.includes("graphql")) {
           const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
           if (r) {
+            // (only modules something imports get here: not the templates no page uses)
+            if (r.exportsPageQuery && isUserFile(file)) warnIfPageQueryIsIgnored(file)
             code = r.code
-            result = r
+            result = { code: r.code, map: r.map }
           }
         }
         if (
