@@ -3,7 +3,7 @@
 # wasm32-unknown-unknown (raw extern "C" ABI from lg-abi, no wasm-bindgen).
 [workspace]
 resolver = "2"
-members = ["lg-abi", "lg-runtime", "lg-node-index", "lg-columns", "lg-incremental", "lg-hash"]
+members = ["lg-abi", "lg-runtime", "lg-node-index", "lg-columns", "lg-incremental", "lg-hash", "lg-data"]
 
 [workspace.package]
 edition = "2021"
