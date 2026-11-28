@@ -10,6 +10,7 @@ import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/t
 import {
   activityEndText,
   consoleTransport,
+  formatRate,
   formatTimingBreakdown,
   jsonTransport,
   loggerTransport,
@@ -159,7 +160,7 @@ describe("reporter transports", () => {
     expect(lines.slice(1)).toEqual([
       expect.stringMatching(/^ {8}├─ start workers - 1\.250s \(100%\) - 2 workers$/),
       expect.stringMatching(
-        /^ {8}└─ run queries - 0\.500s \(100%\) - 4\/4 8\.00\/s - 0\.900s worker time$/,
+        /^ {8}└─ run queries - 0\.500s \(100%\) - 4\/4 8\/s - 0\.900s worker time$/,
       ),
       "",
     ])
@@ -325,6 +326,14 @@ describe("timing breakdown", () => {
     expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
   })
 
+  it("shows a rough average speed", () => {
+    expect(formatRate(1000, 7.04)).toBe("142/s")
+    expect(formatRate(8, 0.944)).toBe("8.5/s")
+    expect(formatRate(3, 6.4)).toBe("0.47/s")
+    expect(formatRate(0, 1)).toBe("")
+    expect(formatRate(5, 0)).toBe("")
+  })
+
   it("splits the pipelined worker step into parts that add up to it", () => {
     const span = (start: number, end: number, ms: number) => ({ start, end, ms })
     const base = {
@@ -353,13 +362,13 @@ describe("timing breakdown", () => {
       {
         text: "run page queries",
         elapsed: 0.5,
-        status: "1 query, workers busy 0.900s in total",
+        status: "1 query, 2/s, workers busy 0.900s in total",
       },
       {
         text: "build static HTML for pages",
         elapsed: 1,
         status:
-          "5 pages, 2 unchanged, started 0.200s before the queries finished, workers busy 1.500s in total",
+          "5 pages, 4.5/s, 2 unchanged, started 0.200s before the queries finished, workers busy 1.500s in total",
       },
     ])
     expect(overlapping.reduce((sum, p) => sum + p.elapsed, 0)).toBeCloseTo(2)

@@ -361,14 +361,23 @@ export function loggerTransport(
   }
 }
 
+/**
+ * A rough average speed, as Gatsby shows it: "142/s" (whole numbers from 10/s, two significant
+ * digits below, e.g. "8.5/s", "0.47/s"). Empty when nothing was done or no time measured.
+ */
+export function formatRate(count: number, seconds: number): string {
+  if (!(seconds > 0) || !(count > 0)) return ""
+  const perSecond = count / seconds
+  return `${perSecond >= 10 ? Math.round(perSecond) : Number(perSecond.toPrecision(2))}/s`
+}
+
 /** "build schema - 0.123s - 12 nodes" */
 export function activityEndText(activity: ActivityInfo): string {
   let text = `${activity.text} - ${activity.elapsed.toFixed(3)}s`
   if (activity.share !== undefined) text += ` (${Math.round(activity.share * 100)}%)`
   if (activity.type === "progress") {
-    const rate =
-      activity.elapsed > 0 ? ` ${((activity.current ?? 0) / activity.elapsed).toFixed(2)}/s` : ""
-    text += ` - ${activity.current ?? 0}/${activity.total ?? 0}${rate}`
+    const rate = formatRate(activity.current ?? 0, activity.elapsed)
+    text += ` - ${activity.current ?? 0}/${activity.total ?? 0}${rate ? ` ${rate}` : ""}`
   }
   if (activity.status) text += ` - ${activity.status}`
   return text

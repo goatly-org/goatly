@@ -296,10 +296,10 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(plain).toMatch(/^ {8}├─ persist data for the query workers - [\d.]+s \(\d+%\)$/m)
     expect(plain).toMatch(/^ {8}[├└]─ start query workers - [\d.]+s \(\d+%\) - 2 workers$/m)
     expect(plain).toMatch(
-      /^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries, workers busy [\d.]+s in total$/m,
+      /^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries, (?:[\d.]+\/s, )?workers busy [\d.]+s in total$/m,
     )
     expect(plain).toMatch(
-      /^ {8}└─ build static HTML for pages - [\d.]+s \(\d+%\) - 2 pages, 4 unchanged.*, workers busy [\d.]+s in total$/m,
+      /^ {8}└─ build static HTML for pages - [\d.]+s \(\d+%\) - 2 pages, (?:[\d.]+\/s, )?4 unchanged.*, workers busy [\d.]+s in total$/m,
     )
     const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(plain)![1])
     const parts = [...plain.matchAll(/^ {8}[├└]─ [^-\n]* - ([\d.]+)s/gm)].map((m) => Number(m[1]))
