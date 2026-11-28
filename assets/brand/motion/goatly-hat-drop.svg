@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" class="goatly-anim goatly-hat-drop" role="img" aria-labelledby="goatly-hat-drop-title">
+<title id="goatly-hat-drop-title">goatly: hat drop</title>
+<defs>
+<clipPath id="goatly-hat-drop-clip"><rect width="200" height="200" rx="46"/></clipPath>
+<style>
+.goatly-hat-drop .head{transform-origin:146px 64px}
+.goatly-hat-drop .hat{transform-origin:159px 39px}
+.goatly-hat-drop .ear{transform-origin:149px 48px}
+.goatly-hat-drop .eye{transform-origin:162px 45px}
+.goatly-hat-drop .tail{transform-origin:101px 59px}
+.goatly-hat-drop .body{transform-origin:122px 80px}
+.goatly-hat-drop .goat{transform-origin:122px 92px}
+.goatly-hat-drop .shadow{transform-origin:100px 171px}
+.goatly-hat-drop .leg1{transform-origin:103.5px 72px}
+.goatly-hat-drop .leg2{transform-origin:114.5px 72px}
+.goatly-hat-drop .leg3{transform-origin:135.5px 72px}
+.goatly-hat-drop .leg4{transform-origin:144.5px 72px}
+.goatly-hat-drop .hat{animation:goatly-hd-hat 2.7s ease-in-out;animation-fill-mode:both;animation-iteration-count:1}
+.goatly-hat-drop .head{animation:goatly-hd-head 2.7s ease-in-out;animation-fill-mode:both;animation-iteration-count:1}
+@keyframes goatly-hd-hat{0%{transform:translate(-110px,-70px) rotate(-240deg) scale(1,1);opacity:0;animation-timing-function:cubic-bezier(.25,.7,.4,1)}5.88235%{opacity:1}23.5294%{transform:translate(-45px,-38px) rotate(-120deg) scale(1,1);animation-timing-function:cubic-bezier(.5,0,.8,.6)}38.2353%{transform:translate(0px,0px) rotate(10deg) scale(1.1,.85)}45.5882%{transform:translate(0px,-3px) rotate(-6deg) scale(.96,1.06)}52.9412%{transform:translate(0px,0px) rotate(3deg) scale(1,1)}60.2941%{transform:translate(0px,0px) rotate(0deg) scale(1,1)}73.5294%{transform:translate(1px,-1px) rotate(5deg) scale(1,1)}83.8235%{transform:translate(0px,0px) rotate(-2deg) scale(1,1)}91.1765%,100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}}
+@keyframes goatly-hd-head{0%,11.7647%{transform:rotate(0deg)}23.5294%{transform:rotate(-7deg)}35.2941%{transform:rotate(-5deg)}41.1765%{transform:rotate(7deg)}50%{transform:rotate(-2deg)}64.7059%,79.4118%{transform:rotate(-9deg)}91.1765%{transform:rotate(1deg)}100%{transform:rotate(0deg)}}
+@media (prefers-reduced-motion: reduce){.goatly-hat-drop *{animation:none !important}}
+</style>
+</defs>
+<rect width="200" height="200" rx="46" fill="#1E2227"/>
+<g clip-path="url(#goatly-hat-drop-clip)">
+<ellipse class="shadow" cx="100" cy="171" rx="61" ry="6" fill="#2E333A"/>
+<g transform="translate(-128,10.6) scale(1.708)">
+<g class="goat">
+<path class="tail" d="M99 61 L89 50 L103 57 Z" fill="#F3EDE2"/>
+<rect class="leg leg1" x="100" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg2" x="111" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg3" x="132" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg4" x="141" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="body" x="96" y="56" width="52" height="24" rx="12" fill="#F3EDE2"/>
+<g class="head">
+<path class="horn" d="M152 36 C146 22 136 16 124 20" stroke="#C9B79C" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path class="face" d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z" fill="#F3EDE2"/>
+<path class="beard" d="M169 55 L167 67 L162 55 Z" fill="#F3EDE2"/>
+<path class="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3"/>
+<circle class="eye" cx="162" cy="45" r="2.4" fill="#1E2227"/>
+<g class="hat">
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</svg>
