@@ -588,6 +588,51 @@ export interface GatsbyConfig {
    * @example notFoundPages: { "/de": "/de/404/", "/de-at": "/de/404/", "/fr": "/fr/introuvable/" }
    */
   notFoundPages?: ReadonlyArray<string> | Readonly<Record<string, string>>
+  /**
+   * little-gatsby: React Compiler, run with Oxc's Rust port instead of Babel (experimental; install
+   * the `oxc-transform-react` package, and `react-compiler-runtime` for React 17/18). `true` compiles
+   * the site's sources with the default options, an object sets them. Unset: on when the site's
+   * Babel config (`.babelrc`, `babel.config.*` or `setBabelPlugin`) uses
+   * `babel-plugin-react-compiler`, with its options; `false` turns it off in any case.
+   * `outputMode: "lint"` only prints React Compiler's diagnostics and leaves the code unchanged.
+   * @example reactCompiler: true
+   * @example reactCompiler: { outputMode: "lint" }
+   */
+  reactCompiler?: boolean | ReactCompilerConfig
+}
+
+/** Options of `reactCompiler` in gatsby-config: those of babel-plugin-react-compiler that Oxc's port has. */
+export interface ReactCompilerConfig {
+  /** which functions are compiled (default: "infer", components and hooks) */
+  compilationMode?: "infer" | "syntax" | "annotation" | "all"
+  /** which diagnostics fail the build (default: "none": functions with errors are left as they are) */
+  panicThreshold?: "none" | "critical_errors" | "all_errors"
+  /** the React the output runs on (default: the installed `react`; 19 with another renderer) */
+  target?: "17" | "18" | "19"
+  /** compiled and original functions behind an imported feature flag */
+  gating?: { source: string; importSpecifierName: string }
+  /** where flags in `"use memo if(...)"` directives are imported from */
+  dynamicGating?: { source: string }
+  /**
+   * - `"client"` (default): compiled output in the browser and the SSR bundle
+   * - `"ssr"`: React Compiler's server output (no memoization, no event handlers or effects) in the
+   *   SSR bundle, compiled output in the browser
+   * - `"lint"`: the code is left unchanged and React Compiler's diagnostics are printed
+   */
+  outputMode?: "client" | "ssr" | "lint"
+  /** print React Compiler's diagnostics (skipped functions, rule violations); default: in lint mode */
+  reportDiagnostics?: boolean
+  /** lint rules whose suppression comments opt a function out (default: the React Hooks rules) */
+  eslintSuppressionRules?: string[]
+  flowSuppressions?: boolean
+  /** also compile functions with "use no memo" */
+  ignoreUseNoForget?: boolean
+  /** more directives that opt a function or module out */
+  customOptOutDirectives?: string[]
+  /** files to compile: substrings of their path, or a function (default: all but node_modules) */
+  sources?: ReadonlyArray<string> | ((filename: string) => boolean)
+  /** React Compiler's environment options (e.g. `validateRefAccessDuringRender`) */
+  environment?: Record<string, unknown>
 }
 
 /** A renderer for the `renderer` option of gatsby-config (plain data: worker threads get it too). */

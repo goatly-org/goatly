@@ -98,6 +98,11 @@ export let datastoreRestored = false
  * the store, e.g. the sqlite store writes in place).
  */
 export let restoredGeneration: string | undefined
+/**
+ * Whether public/ was missing or empty when the run started (main thread): the build state then
+ * does not describe what is in public/, whatever is left of it in .cache.
+ */
+export let publicDirWasMissing = false
 
 const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
 /** inference results of the persisted nodes (types are only scanned again when they changed) */
@@ -416,6 +421,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // public/ counts as missing: a BuildKit cache mount's directory always exists. Checked before
   // plugins, Vite or the build can write to public/.
   const publicDirMissing = isMissingOrEmpty(publicDir)
+  publicDirWasMissing = publicDirMissing
   // (before plugins use the cache: plugin caches written by an earlier run)
   const pluginCacheExisted = [
     "caches",
