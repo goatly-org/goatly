@@ -18,6 +18,7 @@ import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
 import { getDataStore } from "../datastore"
 import type { DataStore } from "../datastore/types"
+import type { ReactCompilerTransform } from "./react-compiler"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:little-gatsby/async-requires",
@@ -42,6 +43,10 @@ export interface LittleGatsbyPluginContext {
   devSSR: boolean
   /** returns the result of a static query by hash */
   getStaticQueryResult(hash: string): unknown
+  /** React Compiler (the `reactCompiler` option or babel-plugin-react-compiler), when it is on */
+  reactCompiler?: ReactCompilerTransform
+  /** modules that are never compiled with React Compiler (pre-compiled runtimes) */
+  precompiledDirs?: RegExp[]
 }
 
 function serializeOptions(options: unknown): string {
@@ -256,6 +261,26 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
           (code.includes("<html") || code.includes("<body"))
         ) {
           const r = transformHtmlBodyJsx(code, id, headTagsModule)
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
+        if (
+          ctx.reactCompiler &&
+          isUserFile(file) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/") &&
+          !ctx.precompiledDirs?.some((re) => re.test(file))
+        ) {
+          const isServer = (this as any).environment?.config?.consumer === "server"
+          let r: ReturnType<ReactCompilerTransform>
+          try {
+            r = ctx.reactCompiler(code, file, isServer)
+          } catch (e) {
+            this.error(e as Error)
+          }
           if (r) {
             code = r.code
             result = r

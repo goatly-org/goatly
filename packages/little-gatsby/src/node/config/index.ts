@@ -7,6 +7,7 @@ import { reporter } from "../reporter"
 import { validateRendererConfig } from "../renderer"
 import { normalizeNotFoundPagesOption } from "./not-found-pages"
 import { resolveCacheLayout, validateCacheLayout } from "../cache-layout"
+import { unknownReactCompilerKeys, validateReactCompilerConfig } from "../vite/react-compiler"
 
 export async function loadConfigFile(
   dir: string,
@@ -72,6 +73,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "gqlTada",
     "notFoundPages",
     "cacheLayout",
+    "reactCompiler",
   ])
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) reporter.warn(`Unknown key "${key}" in gatsby-config. It will be ignored.`)
@@ -80,6 +82,15 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
   if (rendererProblems.length)
     reporter.panic(
       `Invalid "renderer" option in gatsby-config:\n- ${rendererProblems.join("\n- ")}`,
+    )
+  const reactCompilerProblems = validateReactCompilerConfig(raw.reactCompiler)
+  if (reactCompilerProblems.length)
+    reporter.panic(
+      `Invalid "reactCompiler" option in gatsby-config:\n- ${reactCompilerProblems.join("\n- ")}`,
+    )
+  for (const key of unknownReactCompilerKeys(raw.reactCompiler))
+    reporter.warn(
+      `Unknown key "${key}" in the reactCompiler option of gatsby-config. It will be ignored.`,
     )
   const cacheLayoutProblems = validateCacheLayout(raw.cacheLayout)
   if (cacheLayoutProblems.length) reporter.panic(cacheLayoutProblems.join("\n"))
