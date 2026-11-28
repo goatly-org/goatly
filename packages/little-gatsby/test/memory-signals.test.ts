@@ -9,6 +9,7 @@ import {
   parseCgroupLimit,
   parseCgroupStat,
   parseMeminfo,
+  parsePressureLevel,
   parsePsiSomeTotal,
   parseStatusRssAnonMb,
   parseTestMemory,
@@ -174,6 +175,14 @@ describe("memory signal parsers", () => {
   it("parses PSI's cumulative 'some' stall time", () => {
     expect(parsePsiSomeTotal(psi(20013))).toBe(20013)
     expect(parsePsiSomeTotal("full avg10=0.00 avg60=0.00 avg300=0.00 total=5\n")).toBeUndefined()
+  })
+
+  it("parses macOS's memory pressure level (sysctl kern.memorystatus_vm_pressure_level)", () => {
+    expect(parsePressureLevel("1\n")).toBe("normal")
+    expect(parsePressureLevel("2\n")).toBe("warn")
+    expect(parsePressureLevel("4\n")).toBe("critical")
+    expect(parsePressureLevel("")).toBeUndefined()
+    expect(parsePressureLevel("sysctl: unknown oid\n")).toBeUndefined()
   })
 })
 
