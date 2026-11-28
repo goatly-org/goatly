@@ -1,14 +1,23 @@
 import {
+  createContext,
+  createElement,
   forwardRef,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   type AnchorHTMLAttributes,
+  type ComponentType,
   type CSSProperties,
+  type ElementType,
+  type FocusEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react"
-import { Link as ReachLink, LocationContext, resolve } from "./router"
+import { LocationContext, resolve } from "./router"
+import type { HistoryLocation } from "./router/history"
 
 const SCHEME = /^[a-zA-Z][a-zA-Z\d+\-.]*?:/
 
@@ -89,6 +98,57 @@ declare global {
   }
 }
 
+/**
+ * How a link prefetches its page:
+ * - `"viewport"` / `true` (default, like Gatsby): queue a prefetch once the link is visible, load the
+ *   page right away on hover or focus
+ * - `"intent"`: only load the page on hover or focus
+ * - `false`: never prefetch
+ */
+export type LinkPrefetch = boolean | "viewport" | "intent"
+
+/** What a link knows about its target and the current location */
+export interface LinkState {
+  /** The final `href` (path prefix and `trailingSlash` applied, relative paths resolved) */
+  href: string
+  /** The link points to the current page */
+  isCurrent: boolean
+  /** The current page's path starts with the link's path */
+  isPartiallyCurrent: boolean
+  /** `isCurrent`, or `isPartiallyCurrent` with `partiallyActive` */
+  isActive: boolean
+  /** `to` has a scheme (`https:`, `mailto:`, …): rendered as a plain link, no client navigation */
+  isExternal: boolean
+  location: HistoryLocation
+}
+
+export interface UseLinkOptions<TState = any> {
+  to: string
+  state?: TState
+  replace?: boolean
+  partiallyActive?: boolean
+  prefetch?: LinkPrefetch
+  /** Links with a `target` are left to the browser */
+  target?: string
+  onClick?: (event: MouseEvent<any>) => void
+  onMouseEnter?: (event: MouseEvent<any>) => void
+  onFocus?: (event: FocusEvent<any>) => void
+}
+
+/** Props to spread on the element that renders the link (an `<a>` or a component that renders one) */
+export interface LinkElementProps {
+  href: string
+  ref: (element: HTMLElement | null) => void
+  onClick: (event: MouseEvent<any>) => void
+  onMouseEnter: (event: MouseEvent<any>) => void
+  onFocus: (event: FocusEvent<any>) => void
+  "aria-current"?: "page"
+}
+
+export interface UseLinkResult extends LinkState {
+  linkProps: LinkElementProps
+}
+
 export interface GatsbyLinkProps<TState = any> extends Omit<
   AnchorHTMLAttributes<HTMLAnchorElement>,
   "href"
@@ -99,6 +159,10 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   partiallyActive?: boolean
   replace?: boolean
   state?: TState
+  /** How the link prefetches its page (default `"viewport"`, or the `LinkProvider`'s `prefetch`) */
+  prefetch?: LinkPrefetch
+  /** The element or component to render instead of `<a>`; it gets `href`, `onClick`, `ref`, … */
+  as?: ElementType
   getProps?: (props: {
     isCurrent: boolean
     isPartiallyCurrent: boolean
@@ -109,33 +173,104 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   children?: ReactNode
 }
 
-function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorElement> }) {
+export interface LinkConfig {
+  /**
+   * Renders every `<Link>` below the provider instead of the built-in one, also those of plugins and
+   * themes. It gets the `<Link>`'s props (and its `ref`). A `<Link>` that it renders itself is the
+   * built-in one, so it can wrap it: `(props) => <Link {...props} className="link" />`.
+   */
+  component?: ComponentType<any>
+  /** Default `prefetch` of the links */
+  prefetch?: LinkPrefetch
+  /** Default `activeClassName` of the links */
+  activeClassName?: string
+  /** Default `activeStyle` of the links */
+  activeStyle?: CSSProperties
+  /** Default `partiallyActive` of the links */
+  partiallyActive?: boolean
+}
+
+const LinkConfigContext = createContext<LinkConfig>({})
+LinkConfigContext.displayName = "LinkConfig"
+/** The `LinkProvider` component being rendered: a `<Link>` inside it renders the built-in link */
+const RenderingOverrideContext = createContext<ComponentType<any> | undefined>(undefined)
+
+/**
+ * Configures the `<Link>`s (and `useLink`s) below it: defaults for their props, or a `component`
+ * that replaces them. Nested providers override the values they set. Put it in `wrapRootElement`
+ * to configure every link of the site.
+ */
+export function LinkProvider({
+  children,
+  component,
+  prefetch,
+  activeClassName,
+  activeStyle,
+  partiallyActive,
+}: LinkConfig & { children?: ReactNode }) {
+  const parent = useContext(LinkConfigContext)
+  const value = useMemo(() => {
+    const merged: LinkConfig = { ...parent }
+    const own: LinkConfig = { component, prefetch, activeClassName, activeStyle, partiallyActive }
+    for (const [key, v] of Object.entries(own)) if (v !== undefined) (merged as any)[key] = v
+    return merged
+  }, [parent, component, prefetch, activeClassName, activeStyle, partiallyActive])
+  return <LinkConfigContext.Provider value={value}>{children}</LinkConfigContext.Provider>
+}
+
+/** The configuration of the closest `LinkProvider`s (`{}` without one) */
+export function useLinkConfig(): LinkConfig {
+  return useContext(LinkConfigContext)
+}
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value)
+  else if (ref) (ref as { current: T | null }).current = value
+}
+
+const isPlainLeftClick = (e: MouseEvent<any>) =>
+  e.button === 0 && !e.defaultPrevented && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
+
+/**
+ * The behavior of Gatsby's `<Link>` without its markup: path prefixing, `trailingSlash`, relative
+ * paths, active state, prefetching and client-side navigation. Spread `linkProps` on any element or
+ * component that renders an `<a>`. Its `ref` is needed for `"viewport"` prefetching only.
+ */
+export function useLink<TState = any>(
+  options: UseLinkOptions<TState>,
+  ref?: Ref<any>,
+): UseLinkResult {
+  const config = useContext(LinkConfigContext)
   const { location } = useContext(LocationContext)
-  const {
-    to,
-    getProps,
-    onClick,
-    onMouseEnter,
-    activeClassName,
-    activeStyle,
-    innerRef,
-    forwardedRef,
-    partiallyActive,
-    state,
-    replace,
-    ...rest
-  } = props
-  const elRef = useRef<HTMLAnchorElement | null>(null)
-  const prefixedTo = rewriteLinkPath(to, location.pathname) as string
+  const { to, state, replace, target, onClick, onMouseEnter, onFocus } = options
+  const partiallyActive = options.partiallyActive ?? config.partiallyActive
+  const prefetch = options.prefetch ?? config.prefetch ?? "viewport"
+  const href = rewriteLinkPath(to, location.pathname) as string
+  const isExternal = !isLocalLink(href)
+  const encodedHref = encodeURI(href)
+  const isCurrent = !isExternal && location.pathname === encodedHref
+  const isPartiallyCurrent = !isExternal && location.pathname.startsWith(encodedHref)
+  const isActive = partiallyActive ? isPartiallyCurrent : isCurrent
+
+  const elRef = useRef<HTMLElement | null>(null)
+  const refProp = useCallback(
+    (el: HTMLElement | null) => {
+      elRef.current = el
+      assignRef(ref, el)
+    },
+    [ref],
+  )
 
   // prefetch when the link becomes visible
+  const prefetchOnView = prefetch === true || prefetch === "viewport"
   useEffect(() => {
     const el = elRef.current
     if (
+      !prefetchOnView ||
+      isExternal ||
       !el ||
       typeof window === "undefined" ||
-      !("IntersectionObserver" in window) ||
-      !isLocalLink(prefixedTo)
+      !("IntersectionObserver" in window)
     )
       return
     let abort: { abort(): void } | undefined
@@ -144,7 +279,7 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
         if (entry.target !== el) continue
         if (entry.isIntersecting || entry.intersectionRatio > 0) {
           const current = window.location.pathname + window.location.search
-          const { pathname, search } = parsePath(prefixedTo)
+          const { pathname, search } = parsePath(href)
           if (current !== pathname + search) abort = window.___loader?.enqueue(pathname + search)
         } else abort?.abort()
       }
@@ -155,76 +290,116 @@ function GatsbyLinkImpl(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchor
       io.unobserve(el)
       io.disconnect()
     }
-  }, [prefixedTo])
+  }, [href, isExternal, prefetchOnView])
 
-  if (process.env.NODE_ENV !== "production" && !isLocalLink(to)) {
+  const loadOnIntent = () => {
+    if (prefetch === false || isExternal) return
+    const { pathname, search } = parsePath(href)
+    window.___loader?.hovering(pathname + search)
+  }
+
+  const linkProps: LinkElementProps = {
+    href,
+    ref: refProp,
+    onMouseEnter(e) {
+      onMouseEnter?.(e)
+      loadOnIntent()
+    },
+    onFocus(e) {
+      onFocus?.(e)
+      loadOnIntent()
+    },
+    onClick(e) {
+      onClick?.(e)
+      if (isExternal || target || !isPlainLeftClick(e)) return
+      e.preventDefault()
+      let shouldReplace = replace
+      if (typeof replace !== "boolean" && isCurrent) shouldReplace = true
+      window.___navigate?.(href, { state, replace: shouldReplace })
+    },
+  }
+  if (isCurrent) linkProps["aria-current"] = "page"
+  return { href, isCurrent, isPartiallyCurrent, isActive, isExternal, location, linkProps }
+}
+
+function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorElement> }) {
+  const config = useContext(LinkConfigContext)
+  const {
+    to,
+    getProps,
+    onClick,
+    onMouseEnter,
+    onFocus,
+    activeClassName = config.activeClassName,
+    activeStyle = config.activeStyle,
+    innerRef,
+    forwardedRef,
+    partiallyActive,
+    state,
+    replace,
+    prefetch,
+    as: Component = "a",
+    ...rest
+  } = props
+  const ref = useCallback(
+    (el: HTMLAnchorElement | null) => {
+      assignRef(innerRef, el)
+      assignRef(forwardedRef, el)
+    },
+    [innerRef, forwardedRef],
+  )
+  const link = useLink(
+    {
+      to,
+      state,
+      replace,
+      partiallyActive,
+      prefetch,
+      target: rest.target,
+      onClick,
+      onMouseEnter,
+      onFocus,
+    },
+    ref,
+  )
+
+  if (process.env.NODE_ENV !== "production" && link.isExternal) {
     console.warn(
       `External link ${to} was detected in a Link component. Use the Link component only for internal links. See: https://gatsby.dev/internal-links`,
     )
   }
-  if (!isLocalLink(prefixedTo)) return <a href={prefixedTo} {...(rest as any)} />
+  if (link.isExternal) return createElement(Component, { ...rest, ...link.linkProps })
 
-  const defaultGetProps = ({
-    isPartiallyCurrent,
-    isCurrent,
-  }: {
-    isPartiallyCurrent: boolean
-    isCurrent: boolean
-  }) =>
-    (partiallyActive ? isPartiallyCurrent : isCurrent)
+  const { href, isCurrent, isPartiallyCurrent, isActive, location } = link
+  const extra = getProps
+    ? getProps({ isCurrent, isPartiallyCurrent, href, location })
+    : isActive
       ? {
           className: [rest.className, activeClassName].filter(Boolean).join(" ") || undefined,
           // (no empty style object: Redact writes it as style="")
           style: rest.style || activeStyle ? { ...rest.style, ...activeStyle } : undefined,
         }
       : null
-
-  const setRef = (el: HTMLAnchorElement | null) => {
-    elRef.current = el
-    for (const r of [innerRef, forwardedRef]) {
-      if (!r) continue
-      if (typeof r === "function") r(el)
-      else (r as any).current = el
-    }
-  }
-
-  return (
-    <ReachLink
-      to={prefixedTo}
-      state={state}
-      getProps={(getProps ?? defaultGetProps) as any}
-      innerRef={setRef}
-      onMouseEnter={(e: any) => {
-        onMouseEnter?.(e)
-        const { pathname, search } = parsePath(prefixedTo)
-        window.___loader?.hovering(pathname + search)
-      }}
-      onClick={(e: any) => {
-        onClick?.(e)
-        if (
-          e.button === 0 &&
-          !rest.target &&
-          !e.defaultPrevented &&
-          !e.metaKey &&
-          !e.altKey &&
-          !e.ctrlKey &&
-          !e.shiftKey
-        ) {
-          e.preventDefault()
-          let shouldReplace = replace
-          const isCurrent = encodeURI(prefixedTo) === location.pathname
-          if (typeof replace !== "boolean" && isCurrent) shouldReplace = true
-          window.___navigate?.(prefixedTo, { state, replace: shouldReplace })
-        }
-        return true
-      }}
-      {...rest}
-    />
-  )
+  const { "aria-current": ariaCurrent, ...handlers } = link.linkProps
+  return createElement(Component, {
+    "aria-current": ariaCurrent,
+    ...rest,
+    ...extra,
+    ...handlers,
+  })
 }
 
 export const Link = forwardRef<HTMLAnchorElement, GatsbyLinkProps>(function Link(props, ref) {
-  return <GatsbyLinkImpl {...props} forwardedRef={ref} />
+  const { component } = useContext(LinkConfigContext)
+  const rendering = useContext(RenderingOverrideContext)
+  if (component && component !== rendering) {
+    return (
+      <RenderingOverrideContext.Provider value={component}>
+        {createElement(component, { ...props, ref })}
+      </RenderingOverrideContext.Provider>
+    )
+  }
+  return <BuiltinLink {...props} forwardedRef={ref} />
 })
 
 export function navigate(to: string | number, options?: { state?: unknown; replace?: boolean }) {

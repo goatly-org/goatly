@@ -24,23 +24,24 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 ## What is different from Gatsby
 
-|                                 | Gatsby 5                                                                                                     | little-gatsby                                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bundler                         | webpack (+ Babel)                                                                                            | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                            |
-| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
-| Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs` | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
-| Runtime                         | Node.js (Bun only by running Node)                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
-| Node storage                    | LMDB (hard-coded)                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                     |
-| Plugin cache                    | LMDB                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
-| CSS                             | CSS Modules, PostCSS, … built in                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
-| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                 |
-| Data changes in develop         | websocket refresh                                                                                            | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                                                          |
-| React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                           | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5                                        |
-| Browsers                        | browserslist + polyfills                                                                                     | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                                                                 |
-| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                            |
-| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                  |
-| GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                             |
-| 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                            |
+|                                 | Gatsby 5                                                                                                                                                                      | little-gatsby                                                                                                                                                                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bundler                         | webpack (+ Babel)                                                                                                                                                             | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                            |
+| `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                                                                                   | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                               |
+| Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs`                                                                  | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop` |
+| Runtime                         | Node.js (Bun only by running Node)                                                                                                                                            | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                      |
+| Node storage                    | LMDB (hard-coded)                                                                                                                                                             | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                     |
+| Plugin cache                    | LMDB                                                                                                                                                                          | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                             |
+| CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                              | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                    |
+| Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches                                                                       | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                 |
+| Data changes in develop         | websocket refresh                                                                                                                                                             | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                                                          |
+| React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                                                                                            | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5                                        |
+| Browsers                        | browserslist + polyfills                                                                                                                                                      | Modern browsers only (Vite's `baseline-widely-available`), ES modules, `modulepreload`                                                                                                                                                 |
+| Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                                                                                         | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                            |
+| `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                                                                                         | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                  |
+| GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                     | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                             |
+| 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                      | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                            |
+| `<Link>`                        | Customized only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed; prefetching is all or nothing (`disableCorePrefetching`) | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>`, per-link `prefetch` (see [Customizing `Link`](#customizing-link))                                        |
 
 ## Performance
 
@@ -860,7 +861,8 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
-`PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
+`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
+`LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
@@ -1103,6 +1105,79 @@ function Seo() {
 - The types need TypeScript ≥ 5.0. gql.tada is not a dependency: its type definitions are included
   (MIT, `types/vendor/`).
 - Gatsby's `graphqlTypegen` (`Queries.*` types) is not generated.
+
+### Customizing `Link`
+
+`<Link>` works like Gatsby's. On top of that it can be adjusted at three levels, from a single link
+to every link of the site (also the links of plugins and themes, which a wrapper component can't
+reach):
+
+**A single link: `as` and `prefetch`.** `as` renders another element or component than `<a>`. It
+gets `href`, `onClick`, `onMouseEnter`, `onFocus`, `aria-current` and `className`/`style` with the
+active ones, and the other props of the `<Link>` (typed by the component's props):
+
+```tsx
+import { Link } from "gatsby"
+import { Button } from "@mui/material"
+
+;<Link to="/pricing/" as={Button} variant="contained" prefetch="intent">
+  Pricing
+</Link>
+```
+
+`prefetch` is `"viewport"` (or `true`, the default: queue a prefetch once the link is visible, load
+the page on hover/focus), `"intent"` (only load on hover/focus) or `false`. For `"viewport"` the
+component has to forward its `ref` to the DOM element.
+
+**Your own link component: `useLink()`.** The hook has all of `<Link>`'s behavior without its
+markup: path prefix, `trailingSlash`, relative paths, active state, prefetching and client-side
+navigation (plain left clicks without a `target`). Spread `linkProps` on anything that renders an
+`<a>`, and use the state for whatever the design needs (no `getProps` that overrides
+`activeClassName`):
+
+```tsx
+import { useLink } from "gatsby"
+
+function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
+  const { linkProps, isActive } = useLink({ to, partiallyActive: true })
+  return (
+    <a {...linkProps} className={isActive ? "nav-item nav-item--active" : "nav-item"}>
+      {isActive && <Indicator />}
+      {children}
+    </a>
+  )
+}
+```
+
+It takes `to`, `state`, `replace`, `partiallyActive`, `prefetch`, `target` and the handlers to chain
+(`onClick`, `onMouseEnter`, `onFocus`), and a `ref` to merge as the second argument. It returns
+`href`, `isCurrent`, `isPartiallyCurrent`, `isActive`, `isExternal`, `location` and `linkProps`.
+
+**Every link: `<LinkProvider>`.** Defaults for `prefetch`, `activeClassName`, `activeStyle` and
+`partiallyActive`, or a `component` that renders every `<Link>` below it. A `<Link>` that this
+component renders is the built-in one, so it can wrap it, e.g. to add a locale prefix:
+
+```tsx
+// gatsby-browser.tsx and gatsby-ssr.tsx
+import { forwardRef } from "react"
+import { Link, LinkProvider, type GatsbyLinkProps, type GatsbyBrowser } from "gatsby"
+
+const LocalizedLink = forwardRef<HTMLAnchorElement, GatsbyLinkProps>((props, ref) => {
+  const locale = useLocale()
+  const to = props.to.startsWith("/") ? `/${locale}${props.to}` : props.to
+  return <Link {...props} to={to} ref={ref} />
+})
+
+export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => (
+  <LinkProvider component={LocalizedLink} activeClassName="active" prefetch="intent">
+    {element}
+  </LinkProvider>
+)
+```
+
+Providers can be nested (the inner one overrides the values it sets), e.g. `prefetch={false}` for a
+long list of links. A link's own props win over the provider's defaults. `useLinkConfig()` returns
+the merged configuration. `navigate()` is not affected by `LinkProvider`.
 
 ### Multiple 404 pages
 
