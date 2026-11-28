@@ -353,7 +353,7 @@ to keep that cheap:
   Rewriting those 100,000 pages took 18 s in place, 36 s truncated, 37 s deleted and created again
   and 39 s via a temporary file and a rename. Which files exist comes from the previous build's
   HTML state (none when `public/` was missing or empty; without a state, every page's when
-  `public/` has page data).
+  `public/` holds the output of a completed build).
 - **Output paths without `path.join`**: those of plain page paths (`/a/b/`) are concatenated, and
   the paths of all pages for removing the files of deleted pages are only computed when a page was
   deleted.

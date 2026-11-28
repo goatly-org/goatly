@@ -178,8 +178,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const state = store.getState()
   const { program, config } = state
   const publicDir = program.publicDir
-  // (before the static queries write theirs: page data from an earlier build)
-  const hadPageData = fs.existsSync(path.join(publicDir, "page-data"))
+  // (app-data.json is written at the end of a completed build: its output is in public/)
+  const hadOutput = fs.existsSync(path.join(publicDir, "page-data", "app-data.json"))
   fs.mkdirSync(publicDir, { recursive: true })
 
   await apiRunnerNode("onPreBuild", { graphql: graphqlForApis })
@@ -258,13 +258,13 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   /**
    * Which pages' files probably exist (an earlier build wrote them): they are overwritten in place
    * (see writePageFile). None when public/ was missing or empty; without an HTML state, any page's
-   * when public/ had page data; else those of the pages the state lists.
+   * when public/ holds the output of a completed build; else those of the pages the state lists.
    */
   const outputFiles: WorkerRenderJob["outputFiles"] = publicDirWasMissing
     ? "none"
     : previous
       ? "listed"
-      : hadPageData
+      : hadOutput
         ? "any"
         : "none"
   const filesExist = (pagePath: string) =>
@@ -471,6 +471,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       pages.map((p) => p.path),
     )
   }
+  // Query workers render as soon as their queries ran – and they only run with dirty pages, at
+  // least `parallelQueryThreshold` of them: the state is written in the end anyway. A build after
+  // public/ was missing or empty renders every page: an interrupted one must not leave the state of
+  // the files that were deleted trusted (public/ is not empty any more then). Both marked before
+  // the nodes are persisted and the query workers start.
+  if (parallel || (publicDirWasMissing && previous)) markHtmlPending()
   // The pending state, written once before the first page: while query workers start (they write
   // pages once they have the render job, which waits for it), or before the main thread runs
   // queries. It is taken when this is first called, before any query is recorded.
@@ -478,9 +484,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const writePendingState = () => {
     if (pendingWritten) return pendingWritten
     pendingWritten = (async () => {
-      // (query workers render as soon as their queries ran – and they only run with dirty pages,
-      // at least `parallelQueryThreshold` of them: the state is written in the end anyway)
-      if (parallel) markHtmlPending()
       // The clean pages only (as classified: no query was recorded yet), with the current node
       // digests: the persisted nodes may already be the ones of this build. Without dirty pages the
       // saved state is still true for every page it lists.

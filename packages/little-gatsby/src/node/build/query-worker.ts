@@ -80,8 +80,9 @@ export interface WorkerTimings {
 }
 
 /**
- * a page whose query has to run (`resultHash` unset) or whose cached result is still valid (its
- * page-data.json existed when the pages were classified: `classifyPages` checked)
+ * a page whose query has to run (`resultHash` unset) or whose cached result is still valid: read
+ * from its page-data.json when the page is rendered – when that file is gone or has no result, the
+ * query runs after all (`classifyPages` doesn't check public/)
  */
 export interface WorkItem {
   page: Page
