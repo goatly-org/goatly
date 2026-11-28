@@ -1289,7 +1289,10 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 
 - `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
-  the bundle.
+  the bundle. An exported query only runs in a page component. Gatsby warns about every other file
+  that exports one; little-gatsby only warns when the site imports such a file (e.g. a component
+  that exports `query` where `useStaticQuery` was meant). Templates that no page uses (e.g. for a
+  content type without entries in the CMS) are listed only with `--verbose`.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
