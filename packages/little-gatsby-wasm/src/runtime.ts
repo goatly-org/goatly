@@ -123,18 +123,92 @@ function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
   return wasi
 }
 
-function instantiate(mod: WebAssembly.Module, memory: WebAssembly.Memory, fd: () => number) {
+/**
+ * A file the store's records are read from: it holds the virtual offsets [base, base + length)
+ * (the records' addresses), at `offset - base` in the file. A single data file is one at base 0.
+ */
+export interface DataSegment {
+  base: number
+  length: number
+  path: string
+}
+/** a segment opened by the host (the descriptor is valid in every thread of the process) */
+export interface OpenSegment extends DataSegment {
+  fd: number
+}
+
+/** checks a segment table: sorted by base, no overlaps, sane numbers */
+function checkSegments(segments: readonly DataSegment[]) {
+  let end = 0
+  for (const s of segments) {
+    if (!Number.isFinite(s.base) || !(s.length >= 0) || s.base < end)
+      throw new Error(
+        `lg-data: the segments overlap or are not sorted by base (${s.path} at ${s.base})`,
+      )
+    end = s.base + s.length
+  }
+}
+
+/**
+ * The index of the segment that holds `pos` (-1: none), from `hint` (the last hit) or a binary
+ * search
+ */
+export function segmentIndexOf(segments: readonly DataSegment[], pos: number, hint = -1): number {
+  const at = (i: number) => {
+    const s = segments[i]
+    return s !== undefined && pos >= s.base && pos < s.base + s.length
+  }
+  if (hint >= 0 && at(hint)) return hint
+  let lo = 0
+  let hi = segments.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (segments[mid]!.base <= pos) lo = mid
+    else hi = mid - 1
+  }
+  return at(lo) ? lo : -1
+}
+
+/**
+ * `env.lg_pread` of one instance (its own last-hit cache): reads up to `len` bytes at the virtual
+ * offset `pos` from the segment that holds it – never past that segment's end (a short read there;
+ * the crate does not continue a read after a short one) – and reads fully otherwise. 0 at an
+ * offset no segment holds, -1 on an I/O error.
+ */
+function makePread(memory: WebAssembly.Memory, table: () => readonly OpenSegment[]) {
+  let last = -1
+  return (ptr: number, len: number, pos: number): number => {
+    try {
+      const segments = table()
+      const i = (last = segmentIndexOf(segments, pos, last))
+      if (i < 0) return 0
+      const s = segments[i]!
+      const n = Math.min(len, s.base + s.length - pos)
+      const view = new Uint8Array(memory.buffer, ptr, n)
+      let done = 0
+      while (done < n) {
+        const k = fs.readSync(s.fd, view, done, n - done, pos - s.base + done)
+        if (k <= 0) break
+        done += k
+      }
+      return done
+    } catch {
+      return -1
+    }
+  }
+}
+
+function instantiate(
+  mod: WebAssembly.Module,
+  memory: WebAssembly.Memory,
+  table: () => readonly OpenSegment[],
+) {
   return new WebAssembly.Instance(mod, {
     env: {
       memory,
-      // a positional read of the data file into the memory (one fd serves every thread)
-      lg_pread: (ptr: number, len: number, pos: number) => {
-        try {
-          return fs.readSync(fd(), new Uint8Array(memory.buffer, ptr, len), 0, len, pos)
-        } catch {
-          return -1
-        }
-      },
+      // a positional read of the store's files into the memory (the host's descriptors serve
+      // every thread)
+      lg_pread: makePread(memory, table),
     },
     wasi_snapshot_preview1: wasiStub(mod, memory),
   }).exports as Exports
@@ -285,9 +359,12 @@ function makeRunBatch(x: Exports, mem: Mem, gate?: CallGate) {
 export interface DataWorkerData {
   module: WebAssembly.Module
   memory: WebAssembly.Memory
-  /** the main thread's descriptor of the data file (valid in every thread of the process) */
-  fd: number
-  dataPath: string
+  /**
+   * the main thread's descriptors of the store's files, by base (valid in every thread of the
+   * process; the paths for messages only: a file may be deleted meanwhile, its descriptor still
+   * reads it)
+   */
+  segments: OpenSegment[]
   stackPtr: number
   stackTop: number
   tlsPtr: number
@@ -320,20 +397,49 @@ export interface BuildResult {
   ms: number
 }
 
-/** the main thread's side: one shared memory with the module instantiated on it */
-export function createDataHost(options: { module: WebAssembly.Module; dataPath: string }) {
+/**
+ * The main thread's side: one shared memory with the module instantiated on it. The records are
+ * read from `segments` (the files of a partitioned store, each holding [base, base + length) of
+ * the addresses) or from one data file (`dataPath`: every address, at its offset). Each file is
+ * opened read-only now and stays open until `close()`: a file deleted after (a datastore's
+ * compaction) is still read through its descriptor (on Linux and macOS; on Windows a delete of an
+ * open file depends on its share mode – see the package README).
+ */
+export function createDataHost(options: {
+  module: WebAssembly.Module
+  dataPath?: string
+  segments?: readonly DataSegment[]
+}) {
   const mod = options.module
+  const wanted: readonly DataSegment[] =
+    options.segments ??
+    (options.dataPath !== undefined ? [{ base: 0, length: Infinity, path: options.dataPath }] : [])
+  if (!options.segments && options.dataPath === undefined)
+    throw new Error("lg-data: createDataHost needs `segments` or `dataPath`")
+  checkSegments(wanted)
+  let segments: OpenSegment[] | undefined = []
+  try {
+    for (const s of wanted)
+      segments.push({
+        base: s.base,
+        length: s.length,
+        path: s.path,
+        fd: fs.openSync(s.path, "r"),
+      })
+  } catch (e) {
+    for (const s of segments) fs.closeSync(s.fd)
+    throw e
+  }
   const memory = new WebAssembly.Memory({
     initial: INITIAL_PAGES,
     maximum: MAXIMUM_PAGES,
     shared: true,
   })
-  const dataPath = options.dataPath
-  let fd: number | undefined = fs.openSync(dataPath, "r")
-  const x = instantiate(mod, memory, () => {
-    if (fd === undefined) throw new Error("lg-data: the host was closed")
-    return fd
-  })
+  const table = () => {
+    if (segments === undefined) throw new Error("lg-data: the host was closed")
+    return segments
+  }
+  const x = instantiate(mod, memory, table)
   const mem = new Mem(memory)
   const tlsSize: number = x.__tls_size.value
   const tlsAlign: number = Math.max(16, x.__tls_align.value)
@@ -405,7 +511,7 @@ export function createDataHost(options: { module: WebAssembly.Module; dataPath: 
     },
     /** a stack and a TLS block for one more worker thread (in the shared heap) */
     workerData(): DataWorkerData {
-      if (fd === undefined) throw new Error("lg-data: the host was closed")
+      const open = table()
       const stackPtr: number = x.lgd_alloc(STACK_BYTES)
       const tlsLen = tlsSize + tlsAlign
       const tlsPtr: number = x.lgd_alloc(tlsLen)
@@ -416,8 +522,7 @@ export function createDataHost(options: { module: WebAssembly.Module; dataPath: 
       return {
         module: mod,
         memory,
-        fd,
-        dataPath,
+        segments: open.map((s) => ({ ...s })),
         stackPtr,
         stackTop: (stackPtr + STACK_BYTES) & ~15,
         tlsPtr,
@@ -443,10 +548,14 @@ export function createDataHost(options: { module: WebAssembly.Module; dataPath: 
     committedBytes: () => memory.buffer.byteLength,
     /** the allocator's live bytes */
     bytesInUse: (): number => x.lgd_bytes_in_use(),
-    /** closes the data file (workers attached later open their own) */
+    /** the store's files and their descriptors (until `close()`) */
+    segments: (): readonly OpenSegment[] => segments ?? [],
+    /** closes every file (after the workers that read them: their descriptors are these) */
     close() {
-      if (fd !== undefined) fs.closeSync(fd)
-      fd = undefined
+      if (segments === undefined) return
+      const open = segments
+      segments = undefined
+      for (const s of open) fs.closeSync(s.fd)
     },
   }
 }
@@ -460,8 +569,8 @@ export type DataHost = ReturnType<typeof createDataHost>
  * thread): `runBatch` throws `CallRefused` when it refuses one, `detach` then frees nothing.
  */
 export function attachData(wd: DataWorkerData, gate?: CallGate) {
-  // (the main thread's descriptor is valid in every thread; it is closed after the workers)
-  const x = instantiate(wd.module, wd.memory, () => wd.fd)
+  // (the main thread's descriptors are valid in every thread; they are closed after the workers)
+  const x = instantiate(wd.module, wd.memory, () => wd.segments)
   x.__stack_pointer.value = wd.stackTop
   x.__wasm_init_tls(wd.tlsBase)
   const mem = new Mem(wd.memory)

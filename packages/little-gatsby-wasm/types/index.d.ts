@@ -70,13 +70,28 @@ export interface BatchResult {
   c: string[]
 }
 
+/**
+ * A file the store's records are read from: it holds the virtual offsets [base, base + length)
+ * (the records' addresses), at `offset - base` in the file. A single data file is one at base 0.
+ */
+export interface DataSegment {
+  base: number
+  length: number
+  path: string
+}
+/** a segment opened by the host (the descriptor is valid in every thread of the process) */
+export interface OpenSegment extends DataSegment {
+  fd: number
+}
+/** the index of the segment that holds `pos` (-1: none), from `hint` (the last hit) or a search */
+export function segmentIndexOf(segments: readonly DataSegment[], pos: number, hint?: number): number
+
 /** what a worker thread needs to attach to the store (structured-cloneable) */
 export interface DataWorkerData {
   module: WebAssembly.Module
   memory: WebAssembly.Memory
-  /** the main thread's descriptor of the data file (valid in every thread of the process) */
-  fd: number
-  dataPath: string
+  /** the main thread's descriptors of the store's files, by base (valid in every thread) */
+  segments: OpenSegment[]
   stackPtr: number
   stackTop: number
   tlsPtr: number
@@ -132,12 +147,22 @@ export interface DataHost {
   committedBytes(): number
   /** the allocator's live bytes */
   bytesInUse(): number
-  /** closes the data file */
+  /** the store's files and their descriptors (until `close()`) */
+  segments(): readonly OpenSegment[]
+  /** closes every file (after the workers that read them) */
   close(): void
 }
 
-/** the main thread's side: one shared memory with the module instantiated on it */
-export function createDataHost(options: { module: WebAssembly.Module; dataPath: string }): DataHost
+/**
+ * The main thread's side: one shared memory with the module instantiated on it, reading the
+ * records from `segments` (sorted by base, not overlapping) or from one data file (`dataPath`).
+ * Every file is opened now and stays open until `close()`.
+ */
+export function createDataHost(options: {
+  module: WebAssembly.Module
+  dataPath?: string
+  segments?: readonly DataSegment[]
+}): DataHost
 
 /**
  * A worker's call gate: `enter()` before each call of an export that can take the shared
