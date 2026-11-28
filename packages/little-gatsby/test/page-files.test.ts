@@ -5,7 +5,12 @@ import { afterAll, describe, expect, it } from "vitest"
 import { outputDirs } from "../src/node/build/output-dirs"
 import { writePageFile } from "../src/node/build/page-files"
 import { openBuildState } from "../src/node/build/state"
-import { generateHtmlPath, generatePageDataPath } from "../src/node/utils/paths"
+import {
+  generateHtmlPath,
+  generatePageDataPath,
+  tooLongSegmentsInPath,
+  truncatePath,
+} from "../src/node/utils/paths"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-page-files-"))
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -77,6 +82,23 @@ describe("writePageFile", () => {
 })
 
 describe("output paths", () => {
+  it("of pages with segments too long for a file name can be written once truncated", () => {
+    const dir = caseDir()
+    const long = "ä".repeat(150) // (300 bytes)
+    const pagePath = `/posts/${long}/x/`
+    expect(tooLongSegmentsInPath(pagePath)).toEqual([long])
+    expect(() => writePageFile(generatePageDataPath(dir, pagePath), "{}", false)).toThrow(
+      /ENAMETOOLONG/,
+    )
+    const truncated = truncatePath(pagePath)
+    expect(truncated).toMatch(/^\/posts\/ä{50}[0-9a-f]{32}\/x\/$/)
+    expect(tooLongSegmentsInPath(truncated)).toEqual([])
+    expect(truncatePath(truncated)).toBe(truncated)
+    writePageFile(generatePageDataPath(dir, truncated), "{}", false)
+    writePageFile(generateHtmlPath(dir, truncated), "<p></p>", false)
+    expect(truncatePath("/a/b/")).toBe("/a/b/")
+  })
+
   // what they were before plain page paths got a fast path (path.join every time)
   const htmlPathJoin = (dir: string, pagePath: string) => {
     let outputFileName = pagePath.replace(/^(\/|\\)/, "")
