@@ -35,15 +35,15 @@ Rules of thumb:
 
 ## Colours
 
-| Name      | Hex       | Used for                      |
-| --------- | --------- | ----------------------------- |
-| Charcoal  | `#1E2227` | tile, outlines, text on light |
-| Cream     | `#F3EDE2` | goat, text on dark            |
-| Hard-hat  | `#FFB800` | hat                           |
-| Hat shade | `#E59E00` | hat ridge and brim edge       |
-| Horn      | `#C9B79C` | horn                          |
-| Ear       | `#E2D6C3` | ear                           |
-| Shadow    | `#2E333A` | ground shadow on the tile     |
+| Name      | Hex       | OKLCH                      | Used for                      |
+| --------- | --------- | -------------------------- | ----------------------------- |
+| Charcoal  | `#1E2227` | `oklch(25.0% 0.011 254.0)` | tile, outlines, text on light |
+| Cream     | `#F3EDE2` | `oklch(94.8% 0.016 82.8)`  | goat, text on dark            |
+| Hard-hat  | `#FFB800` | `oklch(82.7% 0.171 80.5)`  | hat                           |
+| Hat shade | `#E59E00` | `oklch(75.0% 0.157 76.6)`  | hat ridge and brim edge       |
+| Horn      | `#C9B79C` | `oklch(78.8% 0.042 78.0)`  | horn                          |
+| Ear       | `#E2D6C3` | `oklch(88.1% 0.029 79.5)`  | ear                           |
+| Shadow    | `#2E333A` | `oklch(31.9% 0.014 256.8)` | ground shadow on the tile     |
 
 The wordmark is set in **Archivo ExtraBold** (Google Fonts, SIL Open Font License) with −4 %
 letter spacing. In the SVG files the text is converted to outlines, so the font does not need to be

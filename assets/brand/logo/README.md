@@ -13,8 +13,8 @@ The primary logo: the goat with its hard hat on a charcoal tile with rounded cor
 - The tile is part of the logo, so `goatly-icon.svg` works on every background colour.
 - Minimum size: icon 32 px; wordmark 24 px high. Below that, switch to the head crop in
   [`../head/`](../head/).
-- The two wordmarks differ only in the colour of the text: charcoal `#1E2227` (light) or cream
-  `#F3EDE2` (dark).
+- The two wordmarks differ only in the colour of the text: charcoal `#1E2227` /
+  `oklch(25.0% 0.011 254.0)` (light) or cream `#F3EDE2` / `oklch(94.8% 0.016 82.8)` (dark).
 - To show the right wordmark in a GitHub README for light and dark mode:
 
   ```html
