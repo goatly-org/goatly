@@ -43,8 +43,32 @@ export function stripPrefix(p: string, prefix = ""): string {
   return p
 }
 
+/**
+ * A page path that `path.join` leaves as it is: `/`, or `/a/b/` with segments that are not empty,
+ * don't start with a dot (`.`, `..`) and have no backslash, and whose last one doesn't end with
+ * `.html` (that one names the HTML file). The output paths of these pages are concatenated: builds
+ * compute them for every page several times (to check, write and clean up its files), and
+ * `path.join` normalizes the whole path each time.
+ */
+const PLAIN_PAGE_PATH = /^\/(?:[^/\\.][^/\\]*\/)*$/
+/** POSIX paths (`path.join` uses backslashes on Windows) */
+const POSIX = path.sep === "/"
+/** the last directory checked by `isPlainDir` (one public directory per build) */
+let plainDir: string | undefined
+/** an absolute directory that `path.join` leaves as it is (no trailing slash, nothing to resolve) */
+function isPlainDir(dir: string): boolean {
+  if (dir === plainDir && plainDir !== undefined) return true
+  if (!POSIX || !path.isAbsolute(dir) || dir.length < 2 || path.normalize(dir) !== dir) return false
+  if (dir.endsWith("/")) return false
+  plainDir = dir
+  return true
+}
+const isPlain = (dir: string, pagePath: string) =>
+  isPlainDir(dir) && PLAIN_PAGE_PATH.test(pagePath) && !pagePath.endsWith(".html/")
+
 /** `/blog/hello/` → `blog/hello/index.html`, `/404.html` → `404.html` */
 export function generateHtmlPath(dir: string, pagePath: string): string {
+  if (isPlain(dir, pagePath)) return `${dir}${pagePath}index.html`
   let outputFileName = pagePath.replace(/^(\/|\\)/, "")
   if (path.extname(outputFileName) !== ".html") {
     outputFileName = path.join(outputFileName, "index.html")
@@ -58,6 +82,8 @@ export function fixedPagePath(pagePath: string): string {
 }
 
 export function generatePageDataPath(publicDir: string, pagePath: string): string {
+  if (pagePath !== "/" && isPlain(publicDir, pagePath))
+    return `${publicDir}/page-data${pagePath}page-data.json`
   return path.join(
     publicDir,
     "page-data",

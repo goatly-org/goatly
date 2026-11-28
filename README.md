@@ -226,8 +226,8 @@ Memory at these sizes:
   lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
   MB; `LITTLE_GATSBY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
   of its view sets and indexes.
-- A query worker runs at most 8 page queries of a batch at a time, and renders a page while the
-  files of the one before are written.
+- A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
+  time, each written before the next one renders (see [Writing the pages](#writing-the-pages)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
   building in smaller batches, the third time alone. The replacement gets twice the heap limit, then
   the main thread's, unless you set one. A page that runs out of memory alone on its third try fails
@@ -331,6 +331,66 @@ Other limits that large sites hit, and what little-gatsby does about them:
   `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
   (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
   once (`node generate.mjs 2000 && FAST_HASH=1 pnpm build`) and run `node datastores.mjs [--posts N]`.
+
+#### Writing the pages
+
+Every page is two files in directories of their own (`posts/<slug>/index.html` and
+`page-data/posts/<slug>/page-data.json`), so a build of 200,000 pages creates 400,000 directories
+and files, and a build after a code change writes 200,000 of them again. In a cold build of the
+API site below, writing them took more than half of the query workers' time. What the build does
+to keep that cheap:
+
+- **Synchronous writes** in the worker that rendered the page. `fs.promises.writeFile` takes
+  three trips through libuv's thread pool (open, write, close; `mkdir` a fourth), which all worker
+  threads of the process share (4 threads by default). Writing 100,000 pages from 3 threads (2
+  files each, 0.5 ms of rendering per page) took 22–32 s instead of 30–39 s, with less kernel
+  time (11 s instead of 25 s on the first round). The event loop still turns after every page:
+  React schedules a callback per render that holds the page, and without a turn every page
+  rendered in the main thread (one worker, e.g. on 2 CPUs) would stay in memory until the end.
+- **Files that exist are overwritten in place**: written from the start, and truncated only when
+  the new content is shorter. Truncating a file to zero frees its blocks and the write allocates
+  new ones, and on ext4 (`auto_da_alloc`) closing such a file starts its writeback at once.
+  Rewriting those 100,000 pages took 18 s in place, 36 s truncated, 37 s deleted and created again
+  and 39 s via a temporary file and a rename. Which files exist comes from the previous build's
+  HTML state (none when `public/` was missing or empty; without a state, every page's when
+  `public/` holds the output of a completed build).
+- **Output paths without `path.join`**: those of plain page paths (`/a/b/`) are concatenated, and
+  the paths of all pages for removing the files of deleted pages are only computed when a page was
+  deleted.
+- **The worker that renders a page reads its page-data.json** (unchanged query results, e.g.
+  after a code change), in parallel and not copied over from the main thread. When the file has no
+  result after all, the page's query runs in the main thread.
+- **The pending build state** (written before the first page, so the next build doesn't trust the
+  files of a build that failed) is written while the query workers start, without copies of the
+  previous state's maps.
+
+The API site with the small profile on Node 22.23, without these changes and with them (4-vCPU /
+15 GB VMs, ext4; `node bench.mjs --posts <n>`, one run each). The 100k and 200k columns ran on two
+VMs (the second one slower): compare within a column.
+
+| Posts (pages)                        | 100k (105,022), full |         delta | 200k (210,022), full |         delta |
+| ------------------------------------ | -------------------: | ------------: | -------------------: | ------------: |
+| **Cold build**                       |   60.6 → **48.6** s¹ | 45.7 → 30.6 s |   122.7 → **88.0** s | 99.6 → 68.9 s |
+| **Warm build**, nothing changed      |      6.5 → **5.5** s |   4.2 → 3.6 s |    19.0 → **16.7** s | 12.3 → 10.6 s |
+| **Warm build**, one post edited      |     10.0 → **8.5** s |   7.8 → 6.7 s |    27.0 → **25.0** s | 20.7 → 18.2 s |
+| **Warm build**, post template edited |    25.0 → **10.1** s |  23.7 → 8.6 s |    69.2 → **33.5** s | 61.4 → 28.6 s |
+
+¹ The median of 3 cold builds per version, each after emptying the output, `sync` and 30 s for the
+disk to settle (on the VM of the 200k runs).
+
+- **Cold builds**: in the page query step (queries, rendering and writing) of the 200k full-sync
+  build the 3 workers spent 28–31 s on the queries and 260 s rendering and writing the pages; with
+  these changes 161 s, and the step took 70.0 s instead of 101.3 s. In the controlled cold builds
+  with 100k posts the step took 39.1–46.2 s instead of 50.5–52.6 s.
+- **Code changes**: rendering all pages again from their page-data took 4.6 s instead of 18.8 s
+  (105,022 pages) and 15.7 s instead of 50.8 s (210,022).
+- **Warm builds** write few or no pages; with one post edited, saving the state at the end took
+  1.0 s instead of 2.6 s at 200k posts (the pending state is written while the query workers start).
+- Cold builds on this disk varied a lot between runs: they create their files right after the
+  files of the builds before were deleted, which the disk may still be freeing (ext4 with
+  `discard`), and a build that rewrote all HTML files by truncating them leaves more of that work.
+  In `bench.mjs` the second cold build of a run (delta sync) comes right after such a template
+  build. Peak memory didn't change beyond the variation between runs.
 
 ### Incremental builds in Docker (buildx)
 
@@ -627,11 +687,11 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
   dependencies, query text, page context or the schema changed. A node change is detected by its
   `contentDigest`, its `createNodeField` fields and its parent/children.
 - Incremental HTML: a page is re-rendered only if its query result, template or the bundles changed.
-  Pages with an unchanged query are rendered from their existing `page-data.json`. The build hash is
-  derived from the client manifest, so bundles are deterministic. Like Gatsby, the build trusts its
-  own record of the files it wrote and does not check `public/` page by page: files deleted from
-  `public/` by hand are not restored until their page changes. Delete `public/` to rebuild
-  everything.
+  Pages with an unchanged query are rendered from their existing `page-data.json`, which the
+  worker that renders the page reads. The build hash is derived from the client manifest, so
+  bundles are deterministic. Like Gatsby, the build trusts its own record of the files it wrote
+  and does not check `public/` page by page: files deleted from `public/` by hand are not restored
+  until their page changes. Delete `public/` to rebuild everything.
 - No work, no workers: when few queries are dirty they run in the main thread. Starting query workers
   costs time and memory, so they only start when that pays off.
 

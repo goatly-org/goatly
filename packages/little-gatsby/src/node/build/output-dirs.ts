@@ -12,18 +12,21 @@ export interface OutputFiles {
   htmlFile: string
   pageDataFile: string
   pageDataStaticQueryHashes?: string
+  /** an earlier build wrote the page's files (see writePageFile) */
+  filesExist?: boolean
 }
 
 /**
  * The directories `tasks` write into that may not exist yet: a page's HTML and page-data
- * directories – unless its page-data.json was read (its result is cached): then the page was built
- * before and both are there (if not, the renderer creates them when the write fails), and its
- * page-data.json is written again only if its static queries changed.
+ * directories – unless the page was built before: its page-data.json was read (its result is
+ * cached), or an earlier build wrote its files (so do pages whose result the renderer reads). Then
+ * both are there (if not, the renderer creates them when the write fails), and its page-data.json is
+ * written again only if its static queries changed.
  */
 export function outputDirs(tasks: Iterable<OutputFiles>): string[] {
   const dirs = new Set<string>()
   for (const task of tasks) {
-    if (task.pageDataStaticQueryHashes !== undefined) continue
+    if (task.pageDataStaticQueryHashes !== undefined || task.filesExist) continue
     dirs.add(path.dirname(task.htmlFile))
     dirs.add(path.dirname(task.pageDataFile))
   }

@@ -5,7 +5,7 @@ import type { Node, Page } from "../types"
 import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
 import { generatePageDataPath } from "../utils/paths"
-import { pageDataPrefix } from "./page-data"
+import { readPageDataResult } from "./page-data"
 
 /**
  * Incremental query running (like Gatsby's page dependency tracking): every page query records
@@ -77,9 +77,11 @@ export function readQueryState(file: string): QueryState | null {
   }
 }
 
+/** writes the state as it is when this is called (it is serialized right away) */
 export async function writeQueryState(file: string, state: QueryState) {
+  const json = JSON.stringify(state)
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
-  await fs.promises.writeFile(file, JSON.stringify(state))
+  await fs.promises.writeFile(file, json)
 }
 
 export function createQueryState(
@@ -291,39 +293,18 @@ export function htmlDigest(page: Page, resultHash: string) {
   return hashString(`${page.componentChunkName}|${page.matchPath ?? ""}|${resultHash}`)
 }
 
-/** what render workers write after the result */
-const PAGE_DATA_END =
-  /^,"staticQueryHashes":(\[(?:"[^"\\]*"(?:,"[^"\\]*")*)?\]),"slicesMap":\{\}\}$/
-
 /**
- * The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json, with
- * the file's static query hashes (JSON) when it is exactly what a render worker writes for the
- * page with this result: then it needs to be written again only if they changed.
+ * The query result (`{ data, pageContext }` JSON) of a page from its existing page-data.json (see
+ * `readPageDataResult`).
  */
 export function readCachedResult(
   publicDir: string,
   page: Page,
 ): { resultJson: string; staticQueryHashes?: string } | undefined {
-  let text: string
-  try {
-    text = fs.readFileSync(generatePageDataPath(publicDir, page.path), "utf8")
-  } catch {
-    return undefined
-  }
-  // written for this page by a render worker: the result is the text between the prefix and the
-  // static query hashes (parsing and serializing it again costs several times the read)
-  const prefix = pageDataPrefix(page.componentChunkName, page.path, page.matchPath)
-  const end = text.lastIndexOf(',"staticQueryHashes":')
-  const tail =
-    end > prefix.length && text.startsWith(prefix) ? PAGE_DATA_END.exec(text.slice(end)) : null
-  if (tail) return { resultJson: text.slice(prefix.length, end), staticQueryHashes: tail[1] }
-  // (written by an older version, rewritten by a plugin, or the page's fields changed)
-  try {
-    const pageData = JSON.parse(text)
-    return pageData?.result === undefined
-      ? undefined
-      : { resultJson: JSON.stringify(pageData.result) }
-  } catch {
-    return undefined
-  }
+  return readPageDataResult(
+    generatePageDataPath(publicDir, page.path),
+    page.componentChunkName,
+    page.path,
+    page.matchPath,
+  )
 }
