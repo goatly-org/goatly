@@ -50,6 +50,11 @@ export interface WorkerRenderJob {
   ssrHash: string
   /** the SSR hash of the previous build (pages whose HTML digest is unchanged are skipped) */
   previousSsrHash: string | null
+  /**
+   * there is no HTML state of an earlier build, but `public` has its page data: the files of any
+   * page may exist (otherwise only those of pages with a `previous` digest)
+   */
+  filesMayExist: boolean
 }
 
 export interface WorkerRenderResult {
@@ -74,11 +79,14 @@ export interface WorkerTimings {
   render: WorkSpan
 }
 
-/** a page whose query has to run (`resultHash` unset) or whose cached result is still valid */
+/**
+ * a page whose query has to run (`resultHash` unset) or whose cached result is still valid (its
+ * page-data.json existed when the pages were classified: `classifyPages` checked)
+ */
 export interface WorkItem {
   page: Page
   resultHash?: string
-  /** the page's HTML digest in the previous build */
+  /** the page's HTML digest in the previous build (also "": it may have been written) */
   previous?: string
 }
 
@@ -334,11 +342,12 @@ async function main(data: QueryWorkerData) {
         const htmlFile = generateHtmlPath(job.publicDir, page.path)
         const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         let digest = htmlDigest(page, item.resultHash)
+        // (a cached result's page-data.json was checked when the pages were classified)
         if (
           job.previousSsrHash === job.ssrHash &&
           item.previous === digest &&
           fs.existsSync(htmlFile) &&
-          fs.existsSync(pageDataFile)
+          (item.resultJson === undefined || fs.existsSync(pageDataFile))
         ) {
           out.digests[page.path] = digest
           out.skipped++
@@ -372,6 +381,7 @@ async function main(data: QueryWorkerData) {
           htmlFile,
           pageDataFile,
           pageDataStaticQueryHashes: cached?.staticQueryHashes,
+          filesExist: item.previous !== undefined || job.filesMayExist,
         })
         taskChars += resultJson.length
         if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()

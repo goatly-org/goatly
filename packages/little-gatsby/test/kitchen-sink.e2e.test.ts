@@ -168,6 +168,27 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(pageData("products/product-3").product.priceLabel).toBe("$30")
   })
 
+  it("runs the query of a page whose page-data has no result when every page is rendered again", () => {
+    const aboutFile = path.join(site, "src/pages/about.tsx")
+    const about = fs.readFileSync(aboutFile, "utf8")
+    // (there when the pages are classified, but without a result for the renderer to read)
+    fs.writeFileSync(path.join(site, "public/page-data/products/product-1/page-data.json"), "{}")
+    // a code change: every page is rendered again, from the page-data of unchanged queries
+    fs.writeFileSync(aboutFile, about.replace(">About</h1>", ">About us</h1>"))
+    try {
+      const out = buildSite()
+      expect(htmlUnchanged(out)).toBe(0)
+      expect(read("about/index.html")).toContain("About us</h1>")
+      expect(read("products/product-1/index.html")).toContain("<h1>Product 1</h1>")
+      expect(pageData("products/product-1").product.priceLabel).toBe("$10")
+      expect(pageData("products/product-2").product.priceLabel).toBe("$20")
+    } finally {
+      fs.writeFileSync(aboutFile, about)
+    }
+    buildSite()
+    expect(read("about/index.html")).toContain(">About</h1>")
+  })
+
   it("does not trust the output of a failed build", () => {
     // the failing build writes pages before it fails (the about page has to be rendered)
     fs.rmSync(path.join(site, "public/about/index.html"))

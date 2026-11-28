@@ -486,6 +486,46 @@ describe("incremental query running", () => {
     expect(await rendersAgain()).toBe(true)
   })
 
+  it("renders a task without a result from its page-data.json, or reports it missing", async () => {
+    // (a renderer bundle that renders the result it got)
+    const ssrBundle = path.join(publicDir, "ssr-echo.mjs")
+    fs.writeFileSync(
+      ssrBundle,
+      "export const renderPage = async ({ pageData }) => ({ html: JSON.stringify(pageData.result), staticQueryHashes: [] })\n",
+    )
+    const { renderBatch } = await createRenderer({
+      ssrBundle,
+      buildHash: "b",
+      inlinePageData: false,
+      inlineCss: false,
+      publicDir,
+      generator: "",
+    })
+    const task = (p: Page, resultJson?: string) => ({
+      pagePath: p.path,
+      componentChunkName: p.componentChunkName,
+      resultJson,
+      assets: { scripts: [], modulePreloads: [], stylesheets: [] },
+      pageDataUrl: "",
+      htmlFile: generateHtmlPath(publicDir, p.path),
+      pageDataFile: generatePageDataPath(publicDir, p.path),
+    })
+    const kept = cachedPage("/cached/read-by-renderer/")
+    const gone = cachedPage("/cached/gone/")
+    const result = '{"data":{"n":1.0},"pageContext":{}}'
+    expect(await renderBatch([task(kept, result)])).toMatchObject({ rendered: 1, missing: [] })
+    const pageData = fs.readFileSync(task(kept).pageDataFile, "utf8")
+    fs.utimesSync(task(kept).pageDataFile, 946684800, 946684800)
+    fs.rmSync(task(gone).pageDataFile, { force: true })
+    const res = await renderBatch([task(kept), task(gone)])
+    expect(res).toMatchObject({ rendered: 1, errors: [], missing: ["/cached/gone/"] })
+    expect(fs.readFileSync(task(kept).htmlFile, "utf8")).toBe(JSON.stringify(JSON.parse(result)))
+    // (the same page-data: not written again)
+    expect(fs.readFileSync(task(kept).pageDataFile, "utf8")).toBe(pageData)
+    expect(fs.statSync(task(kept).pageDataFile).mtimeMs).toBe(946684800000)
+    expect(fs.existsSync(task(gone).htmlFile)).toBe(false)
+  })
+
   it("parses cached results of page-data.json in other formats, and ignores broken files", () => {
     const p = cachedPage("/cached/other/")
     const result = { data: { a: "b" }, pageContext: {} }
