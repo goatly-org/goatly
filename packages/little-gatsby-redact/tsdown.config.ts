@@ -21,7 +21,6 @@ export default defineConfig({
       /^react(-dom)?(\/.*)?$/,
       /^@tanstack\/redact(\/.*)?$/,
       /^vite$/,
-      /^oxc-parser$/,
       /^magic-string$/,
     ],
   },

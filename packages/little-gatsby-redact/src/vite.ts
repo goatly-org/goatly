@@ -1,7 +1,7 @@
 import MagicString, { type SourceMap } from "magic-string"
-import { parseSync } from "oxc-parser"
 import type { Plugin, PluginOption } from "vite"
 import { REQUIRED_REDACT_FEATURES, type RedactOptions } from "./options"
+import { parseSync } from "./parser"
 import {
   applyRedactPatches,
   redactFileFilter,
@@ -22,7 +22,7 @@ export function rewriteReactImports(code: string, id: string): { code: string; m
   if (!REACT_IMPORT_HINT.test(code)) return null
   let module: any
   try {
-    module = parseSync(id.split("?")[0]!, code, { lang: "js", sourceType: "module" } as any).module
+    module = parseSync(id.split("?")[0]!, code, { lang: "js", sourceType: "module" }).module
   } catch {
     return null
   }
