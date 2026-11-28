@@ -455,6 +455,78 @@ describe("partitioned HTML state", () => {
   })
 })
 
+describe("node digests kept next to the state (writeNodeChanges)", () => {
+  const plain = (state: QueryState | null) => state && { ...state, nodes: { ...state.nodes } }
+
+  it("single layout: a patch the next read applies, until the state is written again", async () => {
+    const queriesFile = path.join(dir, "data/query-state.json")
+    const patchFile = path.join(dir, "data/query-state-patch.json")
+    await openBuildState(dir, "single").writeQueries(sampleState())
+    const stateBefore = fs.readFileSync(queriesFile, "utf8")
+    // a changed, a deleted and a new node
+    let build = openBuildState(dir, "single")
+    const next = build.readQueries()!
+    next.nodes["node-1"] = ["changed", "A"]
+    delete next.nodes["node-2"]
+    next.nodes["__proto__"] = ["new", "B"]
+    next.nodeCount = 500
+    expect(build.writeNodeChanges(next, ["node-1", "node-2", "__proto__"])).toBe(true)
+    expect(fs.readFileSync(queriesFile, "utf8")).toBe(stateBefore)
+    build = openBuildState(dir, "single")
+    expect(plain(build.readQueries())).toEqual(plain(next))
+    // the next patch also lists the nodes of the one before
+    const again = build.readQueries()!
+    again.nodes["node-3"] = ["changed", "A"]
+    expect(build.writeNodeChanges(again, ["node-3"])).toBe(true)
+    expect(Object.keys(JSON.parse(fs.readFileSync(patchFile, "utf8")).nodes).sort()).toEqual(
+      ["__proto__", "node-1", "node-2", "node-3"].sort(),
+    )
+    build = openBuildState(dir, "single")
+    expect(plain(build.readQueries())).toEqual(plain(again))
+    // not for a state of another generation (one written after it)
+    const other = { ...sampleState(), generation: "gen-2" }
+    await build.writeQueries(other)
+    expect(fs.existsSync(patchFile)).toBe(false)
+    fs.writeFileSync(
+      patchFile,
+      JSON.stringify({ version: 1, generation: "gen-1", nodes: { "node-1": ["x", "A"] } }),
+    )
+    expect(plain(openBuildState(dir, "single").readQueries())).toEqual(plain(other))
+    // a broken patch of the state: its node digests are not trusted
+    fs.writeFileSync(patchFile, '{"version":1,"generation":"gen-2","nodes":{"node-1":')
+    expect(openBuildState(dir, "single").readQueries()!.generation).toBeUndefined()
+    fs.writeFileSync(
+      patchFile,
+      JSON.stringify({ version: 1, generation: "gen-2", nodes: { "node-1": "x" } }),
+    )
+    expect(openBuildState(dir, "single").readQueries()!.generation).toBeUndefined()
+    // too many changes, or no generation: the state has to be written
+    const state = openBuildState(dir, "single")
+    const many = Array.from({ length: 5000 }, (_, i) => `node-${i}`)
+    expect(state.writeNodeChanges(sampleState(), many)).toBe(false)
+    expect(state.writeNodeChanges({ ...sampleState(), generation: undefined }, ["node-1"])).toBe(
+      false,
+    )
+  })
+
+  it("partitioned layout: the changed partitions", async () => {
+    const queriesDir = path.join(dir, "data/query-state")
+    await openBuildState(dir, "partitioned").writeQueries(sampleState())
+    const before = snapshot(queriesDir)
+    const build = openBuildState(dir, "partitioned")
+    const next = build.readQueries()!
+    next.nodes["node-1"] = ["changed", "A"]
+    expect(build.writeNodeChanges(next, ["node-1"])).toBe(true)
+    expect(plain(openBuildState(dir, "partitioned").readQueries())).toEqual(plain(next))
+    const after = snapshot(queriesDir)
+    expect(changed(before, after).sort()).toEqual([
+      "head.json",
+      expect.stringMatching(/^nodes-[0-9a-f]{2}-[0-9a-f]{16}\.json$/),
+    ])
+    expect(removed(before, after)).toHaveLength(1)
+  })
+})
+
 // ---- e2e: the kitchen sink fixture built with the partitioned layout ------------------------------
 
 const fixture = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
@@ -533,8 +605,8 @@ describe("e2e: build state in the partitioned cache layout", () => {
     expect(files.filter((f) => path.basename(f).startsWith(".tmp-"))).toEqual([])
   })
 
-  it("rewrites no state file in an unchanged build (the query state's head only)", async () => {
-    // (but the partition with the SiteBuildMetadata node: its buildTime changes with every build)
+  it("rewrites no state file in an unchanged build (the changed node's partition and the head only)", async () => {
+    // (the partition with the SiteBuildMetadata node: its buildTime changes with every build)
     const before = stateFiles()
     expect(before.size).toBeGreaterThan(10)
     const nodesBefore = nodeStates()
@@ -543,12 +615,13 @@ describe("e2e: build state in the partitioned cache layout", () => {
     expect(queriesRun(out)).toBe(0)
     expect(htmlUnchanged(out)).toBe(6)
     const after = stateFiles()
-    // (the head has the build's generation: a new marker of the persisted nodes)
+    // (no HTML state file: not marked pending either. The head keeps its generation)
     const written = changed(before, after)
     expect(written.sort()).toEqual([
       path.join("data", "query-state", "head.json"),
       expect.stringMatching(/nodes-[0-9a-f]{2}-[0-9a-f]{16}\.json$/),
     ])
+    expect(fs.existsSync(path.join(cacheDir, "html-state/pending.json"))).toBe(false)
     // (only that node changed: other nodes can share its partition, their ids depend on the site's path)
     const nodesAfter = nodeStates()
     const changedNodes = Object.keys(nodesAfter).filter(
@@ -557,6 +630,16 @@ describe("e2e: build state in the partitioned cache layout", () => {
     expect(changedNodes).toEqual(["SiteBuildMetadata"])
     expect(Object.keys(nodesAfter).sort()).toEqual(Object.keys(nodesBefore).sort())
     expect(removed(before, after)).toHaveLength(1)
+    const generation = () =>
+      JSON.parse(fs.readFileSync(path.join(cacheDir, "data/query-state/head.json"), "utf8"))
+        .generation as string
+    const kept = generation()
+    // the next build still trusts the saved node digests, and keeps the state again
+    await tick()
+    const again = buildSite({ LITTLE_GATSBY_VERBOSE: "1" })
+    expect(queriesRun(again)).toBe(0)
+    expect(again).toContain("build state unchanged")
+    expect(generation()).toBe(kept)
   })
 
   it("re-runs only the queries depending on changed nodes and writes few partitions", async () => {

@@ -337,7 +337,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     publicDir,
   })
   for (const page of clean) nextQueries.pages[page.path] = previousQueries!.pages[page.path]!
+  /** page query results recorded in this build (also queries run for a page-data.json that was gone) */
+  let queriesRecorded = 0
   const recordQuery = ([pagePath, r, n, c]: QueryRecord) => {
+    queriesRecorded++
     nextQueries.pages[pagePath] = { q: queryHashes.get(pagePath)!, r, n, c }
   }
   if (previousQueries && reason) reporter.info(`Running all page queries: ${reason}`)
@@ -427,13 +430,24 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
   }
 
-  // From here on pages are written. Until the build succeeds the saved state must not describe the
-  // output: a failed build would leave newer files behind that the next build trusted.
-  // (with every path this build may write: a later successful build cleans up after it)
-  buildState.markHtmlPending(
-    previous,
-    pages.map((p) => p.path),
-  )
+  // Before the first page file is written or removed: until the build succeeds the saved state must
+  // not describe the output, a failed build would leave newer files behind that the next build
+  // trusted. (With every path this build may write: a later successful build cleans up after it.)
+  // Marked when output is about to change, not up front: a build that writes no page leaves the
+  // state as it is (in the single layout marking rewrites the whole file, hundreds of MB for large
+  // sites), and can keep it as it is in the end (see `keepState` below).
+  let htmlPending = false
+  const markHtmlPending = () => {
+    if (htmlPending) return
+    htmlPending = true
+    buildState.markHtmlPending(
+      previous,
+      pages.map((p) => p.path),
+    )
+  }
+  // (query workers render as soon as their queries ran – and they only run with dirty pages, at
+  // least `parallelQueryThreshold` of them: the state is written in the end anyway)
+  if (parallel) markHtmlPending()
   if (previousQueries && dirty.length) {
     // (with the current node digests: the persisted nodes may already be the ones of this build.
     // Without dirty pages the saved state is still true for every page it lists.)
@@ -733,6 +747,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     let status = ""
     if (outdated.length) {
+      markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
       // left – none could start any more – are rendered here, in the main thread)
       const renderPlan =
@@ -794,6 +809,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       if (nextState.pages[oldPath]) continue
       const htmlFile = generateHtmlPath(publicDir, oldPath)
       const pageDataFile = generatePageDataPath(publicDir, oldPath)
+      markHtmlPending()
       if (!current.has(htmlFile)) fs.rmSync(htmlFile, { force: true })
       if (!current.has(pageDataFile)) {
         fs.rmSync(pageDataFile, { force: true })
@@ -803,11 +819,51 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
     }
   }
-  buildState.writeHtml(nextState)
+  /**
+   * Whether the saved state still describes this build but for node digests no page depends on, so
+   * it is kept instead of written again (in the single layout hundreds of MB of JSON for large
+   * sites): no query ran, no page was rendered or removed, the pages, schema and renderer are the
+   * same, and the nodes are the restored ones the saved digests vouch for. Nodes still change in
+   * such a build – SiteBuildMetadata's buildTime with every run, a source plugin's sync state –
+   * their digests are recorded with `writeNodeChanges` (a small patch in the single layout): the
+   * next build reads exactly the state it would have read, a node changing back to a digest saved
+   * before is not mistaken for unchanged.
+   */
+  const keepState = () => {
+    if (htmlPending || buildState.otherLayoutHtml()) return false
+    if (!previous || !previousQueries?.generation || !current.changed) return false
+    if (dirty.length || queriesRecorded || previousQueries.schemaHash !== schemaHash) return false
+    if (rendered || skipped !== pages.length || previous.ssrHash !== setup.ssrHash) return false
+    // the restored nodes' digests updated in place (not all nodes compared: the count matched)
+    if (current.states !== previousQueries.nodes) return false
+    // nodes changed after the digests were taken (e.g. SitePage nodes a query created)
+    if (getNodeChangeCount() !== changesAtSnapshot) return false
+    // the same pages (all of them are clean and skipped: listed in both states)
+    if (
+      Object.keys(previousQueries.pages).length !== pages.length ||
+      Object.keys(previous.pages).length !== pages.length
+    )
+      return false
+    return (
+      !current.changed.nodes.size ||
+      buildState.writeNodeChanges(
+        { ...nextQueries, generation: previousQueries.generation },
+        current.changed.nodes,
+      )
+    )
+  }
+  const stateKept = keepState()
+  if (stateKept) reporter.verbose("build state unchanged but for node digests – not written again")
+  else buildState.writeHtml(nextState)
   // the node digests belong to the nodes persisted at the end of this build – unless nodes changed
-  // after they were taken (then the next build compares all nodes)
-  let generation: string | undefined = takeMaterializedChanges() ? randomUUID() : undefined
-  await buildState.writeQueries({ ...nextQueries, generation })
+  // after they were taken (then the next build compares all nodes). A kept state keeps the
+  // generation it has: the marker written with this build's nodes vouches for it.
+  let generation: string | undefined = stateKept
+    ? previousQueries!.generation
+    : takeMaterializedChanges()
+      ? randomUUID()
+      : undefined
+  if (!stateKept) await buildState.writeQueries({ ...nextQueries, generation })
   writeFileIfChanged(
     path.join(program.cacheDir, "match-paths.json"),
     JSON.stringify(computeMatchPaths()),
@@ -834,7 +890,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   segments.until("postBuild")
 
   if (generation && getNodeChangeCount() !== changesAtSnapshot) {
-    // (e.g. gatsby-plugin-sitemap's query of SitePage nodes)
+    // (e.g. gatsby-plugin-sitemap's query of SitePage nodes. Also when the state was kept above:
+    // it lacks these nodes – written now, under a generation of its own)
+    if (stateKept) generation = randomUUID()
     if (takeMaterializedChanges()) await buildState.writeQueries({ ...nextQueries, generation })
     else {
       generation = undefined
