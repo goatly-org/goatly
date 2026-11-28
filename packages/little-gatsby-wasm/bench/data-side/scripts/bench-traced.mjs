@@ -265,7 +265,14 @@ async function build(site, scenario, runIndex) {
   const exitCode = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [measure, "--json", jsonFile, "--", ...command], {
       cwd: dir,
-      env: { ...process.env, ...env, ...(datastore ? { DATASTORE: datastore } : {}), ...(traceDir ? { LITTLE_GATSBY_GOVERNOR_TRACE: path.join(traceDir, `${name}.governor.csv`) } : {}) },
+      env: {
+        ...process.env,
+        ...env,
+        ...(datastore ? { DATASTORE: datastore } : {}),
+        ...(traceDir
+          ? { LITTLE_GATSBY_GOVERNOR_TRACE: path.join(traceDir, `${name}.governor.csv`) }
+          : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     })
     for (const stream of [child.stdout, child.stderr])
@@ -284,7 +291,10 @@ async function build(site, scenario, runIndex) {
     )
   const measured = JSON.parse(fs.readFileSync(jsonFile, "utf8"))
   if (traceDir) {
-    fs.writeFileSync(path.join(traceDir, `${name}.timeline.json`), JSON.stringify(measured.timeline))
+    fs.writeFileSync(
+      path.join(traceDir, `${name}.timeline.json`),
+      JSON.stringify(measured.timeline),
+    )
     fs.writeFileSync(path.join(traceDir, `${name}.stamped.json`), JSON.stringify(stamped))
   }
   delete measured.timeline

@@ -7,10 +7,28 @@
 
 const DAY: i64 = 86_400_000;
 pub const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-    "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
-pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 const DAYS_IN_MONTH: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// days since 1970-01-01 of a proleptic Gregorian date (month 1-12)
@@ -91,7 +109,15 @@ pub fn parse_canonical(s: &[u8]) -> Option<f64> {
     }
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
     let next_day = h == 24 && mi == 0 && sec == 0 && ms == 0;
-    if mo < 1 || mo > 12 || d < 1 || d > (if mo == 2 && leap { 29 } else { DAYS_IN_MONTH[(mo - 1) as usize] }) {
+    if mo < 1
+        || mo > 12
+        || d < 1
+        || d > (if mo == 2 && leap {
+            29
+        } else {
+            DAYS_IN_MONTH[(mo - 1) as usize]
+        })
+    {
         return Some(f64::NAN);
     }
     if (h > 23 && !next_day) || mi > 59 || sec > 59 {
@@ -320,7 +346,18 @@ pub fn run(program: &[Part], time: f64, out: &mut Vec<u8>) -> bool {
     let mi = t % 60;
     let h = t / 60;
     let (y, m1, d) = civil_from_days(days);
-    let f = F { time, days, y, m: m1 - 1, d, w: weekday_of(days), h, mi, s, ms };
+    let f = F {
+        time,
+        days,
+        y,
+        m: m1 - 1,
+        d,
+        w: weekday_of(days),
+        h,
+        mi,
+        s,
+        ms,
+    };
     let int = |n: i64, out: &mut Vec<u8>| crate::json::push_int(n, out);
     for part in program {
         match part {
@@ -365,7 +402,16 @@ pub fn run(program: &[Part], time: f64, out: &mut Vec<u8>) -> bool {
                 Tok::IsoWeek2 => pad2(iso_week_number(&f), out),
                 Tok::WeekYear => {
                     let w = week_number(&f);
-                    int(if w == 1 && f.m == 11 { f.y + 1 } else if f.m == 0 && w >= 52 { f.y - 1 } else { f.y }, out)
+                    int(
+                        if w == 1 && f.m == 11 {
+                            f.y + 1
+                        } else if f.m == 0 && w >= 52 {
+                            f.y - 1
+                        } else {
+                            f.y
+                        },
+                        out,
+                    )
                 }
                 Tok::IsoWeekYear => int(year_of(iso_thursday(&f)), out),
                 Tok::UnixS => int(f.time.div_euclid(1000), out),
@@ -388,11 +434,17 @@ mod tests {
 
     #[test]
     fn canonical() {
-        assert_eq!(parse_canonical(b"2015-01-01T00:00:00.000Z"), Some(1420070400000.0));
+        assert_eq!(
+            parse_canonical(b"2015-01-01T00:00:00.000Z"),
+            Some(1420070400000.0)
+        );
         assert_eq!(parse_canonical(b"2015-01-01"), Some(1420070400000.0));
         assert_eq!(parse_canonical(b"2015-01-01T10:30"), Some(1420108200000.0));
         assert!(parse_canonical(b"2015-02-30").unwrap().is_nan());
-        assert_eq!(parse_canonical(b"2015-01-01T24:00"), Some(1420070400000.0 + 86400000.0));
+        assert_eq!(
+            parse_canonical(b"2015-01-01T24:00"),
+            Some(1420070400000.0 + 86400000.0)
+        );
         assert_eq!(parse_canonical(b"2015-01-01Z"), None);
         assert_eq!(parse_canonical(b"2015/01/01"), None);
         assert_eq!(parse_canonical(b"20150101"), None);
@@ -410,8 +462,15 @@ mod tests {
             Part::Get(Tok::Yyyy),
         ];
         assert_eq!(fmt(&p, 1420070400000.0), "January 01, 2015");
-        let p = vec![Part::Get(Tok::Do), Part::Lit(b" ".to_vec().into()), Part::Get(Tok::Wd4)];
-        assert_eq!(fmt(&p, 1420070400000.0 + 21.0 * 86400000.0), "22nd Thursday");
+        let p = vec![
+            Part::Get(Tok::Do),
+            Part::Lit(b" ".to_vec().into()),
+            Part::Get(Tok::Wd4),
+        ];
+        assert_eq!(
+            fmt(&p, 1420070400000.0 + 21.0 * 86400000.0),
+            "22nd Thursday"
+        );
         let mut o = Vec::new();
         assert!(iso_string(1420070400123.0, &mut o));
         assert_eq!(o, b"\"2015-01-01T00:00:00.123Z\"");

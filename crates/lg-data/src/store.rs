@@ -143,7 +143,11 @@ impl Store {
 
     pub fn row_bytes(&self) -> usize {
         self.chunks.iter().map(|c| c.capacity()).sum::<usize>()
-            + self.types.iter().map(|t| t.rows.capacity() * 8 + t.recs.capacity() * 16).sum::<usize>()
+            + self
+                .types
+                .iter()
+                .map(|t| t.rows.capacity() * 8 + t.recs.capacity() * 16)
+                .sum::<usize>()
     }
 }
 
@@ -182,7 +186,14 @@ struct Window {
 
 impl Window {
     fn new(size: usize) -> Window {
-        Window { buf: Vec::new(), start: 0, len: 0, size, read_bytes: 0, read_ms: 0.0 }
+        Window {
+            buf: Vec::new(),
+            start: 0,
+            len: 0,
+            size,
+            read_bytes: 0,
+            read_ms: 0.0,
+        }
     }
     /// reads `need.max(span)` bytes at `off` (span: what the next records of the run need)
     fn fill(&mut self, off: u64, need: usize, span: usize) -> Result<(), String> {
@@ -191,7 +202,8 @@ impl Window {
             self.buf.resize(n, 0);
         }
         let t = now();
-        let got = io::pread(&mut self.buf[..n], off).map_err(|_| format!("read of the data file at {off} failed"))?;
+        let got = io::pread(&mut self.buf[..n], off)
+            .map_err(|_| format!("read of the data file at {off} failed"))?;
         self.read_ms += now() - t;
         self.read_bytes += got as u64;
         self.start = off;
@@ -201,7 +213,8 @@ impl Window {
     /// the whole record at `off`; a refill reads `span` bytes (the records of this type that
     /// follow within a window: a sparse type reads only around its own records)
     fn record(&mut self, off: u64, span: usize) -> Result<&[u8], String> {
-        let inside = |w: &Window, n: usize| off >= w.start && off + n as u64 <= w.start + w.len as u64;
+        let inside =
+            |w: &Window, n: usize| off >= w.start && off + n as u64 <= w.start + w.len as u64;
         if !inside(self, HEADER_BYTES) {
             self.fill(off, HEADER_BYTES, span)?;
         }
@@ -237,7 +250,10 @@ fn span_at(order: &[(u64, u32)], i: usize, window: usize) -> usize {
 pub fn now() -> f64 {
     use std::sync::OnceLock;
     static T0: OnceLock<std::time::Instant> = OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
+    T0.get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0
 }
 
 /// the type config of `lgd_init`
@@ -249,27 +265,55 @@ pub struct TypeConfig {
 
 pub fn parse_config(bytes: &[u8]) -> Result<(Vec<TypeConfig>, usize, usize, usize), String> {
     let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("config: {e}"))?;
-    let types = v.get("types").and_then(|t| t.as_array()).ok_or("config: no types")?;
+    let types = v
+        .get("types")
+        .and_then(|t| t.as_array())
+        .ok_or("config: no types")?;
     let mut out = Vec::new();
     for t in types {
-        let name = t.get("name").and_then(|n| n.as_str()).ok_or("config: a type without name")?;
-        let index = t.get("index").and_then(|n| n.as_u64()).ok_or("config: a type without index")? as u32;
+        let name = t
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or("config: a type without name")?;
+        let index = t
+            .get("index")
+            .and_then(|n| n.as_u64())
+            .ok_or("config: a type without index")? as u32;
         let fields = match t.get("fields") {
             Some(serde_json::Value::Array(a)) => Some(
                 a.iter()
-                    .map(|f| f.as_str().map(|s| s.to_string()).ok_or("config: a field is not a string"))
+                    .map(|f| {
+                        f.as_str()
+                            .map(|s| s.to_string())
+                            .ok_or("config: a field is not a string")
+                    })
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             _ => None,
         };
-        out.push(TypeConfig { name: name.to_string(), index, fields });
+        out.push(TypeConfig {
+            name: name.to_string(),
+            index,
+            fields,
+        });
     }
     let num = |k: &str, d: usize| v.get(k).and_then(|x| x.as_u64()).map_or(d, |x| x as usize);
-    Ok((out, num("coldMinBytes", 512), num("coldSample", 1024), num("windowBytes", 8 << 20)))
+    Ok((
+        out,
+        num("coldMinBytes", 512),
+        num("coldSample", 1024),
+        num("windowBytes", 8 << 20),
+    ))
 }
 
 impl Store {
-    pub fn configure(&mut self, cfg: Vec<TypeConfig>, cold_min: usize, sample: usize, window: usize) {
+    pub fn configure(
+        &mut self,
+        cfg: Vec<TypeConfig>,
+        cold_min: usize,
+        sample: usize,
+        window: usize,
+    ) {
         self.cold_min_bytes = cold_min;
         self.cold_sample = sample;
         self.window_bytes = window.max(1 << 16);
@@ -288,7 +332,12 @@ impl Store {
             let n = fields.as_ref().map_or(0, |f| f.len());
             let field_ix = fields
                 .as_ref()
-                .map(|f| f.iter().enumerate().map(|(i, k)| (k.clone(), i as u16)).collect())
+                .map(|f| {
+                    f.iter()
+                        .enumerate()
+                        .map(|(i, k)| (k.clone(), i as u16))
+                        .collect()
+                })
                 .unwrap_or_default();
             self.types.push(TypeData {
                 name: c.name,
@@ -335,16 +384,27 @@ impl Store {
         }
         let base = self.ids.len() as u32;
         let n = addresses.len();
-        let mut order: Vec<(u64, u32)> =
-            addresses.iter().enumerate().map(|(i, &a)| ((a / 65536.0).floor() as u64, i as u32)).collect();
+        let mut order: Vec<(u64, u32)> = addresses
+            .iter()
+            .enumerate()
+            .map(|(i, &a)| ((a / 65536.0).floor() as u64, i as u32))
+            .collect();
         order.sort_unstable();
         let projected = self.types[ty].fields.is_some();
         let nf = self.types[ty].fields.as_ref().map_or(0, |f| f.len());
         let mut w = Window::new(self.window_bytes);
         // ids, in list order: a pass of their own (the records are read in file order)
         let mut ids: Vec<Option<Box<[u8]>>> = vec![None; n];
-        let mut recs: Vec<(u64, u32)> = if projected { vec![(0, 0); n] } else { Vec::new() };
-        let mut rows: Vec<(u32, u32)> = if projected { vec![(0, 0); n] } else { Vec::new() };
+        let mut recs: Vec<(u64, u32)> = if projected {
+            vec![(0, 0); n]
+        } else {
+            Vec::new()
+        };
+        let mut rows: Vec<(u32, u32)> = if projected {
+            vec![(0, 0); n]
+        } else {
+            Vec::new()
+        };
 
         // (cold detection: the mean size of each field's string values over a sample)
         let mut cold = vec![false; nf];
@@ -398,13 +458,17 @@ impl Store {
             if run_end < i {
                 run_end = i;
             }
-            while run_end + 1 < order.len() && order[run_end + 1].0 < off + (w.size - SLACK) as u64 {
+            while run_end + 1 < order.len() && order[run_end + 1].0 < off + (w.size - SLACK) as u64
+            {
                 run_end += 1;
             }
             let span = (order[run_end].0 - off) as usize + SLACK;
             let rec = w.record(off, span)?;
             if record_type(rec) != type_index {
-                return Err(format!("ingest: the record at {off} is not of type {}", self.types[ty].name));
+                return Err(format!(
+                    "ingest: the record at {off} is not of type {}",
+                    self.types[ty].name
+                ));
             }
             let size = rec.len();
             let (id, data) = record_parts(rec).ok_or("bad record")?;
@@ -474,7 +538,9 @@ impl Store {
 
 /// the field index of each key of a node structure (u16::MAX: not projected)
 fn field_map(field_ix: &HashMap<Box<[u8]>, u16>, keys: &[Box<[u8]>]) -> Vec<u16> {
-    keys.iter().map(|k| field_ix.get(k).copied().unwrap_or(u16::MAX)).collect()
+    keys.iter()
+        .map(|k| field_ix.get(k).copied().unwrap_or(u16::MAX))
+        .collect()
 }
 
 /// decodes a node's projected fields into `vals`; `slots[f]` = the byte range of field f's value

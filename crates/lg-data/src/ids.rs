@@ -70,7 +70,8 @@ fn hash_bytes(s: &[u8]) -> u64 {
 }
 
 fn hash_uuid(u: &[u8; 16]) -> u64 {
-    mix(u64::from_le_bytes(u[..8].try_into().unwrap()) ^ mix(u64::from_le_bytes(u[8..].try_into().unwrap())))
+    mix(u64::from_le_bytes(u[..8].try_into().unwrap())
+        ^ mix(u64::from_le_bytes(u[8..].try_into().unwrap())))
 }
 
 pub enum Key<'a> {
@@ -109,7 +110,11 @@ impl Ids {
     }
 
     pub fn bytes(&self) -> usize {
-        self.refs.capacity() * 4 + self.uuids.capacity() * 16 + self.strs.capacity() * 8 + self.arena.capacity() + self.slots.len() * 4
+        self.refs.capacity() * 4
+            + self.uuids.capacity() * 16
+            + self.strs.capacity() * 8
+            + self.arena.capacity()
+            + self.slots.len() * 4
     }
 
     fn hash(&self, ord: u32) -> u64 {
@@ -243,7 +248,13 @@ mod tests {
     fn table() {
         let mut t = Ids::with_capacity(4);
         let ids: Vec<String> = (0..5000)
-            .map(|i| if i % 2 == 0 { format!("{:08x}-0000-4000-8000-{:012x}", i, i * 7) } else { format!("node-{i}") })
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("{:08x}-0000-4000-8000-{:012x}", i, i * 7)
+                } else {
+                    format!("node-{i}")
+                }
+            })
             .collect();
         for id in &ids {
             assert!(t.push(id.as_bytes()));

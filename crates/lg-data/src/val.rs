@@ -234,7 +234,22 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut b = Vec::new();
-        for x in [0.0, 1.0, 127.0, 128.0, -1.0, -32.0, -33.0, -129.0, 40000.0, -40000.0, 3e9, 1.5, -0.0, 2f64.powi(60)] {
+        for x in [
+            0.0,
+            1.0,
+            127.0,
+            128.0,
+            -1.0,
+            -32.0,
+            -33.0,
+            -129.0,
+            40000.0,
+            -40000.0,
+            3e9,
+            1.5,
+            -0.0,
+            2f64.powi(60),
+        ] {
             write_num(x, &mut b);
         }
         write_str(b"hi", &mut b);
@@ -245,7 +260,9 @@ mod tests {
         b.extend_from_slice(&UNDEF);
         b.extend_from_slice(&COLD);
         let mut p = 0;
-        for x in [0.0, 1.0, 127.0, 128.0, -1.0, -32.0, -33.0, -129.0, 40000.0, -40000.0, 3e9, 1.5] {
+        for x in [
+            0.0, 1.0, 127.0, 128.0, -1.0, -32.0, -33.0, -129.0, 40000.0, -40000.0, 3e9, 1.5,
+        ] {
             assert_eq!(read(&b, &mut p), V::Num(x));
         }
         match read(&b, &mut p) {

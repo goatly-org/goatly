@@ -30,8 +30,21 @@ pub mod reason {
     pub const UNRENDERABLE: u8 = 13;
     pub const INPUT: u8 = 14;
     pub const NAMES: [&str; 15] = [
-        "ok", "not-ready", "no-plan", "vars", "non-null", "shape", "leaf", "date", "link", "filter",
-        "pagination", "find-one", "cold-read", "unrenderable", "input",
+        "ok",
+        "not-ready",
+        "no-plan",
+        "vars",
+        "non-null",
+        "shape",
+        "leaf",
+        "date",
+        "link",
+        "filter",
+        "pagination",
+        "find-one",
+        "cold-read",
+        "unrenderable",
+        "input",
     ];
 }
 
@@ -48,11 +61,19 @@ enum Var {
 /// GraphQL input coercion of a variable value (built-in scalars and lists of them)
 fn coerce(v: &Value, t: &GqlType) -> Result<Value, ()> {
     if v.is_null() {
-        return if t.non_null() { Err(()) } else { Ok(Value::Null) };
+        return if t.non_null() {
+            Err(())
+        } else {
+            Ok(Value::Null)
+        };
     }
     match t {
         GqlType::List(item, _) => match v {
-            Value::Array(a) => Ok(Value::Array(a.iter().map(|x| coerce(x, item)).collect::<Result<_, _>>()?)),
+            Value::Array(a) => Ok(Value::Array(
+                a.iter()
+                    .map(|x| coerce(x, item))
+                    .collect::<Result<_, _>>()?,
+            )),
             _ => Ok(Value::Array(vec![coerce(v, item)?])),
         },
         GqlType::Named(s, _) => match (s, v) {
@@ -92,7 +113,10 @@ enum Got<'a> {
 #[derive(Clone, Copy)]
 enum Src<'a> {
     Root,
-    Node { ty: usize, pos: u32 },
+    Node {
+        ty: usize,
+        pos: u32,
+    },
     /// a nested object: its bytes, where its values start, its shape
     Obj(&'a [u8], usize, u32),
 }
@@ -146,7 +170,16 @@ pub struct Done {
 
 impl<'s> Page<'s> {
     pub fn new(st: &'s Store, plan: &'s Plan) -> Self {
-        Page { st, plan, vars: Vec::new(), out: Vec::new(), nodes: Vec::new(), missing: Vec::new(), conns: Vec::new(), mats: Vec::new() }
+        Page {
+            st,
+            plan,
+            vars: Vec::new(),
+            out: Vec::new(),
+            nodes: Vec::new(),
+            missing: Vec::new(),
+            conns: Vec::new(),
+            mats: Vec::new(),
+        }
     }
 
     fn reset(&mut self) {
@@ -159,7 +192,11 @@ impl<'s> Page<'s> {
     }
 
     fn set_vars(&mut self, json: &[u8]) -> R<()> {
-        let v: Value = if json.is_empty() { Value::Object(Default::default()) } else { serde_json::from_slice(json).map_err(|_| Fb(reason::INPUT))? };
+        let v: Value = if json.is_empty() {
+            Value::Object(Default::default())
+        } else {
+            serde_json::from_slice(json).map_err(|_| Fb(reason::INPUT))?
+        };
         let obj = v.as_object().ok_or(Fb(reason::INPUT))?;
         for d in &self.plan.vars {
             let var = match obj.get(&d.name) {
@@ -182,12 +219,12 @@ impl<'s> Page<'s> {
         let plan = self.plan;
         self.sel(Src::Root, &plan.root)?;
         let data = std::mem::take(&mut self.out);
-        let (n, c) = self.deps();
+        let (n, c) = self.deps()?;
         Ok(Done { data, n, c })
     }
 
     /// `serializeDependencies(deps, nodeTypeOf)`, `\n`-joined
-    fn deps(&mut self) -> (Vec<u8>, Vec<u8>) {
+    fn deps(&mut self) -> R<(Vec<u8>, Vec<u8>)> {
         let st = self.st;
         let mut big = false;
         let mut conns = std::mem::take(&mut self.conns);
@@ -214,13 +251,13 @@ impl<'s> Page<'s> {
             let mut ids: Vec<Vec<u8>> = self.nodes.iter().map(|&o| st.ids.text(o)).collect();
             ids.append(&mut missing);
             ids.sort_by(|a, b| json::cmp_utf16(a, b));
-            join(&ids, &mut n);
+            join(&ids, &mut n)?;
         } else {
             for &o in &self.nodes {
                 conns.push(st.type_of(o));
             }
             missing.sort_by(|a, b| json::cmp_utf16(a, b));
-            join(&missing, &mut n);
+            join(&missing, &mut n)?;
         }
         conns.sort_unstable();
         conns.dedup();
@@ -234,7 +271,7 @@ impl<'s> Page<'s> {
             }
             c.extend_from_slice(x);
         }
-        (n, c)
+        Ok((n, c))
     }
 
     fn arg(&self, a: &Arg) -> Option<Value> {
@@ -244,7 +281,12 @@ impl<'s> Page<'s> {
                 Var::Absent => None,
                 Var::Val(v) => Some(v.clone()),
             },
-            Arg::List(items) => Some(Value::Array(items.iter().map(|i| self.arg(i).unwrap_or(Value::Null)).collect())),
+            Arg::List(items) => Some(Value::Array(
+                items
+                    .iter()
+                    .map(|i| self.arg(i).unwrap_or(Value::Null))
+                    .collect(),
+            )),
         }
     }
 
@@ -276,7 +318,10 @@ impl<'s> Page<'s> {
                     let p = st.field_at(row, k);
                     let mut q = p;
                     match val::read(row, &mut q) {
-                        V::Cold => st.read_cold(ty, pos, k).map(Got::O).map_err(|_| Fb(reason::COLD_READ)),
+                        V::Cold => st
+                            .read_cold(ty, pos, k)
+                            .map(Got::O)
+                            .map_err(|_| Fb(reason::COLD_READ)),
                         V::Unrend => Err(Fb(reason::UNRENDERABLE)),
                         _ => Ok(Got::B(row, p)),
                     }
@@ -321,7 +366,11 @@ impl<'s> Page<'s> {
                 self.out.extend_from_slice(name);
                 Ok(())
             }
-            Op::Leaf { field, scalar, shape } => {
+            Op::Leaf {
+                field,
+                scalar,
+                shape,
+            } => {
                 let g = self.get(src, &field.name, field.slot)?;
                 let (b, p) = match &g {
                     Got::B(b, p) => (*b, *p),
@@ -329,7 +378,11 @@ impl<'s> Page<'s> {
                 };
                 self.value(b, p, *shape, &Item::Leaf(*scalar))
             }
-            Op::Date { field, program, shape } => {
+            Op::Date {
+                field,
+                program,
+                shape,
+            } => {
                 let g = self.get(src, &field.name, field.slot)?;
                 let (b, p) = match &g {
                     Got::B(b, p) => (*b, *p),
@@ -345,7 +398,13 @@ impl<'s> Page<'s> {
                 };
                 self.value(b, p, *shape, &Item::Obj(sel))
             }
-            Op::Link { field, target_ix, sel, shape, .. } => {
+            Op::Link {
+                field,
+                target_ix,
+                sel,
+                shape,
+                ..
+            } => {
                 let g = self.get(src, &field.name, field.slot)?;
                 let (b, p) = match &g {
                     Got::B(b, p) => (*b, *p),
@@ -353,7 +412,13 @@ impl<'s> Page<'s> {
                 };
                 self.link(b, p, *target_ix, sel, *shape)
             }
-            Op::FindOne { ty_ix, id, sel, non_null, .. } => {
+            Op::FindOne {
+                ty_ix,
+                id,
+                sel,
+                non_null,
+                ..
+            } => {
                 let id = match self.arg(id) {
                     Some(Value::String(s)) => s,
                     _ => return Err(Fb(reason::FIND_ONE)),
@@ -363,7 +428,13 @@ impl<'s> Page<'s> {
                 if o != NONE && st.type_of(o) == *ty_ix {
                     self.nodes.push(o);
                     let base = st.types[*ty_ix].base;
-                    self.sel(Src::Node { ty: *ty_ix, pos: o - base }, sel)
+                    self.sel(
+                        Src::Node {
+                            ty: *ty_ix,
+                            pos: o - base,
+                        },
+                        sel,
+                    )
                 } else {
                     self.conns.push(*ty_ix);
                     if *non_null {
@@ -373,7 +444,22 @@ impl<'s> Page<'s> {
                     Ok(())
                 }
             }
-            Op::FindMany { ty_ix, filter, order, skip, limit, sel, .. } => self.find_many(*ty_ix, filter.as_ref(), *order, skip.as_ref(), limit.as_ref(), sel),
+            Op::FindMany {
+                ty_ix,
+                filter,
+                order,
+                skip,
+                limit,
+                sel,
+                ..
+            } => self.find_many(
+                *ty_ix,
+                filter.as_ref(),
+                *order,
+                skip.as_ref(),
+                limit.as_ref(),
+                sel,
+            ),
         }
     }
 
@@ -396,7 +482,9 @@ impl<'s> Page<'s> {
                 self.item(b, p, item)
             }
             Some(item_nn) => {
-                let V::Arr(n) = v else { return Err(Fb(reason::SHAPE)) };
+                let V::Arr(n) = v else {
+                    return Err(Fb(reason::SHAPE));
+                };
                 let st = self.st;
                 let sl = |s: u32| st.shape_len(s);
                 self.out.push(b'[');
@@ -461,15 +549,25 @@ impl<'s> Page<'s> {
         let bad = Err(Fb(reason::LEAF));
         match (s, v) {
             (Scalar::String | Scalar::Id | Scalar::Date, V::Str(x)) => json::escape_str(x, out),
-            (Scalar::String, V::Bool(x)) => out.extend_from_slice(if x { b"\"true\"" } else { b"\"false\"" }),
-            (Scalar::String | Scalar::Date, V::Num(x)) if x.is_finite() => json::number_string(x, out),
-            (Scalar::Id, V::Num(x)) if x.is_finite() && x.fract() == 0.0 => json::number_string(x, out),
-            (Scalar::Int, V::Num(x)) if x.fract() == 0.0 && (-2147483648.0..=2147483647.0).contains(&x) => {
+            (Scalar::String, V::Bool(x)) => {
+                out.extend_from_slice(if x { b"\"true\"" } else { b"\"false\"" })
+            }
+            (Scalar::String | Scalar::Date, V::Num(x)) if x.is_finite() => {
+                json::number_string(x, out)
+            }
+            (Scalar::Id, V::Num(x)) if x.is_finite() && x.fract() == 0.0 => {
+                json::number_string(x, out)
+            }
+            (Scalar::Int, V::Num(x))
+                if x.fract() == 0.0 && (-2147483648.0..=2147483647.0).contains(&x) =>
+            {
                 json::push_int(x as i64, out)
             }
             (Scalar::Float, V::Num(x)) if x.is_finite() => json::number_to_string(x, out),
             (Scalar::Int | Scalar::Float, V::Bool(x)) => out.push(if x { b'1' } else { b'0' }),
-            (Scalar::Boolean, V::Bool(x)) => out.extend_from_slice(if x { b"true" } else { b"false" }),
+            (Scalar::Boolean, V::Bool(x)) => {
+                out.extend_from_slice(if x { b"true" } else { b"false" })
+            }
             (Scalar::Date, V::Date(ms)) => {
                 if !date::iso_string(ms, out) {
                     return bad;
@@ -493,10 +591,18 @@ impl<'s> Page<'s> {
         }
         match shape.list {
             None => {
-                let V::Str(id) = v else { return Err(Fb(reason::LINK)) };
+                let V::Str(id) = v else {
+                    return Err(Fb(reason::LINK));
+                };
                 let o = if id.is_empty() { NONE } else { self.dep(id) };
                 if o != NONE && st.type_of(o) == target {
-                    self.sel(Src::Node { ty: target, pos: o - st.types[target].base }, sel)
+                    self.sel(
+                        Src::Node {
+                            ty: target,
+                            pos: o - st.types[target].base,
+                        },
+                        sel,
+                    )
                 } else if shape.non_null {
                     Err(Fb(reason::NON_NULL))
                 } else {
@@ -505,11 +611,15 @@ impl<'s> Page<'s> {
                 }
             }
             Some(_) => {
-                let V::Arr(n) = v else { return Err(Fb(reason::LINK)) };
+                let V::Arr(n) = v else {
+                    return Err(Fb(reason::LINK));
+                };
                 self.out.push(b'[');
                 let mut first = true;
                 for _ in 0..n {
-                    let V::Str(id) = val::read(b, &mut q) else { return Err(Fb(reason::LINK)) };
+                    let V::Str(id) = val::read(b, &mut q) else {
+                        return Err(Fb(reason::LINK));
+                    };
                     if id.is_empty() {
                         continue;
                     }
@@ -519,7 +629,13 @@ impl<'s> Page<'s> {
                             self.out.push(b',');
                         }
                         first = false;
-                        self.sel(Src::Node { ty: target, pos: o - st.types[target].base }, sel)?;
+                        self.sel(
+                            Src::Node {
+                                ty: target,
+                                pos: o - st.types[target].base,
+                            },
+                            sel,
+                        )?;
                     }
                 }
                 self.out.push(b']');
@@ -532,7 +648,9 @@ impl<'s> Page<'s> {
         let key = |x: &Value| -> R<Key> {
             match x {
                 Value::String(s) => Ok(Key::Str(s.as_bytes().into())),
-                Value::Number(n) => Key::num(n.as_f64().ok_or(Fb(reason::FILTER))?).ok_or(Fb(reason::FILTER)),
+                Value::Number(n) => {
+                    Key::num(n.as_f64().ok_or(Fb(reason::FILTER))?).ok_or(Fb(reason::FILTER))
+                }
                 Value::Bool(b) => Ok(Key::Bool(*b)),
                 _ => Err(Fb(reason::FILTER)),
             }
@@ -578,7 +696,9 @@ impl<'s> Page<'s> {
                 Some(o) => Cands::Slice(&st.index.orders[o].order),
                 None => Cands::All(count),
             },
-            Some(Filter::Own { op, value, index, .. }) => {
+            Some(Filter::Own {
+                op, value, index, ..
+            }) => {
                 let keys = Self::filter_keys(self.arg(value), *op)?;
                 let post = &st.index.postings[*index];
                 let lists: Vec<&[u32]> = keys.iter().map(|k| post.get(k)).collect();
@@ -629,7 +749,13 @@ impl<'s> Page<'s> {
                         if k > skip_n {
                             self.out.push(b',');
                         }
-                        self.sel(Src::Node { ty, pos: cands.at(k) }, s)?;
+                        self.sel(
+                            Src::Node {
+                                ty,
+                                pos: cands.at(k),
+                            },
+                            s,
+                        )?;
                     }
                     self.out.push(b']');
                 }
@@ -640,11 +766,16 @@ impl<'s> Page<'s> {
     }
 }
 
-fn join(items: &[Vec<u8>], out: &mut Vec<u8>) {
+/// `\n`-joined; an id containing `\n` can't cross the boundary, so the page runs in JS
+fn join(items: &[Vec<u8>], out: &mut Vec<u8>) -> R<()> {
     for (i, x) in items.iter().enumerate() {
+        if x.contains(&b'\n') {
+            return Err(Fb(reason::SHAPE));
+        }
         if i > 0 {
             out.push(b'\n');
         }
         out.extend_from_slice(x);
     }
+    Ok(())
 }

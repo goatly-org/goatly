@@ -1,618 +1,618 @@
 {
- "400k-off-r1": {
-  "cold": {
-   "wall": 183.77,
-   "pss": 3077,
-   "anon": 3048,
-   "pagePhase": 155.488,
-   "pageDetail": "400001/400001 2572.55/s - 3 workers, 400001 queries",
-   "queries": 152.065,
-   "queriesDetail": "400001 queries, workers busy 44.604s in total",
-   "done": "400001 pages 183.41s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2502 MB (--max-old-space-size)"
-   ],
-   "peakAt": 181.1,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 411,
-    "1": 287,
-    "2": 418
-   },
-   "workerHeapSumMax": 1079,
-   "maxWorkers": 3
+  "400k-off-r1": {
+    "cold": {
+      "wall": 183.77,
+      "pss": 3077,
+      "anon": 3048,
+      "pagePhase": 155.488,
+      "pageDetail": "400001/400001 2572.55/s - 3 workers, 400001 queries",
+      "queries": 152.065,
+      "queriesDetail": "400001 queries, workers busy 44.604s in total",
+      "done": "400001 pages 183.41s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2502 MB (--max-old-space-size)"
+      ],
+      "peakAt": 181.1,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 411,
+        "1": 287,
+        "2": 418
+      },
+      "workerHeapSumMax": 1079,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 29.65,
+      "pss": 1601,
+      "anon": 1568,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 29.22s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 29,
+      "peakPhase": "onPostBuild"
+    },
+    "post": {
+      "wall": 43.52,
+      "pss": 2580,
+      "anon": 2547,
+      "pagePhase": 11.427,
+      "pageDetail": "400001/400001 35005.84/s - 3 workers, 19068 queries, 400000 unchanged",
+      "queries": 8.567,
+      "queriesDetail": "19068 queries, workers busy 17.567s in total",
+      "done": "400001 pages 43.12s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 1950 MB (--max-old-space-size)"
+      ],
+      "peakAt": 37.9,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 328,
+        "1": 322,
+        "2": 328
+      },
+      "workerHeapSumMax": 968,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 121,
+      "pss": 1769,
+      "anon": 1736,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 120.58s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 1909 MB (--max-old-space-size)"
+      ],
+      "peakAt": 120.4,
+      "peakPhase": "onPostBuild"
+    }
   },
-  "warm": {
-   "wall": 29.65,
-   "pss": 1601,
-   "anon": 1568,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 29.22s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 29,
-   "peakPhase": "onPostBuild"
+  "100k-off-r1": {
+    "cold": {
+      "wall": 44.54,
+      "pss": 1365,
+      "anon": 1330,
+      "pagePhase": 37.472,
+      "pageDetail": "100003/100003 2668.76/s - 3 workers, 100003 queries",
+      "queries": 36.112,
+      "queriesDetail": "100003 queries, workers busy 9.674s in total",
+      "done": "100003 pages 44.23s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2855 MB (--max-old-space-size)"
+      ],
+      "peakAt": 43.8,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 219,
+        "1": 225,
+        "2": 228
+      },
+      "workerHeapSumMax": 631,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 7.71,
+      "pss": 611,
+      "anon": 578,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 7.38s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 7.7,
+      "peakPhase": "onPostBuild"
+    },
+    "post": {
+      "wall": 11.57,
+      "pss": 1266,
+      "anon": 1232,
+      "pagePhase": 3.555,
+      "pageDetail": "100003/100003 28133.86/s - 3 workers, 4782 queries, 100002 unchanged",
+      "queries": 2.165,
+      "queriesDetail": "4782 queries, workers busy 5.843s in total",
+      "done": "100003 pages 11.22s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2709 MB (--max-old-space-size)"
+      ],
+      "peakAt": 10.5,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 209,
+        "1": 212,
+        "2": 182
+      },
+      "workerHeapSumMax": 603,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 27.24,
+      "pss": 777,
+      "anon": 744,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 26.87s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2666 MB (--max-old-space-size)"
+      ],
+      "peakAt": 20.2,
+      "peakPhase": "build static HTML for pages"
+    }
   },
-  "post": {
-   "wall": 43.52,
-   "pss": 2580,
-   "anon": 2547,
-   "pagePhase": 11.427,
-   "pageDetail": "400001/400001 35005.84/s - 3 workers, 19068 queries, 400000 unchanged",
-   "queries": 8.567,
-   "queriesDetail": "19068 queries, workers busy 17.567s in total",
-   "done": "400001 pages 43.12s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 1950 MB (--max-old-space-size)"
-   ],
-   "peakAt": 37.9,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 328,
-    "1": 322,
-    "2": 328
-   },
-   "workerHeapSumMax": 968,
-   "maxWorkers": 3
+  "100k-off-r2": {
+    "cold": {
+      "wall": 52.98,
+      "pss": 1403,
+      "anon": 1369,
+      "pagePhase": 45.727,
+      "pageDetail": "100003/100003 2186.96/s - 3 workers, 100003 queries",
+      "queries": 43.955,
+      "queriesDetail": "100003 queries, workers busy 12.114s in total",
+      "done": "100003 pages 52.63s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2899 MB (--max-old-space-size)"
+      ],
+      "peakAt": 51.8,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 226,
+        "1": 226,
+        "2": 242
+      },
+      "workerHeapSumMax": 636,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 9.14,
+      "pss": 595,
+      "anon": 562,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 8.78s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 8.7,
+      "peakPhase": "onPostBuild"
+    },
+    "post": {
+      "wall": 13.12,
+      "pss": 1284,
+      "anon": 1255,
+      "pagePhase": 4.313,
+      "pageDetail": "100003/100003 23188.47/s - 3 workers, 4782 queries, 100002 unchanged",
+      "queries": 2.539,
+      "queriesDetail": "4782 queries, workers busy 6.901s in total",
+      "done": "100003 pages 12.67s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2742 MB (--max-old-space-size)"
+      ],
+      "peakAt": 11.8,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 190,
+        "1": 222,
+        "2": 202
+      },
+      "workerHeapSumMax": 612,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 33.68,
+      "pss": 790,
+      "anon": 757,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 33.22s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2698 MB (--max-old-space-size)"
+      ],
+      "peakAt": 32.4,
+      "peakPhase": "build static HTML for pages"
+    }
   },
-  "template": {
-   "wall": 121,
-   "pss": 1769,
-   "anon": 1736,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 120.58s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 1909 MB (--max-old-space-size)"
-   ],
-   "peakAt": 120.4,
-   "peakPhase": "onPostBuild"
+  "400k-off-r2": {
+    "cold": {
+      "wall": 188.98,
+      "pss": 2709,
+      "anon": 2674,
+      "pagePhase": 160.765,
+      "pageDetail": "400001/400001 2488.12/s - 3 workers, 400001 queries",
+      "queries": 157.13,
+      "queriesDetail": "400001 queries, workers busy 36.842s in total",
+      "done": "400001 pages 188.52s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2535 MB (--max-old-space-size)"
+      ],
+      "peakAt": 185.7,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 295,
+        "1": 485,
+        "2": 295
+      },
+      "workerHeapSumMax": 943,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 28.28,
+      "pss": 1629,
+      "anon": 1596,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 27.92s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 27.9,
+      "peakPhase": "Done building 400001 pages in 27.92s (node 22.23.5)"
+    },
+    "post": {
+      "wall": 42.24,
+      "pss": 2478,
+      "anon": 2453,
+      "pagePhase": 11.084,
+      "pageDetail": "400001/400001 36089.00/s - 3 workers, 19068 queries, 400000 unchanged",
+      "queries": 8.283,
+      "queriesDetail": "19068 queries, workers busy 15.948s in total",
+      "done": "400001 pages 41.87s",
+      "wasm": [],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 1915 MB (--max-old-space-size)"
+      ],
+      "peakAt": 36.5,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 350,
+        "1": 316,
+        "2": 303
+      },
+      "workerHeapSumMax": 838,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 134.88,
+      "pss": 1772,
+      "anon": 1740,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 134.48s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 1954 MB (--max-old-space-size)"
+      ],
+      "peakAt": 134.3,
+      "peakPhase": "onPostBuild"
+    }
+  },
+  "400k-on-r1": {
+    "cold": {
+      "wall": 162.9,
+      "pss": 1811,
+      "anon": 1777,
+      "pagePhase": 133.557,
+      "pageDetail": "400001/400001 2994.98/s - 3 workers, 400001 queries",
+      "queries": 129.719,
+      "queriesDetail": "400001 queries, workers busy 6.904s in total",
+      "done": "400001 pages 162.53s",
+      "wasm": [
+        "verbose wasm-data: store of 380939 nodes built in 1.44s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":558.0410669999893,\"index\":294.9466510000002,\"orders\":211.3777140000002,\"postings\":82.89045699999997,\"read\":131.68534500000018,\"refs\":0})",
+        "info wasm-data: 399999 pages in WASM (4.78s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2521 MB (--max-old-space-size)"
+      ],
+      "peakAt": 160.6,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 136,
+        "1": 139,
+        "2": 141
+      },
+      "workerHeapSumMax": 403,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 29.7,
+      "pss": 1660,
+      "anon": 1627,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 29.29s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 29.5,
+      "peakPhase": "Done building 400001 pages in 29.29s (node 22.23.5)"
+    },
+    "post": {
+      "wall": 40.78,
+      "pss": 2049,
+      "anon": 2016,
+      "pagePhase": 7.39,
+      "pageDetail": "400001/400001 54130.05/s - 3 workers, 19068 queries, 400000 unchanged",
+      "queries": 0.454,
+      "queriesDetail": "19068 queries, workers busy 0.847s in total",
+      "done": "400001 pages 40.39s",
+      "wasm": [
+        "verbose wasm-data: store of 380939 nodes built in 2.09s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":747.53696299989,\"index\":468.520761,\"orders\":345.5777260000002,\"postings\":121.76952400000005,\"read\":139.23448799999966,\"refs\":0})",
+        "info wasm-data: 19068 pages in WASM (0.60s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2004 MB (--max-old-space-size)"
+      ],
+      "peakAt": 40.2,
+      "peakPhase": "onPostBuild",
+      "workerHeapMax": {
+        "0": 114,
+        "1": 113,
+        "2": 105
+      },
+      "workerHeapSumMax": 330,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 134.2,
+      "pss": 1767,
+      "anon": 1734,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 133.79s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2010 MB (--max-old-space-size)"
+      ],
+      "peakAt": 133.6,
+      "peakPhase": "onPostBuild"
+    }
+  },
+  "100k-on-r1": {
+    "cold": {
+      "wall": 49.36,
+      "pss": 826,
+      "anon": 791,
+      "pagePhase": 41.595,
+      "pageDetail": "100003/100003 2404.23/s - 3 workers, 100003 queries",
+      "queries": 40.048,
+      "queriesDetail": "100003 queries, workers busy 2.016s in total",
+      "done": "100003 pages 48.98s",
+      "wasm": [
+        "verbose wasm-data: store of 95227 nodes built in 0.63s, 99 MB shared memory, 3 of 3 queries in WASM ({\"decode\":235.3430909999986,\"index\":177.322727,\"orders\":131.96971400000007,\"postings\":44.120041000000015,\"read\":48.43829499999997,\"refs\":0})",
+        "info wasm-data: 100001 pages in WASM (1.39s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2901 MB (--max-old-space-size)"
+      ],
+      "peakAt": 48.7,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 72,
+        "1": 73,
+        "2": 71
+      },
+      "workerHeapSumMax": 196,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 8.46,
+      "pss": 644,
+      "anon": 611,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 8.04s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 8.3,
+      "peakPhase": "onPostBuild"
+    },
+    "post": {
+      "wall": 11.8,
+      "pss": 871,
+      "anon": 837,
+      "pagePhase": 2.012,
+      "pageDetail": "100003/100003 49698.15/s - 3 workers, 4782 queries, 100002 unchanged",
+      "queries": 0.226,
+      "queriesDetail": "4782 queries, workers busy 0.264s in total",
+      "done": "100003 pages 11.30s",
+      "wasm": [
+        "verbose wasm-data: store of 95227 nodes built in 0.48s, 99 MB shared memory, 3 of 3 queries in WASM ({\"decode\":211.0870530000132,\"index\":79.24787700000002,\"orders\":52.38561000000004,\"postings\":25.571876999999972,\"read\":39.541243000000016,\"refs\":0})",
+        "info wasm-data: 4782 pages in WASM (0.17s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2734 MB (--max-old-space-size)"
+      ],
+      "peakAt": 10.6,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 54,
+        "1": 75,
+        "2": 51
+      },
+      "workerHeapSumMax": 179,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 36.15,
+      "pss": 749,
+      "anon": 716,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 35.78s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2698 MB (--max-old-space-size)"
+      ],
+      "peakAt": 27.9,
+      "peakPhase": "build static HTML for pages"
+    }
+  },
+  "100k-on-r2": {
+    "cold": {
+      "wall": 48.52,
+      "pss": 810,
+      "anon": 775,
+      "pagePhase": 40.858,
+      "pageDetail": "100003/100003 2447.56/s - 3 workers, 100003 queries",
+      "queries": 39.29,
+      "queriesDetail": "100003 queries, workers busy 2.020s in total",
+      "done": "100003 pages 48.20s",
+      "wasm": [
+        "verbose wasm-data: store of 95227 nodes built in 0.64s, 91 MB shared memory, 3 of 3 queries in WASM ({\"decode\":234.03660000000866,\"index\":142.22848499999998,\"orders\":101.05714599999999,\"postings\":35.16367600000001,\"read\":50.35893800000002,\"refs\":0})",
+        "info wasm-data: 100001 pages in WASM (1.40s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2899 MB (--max-old-space-size)"
+      ],
+      "peakAt": 32.8,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 70,
+        "1": 71,
+        "2": 72
+      },
+      "workerHeapSumMax": 196,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 8.29,
+      "pss": 614,
+      "anon": 581,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 7.93s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 8.1,
+      "peakPhase": "onPostBuild"
+    },
+    "post": {
+      "wall": 10,
+      "pss": 854,
+      "anon": 821,
+      "pagePhase": 2.009,
+      "pageDetail": "100003/100003 49769.61/s - 3 workers, 4782 queries, 100002 unchanged",
+      "queries": 0.169,
+      "queriesDetail": "4782 queries, workers busy 0.275s in total",
+      "done": "100003 pages 9.62s",
+      "wasm": [
+        "verbose wasm-data: store of 95227 nodes built in 0.55s, 91 MB shared memory, 3 of 3 queries in WASM ({\"decode\":174.47388600000522,\"index\":133.28434899999996,\"orders\":88.01752799999997,\"postings\":44.207067999999936,\"read\":34.127046000000114,\"refs\":0})",
+        "info wasm-data: 4782 pages in WASM (0.19s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2743 MB (--max-old-space-size)"
+      ],
+      "peakAt": 8.9,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 49,
+        "1": 53,
+        "2": 45
+      },
+      "workerHeapSumMax": 143,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 31.74,
+      "pss": 739,
+      "anon": 706,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
+      "done": "100003 pages 31.38s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2714 MB (--max-old-space-size)"
+      ],
+      "peakAt": 30.3,
+      "peakPhase": "build static HTML for pages"
+    }
+  },
+  "400k-on-r2": {
+    "cold": {
+      "wall": 160.57,
+      "pss": 1826,
+      "anon": 1791,
+      "pagePhase": 131.729,
+      "pageDetail": "400001/400001 3036.55/s - 3 workers, 400001 queries",
+      "queries": 127.56,
+      "queriesDetail": "400001 queries, workers busy 7.106s in total",
+      "done": "400001 pages 160.20s",
+      "wasm": [
+        "verbose wasm-data: store of 380939 nodes built in 1.55s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":585.391232000029,\"index\":300.2407370000001,\"orders\":212.31281099999978,\"postings\":87.27491900000018,\"read\":135.79099699999946,\"refs\":0})",
+        "info wasm-data: 399999 pages in WASM (4.91s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 2511 MB (--max-old-space-size)"
+      ],
+      "peakAt": 144.6,
+      "peakPhase": "run page queries and build static HTML",
+      "workerHeapMax": {
+        "0": 140,
+        "1": 136,
+        "2": 140
+      },
+      "workerHeapSumMax": 414,
+      "maxWorkers": 3
+    },
+    "warm": {
+      "wall": 30.69,
+      "pss": 1615,
+      "anon": 1582,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 30.26s",
+      "wasm": [],
+      "workersLines": [],
+      "peakAt": 30.4,
+      "peakPhase": "Done building 400001 pages in 30.26s (node 22.23.5)"
+    },
+    "post": {
+      "wall": 39.03,
+      "pss": 2063,
+      "anon": 2030,
+      "pagePhase": 6.065,
+      "pageDetail": "400001/400001 65951.99/s - 3 workers, 19068 queries, 400000 unchanged",
+      "queries": 0.465,
+      "queriesDetail": "19068 queries, workers busy 0.846s in total",
+      "done": "400001 pages 38.55s",
+      "wasm": [
+        "verbose wasm-data: store of 380939 nodes built in 1.53s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":546.3855150000677,\"index\":272.687052,\"orders\":196.12188300000003,\"postings\":75.68911900000035,\"read\":127.0920469999993,\"refs\":0})",
+        "info wasm-data: 19068 pages in WASM (0.62s in the workers), 0 fallbacks"
+      ],
+      "workersLines": [
+        "verbose query workers: 3, heap limit 8192 MB, budget 1989 MB (--max-old-space-size)"
+      ],
+      "peakAt": 38.3,
+      "peakPhase": "onPostBuild",
+      "workerHeapMax": {
+        "0": 110,
+        "1": 111,
+        "2": 112
+      },
+      "workerHeapSumMax": 332,
+      "maxWorkers": 3
+    },
+    "template": {
+      "wall": 128.33,
+      "pss": 1774,
+      "anon": 1742,
+      "mainQueries": 0,
+      "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
+      "done": "400001 pages 127.91s",
+      "wasm": [],
+      "workersLines": [
+        "verbose render workers: 3, heap limit 8192 MB, budget 2000 MB (--max-old-space-size)"
+      ],
+      "peakAt": 127.8,
+      "peakPhase": "onPostBuild"
+    }
   }
- },
- "100k-off-r1": {
-  "cold": {
-   "wall": 44.54,
-   "pss": 1365,
-   "anon": 1330,
-   "pagePhase": 37.472,
-   "pageDetail": "100003/100003 2668.76/s - 3 workers, 100003 queries",
-   "queries": 36.112,
-   "queriesDetail": "100003 queries, workers busy 9.674s in total",
-   "done": "100003 pages 44.23s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2855 MB (--max-old-space-size)"
-   ],
-   "peakAt": 43.8,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 219,
-    "1": 225,
-    "2": 228
-   },
-   "workerHeapSumMax": 631,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 7.71,
-   "pss": 611,
-   "anon": 578,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 7.38s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 7.7,
-   "peakPhase": "onPostBuild"
-  },
-  "post": {
-   "wall": 11.57,
-   "pss": 1266,
-   "anon": 1232,
-   "pagePhase": 3.555,
-   "pageDetail": "100003/100003 28133.86/s - 3 workers, 4782 queries, 100002 unchanged",
-   "queries": 2.165,
-   "queriesDetail": "4782 queries, workers busy 5.843s in total",
-   "done": "100003 pages 11.22s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2709 MB (--max-old-space-size)"
-   ],
-   "peakAt": 10.5,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 209,
-    "1": 212,
-    "2": 182
-   },
-   "workerHeapSumMax": 603,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 27.24,
-   "pss": 777,
-   "anon": 744,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 26.87s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2666 MB (--max-old-space-size)"
-   ],
-   "peakAt": 20.2,
-   "peakPhase": "build static HTML for pages"
-  }
- },
- "100k-off-r2": {
-  "cold": {
-   "wall": 52.98,
-   "pss": 1403,
-   "anon": 1369,
-   "pagePhase": 45.727,
-   "pageDetail": "100003/100003 2186.96/s - 3 workers, 100003 queries",
-   "queries": 43.955,
-   "queriesDetail": "100003 queries, workers busy 12.114s in total",
-   "done": "100003 pages 52.63s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2899 MB (--max-old-space-size)"
-   ],
-   "peakAt": 51.8,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 226,
-    "1": 226,
-    "2": 242
-   },
-   "workerHeapSumMax": 636,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 9.14,
-   "pss": 595,
-   "anon": 562,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 8.78s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 8.7,
-   "peakPhase": "onPostBuild"
-  },
-  "post": {
-   "wall": 13.12,
-   "pss": 1284,
-   "anon": 1255,
-   "pagePhase": 4.313,
-   "pageDetail": "100003/100003 23188.47/s - 3 workers, 4782 queries, 100002 unchanged",
-   "queries": 2.539,
-   "queriesDetail": "4782 queries, workers busy 6.901s in total",
-   "done": "100003 pages 12.67s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2742 MB (--max-old-space-size)"
-   ],
-   "peakAt": 11.8,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 190,
-    "1": 222,
-    "2": 202
-   },
-   "workerHeapSumMax": 612,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 33.68,
-   "pss": 790,
-   "anon": 757,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 33.22s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2698 MB (--max-old-space-size)"
-   ],
-   "peakAt": 32.4,
-   "peakPhase": "build static HTML for pages"
-  }
- },
- "400k-off-r2": {
-  "cold": {
-   "wall": 188.98,
-   "pss": 2709,
-   "anon": 2674,
-   "pagePhase": 160.765,
-   "pageDetail": "400001/400001 2488.12/s - 3 workers, 400001 queries",
-   "queries": 157.13,
-   "queriesDetail": "400001 queries, workers busy 36.842s in total",
-   "done": "400001 pages 188.52s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2535 MB (--max-old-space-size)"
-   ],
-   "peakAt": 185.7,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 295,
-    "1": 485,
-    "2": 295
-   },
-   "workerHeapSumMax": 943,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 28.28,
-   "pss": 1629,
-   "anon": 1596,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 27.92s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 27.9,
-   "peakPhase": "Done building 400001 pages in 27.92s (node 22.23.5)"
-  },
-  "post": {
-   "wall": 42.24,
-   "pss": 2478,
-   "anon": 2453,
-   "pagePhase": 11.084,
-   "pageDetail": "400001/400001 36089.00/s - 3 workers, 19068 queries, 400000 unchanged",
-   "queries": 8.283,
-   "queriesDetail": "19068 queries, workers busy 15.948s in total",
-   "done": "400001 pages 41.87s",
-   "wasm": [],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 1915 MB (--max-old-space-size)"
-   ],
-   "peakAt": 36.5,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 350,
-    "1": 316,
-    "2": 303
-   },
-   "workerHeapSumMax": 838,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 134.88,
-   "pss": 1772,
-   "anon": 1740,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 134.48s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 1954 MB (--max-old-space-size)"
-   ],
-   "peakAt": 134.3,
-   "peakPhase": "onPostBuild"
-  }
- },
- "400k-on-r1": {
-  "cold": {
-   "wall": 162.9,
-   "pss": 1811,
-   "anon": 1777,
-   "pagePhase": 133.557,
-   "pageDetail": "400001/400001 2994.98/s - 3 workers, 400001 queries",
-   "queries": 129.719,
-   "queriesDetail": "400001 queries, workers busy 6.904s in total",
-   "done": "400001 pages 162.53s",
-   "wasm": [
-    "verbose wasm-data: store of 380939 nodes built in 1.44s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":558.0410669999893,\"index\":294.9466510000002,\"orders\":211.3777140000002,\"postings\":82.89045699999997,\"read\":131.68534500000018,\"refs\":0})",
-    "info wasm-data: 399999 pages in WASM (4.78s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2521 MB (--max-old-space-size)"
-   ],
-   "peakAt": 160.6,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 136,
-    "1": 139,
-    "2": 141
-   },
-   "workerHeapSumMax": 403,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 29.7,
-   "pss": 1660,
-   "anon": 1627,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 29.29s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 29.5,
-   "peakPhase": "Done building 400001 pages in 29.29s (node 22.23.5)"
-  },
-  "post": {
-   "wall": 40.78,
-   "pss": 2049,
-   "anon": 2016,
-   "pagePhase": 7.39,
-   "pageDetail": "400001/400001 54130.05/s - 3 workers, 19068 queries, 400000 unchanged",
-   "queries": 0.454,
-   "queriesDetail": "19068 queries, workers busy 0.847s in total",
-   "done": "400001 pages 40.39s",
-   "wasm": [
-    "verbose wasm-data: store of 380939 nodes built in 2.09s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":747.53696299989,\"index\":468.520761,\"orders\":345.5777260000002,\"postings\":121.76952400000005,\"read\":139.23448799999966,\"refs\":0})",
-    "info wasm-data: 19068 pages in WASM (0.60s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2004 MB (--max-old-space-size)"
-   ],
-   "peakAt": 40.2,
-   "peakPhase": "onPostBuild",
-   "workerHeapMax": {
-    "0": 114,
-    "1": 113,
-    "2": 105
-   },
-   "workerHeapSumMax": 330,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 134.2,
-   "pss": 1767,
-   "anon": 1734,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 133.79s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2010 MB (--max-old-space-size)"
-   ],
-   "peakAt": 133.6,
-   "peakPhase": "onPostBuild"
-  }
- },
- "100k-on-r1": {
-  "cold": {
-   "wall": 49.36,
-   "pss": 826,
-   "anon": 791,
-   "pagePhase": 41.595,
-   "pageDetail": "100003/100003 2404.23/s - 3 workers, 100003 queries",
-   "queries": 40.048,
-   "queriesDetail": "100003 queries, workers busy 2.016s in total",
-   "done": "100003 pages 48.98s",
-   "wasm": [
-    "verbose wasm-data: store of 95227 nodes built in 0.63s, 99 MB shared memory, 3 of 3 queries in WASM ({\"decode\":235.3430909999986,\"index\":177.322727,\"orders\":131.96971400000007,\"postings\":44.120041000000015,\"read\":48.43829499999997,\"refs\":0})",
-    "info wasm-data: 100001 pages in WASM (1.39s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2901 MB (--max-old-space-size)"
-   ],
-   "peakAt": 48.7,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 72,
-    "1": 73,
-    "2": 71
-   },
-   "workerHeapSumMax": 196,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 8.46,
-   "pss": 644,
-   "anon": 611,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 8.04s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 8.3,
-   "peakPhase": "onPostBuild"
-  },
-  "post": {
-   "wall": 11.8,
-   "pss": 871,
-   "anon": 837,
-   "pagePhase": 2.012,
-   "pageDetail": "100003/100003 49698.15/s - 3 workers, 4782 queries, 100002 unchanged",
-   "queries": 0.226,
-   "queriesDetail": "4782 queries, workers busy 0.264s in total",
-   "done": "100003 pages 11.30s",
-   "wasm": [
-    "verbose wasm-data: store of 95227 nodes built in 0.48s, 99 MB shared memory, 3 of 3 queries in WASM ({\"decode\":211.0870530000132,\"index\":79.24787700000002,\"orders\":52.38561000000004,\"postings\":25.571876999999972,\"read\":39.541243000000016,\"refs\":0})",
-    "info wasm-data: 4782 pages in WASM (0.17s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2734 MB (--max-old-space-size)"
-   ],
-   "peakAt": 10.6,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 54,
-    "1": 75,
-    "2": 51
-   },
-   "workerHeapSumMax": 179,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 36.15,
-   "pss": 749,
-   "anon": 716,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 35.78s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2698 MB (--max-old-space-size)"
-   ],
-   "peakAt": 27.9,
-   "peakPhase": "build static HTML for pages"
-  }
- },
- "100k-on-r2": {
-  "cold": {
-   "wall": 48.52,
-   "pss": 810,
-   "anon": 775,
-   "pagePhase": 40.858,
-   "pageDetail": "100003/100003 2447.56/s - 3 workers, 100003 queries",
-   "queries": 39.29,
-   "queriesDetail": "100003 queries, workers busy 2.020s in total",
-   "done": "100003 pages 48.20s",
-   "wasm": [
-    "verbose wasm-data: store of 95227 nodes built in 0.64s, 91 MB shared memory, 3 of 3 queries in WASM ({\"decode\":234.03660000000866,\"index\":142.22848499999998,\"orders\":101.05714599999999,\"postings\":35.16367600000001,\"read\":50.35893800000002,\"refs\":0})",
-    "info wasm-data: 100001 pages in WASM (1.40s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2899 MB (--max-old-space-size)"
-   ],
-   "peakAt": 32.8,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 70,
-    "1": 71,
-    "2": 72
-   },
-   "workerHeapSumMax": 196,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 8.29,
-   "pss": 614,
-   "anon": 581,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 7.93s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 8.1,
-   "peakPhase": "onPostBuild"
-  },
-  "post": {
-   "wall": 10,
-   "pss": 854,
-   "anon": 821,
-   "pagePhase": 2.009,
-   "pageDetail": "100003/100003 49769.61/s - 3 workers, 4782 queries, 100002 unchanged",
-   "queries": 0.169,
-   "queriesDetail": "4782 queries, workers busy 0.275s in total",
-   "done": "100003 pages 9.62s",
-   "wasm": [
-    "verbose wasm-data: store of 95227 nodes built in 0.55s, 91 MB shared memory, 3 of 3 queries in WASM ({\"decode\":174.47388600000522,\"index\":133.28434899999996,\"orders\":88.01752799999997,\"postings\":44.207067999999936,\"read\":34.127046000000114,\"refs\":0})",
-    "info wasm-data: 4782 pages in WASM (0.19s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2743 MB (--max-old-space-size)"
-   ],
-   "peakAt": 8.9,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 49,
-    "1": 53,
-    "2": 45
-   },
-   "workerHeapSumMax": 143,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 31.74,
-   "pss": 739,
-   "anon": 706,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 100003 unchanged",
-   "done": "100003 pages 31.38s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2714 MB (--max-old-space-size)"
-   ],
-   "peakAt": 30.3,
-   "peakPhase": "build static HTML for pages"
-  }
- },
- "400k-on-r2": {
-  "cold": {
-   "wall": 160.57,
-   "pss": 1826,
-   "anon": 1791,
-   "pagePhase": 131.729,
-   "pageDetail": "400001/400001 3036.55/s - 3 workers, 400001 queries",
-   "queries": 127.56,
-   "queriesDetail": "400001 queries, workers busy 7.106s in total",
-   "done": "400001 pages 160.20s",
-   "wasm": [
-    "verbose wasm-data: store of 380939 nodes built in 1.55s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":585.391232000029,\"index\":300.2407370000001,\"orders\":212.31281099999978,\"postings\":87.27491900000018,\"read\":135.79099699999946,\"refs\":0})",
-    "info wasm-data: 399999 pages in WASM (4.91s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 2511 MB (--max-old-space-size)"
-   ],
-   "peakAt": 144.6,
-   "peakPhase": "run page queries and build static HTML",
-   "workerHeapMax": {
-    "0": 140,
-    "1": 136,
-    "2": 140
-   },
-   "workerHeapSumMax": 414,
-   "maxWorkers": 3
-  },
-  "warm": {
-   "wall": 30.69,
-   "pss": 1615,
-   "anon": 1582,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 30.26s",
-   "wasm": [],
-   "workersLines": [],
-   "peakAt": 30.4,
-   "peakPhase": "Done building 400001 pages in 30.26s (node 22.23.5)"
-  },
-  "post": {
-   "wall": 39.03,
-   "pss": 2063,
-   "anon": 2030,
-   "pagePhase": 6.065,
-   "pageDetail": "400001/400001 65951.99/s - 3 workers, 19068 queries, 400000 unchanged",
-   "queries": 0.465,
-   "queriesDetail": "19068 queries, workers busy 0.846s in total",
-   "done": "400001 pages 38.55s",
-   "wasm": [
-    "verbose wasm-data: store of 380939 nodes built in 1.53s, 233 MB shared memory, 3 of 3 queries in WASM ({\"decode\":546.3855150000677,\"index\":272.687052,\"orders\":196.12188300000003,\"postings\":75.68911900000035,\"read\":127.0920469999993,\"refs\":0})",
-    "info wasm-data: 19068 pages in WASM (0.62s in the workers), 0 fallbacks"
-   ],
-   "workersLines": [
-    "verbose query workers: 3, heap limit 8192 MB, budget 1989 MB (--max-old-space-size)"
-   ],
-   "peakAt": 38.3,
-   "peakPhase": "onPostBuild",
-   "workerHeapMax": {
-    "0": 110,
-    "1": 111,
-    "2": 112
-   },
-   "workerHeapSumMax": 332,
-   "maxWorkers": 3
-  },
-  "template": {
-   "wall": 128.33,
-   "pss": 1774,
-   "anon": 1742,
-   "mainQueries": 0,
-   "mainQueriesDetail": "0/0 0.00/s - 400001 unchanged",
-   "done": "400001 pages 127.91s",
-   "wasm": [],
-   "workersLines": [
-    "verbose render workers: 3, heap limit 8192 MB, budget 2000 MB (--max-old-space-size)"
-   ],
-   "peakAt": 127.8,
-   "peakPhase": "onPostBuild"
-  }
- }
 }

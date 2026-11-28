@@ -52,7 +52,9 @@ impl Structures {
     pub fn from_json(bytes: &[u8]) -> R<Structures> {
         let v: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|e| DecodeError(format!("structures: {e}")))?;
-        let arr = v.as_array().ok_or_else(|| DecodeError("structures: not an array".into()))?;
+        let arr = v
+            .as_array()
+            .ok_or_else(|| DecodeError("structures: not an array".into()))?;
         let mut shared = Vec::with_capacity(arr.len());
         for (i, s) in arr.iter().enumerate() {
             // (a hole: msgpackr would find no structure there)
@@ -72,7 +74,15 @@ impl Structures {
                     .collect::<R<Vec<_>>>()?,
                 None => Vec::new(),
             };
-            shared.push(Struct { keys, high: if i >= 32 { Some(((i - 32) >> 5) as u8) } else { None }, hole });
+            shared.push(Struct {
+                keys,
+                high: if i >= 32 {
+                    Some(((i - 32) >> 5) as u8)
+                } else {
+                    None
+                },
+                hole,
+            });
         }
         Ok(Structures { shared })
     }
@@ -124,7 +134,11 @@ impl Shapes {
         self.list[shape as usize].len()
     }
     pub fn bytes(&self) -> usize {
-        self.list.iter().map(|k| 16 + k.iter().map(|k| k.len() + 16).sum::<usize>()).sum::<usize>() * 2
+        self.list
+            .iter()
+            .map(|k| 16 + k.iter().map(|k| k.len() + 16).sum::<usize>())
+            .sum::<usize>()
+            * 2
     }
     /// the shape keys and slots of a structure's keys, in JS key order
     fn order(keys: &[Box<[u8]>]) -> (Vec<Box<[u8]>>, Option<Vec<u32>>) {
@@ -153,7 +167,10 @@ impl Shapes {
         }
         idx.sort_by_key(|e| e.0);
         let ordered: Vec<Box<[u8]>> = idx.into_iter().map(|e| e.1).chain(rest).collect();
-        let slots = keys.iter().map(|k| ordered.iter().position(|o| o == k).unwrap() as u32).collect();
+        let slots = keys
+            .iter()
+            .map(|k| ordered.iter().position(|o| o == k).unwrap() as u32)
+            .collect();
         (ordered, Some(slots))
     }
     fn intern(&mut self, keys: Vec<Box<[u8]>>) -> u32 {
@@ -196,7 +213,11 @@ impl ShapeSink<'_> {
                 None => return err("an object shape the store does not have"),
             },
         };
-        let l = Layout { shape, slots: slots.map(|s| s.into_boxed_slice()), len };
+        let l = Layout {
+            shape,
+            slots: slots.map(|s| s.into_boxed_slice()),
+            len,
+        };
         if let (Some(i), ShapeSink::Intern(s)) = (shared, self) {
             if s.shared.len() <= i {
                 s.shared.resize(i + 1, None);
@@ -265,8 +286,11 @@ pub fn date_ms(d: &[u8]) -> f64 {
             // ((data[0] << 24) is an int32 in JS: it wraps)
             let nanos = (i(0).wrapping_shl(24) as f64) + ((i(1) << 16) + (i(2) << 8) + i(3)) as f64;
             nanos / 1000000.0
-                + ((if d[4] & 0x80 != 0 { -281474976710656.0 } else { 0.0 })
-                    + b(6) * 1099511627776.0
+                + ((if d[4] & 0x80 != 0 {
+                    -281474976710656.0
+                } else {
+                    0.0
+                }) + b(6) * 1099511627776.0
                     + b(7) * 4294967296.0
                     + b(8) * 16777216.0
                     + ((i(9) << 16) + (i(10) << 8) + i(11)) as f64)
@@ -284,7 +308,15 @@ pub fn date_ms(d: &[u8]) -> f64 {
 
 impl<'a, 's> Decoder<'a, 's> {
     pub fn new(b: &'a [u8], st: &'a Structures, shapes: ShapeSink<'s>) -> Self {
-        Decoder { b, p: 0, st, local: HashMap::new(), shapes, unrend: false, refs: HashMap::new() }
+        Decoder {
+            b,
+            p: 0,
+            st,
+            local: HashMap::new(),
+            shapes,
+            unrend: false,
+            refs: HashMap::new(),
+        }
     }
 
     /// starts a node record at `p` (record definitions are scoped to one record)
@@ -339,7 +371,11 @@ impl<'a, 's> Decoder<'a, 's> {
             if hb == 0 {
                 return Ok(low);
             }
-            let id = if low < 32 { -(low + (hb << 5)) } else { low + (hb << 5) };
+            let id = if low < 32 {
+                -(low + (hb << 5))
+            } else {
+                low + (hb << 5)
+            };
             if self.get_struct(id).is_none() {
                 return err(format!("record id {id} is not defined"));
             }
@@ -391,12 +427,26 @@ impl<'a, 's> Decoder<'a, 's> {
         let (id, high) = if two_byte {
             let hb = self.byte()?;
             let h = hb as i32;
-            (if low < 32 { -((h << 5) + low) } else { (h << 5) + low }, Some(hb))
+            (
+                if low < 32 {
+                    -((h << 5) + low)
+                } else {
+                    (h << 5) + low
+                },
+                Some(hb),
+            )
         } else {
             (low, None)
         };
         let keys = self.def_keys()?;
-        self.local.insert(id, Struct { keys, high, hole: false });
+        self.local.insert(
+            id,
+            Struct {
+                keys,
+                high,
+                hole: false,
+            },
+        );
         Ok(id)
     }
 
@@ -447,7 +497,11 @@ impl<'a, 's> Decoder<'a, 's> {
             }
             return Ok(());
         };
-        let cached = if local { None } else { self.shapes.cached(id as usize) };
+        let cached = if local {
+            None
+        } else {
+            self.shapes.cached(id as usize)
+        };
         let l = match cached {
             Some(l) => l,
             None => {
@@ -729,7 +783,16 @@ mod tests {
         // timestamp 64: 1 ms (4000000 << 2... the nanos are the top 30 bits)
         let nanos: u32 = 1_000_000;
         let w = nanos << 2;
-        let d = [(w >> 24) as u8, (w >> 16) as u8, (w >> 8) as u8, w as u8, 0, 0, 0, 0];
+        let d = [
+            (w >> 24) as u8,
+            (w >> 16) as u8,
+            (w >> 8) as u8,
+            w as u8,
+            0,
+            0,
+            0,
+            0,
+        ];
         assert_eq!(date_ms(&d), 1.0);
     }
 
@@ -740,7 +803,10 @@ mod tests {
         assert_eq!(array_index(b"4294967294"), Some(4294967294));
         assert_eq!(array_index(b"4294967295"), None);
         assert_eq!(array_index(b"a"), None);
-        let keys: Vec<Box<[u8]>> = ["b", "2", "a", "1", "b"].iter().map(|k| k.as_bytes().into()).collect();
+        let keys: Vec<Box<[u8]>> = ["b", "2", "a", "1", "b"]
+            .iter()
+            .map(|k| k.as_bytes().into())
+            .collect();
         let (o, s) = Shapes::order(&keys);
         let o: Vec<&[u8]> = o.iter().map(|k| &**k).collect();
         assert_eq!(o, vec![&b"1"[..], b"2", b"b", b"a"]);

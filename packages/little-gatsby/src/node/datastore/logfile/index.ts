@@ -1373,7 +1373,9 @@ export class LogFileDataStore implements DataStore {
         dataPath: string
       }
     | undefined {
-    if (this.segmented || this.dataId === undefined || this.pending.size) return undefined
+    // (also not with changes since the last persist(): the workers load the persisted nodes)
+    if (this.segmented || this.dataId === undefined || this.pending.size || this.dirty)
+      return undefined
     const types: Array<{ name: string; index: number; addresses: Float64Array }> = []
     for (const [name, ids] of this.byType) {
       const index = this.typeIndexes.get(name)

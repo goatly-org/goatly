@@ -173,6 +173,9 @@ export interface BatchResult {
   c: string[]
 }
 
+/** the most bytes each of a thread's input and output buffers keeps between batches */
+const TRIM_BYTES = 8 << 20
+
 function makeRunBatch(x: Exports, mem: Mem) {
   return function runBatch(pages: BatchPage[]): BatchResult[] {
     // input: u32 count, then per page u32 planId | u32 varsLen | vars JSON
@@ -222,6 +225,9 @@ function makeRunBatch(x: Exports, mem: Mem) {
         }
       p += dataLen + nLen + cLen
     }
+    // (results are copied out: a batch that grew the buffers past TRIM_BYTES gives the bytes back,
+    // so a worker that exits, which never frees them, leaves at most that much behind)
+    x.lgd_thread_trim(TRIM_BYTES)
     return results
   }
 }

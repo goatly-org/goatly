@@ -22,7 +22,6 @@ pub mod plan;
 pub mod store;
 pub mod val;
 
-
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

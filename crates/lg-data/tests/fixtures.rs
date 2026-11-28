@@ -15,7 +15,10 @@ fn fixtures() -> PathBuf {
 }
 
 fn hex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
 }
 
 /// the canonical JSON of gen-data-fixtures.mjs `canonical()` for a value in the store encoding
@@ -30,7 +33,11 @@ fn canon(b: &[u8], p: &mut usize, shapes: &Shapes, out: &mut Vec<u8>) {
             if x.is_nan() {
                 out.extend_from_slice(br#"{"$num":"NaN"}"#)
             } else if x.is_infinite() {
-                out.extend_from_slice(if x > 0.0 { br#"{"$num":"Infinity"}"# } else { br#"{"$num":"-Infinity"}"# })
+                out.extend_from_slice(if x > 0.0 {
+                    br#"{"$num":"Infinity"}"#
+                } else {
+                    br#"{"$num":"-Infinity"}"#
+                })
             } else if x == 0.0 && x.is_sign_negative() {
                 out.extend_from_slice(br#"{"$num":"-0"}"#)
             } else {
@@ -70,9 +77,13 @@ fn canon(b: &[u8], p: &mut usize, shapes: &Shapes, out: &mut Vec<u8>) {
 
 #[test]
 fn msgpackr_values() {
-    let f: Value = serde_json::from_slice(&std::fs::read(fixtures().join("values.json")).unwrap()).unwrap();
+    let f: Value =
+        serde_json::from_slice(&std::fs::read(fixtures().join("values.json")).unwrap()).unwrap();
     let st = Structures::from_json(&serde_json::to_vec(&f["structures"]).unwrap()).unwrap();
-    assert!(st.shared.len() > 32, "the fixture should have two-byte record ids");
+    assert!(
+        st.shared.len() > 32,
+        "the fixture should have two-byte record ids"
+    );
     let mut shapes = Shapes::default();
     let mut failures = Vec::new();
     for case in f["cases"].as_array().unwrap() {
@@ -110,7 +121,10 @@ fn msgpackr_values() {
                     failures.push(format!("{name}: unrenderable flag {unrend}"));
                 }
             }
-            (got, want) => failures.push(format!("{name}: decoded {} but expected {want:?}", got.is_some())),
+            (got, want) => failures.push(format!(
+                "{name}: decoded {} but expected {want:?}",
+                got.is_some()
+            )),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -144,14 +158,22 @@ fn long_strings() {
 #[test]
 fn site_parity() {
     let dir = fixtures().join("site");
-    let store: Value = serde_json::from_slice(&std::fs::read(dir.join("store.json")).unwrap()).unwrap();
-    let plans: Value = serde_json::from_slice(&std::fs::read(dir.join("plans.json")).unwrap()).unwrap();
-    let pages: Value = serde_json::from_slice(&std::fs::read(dir.join("pages.json")).unwrap()).unwrap();
+    let store: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("store.json")).unwrap()).unwrap();
+    let plans: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("plans.json")).unwrap()).unwrap();
+    let pages: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("pages.json")).unwrap()).unwrap();
     io::set_native_file(&dir.join("data.bin")).unwrap();
     abi::init(&serde_json::to_vec(&store["config"]).unwrap()).unwrap();
     abi::set_structures(&serde_json::to_vec(&store["structures"]).unwrap()).unwrap();
     for t in store["types"].as_array().unwrap() {
-        let addrs: Vec<f64> = t["addresses"].as_array().unwrap().iter().map(|a| a.as_f64().unwrap()).collect();
+        let addrs: Vec<f64> = t["addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_f64().unwrap())
+            .collect();
         abi::ingest_type(t["index"].as_u64().unwrap() as u32, &addrs).unwrap();
     }
     for (i, p) in plans.as_array().unwrap().iter().enumerate() {
@@ -199,12 +221,18 @@ fn site_parity() {
             (Value::Null, 1) => fallbacks += 1,
             (Value::Null, _) => failures.push(format!("{path}: ok in WASM, errors in JS")),
             (_, 1) if p["mayFallback"].as_bool() == Some(true) => fallbacks += 1,
-            (_, 1) => failures.push(format!("{path}: unexpected fallback (reason {})", out[at - dl - nl - cl - 15])),
+            (_, 1) => failures.push(format!(
+                "{path}: unexpected fallback (reason {})",
+                out[at - dl - nl - cl - 15]
+            )),
             (e, _) => {
                 if e["data"].as_str() != Some(data) {
                     failures.push(format!("{path}: data\n  got  {data}\n  want {}", e["data"]));
                 } else if e["n"].as_str() != Some(n) || e["c"].as_str() != Some(c) {
-                    failures.push(format!("{path}: deps\n  got  {n:?} {c:?}\n  want {} {}", e["n"], e["c"]));
+                    failures.push(format!(
+                        "{path}: deps\n  got  {n:?} {c:?}\n  want {} {}",
+                        e["n"], e["c"]
+                    ));
                 } else {
                     ok += 1;
                 }

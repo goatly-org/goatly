@@ -104,9 +104,20 @@ pub enum FilterOp {
 #[derive(Clone, Debug)]
 pub enum Filter {
     /// eq/in on an own scalar (or list-of-scalar) field
-    Own { field: Box<[u8]>, op: FilterOp, value: Arg, index: usize },
+    Own {
+        field: Box<[u8]>,
+        op: FilterOp,
+        value: Arg,
+        index: usize,
+    },
     /// `{field: {id: {eq}}}` (single link) / `{field: {elemMatch: {id: {eq}}}}` (list link)
-    Link { field: Box<[u8]>, list: bool, target: String, value: Arg, index: usize },
+    Link {
+        field: Box<[u8]>,
+        list: bool,
+        target: String,
+        value: Arg,
+        index: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -120,11 +131,35 @@ pub enum ConnSel {
 pub enum Op {
     /// the `__typename` JSON string
     Typename(Box<[u8]>),
-    Leaf { field: Field, scalar: Scalar, shape: Shape },
-    Date { field: Field, program: Program, shape: Shape },
-    Object { field: Field, sel: Sel, shape: Shape },
-    Link { field: Field, target: String, target_ix: usize, sel: Sel, shape: Shape },
-    FindOne { ty: String, ty_ix: usize, id: Arg, sel: Sel, non_null: bool },
+    Leaf {
+        field: Field,
+        scalar: Scalar,
+        shape: Shape,
+    },
+    Date {
+        field: Field,
+        program: Program,
+        shape: Shape,
+    },
+    Object {
+        field: Field,
+        sel: Sel,
+        shape: Shape,
+    },
+    Link {
+        field: Field,
+        target: String,
+        target_ix: usize,
+        sel: Sel,
+        shape: Shape,
+    },
+    FindOne {
+        ty: String,
+        ty_ix: usize,
+        id: Arg,
+        sel: Sel,
+        non_null: bool,
+    },
     FindMany {
         ty: String,
         ty_ix: usize,
@@ -150,7 +185,9 @@ pub struct Plan {
 type R<T> = Result<T, String>;
 
 fn s<'a>(v: &'a Value, k: &str) -> R<&'a str> {
-    v.get(k).and_then(|x| x.as_str()).ok_or_else(|| format!("missing string \"{k}\""))
+    v.get(k)
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| format!("missing string \"{k}\""))
 }
 
 fn key_json(k: &str) -> Box<[u8]> {
@@ -175,7 +212,10 @@ fn shape(v: &Value) -> R<Shape> {
 }
 
 fn field(v: &Value) -> R<Field> {
-    Ok(Field { name: s(v, "field")?.as_bytes().into(), slot: Slot::Unresolved })
+    Ok(Field {
+        name: s(v, "field")?.as_bytes().into(),
+        slot: Slot::Unresolved,
+    })
 }
 
 fn arg(v: &Value, vars: &[VarDecl]) -> R<Arg> {
@@ -190,20 +230,30 @@ fn arg(v: &Value, vars: &[VarDecl]) -> R<Arg> {
             .ok_or_else(|| format!("undeclared variable ${n}"));
     }
     if let Some(Value::Array(items)) = v.get("list") {
-        return Ok(Arg::List(items.iter().map(|i| arg(i, vars)).collect::<R<_>>()?));
+        return Ok(Arg::List(
+            items.iter().map(|i| arg(i, vars)).collect::<R<_>>()?,
+        ));
     }
     Err("bad argument".into())
 }
 
 fn program(v: &Value) -> R<Program> {
-    let a = v.get("program").and_then(|p| p.as_array()).ok_or("date without program")?;
+    let a = v
+        .get("program")
+        .and_then(|p| p.as_array())
+        .ok_or("date without program")?;
     let mut out = Vec::new();
     for p in a {
         match p {
             Value::String(l) => out.push(Part::Lit(l.as_bytes().into())),
             Value::Object(o) => {
-                let t = o.get("t").and_then(|t| t.as_str()).ok_or("bad program token")?;
-                out.push(Part::Get(Tok::parse(t).ok_or_else(|| format!("unsupported date token {t}"))?));
+                let t = o
+                    .get("t")
+                    .and_then(|t| t.as_str())
+                    .ok_or("bad program token")?;
+                out.push(Part::Get(
+                    Tok::parse(t).ok_or_else(|| format!("unsupported date token {t}"))?,
+                ));
             }
             _ => return Err("bad program part".into()),
         }
@@ -215,7 +265,10 @@ fn sel(v: &Value, vars: &[VarDecl], root: bool) -> R<Sel> {
     let a = v.as_array().ok_or("a selection is not an array")?;
     let mut out = Vec::with_capacity(a.len());
     for item in a {
-        let pair = item.as_array().filter(|p| p.len() == 2).ok_or("a selection item is not [key, op]")?;
+        let pair = item
+            .as_array()
+            .filter(|p| p.len() == 2)
+            .ok_or("a selection item is not [key, op]")?;
         let key = pair[0].as_str().ok_or("a response key is not a string")?;
         out.push((key_json(key), op(&pair[1], vars, root)?));
     }
@@ -225,17 +278,29 @@ fn sel(v: &Value, vars: &[VarDecl], root: bool) -> R<Sel> {
 fn op(v: &Value, vars: &[VarDecl], root: bool) -> R<Op> {
     let k = s(v, "k")?;
     if k != "typename" && root != matches!(k, "findOne" | "findMany") {
-        return Err(format!("op {k} {} the root", if root { "at" } else { "below" }));
+        return Err(format!(
+            "op {k} {} the root",
+            if root { "at" } else { "below" }
+        ));
     }
     Ok(match k {
         "typename" => Op::Typename(key_json(s(v, "name")?)),
         "leaf" => Op::Leaf {
             field: field(v)?,
-            scalar: Scalar::parse(s(v, "scalar")?).ok_or_else(|| format!("unsupported scalar {}", s(v, "scalar").unwrap()))?,
+            scalar: Scalar::parse(s(v, "scalar")?)
+                .ok_or_else(|| format!("unsupported scalar {}", s(v, "scalar").unwrap()))?,
             shape: shape(v)?,
         },
-        "date" => Op::Date { field: field(v)?, program: program(v)?, shape: shape(v)? },
-        "object" => Op::Object { field: field(v)?, sel: sel(v.get("sel").ok_or("object without sel")?, vars, false)?, shape: shape(v)? },
+        "date" => Op::Date {
+            field: field(v)?,
+            program: program(v)?,
+            shape: shape(v)?,
+        },
+        "object" => Op::Object {
+            field: field(v)?,
+            sel: sel(v.get("sel").ok_or("object without sel")?, vars, false)?,
+            shape: shape(v)?,
+        },
         "link" => Op::Link {
             field: field(v)?,
             target: s(v, "target")?.to_string(),
@@ -258,12 +323,18 @@ fn op(v: &Value, vars: &[VarDecl], root: bool) -> R<Op> {
             let mut sort = Vec::new();
             if let Some(Value::Array(a)) = v.get("sort") {
                 for e in a {
-                    let path = e.get("path").and_then(|p| p.as_array()).ok_or("sort without path")?;
+                    let path = e
+                        .get("path")
+                        .and_then(|p| p.as_array())
+                        .ok_or("sort without path")?;
                     if path.len() != 1 {
                         return Err("sort by a nested path".into());
                     }
                     let f = path[0].as_str().ok_or("bad sort path")?;
-                    sort.push((f.as_bytes().into(), e.get("desc").and_then(|d| d.as_bool()).unwrap_or(false)));
+                    sort.push((
+                        f.as_bytes().into(),
+                        e.get("desc").and_then(|d| d.as_bool()).unwrap_or(false),
+                    ));
                 }
             }
             let opt_arg = |k: &str| -> R<Option<Arg>> {
@@ -273,20 +344,28 @@ fn op(v: &Value, vars: &[VarDecl], root: bool) -> R<Op> {
                 }
             };
             let conn_type = v.get("connType").and_then(|x| x.as_str());
-            let a = v.get("sel").and_then(|x| x.as_array()).ok_or("findMany without sel")?;
+            let a = v
+                .get("sel")
+                .and_then(|x| x.as_array())
+                .ok_or("findMany without sel")?;
             let mut cs = Vec::new();
             for item in a {
-                let pair = item.as_array().filter(|p| p.len() == 2).ok_or("a selection item is not [key, op]")?;
+                let pair = item
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .ok_or("a selection item is not [key, op]")?;
                 let key = key_json(pair[0].as_str().ok_or("a response key is not a string")?);
                 let c = match &pair[1] {
                     Value::String(x) if x == "totalCount" => ConnSel::TotalCount,
-                    Value::String(x) if x == "typename" => {
-                        ConnSel::Typename(key_json(conn_type.ok_or("typename of a connection without connType")?))
-                    }
+                    Value::String(x) if x == "typename" => ConnSel::Typename(key_json(
+                        conn_type.ok_or("typename of a connection without connType")?,
+                    )),
                     Value::Object(o) if o.contains_key("typename") => {
                         ConnSel::Typename(key_json(o["typename"].as_str().ok_or("bad typename")?))
                     }
-                    Value::Object(o) if o.contains_key("nodes") => ConnSel::Nodes(sel(&o["nodes"], vars, false)?),
+                    Value::Object(o) if o.contains_key("nodes") => {
+                        ConnSel::Nodes(sel(&o["nodes"], vars, false)?)
+                    }
                     _ => return Err("unsupported connection field".into()),
                 };
                 cs.push((key, c));
@@ -314,9 +393,18 @@ fn filter(v: &Value, vars: &[VarDecl]) -> R<Filter> {
         }
         let list = v.get("list").and_then(|x| x.as_bool()).unwrap_or(false);
         let target = s(v, "target")?.to_string();
-        return Ok(Filter::Link { field: l.as_bytes().into(), list, target, value, index: usize::MAX });
+        return Ok(Filter::Link {
+            field: l.as_bytes().into(),
+            list,
+            target,
+            value,
+            index: usize::MAX,
+        });
     }
-    let path = v.get("path").and_then(|p| p.as_array()).ok_or("filter without path")?;
+    let path = v
+        .get("path")
+        .and_then(|p| p.as_array())
+        .ok_or("filter without path")?;
     if path.len() != 1 {
         return Err("a filter on a nested path".into());
     }
@@ -326,7 +414,12 @@ fn filter(v: &Value, vars: &[VarDecl]) -> R<Filter> {
         "in" => FilterOp::In,
         o => return Err(format!("unsupported filter op {o}")),
     };
-    Ok(Filter::Own { field: f.as_bytes().into(), op, value, index: usize::MAX })
+    Ok(Filter::Own {
+        field: f.as_bytes().into(),
+        op,
+        value,
+        index: usize::MAX,
+    })
 }
 
 /// Parses a plan's IR JSON.
@@ -352,10 +445,16 @@ mod tests {
 
     #[test]
     fn types() {
-        assert_eq!(GqlType::parse("String!"), Some(GqlType::Named(Scalar::String, true)));
+        assert_eq!(
+            GqlType::parse("String!"),
+            Some(GqlType::Named(Scalar::String, true))
+        );
         assert_eq!(
             GqlType::parse("[ID!]"),
-            Some(GqlType::List(Box::new(GqlType::Named(Scalar::Id, true)), false))
+            Some(GqlType::List(
+                Box::new(GqlType::Named(Scalar::Id, true)),
+                false
+            ))
         );
         assert_eq!(GqlType::parse("PostFilterInput"), None);
     }
@@ -365,6 +464,9 @@ mod tests {
         let p = parse(br#"{"vars":[{"name":"id","type":"String!"}],"root":[["post",{"k":"findOne","type":"Post","id":{"var":"id"},"nonNull":false,"sel":[["title",{"k":"leaf","field":"title","scalar":"String","shape":{"nonNull":true,"list":[]}}]]}]]}"#).unwrap();
         assert_eq!(p.vars.len(), 1);
         assert!(matches!(p.root[0].1, Op::FindOne { .. }));
-        assert!(parse(br#"{"root":[["x",{"k":"leaf","field":"a","scalar":"String","shape":{}}]]}"#).is_err());
+        assert!(parse(
+            br#"{"root":[["x",{"k":"leaf","field":"a","scalar":"String","shape":{}}]]}"#
+        )
+        .is_err());
     }
 }

@@ -24,7 +24,13 @@ pub fn pread_once(buf: &mut [u8], pos: u64) -> Result<usize, ()> {
     #[cfg(target_arch = "wasm32")]
     {
         // SAFETY: buf is a live region of this memory; the host writes at most len bytes into it.
-        let n = unsafe { lg_pread(buf.as_mut_ptr() as usize as u32, buf.len() as u32, pos as f64) };
+        let n = unsafe {
+            lg_pread(
+                buf.as_mut_ptr() as usize as u32,
+                buf.len() as u32,
+                pos as f64,
+            )
+        };
         if n < 0 {
             Err(())
         } else {

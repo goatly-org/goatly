@@ -122,7 +122,9 @@ pub fn finish() -> Result<Vec<u8>, String> {
     with_builder(|s| {
         let t = store::now();
         for i in 0..s.plans.len() {
-            let Some(mut p) = s.plans[i].take() else { continue };
+            let Some(mut p) = s.plans[i].take() else {
+                continue;
+            };
             match crate::index::prepare(s, &mut p) {
                 Ok(()) => s.plans[i] = Some(p),
                 Err(e) => s.plan_errors[i] = Some(e),
@@ -195,7 +197,11 @@ pub fn sealed() -> Option<&'static Store> {
 /// u32 nLen | u32 cLen | data | n | c`.
 pub fn run_batch(st: Option<&Store>, input: &[u8], out: &mut Vec<u8>) {
     out.clear();
-    let rd = |p: usize| -> Option<u32> { input.get(p..p + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())) };
+    let rd = |p: usize| -> Option<u32> {
+        input
+            .get(p..p + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
     let count = rd(0).unwrap_or(0);
     out.extend_from_slice(&count.to_le_bytes());
     let mut p = 4;
@@ -211,7 +217,8 @@ pub fn run_batch(st: Option<&Store>, input: &[u8], out: &mut Vec<u8>) {
         let result = match (st, vars) {
             (None, _) => Err(reason::NOT_READY),
             (_, None) => Err(reason::INPUT),
-            (Some(st), Some(vars)) => match st.plans.get(plan_id as usize).and_then(|p| p.as_ref()) {
+            (Some(st), Some(vars)) => match st.plans.get(plan_id as usize).and_then(|p| p.as_ref())
+            {
                 None => Err(reason::NO_PLAN),
                 Some(plan) => Page::new(st, plan).run(vars).map_err(|f| f.0),
             },
@@ -287,7 +294,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lgd_ingest_type(type_index: u32, ptr: u32, count: u32) -> u32 {
         let bytes = unsafe { sl(ptr, count * 8) };
-        let addrs: Vec<f64> = bytes.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+        let addrs: Vec<f64> = bytes
+            .chunks_exact(8)
+            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
         status(ingest_type(type_index, &addrs))
     }
 

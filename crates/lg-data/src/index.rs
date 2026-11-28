@@ -33,7 +33,11 @@ impl Key {
         if x.is_nan() {
             return None;
         }
-        Some(Key::Num(if x == 0.0 { 0f64.to_bits() } else { x.to_bits() }))
+        Some(Key::Num(if x == 0.0 {
+            0f64.to_bits()
+        } else {
+            x.to_bits()
+        }))
     }
 }
 
@@ -84,8 +88,15 @@ impl Postings {
         }
     }
     fn bytes(&self) -> usize {
-        self.strs.iter().map(|(k, v)| 48 + k.len() + v.capacity() * 4).sum::<usize>()
-            + self.nums.values().map(|v| 40 + v.capacity() * 4).sum::<usize>()
+        self.strs
+            .iter()
+            .map(|(k, v)| 48 + k.len() + v.capacity() * 4)
+            .sum::<usize>()
+            + self
+                .nums
+                .values()
+                .map(|v| 40 + v.capacity() * 4)
+                .sum::<usize>()
             + (self.bools[0].capacity() + self.bools[1].capacity()) * 4
     }
 }
@@ -93,9 +104,15 @@ impl Postings {
 /// the ids a link filter's views read (the JS listDeps of materializing them)
 pub enum MatDeps {
     /// at most MAX_NODE_DEPENDENCIES ids: existing ordinals and missing ids
-    Small { ords: Vec<u32>, missing: Vec<Box<[u8]>> },
+    Small {
+        ords: Vec<u32>,
+        missing: Vec<Box<[u8]>>,
+    },
     /// more: the types of the existing ones (store type positions) and the missing ids
-    Big { types: Vec<usize>, missing: Vec<Box<[u8]>> },
+    Big {
+        types: Vec<usize>,
+        missing: Vec<Box<[u8]>>,
+    },
 }
 
 pub struct Refs {
@@ -133,12 +150,12 @@ pub struct Indexes {
 impl Indexes {
     pub fn bytes(&self) -> usize {
         let o: usize = self.orders.iter().map(|o| o.order.capacity() * 8).sum();
-        let p: usize = self
-            .postings
+        let p: usize = self.postings.iter().map(|p| p.bytes()).sum();
+        let r: usize = self
+            .refs
             .iter()
-            .map(|p| p.bytes())
+            .map(|r| (r.start.capacity() + r.pos.capacity()) * 4)
             .sum();
-        let r: usize = self.refs.iter().map(|r| (r.start.capacity() + r.pos.capacity()) * 4).sum();
         o + p + r
     }
 }
@@ -175,13 +192,25 @@ fn resolve_slot(st: &Store, ty: usize, name: &[u8], need_rows: bool) -> R<Slot> 
         return Err(format!("{}: {e}", t.name));
     }
     let Some(&k) = t.field_ix.get(name) else {
-        return Err(format!("{}.{} is not projected", t.name, String::from_utf8_lossy(name)));
+        return Err(format!(
+            "{}.{} is not projected",
+            t.name,
+            String::from_utf8_lossy(name)
+        ));
     };
     if t.unrend[k as usize] {
-        return Err(format!("{}.{} holds unrenderable values", t.name, String::from_utf8_lossy(name)));
+        return Err(format!(
+            "{}.{} holds unrenderable values",
+            t.name,
+            String::from_utf8_lossy(name)
+        ));
     }
     if need_rows && t.cold[k as usize] {
-        return Err(format!("{}.{} is cold (filter/sort on it)", t.name, String::from_utf8_lossy(name)));
+        return Err(format!(
+            "{}.{} is cold (filter/sort on it)",
+            t.name,
+            String::from_utf8_lossy(name)
+        ));
     }
     Ok(Slot::Row(k))
 }
@@ -213,7 +242,13 @@ fn resolve_sel(st: &Store, sel: &mut Sel, ty: Option<usize>) -> R<()> {
                 }
                 resolve_sel(st, sel, None)?;
             }
-            Op::Link { field, target, target_ix, sel, .. } => {
+            Op::Link {
+                field,
+                target,
+                target_ix,
+                sel,
+                ..
+            } => {
                 field.slot = slot_of(&field.name)?;
                 if field.slot == Slot::Id {
                     return Err("a link on id".into());
@@ -221,7 +256,9 @@ fn resolve_sel(st: &Store, sel: &mut Sel, ty: Option<usize>) -> R<()> {
                 *target_ix = type_ix(st, target)?;
                 resolve_sel(st, sel, Some(*target_ix))?;
             }
-            Op::FindOne { .. } | Op::FindMany { .. } => return Err("a root field below the root".into()),
+            Op::FindOne { .. } | Op::FindMany { .. } => {
+                return Err("a root field below the root".into())
+            }
         }
     }
     Ok(())
@@ -279,7 +316,10 @@ fn cmp_keys(a: &SKey, b: &SKey, dir: i32) -> Ordering {
         (SKey::Nil, _) => d(Ordering::Greater),
         (_, SKey::Nil) => d(Ordering::Less),
         (SKey::Num(x), SKey::Num(y)) => d(x.partial_cmp(y).unwrap_or(Ordering::Equal)),
-        _ => d(crate::json::cmp_utf16(key_bytes(a).unwrap(), key_bytes(b).unwrap())),
+        _ => d(crate::json::cmp_utf16(
+            key_bytes(a).unwrap(),
+            key_bytes(b).unwrap(),
+        )),
     }
 }
 
@@ -304,7 +344,11 @@ fn str_prefix(s: &[u8]) -> (u128, bool) {
 fn num_prefix(x: f64) -> u128 {
     let x = if x == 0.0 { 0.0 } else { x };
     let bits = x.to_bits();
-    let k = if bits >> 63 == 1 { !bits } else { bits | (1 << 63) };
+    let k = if bits >> 63 == 1 {
+        !bits
+    } else {
+        bits | (1 << 63)
+    };
     k as u128
 }
 
@@ -312,14 +356,22 @@ fn build_order(st: &Store, ty: usize, spec: &[(Slot, bool)]) -> R<SortOrder> {
     let n = st.types[ty].count as usize;
     let mut cols: Vec<Col> = Vec::new();
     for &(slot, _) in spec {
-        let mut col = Col { pre: Vec::with_capacity(n), full: Vec::with_capacity(n), strings: false };
+        let mut col = Col {
+            pre: Vec::with_capacity(n),
+            full: Vec::with_capacity(n),
+            strings: false,
+        };
         let (mut nums, mut strs) = (false, false);
         for pos in 0..n as u32 {
             let k = match st.node_field(ty, pos, slot) {
                 Cell::Id(s) => SKey::Owned(s),
                 Cell::At(b, p) => match sort_key(b, p) {
                     Ok(k) => k,
-                    Err(()) => return Err("a sort field holds values JS can't order by keys (mixed)".into()),
+                    Err(()) => {
+                        return Err(
+                            "a sort field holds values JS can't order by keys (mixed)".into()
+                        )
+                    }
                 },
             };
             let (pre, full) = match &k {
@@ -358,7 +410,12 @@ fn build_order(st: &Store, ty: usize, spec: &[(Slot, bool)]) -> R<SortOrder> {
     for (i, &p) in order.iter().enumerate() {
         rank[p as usize] = i as u32;
     }
-    Ok(SortOrder { ty, spec: spec.to_vec(), order, rank })
+    Ok(SortOrder {
+        ty,
+        spec: spec.to_vec(),
+        order,
+        rank,
+    })
 }
 
 /// keyCompare's ascending comparison of positions a and b of a column (`cmp_keys` of their keys)
@@ -368,12 +425,20 @@ fn cmp_field(c: &Col, a: usize, b: usize) -> Ordering {
         return x.cmp(&y);
     }
     let full = || {
-        let ba = c.full[a].as_ref().map_or_else(|| prefix_bytes(x), |k| key_bytes(k).unwrap().to_vec());
-        let bb = c.full[b].as_ref().map_or_else(|| prefix_bytes(y), |k| key_bytes(k).unwrap().to_vec());
+        let ba = c.full[a]
+            .as_ref()
+            .map_or_else(|| prefix_bytes(x), |k| key_bytes(k).unwrap().to_vec());
+        let bb = c.full[b]
+            .as_ref()
+            .map_or_else(|| prefix_bytes(y), |k| key_bytes(k).unwrap().to_vec());
         crate::json::cmp_utf16(&ba, &bb)
     };
     if x == y {
-        return if c.full[a].is_none() && c.full[b].is_none() { Ordering::Equal } else { full() };
+        return if c.full[a].is_none() && c.full[b].is_none() {
+            Ordering::Equal
+        } else {
+            full()
+        };
     }
     // the first differing byte decides, as bytes, unless it is U+E000..U+FFFF against a
     // supplementary code point (UTF-16 order differs there: cmp_utf16)
@@ -395,7 +460,12 @@ fn prefix_bytes(p: u128) -> Vec<u8> {
 }
 
 /// the posting keys of a value (each distinct once); Err: a value no plan may filter on
-fn value_keys<'a>(b: &'a [u8], p: usize, out: &mut Vec<KeyRef<'a>>, shape_len: &dyn Fn(u32) -> usize) -> R<()> {
+fn value_keys<'a>(
+    b: &'a [u8],
+    p: usize,
+    out: &mut Vec<KeyRef<'a>>,
+    shape_len: &dyn Fn(u32) -> usize,
+) -> R<()> {
     out.clear();
     let mut q = p;
     let v = val::read(b, &mut q);
@@ -450,7 +520,14 @@ fn by_rank(st: &Store, order: Option<usize>, v: &mut [u32]) {
 }
 
 fn build_postings(st: &Store, ty: usize, slot: Slot, order: Option<usize>) -> R<Postings> {
-    let mut post = Postings { ty, slot, order, strs: HashMap::new(), nums: HashMap::new(), bools: [Vec::new(), Vec::new()] };
+    let mut post = Postings {
+        ty,
+        slot,
+        order,
+        strs: HashMap::new(),
+        nums: HashMap::new(),
+        bools: [Vec::new(), Vec::new()],
+    };
     let mut keys = Vec::new();
     let sl = |s: u32| st.shape_len(s);
     // (rows are read in list order – sequential memory – and each list sorted into the order)
@@ -461,7 +538,9 @@ fn build_postings(st: &Store, ty: usize, slot: Slot, order: Option<usize>) -> R<
                 post.push(KeyRef::Str(&id), pos);
             }
             _ => {
-                let Cell::At(b, p) = st.node_field(ty, pos, slot) else { unreachable!() };
+                let Cell::At(b, p) = st.node_field(ty, pos, slot) else {
+                    unreachable!()
+                };
                 value_keys(b, p, &mut keys, &sl)?;
                 for &k in &keys {
                     post.push(k, pos);
@@ -469,13 +548,25 @@ fn build_postings(st: &Store, ty: usize, slot: Slot, order: Option<usize>) -> R<
             }
         }
     }
-    for v in post.strs.values_mut().chain(post.nums.values_mut()).chain(post.bools.iter_mut()) {
+    for v in post
+        .strs
+        .values_mut()
+        .chain(post.nums.values_mut())
+        .chain(post.bools.iter_mut())
+    {
         by_rank(st, order, v);
     }
     Ok(post)
 }
 
-fn build_refs(st: &Store, ty: usize, slot: Slot, list: bool, target: usize, order: Option<usize>) -> R<Refs> {
+fn build_refs(
+    st: &Store,
+    ty: usize,
+    slot: Slot,
+    list: bool,
+    target: usize,
+    order: Option<usize>,
+) -> R<Refs> {
     let tbase = st.types[target].base;
     let tcount = st.types[target].count as usize;
     // (source position, target position) pairs in list order
@@ -484,7 +575,9 @@ fn build_refs(st: &Store, ty: usize, slot: Slot, list: bool, target: usize, orde
     let mut missing: Vec<Box<[u8]>> = Vec::new();
     let mut matched: Vec<u32> = Vec::new();
     for pos in 0..st.types[ty].count {
-        let Cell::At(b, p) = st.node_field(ty, pos, slot) else { return Err("a link on id".into()) };
+        let Cell::At(b, p) = st.node_field(ty, pos, slot) else {
+            return Err("a link on id".into());
+        };
         let mut q = p;
         let n = match val::read(b, &mut q) {
             V::Nil | V::Undef => continue,
@@ -497,7 +590,9 @@ fn build_refs(st: &Store, ty: usize, slot: Slot, list: bool, target: usize, orde
         };
         matched.clear();
         for _ in 0..n {
-            let V::Str(id) = val::read(b, &mut q) else { return Err("a link list item is not an id".into()) };
+            let V::Str(id) = val::read(b, &mut q) else {
+                return Err("a link list item is not an id".into());
+            };
             if id.is_empty() {
                 continue;
             }
@@ -527,7 +622,11 @@ fn build_refs(st: &Store, ty: usize, slot: Slot, list: bool, target: usize, orde
         fill[t as usize] += 1;
     }
     for t in 0..tcount {
-        by_rank(st, order, &mut posv[start[t] as usize..start[t + 1] as usize]);
+        by_rank(
+            st,
+            order,
+            &mut posv[start[t] as usize..start[t + 1] as usize],
+        );
     }
     ords.sort_unstable();
     ords.dedup();
@@ -541,7 +640,16 @@ fn build_refs(st: &Store, ty: usize, slot: Slot, list: bool, target: usize, orde
         types.dedup();
         MatDeps::Big { types, missing }
     };
-    Ok(Refs { ty, slot, list, target, order, start, pos: posv, mat })
+    Ok(Refs {
+        ty,
+        slot,
+        list,
+        target,
+        order,
+        start,
+        pos: posv,
+        mat,
+    })
 }
 
 /// Resolves a registered plan and builds (or reuses) the indexes it needs.
@@ -553,7 +661,15 @@ pub fn prepare(st: &mut Store, plan: &mut Plan) -> R<()> {
                 *ty_ix = type_ix(st, ty)?;
                 resolve_sel(st, sel, Some(*ty_ix))?;
             }
-            Op::FindMany { ty, ty_ix, filter, sort, order, sel, .. } => {
+            Op::FindMany {
+                ty,
+                ty_ix,
+                filter,
+                sort,
+                order,
+                sel,
+                ..
+            } => {
                 let t = type_ix(st, ty)?;
                 *ty_ix = t;
                 for (_, c) in sel.iter_mut() {
@@ -569,7 +685,12 @@ pub fn prepare(st: &mut Store, plan: &mut Plan) -> R<()> {
                 *order = if spec.is_empty() {
                     None
                 } else {
-                    match st.index.orders.iter().position(|o| o.ty == t && o.spec == spec) {
+                    match st
+                        .index
+                        .orders
+                        .iter()
+                        .position(|o| o.ty == t && o.spec == spec)
+                    {
                         Some(i) => Some(i),
                         None => {
                             let t0 = crate::store::now();
@@ -584,7 +705,12 @@ pub fn prepare(st: &mut Store, plan: &mut Plan) -> R<()> {
                     None => {}
                     Some(Filter::Own { field, index, .. }) => {
                         let slot = resolve_slot(st, t, field, true)?;
-                        *index = match st.index.postings.iter().position(|p| p.ty == t && p.slot == slot && p.order == *order) {
+                        *index = match st
+                            .index
+                            .postings
+                            .iter()
+                            .position(|p| p.ty == t && p.slot == slot && p.order == *order)
+                        {
                             Some(i) => i,
                             None => {
                                 let t0 = crate::store::now();
@@ -595,18 +721,25 @@ pub fn prepare(st: &mut Store, plan: &mut Plan) -> R<()> {
                             }
                         };
                     }
-                    Some(Filter::Link { field, list, target, index, .. }) => {
+                    Some(Filter::Link {
+                        field,
+                        list,
+                        target,
+                        index,
+                        ..
+                    }) => {
                         let slot = resolve_slot(st, t, field, true)?;
                         if slot == Slot::Id {
                             return Err("a link filter on id".into());
                         }
                         let target = link_target(target, st)?;
-                        *index = match st
-                            .index
-                            .refs
-                            .iter()
-                            .position(|r| r.ty == t && r.slot == slot && r.list == *list && r.order == *order && r.target == target)
-                        {
+                        *index = match st.index.refs.iter().position(|r| {
+                            r.ty == t
+                                && r.slot == slot
+                                && r.list == *list
+                                && r.order == *order
+                                && r.target == target
+                        }) {
                             Some(i) => i,
                             None => {
                                 let t0 = crate::store::now();
@@ -640,7 +773,11 @@ mod tests {
     use super::*;
 
     fn col<'a>(keys: &[SKey<'a>]) -> Col<'a> {
-        let mut c = Col { pre: Vec::new(), full: Vec::new(), strings: false };
+        let mut c = Col {
+            pre: Vec::new(),
+            full: Vec::new(),
+            strings: false,
+        };
         for k in keys {
             let (p, f) = match k {
                 SKey::Nil => (u128::MAX, None),
@@ -660,28 +797,66 @@ mod tests {
     #[test]
     fn prefix_order_is_key_order() {
         let strs: Vec<&[u8]> = vec![
-            b"", b"a", b"a\0", b"a\0b", b"ab", b"abcdefghijklmnop", b"abcdefghijklmnopq", b"abcdefghijklmnoq",
-            "2015-01-01T00:00:00.000Z".as_bytes(), "2015-01-01T00:00:01.000Z".as_bytes(), "2015-01-01".as_bytes(),
-            "\u{e000}".as_bytes(), "\u{1f600}".as_bytes(), "x\u{ffff}".as_bytes(), "x\u{10000}".as_bytes(),
-            "abcdefghijklmno\u{e000}".as_bytes(), "abcdefghijklmno\u{1f600}".as_bytes(), "é".as_bytes(), b"z",
+            b"",
+            b"a",
+            b"a\0",
+            b"a\0b",
+            b"ab",
+            b"abcdefghijklmnop",
+            b"abcdefghijklmnopq",
+            b"abcdefghijklmnoq",
+            "2015-01-01T00:00:00.000Z".as_bytes(),
+            "2015-01-01T00:00:01.000Z".as_bytes(),
+            "2015-01-01".as_bytes(),
+            "\u{e000}".as_bytes(),
+            "\u{1f600}".as_bytes(),
+            "x\u{ffff}".as_bytes(),
+            "x\u{10000}".as_bytes(),
+            "abcdefghijklmno\u{e000}".as_bytes(),
+            "abcdefghijklmno\u{1f600}".as_bytes(),
+            "é".as_bytes(),
+            b"z",
         ];
         let mut keys: Vec<SKey> = strs.iter().map(|s| SKey::Str(s)).collect();
         keys.push(SKey::Nil);
         let c = col(&keys);
         for a in 0..keys.len() {
             for b in 0..keys.len() {
-                assert_eq!(cmp_field(&c, a, b), cmp_keys(&keys[a], &keys[b], 1), "{:?} {:?}", keys[a], keys[b]);
+                assert_eq!(
+                    cmp_field(&c, a, b),
+                    cmp_keys(&keys[a], &keys[b], 1),
+                    "{:?} {:?}",
+                    keys[a],
+                    keys[b]
+                );
             }
         }
-        let nums: Vec<SKey> = [-1e300, -2.5, -0.0, 0.0, 1e-300, 1.0, 3.5, 1e300, f64::INFINITY, f64::NEG_INFINITY]
-            .iter()
-            .map(|&x| SKey::Num(x))
-            .chain([SKey::Nil])
-            .collect();
+        let nums: Vec<SKey> = [
+            -1e300,
+            -2.5,
+            -0.0,
+            0.0,
+            1e-300,
+            1.0,
+            3.5,
+            1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ]
+        .iter()
+        .map(|&x| SKey::Num(x))
+        .chain([SKey::Nil])
+        .collect();
         let c = col(&nums);
         for a in 0..nums.len() {
             for b in 0..nums.len() {
-                assert_eq!(cmp_field(&c, a, b), cmp_keys(&nums[a], &nums[b], 1), "{:?} {:?}", nums[a], nums[b]);
+                assert_eq!(
+                    cmp_field(&c, a, b),
+                    cmp_keys(&nums[a], &nums[b], 1),
+                    "{:?} {:?}",
+                    nums[a],
+                    nums[b]
+                );
             }
         }
     }
