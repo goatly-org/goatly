@@ -1,6 +1,6 @@
 /**
- * What little-gatsby's own resolvers do, by resolver function: the WASM data side of the query
- * workers (`wasm-data/lower.ts`) lowers a query only when every field it reads is resolved by one
+ * What little-gatsby's own resolvers do, by resolver function: the WASM data side of the page
+ * queries (`wasm-data/lower.ts`) lowers a query only when every field it reads is resolved by one
  * of these (or by no resolver: the field's own property). A resolver wrapped by anything else
  * (e.g. `createResolvers`) is not in this map, and the query runs in JS.
  */

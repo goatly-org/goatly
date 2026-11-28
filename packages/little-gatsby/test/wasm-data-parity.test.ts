@@ -18,8 +18,9 @@ import { buildSchema, getSchema } from "../src/node/schema"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { createNodeId } from "../src/node/utils/create-node-id"
+import { prepareWorkerWasm } from "../src/node/wasm-data/host"
 import { lowerQuery } from "../src/node/wasm-data/lower"
-import { resultJsonOf } from "../src/node/wasm-data/runner"
+import { GATE_CALL, GATE_STOPPED, resultJsonOf } from "../src/node/wasm-data/runner"
 
 /**
  * lg-data.wasm against little-gatsby's own query engine, page by page: a small site like
@@ -29,7 +30,8 @@ import { resultJsonOf } from "../src/node/wasm-data/runner"
  * store and persisted; every page's query runs with runGraphQL (the expected result JSON and
  * dependencies), is lowered with wasm-data/lower.ts (it must produce the plans of the crate's
  * fixture), and runs in WASM – in this thread and in two worker threads on the same shared memory,
- * whose buffers are freed whether they detach or are terminated.
+ * whose buffers are freed whether they detach or are terminated (and a worker whose call gate is
+ * closed makes no call).
  *
  * `LG_DATA_WRITE_FIXTURES=1` writes the Rust tests' fixtures instead (crate/tests/fixtures of
  * little-gatsby-wasm, from a site of 40 posts): values.json, msgpackr-encoded node values and what
@@ -502,6 +504,9 @@ describe.skipIf(!ready && !process.env.CI)("lg-data.wasm parity with the JS quer
         parts.map((part, slot) => runInWorker(host, part, slot === 0)),
       )
       compare(results.flat())
+      // a worker stopped before its first call makes none (and allocates nothing)
+      expect(await runInWorker(host, parts[0]!, true, true)).toEqual([])
+      expect(await runInWorker(host, parts[0]!, false, true)).toEqual([])
       // (their input and output buffers, stacks and TLS blocks are freed)
       expect(host.bytesInUse()).toBe(before)
     } finally {
@@ -509,31 +514,139 @@ describe.skipIf(!ready && !process.env.CI)("lg-data.wasm parity with the JS quer
     }
   }, 120_000)
 
+  it("stops query workers without blocking the main thread, and waits for a call to return", async () => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-wasm-gates-"))
+    const wasm = (await prepareWorkerWasm({
+      ds,
+      schema: getSchema(),
+      queryTexts: [QUERIES.post!],
+      componentQueries: { "/post.js": 0 },
+      components: ["/post.js"],
+      cacheDir,
+    }))!
+    expect(wasm).toBeDefined()
+    try {
+      wasm.build()
+      const warn = reporter.warn
+      const warned: string[] = []
+      reporter.warn = (m: string) => void warned.push(m)
+      try {
+        const settled = (p: Promise<void>) =>
+          Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false), 50))])
+        // out of a call: terminated at once; it exited: its buffers are freed
+        const idle = wasm.workerOptions()!
+        expect(wasm.stopWorker(idle)).toBeUndefined()
+        wasm.workerExited(idle)
+        // in a call: a promise (the main thread is not blocked), settled when the call returns
+        const busy = wasm.workerOptions()!
+        const gates = new Int32Array(busy.gates)
+        Atomics.store(gates, busy.gate, GATE_CALL)
+        const t = performance.now()
+        const waiting = wasm.stopWorker(busy)!
+        expect(performance.now() - t).toBeLessThan(50)
+        expect(waiting).toBeInstanceOf(Promise)
+        expect(Atomics.load(gates, busy.gate) & GATE_STOPPED).toBe(GATE_STOPPED)
+        expect(await settled(waiting)).toBe(false)
+        Atomics.and(gates, busy.gate, ~GATE_CALL)
+        expect(await settled(waiting)).toBe(true)
+        wasm.workerExited(busy)
+        // an exited worker is not waited for (also when its bit stayed set)
+        const gone = wasm.workerOptions()!
+        wasm.workerExited(gone)
+        Atomics.or(gates, gone.gate, GATE_CALL)
+        expect(wasm.stopWorker(gone)).toBeUndefined()
+        expect(warned).toEqual([])
+        // a worker that exits in a call stops the WASM side; one still in a call is then not waited for
+        const stuck = wasm.workerOptions()!
+        Atomics.store(gates, stuck.gate, GATE_CALL)
+        const stuckStop = wasm.stopWorker(stuck)!
+        const dying = wasm.workerOptions()!
+        Atomics.store(gates, dying.gate, GATE_CALL)
+        wasm.workerExited(dying)
+        expect(warned).toHaveLength(1)
+        expect(await settled(stuckStop)).toBe(true)
+        expect(wasm.workerOptions()).toBeUndefined()
+      } finally {
+        reporter.warn = warn
+      }
+    } finally {
+      wasm.close()
+      fs.rmSync(cacheDir, { recursive: true, force: true })
+    }
+  })
+
   it.runIf(writeFixtures)("writes values.json", () => writeValuesFixture())
 })
 
-/** runs `pages` in a worker attached to the host's store; then it detaches, or is terminated */
-async function runInWorker(host: DataHost, pages: BatchPage[], detach: boolean) {
+/**
+ * runs `pages` in a worker attached to the host's store, through a call gate (as a query worker);
+ * then it detaches, or is terminated. `stopped`: the gate is closed before it starts (its calls
+ * are refused)
+ */
+async function runInWorker(host: DataHost, pages: BatchPage[], detach: boolean, stopped = false) {
   const wd = host.workerData()
+  const gate = new Int32Array(new SharedArrayBuffer(4))
+  // (as host.ts: bit 1 while in a call, bit 2 once the worker is stopped)
+  if (stopped) gate[0] = 2
   const worker = new Worker(
     `const { parentPort, workerData } = require("node:worker_threads")
-    import(workerData.entry).then(({ attachData }) => {
-      const data = attachData(workerData.wd)
+    import(workerData.entry).then(({ attachData, CallRefused }) => {
+      const g = new Int32Array(workerData.gate)
+      const gate = {
+        enter: () => Atomics.compareExchange(g, 0, 0, 1) === 0,
+        leave: () => void Atomics.and(g, 0, ~1),
+      }
+      const data = attachData(workerData.wd, gate)
+      // (before the first batch: no buffers, and reading their size allocates none)
+      const bytesBefore = data.threadBytes()
       const out = []
-      for (let i = 0; i < workerData.pages.length; i += 64)
-        out.push(...data.runBatch(workerData.pages.slice(i, i + 64)))
-      if (workerData.detach) data.detach()
-      parentPort.postMessage(out)
+      let refused = false
+      try {
+        for (let i = 0; i < workerData.pages.length; i += 64)
+          out.push(...data.runBatch(workerData.pages.slice(i, i + 64)))
+      } catch (e) {
+        if (!(e instanceof CallRefused)) throw e
+        refused = true
+      }
+      const bytesRan = data.threadBytes()
+      const detached = workerData.detach ? data.detach() : undefined
+      parentPort.postMessage({ out, bytesBefore, bytesRan, detached, bytesAfter: data.threadBytes(), refused })
       // (terminated by the test, without detaching)
       if (!workerData.detach) setInterval(() => {}, 1000)
     })`,
-    { eval: true, workerData: { entry: pathToFileURL(wasmEntry).href, wd, pages, detach } },
+    {
+      eval: true,
+      workerData: { entry: pathToFileURL(wasmEntry).href, wd, pages, detach, gate: gate.buffer },
+    },
   )
   try {
-    return await new Promise<BatchResult[]>((resolve, reject) => {
+    const got = await new Promise<{
+      out: BatchResult[]
+      bytesBefore: number
+      bytesRan: number
+      detached?: boolean
+      bytesAfter: number
+      refused: boolean
+    }>((resolve, reject) => {
       worker.once("message", resolve)
       worker.once("error", reject)
     })
+    expect(got.bytesBefore).toBe(0)
+    expect(got.refused).toBe(stopped)
+    if (stopped) {
+      expect(got.out).toEqual([])
+      expect(got.bytesRan).toBe(0)
+      if (detach) expect(got.detached).toBe(false)
+    } else {
+      expect(got.bytesRan).toBeGreaterThan(0)
+      if (detach) {
+        expect(got.detached).toBe(true)
+        expect(got.bytesAfter).toBe(0)
+      }
+    }
+    // (the gate is open again after every call)
+    expect(Atomics.load(gate, 0) & 1).toBe(0)
+    return got.out
   } finally {
     await worker.terminate()
     host.releaseWorker(wd)

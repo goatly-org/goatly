@@ -215,6 +215,16 @@ function summaryOf(lib: Lib, state: Int32Array, where: string, mode: WasmDataMod
   return `wasm-data: ${ok} pages in WASM (${where}, ${s.toFixed(2)}s), ${fallback} fallbacks${why.length ? ` (${why.join(", ")})` : ""}${traps ? `, ${traps} trapped` : ""}${mode === "verify" ? `, ${Atomics.load(state, WasmState.MISMATCH)} mismatches` : ""}`
 }
 
+const mismatchFileOf = (cacheDir: string) => path.join(cacheDir, "wasm-data-mismatch.jsonl")
+
+/**
+ * At the start of a build: removes the previous build's mismatches (verify mode). Once per build,
+ * not per run of WASM page queries: a build can have several, and each appends to the file.
+ */
+export function resetWasmMismatches(cacheDir: string, env: NodeJS.ProcessEnv = process.env) {
+  if (wasmDataMode(env) === "verify") fs.rmSync(mismatchFileOf(cacheDir), { force: true })
+}
+
 /** the end of a run: its line in the log, and verify mode's mismatches */
 function finish(summary: string, mode: WasmDataMode, mismatches: number, file: string) {
   reporter.info(summary)
@@ -260,8 +270,7 @@ async function prepare(input: PrepareInput, image: keyof ImageSource) {
   }
   const runtime = await loadRuntime(env)
   if ("unavailable" in runtime) return unavailable(runtime)
-  const mismatchFile = path.join(input.cacheDir, "wasm-data-mismatch.jsonl")
-  if (mode === "verify") fs.rmSync(mismatchFile, { force: true })
+  const mismatchFile = mismatchFileOf(input.cacheDir)
   return { mode, plans, mismatchFile, source, ...runtime }
 }
 
@@ -409,8 +418,8 @@ export interface WasmWorkerOptions {
 
 /** workers (and their replacements) of a run that get the WASM data side */
 const GATES = 256
-/** the longest a worker's termination waits for its call to return */
-const STOP_WAIT_MS = 10_000
+/** how often a worker's termination checks whether it is out of its call */
+const STOP_POLL_MS = 5
 
 export interface WorkerWasm {
   mode: WasmDataMode
@@ -419,8 +428,12 @@ export interface WorkerWasm {
    * queries in JS (a worker died in a call, or too many workers)
    */
   workerOptions(): WasmWorkerOptions | undefined
-  /** before a worker is terminated: waits until it is out of its call (see GATE_STOPPED) */
-  stopWorker(options: WasmWorkerOptions): void
+  /**
+   * before a worker is terminated: it makes no call into the shared memory any more (see
+   * GATE_STOPPED); a promise when it is in one, which resolves once that call returned (or the
+   * worker exited, or the memory is not used any more). Never blocks the main thread
+   */
+  stopWorker(options: WasmWorkerOptions): Promise<void> | undefined
   /** a worker exited: frees what it had in the shared memory, unless it was in a call */
   workerExited(options: WasmWorkerOptions): void
   /** builds and seals the store (synchronous: call it right after spawning the workers) */
@@ -460,6 +473,8 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
   let nextGate = 0
   /** a worker exited (or was terminated) in a call: its allocator lock may be held for good */
   let poisoned = false
+  /** the gates of the workers that exited (nothing to wait for) */
+  const exited = new Set<number>()
   const poison = (why: string) => {
     if (poisoned) return
     poisoned = true
@@ -494,16 +509,19 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
       // (a flag first: a worker between two calls must not start the next one – waiting for an idle
       // moment only could wait for good)
       Atomics.or(gates, options.gate, GATE_STOPPED)
-      const deadline = performance.now() + STOP_WAIT_MS
-      for (;;) {
-        const now = Atomics.load(gates, options.gate)
-        if (!(now & GATE_CALL)) return
-        const left = deadline - performance.now()
-        if (left <= 0) return poison("a query worker was stopped in a call that did not return")
-        Atomics.wait(gates, options.gate, now, left)
-      }
+      const free = () =>
+        poisoned || exited.has(options.gate) || !(Atomics.load(gates, options.gate) & GATE_CALL)
+      if (free()) return undefined
+      // (in a call: terminated once it returns – not on a timer, which could kill it holding the
+      // allocator's lock. Once poisoned nothing uses the memory: a worker that may wait on a lock a
+      // dead thread holds is terminated at once)
+      return new Promise<void>((resolve) => {
+        const check = () => (free() ? resolve() : void setTimeout(check, STOP_POLL_MS))
+        check()
+      })
     },
     workerExited(options) {
+      exited.add(options.gate)
       if (Atomics.or(gates, options.gate, GATE_STOPPED) & GATE_CALL)
         poison("a query worker exited during a call")
       // (its buffers, stack and TLS block: a replacement gets new ones. Not once a thread may have

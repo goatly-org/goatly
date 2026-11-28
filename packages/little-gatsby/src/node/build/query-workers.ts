@@ -40,13 +40,14 @@ import type { WasmWorkerOptions } from "../wasm-data/host"
 
 /**
  * The WASM data side's part in the worker lifecycle (see wasm-data/host.ts): each worker's
- * options (undefined: it runs its queries in JS); `stop` before a worker is terminated (it waits
- * until the worker is out of its call into the shared memory: a thread terminated there could
- * hold the allocator's lock, which would hang every other thread); `exited` once it is gone.
+ * options (undefined: it runs its queries in JS); `stop` before a worker is terminated (a promise
+ * while the worker is in a call into the shared memory, until it returns: a thread terminated
+ * there could hold the allocator's lock, which would hang every other thread); `exited` once it
+ * is gone.
  */
 export interface WasmWorkers {
   options(): WasmWorkerOptions | undefined
-  stop(options: WasmWorkerOptions): void
+  stop(options: WasmWorkerOptions): Promise<void> | undefined
   exited(options: WasmWorkerOptions): void
 }
 
@@ -360,8 +361,9 @@ export function createQueryWorkers(
   }
 
   /** terminates a worker (with the WASM data side: once it is out of a call into it) */
-  const stop = (s: Slot) => {
-    if (s.wasm) options.wasm!.stop(s.wasm)
+  const stop = async (s: Slot) => {
+    const out = s.wasm && options.wasm!.stop(s.wasm)
+    if (out) await out
     return s.worker.terminate()
   }
 

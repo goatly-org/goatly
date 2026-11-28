@@ -77,6 +77,7 @@ import {
   indexQueries,
   prepareMainThreadWasm,
   prepareWorkerWasm,
+  resetWasmMismatches,
   type WasmPageResult,
 } from "../wasm-data/host"
 import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
@@ -256,6 +257,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     : ""
   const base = `${pagePrefix}/`
   const buildState = openBuildState(program.cacheDir)
+  // (verify mode: the mismatches of this build only – each run of WASM page queries appends)
+  resetWasmMismatches(program.cacheDir)
   const previous = buildState.readHtml()
   // Like Gatsby, the HTML state is trusted as the record of the files written: whether they still
   // exist in public/ is not checked (two stats a page). Not when public/ was missing or empty,
@@ -581,38 +584,40 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         // (a later run starts with as many as the memory free now allows – at least one)
         const count =
           adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
-        const queryWorkers: QueryWorkers = createQueryWorkers(
-          count,
-          {
-            directory: program.directory,
-            prefixPaths: program.prefixPaths,
-            queryTexts,
-            componentQueries: workerQueries,
-            inferenceFile: inference ? inferenceFile : undefined,
-            renderer: getRendererDescriptor() ?? null,
-            sitePageNodes: withSitePages,
-            // (the current run: a second pass logs under the run its persist started)
-            cacheRun: getCacheRun(),
-            cacheLayout: getCacheLayout(),
-          },
-          {
-            heap: workerPlan.heap,
-            minFreeMb: workerPlan.perWorkerMb,
-            adaptive: adaptive?.pool,
-            wasm: wasm && {
-              options: () => wasm.workerOptions(),
-              stop: (o) => wasm.stopWorker(o),
-              exited: (o) => wasm.workerExited(o),
-            },
-          },
-        )
-        // (while the workers load the nodes: before the first query is recorded)
-        void writePendingState()
-        // (synchronous: the workers get their first pages once it is sealed)
-        wasm?.build()
-        startedWorkers ||= queryWorkers.size
+        let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
+        // (the host's data file and shared memory are closed also when starting the workers fails)
         try {
+          const queryWorkers: QueryWorkers = (started = createQueryWorkers(
+            count,
+            {
+              directory: program.directory,
+              prefixPaths: program.prefixPaths,
+              queryTexts,
+              componentQueries: workerQueries,
+              inferenceFile: inference ? inferenceFile : undefined,
+              renderer: getRendererDescriptor() ?? null,
+              sitePageNodes: withSitePages,
+              // (the current run: a second pass logs under the run its persist started)
+              cacheRun: getCacheRun(),
+              cacheLayout: getCacheLayout(),
+            },
+            {
+              heap: workerPlan.heap,
+              minFreeMb: workerPlan.perWorkerMb,
+              adaptive: adaptive?.pool,
+              wasm: wasm && {
+                options: () => wasm.workerOptions(),
+                stop: (o) => wasm.stopWorker(o),
+                exited: (o) => wasm.workerExited(o),
+              },
+            },
+          ))
+          // (while the workers load the nodes: before the first query is recorded)
+          void writePendingState()
+          // (synchronous: the workers get their first pages once it is sealed)
+          wasm?.build()
+          startedWorkers ||= queryWorkers.size
           result = await queryWorkers.run(work, renderJob, {
             onQueried: (n) => {
               queried += n
@@ -622,7 +627,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             onRendered: (n) => progress.tick(n),
           })
         } finally {
-          await queryWorkers.close()
+          await started?.close()
           wasm?.close()
         }
         // (its line in the log; verify mode: the mismatches)

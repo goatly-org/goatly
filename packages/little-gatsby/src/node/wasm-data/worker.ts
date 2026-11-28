@@ -3,7 +3,14 @@
  * is sealed, and runs batches of pages – one call per batch, which returns each page's `data` JSON
  * and dependencies (`n`/`c` exactly as `serializeDependencies` writes them).
  */
-import { REASONS, attachData, type BatchPage, type BatchResult } from "little-gatsby-wasm"
+import {
+  CallRefused,
+  REASONS,
+  attachData,
+  type BatchPage,
+  type BatchResult,
+  type CallGate,
+} from "little-gatsby-wasm"
 import type { Page } from "../types"
 import type { WasmWorkerOptions } from "./host"
 import { GATE_CALL, WasmState, countResults, pageVars, recordMismatch } from "./runner"
@@ -18,8 +25,20 @@ export function createWasmRunner(options: WasmWorkerOptions) {
   const state = new Int32Array(options.state)
   const gates = new Int32Array(options.gates)
   let data: ReturnType<typeof attachData> | undefined
-  /** off for this worker: the store failed, a call trapped, or it was detached */
+  /** off for this worker: the store failed, a call trapped, it was detached or is being stopped */
   let off = false
+  /**
+   * around each export call that can take the shared allocator's lock – not around the JS that
+   * encodes and decodes a batch, where a worker can run out of heap: see host.ts' gates
+   */
+  const gate: CallGate = {
+    // (not while the main thread is about to terminate this worker)
+    enter: () => Atomics.compareExchange(gates, options.gate, 0, GATE_CALL) === 0,
+    leave() {
+      Atomics.and(gates, options.gate, ~GATE_CALL)
+      Atomics.notify(gates, options.gate)
+    },
+  }
 
   /** attached once the store is sealed (the main thread seals it before the first query) */
   const ready = (): boolean => {
@@ -32,7 +51,7 @@ export function createWasmRunner(options: WasmWorkerOptions) {
       return false
     }
     try {
-      data = attachData(options.data)
+      data = attachData(options.data, gate)
     } catch (e) {
       off = true
       Atomics.add(state, WasmState.TRAPS, 1)
@@ -60,25 +79,19 @@ export function createWasmRunner(options: WasmWorkerOptions) {
         off = true
         return undefined
       }
-      // (not while the main thread is about to terminate this worker: see host.ts' gates)
-      if (Atomics.compareExchange(gates, options.gate, 0, GATE_CALL) !== 0) {
-        off = true
-        return undefined
-      }
       const t = performance.now()
       let results: BatchResult[]
       try {
         results = data.runBatch(pages)
       } catch (e) {
         off = true
+        // (the main thread is about to terminate this worker: these pages run in JS meanwhile)
+        if (e instanceof CallRefused) return undefined
         Atomics.add(state, WasmState.TRAPS, 1)
         process.stderr.write(
           `wasm-data: a call trapped – this worker runs its queries in JS: ${(e as Error)?.message ?? e}\n`,
         )
         return undefined
-      } finally {
-        Atomics.and(gates, options.gate, ~GATE_CALL)
-        Atomics.notify(gates, options.gate)
       }
       countResults(state, results, REASONS, (performance.now() - t) * 1000)
       return results
@@ -93,13 +106,7 @@ export function createWasmRunner(options: WasmWorkerOptions) {
     detach() {
       if (!data || off) return
       off = true
-      if (Atomics.compareExchange(gates, options.gate, 0, GATE_CALL) !== 0) return
-      try {
-        data.detach()
-      } finally {
-        Atomics.and(gates, options.gate, ~GATE_CALL)
-        Atomics.notify(gates, options.gate)
-      }
+      data.detach()
     },
   }
 }

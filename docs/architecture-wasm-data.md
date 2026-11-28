@@ -125,8 +125,7 @@ read again for the pages that select them.
 - _Serializing JS node objects into WASM._ The main thread would have to decode every node into V8
   first (the memory this is meant to save) and encode it again. Rejected.
 - _A store format of its own, persisted with the build._ More files and another invalidation
-  problem, while ingesting the data file is cheap (0.3–0.45 s for the 20,237 nodes of 20k posts of
-  the benchmark API's large profile). Left for later (see [Known limits](#known-limits)).
+  problem, while ingesting the data file is cheap. Left for later (see [Known limits](#known-limits)).
 
 **Consequences.** The decoder must reproduce what msgpackr decodes (covered by the `values.json`
 fixtures of the crate's tests); values WASM can't render exactly (Maps, Sets, BigInts, cycles,
@@ -293,9 +292,15 @@ guarantees it matches the source. Rejected.
 
 - A worker terminated while it is inside a call could hold the allocator's lock in the shared
   memory and hang every other thread. Each worker has a call gate (an `Int32` in shared memory):
-  it sets a bit while in a call, and the main thread sets a "stopped" bit before it terminates a
-  worker and waits (up to 10 s) for the call to return. A worker that still dies in a call stops
-  the WASM side for the rest of the run (the pages run in JS).
+  it sets a bit around each call of a WASM export (not around the JS that encodes a batch's
+  variables or decodes its results, where a worker can run out of V8 heap), and the main thread
+  sets a "stopped" bit before it terminates a worker. A worker refuses to start a call once that
+  bit is set; a worker that is in a call is terminated when the call returns (the main thread
+  polls without blocking, and does not terminate it on a timer). A worker that has exited is not
+  waited for. Exports that a worker calls outside the gate never allocate (`lgd_thread_bytes`). A
+  worker that still dies in a call stops the WASM side for the rest of the run (the pages run in
+  JS); workers still in a call are then terminated at once, since nothing uses that memory any
+  more.
 - A worker's input buffer and output arena live in the shared memory and are reached through its
   TLS block. After each batch, buffers that grew past 8 MiB are trimmed to it. A worker frees them
   when it finishes (`detach()`); when it exits or is terminated without that, the main thread frees
@@ -336,6 +341,9 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 - Thread buffers are freed when a worker finishes or exits; while a worker runs they are bounded by
   the 8 MiB trim per buffer.
 - The memory is at most 4 GiB (wasm32).
+- A thread's stack in the shared memory has no guard page, so the decoder refuses node values
+  nested deeper than 1000 levels: such a node makes the store build fail, and that build's page
+  queries run in JS (with a warning).
 
 ## Where the code is
 
