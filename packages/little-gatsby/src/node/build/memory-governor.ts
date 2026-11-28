@@ -24,9 +24,11 @@
  * bytes): BUDGET (MB) is written by the main thread (0: the worker's `heapBudgetMb`), HEAP (MB,
  * after every query and render chunk), LIVE (MB after its last heap check) and BEAT (a counter) by
  * the worker. A lower budget takes effect at the worker's next heap check, without a message.
+ * WASM (MB) is the worker's private WASM memory (the WASM data side of the page queries: its input
+ * and output buffers; the shared store is the main thread's), counted with its heap.
  */
-export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3 } as const
-export const CONTROL_SLOTS = 4
+export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, WASM: 4 } as const
+export const CONTROL_SLOTS = 5
 
 export type Zone = "green" | "yellow" | "red"
 export type Runtime = "node" | "bun"

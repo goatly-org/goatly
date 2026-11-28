@@ -367,6 +367,9 @@ function resolveLocale(locale: string | undefined): string {
   return name
 }
 
+/** the dayjs locale `@dateformat` formats with for a `locale` argument (English: "en") */
+export const dateFormatLocale = (locale: string | undefined) => resolveLocale(locale)
+
 export interface DateFormatArgs {
   formatString?: string
   fromNow?: boolean
@@ -557,6 +560,31 @@ function englishFormat(format: string): Program {
     programs.set(format, program)
   }
   return program
+}
+
+/** the token name of each getter (`compileFormatTokens`) */
+const GETTER_TOKENS = new Map<Getter, string>()
+for (const [token, get] of [...ADVANCED_FIELDS, ...CORE_FIELDS])
+  if (typeof get !== "string") GETTER_TOKENS.set(get, token)
+
+/**
+ * The compiled English program of a format string with the token name of each getter instead of
+ * the getter (`{ t: "MMMM" }`), for the WASM data side; null where dayjs formats (see
+ * `formatCompiled`: also for times outside years 1000-9999, which the caller handles).
+ */
+export function compileFormatTokens(format: string): Array<string | { t: string }> | null {
+  const program = englishFormat(format)
+  if (!program) return null
+  const out: Array<string | { t: string }> = []
+  for (const part of program) {
+    if (typeof part === "string") out.push(part)
+    else {
+      const t = GETTER_TOKENS.get(part)
+      if (t === undefined) return null
+      out.push({ t })
+    }
+  }
+  return out
 }
 
 /** @internal (exported for tests) the compiled English format, undefined where dayjs formats */

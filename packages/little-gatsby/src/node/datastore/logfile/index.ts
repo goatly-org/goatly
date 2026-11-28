@@ -403,6 +403,13 @@ const offsetOf = (address: number) => Math.floor(address / TYPE_SLOTS)
 const newId = () => `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
 const segmentRef = ({ id, base, length, live }: Segment): SegmentRef => ({ id, base, length, live })
 
+/** the nodes of a store as records in its data file (see `persistedImage`) */
+export interface StoreImage {
+  types: Array<{ name: string; index: number; addresses: Float64Array }>
+  structures: unknown[]
+  dataPath: string
+}
+
 export class LogFileDataStore implements DataStore {
   readonly name = "logfile"
   /** query workers read the data file instead of loading a copy of all nodes */
@@ -1359,6 +1366,46 @@ export class LogFileDataStore implements DataStore {
     this.current = undefined
     this.lastSegment = undefined
     this.dropWindow()
+  }
+
+  /**
+   * What the WASM data side (`wasm-data/host.ts`) ingests for query workers: every type with its
+   * index and its nodes' record addresses in insertion order, the shared record structures and the
+   * data file – the nodes as they were persisted (what query workers load). Undefined when they
+   * changed since (`dirty`), or the store can't be read from one file (segmented).
+   */
+  persistedImage(): StoreImage | undefined {
+    if (this.pending.size || this.dirty) return undefined
+    return this.image()
+  }
+
+  /**
+   * The same for the main thread: the nodes as they are now. Buffered writes are written to the
+   * data file first; nothing needs to be persisted (the records are read from the data file by
+   * their addresses, which only persist() compacts – a build persists after its queries ran).
+   */
+  liveImage(): StoreImage | undefined {
+    this.flush()
+    if (this.pending.size) return undefined
+    return this.image()
+  }
+
+  private image(): StoreImage | undefined {
+    if (this.segmented || this.dataId === undefined) return undefined
+    const types: StoreImage["types"] = []
+    for (const [name, ids] of this.byType) {
+      const index = this.typeIndexes.get(name)
+      if (index === undefined) return undefined
+      const addresses = new Float64Array(ids.size)
+      let i = 0
+      for (const id of ids) {
+        const address = this.addresses.get(id)
+        if (address === undefined || address < 0) return undefined
+        addresses[i++] = address
+      }
+      types.push({ name, index, addresses })
+    }
+    return { types, structures: [...this.structures], dataPath: this.dataFile(this.dataId) }
   }
 
   /** restores the nodes of the last persist(). Returns true when nodes were restored. */
