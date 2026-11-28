@@ -153,6 +153,27 @@ describe("actions", () => {
     expect(() => createPage({ path: "/x/", component, context: { path: "/other/" } })).toThrow()
   })
 
+  it("truncates path segments too long for a file name, with the path as matchPath", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
+    const component = path.join(dir, "page.tsx")
+    fs.writeFileSync(component, "export default () => null")
+    freshState()
+    const { createPage } = actionsFor("creator", "createPages")
+    const long = "a".repeat(300)
+    createPage({ path: `/blog/${long}/`, component })
+    createPage({ path: `/app/${long}/`, matchPath: "/app/*", component })
+    createPage({ path: `/ok/${"b".repeat(255)}/`, component })
+    await waitForCascade()
+    const truncated = `/blog/${"a".repeat(50)}${createContentDigest("a".repeat(250))}/`
+    const page = store.getState().pages.get(truncated)!
+    expect(page.matchPath).toBe(`/blog/${long}/`)
+    expect(store.getState().pages.get(`/blog/${long}/`)).toBeUndefined()
+    const app = [...store.getState().pages.values()].find((p) => p.path.startsWith("/app/"))!
+    expect(app.path.length).toBeLessThan(120)
+    expect(app.matchPath).toBe("/app/*")
+    expect(store.getState().pages.get(`/ok/${"b".repeat(255)}/`)?.matchPath).toBeUndefined()
+  })
+
   it("flags pages of createPagesStatefully runs, also develop's later ones", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-"))
     const component = path.join(dir, "page.tsx")

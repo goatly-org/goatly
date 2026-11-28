@@ -5,7 +5,13 @@ import { store, type Action, type ActionMap, type ActionOf } from "../redux"
 import { reporter } from "../reporter"
 import { recordPathDependency } from "../query/dependencies"
 import { isSerializable, sanitize } from "../utils/serializable"
-import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
+import {
+  applyTrailingSlashOption,
+  generateComponentChunkName,
+  slash,
+  tooLongSegmentsInPath,
+  truncatePath,
+} from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
 import { runOnCreateNode, runOnCreatePage } from "../api-runner"
 import { createJobV2 } from "./jobs"
@@ -468,11 +474,23 @@ export function createPage(
   let pagePath: string = page.path
   if (!pagePath.startsWith("/")) pagePath = `/${pagePath}`
   pagePath = applyTrailingSlashOption(pagePath, config.trailingSlash)
+  let matchPath: string | undefined = page.matchPath
+  // (like Gatsby: a segment too long for a file name is truncated, so the page's files can be
+  // written, and the page is still found at its path as the matchPath)
+  const tooLong = tooLongSegmentsInPath(pagePath)
+  if (tooLong.length > 0) {
+    const truncated = truncatePath(pagePath)
+    reporter.warn(
+      `${name} created a page whose path has ${tooLong.length === 1 ? "a segment" : "segments"} too long for a file name (more than 255 ${process.platform === "darwin" ? "characters" : "bytes"}). The page's files are written at the truncated path "${truncated}", and it is still served at "${pagePath}" (its matchPath).`,
+    )
+    matchPath ??= pagePath
+    pagePath = truncated
+  }
 
   const internalPage: Page = {
     internalComponentName: pagePath === "/" ? "ComponentIndex" : `Component${pagePath}`,
     path: pagePath,
-    matchPath: page.matchPath,
+    matchPath,
     component,
     componentPath: component,
     componentChunkName: generateComponentChunkName(component, program.directory),

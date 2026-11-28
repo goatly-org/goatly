@@ -65,10 +65,12 @@ export async function serve(options: ServeOptions) {
     }
     assets(req, res, () => {
       // client-only routes: serve the HTML of the page owning the matchPath
+      // (decoded, like develop and the browser: matchPaths are decoded paths, e.g. the original
+      // path of a page whose path was too long for a file name)
       let matched: any = null
       try {
-        if (matchRoutes.length) matched = pick(matchRoutes, url.split("?")[0]!)
-      } catch {} // (pick decodes: a malformed %-escape is no route)
+        if (matchRoutes.length) matched = pick(matchRoutes, decodeURIComponent(url.split("?")[0]!))
+      } catch {} // (a malformed %-escape is no route)
       if (matched) {
         const file = path.join(
           publicDir,
