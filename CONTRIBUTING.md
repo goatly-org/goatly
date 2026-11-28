@@ -6,6 +6,12 @@ Thanks for contributing to little-gatsby!
 
 Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
+For the WebAssembly side of the page queries ([`little-gatsby-wasm`](packages/little-gatsby-wasm)):
+Rust (stable, [rustup](https://rustup.rs)) and its `wasm32-wasip1-threads` target
+(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `lg-data.wasm` with a
+warning and builds run every page query in JS; CI builds and tests it (`cargo fmt --check` and
+`cargo test` in `packages/little-gatsby-wasm/crate`).
+
 ```bash
 pnpm install
 pnpm build          # build the packages
