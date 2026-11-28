@@ -7,14 +7,23 @@
  *    it, so it drops its caches, sizes its batches and buffers results by it;
  * 2. squeezing workers (a budget at their current heap: they drop their caches at once);
  * 3. retiring workers (they finish what they hold, then stop) and shedding one (it is stopped at
- *    once, its pages are built again) when memory runs out faster than caches can be dropped;
- * 4. starting one more worker when memory stayed free for a while and work is left.
+ *    once, its pages are built again) when memory runs out faster than caches can be dropped, or
+ *    when the system slows down for memory (PSI, macOS's memory pressure);
+ * 4. starting one more worker when memory stayed free for a moment and work is left.
  *
  * It controls on capacity, C = A + U: the memory available (A) plus the build's own (U). The
  * build's own growth lowers A as much as it raises U, so only other processes move C – the build
- * can't oscillate against itself. Its pool for the workers' heaps is P = A + ΣH − S − G (H: the
- * workers' heaps, S: a reserve that grows with how fast other processes took memory, G: room for
- * the main thread).
+ * can't oscillate against itself. Its pool for the workers' heaps is P = A + ΣH − F − G (H: the
+ * workers' heaps, F: the memory it leaves free, G: room for the main thread).
+ *
+ * F starts at 2S (S: a reserve that grows with how fast other processes took memory) and is
+ * lowered step by step towards 1.25 S while the build uses what it has and nothing pushes back: an
+ * OS often frees memory only once a process asks for it (it compresses or swaps out idle pages,
+ * other programs drop caches on memory pressure), so the free memory alone understates what the
+ * build can get. Trouble – memory pressure, other processes taking memory – hands back half of
+ * what was taken every second (A below S, the system slowing down a lot: all of it at once), and
+ * while the system keeps slowing down F rises beyond 2 S, up to 3 S. S itself is never given up:
+ * below it the build stops workers.
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -41,9 +50,14 @@ export interface GovernorSample {
   limitMb: number
   /** cumulative PSI "some" stall time (µs), when known */
   psiSomeUs?: number
+  /** the OS's own memory pressure level, when known (macOS) */
+  pressureLevel?: PressureLevel
   /** age (ms) of the system reading behind availMb */
   ageMs: number
 }
+
+/** macOS's kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical */
+export type PressureLevel = "normal" | "warn" | "critical"
 
 export interface WorkerView {
   id: number
@@ -133,8 +147,12 @@ const SQUEEZE_EVERY = 2
 const RETIRE_AFTER = 1
 const RETIRE_EVERY = 2
 /** spawn: green for (s), since the last worker became ready (s) */
-const SPAWN_GREEN = 5
-const SPAWN_AFTER_READY = 5
+const SPAWN_GREEN = 2
+const SPAWN_AFTER_READY = 3
+/** spawn: at least this much work (s at the current rate) is left – a start takes a few seconds */
+const SPAWN_WORK = 10
+/** what a worker takes while it starts (MB), before the others dropped their caches for it */
+const STARTING_MB = MIN_BUDGET
 /** spawn cooldown after a retire or shed (s): from, after a shed, at most */
 const COOLDOWN = 20
 const COOLDOWN_SHED = 60
@@ -142,8 +160,25 @@ const COOLDOWN_MAX = 320
 /** a retire or shed within this (s) after a spawn doubles the cooldown; calm this long halves it */
 const FLAP_WINDOW = 60
 const CALM = 120
-/** PSI "some" share above which memory is under pressure (no raise, no spawn) */
+/** PSI "some" share (last 10 s) above which memory is under pressure (no raise, no spawn) */
 const PSI_PRESSURE = 0.05
+/** PSI "some" share (last 2 s) at which the system slows down for memory: a worker retires */
+const PSI_HEAVY = 0.2
+/** pressure retires one worker at a time, at most every (s) */
+const PRESSURE_RETIRE_EVERY = 5
+/**
+ * probe: the memory left free F goes from 2 × the reserve down to PROBE_FLOOR × the reserve, by
+ * PROBE_STEP MB every PROBE_EVERY s; trouble halves what was taken (at most every PROBE_EVERY s)
+ * and holds the next step back for PROBE_HOLD s, while the system slows down F rises a step every
+ * PROBE_EVERY s, up to PROBE_CEIL × the reserve. When the system slowed down, the probe goes half
+ * as far from then on – a step further for every PROBE_RECOVER s without trouble.
+ */
+const PROBE_FLOOR = 1.25
+const PROBE_CEIL = 3
+const PROBE_STEP = BUDGET_STEP
+const PROBE_EVERY = 1
+const PROBE_HOLD = 20
+const PROBE_RECOVER = 30
 
 const ceil64 = (mb: number) => Math.ceil(mb / BUDGET_STEP) * BUDGET_STEP
 /** a budget of at least MIN_BUDGET – unless the worker's cap is lower (e.g. a limit the user set) */
@@ -162,6 +197,11 @@ export interface Assessment {
   /** reserve S (MB) and the main thread's room G (MB) */
   reserveMb: number
   mainRoomMb: number
+  /**
+   * the memory (MB) the build leaves free, F: 2 S, less what the probe took (at least 1.25 S) – or
+   * more while the system slows down (at most 3 S)
+   */
+  freeTargetMb: number
   /** pool P for the workers' heaps (MB), and P − 1 s of the fall rate */
   poolMb: number
   effectivePoolMb: number
@@ -169,8 +209,10 @@ export interface Assessment {
   retiringMb: number
   /** what a worker needs (MB) */
   needMb: number
-  /** memory is under pressure (PSI) */
+  /** memory is under pressure (PSI, the OS's level): no raise, no spawn, no probe */
   pressure: boolean
+  /** the system slows down for memory: workers retire */
+  heavyPressure: boolean
 }
 
 export function createMemoryGovernor(options: GovernorOptions) {
@@ -191,6 +233,19 @@ export function createMemoryGovernor(options: GovernorOptions) {
   let lastCalm = -Infinity
   let cooldown = COOLDOWN
   let spawns = 0
+  /**
+   * probe: the memory (MB) taken beyond what 2 × the reserve leaves free (< 0: given back while the
+   * system slows down); its last step and the last trouble
+   */
+  let probeMb = 0
+  let lastProbe = -Infinity
+  let lastTrouble = -Infinity
+  /** how far the probe may go (MB): half of where the system slowed down, recovering slowly */
+  let probeCap = Infinity
+  let slowed = false
+  let lastRecover = -Infinity
+  let heavySince: number | undefined
+  let lastPressureRetire = -Infinity
   const live = new Map<number, number>()
   const lastSqueeze = new Map<number, number>()
   const lastPing = new Map<number, number>()
@@ -223,9 +278,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
     return rate > RATE_DEADBAND ? rate : 0
   }
 
-  function psiShare(t: number, psi: number | undefined): number {
+  /** the share of the last `window` s some task stalled for memory (PSI "some") */
+  function psiShare(t: number, psi: number | undefined, window: number): number {
     if (psi === undefined) return 0
-    const then = history.find((h) => h.t >= t - 10 && h.psi !== undefined)
+    const then = history.find((h) => h.t >= t - window && h.psi !== undefined)
     if (!then || t - then.t <= 0) return 0
     return (psi - then.psi!) / 1e6 / ((t - then.t) * scale)
   }
@@ -248,10 +304,12 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const x = live.get(w.id)
       if (x !== undefined) need = Math.max(need, 1.25 * x)
     }
-    // (the heaps filling their budgets leave 2 × the reserve free: the build stays green on its own)
-    const pool = a + heaps - 2 * reserve - mainRoom
+    // (the heaps filling their budgets leave F free: the build stays green on its own)
+    const free = freeTarget(reserve)
+    const pool = a + heaps - free - mainRoom
     const zone: Zone =
-      a - rate * reactS < reserve ? "red" : a - rate * 1 < 2 * reserve ? "yellow" : "green"
+      a - rate * reactS < reserve ? "red" : a - rate * 1 < free ? "yellow" : "green"
+    const level = input.sample.pressureLevel
     return {
       zone,
       capacityMb: a + u,
@@ -259,12 +317,21 @@ export function createMemoryGovernor(options: GovernorOptions) {
       peakFallRate: peakRate,
       reserveMb: reserve,
       mainRoomMb: mainRoom,
+      freeTargetMb: free,
       poolMb: pool,
       effectivePoolMb: pool - rate * 1,
       retiringMb: retiring,
       needMb: need,
-      pressure: psiShare(t, input.sample.psiSomeUs) > PSI_PRESSURE,
+      pressure:
+        (level !== undefined && level !== "normal") ||
+        psiShare(t, input.sample.psiSomeUs, 10) > PSI_PRESSURE,
+      heavyPressure: level === "critical" || psiShare(t, input.sample.psiSomeUs, 2) > PSI_HEAVY,
     }
+  }
+
+  /** the memory (MB) the build leaves free: 2 × the reserve, less what the probe took */
+  function freeTarget(reserve: number): number {
+    return clamp(2 * reserve - probeMb, PROBE_FLOOR * reserve, PROBE_CEIL * reserve)
   }
 
   return {
@@ -275,7 +342,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
       return cooldown
     },
 
-    /** how many workers to start with (0: none fits – the main thread builds) */
+    /**
+     * how many workers to start with (0: none fits – the main thread builds): those that fit into
+     * the free memory now (with room for what a worker takes beside its heap); more start during
+     * the run as memory turns out to be there
+     */
     initialCount(sample: GovernorSample, bundlesReady = false): number {
       const room =
         sample.availMb -
@@ -288,7 +359,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
     initialBudget(sample: GovernorSample, workers: number, capMb: number, bundlesReady = false) {
       const room =
         sample.availMb -
-        2 * reserveFor(sample.limitMb) -
+        (state?.freeTargetMb ?? 2 * reserveFor(sample.limitMb)) -
         (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
       return withinCap(floor64(room / Math.max(1, workers)), capMb)
     },
@@ -428,7 +499,19 @@ export function createMemoryGovernor(options: GovernorOptions) {
       }
       if (squeezed) notes.push(`squeezed ${squeezed} worker(s)`)
 
-      // 3. retire: too little memory for this many workers for a while
+      // 3. retire: too little memory for this many workers for a while – or the system slows down
+      // for memory (one at a time: its memory comes back once it stopped)
+      const order = active
+        .filter((w) => !w.finalAttempt && w.unit !== "finish")
+        .sort(
+          (x, y) =>
+            Number(y.starting) - Number(x.starting) ||
+            Number(x.bufferedMb > 0) - Number(y.bufferedMb > 0) ||
+            y.heapMb - x.heapMb,
+        )
+      if (s.heavyPressure) heavySince ??= t
+      else heavySince = undefined
+      let byPressure = false
       if (
         lowSince !== undefined &&
         t - lowSince >= RETIRE_AFTER - 1e-9 &&
@@ -439,44 +522,96 @@ export function createMemoryGovernor(options: GovernorOptions) {
         // (retiring workers' heaps come back once they stopped)
         const keep = Math.max(1, Math.floor((s.effectivePoolMb + s.retiringMb) / s.needMb))
         const k = Math.min(Math.ceil(active.length / 2), active.length - keep)
-        const order = active
-          .filter((w) => !w.finalAttempt && w.unit !== "finish")
-          .sort(
-            (x, y) =>
-              Number(y.starting) - Number(x.starting) ||
-              Number(x.bufferedMb > 0) - Number(y.bufferedMb > 0) ||
-              y.heapMb - x.heapMb,
-          )
         decision.retire = order.slice(0, Math.max(0, k)).map((w) => w.id)
-        if (decision.retire.length) {
-          notes.push(`retiring ${decision.retire.length} worker(s)`)
-          lastRetire = t
-          down()
-        }
+      } else if (
+        heavySince !== undefined &&
+        t - heavySince >= RETIRE_AFTER - 1e-9 &&
+        t - Math.max(lastRetire, lastPressureRetire) >= PRESSURE_RETIRE_EVERY - 1e-9 &&
+        active.length >= 2 &&
+        !workers.some((w) => w.retiring && !w.finished)
+      ) {
+        decision.retire = order.slice(0, 1).map((w) => w.id)
+        byPressure = decision.retire.length > 0
+        if (byPressure) lastPressureRetire = t
+      }
+      if (decision.retire.length) {
+        notes.push(
+          `retiring ${decision.retire.length} worker(s)${byPressure ? " (memory pressure)" : ""}`,
+        )
+        lastRetire = t
+        down()
       }
 
-      // 4. spawn: memory stayed free and work is left
-      const recentPool = history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p)
-      const count = workers.filter((w) => !w.retiring && !w.finished).length
+      // 4. spawn: memory stayed free for a moment, nothing pushes back and work is left – a
+      // start that turns out to be too much is undone (and the next one waits longer)
+      const recentPool = Math.min(...history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p))
+      const count = active.length
+      const wantsWorker =
+        count < options.maxWorkers &&
+        input.pending >= Math.max(50 * (count + 1), SPAWN_WORK * scale * input.queriedPerSec)
+      // (one more fits when each gets what a worker needs – by the pool, not by the memory free
+      // now: heaps grow and drop their caches, the pool counts them whatever they hold)
+      const fits = recentPool / (count + 1) >= s.needMb
       if (
         !decision.shed &&
         !decision.retire.length &&
-        count < options.maxWorkers &&
         !workers.some((w) => w.starting) &&
         spawns < 4 * options.maxWorkers + 4 &&
         t - lastReady >= SPAWN_AFTER_READY - 1e-9 &&
         t - lastDown >= cooldown - 1e-9 &&
         greenSince !== undefined &&
         t - greenSince >= SPAWN_GREEN - 1e-9 &&
-        Math.min(...recentPool) / (count + 1) >= 1.25 * s.needMb &&
-        a >= 2 * s.reserveMb + s.needMb &&
-        input.pending >= Math.max(100 * (count + 1), 20 * scale * input.queriedPerSec) &&
+        wantsWorker &&
+        fits &&
+        // (a starting worker can't take the memory below the reserve before the others made room)
+        a - s.fallRate * 1 - STARTING_MB >= s.reserveMb &&
         !s.pressure
       ) {
         decision.spawn = true
         spawns++
         lastSpawn = t
         notes.push("starting a worker")
+      }
+
+      // 5. probe: while the build could use more memory (one more worker doesn't fit, or the
+      // workers' heaps fill their budgets) and nothing pushes back, it leaves a little less free –
+      // the OS may free more once the build takes it. Trouble halves what was taken (memory below
+      // the reserve, the system slowing down a lot: all of it) and holds the next step back; while
+      // the system keeps slowing down, the build leaves more free than 2 × the reserve.
+      const wantsMemory =
+        (wantsWorker && !fits) ||
+        active.some((w) => !w.starting && w.budgetMb < w.capMb && w.heapMb >= 0.75 * w.budgetMb)
+      const slowing = s.pressure || s.heavyPressure
+      const trouble = s.zone === "red" || slowing || s.fallRate > 0
+      // (the system slowed down: from then on the probe goes half as far as it had gone)
+      if (slowing && !slowed) probeCap = floor64(Math.max(0, probeMb) / 2)
+      slowed = slowing
+      if (
+        !trouble &&
+        probeCap < Infinity &&
+        t - Math.max(lastTrouble, lastRecover) >= PROBE_RECOVER - 1e-9
+      ) {
+        probeCap += PROBE_STEP
+        lastRecover = t
+      }
+      const maxProbe = Math.min(probeCap, (2 - PROBE_FLOOR) * s.reserveMb)
+      const minProbe = -(PROBE_CEIL - 2) * s.reserveMb
+      probeMb = clamp(probeMb, minProbe, maxProbe)
+      const stepDue = t - lastProbe >= PROBE_EVERY - 1e-9
+      if (trouble) lastTrouble = t
+      if (s.zone === "red" || s.heavyPressure) probeMb = Math.min(probeMb, 0)
+      if (trouble && stepDue && (probeMb > 0 || slowing)) {
+        probeMb = probeMb > 0 ? floor64(probeMb / 2) : Math.max(minProbe, probeMb - PROBE_STEP)
+        lastProbe = t
+      } else if (
+        !trouble &&
+        stepDue &&
+        s.zone === "green" &&
+        t - lastTrouble >= PROBE_HOLD - 1e-9 &&
+        (probeMb < 0 || (wantsMemory && probeMb < maxProbe))
+      ) {
+        probeMb = Math.min(maxProbe, probeMb + PROBE_STEP)
+        lastProbe = t
       }
 
       // calm for a while: the next start may come sooner again
