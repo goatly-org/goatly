@@ -134,6 +134,45 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(fs.existsSync(path.join(site, ".cache/data/inference-state.v8"))).toBe(true)
   })
 
+  it("leaves the build state files as they are when nothing changed", () => {
+    const files = [".cache/html-state.json", ".cache/data/query-state.json"].map((f) =>
+      path.join(site, f),
+    )
+    const snapshot = () =>
+      files.map((f) => ({ mtimeMs: fs.statSync(f).mtimeMs, text: fs.readFileSync(f, "utf8") }))
+    const old = 946684800
+    for (const f of files) fs.utimesSync(f, old, old)
+    const before = snapshot()
+    const out = buildSite({ LITTLE_GATSBY_VERBOSE: "1" })
+    expect(queriesRun(out)).toBe(0)
+    expect(htmlUnchanged(out)).toBe(6)
+    expect(out).toContain("build state unchanged")
+    expect(snapshot()).toEqual(before)
+    // (the digest of SiteBuildMetadata, created by every run, in the patch next to the state)
+    const patchFile = path.join(site, ".cache/data/query-state-patch.json")
+    expect(Object.keys(JSON.parse(fs.readFileSync(patchFile, "utf8")).nodes)).toEqual([
+      "SiteBuildMetadata",
+    ])
+    // the next build still trusts the saved node digests (with only SiteBuildMetadata changed:
+    // not all nodes compared), so it keeps the state again
+    const again = buildSite({ LITTLE_GATSBY_VERBOSE: "1" })
+    expect(queriesRun(again)).toBe(0)
+    expect(htmlUnchanged(again)).toBe(6)
+    expect(again).toContain("build state unchanged")
+    expect(snapshot()).toEqual(before)
+    // a changed node: the state is written
+    const changed = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5", LITTLE_GATSBY_VERBOSE: "1" })
+    expect(queriesRun(changed)).toBe(2)
+    expect(changed).not.toContain("build state unchanged")
+    const after = snapshot()
+    for (const [i, file] of after.entries()) {
+      expect(file.mtimeMs).not.toBe(before[i]!.mtimeMs)
+      expect(file.text).not.toBe(before[i]!.text)
+    }
+    expect(fs.existsSync(patchFile)).toBe(false)
+    expect(queriesRun(buildSite())).toBe(2)
+  })
+
   it("re-runs only the queries depending on changed nodes", () => {
     const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5" })
     // the product-2 page (depends on its node) and the index (depends on all Product nodes)
@@ -197,6 +236,28 @@ describe("e2e: kitchen sink incremental builds", () => {
     // product-3 lost its page-data, the result it would be rendered from: its query runs again
     expect(pageData("products/product-3").product.priceLabel).toBe("$30")
     expect(read("products/product-3/index.html")).toContain("<h1>Product 3</h1>")
+    // also when query workers render the pages (they write them as soon as their queries ran)
+    const parallel = {
+      LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1",
+      LITTLE_GATSBY_RENDER_WORKERS: "2",
+    }
+    // (a stale record again: deleting about/index.html would not make it render)
+    const current = JSON.parse(fs.readFileSync(stateFile, "utf8"))
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...current, pages: { ...current.pages, "/about": "x" } }),
+    )
+    let failedOut: string | undefined
+    try {
+      buildSite({ ...parallel, KS_FAIL_ABOUT: "1", KS_PRODUCT_2_PRICE_BUMP: "3" })
+    } catch (e) {
+      const { stdout, stderr } = e as { stdout?: string; stderr?: string }
+      failedOut = `${stdout}${stderr}`
+    }
+    expect(failedOut).toContain("run page queries and build static HTML")
+    const failed = JSON.parse(fs.readFileSync(path.join(site, ".cache/html-state.json"), "utf8"))
+    expect(failed.ssrHash).toBe("")
+    expect(htmlUnchanged(buildSite())).toBe(0)
   })
 
   it("works the same with parallel query running", () => {

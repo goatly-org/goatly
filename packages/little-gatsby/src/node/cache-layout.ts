@@ -72,10 +72,15 @@ export function hasLegacyCacheFormat(cacheDir: string): boolean {
 }
 
 /** the build state in `cacheDir` (see `openBuildState`) */
-export const BUILD_STATE_PATHS: Record<CacheLayout, { html: string; queries: string }> = {
-  single: { html: "html-state.json", queries: path.join("data", "query-state.json") },
+export const BUILD_STATE_PATHS = {
+  single: {
+    html: "html-state.json",
+    queries: path.join("data", "query-state.json"),
+    /** node digests that differ from the query state's (see `writeNodeChanges` in build/state.ts) */
+    queriesPatch: path.join("data", "query-state-patch.json"),
+  },
   partitioned: { html: "html-state", queries: path.join("data", "query-state") },
-}
+} satisfies Record<CacheLayout, { html: string; queries: string; queriesPatch?: string }>
 
 /**
  * The layout an earlier run left in `cacheDir` (undefined: none), by the entries only one layout
