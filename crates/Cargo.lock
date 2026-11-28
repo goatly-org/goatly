@@ -18,6 +18,7 @@ name = "lg-hash"
 version = "0.0.0"
 dependencies = [
  "lg-abi",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -40,3 +41,9 @@ version = "0.0.0"
 dependencies = [
  "lg-abi",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"

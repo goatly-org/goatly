@@ -1,0 +1,920 @@
+{
+ "name": "hash",
+ "machine": {
+  "cpus": 4,
+  "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "memGB": 16,
+  "node": "v22.23.5"
+ },
+ "results": [
+  {
+   "n": 100000,
+   "metric": "createNodeId small (95218 calls) total",
+   "ts": {
+    "median": 47.53988199999998,
+    "min": 47.29013800000001,
+    "max": 51.796176,
+    "runs": [
+     47.29013800000001,
+     47.53988199999998,
+     51.796176
+    ]
+   },
+   "wasm": {
+    "median": 35.72207700000001,
+    "min": 35.554846000000055,
+    "max": 38.521117000000004,
+    "runs": [
+     35.554846000000055,
+     35.72207700000001,
+     38.521117000000004
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId small per call",
+   "ts": {
+    "median": 499.27410783675333,
+    "min": 496.65124241214914,
+    "max": 543.9746266462223
+   },
+   "wasm": {
+    "median": 375.16096746413507,
+    "min": 373.40467138566294,
+    "max": 404.55709004599976
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId small per call, wasm batch(1000)",
+   "ts": {
+    "median": 499.27410783675333,
+    "min": 496.65124241214914,
+    "max": 543.9746266462223
+   },
+   "wasm": {
+    "median": 469.98204121069466,
+    "min": 333.1814992963515,
+    "max": 547.519366086244
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId large (952180 calls) total",
+   "ts": {
+    "median": 523.4097860000002,
+    "min": 496.2958590000003,
+    "max": 528.6832890000001,
+    "runs": [
+     496.2958590000003,
+     523.4097860000002,
+     528.6832890000001
+    ]
+   },
+   "wasm": {
+    "median": 400.208255,
+    "min": 377.1217000000006,
+    "max": 444.4488190000002,
+    "runs": [
+     377.1217000000006,
+     400.208255,
+     444.4488190000002
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId large per call",
+   "ts": {
+    "median": 549.6962612111157,
+    "min": 521.2206295028254,
+    "max": 555.234607952278
+   },
+   "wasm": {
+    "median": 420.3073526013989,
+    "min": 396.06135394568315,
+    "max": 466.7697483669056
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId large per call, both with JS memo",
+   "ts": {
+    "median": 112.87758091957477,
+    "min": 112.493766934824,
+    "max": 116.68901678254117
+   },
+   "wasm": {
+    "median": 101.71510743766981,
+    "min": 99.27165241866014,
+    "max": 109.94141338822473
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "createNodeId large per call, ts no memo vs wasm batch(1000)",
+   "ts": {
+    "median": 549.6962612111157,
+    "min": 521.2206295028254,
+    "max": 555.234607952278
+   },
+   "wasm": {
+    "median": 378.3791783066235,
+    "min": 369.90988678611245,
+    "max": 385.1933478964069
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "memo heap bytes (95448 distinct)",
+   "ts": 9013752,
+   "wasm": 9013752,
+   "unit": "B"
+  },
+  {
+   "n": 100000,
+   "metric": "partitionHash(uuid) per call",
+   "ts": {
+    "median": 51.30822953643284,
+    "min": 50.61980927975598,
+    "max": 61.00926295448546
+   },
+   "wasm": {
+    "median": 95.75041483752959,
+    "min": 90.37433048373605,
+    "max": 111.08865970719317
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "partitionHash(uuid) per call, wasm batch(1000)",
+   "ts": {
+    "median": 51.30822953643284,
+    "min": 50.61980927975598,
+    "max": 61.00926295448546
+   },
+   "wasm": {
+    "median": 79.38716419165016,
+    "min": 76.40111113444591,
+    "max": 129.45318112121316
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 2KB (100000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 2203.82830999999,
+    "min": 2188.801029999995,
+    "max": 2303.7006400000064
+   },
+   "wasm": {
+    "median": 1191.3538499999959,
+    "min": 1188.1315799999902,
+    "max": 1193.0117000000064
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 2KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 2203.82830999999,
+    "min": 2188.801029999995,
+    "max": 2303.7006400000064
+   },
+   "wasm": {
+    "median": 6779.695169999995,
+    "min": 6762.754670000013,
+    "max": 7450.090679999994
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 2KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1109.5760812406716,
+    "min": 1102.0101967393962,
+    "max": 1159.859466767103
+   },
+   "wasm": {
+    "median": 599.8188380899727,
+    "min": 598.1965004046448,
+    "max": 600.6535268440601
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 2KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 832.4959000000126,
+    "min": 829.4100600000093,
+    "max": 856.1727299999984
+   },
+   "unit": "ns (of 1191 ns)"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 37KB (10000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 54763.21790000001,
+    "min": 53941.06250000005,
+    "max": 54930.93160000007
+   },
+   "wasm": {
+    "median": 36250.86929999998,
+    "min": 35941.88460000005,
+    "max": 37065.16500000016
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 37KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 54763.21790000001,
+    "min": 53941.06250000005,
+    "max": 54930.93160000007
+   },
+   "wasm": {
+    "median": 135796.5541999998,
+    "min": 135326.10590000005,
+    "max": 138050.21239999987
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 37KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1478.729386787637,
+    "min": 1456.5293518534938,
+    "max": 1483.2580318575785
+   },
+   "wasm": {
+    "median": 978.8545630827098,
+    "min": 970.5112849942675,
+    "max": 1000.8423685349727
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 100000,
+   "metric": "result hash 37KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 38345.70050000002,
+    "min": 37683.109700000205,
+    "max": 38511.04090000008
+   },
+   "unit": "ns (of 36251 ns)"
+  },
+  {
+   "n": 100000,
+   "metric": "murmurhash(query text) per call",
+   "ts": {
+    "median": 115.42401999999129,
+    "min": 114.34225000000879,
+    "max": 122.65900999998848
+   },
+   "wasm": {
+    "median": 164.29732999997213,
+    "min": 151.53234000001248,
+    "max": 172.06684000000678
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "wasm instance bytes in use / committed",
+   "ts": null,
+   "wasm": 2097220,
+   "unit": "B (committed 3342336)"
+  },
+  {
+   "n": 100000,
+   "metric": "fixed per-thread bytes (ts buffers vs wasm committed)",
+   "ts": 4132,
+   "wasm": 3342336,
+   "unit": "B"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId small (190456 calls) total",
+   "ts": {
+    "median": 98.75391799999852,
+    "min": 92.75157200000103,
+    "max": 105.46409299999868,
+    "runs": [
+     92.75157200000103,
+     98.75391799999852,
+     105.46409299999868
+    ]
+   },
+   "wasm": {
+    "median": 73.27027099999759,
+    "min": 69.7530450000013,
+    "max": 74.50933199999781,
+    "runs": [
+     69.7530450000013,
+     73.27027099999759,
+     74.50933199999781
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId small per call",
+   "ts": {
+    "median": 518.5130318813717,
+    "min": 486.9973747217259,
+    "max": 553.7451852396285
+   },
+   "wasm": {
+    "median": 384.70970197839705,
+    "min": 366.2423079346479,
+    "max": 391.21546183894344
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId small per call, wasm batch(1000)",
+   "ts": {
+    "median": 518.5130318813717,
+    "min": 486.9973747217259,
+    "max": 553.7451852396285
+   },
+   "wasm": {
+    "median": 395.7471226949934,
+    "min": 368.12115134202764,
+    "max": 403.1526336791657
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId large (1904560 calls) total",
+   "ts": {
+    "median": 1027.990887,
+    "min": 969.8025009999983,
+    "max": 1051.8239150000009,
+    "runs": [
+     969.8025009999983,
+     1027.990887,
+     1051.8239150000009
+    ]
+   },
+   "wasm": {
+    "median": 747.9049970000015,
+    "min": 724.7282889999988,
+    "max": 774.5794090000018,
+    "runs": [
+     724.7282889999988,
+     747.9049970000015,
+     774.5794090000018
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId large per call",
+   "ts": {
+    "median": 539.7524294325198,
+    "min": 509.2002882555542,
+    "max": 552.266095581132
+   },
+   "wasm": {
+    "median": 392.6917487503683,
+    "min": 380.52268712983516,
+    "max": 406.6972996387627
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId large per call, both with JS memo",
+   "ts": {
+    "median": 122.86607142857179,
+    "min": 119.89833977401781,
+    "max": 129.8991541353395
+   },
+   "wasm": {
+    "median": 113.5722487083653,
+    "min": 108.15435166127472,
+    "max": 117.80260847649646
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "createNodeId large per call, ts no memo vs wasm batch(1000)",
+   "ts": {
+    "median": 539.7524294325198,
+    "min": 509.2002882555542,
+    "max": 552.266095581132
+   },
+   "wasm": {
+    "median": 378.34791762926807,
+    "min": 373.5792193472504,
+    "max": 392.8893282437949
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "memo heap bytes (190686 distinct)",
+   "ts": 5962976,
+   "wasm": 5962976,
+   "unit": "B"
+  },
+  {
+   "n": 200000,
+   "metric": "partitionHash(uuid) per call",
+   "ts": {
+    "median": 51.55094615031503,
+    "min": 51.342478052683404,
+    "max": 58.296372915508115
+   },
+   "wasm": {
+    "median": 95.82999747969642,
+    "min": 95.3775045154505,
+    "max": 104.83635065317597
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "partitionHash(uuid) per call, wasm batch(1000)",
+   "ts": {
+    "median": 51.55094615031503,
+    "min": 51.342478052683404,
+    "max": 58.296372915508115
+   },
+   "wasm": {
+    "median": 82.61501869198233,
+    "min": 82.43652602177,
+    "max": 83.56196706852622
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 2KB (200000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 2184.9627450000116,
+    "min": 2129.0172000000166,
+    "max": 2275.489935000005
+   },
+   "wasm": {
+    "median": 1185.5281699999978,
+    "min": 1184.6611549999943,
+    "max": 1431.4251449999938
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 2KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 2184.9627450000116,
+    "min": 2129.0172000000166,
+    "max": 2275.489935000005
+   },
+   "wasm": {
+    "median": 6631.7490499999985,
+    "min": 6309.7462299999825,
+    "max": 6902.050784999991
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 2KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1100.0777098892902,
+    "min": 1071.9104346517884,
+    "max": 1145.6560356917764
+   },
+   "wasm": {
+    "median": 596.8857442751646,
+    "min": 596.4492224727558,
+    "max": 720.6891279922165
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 2KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 771.5728999999919,
+    "min": 759.9524250000104,
+    "max": 825.4815900000176
+   },
+   "unit": "ns (of 1186 ns)"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 37KB (20000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 48659.63264999991,
+    "min": 48604.7108499999,
+    "max": 53331.547149999824
+   },
+   "wasm": {
+    "median": 39822.71535,
+    "min": 39068.65824999986,
+    "max": 40279.90140000002
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 37KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 48659.63264999991,
+    "min": 48604.7108499999,
+    "max": 53331.547149999824
+   },
+   "wasm": {
+    "median": 129703.31474999983,
+    "min": 127049.79805000003,
+    "max": 132664.86879999973
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 37KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1313.9189315214808,
+    "min": 1312.43592006325,
+    "max": 1440.0710739380268
+   },
+   "wasm": {
+    "median": 1075.3023965329128,
+    "min": 1054.9411680323856,
+    "max": 1087.6474425928227
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 200000,
+   "metric": "result hash 37KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 38405.45400000046,
+    "min": 38391.2854000002,
+    "max": 38458.45274999956
+   },
+   "unit": "ns (of 39823 ns)"
+  },
+  {
+   "n": 200000,
+   "metric": "murmurhash(query text) per call",
+   "ts": {
+    "median": 112.20927000002119,
+    "min": 111.94967999996152,
+    "max": 118.77240999994685
+   },
+   "wasm": {
+    "median": 167.5212499999907,
+    "min": 167.3382799999672,
+    "max": 168.61120999994458
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "wasm instance bytes in use / committed",
+   "ts": null,
+   "wasm": 2097220,
+   "unit": "B (committed 3342336)"
+  },
+  {
+   "n": 200000,
+   "metric": "fixed per-thread bytes (ts buffers vs wasm committed)",
+   "ts": 4132,
+   "wasm": 3342336,
+   "unit": "B"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId small (380932 calls) total",
+   "ts": {
+    "median": 193.65458200000285,
+    "min": 191.67219399999885,
+    "max": 195.84643700000015,
+    "runs": [
+     191.67219399999885,
+     193.65458200000285,
+     195.84643700000015
+    ]
+   },
+   "wasm": {
+    "median": 145.39580500000739,
+    "min": 136.67419200000586,
+    "max": 156.09518899999966,
+    "runs": [
+     136.67419200000586,
+     145.39580500000739,
+     156.09518899999966
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId small per call",
+   "ts": {
+    "median": 508.37047557045054,
+    "min": 503.16642865393004,
+    "max": 514.1244027805492
+   },
+   "wasm": {
+    "median": 381.6844082408603,
+    "min": 358.7889492087981,
+    "max": 409.77179391597366
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId small per call, wasm batch(1000)",
+   "ts": {
+    "median": 508.37047557045054,
+    "min": 503.16642865393004,
+    "max": 514.1244027805492
+   },
+   "wasm": {
+    "median": 407.18633509395175,
+    "min": 396.05041582225016,
+    "max": 519.5468272552599
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId large (3809320 calls) total",
+   "ts": {
+    "median": 2155.2107200000028,
+    "min": 2118.0758449999994,
+    "max": 2215.8132780000014,
+    "runs": [
+     2118.0758449999994,
+     2155.2107200000028,
+     2215.8132780000014
+    ]
+   },
+   "wasm": {
+    "median": 1502.2116160000005,
+    "min": 1481.3710180000053,
+    "max": 1562.1121390000044,
+    "runs": [
+     1481.3710180000053,
+     1502.2116160000005,
+     1562.1121390000044
+    ]
+   },
+   "unit": "ms"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId large per call",
+   "ts": {
+    "median": 565.7730828599338,
+    "min": 556.0246566316296,
+    "max": 581.6821054676429
+   },
+   "wasm": {
+    "median": 394.3516470131153,
+    "min": 388.8806973423092,
+    "max": 410.0763755735943
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId large per call, both with JS memo",
+   "ts": {
+    "median": 144.3796365230534,
+    "min": 142.5064998477416,
+    "max": 145.3466101561436
+   },
+   "wasm": {
+    "median": 142.12909758172268,
+    "min": 141.02711218800235,
+    "max": 155.1189569266942
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "createNodeId large per call, ts no memo vs wasm batch(1000)",
+   "ts": {
+    "median": 565.7730828599338,
+    "min": 556.0246566316296,
+    "max": 581.6821054676429
+   },
+   "wasm": {
+    "median": 386.6964896621963,
+    "min": 385.44944294519956,
+    "max": 391.3369412388572
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "memo heap bytes (381162 distinct)",
+   "ts": 36029584,
+   "wasm": 36029584,
+   "unit": "B"
+  },
+  {
+   "n": 400000,
+   "metric": "partitionHash(uuid) per call",
+   "ts": {
+    "median": 51.44820335386352,
+    "min": 50.891972845557454,
+    "max": 63.67016685393238
+   },
+   "wasm": {
+    "median": 97.29147984418289,
+    "min": 97.02169416065489,
+    "max": 105.28687009756773
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "partitionHash(uuid) per call, wasm batch(1000)",
+   "ts": {
+    "median": 51.44820335386352,
+    "min": 50.891972845557454,
+    "max": 63.67016685393238
+   },
+   "wasm": {
+    "median": 82.9722443901016,
+    "min": 82.66182153247993,
+    "max": 86.81860542039607
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 2KB (400000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 2269.1487349999807,
+    "min": 2179.549384999991,
+    "max": 2344.2431600000054
+   },
+   "wasm": {
+    "median": 1274.6468524999727,
+    "min": 1072.2893850000037,
+    "max": 1347.7156600000308
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 2KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 2269.1487349999807,
+    "min": 2179.549384999991,
+    "max": 2344.2431600000054
+   },
+   "wasm": {
+    "median": 6752.016765000008,
+    "min": 6333.761862499997,
+    "max": 6822.578864999997
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 2KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1142.4633895974941,
+    "min": 1097.3522095642818,
+    "max": 1180.2716786717683
+   },
+   "wasm": {
+    "median": 641.7549194486401,
+    "min": 539.8726608445643,
+    "max": 678.5433574222151
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 2KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 854.7029750000002,
+    "min": 843.1045625000115,
+    "max": 872.4533149999844
+   },
+   "unit": "ns (of 1275 ns)"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 37KB (40000x) ts sha1 vs wasm xxh3-64 per call",
+   "ts": {
+    "median": 54900.919024999894,
+    "min": 54389.96640000005,
+    "max": 55001.80660000006
+   },
+   "wasm": {
+    "median": 36529.25270000014,
+    "min": 36047.45225000006,
+    "max": 38079.22835000027
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 37KB ts sha1 vs wasm sha1 per call",
+   "ts": {
+    "median": 54900.919024999894,
+    "min": 54389.96640000005,
+    "max": 55001.80660000006
+   },
+   "wasm": {
+    "median": 134839.28472499974,
+    "min": 130474.09472500002,
+    "max": 138396.73242499994
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 37KB per KB ts sha1 vs wasm xxh3-64",
+   "ts": {
+    "median": 1482.4476251954468,
+    "min": 1468.6507613365109,
+    "max": 1485.171815402584
+   },
+   "wasm": {
+    "median": 986.3715376170733,
+    "min": 973.3618476955717,
+    "max": 1028.2243474107881
+   },
+   "unit": "ns/KB"
+  },
+  {
+   "n": 400000,
+   "metric": "result hash 37KB encodeInto copy alone (of wasm xxh3 time)",
+   "ts": null,
+   "wasm": {
+    "median": 32234.907399999793,
+    "min": 32027.376299999745,
+    "max": 32307.60242500037
+   },
+   "unit": "ns (of 36529 ns)"
+  },
+  {
+   "n": 400000,
+   "metric": "murmurhash(query text) per call",
+   "ts": {
+    "median": 112.44734000007156,
+    "min": 111.22212000016589,
+    "max": 120.91591999982484
+   },
+   "wasm": {
+    "median": 169.62628000008408,
+    "min": 167.35160000011092,
+    "max": 173.21441000007323
+   },
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "wasm instance bytes in use / committed",
+   "ts": null,
+   "wasm": 2097220,
+   "unit": "B (committed 3342336)"
+  },
+  {
+   "n": 400000,
+   "metric": "fixed per-thread bytes (ts buffers vs wasm committed)",
+   "ts": 4132,
+   "wasm": 3342336,
+   "unit": "B"
+  }
+ ]
+}

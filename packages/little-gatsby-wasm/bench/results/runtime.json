@@ -1,0 +1,741 @@
+{
+ "name": "runtime",
+ "machine": {
+  "cpus": 4,
+  "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "memGB": 16,
+  "node": "v22.23.5"
+ },
+ "results": [
+  {
+   "n": 0,
+   "metric": "empty call (private; ts = JS function call)",
+   "ts": 1.5243720000000032,
+   "wasm": 2.6808890000000005,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "empty call (shared; ts = JS function call)",
+   "ts": 1.5243720000000032,
+   "wasm": 7.523364000000001,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "view refresh check, unchanged (private)",
+   "ts": null,
+   "wasm": 9.771569999999997,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "view refresh after grow: rebuild 4 views (private)",
+   "ts": null,
+   "wasm": 93.76545999999962,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "grow_test(16 pages = 1 MiB, filled) + refresh (private; grew 189/800)",
+   "ts": null,
+   "wasm": 203570.6299999998,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "view refresh check, unchanged (shared)",
+   "ts": null,
+   "wasm": 15.309189000000003,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "view refresh after grow: rebuild 4 views (shared)",
+   "ts": null,
+   "wasm": 103.77887999999984,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "grow_test(16 pages = 1 MiB, filled) + refresh (shared; grew 200/800)",
+   "ts": null,
+   "wasm": 197678.82499999984,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "worker attach: instantiate the workerData Module (private)",
+   "ts": null,
+   "wasm": 0.07309600000007777,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "worker attach: + stack/TLS setup, init, 2 MiB scratch (private)",
+   "ts": null,
+   "wasm": 0.9700270000000728,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "worker: compile the bytes again (private; V8 reuses its in-process native module cache)",
+   "ts": null,
+   "wasm": 0.09039099999995415,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "worker attach: instantiate the workerData Module (shared)",
+   "ts": null,
+   "wasm": 0.17253600000003644,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "worker attach: + stack/TLS setup, init, 2 MiB scratch (shared)",
+   "ts": null,
+   "wasm": 0.4548770000001241,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "worker: compile the bytes again (shared; V8 reuses its in-process native module cache)",
+   "ts": null,
+   "wasm": 0.11441000000013446,
+   "unit": "ms"
+  },
+  {
+   "n": 0,
+   "metric": "TextEncoder.encodeInto 36 B into a SAB view (accepted: true)",
+   "ts": 23.231637999999975,
+   "wasm": 23.319176999999854,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "TextDecoder.decode 36 B from a SAB view (accepted: true)",
+   "ts": 48.46162500000014,
+   "wasm": 48.42227599999978,
+   "unit": "ns"
+  },
+  {
+   "n": 0,
+   "metric": "fs.readSync 1 MiB into a SAB view (accepted: true, read ok: true)",
+   "ts": 37.56697450000002,
+   "wasm": 36.719489999999944,
+   "unit": "µs"
+  },
+  {
+   "n": 0,
+   "metric": "msgpackr unpack 1493 B from a SAB view (accepted: true)",
+   "ts": 1073.4078249999993,
+   "wasm": 1100.8534800000007,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "id index build (private; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 8.47237000000041,
+    "min": 8.394029000000046,
+    "max": 9.084970999999314,
+    "runs": [
+     8.394029000000046,
+     8.47237000000041,
+     9.084970999999314
+    ]
+   },
+   "wasm": {
+    "median": 9.109591000000364,
+    "min": 8.930522999999994,
+    "max": 9.230841999999939,
+    "runs": [
+     8.930522999999994,
+     9.109591000000364,
+     9.230841999999939
+    ]
+   }
+  },
+  {
+   "n": 100000,
+   "metric": "id index bytes (private; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 3.5000076293945312,
+   "wasm": 5.830879211425781,
+   "unit": "MB",
+   "committedDeltaMb": 5.9375,
+   "committedAfterRebuildsMb": 9.125
+  },
+  {
+   "n": 100000,
+   "metric": "id index incl. the id strings (private; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 9.656166076660156,
+   "wasm": 5.830879211425781,
+   "unit": "MB"
+  },
+  {
+   "n": 100000,
+   "metric": "id index build (shared; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 8.47237000000041,
+    "min": 8.394029000000046,
+    "max": 9.084970999999314,
+    "runs": [
+     8.394029000000046,
+     8.47237000000041,
+     9.084970999999314
+    ]
+   },
+   "wasm": {
+    "median": 9.817466999999851,
+    "min": 9.065400000000409,
+    "max": 11.175930000000335,
+    "runs": [
+     9.065400000000409,
+     9.817466999999851,
+     11.175930000000335
+    ]
+   }
+  },
+  {
+   "n": 100000,
+   "metric": "id index bytes (shared; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 3.5000076293945312,
+   "wasm": 5.815910339355469,
+   "unit": "MB",
+   "committedDeltaMb": 5.8125,
+   "committedAfterRebuildsMb": 23.875
+  },
+  {
+   "n": 100000,
+   "metric": "id index incl. the id strings (shared; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 9.656166076660156,
+   "wasm": 5.815910339355469,
+   "unit": "MB"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup 1 id (private; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 50.07230000000163,
+   "wasm": 182.10763999999472,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": true
+  },
+  {
+   "n": 100000,
+   "metric": "lookup 1 id (private; view cached per batch)",
+   "ts": 50.07230000000163,
+   "wasm": 168.46126000000368,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup 1 id (shared; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 50.07230000000163,
+   "wasm": 200.82381000000169,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": true
+  },
+  {
+   "n": 100000,
+   "metric": "lookup 1 id (shared; view cached per batch)",
+   "ts": 50.07230000000163,
+   "wasm": 174.05617000000348,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup_batch 500 ids, per id (private; columnar, one encodeInto)",
+   "ts": 48.05655999999544,
+   "wasm": 148.02330999999867,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup_batch 500 ids, per id (private; Core.encodeStrings interleaved)",
+   "ts": 48.05655999999544,
+   "wasm": 186.20942999999895,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup_batch 500 ids, per id (shared; columnar, one encodeInto)",
+   "ts": 48.05655999999544,
+   "wasm": 149.5006199999989,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "lookup_batch 500 ids, per id (shared; Core.encodeStrings interleaved)",
+   "ts": 48.05655999999544,
+   "wasm": 191.11472999999933,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result of 20 ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 39.81208499999866,
+   "wasm": 33.51304499999969,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result of 20 ids, view + ordinal->string map (private)",
+   "ts": 39.81208499999866,
+   "wasm": 89.04862499999581,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result of 20 ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 39.81208499999866,
+   "wasm": 46.9340850000026,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result of 20 ids, view + ordinal->string map (shared)",
+   "ts": 39.81208499999866,
+   "wasm": 101.64960999999948,
+   "unit": "ns"
+  },
+  {
+   "n": 100000,
+   "metric": "result of n ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 451.353000000078,
+   "wasm": 10.820333333261564,
+   "unit": "µs"
+  },
+  {
+   "n": 100000,
+   "metric": "result of n ids, view + ordinal->string map (private)",
+   "ts": 451.353000000078,
+   "wasm": 509.9413333333966,
+   "unit": "µs"
+  },
+  {
+   "n": 100000,
+   "metric": "result of n ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 451.353000000078,
+   "wasm": 10.663666666611485,
+   "unit": "µs"
+  },
+  {
+   "n": 100000,
+   "metric": "result of n ids, view + ordinal->string map (shared)",
+   "ts": 451.353000000078,
+   "wasm": 504.39200000012835,
+   "unit": "µs"
+  },
+  {
+   "n": 200000,
+   "metric": "id index build (private; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 20.82391699999971,
+    "min": 19.559401000000435,
+    "max": 21.865125000000262,
+    "runs": [
+     19.559401000000435,
+     20.82391699999971,
+     21.865125000000262
+    ]
+   },
+   "wasm": {
+    "median": 21.96393100000023,
+    "min": 20.520778000000064,
+    "max": 23.878461000000243,
+    "runs": [
+     20.520778000000064,
+     21.96393100000023,
+     23.878461000000243
+    ]
+   }
+  },
+  {
+   "n": 200000,
+   "metric": "id index bytes (private; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 7.00067138671875,
+   "wasm": 11.629318237304688,
+   "unit": "MB",
+   "committedDeltaMb": 11.75,
+   "committedAfterRebuildsMb": 14.9375
+  },
+  {
+   "n": 200000,
+   "metric": "id index incl. the id strings (private; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 19.210189819335938,
+   "wasm": 11.629318237304688,
+   "unit": "MB"
+  },
+  {
+   "n": 200000,
+   "metric": "id index build (shared; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 20.82391699999971,
+    "min": 19.559401000000435,
+    "max": 21.865125000000262,
+    "runs": [
+     19.559401000000435,
+     20.82391699999971,
+     21.865125000000262
+    ]
+   },
+   "wasm": {
+    "median": 21.768745000000308,
+    "min": 21.27274800000032,
+    "max": 25.667132000000493,
+    "runs": [
+     21.27274800000032,
+     21.768745000000308,
+     25.667132000000493
+    ]
+   }
+  },
+  {
+   "n": 200000,
+   "metric": "id index bytes (shared; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 7.00067138671875,
+   "wasm": 11.629318237304688,
+   "unit": "MB",
+   "committedDeltaMb": 11.625,
+   "committedAfterRebuildsMb": 29.6875
+  },
+  {
+   "n": 200000,
+   "metric": "id index incl. the id strings (shared; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 19.210189819335938,
+   "wasm": 11.629318237304688,
+   "unit": "MB"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup 1 id (private; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 86.45590000000084,
+   "wasm": 279.13282999999865,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": false
+  },
+  {
+   "n": 200000,
+   "metric": "lookup 1 id (private; view cached per batch)",
+   "ts": 86.45590000000084,
+   "wasm": 186.52162000000317,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup 1 id (shared; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 86.45590000000084,
+   "wasm": 257.1153749999985,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": false
+  },
+  {
+   "n": 200000,
+   "metric": "lookup 1 id (shared; view cached per batch)",
+   "ts": 86.45590000000084,
+   "wasm": 238.3076899999969,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup_batch 500 ids, per id (private; columnar, one encodeInto)",
+   "ts": 79.46570000000065,
+   "wasm": 236.10012999999526,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup_batch 500 ids, per id (private; Core.encodeStrings interleaved)",
+   "ts": 79.46570000000065,
+   "wasm": 251.1667000000034,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup_batch 500 ids, per id (shared; columnar, one encodeInto)",
+   "ts": 79.46570000000065,
+   "wasm": 247.08600999999362,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "lookup_batch 500 ids, per id (shared; Core.encodeStrings interleaved)",
+   "ts": 79.46570000000065,
+   "wasm": 246.96710000000166,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result of 20 ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 39.89466999999877,
+   "wasm": 36.97608500000115,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result of 20 ids, view + ordinal->string map (private)",
+   "ts": 39.89466999999877,
+   "wasm": 97.86270499999773,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result of 20 ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 39.89466999999877,
+   "wasm": 46.76939500000116,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result of 20 ids, view + ordinal->string map (shared)",
+   "ts": 39.89466999999877,
+   "wasm": 104.17258500000115,
+   "unit": "ns"
+  },
+  {
+   "n": 200000,
+   "metric": "result of n ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 936.848666666871,
+   "wasm": 21.557666666618996,
+   "unit": "µs"
+  },
+  {
+   "n": 200000,
+   "metric": "result of n ids, view + ordinal->string map (private)",
+   "ts": 936.848666666871,
+   "wasm": 1009.5113333333453,
+   "unit": "µs"
+  },
+  {
+   "n": 200000,
+   "metric": "result of n ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 936.848666666871,
+   "wasm": 21.610000000085467,
+   "unit": "µs"
+  },
+  {
+   "n": 200000,
+   "metric": "result of n ids, view + ordinal->string map (shared)",
+   "ts": 936.848666666871,
+   "wasm": 1011.520666666911,
+   "unit": "µs"
+  },
+  {
+   "n": 400000,
+   "metric": "id index build (private; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 64.0633170000001,
+    "min": 59.890621999998984,
+    "max": 66.81969199999912,
+    "runs": [
+     59.890621999998984,
+     64.0633170000001,
+     66.81969199999912
+    ]
+   },
+   "wasm": {
+    "median": 57.22378200000094,
+    "min": 55.88396599999942,
+    "max": 72.56684700000005,
+    "runs": [
+     55.88396599999942,
+     57.22378200000094,
+     72.56684700000005
+    ]
+   }
+  },
+  {
+   "n": 400000,
+   "metric": "id index bytes (private; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 14.000083923339844,
+   "wasm": 23.404327392578125,
+   "unit": "MB",
+   "committedDeltaMb": 23.375,
+   "committedAfterRebuildsMb": 26.5625
+  },
+  {
+   "n": 400000,
+   "metric": "id index incl. the id strings (private; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 38.416290283203125,
+   "wasm": 23.404327392578125,
+   "unit": "MB"
+  },
+  {
+   "n": 400000,
+   "metric": "id index build (shared; Map.set vs encode+probe_hash_insert)",
+   "ts": {
+    "median": 64.0633170000001,
+    "min": 59.890621999998984,
+    "max": 66.81969199999912,
+    "runs": [
+     59.890621999998984,
+     64.0633170000001,
+     66.81969199999912
+    ]
+   },
+   "wasm": {
+    "median": 61.219553999999334,
+    "min": 58.066595000000234,
+    "max": 63.30253300000004,
+    "runs": [
+     58.066595000000234,
+     61.219553999999334,
+     63.30253300000004
+    ]
+   }
+  },
+  {
+   "n": 400000,
+   "metric": "id index bytes (shared; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)",
+   "ts": 14.000083923339844,
+   "wasm": 23.258682250976562,
+   "unit": "MB",
+   "committedDeltaMb": 23.25,
+   "committedAfterRebuildsMb": 41.3125
+  },
+  {
+   "n": 400000,
+   "metric": "id index incl. the id strings (shared; HYPOTHETICAL: ts = Map + string[] heap, wasm = probe table, only if JS keeps ordinals only)",
+   "ts": 38.416290283203125,
+   "wasm": 23.258682250976562,
+   "unit": "MB"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup 1 id (private; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 107.71744499999839,
+   "wasm": 313.63280999999915,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": false
+  },
+  {
+   "n": 400000,
+   "metric": "lookup 1 id (private; view cached per batch)",
+   "ts": 107.71744499999839,
+   "wasm": 267.2851700000001,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup 1 id (shared; Map.get vs encodeInto+probe_lookup, refresh check per call)",
+   "ts": 107.71744499999839,
+   "wasm": 366.3244974999998,
+   "unit": "ns",
+   "gate": "≤ 250 ns",
+   "pass": false
+  },
+  {
+   "n": 400000,
+   "metric": "lookup 1 id (shared; view cached per batch)",
+   "ts": 107.71744499999839,
+   "wasm": 392.8926700000011,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup_batch 500 ids, per id (private; columnar, one encodeInto)",
+   "ts": 94.02920999998967,
+   "wasm": 301.7942800000128,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup_batch 500 ids, per id (private; Core.encodeStrings interleaved)",
+   "ts": 94.02920999998967,
+   "wasm": 296.7525199999909,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup_batch 500 ids, per id (shared; columnar, one encodeInto)",
+   "ts": 94.02920999998967,
+   "wasm": 309.32458999999653,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "lookup_batch 500 ids, per id (shared; Core.encodeStrings interleaved)",
+   "ts": 94.02920999998967,
+   "wasm": 290.1146300000073,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result of 20 ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 44.75705500000004,
+   "wasm": 40.343220000004294,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result of 20 ids, view + ordinal->string map (private)",
+   "ts": 44.75705500000004,
+   "wasm": 99.32947999999668,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result of 20 ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 44.75705500000004,
+   "wasm": 48.92222500000571,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result of 20 ids, view + ordinal->string map (shared)",
+   "ts": 44.75705500000004,
+   "wasm": 109.90904500000397,
+   "unit": "ns"
+  },
+  {
+   "n": 400000,
+   "metric": "result of n ids as Uint32Array view (private; ts = string[] build)",
+   "ts": 1884.1476666663464,
+   "wasm": 45.499333333282266,
+   "unit": "µs"
+  },
+  {
+   "n": 400000,
+   "metric": "result of n ids, view + ordinal->string map (private)",
+   "ts": 1884.1476666663464,
+   "wasm": 4665.048666667038,
+   "unit": "µs"
+  },
+  {
+   "n": 400000,
+   "metric": "result of n ids as Uint32Array view (shared; ts = string[] build)",
+   "ts": 1884.1476666663464,
+   "wasm": 46.59766666676054,
+   "unit": "µs"
+  },
+  {
+   "n": 400000,
+   "metric": "result of n ids, view + ordinal->string map (shared)",
+   "ts": 1884.1476666663464,
+   "wasm": 2376.100666666389,
+   "unit": "µs"
+  },
+  {
+   "n": 0,
+   "metric": "PSS main + 3 workers, no region (baseline)",
+   "ts": 69.3056640625,
+   "wasm": 69.3056640625,
+   "unit": "MB"
+  },
+  {
+   "n": 0,
+   "metric": "PSS main + 3 workers, 200 MB region (ts = 4 private copies, wasm = 1 shared)",
+   "ts": 866.779296875,
+   "wasm": 265.78125,
+   "unit": "MB",
+   "rssPrivate": 896.91015625,
+   "rssShared": 295.90625
+  }
+ ]
+}

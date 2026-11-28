@@ -1,0 +1,657 @@
+{
+ "label": "api-100k-warm",
+ "command": "node --trace-gc ../../packages/little-gatsby/bin/little-gatsby.js build",
+ "exit": {
+  "code": 0,
+  "signal": null
+ },
+ "wallS": 8.871,
+ "t0": 1795826180677,
+ "intervalMs": 250,
+ "probeDir": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/probe-api-100k-warm",
+ "lines": [
+  {
+   "t": 279,
+   "text": "success load gatsby config - 0.014s"
+  },
+  {
+   "t": 286,
+   "text": "success load plugins - 0.008s"
+  },
+  {
+   "t": 403,
+   "text": "success initialize cache - 0.117s"
+  },
+  {
+   "t": 409,
+   "text": "success createSchemaCustomization - 0.000s"
+  },
+  {
+   "t": 2686,
+   "text": "info Fetched 95220 posts from http://127.0.0.1:4100 (full sync) in 2.26s"
+  },
+  {
+   "t": 2722,
+   "text": "success source and transform nodes - 2.314s - 95227 nodes"
+  },
+  {
+   "t": 2748,
+   "text": "success building schema - 0.026s"
+  },
+  {
+   "t": 5705,
+   "text": "success createPages - 2.957s"
+  },
+  {
+   "t": 5714,
+   "text": "success createPagesStatefully - 0.009s - 100003 pages"
+  },
+  {
+   "t": 5746,
+   "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/author.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
+  },
+  {
+   "t": 5746,
+   "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/category.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
+  },
+  {
+   "t": 5748,
+   "text": "success extract queries from components - 0.018s"
+  },
+  {
+   "t": 5748,
+   "text": "info bootstrap finished - node 22.23.5"
+  },
+  {
+   "t": 5751,
+   "text": "success run static queries - 0.003s - 1 queries"
+  },
+  {
+   "t": 6755,
+   "text": "success run page queries - 0.000s - 0/0 0.00/s - 100003 unchanged"
+  },
+  {
+   "t": 6926,
+   "text": "success build JavaScript and HTML renderer (Vite + Rolldown) - 1.174s"
+  },
+  {
+   "t": 7814,
+   "text": "success build static HTML for pages - 0.886s - 0/0 0.00/s - 100003 unchanged"
+  },
+  {
+   "t": 8784,
+   "text": "success onPostBuild - 0.000s"
+  },
+  {
+   "t": 8820,
+   "text": "success Done building 100003 pages in 8.56s (node 22.23.5)"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ bootstrap                    5.490s  64%  ██████████████████████████--------------"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ run static queries           0.003s  <1%  --------------------------█-------------"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ start query workers          0.000s   0%  ----------------------------------------"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ run page queries             1.004s  12%  --------------------------████----------"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ wait for JavaScript bundles  0.172s   2%  ------------------------------█---------"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ build static HTML            0.886s  10%  -------------------------------████-----"
+  },
+  {
+   "t": 8820,
+   "text": "        ├─ onPostBuild                  0.000s  <1%  -----------------------------------█----"
+  },
+  {
+   "t": 8820,
+   "text": "        └─ save caches and state        1.005s  12%  -----------------------------------█████"
+  }
+ ],
+ "samples": [
+  {
+   "t": 5,
+   "rss": 16644,
+   "pss": 7461,
+   "pssAnon": 936,
+   "pssFile": 6525,
+   "threads": 1,
+   "phase": "load gatsby config"
+  },
+  {
+   "t": 253,
+   "rss": 98232,
+   "pss": 77056,
+   "pssAnon": 52392,
+   "pssFile": 24664,
+   "threads": 17,
+   "phase": "load gatsby config"
+  },
+  {
+   "t": 504,
+   "rss": 202596,
+   "pss": 181003,
+   "pssAnon": 142540,
+   "pssFile": 38463,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 754,
+   "rss": 215376,
+   "pss": 193783,
+   "pssAnon": 155320,
+   "pssFile": 38463,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 1003,
+   "rss": 216976,
+   "pss": 195371,
+   "pssAnon": 156360,
+   "pssFile": 39011,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 1254,
+   "rss": 223544,
+   "pss": 201932,
+   "pssAnon": 162928,
+   "pssFile": 39004,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 1504,
+   "rss": 225896,
+   "pss": 204284,
+   "pssAnon": 165280,
+   "pssFile": 39004,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 1754,
+   "rss": 228828,
+   "pss": 207216,
+   "pssAnon": 168212,
+   "pssFile": 39004,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 2006,
+   "rss": 238244,
+   "pss": 216631,
+   "pssAnon": 177564,
+   "pssFile": 39067,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 2255,
+   "rss": 245872,
+   "pss": 224259,
+   "pssAnon": 185192,
+   "pssFile": 39067,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 2505,
+   "rss": 244784,
+   "pss": 223171,
+   "pssAnon": 184104,
+   "pssFile": 39067,
+   "threads": 22,
+   "phase": "source and transform nodes"
+  },
+  {
+   "t": 2756,
+   "rss": 246344,
+   "pss": 224731,
+   "pssAnon": 185632,
+   "pssFile": 39099,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 3006,
+   "rss": 270196,
+   "pss": 248583,
+   "pssAnon": 209484,
+   "pssFile": 39099,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 3256,
+   "rss": 293020,
+   "pss": 271407,
+   "pssAnon": 232244,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 3506,
+   "rss": 366128,
+   "pss": 344515,
+   "pssAnon": 305352,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 3757,
+   "rss": 406068,
+   "pss": 384455,
+   "pssAnon": 345292,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 4007,
+   "rss": 415776,
+   "pss": 394163,
+   "pssAnon": 355000,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 4258,
+   "rss": 438512,
+   "pss": 416899,
+   "pssAnon": 377736,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 4507,
+   "rss": 446624,
+   "pss": 425011,
+   "pssAnon": 385848,
+   "pssFile": 39163,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 4758,
+   "rss": 462924,
+   "pss": 441279,
+   "pssAnon": 402084,
+   "pssFile": 39195,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 5007,
+   "rss": 501032,
+   "pss": 479387,
+   "pssAnon": 440192,
+   "pssFile": 39195,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 5257,
+   "rss": 568412,
+   "pss": 546767,
+   "pssAnon": 507572,
+   "pssFile": 39195,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 5508,
+   "rss": 651880,
+   "pss": 630235,
+   "pssAnon": 591040,
+   "pssFile": 39195,
+   "threads": 22,
+   "phase": "createPages"
+  },
+  {
+   "t": 5758,
+   "rss": 689616,
+   "pss": 667939,
+   "pssAnon": 628268,
+   "pssFile": 39671,
+   "threads": 22,
+   "phase": "run page queries"
+  },
+  {
+   "t": 6009,
+   "rss": 751036,
+   "pss": 729359,
+   "pssAnon": 689688,
+   "pssFile": 39671,
+   "threads": 22,
+   "phase": "run page queries"
+  },
+  {
+   "t": 6260,
+   "rss": 759968,
+   "pss": 738291,
+   "pssAnon": 698620,
+   "pssFile": 39671,
+   "threads": 22,
+   "phase": "run page queries"
+  },
+  {
+   "t": 6509,
+   "rss": 761940,
+   "pss": 740263,
+   "pssAnon": 700592,
+   "pssFile": 39671,
+   "threads": 22,
+   "phase": "run page queries"
+  },
+  {
+   "t": 6760,
+   "rss": 809336,
+   "pss": 787659,
+   "pssAnon": 747988,
+   "pssFile": 39671,
+   "threads": 22,
+   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+  },
+  {
+   "t": 7010,
+   "rss": 927320,
+   "pss": 905643,
+   "pssAnon": 864452,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "build static HTML for pages"
+  },
+  {
+   "t": 7259,
+   "rss": 930432,
+   "pss": 908755,
+   "pssAnon": 867564,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "build static HTML for pages"
+  },
+  {
+   "t": 7510,
+   "rss": 934400,
+   "pss": 912723,
+   "pssAnon": 871532,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "build static HTML for pages"
+  },
+  {
+   "t": 7761,
+   "rss": 941616,
+   "pss": 919939,
+   "pssAnon": 878748,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "build static HTML for pages"
+  },
+  {
+   "t": 8011,
+   "rss": 1017260,
+   "pss": 995583,
+   "pssAnon": 954392,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+  },
+  {
+   "t": 8262,
+   "rss": 1065452,
+   "pss": 1043775,
+   "pssAnon": 1002584,
+   "pssFile": 41191,
+   "threads": 25,
+   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+  },
+  {
+   "t": 8512,
+   "rss": 996008,
+   "pss": 973657,
+   "pssAnon": 933140,
+   "pssFile": 40517,
+   "threads": 25,
+   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+  },
+  {
+   "t": 8762,
+   "rss": 1021796,
+   "pss": 999445,
+   "pssAnon": 958928,
+   "pssFile": 40517,
+   "threads": 25,
+   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+  }
+ ],
+ "snapRequests": [],
+ "peak": {
+  "pssMB": 1019,
+  "rssMB": 1040,
+  "pssAnonMB": 979,
+  "pssFileMB": 40,
+  "atS": 8.262,
+  "phase": "finalize: writeHtml/writeQueries state + onPostBuild",
+  "running": [],
+  "threads": [
+   {
+    "tid": 0,
+    "main": true,
+    "ageS": 0.309,
+    "usedMB": 344,
+    "committedMB": 625,
+    "externalMB": 23,
+    "mallocedMB": 4,
+    "arrayBuffersMB": 3
+   }
+  ]
+ },
+ "threadMax": [
+  {
+   "tid": 0,
+   "maxCommittedMB": 653,
+   "atS": 6.788,
+   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)",
+   "maxUsedMB": 610,
+   "usedAtS": 6.788,
+   "fromS": 0.034,
+   "toS": 8.571
+  }
+ ],
+ "gcIsolates": [
+  {
+   "isolate": "0x1c544000",
+   "firstS": 0.046,
+   "count": 342,
+   "scavenges": 330,
+   "markCompacts": 12,
+   "maxBeforeMB": 739,
+   "maxCommittedMB": 777,
+   "maxBeforeAtS": 8.232,
+   "maxBeforePhase": "finalize: writeHtml/writeQueries state + onPostBuild",
+   "thread": "main"
+  }
+ ],
+ "perPhase": {
+  "load gatsby config": {
+   "maxPssMB": 75,
+   "samples": 2,
+   "fromS": 0.005,
+   "toS": 0.253,
+   "atS": 0.253,
+   "pssAnonMB": 51
+  },
+  "source and transform nodes": {
+   "maxPssMB": 219,
+   "samples": 9,
+   "fromS": 0.504,
+   "toS": 2.505,
+   "atS": 2.255,
+   "pssAnonMB": 181
+  },
+  "createPages": {
+   "maxPssMB": 615,
+   "samples": 12,
+   "fromS": 2.756,
+   "toS": 5.508,
+   "atS": 5.508,
+   "pssAnonMB": 577
+  },
+  "run page queries": {
+   "maxPssMB": 723,
+   "samples": 4,
+   "fromS": 5.758,
+   "toS": 6.509,
+   "atS": 6.509,
+   "pssAnonMB": 684
+  },
+  "build JavaScript and HTML renderer (Vite + Rolldown)": {
+   "maxPssMB": 769,
+   "samples": 1,
+   "fromS": 6.76,
+   "toS": 6.76,
+   "atS": 6.76,
+   "pssAnonMB": 730
+  },
+  "build static HTML for pages": {
+   "maxPssMB": 898,
+   "samples": 4,
+   "fromS": 7.01,
+   "toS": 7.761,
+   "atS": 7.761,
+   "pssAnonMB": 858
+  },
+  "finalize: writeHtml/writeQueries state + onPostBuild": {
+   "maxPssMB": 1019,
+   "samples": 4,
+   "fromS": 8.011,
+   "toS": 8.762,
+   "atS": 8.262,
+   "pssAnonMB": 979
+  }
+ },
+ "steps": [
+  {
+   "name": "load gatsby config",
+   "end": 279,
+   "seconds": 0.014,
+   "start": 265
+  },
+  {
+   "name": "load plugins",
+   "end": 286,
+   "seconds": 0.008,
+   "start": 278
+  },
+  {
+   "name": "initialize cache",
+   "end": 403,
+   "seconds": 0.117,
+   "start": 286
+  },
+  {
+   "name": "createSchemaCustomization",
+   "end": 409,
+   "seconds": 0,
+   "start": 409
+  },
+  {
+   "name": "source and transform nodes",
+   "end": 2722,
+   "seconds": 2.314,
+   "start": 408,
+   "detail": "95227 nodes"
+  },
+  {
+   "name": "building schema",
+   "end": 2748,
+   "seconds": 0.026,
+   "start": 2722
+  },
+  {
+   "name": "createPages",
+   "end": 5705,
+   "seconds": 2.957,
+   "start": 2748
+  },
+  {
+   "name": "createPagesStatefully",
+   "end": 5714,
+   "seconds": 0.009,
+   "start": 5705,
+   "detail": "100003 pages"
+  },
+  {
+   "name": "extract queries from components",
+   "end": 5748,
+   "seconds": 0.018,
+   "start": 5730
+  },
+  {
+   "name": "run static queries",
+   "end": 5751,
+   "seconds": 0.003,
+   "start": 5748,
+   "detail": "1 queries"
+  },
+  {
+   "name": "run page queries",
+   "end": 6755,
+   "seconds": 0,
+   "start": 6755,
+   "detail": "0/0 0.00/s - 100003 unchanged"
+  },
+  {
+   "name": "build JavaScript and HTML renderer (Vite + Rolldown)",
+   "end": 6926,
+   "seconds": 1.174,
+   "start": 5752
+  },
+  {
+   "name": "build static HTML for pages",
+   "end": 7814,
+   "seconds": 0.886,
+   "start": 6928,
+   "detail": "0/0 0.00/s - 100003 unchanged"
+  },
+  {
+   "name": "finalize: writeHtml/writeQueries state + onPostBuild",
+   "end": 8784,
+   "seconds": 0,
+   "start": 8784
+  }
+ ],
+ "breakdown": [
+  "├─ bootstrap                    5.490s  64%  ██████████████████████████--------------",
+  "├─ run static queries           0.003s  <1%  --------------------------█-------------",
+  "├─ start query workers          0.000s   0%  ----------------------------------------",
+  "├─ run page queries             1.004s  12%  --------------------------████----------",
+  "├─ wait for JavaScript bundles  0.172s   2%  ------------------------------█---------",
+  "├─ build static HTML            0.886s  10%  -------------------------------████-----",
+  "├─ onPostBuild                  0.000s  <1%  -----------------------------------█----",
+  "└─ save caches and state        1.005s  12%  -----------------------------------█████"
+ ],
+ "snapshots": [],
+ "gcCount": 0
+}

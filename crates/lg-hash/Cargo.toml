@@ -11,3 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 lg-abi = { path = "../lg-abi" }
+
+[dev-dependencies]
+# (tests only: the reference XXH3 the hand-written one is checked against; not in the .wasm)
+xxhash-rust = { version = "0.8", features = ["xxh3"] }

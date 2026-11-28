@@ -1,0 +1,88 @@
+{
+ "runtime": "node-v22.23.5",
+ "n": 400000,
+ "tests": {
+  "1.probe_lookup.private": {
+   "pass": true,
+   "checked": 420002,
+   "bad": 0,
+   "badBatch": 0
+  },
+  "1.probe_lookup.shared": {
+   "pass": true,
+   "checked": 420002,
+   "bad": 0,
+   "badBatch": 0
+  },
+  "1.probe_lookup.private=shared": {
+   "pass": true,
+   "diff": 0
+  },
+  "1.probe_lookup.edge-cases-columnar.private": {
+   "pass": true,
+   "distinct": 14,
+   "size": 14,
+   "badBatch": 0,
+   "badSingle": 0,
+   "badCached": 0
+  },
+  "1.probe_lookup.edge-cases-columnar.shared": {
+   "pass": true,
+   "distinct": 14,
+   "size": 14,
+   "badBatch": 0,
+   "badSingle": 0,
+   "badCached": 0
+  },
+  "1.probe_lookup.shared-worker-reads-main-table": {
+   "pass": true,
+   "bad": 0,
+   "checked": 11352
+  },
+  "2.alloc_stress.4-threads-1M": {
+   "pass": true,
+   "allocations": 1000000,
+   "corrupted": 0,
+   "inUseDelta": 0,
+   "committedMb": 27.6
+  },
+  "2.grow-while-reading": {
+   "pass": true,
+   "pagesBefore": 353,
+   "pagesAfter": 6849,
+   "workers": [
+    {
+     "reads": 988054,
+     "torn": 0,
+     "refreshes": 32
+    },
+    {
+     "reads": 1004846,
+     "torn": 0,
+     "refreshes": 32
+    },
+    {
+     "reads": 995577,
+     "torn": 0,
+     "refreshes": 32
+    }
+   ]
+  },
+  "3.seal-isolation": {
+   "pass": true,
+   "errors": [],
+   "pins": [
+    1215,
+    1141,
+    1211
+   ],
+   "lastSeen": [
+    200,
+    200,
+    200
+   ],
+   "freedSnapshots": 200,
+   "retiredLeft": 0
+  }
+ }
+}
