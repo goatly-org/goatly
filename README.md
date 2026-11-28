@@ -956,6 +956,7 @@ const config: GatsbyConfig = {
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
+  prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
   cacheLayout: "single", // "partitioned": for caches in Docker image layers (see "Incremental builds in Docker")
   reactCompiler: true, // React Compiler without Babel (Oxc's port, experimental; see "React Compiler")
 }
@@ -969,6 +970,32 @@ returns a partial config that gets merged.
 renderer package's function returns, such as `redact()` from
 [`little-gatsby-redact`](packages/little-gatsby-redact). The renderer interface (`Renderer`, `RendererServer`,
 `RendererClient`, … in `little-gatsby/node`) is experimental and may change between versions.
+
+### Link prefetching
+
+Like Gatsby, `<Link>` prefetches the pages it links to once the link is visible: their page-data and
+the JS/CSS of their component (`<link rel=prefetch>`, nothing runs), four pages at a time every 3 s
+when the browser is idle. A page is no longer prefetched when its last visible link scrolls out of
+view, also while its page-data is downloading. On intent the whole page is loaded, ready to render:
+when the pointer stays on a link for 50 ms (Gatsby: right away, on every link the mouse passes over),
+when the link gets focus (keyboard) and when it is pressed (touch screens have no hover). Nothing is
+prefetched for visitors with Save-Data or a 2G connection.
+
+Sites whose page-data is large (e.g. list pages linking to many Markdown posts) can prefetch on
+intent only, for the whole site or for single links:
+
+```ts
+// gatsby-config.ts
+prefetch: "intent", // "viewport" (default), "intent" or false
+```
+
+```tsx
+<Link to="/archive/" prefetch={false}>Archive</Link>  {/* never prefetched */}
+<Link to="/blog/" prefetch="viewport">Blog</Link>     {/* overrides the site's option */}
+```
+
+`prefetchPathname()` and the `onPrefetchPathname`, `onPostPrefetchPathname` and
+`disableCorePrefetching` Browser APIs work as in Gatsby with every option.
 
 ### React Compiler
 
