@@ -25,6 +25,7 @@ that were considered.
   11. [Built in CI and at publish, not committed](#11-built-in-ci-and-at-publish-not-committed)
   12. [Worker lifecycle: call gates and freed thread buffers](#12-worker-lifecycle-call-gates-and-freed-thread-buffers)
   13. [Bun](#13-bun)
+  14. [The partitioned layout: segments mapped in JS](#14-the-partitioned-layout-segments-mapped-in-js)
 - [Measured effect](#measured-effect)
 - [Known limits](#known-limits)
 - [Where the code is](#where-the-code-is)
@@ -50,7 +51,7 @@ building JS objects for the nodes at all.
 main thread                                           query workers (and the main thread itself)
 ───────────                                           ─────────────────────────────────────────
 GraphQL documents ── lower.ts ──► plan IR (JSON)
-logfile store ── image (types, record addresses, structures, data file)
+logfile store ── image (types, record addresses, structures, files: [{ base, length, path }])
           │                                           attachData(): same memory, own stack + TLS
           ▼                                                     │
 createDataHost(): one shared WebAssembly.Memory                 ▼
@@ -61,8 +62,9 @@ createDataHost(): one shared WebAssembly.Memory                 ▼
 
 - `packages/little-gatsby/src/node/wasm-data/lower.ts` lowers each page query to the plan IR, or
   says why it can't (the query then runs in JS).
-- The logfile datastore describes its nodes as records in its data file (`persistedImage()` for the
-  query workers, `liveImage()` for the main thread).
+- The logfile datastore describes its nodes as records in its files – the data file, or the
+  segment files of the partitioned cache layout (`persistedImage()` for the query workers,
+  `liveImage()` for the main thread).
 - `createDataHost` (little-gatsby-wasm) instantiates the module on a new shared memory; the store is
   built from the data file in Rust, with only the fields the plans read, and sealed.
 - Every thread that runs page queries hands a batch of pages (plan id and variables as JSON) to
@@ -115,7 +117,8 @@ and an executor rule. Lowering is per query text, once per build (cheap).
 
 **Decision.** The store is built from the logfile datastore's own data file: JS passes each type's
 record addresses (in the type's insertion order) and msgpackr's shared record structures; Rust reads
-the file with positional reads (an `lg_pread` import, one file descriptor for all threads), decodes
+the file with positional reads (an `lg_pread` import, one file descriptor per file for all threads;
+the partitioned layout's segment files: decision 14), decodes
 the msgpackr records itself (`NODE_CODEC`, structured clone extension) and keeps the projected
 fields in its own compact encoding. Long strings (e.g. `body`) stay on disk as cold fields and are
 read again for the pages that select them.
@@ -167,7 +170,7 @@ pages. When no page to run has a supported query (e.g. a warm build), no store i
 - per page: variables that aren't plain JSON values, and the fallbacks of a batch (a value
   `@dateformat` formats with dayjs, a null in a non-null position, a link value that is not an id,
   …);
-- per build: the datastore has no image (SQLite, a custom store, the partitioned cache layout),
+- per build: the datastore has no image (SQLite, a custom store),
   the runtime has no shared WebAssembly memory, the module is missing (one warning), or the store
   could not be built (a warning);
 - static queries and `createPages`' `graphql`, which are not page queries.
@@ -208,7 +211,8 @@ since). The main thread runs its queries against the nodes as they are now: `liv
 datastore's buffered writes to the data file (as any read would) and describes the records where
 they are. Records in the logfile store are append-only and only `persist()` compacts the file,
 which a build does after its page queries; the host keeps its own file descriptor, so even a
-compaction later in the build doesn't affect it.
+compaction later in the build doesn't affect it. (Partitioned: the image holds the current
+segment's length after the flush; later appends to it are not part of the image.)
 
 **Alternatives.** _Persisting before the main thread's queries_, as for the workers. Correct too,
 but it moves the end-of-build persist earlier, makes a second one necessary when nodes change
@@ -319,6 +323,50 @@ thread, with no difference in strict verify mode, and the Bun CI job runs the WA
 (`-t Bun`). If a runtime has no shared WebAssembly memory, the build logs it (verbose) and runs the
 page queries in JS.
 
+### 14. The partitioned layout: segments mapped in JS
+
+**Context.** In the `"partitioned"` cache layout (`segmented: true`) the logfile datastore keeps
+its records in immutable segment files instead of one data file. Addresses point into one virtual
+address space: a segment holds `[base, base + length)` of it, its records are at `offset - base`
+of its file, and a record never crosses a segment. A `persist()` may compact segments (copy their
+live records into the current one and delete their files, `removeUnlisted()`) and, rarely, pack the
+bases again (`rebase()`: every address changes, no file does).
+
+**Decision.** The image lists the segments by base – `[{ base, length, path }]`, copies of the
+store's values when the image is taken – next to the addresses, unchanged. `createDataHost` opens
+one read-only descriptor per segment right away (synchronously after taking the image, so no
+`persist()` comes between) and keeps them until `close()`; workers get the descriptor table in
+their `workerData` (descriptors are valid in every thread of the process). `lg_pread` maps the
+virtual offset to its segment in JS (a binary search, with a last-hit cache per instance), reads at
+`pos - base` and clamps the read to the segment's end. The crate's `pread` stops after a short
+read, so a read-ahead window never spans two files, even when the next segment starts right at
+the end of this one. A single data file is the same table with one entry at base 0.
+
+**Why the mapping is in JS, not a segment table in Rust.** The crate already gets every byte
+through one import; mapping there keeps the ABI as it was (`lg_pread(ptr, len, pos)`, positions
+are record addresses as before) and the Rust store unaware of files: ingest and cold reads work on
+virtual offsets either way. A table in Rust would need a new export to load it, an import with a
+file index, and a second place that knows the layout of the logfile store. The cost of the JS side
+is one more comparison per read (the last-hit cache: ingest reads in file order, so nearly every
+read hits the segment of the read before), against reads of up to 8 MiB.
+
+**Consequences.**
+
+- A segment file deleted while a host still reads it: the build's order avoids it (a run of query
+  workers closes its host before the next `persist()` – the deferred SitePage pages' second run
+  persists first and takes a new image; the main thread's host is closed before the end-of-build
+  persist), but nothing depends on that: the descriptor keeps a deleted file readable on Linux and
+  macOS (the tests delete the files right after creating the host). On Windows, Node opens files
+  with `FILE_SHARE_DELETE`, so the delete should succeed and the handle keep reading; this is not
+  verified there (no Windows CI).
+- `rebase()` changes the store's bases, not an image's: the image has the bases its addresses
+  were computed with. A rebase only happens inside `persist()`, which also makes a new image
+  necessary for the workers anyway.
+- One descriptor per segment while a host is open: the datastore keeps at most a few hundred
+  segments (64 MiB each, the small ones merged once there are more than 64), so this stays far
+  below the usual descriptor limits. `close()` closes all of them, after the workers that read
+  them.
+
 ## Measured effect
 
 The API benchmark site (`examples/benchmark-api`, large profile), cold builds on a 4-core VM,
@@ -332,8 +380,9 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 - Only little-gatsby's own resolvers: a query with a field resolved by a plugin or `createResolvers`
   runs in JS, as do `SitePage` queries and the features listed in decision 5. The Markdown
   benchmark site (`frontmatter` sorts and filters, remark's `html` resolver) runs in JS entirely.
-- Only the logfile datastore in its default (single) layout has an image.
-- The store is rebuilt for every build (and for a second run of query workers), from the data file;
+- Only the logfile datastore has an image (both cache layouts).
+- The store is rebuilt for every build (and for a second run of query workers), from the data file
+  or the segments;
   it is not persisted or updated incrementally.
 - Develop runs its page queries in JS (one page at a time, on request).
 - A sealed store is never freed inside its memory; each build creates a new memory, which goes away
@@ -355,5 +404,5 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 | `packages/little-gatsby/src/node/wasm-data/host.ts`        | modes, module loading, the main thread and the workers' store |
 | `packages/little-gatsby/src/node/wasm-data/worker.ts`      | a query worker's runner                                       |
 | `packages/little-gatsby/src/node/schema/resolver-kinds.ts` | little-gatsby's resolvers, tagged for the lowering            |
-| `packages/little-gatsby/src/node/datastore/logfile/`       | `persistedImage()` and `liveImage()`                          |
+| `packages/little-gatsby/src/node/datastore/logfile/`       | `persistedImage()` and `liveImage()` (with the segment table) |
 | `packages/little-gatsby/test/wasm-data*.test.ts`           | parity and e2e tests                                          |

@@ -441,7 +441,7 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
 - **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
   [`little-gatsby-wasm`](../little-gatsby-wasm)), in the query workers and in the main thread. The main
   thread builds a sealed store of the fields the queries read, from the logfile datastore's data
-  file, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
+  file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
   can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
   datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
