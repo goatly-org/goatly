@@ -25,9 +25,9 @@ export const TEMPLATES = {
 // (the template queries of examples/benchmark-api, shortened: only their text matters here)
 export const componentQueries = {
   [TEMPLATES.post]:
-    "query PostTemplate($id: String!) { post(id: { eq: $id }) { title date(formatString: \"MMMM D, YYYY\") readingTime tags body author { name slug } categories { name slug } related { slug title } images { url alt width height } } }",
+    'query PostTemplate($id: String!) { post(id: { eq: $id }) { title date(formatString: "MMMM D, YYYY") readingTime tags body author { name slug } categories { name slug } related { slug title } images { url alt width height } } }',
   [TEMPLATES.list]:
-    "query ListTemplate($skip: Int!, $limit: Int!) { allPost(sort: { date: DESC }, limit: $limit, skip: $skip) { nodes { id slug title date(formatString: \"MMMM D, YYYY\") excerpt } } }",
+    'query ListTemplate($skip: Int!, $limit: Int!) { allPost(sort: { date: DESC }, limit: $limit, skip: $skip) { nodes { id slug title date(formatString: "MMMM D, YYYY") excerpt } } }',
   [TEMPLATES.tag]:
     "query TagTemplate($tag: String) { allPost(filter: { tags: { in: [$tag] } }, sort: { date: DESC }, limit: 50) { totalCount nodes { slug title } } }",
 }
@@ -108,7 +108,14 @@ export async function makeSite(pageCount) {
   pages.push(page("/404.html", TEMPLATES.notFound, {}))
   deps.push([[], []])
   const digests = new Map(nodes.map((n) => [n.id, inc.nodeDigest(n)]))
-  return { pageCount, pages, deps, nodes, digests, types: new Map(nodes.map((n) => [n.id, n.internal.type])) }
+  return {
+    pageCount,
+    pages,
+    deps,
+    nodes,
+    digests,
+    types: new Map(nodes.map((n) => [n.id, n.internal.type])),
+  }
 }
 
 /** the result hash of page i: changes when a node it depends on changes */
@@ -136,7 +143,12 @@ export function tsState(site) {
   const html = { ssrHash: SSR_HASH, pages: {} }
   site.pages.forEach((p, i) => {
     const [pagePath, r, n, c] = queryRecord(site, i)
-    queries.pages[pagePath] = { q: inc.pageQueryHash(p, componentQueries[p.componentPath]), r, n, c }
+    queries.pages[pagePath] = {
+      q: inc.pageQueryHash(p, componentQueries[p.componentPath]),
+      r,
+      n,
+      c,
+    }
     html.pages[pagePath] = inc.htmlDigest(p, r)
   })
   return { queries, html }
@@ -154,7 +166,10 @@ export async function writeTsState(site, cacheDir, layout = "single") {
 export function makePublic(site, publicDir) {
   fs.rmSync(publicDir, { recursive: true, force: true })
   for (const p of site.pages) {
-    for (const file of [paths.generateHtmlPath(publicDir, p.path), paths.generatePageDataPath(publicDir, p.path)]) {
+    for (const file of [
+      paths.generateHtmlPath(publicDir, p.path),
+      paths.generatePageDataPath(publicDir, p.path),
+    ]) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, "")
     }

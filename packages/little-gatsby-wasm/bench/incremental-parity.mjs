@@ -49,7 +49,9 @@ const diff = (a, b) => [...a].filter((x) => !b.has(x)).slice(0, 5)
 console.log(`site with ${N} pages …`)
 let t = performance.now()
 const site = await makeSite(N)
-console.log(`  ${site.pages.length} pages, ${site.nodes.length} nodes (${((performance.now() - t) / 1000).toFixed(1)} s)`)
+console.log(
+  `  ${site.pages.length} pages, ${site.nodes.length} nodes (${((performance.now() - t) / 1000).toFixed(1)} s)`,
+)
 t = performance.now()
 makePublic(site, publicDir)
 await writeTsState(site, cacheTs, "single")
@@ -59,7 +61,14 @@ console.log(`  public/ + states written (${((performance.now() - t) / 1000).toFi
 
 /** a variant of the site: { site, changes, queries } */
 function variant({ editPost, deletePost, query, context } = {}) {
-  const v = { ...site, digests: site.digests, pages: site.pages, deps: site.deps, nodes: site.nodes, types: site.types }
+  const v = {
+    ...site,
+    digests: site.digests,
+    pages: site.pages,
+    deps: site.deps,
+    nodes: site.nodes,
+    types: site.types,
+  }
   const changes = new Map()
   let queries = componentQueries
   if (editPost !== undefined) {
@@ -77,10 +86,14 @@ function variant({ editPost, deletePost, query, context } = {}) {
     v.digests.delete(id)
     changes.set(id, null)
   }
-  if (query) queries = { ...componentQueries, [TEMPLATES.tag]: `${componentQueries[TEMPLATES.tag]} # v2` }
+  if (query)
+    queries = { ...componentQueries, [TEMPLATES.tag]: `${componentQueries[TEMPLATES.tag]} # v2` }
   if (context !== undefined) {
     v.pages = site.pages.slice()
-    v.pages[context] = { ...site.pages[context], context: { ...site.pages[context].context, variant: 2 } }
+    v.pages[context] = {
+      ...site.pages[context],
+      context: { ...site.pages[context].context, variant: 2 },
+    }
   }
   return { v, changes, queries }
 }
@@ -150,7 +163,10 @@ function tsBuild({ v, changes, queries }, schemaHash = SCHEMA_HASH) {
   }
 }
 
-function wasmBuild({ v, changes, queries }, { schemaHash = SCHEMA_HASH, manifest = "listing", cacheDir = cacheWasm, layout = "single" } = {}) {
+function wasmBuild(
+  { v, changes, queries },
+  { schemaHash = SCHEMA_HASH, manifest = "listing", cacheDir = cacheWasm, layout = "single" } = {},
+) {
   const ws = new WasmBuildState()
   if (!ws.load(cacheDir, layout)) throw new Error("no wasm state")
   ws.begin(schemaHash)
@@ -176,9 +192,21 @@ function wasmBuild({ v, changes, queries }, { schemaHash = SCHEMA_HASH, manifest
 function compare(name, input, options) {
   const ts = tsBuild(input, options?.schemaHash)
   const w = wasmBuild(input, options)
-  check(`${name}: dirty set`, sameSet(ts.dirty, w.dirty), `ts ${ts.dirty.size} wasm ${w.dirty.size} ${diff(ts.dirty, w.dirty)} ${diff(w.dirty, ts.dirty)}`)
-  check(`${name}: render set`, sameSet(ts.render, w.render), `ts ${ts.render.size} wasm ${w.render.size} ${diff(ts.render, w.render)} ${diff(w.render, ts.render)}`)
-  check(`${name}: deleted outputs`, sameSet(ts.removed, w.removed), `ts ${ts.removed.size} wasm ${w.removed.size}`)
+  check(
+    `${name}: dirty set`,
+    sameSet(ts.dirty, w.dirty),
+    `ts ${ts.dirty.size} wasm ${w.dirty.size} ${diff(ts.dirty, w.dirty)} ${diff(w.dirty, ts.dirty)}`,
+  )
+  check(
+    `${name}: render set`,
+    sameSet(ts.render, w.render),
+    `ts ${ts.render.size} wasm ${w.render.size} ${diff(ts.render, w.render)} ${diff(w.render, ts.render)}`,
+  )
+  check(
+    `${name}: deleted outputs`,
+    sameSet(ts.removed, w.removed),
+    `ts ${ts.removed.size} wasm ${w.removed.size}`,
+  )
   return w
 }
 
@@ -196,36 +224,73 @@ const a = compare("(a) nothing changed", variant())
 // partitioned: the same files when nothing changed, few new ones after an edit
 {
   const dir = path.join(cacheWasmP, "lg-incremental/state")
-  const snapshot = () => new Map(fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f))]))
+  const snapshot = () =>
+    new Map(fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f))]))
   const before = snapshot()
   const pa = wasmBuild(variant(), { cacheDir: cacheWasmP, layout: "partitioned" })
   check("(a) partitioned: dirty 0, render 0", pa.dirty.size === 0 && pa.render.size === 0)
-  const res = pa.ws.save(cacheWasmP, { layout: "partitioned", generation: "gen-0", outputGeneration: "out-0" })
+  const res = pa.ws.save(cacheWasmP, {
+    layout: "partitioned",
+    generation: "gen-0",
+    outputGeneration: "out-0",
+  })
   const after = snapshot()
   const same = before.size === after.size && [...before].every(([f, b]) => after.get(f)?.equals(b))
-  check("partitioned: byte-stable when nothing changed", same, `${after.size} files, ${res.written} written (head only)`)
-  const pb = wasmBuild(variant({ editPost: firstPost }), { cacheDir: cacheWasmP, layout: "partitioned" })
-  const res2 = pb.ws.save(cacheWasmP, { layout: "partitioned", generation: "gen-1", outputGeneration: "out-1" })
-  check("partitioned: 1 post edited writes few chunks", res2.written <= 8, `${res2.written - 1} of ${res2.files - 1} chunks new`)
+  check(
+    "partitioned: byte-stable when nothing changed",
+    same,
+    `${after.size} files, ${res.written} written (head only)`,
+  )
+  const pb = wasmBuild(variant({ editPost: firstPost }), {
+    cacheDir: cacheWasmP,
+    layout: "partitioned",
+  })
+  const res2 = pb.ws.save(cacheWasmP, {
+    layout: "partitioned",
+    generation: "gen-1",
+    outputGeneration: "out-1",
+  })
+  check(
+    "partitioned: 1 post edited writes few chunks",
+    res2.written <= 8,
+    `${res2.written - 1} of ${res2.files - 1} chunks new`,
+  )
   // and the partitioned state classifies like the single one
   const sb = wasmBuild(variant({ editPost: firstPost }))
-  check("partitioned load == single load (1 post edited)", sameSet(pb.dirty, sb.dirty) && sameSet(pb.render, sb.render))
+  check(
+    "partitioned load == single load (1 post edited)",
+    sameSet(pb.dirty, sb.dirty) && sameSet(pb.render, sb.render),
+  )
 }
 // (b) 1 post edited
 compare("(b) 1 post edited", variant({ editPost: firstPost }))
-compare("(b) 1 post edited [manifest: dirs]", variant({ editPost: firstPost }), { manifest: "dirs" })
-compare("(b) 1 post edited [manifest: stat]", variant({ editPost: firstPost }), { manifest: "stat" })
+compare("(b) 1 post edited [manifest: dirs]", variant({ editPost: firstPost }), {
+  manifest: "dirs",
+})
+compare("(b) 1 post edited [manifest: stat]", variant({ editPost: firstPost }), {
+  manifest: "stat",
+})
 // (c) 1 post deleted + 1 page-data file deleted
 {
   const victim = paths.generatePageDataPath(publicDir, site.pages[firstPost + 10].path)
   fs.rmSync(victim)
   compare("(c) 1 post deleted + page-data file deleted", variant({ deletePost: firstPost }))
-  compare("(c) 1 post deleted + page-data file deleted [manifest: stat]", variant({ deletePost: firstPost }), { manifest: "stat" })
+  compare(
+    "(c) 1 post deleted + page-data file deleted [manifest: stat]",
+    variant({ deletePost: firstPost }),
+    { manifest: "stat" },
+  )
   fs.writeFileSync(victim, "")
   // (the "dirs" manifest checks page directories: a deleted page-data directory is found)
-  const victimDir = path.dirname(paths.generatePageDataPath(publicDir, site.pages[firstPost + 11].path))
+  const victimDir = path.dirname(
+    paths.generatePageDataPath(publicDir, site.pages[firstPost + 11].path),
+  )
   fs.rmSync(victimDir, { recursive: true })
-  compare("(c') 1 post deleted + page-data dir deleted [manifest: dirs]", variant({ deletePost: firstPost }), { manifest: "dirs" })
+  compare(
+    "(c') 1 post deleted + page-data dir deleted [manifest: dirs]",
+    variant({ deletePost: firstPost }),
+    { manifest: "dirs" },
+  )
   fs.mkdirSync(victimDir)
   fs.writeFileSync(path.join(victimDir, "page-data.json"), "")
 }
@@ -237,8 +302,15 @@ compare("(e) page context changed", variant({ context: firstPost + 1 }))
 {
   const w = wasmBuild(variant(), { manifest: "auto" })
   const wt = wasmBuild(variant(), { manifest: "trust" })
-  check("(f') trusted manifest: no queries, nothing rendered", wt.dirty.size === 0 && wt.render.size === 0)
-  check("(f) sentinel matches (auto -> dirs): no queries, nothing rendered", w.cls.manifest === "dirs" && w.dirty.size === 0 && w.render.size === 0, w.cls.manifest)
+  check(
+    "(f') trusted manifest: no queries, nothing rendered",
+    wt.dirty.size === 0 && wt.render.size === 0,
+  )
+  check(
+    "(f) sentinel matches (auto -> dirs): no queries, nothing rendered",
+    w.cls.manifest === "dirs" && w.dirty.size === 0 && w.render.size === 0,
+    w.cls.manifest,
+  )
 }
 // (g) schema changed
 compare("(g) schema changed", variant(), { schemaHash: "other" })

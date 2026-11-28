@@ -78,7 +78,9 @@ for (const pages of SCALES) {
   writer.close()
   const ords = Uint32Array.from(postOrds)
   postOrds.length = 0
-  console.log(`n=${pages}: ${posts} posts, ${ordinal} nodes sourced in ${(ms(t0) / 1000).toFixed(1)} s (slim rows ${(slimMs / 1000).toFixed(2)} s, ${(writer.bytes / 2 ** 20).toFixed(0)} MB), slim budget ${slimBudgetMb} MB`)
+  console.log(
+    `n=${pages}: ${posts} posts, ${ordinal} nodes sourced in ${(ms(t0) / 1000).toFixed(1)} s (slim rows ${(slimMs / 1000).toFixed(2)} s, ${(writer.bytes / 2 ** 20).toFixed(0)} MB), slim budget ${slimBudgetMb} MB`,
+  )
   const paths = schemaPaths(schema, "Post")
   const byDate = { date: "DESC" }
   const sorts = engine.normalizeSort(byDate)
@@ -110,8 +112,21 @@ for (const pages of SCALES) {
     // (the slim row is extra work on top of setNode: ts = setNode alone, wasm = setNode + slim row,
     // so the ratio is the sourcing slowdown (<1), not a speedup)
     const withSlim = stat(runsSet.slice(1).map((x, i) => x + runsSlim[i + 1]))
-    results.add({ n: pages, metric: "4 sourcing ns/node: setNode | setNode + slim row", ts: setNode, wasm: withSlim, unit: "ns/node", slimRowNs: slim })
-    results.add({ n: pages, metric: "4 slim row bytes/node (whole run)", ts: null, wasm: writer.bytes / ordinal, unit: "B" })
+    results.add({
+      n: pages,
+      metric: "4 sourcing ns/node: setNode | setNode + slim row",
+      ts: setNode,
+      wasm: withSlim,
+      unit: "ns/node",
+      slimRowNs: slim,
+    })
+    results.add({
+      n: pages,
+      metric: "4 slim row bytes/node (whole run)",
+      ts: null,
+      wasm: writer.bytes / ordinal,
+      unit: "B",
+    })
   }
   sample.length = 0
 
@@ -119,7 +134,19 @@ for (const pages of SCALES) {
   engine.clearQueryEngineCaches()
 
   const ts = { setup: [], heap: [], list: [], tag: [], distinct: [] }
-  const wasm = { setup: [], heap: [], inUse: [], committed: [], list: [], tag: [], distinct: [], image: [], imageMake: [], imageBytes: 0, imageInUse: 0 }
+  const wasm = {
+    setup: [],
+    heap: [],
+    inUse: [],
+    committed: [],
+    list: [],
+    tag: [],
+    distinct: [],
+    image: [],
+    imageMake: [],
+    imageBytes: 0,
+    imageInUse: 0,
+  }
   for (let r = 0; r < RUNS + 1; r++) {
     const keep = r > 0 // (run 0 warms up both sides)
     // ---- TS -------------------------------------------------------------------------------------
@@ -135,12 +162,14 @@ for (const pages of SCALES) {
     const tsHeap = heapUsed() - h0
     t = performance.now()
     let last
-    for (let i = 1; i < listPages; i++) last = await tsQuery(schema, "Post", undefined, byDate, i * 20, 20)
+    for (let i = 1; i < listPages; i++)
+      last = await tsQuery(schema, "Post", undefined, byDate, i * 20, 20)
     const tsList = (ms(t) * 1000) / Math.max(1, listPages - 1)
     const tsLast = last?.ids
     t = performance.now()
     const tsTags = []
-    for (const tag of tags) tsTags.push(await tsQuery(schema, "Post", { tags: { in: [tag] } }, byDate, 0, 50))
+    for (const tag of tags)
+      tsTags.push(await tsQuery(schema, "Post", { tags: { in: [tag] } }, byDate, 0, 50))
     const tsTag = (ms(t) * 1000) / tags.length
     t = performance.now()
     const tsD = await tsDistinct(schema, "Post", undefined, undefined, { tags: "SELECT" })
@@ -169,21 +198,36 @@ for (const pages of SCALES) {
     if (cols.passes !== 1) throw new Error(`expected one pass, got ${cols.passes}`)
     t = performance.now()
     let wl
-    for (let i = 1; i < listPages; i++) wl = cols.queryIds(cols.planFor("Post", undefined, sorts, paths), i * 20, 20)
+    for (let i = 1; i < listPages; i++)
+      wl = cols.queryIds(cols.planFor("Post", undefined, sorts, paths), i * 20, 20)
     const wList = (ms(t) * 1000) / Math.max(1, listPages - 1)
     t = performance.now()
     const wTags = []
-    for (const tag of tags) wTags.push(cols.queryIds(cols.planFor("Post", { tags: { in: [tag] } }, sorts, paths), 0, 50))
+    for (const tag of tags)
+      wTags.push(cols.queryIds(cols.planFor("Post", { tags: { in: [tag] } }, sorts, paths), 0, 50))
     const wTag = (ms(t) * 1000) / tags.length
     t = performance.now()
-    const wD = cols.distinct(cols.planFor("Post", undefined, [], paths), ["tags"], 0, undefined, paths)
+    const wD = cols.distinct(
+      cols.planFor("Post", undefined, [], paths),
+      ["tags"],
+      0,
+      undefined,
+      paths,
+    )
     const wDistinctMs = ms(t)
     // (same answers)
     const eq = (a, b) => a && b && a.length === b.length && a.every((x, i) => x === b[i])
-    if (!eq(tsFirst, w1.ids) || check.totalCount !== w2.totalCount || !eq(check.ids, w2.ids) || !eq(tsLast, wl?.ids) || !eq(tsD, wD))
+    if (
+      !eq(tsFirst, w1.ids) ||
+      check.totalCount !== w2.totalCount ||
+      !eq(check.ids, w2.ids) ||
+      !eq(tsLast, wl?.ids) ||
+      !eq(tsD, wD)
+    )
       throw new Error("TS and WASM results differ")
     for (let i = 0; i < tags.length; i++)
-      if (tsTags[i].totalCount !== wTags[i].totalCount || !eq(tsTags[i].ids, wTags[i].ids)) throw new Error(`tag ${tags[i]} differs`)
+      if (tsTags[i].totalCount !== wTags[i].totalCount || !eq(tsTags[i].ids, wTags[i].ids))
+        throw new Error(`tag ${tags[i]} differs`)
 
     // ---- 5: image ---------------------------------------------------------------------------------
     t = performance.now()
@@ -197,16 +241,33 @@ for (const pages of SCALES) {
     const wImage = ms(t)
     if (!eq(wi.ids, tsFirst) || worker.passes !== 0) throw new Error("image results differ")
     if (keep) {
-      ts.setup.push(tsSetup), ts.heap.push(tsHeap), ts.list.push(tsList), ts.tag.push(tsTag), ts.distinct.push(tsDistinctMs)
-      wasm.setup.push(wSetup), wasm.heap.push(wHeap), wasm.inUse.push(inUse), wasm.committed.push(committed)
-      wasm.list.push(wList), wasm.tag.push(wTag), wasm.distinct.push(wDistinctMs), wasm.image.push(wImage), wasm.imageMake.push(wImageMake)
+      ;(ts.setup.push(tsSetup),
+        ts.heap.push(tsHeap),
+        ts.list.push(tsList),
+        ts.tag.push(tsTag),
+        ts.distinct.push(tsDistinctMs))
+      ;(wasm.setup.push(wSetup),
+        wasm.heap.push(wHeap),
+        wasm.inUse.push(inUse),
+        wasm.committed.push(committed))
+      ;(wasm.list.push(wList),
+        wasm.tag.push(wTag),
+        wasm.distinct.push(wDistinctMs),
+        wasm.image.push(wImage),
+        wasm.imageMake.push(wImageMake))
       wasm.imageBytes = image.length
       wasm.imageInUse = worker.bytesInUse()
       wasm.imageCommitted = worker.bytesCommitted()
     }
   }
   const med = (xs) => stat(xs).median
-  results.add({ n: pages, metric: "1 setup (first list + first tag query, cold)", ts: stat(ts.setup), wasm: stat(wasm.setup), unit: "ms" })
+  results.add({
+    n: pages,
+    metric: "1 setup (first list + first tag query, cold)",
+    ts: stat(ts.setup),
+    wasm: stat(wasm.setup),
+    unit: "ms",
+  })
   results.add({
     n: pages,
     // (WASM: linear memory committed – what the thread holds, it never shrinks; includes the
@@ -220,13 +281,51 @@ for (const pages of SCALES) {
     wasmCommittedMB: med(wasm.committed) / 2 ** 20,
     slimBudgetMB: slimBudgetMb,
   })
-  results.add({ n: pages, metric: `2 list page query (${listPages - 1} pages after the first)`, ts: stat(ts.list), wasm: stat(wasm.list), unit: "µs/query" })
-  results.add({ n: pages, metric: `2 tag page query (${tags.length} tags, limit 50)`, ts: stat(ts.tag), wasm: stat(wasm.tag), unit: "µs/query" })
-  results.add({ n: pages, metric: "3 distinct(tags) over all posts", ts: stat(ts.distinct), wasm: stat(wasm.distinct), unit: "ms" })
+  results.add({
+    n: pages,
+    metric: `2 list page query (${listPages - 1} pages after the first)`,
+    ts: stat(ts.list),
+    wasm: stat(wasm.list),
+    unit: "µs/query",
+  })
+  results.add({
+    n: pages,
+    metric: `2 tag page query (${tags.length} tags, limit 50)`,
+    ts: stat(ts.tag),
+    wasm: stat(wasm.tag),
+    unit: "µs/query",
+  })
+  results.add({
+    n: pages,
+    metric: "3 distinct(tags) over all posts",
+    ts: stat(ts.distinct),
+    wasm: stat(wasm.distinct),
+    unit: "ms",
+  })
   // (the image is made once by the main thread after its own setup (1), then copied to each worker)
-  results.add({ n: pages, metric: "5 worker start: TS setup (1) | image load + first query", ts: stat(ts.setup), wasm: stat(wasm.image), unit: "ms" })
-  results.add({ n: pages, metric: "5 image make (main thread, once)", ts: null, wasm: stat(wasm.imageMake), unit: "ms" })
-  results.add({ n: pages, metric: "5 image size | bytes_in_use after load", ts: null, wasm: wasm.imageBytes / 2 ** 20, unit: "MB", imageInUseMB: wasm.imageInUse / 2 ** 20, workerCommittedMB: wasm.imageCommitted / 2 ** 20 })
+  results.add({
+    n: pages,
+    metric: "5 worker start: TS setup (1) | image load + first query",
+    ts: stat(ts.setup),
+    wasm: stat(wasm.image),
+    unit: "ms",
+  })
+  results.add({
+    n: pages,
+    metric: "5 image make (main thread, once)",
+    ts: null,
+    wasm: stat(wasm.imageMake),
+    unit: "ms",
+  })
+  results.add({
+    n: pages,
+    metric: "5 image size | bytes_in_use after load",
+    ts: null,
+    wasm: wasm.imageBytes / 2 ** 20,
+    unit: "MB",
+    imageInUseMB: wasm.imageInUse / 2 ** 20,
+    workerCommittedMB: wasm.imageCommitted / 2 ** 20,
+  })
   ds.clear?.()
   fs.rmSync(dir, { recursive: true, force: true })
   gc()

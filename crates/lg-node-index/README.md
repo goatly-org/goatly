@@ -7,21 +7,21 @@ little-gatsby: `packages/little-gatsby/src` is unchanged.
 
 ## What it replaces
 
-| TS (packages/little-gatsby/src/node/…) | here |
-| --- | --- |
-| `datastore/logfile/index.ts` Maps `addresses`, `byType`, `parents`, `digests`, `owners`/`ownerNames`, `types`/`typeIndexes` (396-418) | `NodeIndex` rows + id table + per-type ordinal lists |
-| getNode locate, getNodeType/Parent/Digest/Owner, getNodeIdsByType, countNodes, getTypes | `locate`, `ni_info`, `type_ordinals`, `ids_of_type` |
-| flush address bookkeeping (`addresses.set(id, at*65536+type)`) | `set_locations` (seg, u64 offset, record size: no Float64 packing) |
-| `index` snapshot (msgpack of ids/addresses/parents/digests/owners) and `readIndex`/`restore` | `serialize_image` / `load_image`: raw sections, no per-entry parse |
-| `index-log` frames (`appendLog`/`readLog`/`replay`, torn tail ignored) | `append_log_frame` / `replay_frames`: fixed 64 B entries, CRC-32 per frame |
-| `redux/node-changes.ts` nodeChanges + typeTicks | per-row `changed_gen` + `node_digest`, per-type `tick`; `mark()` / `changed_since(token)` |
-| `state.nodesTouched` (reducers.ts:56,72) | row flag `TOUCHED`; `touch_batch`, `clear_touched` |
-| `bootstrap.ts` deleteStaleNodes, typed-store path (205-238) | `stale(statefulOwnerMask, skipType)` |
-| createNode's same-digest check (actions/index.ts:165) | `touch_batch` with digests: a bitset of the matches |
+| TS (packages/little-gatsby/src/node/…)                                                                                                | here                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `datastore/logfile/index.ts` Maps `addresses`, `byType`, `parents`, `digests`, `owners`/`ownerNames`, `types`/`typeIndexes` (396-418) | `NodeIndex` rows + id table + per-type ordinal lists                                      |
+| getNode locate, getNodeType/Parent/Digest/Owner, getNodeIdsByType, countNodes, getTypes                                               | `locate`, `ni_info`, `type_ordinals`, `ids_of_type`                                       |
+| flush address bookkeeping (`addresses.set(id, at*65536+type)`)                                                                        | `set_locations` (seg, u64 offset, record size: no Float64 packing)                        |
+| `index` snapshot (msgpack of ids/addresses/parents/digests/owners) and `readIndex`/`restore`                                          | `serialize_image` / `load_image`: raw sections, no per-entry parse                        |
+| `index-log` frames (`appendLog`/`readLog`/`replay`, torn tail ignored)                                                                | `append_log_frame` / `replay_frames`: fixed 64 B entries, CRC-32 per frame                |
+| `redux/node-changes.ts` nodeChanges + typeTicks                                                                                       | per-row `changed_gen` + `node_digest`, per-type `tick`; `mark()` / `changed_since(token)` |
+| `state.nodesTouched` (reducers.ts:56,72)                                                                                              | row flag `TOUCHED`; `touch_batch`, `clear_touched`                                        |
+| `bootstrap.ts` deleteStaleNodes, typed-store path (205-238)                                                                           | `stale(statefulOwnerMask, skipType)`                                                      |
+| createNode's same-digest check (actions/index.ts:165)                                                                                 | `touch_batch` with digests: a bitset of the matches                                       |
 
 ## Design
 
-- **Ordinals.** Each node, and each unknown parent id (a *placeholder*), gets a `u32` ordinal: its
+- **Ordinals.** Each node, and each unknown parent id (a _placeholder_), gets a `u32` ordinal: its
   row index. Ordinals never change within a generation. A deleted node keeps its row (flag
   `DELETED`) and its id mapping, so a node that is created again gets its old ordinal back. That
   node still moves to the end of the insertion order, as it does with the JS Map.
@@ -90,26 +90,26 @@ that length, which drops a torn tail.
 
 ## ABI (raw `extern "C"`, i32/f64 only; besides lg-abi's `lg_*`)
 
-| export | in → out |
-| --- | --- |
-| `ni_reset()` | |
-| `ni_intern_type(len)` / `ni_intern_owner(len)` | name in scratch_in → index |
-| `ni_put_batch(count)` | NodeBatch in scratch_in → ordinals (u32 each) in scratch_out |
-| `ni_set_locations(count)` | 16 B entries `u32 ord, u32 len, u32 offLo, u16 offHi, u16 seg` |
-| `ni_touch_batch(count, touch)` | `(u16+id, u16+digest \| 0xFFFF)*` → bitset in scratch_out, returns the number of matches |
-| `ni_delete_batch(count)` / `ni_delete_ord(ord)` | `(u16+id)*` |
-| `ni_lookup(len)` | id → ordinal or 0xFFFFFFFF |
-| `ni_locate(len)` / `ni_info(ord)` | → 0 none, 1 written, 2 pending; scratch_out `ord, flags\|type<<16, owner\|seg<<16, parent, len, offLo, offHi` |
-| `ni_locate_batch(count)` | `(u16+id)*` → 16 B per id `ord, len (0 = pending/none), offLo, offHi\|seg<<16` |
-| `ni_type_ordinals(ty)` | → ptr to u32[], count in scratch_out[0] |
-| `ni_ids_of_type(ty)` / `ni_ids_of(ptr, count)` | → ptr to `u32 lens[count]` + text; scratch_out `count, bytes, ascii, textOff` |
-| `ni_id_of(ord)` / `ni_digest_of(ord)` / `ni_name(kind, i)` | → text in scratch_out, length returned |
-| `ni_stale(maskLen, skipType)` | stateful-owner mask in scratch_in → ptr to ordinals, count in scratch_out[0] |
-| `ni_clear_touched()`, `ni_mark()`, `ni_changed_since(token)` | changes: 16 B `ord, u16 type, u16 flags, u64 nodeDigest` |
-| `ni_serialize_image(schemaLo, schemaHi)` | → ptr, length in scratch_out[0] |
-| `ni_load_image(ptr, len, verify)` | takes the lg_alloc buffer over; returns 1 when loaded |
-| `ni_append_log_frame()` / `ni_replay_frames(ptr, len)` | frame → ptr/len; replay → valid prefix bytes, frames in scratch_out[0] |
-| `ni_type_tick/type_live/type_count/owner_count/live/rows/max_counter/generation/heap_bytes/free_out` | |
+| export                                                                                               | in → out                                                                                                      |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `ni_reset()`                                                                                         |                                                                                                               |
+| `ni_intern_type(len)` / `ni_intern_owner(len)`                                                       | name in scratch_in → index                                                                                    |
+| `ni_put_batch(count)`                                                                                | NodeBatch in scratch_in → ordinals (u32 each) in scratch_out                                                  |
+| `ni_set_locations(count)`                                                                            | 16 B entries `u32 ord, u32 len, u32 offLo, u16 offHi, u16 seg`                                                |
+| `ni_touch_batch(count, touch)`                                                                       | `(u16+id, u16+digest \| 0xFFFF)*` → bitset in scratch_out, returns the number of matches                      |
+| `ni_delete_batch(count)` / `ni_delete_ord(ord)`                                                      | `(u16+id)*`                                                                                                   |
+| `ni_lookup(len)`                                                                                     | id → ordinal or 0xFFFFFFFF                                                                                    |
+| `ni_locate(len)` / `ni_info(ord)`                                                                    | → 0 none, 1 written, 2 pending; scratch_out `ord, flags\|type<<16, owner\|seg<<16, parent, len, offLo, offHi` |
+| `ni_locate_batch(count)`                                                                             | `(u16+id)*` → 16 B per id `ord, len (0 = pending/none), offLo, offHi\|seg<<16`                                |
+| `ni_type_ordinals(ty)`                                                                               | → ptr to u32[], count in scratch_out[0]                                                                       |
+| `ni_ids_of_type(ty)` / `ni_ids_of(ptr, count)`                                                       | → ptr to `u32 lens[count]` + text; scratch_out `count, bytes, ascii, textOff`                                 |
+| `ni_id_of(ord)` / `ni_digest_of(ord)` / `ni_name(kind, i)`                                           | → text in scratch_out, length returned                                                                        |
+| `ni_stale(maskLen, skipType)`                                                                        | stateful-owner mask in scratch_in → ptr to ordinals, count in scratch_out[0]                                  |
+| `ni_clear_touched()`, `ni_mark()`, `ni_changed_since(token)`                                         | changes: 16 B `ord, u16 type, u16 flags, u64 nodeDigest`                                                      |
+| `ni_serialize_image(schemaLo, schemaHi)`                                                             | → ptr, length in scratch_out[0]                                                                               |
+| `ni_load_image(ptr, len, verify)`                                                                    | takes the lg_alloc buffer over; returns 1 when loaded                                                         |
+| `ni_append_log_frame()` / `ni_replay_frames(ptr, len)`                                               | frame → ptr/len; replay → valid prefix bytes, frames in scratch_out[0]                                        |
+| `ni_type_tick/type_live/type_count/owner_count/live/rows/max_counter/generation/heap_bytes/free_out` |                                                                                                               |
 
 Output buffers belong to the instance and stay valid until the next call that produces one.
 

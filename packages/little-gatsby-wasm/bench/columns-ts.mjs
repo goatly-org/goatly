@@ -80,9 +80,22 @@ export async function tsSite(nodes, { dir, types = API_TYPES, onNode } = {}) {
   engine.clearQueryEngineCaches()
   redux.store.dispatch({
     type: "SET_SITE_FLATTENED_PLUGINS",
-    payload: [{ id: "p0", name: "bench", version: "1.0.0", resolve: "/", pluginOptions: { plugins: [] }, nodeAPIs: [], browserAPIs: [], ssrAPIs: [], pluginFilepath: "/" }],
+    payload: [
+      {
+        id: "p0",
+        name: "bench",
+        version: "1.0.0",
+        resolve: "/",
+        pluginOptions: { plugins: [] },
+        nodeAPIs: [],
+        browserAPIs: [],
+        ssrAPIs: [],
+        pluginFilepath: "/",
+      },
+    ],
   })
-  if (types) actions.getActionsForApi("createSchemaCustomization", { name: "bench" }).createTypes(types)
+  if (types)
+    actions.getActionsForApi("createSchemaCustomization", { name: "bench" }).createTypes(types)
   for await (const node of nodes) {
     ds.setNode(node)
     onNode?.(node)
@@ -95,8 +108,12 @@ export async function tsSite(nodes, { dir, types = API_TYPES, onNode } = {}) {
 
 /** runQueryIds (query-engine.ts) + the slicing of paginateIds (resolvers.ts:78-149) */
 export async function tsQuery(schema, type, filter, sort, skip = 0, limit) {
-  const ids = await engine.runQueryIds({ type, query: { filter, sort } }, { schema, context: contextOf(schema) })
-  const page = skip || limit != null ? ids.slice(skip, limit != null ? skip + limit : undefined) : ids
+  const ids = await engine.runQueryIds(
+    { type, query: { filter, sort } },
+    { schema, context: contextOf(schema) },
+  )
+  const page =
+    skip || limit != null ? ids.slice(skip, limit != null ? skip + limit : undefined) : ids
   return { totalCount: ids.length, ids: page }
 }
 
@@ -106,18 +123,28 @@ export async function tsQuery(schema, type, filter, sort, skip = 0, limit) {
  * the fields the query reads (slim node copies), distinct over its edges.
  */
 export async function tsDistinct(schema, type, filter, sort, field, skip = 0, limit) {
-  const ids = await engine.runQueryIds({ type, query: { filter, sort } }, { schema, context: contextOf(schema) })
+  const ids = await engine.runQueryIds(
+    { type, query: { filter, sort } },
+    { schema, context: contextOf(schema) },
+  )
   const head = engine.fieldSelectorToPath(field).split(".")[0]
   const source = resolvers.paginateIds(ids, { skip, limit }, {}, new Set([head]))
-  return resolvers.createConnectionResolvers(type).distinct(source, { field }, contextOf(schema), { schema })
+  return resolvers
+    .createConnectionResolvers(type)
+    .distinct(source, { field }, contextOf(schema), { schema })
 }
 
 /** the same for min/max/sum */
 export async function tsAggregate(schema, type, filter, sort, field, kind, skip = 0, limit) {
-  const ids = await engine.runQueryIds({ type, query: { filter, sort } }, { schema, context: contextOf(schema) })
+  const ids = await engine.runQueryIds(
+    { type, query: { filter, sort } },
+    { schema, context: contextOf(schema) },
+  )
   const head = engine.fieldSelectorToPath(field).split(".")[0]
   const source = resolvers.paginateIds(ids, { skip, limit }, {}, new Set([head]))
-  return resolvers.createConnectionResolvers(type)[kind](source, { field }, contextOf(schema), { schema })
+  return resolvers
+    .createConnectionResolvers(type)
+    [kind](source, { field }, contextOf(schema), { schema })
 }
 
 /**
@@ -128,7 +155,8 @@ export function schemaIsLeaf(schema, typeName) {
   return (path) => {
     let type = schema.getType(typeName)
     for (let i = 0; i < path.length; i++) {
-      const fields = type && (gql.isObjectType(type) || gql.isInterfaceType(type)) ? type.getFields() : undefined
+      const fields =
+        type && (gql.isObjectType(type) || gql.isInterfaceType(type)) ? type.getFields() : undefined
       const def = fields?.[path[i]]
       if (!def) return undefined
       const named = gql.getNamedType(def.type)
@@ -150,7 +178,8 @@ export function schemaIsRaw(schema, typeName) {
     let type = schema.getType(typeName)
     for (let i = 0; i < path.length; i++) {
       if (type && gql.isAbstractType(type)) return false
-      const fields = type && (gql.isObjectType(type) || gql.isInterfaceType(type)) ? type.getFields() : undefined
+      const fields =
+        type && (gql.isObjectType(type) || gql.isInterfaceType(type)) ? type.getFields() : undefined
       if (!fields) return true
       const def = fields[path[i]]
       if (!def) return true
@@ -162,4 +191,7 @@ export function schemaIsRaw(schema, typeName) {
 }
 
 /** { isLeaf, isRaw } of a node type for WasmColumns.planFor/distinct/aggregate */
-export const schemaPaths = (schema, typeName) => ({ isLeaf: schemaIsLeaf(schema, typeName), isRaw: schemaIsRaw(schema, typeName) })
+export const schemaPaths = (schema, typeName) => ({
+  isLeaf: schemaIsLeaf(schema, typeName),
+  isRaw: schemaIsRaw(schema, typeName),
+})

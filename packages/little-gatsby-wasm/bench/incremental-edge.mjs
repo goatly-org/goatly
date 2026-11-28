@@ -38,9 +38,21 @@ const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x))
 const minus = (a, b) => [...a].filter((x) => !b.has(x))
 
 // ---- the site ----------------------------------------------------------------------------------
-const T = { post: "/site/src/templates/post.js", list: "/site/src/templates/list.js", other: "/site/src/pages/other.js" }
-const queries = { [T.post]: "query P($id: String!) { post(id: { eq: $id }) { title } }", [T.list]: "query L { allPost { nodes { id } } }" }
-const node = (id, type, content) => ({ id, parent: null, children: [], internal: { type, contentDigest: content } })
+const T = {
+  post: "/site/src/templates/post.js",
+  list: "/site/src/templates/list.js",
+  other: "/site/src/pages/other.js",
+}
+const queries = {
+  [T.post]: "query P($id: String!) { post(id: { eq: $id }) { title } }",
+  [T.list]: "query L { allPost { nodes { id } } }",
+}
+const node = (id, type, content) => ({
+  id,
+  parent: null,
+  children: [],
+  internal: { type, contentDigest: content },
+})
 const page = (p, comp, context, extra = {}) => ({
   path: p,
   component: comp,
@@ -56,7 +68,8 @@ const lower = (i) => `${String(i).padStart(8, "0")}-0000-4000-8000-${String(i).p
 function initialSite() {
   const nodes = new Map()
   for (let i = 0; i < 300; i++) nodes.set(lower(i), node(lower(i), "Post", `c${i}`))
-  for (const id of ["__proto__", "constructor", UPPER, "Site"]) nodes.set(id, node(id, id === "Site" ? "Site" : "Other", `x-${id}`))
+  for (const id of ["__proto__", "constructor", UPPER, "Site"])
+    nodes.set(id, node(id, id === "Site" ? "Site" : "Other", `x-${id}`))
   const pages = []
   const deps = new Map()
   const add = (pg, n = [], c = []) => {
@@ -64,12 +77,20 @@ function initialSite() {
     deps.set(pg.path, [n, c])
   }
   add(page("/", T.list, { skip: 0, limit: 20 }), [], ["Post"])
-  for (let i = 0; i < 10; i++) add(page(`/posts/p-${i}/`, T.post, { id: lower(i) }), [lower(i), lower((i + 37) % 300)])
+  for (let i = 0; i < 10; i++)
+    add(page(`/posts/p-${i}/`, T.post, { id: lower(i) }), [lower(i), lower((i + 37) % 300)])
   add(page("/posts/ümlaut-日本-🚀/", T.post, { id: lower(20) }), [lower(20)])
   add(page("/a", T.post, { id: lower(21) }), [lower(21)])
   add(page("/a/", T.post, { id: lower(22) }), [lower(22)])
   add(page("/404.html", T.other, undefined))
-  add(page("/app/", T.other, { s: new Set(["x", "y"]), m: new Map([["k", 1]]), b: 10n }, { matchPath: "/app/*" }))
+  add(
+    page(
+      "/app/",
+      T.other,
+      { s: new Set(["x", "y"]), m: new Map([["k", 1]]), b: 10n },
+      { matchPath: "/app/*" },
+    ),
+  )
   const big = []
   for (let i = 0; i < 250; i++) big.push(lower(i))
   add(page("/big/", T.other, { big: true }), [...big, "ghost-1", "ghost-2", "Site"])
@@ -89,7 +110,9 @@ function record(site, pg) {
   for (const id of n) d.addNode(id)
   for (const x of c) d.addConnection(x)
   const s = inc.serializeDependencies(d, (id) => site.nodes.get(id)?.internal.type)
-  const r = inc.hashString(`${pg.path}|${n.map((id) => digestOf(site, id)).join(",")}|${JSON.stringify(pg.context ?? null, (_k, v) => (typeof v === "bigint" ? `${v}` : v instanceof Set || v instanceof Map ? [...v] : v))}`)
+  const r = inc.hashString(
+    `${pg.path}|${n.map((id) => digestOf(site, id)).join(",")}|${JSON.stringify(pg.context ?? null, (_k, v) => (typeof v === "bigint" ? `${v}` : v instanceof Set || v instanceof Map ? [...v] : v))}`,
+  )
   return [pg.path, r, s.n, s.c]
 }
 const nodeChanges = (before, after) => {
@@ -128,7 +151,10 @@ function tsBuild(site, changes, { fail = false } = {}) {
   })
   for (const pg of clean) nextQueries.pages[pg.path] = previousQueries.pages[pg.path]
   // build/index.ts:437-443 (pending)
-  bs.markHtmlPending(previous, site.pages.map((p) => p.path))
+  bs.markHtmlPending(
+    previous,
+    site.pages.map((p) => p.path),
+  )
   if (previousQueries && dirty.length) {
     const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
     for (const pg of dirty) delete pending.pages[pg.path]
@@ -170,18 +196,34 @@ function tsBuild(site, changes, { fail = false } = {}) {
   }
   const commit = () => {
     for (const pg of outdated)
-      for (const f of [paths.generateHtmlPath(publicDir, pg.path), paths.generatePageDataPath(publicDir, pg.path)]) {
+      for (const f of [
+        paths.generateHtmlPath(publicDir, pg.path),
+        paths.generatePageDataPath(publicDir, pg.path),
+      ]) {
         fs.mkdirSync(path.dirname(f), { recursive: true })
         fs.writeFileSync(f, "")
       }
     for (const r of removed) {
       const [kind, p] = [r.slice(0, r.indexOf(":")), r.slice(r.indexOf(":") + 1)]
-      fs.rmSync(kind === "html" ? paths.generateHtmlPath(publicDir, p) : paths.generatePageDataPath(publicDir, p), { force: true })
+      fs.rmSync(
+        kind === "html"
+          ? paths.generateHtmlPath(publicDir, p)
+          : paths.generatePageDataPath(publicDir, p),
+        { force: true },
+      )
     }
     bs.writeHtml(nextState)
-    fs.writeFileSync(path.join(cacheTs, "data/query-state.json"), JSON.stringify({ ...nextQueries, generation: "g" }))
+    fs.writeFileSync(
+      path.join(cacheTs, "data/query-state.json"),
+      JSON.stringify({ ...nextQueries, generation: "g" }),
+    )
   }
-  return { dirty: new Set(dirty.map((p) => p.path)), render: new Set(outdated.map((p) => p.path)), removed, commit }
+  return {
+    dirty: new Set(dirty.map((p) => p.path)),
+    render: new Set(outdated.map((p) => p.path)),
+    removed,
+    commit,
+  }
 }
 
 function wasmBuild(site, changes, { manifest, fail = false, full = false } = {}) {
@@ -220,7 +262,11 @@ function wasmBuild(site, changes, { manifest, fail = false, full = false } = {})
 
 const weird = (p) => /\/\/|\/\.\.?(\/|$)|\\/.test(p) || /\.html\/$/.test(p)
 let prevNodes = null
-function step(name, site, { changes, fail = false, full = false, manifests = ["stat", "listing"] } = {}) {
+function step(
+  name,
+  site,
+  { changes, fail = false, full = false, manifests = ["stat", "listing"] } = {},
+) {
   const ch = changes ?? nodeChanges(prevNodes, site.nodes)
   // the WASM side runs first for every manifest but the last on a copy of its cache (same input)
   const snap = path.join(root, "snap")
@@ -242,11 +288,23 @@ function step(name, site, { changes, fail = false, full = false, manifests = ["s
   for (const w of step.ws) {
     const tag = `${name} [${w.name}]`
     const extraD = minus(w.dirty, ts.dirty)
-    check(`${tag}: dirty set`, minus(ts.dirty, w.dirty).length === 0 && extraD.every(weird), `ts ${ts.dirty.size} wasm ${w.dirty.size} missing ${minus(ts.dirty, w.dirty).slice(0, 4)} extra ${extraD.slice(0, 4)}`)
+    check(
+      `${tag}: dirty set`,
+      minus(ts.dirty, w.dirty).length === 0 && extraD.every(weird),
+      `ts ${ts.dirty.size} wasm ${w.dirty.size} missing ${minus(ts.dirty, w.dirty).slice(0, 4)} extra ${extraD.slice(0, 4)}`,
+    )
     if (fail) continue
     const extraR = minus(w.render, ts.render)
-    check(`${tag}: render set`, minus(ts.render, w.render).length === 0 && extraR.every(weird), `ts ${ts.render.size} wasm ${w.render.size} missing ${minus(ts.render, w.render).slice(0, 4)} extra ${extraR.slice(0, 4)}`)
-    check(`${tag}: deleted outputs`, sameSet(ts.removed, w.removed), `ts ${[...ts.removed]} | wasm ${[...w.removed]}`)
+    check(
+      `${tag}: render set`,
+      minus(ts.render, w.render).length === 0 && extraR.every(weird),
+      `ts ${ts.render.size} wasm ${w.render.size} missing ${minus(ts.render, w.render).slice(0, 4)} extra ${extraR.slice(0, 4)}`,
+    )
+    check(
+      `${tag}: deleted outputs`,
+      sameSet(ts.removed, w.removed),
+      `ts ${[...ts.removed]} | wasm ${[...w.removed]}`,
+    )
   }
   step.ws = []
   if (!fail) ts.commit()
@@ -261,7 +319,11 @@ step("2 nothing changed", site, { manifests: ["stat", "listing", "dirs", "auto"]
 {
   // 3: unicode page's node edited, a post node + its page deleted, "/a" gone ("/a/" stays: same
   // output files, nothing removed), one page-data file of a clean page deleted
-  site = { ...site, nodes: new Map(site.nodes), pages: site.pages.filter((p) => p.path !== "/posts/p-3/" && p.path !== "/a") }
+  site = {
+    ...site,
+    nodes: new Map(site.nodes),
+    pages: site.pages.filter((p) => p.path !== "/posts/p-3/" && p.path !== "/a"),
+  }
   site.nodes.set(lower(20), node(lower(20), "Post", "edited"))
   site.nodes.delete(lower(3))
   fs.rmSync(paths.generatePageDataPath(publicDir, "/posts/p-5/"))
@@ -273,13 +335,20 @@ step("2 nothing changed", site, { manifests: ["stat", "listing", "dirs", "auto"]
   site.nodes.set(UPPER, node(UPPER, "Post", `x-${UPPER}`))
   site.nodes.set("ghost-1", node("ghost-1", "Other", "g"))
   const i = site.pages.findIndex((p) => p.path === "/app/")
-  site.pages[i] = { ...site.pages[i], context: { ...site.pages[i].context, s: new Set(["x", "y", "z"]) } }
+  site.pages[i] = {
+    ...site.pages[i],
+    context: { ...site.pages[i].context, s: new Set(["x", "y", "z"]) },
+  }
   step("4 type change + missing dep created + Set context", site)
 }
 {
   // 5: a build that fails after the pending state was written (a post edited, a page added),
   // then 6: the same input again
-  site = { ...site, nodes: new Map(site.nodes), pages: [...site.pages, page("/new/", T.other, { n: 1 })] }
+  site = {
+    ...site,
+    nodes: new Map(site.nodes),
+    pages: [...site.pages, page("/new/", T.other, { n: 1 })],
+  }
   site.deps.set("/new/", [[lower(40)], []])
   site.nodes.set(lower(7), node(lower(7), "Post", "edited-7"))
   step("5 failed build (pending)", site, { fail: true })
@@ -297,7 +366,10 @@ step("2 nothing changed", site, { manifests: ["stat", "listing", "dirs", "auto"]
 }
 {
   // 8: "/odd" replaced by "/odd//" (a weird path writing the same files): nothing to delete
-  site = { ...site, pages: site.pages.map((p) => (p.path === "/odd" ? { ...p, path: "/odd//" } : p)) }
+  site = {
+    ...site,
+    pages: site.pages.map((p) => (p.path === "/odd" ? { ...p, path: "/odd//" } : p)),
+  }
   site.deps.set("/odd//", site.deps.get("/odd"))
   step("8 weird path replaces /odd", site)
 }

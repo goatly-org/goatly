@@ -106,7 +106,7 @@ export class Hasher {
   createNodeIds(ids, namespace = "") {
     const slot = this.slot(namespace)
     const res = new Array(ids.length)
-    for (let start = 0; start < ids.length; ) {
+    for (let start = 0; start < ids.length;) {
       this._views()
       const u8 = this.u8
       const dv = this.dv
@@ -184,7 +184,7 @@ export class Hasher {
   partitionHashes(keys) {
     const res = new Uint32Array(keys.length)
     const end = this.in + SCRATCH
-    for (let start = 0; start < keys.length; ) {
+    for (let start = 0; start < keys.length;) {
       this._views()
       const u16 = this.u16
       const dv = this.dv

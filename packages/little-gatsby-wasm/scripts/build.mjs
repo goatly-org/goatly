@@ -16,10 +16,23 @@ for (const name of names) {
   const targetDir = path.join(crates, "target", name)
   execFileSync(
     "cargo",
-    ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", name, "--target-dir", targetDir],
+    [
+      "build",
+      "--release",
+      "--target",
+      "wasm32-unknown-unknown",
+      "-p",
+      name,
+      "--target-dir",
+      targetDir,
+    ],
     { cwd: crates, stdio: "inherit" },
   )
-  const file = path.join(targetDir, "wasm32-unknown-unknown/release", `${name.replaceAll("-", "_")}.wasm`)
+  const file = path.join(
+    targetDir,
+    "wasm32-unknown-unknown/release",
+    `${name.replaceAll("-", "_")}.wasm`,
+  )
   fs.copyFileSync(file, path.join(dist, `${name}.wasm`))
   console.log(`${name}.wasm ${(fs.statSync(file).size / 1024).toFixed(0)} KB`)
 }

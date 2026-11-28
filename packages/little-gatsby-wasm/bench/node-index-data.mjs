@@ -46,36 +46,57 @@ export async function* apiNodeStream(posts, { seed = 7 } = {}) {
   const authors = Math.max(1, Math.round(posts / 100))
   for (let i = 1; i <= authors; i++)
     yield node("Author", createNodeId(`Author-${i}`), {
-        authorId: i,
-        slug: `author-${i}`,
-        name: `Author ${i}`,
-        bio: `Writes about topic ${i % 17}.`,
-        avatar: { url: `/avatars/${i}.png`, alt: `Author ${i}`, width: 96, height: 96 },
-        updatedAt: "2026-11-27T00:00:00.000Z",
-      })
+      authorId: i,
+      slug: `author-${i}`,
+      name: `Author ${i}`,
+      bio: `Writes about topic ${i % 17}.`,
+      avatar: { url: `/avatars/${i}.png`, alt: `Author ${i}`, width: 96, height: 96 },
+      updatedAt: "2026-11-27T00:00:00.000Z",
+    })
   for (let i = 1; i <= 20; i++)
     yield node("Category", createNodeId(`Category-${i}`), {
-        categoryId: i,
-        slug: `category-${i}`,
-        name: `Category ${i}`,
-        description: `Posts of category ${i}.`,
-        updatedAt: "2026-11-27T00:00:00.000Z",
-      })
+      categoryId: i,
+      slug: `category-${i}`,
+      name: `Category ${i}`,
+      description: `Posts of category ${i}.`,
+      updatedAt: "2026-11-27T00:00:00.000Z",
+    })
   for await (const entry of apiPosts(posts)) {
     const { id, ...fields } = entry
     const postId = createNodeId(`Post-${id}`)
-    const post = { ...fields, postId: id, id: postId, parent: null, children: [], internal: { type: "Post", contentDigest: createContentDigest(entry), owner: OWNER } }
+    const post = {
+      ...fields,
+      postId: id,
+      id: postId,
+      parent: null,
+      children: [],
+      internal: { type: "Post", contentDigest: createContentDigest(entry), owner: OWNER },
+    }
     // (the child is decided first: the post is complete when it is yielded)
     const childId = random() < 0.05 ? createNodeId(`PostMeta-${id}`) : undefined
     if (childId) post.children = [childId]
     yield post
     if (childId) {
-      yield node("PostMeta", childId, { words: fields.body.length >> 3, slug: fields.slug }, CHILD_OWNER, postId)
+      yield node(
+        "PostMeta",
+        childId,
+        { words: fields.body.length >> 3, slug: fields.slug },
+        CHILD_OWNER,
+        postId,
+      )
     }
     // (an unknown parent: e.g. a node whose parent was never created)
     if (random() < 0.002)
-      yield node("PostMeta", createNodeId(`Orphan-${id}`), { orphan: true }, CHILD_OWNER, createNodeId(`Gone-${id}`))
+      yield node(
+        "PostMeta",
+        createNodeId(`Orphan-${id}`),
+        { orphan: true },
+        CHILD_OWNER,
+        createNodeId(`Gone-${id}`),
+      )
   }
   yield node("Site", "Site", { siteMetadata: { title: "API benchmark" } }, "internal-data-bridge")
-  yield node("BenchmarkApiSync", createNodeId("BenchmarkApiSync"), { syncedAt: "2026-11-27T00:00:00.000Z" })
+  yield node("BenchmarkApiSync", createNodeId("BenchmarkApiSync"), {
+    syncedAt: "2026-11-27T00:00:00.000Z",
+  })
 }

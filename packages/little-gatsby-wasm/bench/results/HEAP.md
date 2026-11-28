@@ -15,12 +15,12 @@ How the numbers were collected (files in `packages/little-gatsby-wasm/bench/`):
 
 ## 1. Peak PSS, the phase that sets it, and the per-thread split
 
-| scale · scenario | wall | peak PSS (anon) | at | phase of the peak | V8 heap at the peak, used / committed MB (main · w1 · w2 · w3) | not V8 heap¹ |
-| --- | ---: | ---: | ---: | --- | --- | ---: |
-| 100k cold | 37.7 s | **1,513 MB** (1,472) | 36.8 s | end of the page phase: list and tag pages in the workers (last ~5% of pages) | 175/209 · 258/325 · 284/348 · 246/338 (+65 external) | 228 MB |
-| 100k warm | 8.9 s | **1,019 MB** (979) | 8.3 s | finalize: `writeHtml` / `writeQueryState` (`JSON.stringify` of the whole QueryState) | main 344/625 (739 before GC), +23 external | 371 MB |
-| 400k cold | 156.7 s | **3,367 MB** (3,327) | 154.0 s | end of the page phase: list and tag pages in the workers | 612/773 · 423/746 · 538/786 · 305/444 (+87 external) | 531 MB |
-| 400k warm | 46.4 s | **2,378 MB** (2,338) | 45.8 s | finalize: `writeHtml` / `writeQueryState` | main 1,283/1,353, +98 external | 927 MB |
+| scale · scenario |    wall |      peak PSS (anon) |      at | phase of the peak                                                                    | V8 heap at the peak, used / committed MB (main · w1 · w2 · w3) | not V8 heap¹ |
+| ---------------- | ------: | -------------------: | ------: | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- | -----------: |
+| 100k cold        |  37.7 s | **1,513 MB** (1,472) |  36.8 s | end of the page phase: list and tag pages in the workers (last ~5% of pages)         | 175/209 · 258/325 · 284/348 · 246/338 (+65 external)           |       228 MB |
+| 100k warm        |   8.9 s |   **1,019 MB** (979) |   8.3 s | finalize: `writeHtml` / `writeQueryState` (`JSON.stringify` of the whole QueryState) | main 344/625 (739 before GC), +23 external                     |       371 MB |
+| 400k cold        | 156.7 s | **3,367 MB** (3,327) | 154.0 s | end of the page phase: list and tag pages in the workers                             | 612/773 · 423/746 · 538/786 · 305/444 (+87 external)           |       531 MB |
+| 400k warm        |  46.4 s | **2,378 MB** (2,338) |  45.8 s | finalize: `writeHtml` / `writeQueryState`                                            | main 1,283/1,353, +98 external                                 |       927 MB |
 
 ¹ PSS minus (committed V8 heap + external) of all threads. This is native memory: Rolldown and Vite run in-process (in the warm 400k build this share grows from about 360 MB to 770–930 MB across the Vite step), plus glibc arenas that keep freed memory, thread stacks and Node/ICU. Page cache is not included: `Pss_File` is about 40 MB.
 
@@ -28,16 +28,16 @@ For comparison, the earlier `measure.mjs` baseline (100 ms sampler, no probe) ga
 
 ### Peak PSS per phase (MB)
 
-| phase | 100k cold | 100k warm | 400k cold | 400k warm |
-| --- | ---: | ---: | ---: | ---: |
-| source and transform nodes | 224 | 219 | 437 | 383 |
-| createPages | 646 | 615 | 2,154 | 2,006 |
-| Vite + Rolldown bundles (cold: after createPages) | 690 | – | 2,503 | (concurrent) |
-| warm classify ("run page queries", 0 queries) | – | 723 | – | 2,230 |
-| page phase: plateau while post pages run (median) | 780 | – | 1,681 | – |
-| page phase: list and tag tail (peak) | **1,513** | – | **3,367** | – |
-| warm "build static HTML" (skip loop) | – | 898 | – | 2,369 |
-| finalize: state writes and onPostBuild | 548 | **1,019** | 1,506 | **2,378** |
+| phase                                             | 100k cold | 100k warm | 400k cold |    400k warm |
+| ------------------------------------------------- | --------: | --------: | --------: | -----------: |
+| source and transform nodes                        |       224 |       219 |       437 |          383 |
+| createPages                                       |       646 |       615 |     2,154 |        2,006 |
+| Vite + Rolldown bundles (cold: after createPages) |       690 |         – |     2,503 | (concurrent) |
+| warm classify ("run page queries", 0 queries)     |         – |       723 |         – |        2,230 |
+| page phase: plateau while post pages run (median) |       780 |         – |     1,681 |            – |
+| page phase: list and tag tail (peak)              | **1,513** |         – | **3,367** |            – |
+| warm "build static HTML" (skip loop)              |         – |       898 |         – |        2,369 |
+| finalize: state writes and onPostBuild            |       548 | **1,019** |     1,506 |    **2,378** |
 
 The phase that sets the peak:
 
@@ -53,23 +53,23 @@ The phase that sets the peak:
 
 ### Main thread
 
-| structure | replaced by | 100k cold, end of createPages (183 MB live) | 400k cold, end of createPages (541 MB live) | 100k cold, page phase (165 MB) | 400k warm, after classify (658 MB) | 400k warm, before state writes (667 MB) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| logfile index Maps: `addresses`, `byType`, `digests`, `owners`, cold-only `changed`/`appended`; `parents` is empty on this site | **lg-node-index** | 28.9 MB · 318 B/node | 115.6 MB · 318 B/node | 23.9 · 263 | 107.3 · 295 | 107.3 · 295 |
-| ↳ `addresses` (id → address, with the id strings) | lg-node-index | 10.0 · 110 | 40.2 · 111 | 10.0 · 110 | 45.3 · 125 | 45.3 · 125 |
-| ↳ `digests` (id → 32-hex digest) | lg-node-index | 7.9 · 87 | 31.4 · 87 | 7.9 · 87 | 38.0 · 105 | 38.0 · 105 |
-| ↳ `owners` / `byType` / `changed`+`appended` | lg-node-index | 3.5 / 2.5 / 5.0 | 14.0 / 10.0 / 20.0 | 3.5 / 2.5 / – | 14.0 / 10.0 / – | 14.0 / 10.0 / – |
-| `nodeChanges` (redux/node-changes.ts: id → [old, new] digest; cleared before the page phase) | **lg-node-index / lg-incremental** | 12.2 · 135 B/node | 48.9 · 135 B/node | – | – | – |
-| query-engine `lazyViewCache` + ResultCache (views built for the createPages queries) | **lg-columns** | 29.6 · 326 B/node | 121.5 · 335 B/node | – (released) | – | – |
-| QueryState: `nextQueries.pages` (per-page deps) + `.nodes` (node → pages) | **lg-incremental** | – | – | 14.7 · 154 B/page | 202.9 · 532 B/page (124 + 79) | 202.9 · 532 B/page |
-| HtmlState `previous.pages` / `nextState.pages` + `queryHashes` | **lg-incremental** | – | – | 7.8 · 82 B/page | 62.4 · 164 B/page | 98.6 · 259 B/page (36 + 36 + 26) |
-| `writeQueryState` JSON string, in flight (100k warm, finalize) | **lg-incremental** (binary image) | | | | 142 MB at 100k · 1,490 B/page, transient | |
-| `state.pages` (page objects, context, path, component name) | stays JS | 41.0 · 430 B/page | 162.5 · 426 B/page | 41.6 · 437 | 170.2 · 446 | 170.2 · 446 |
-| other redux state (`components` with page Sets, `nodesTouched`) | stays JS | 5.8 · 61 | 21.3 · 56 | 3.3 · 35 | 11.3 · 30 | 11.3 · 30 |
-| NodeCache (decoded full nodes, msgpackr; bounded) | stays JS | 15.5 | 17.5 | – | 17.5 | 17.5 |
-| page-phase queue (`queries` Map, `items`) | stays JS | – | – | 10.6 · 111 B/page | – | – |
-| logfile I/O buffers, a dependency's 16 MB `WebAssembly.Memory`, code and module sources, everything else | stays JS | 50 | 54 | 63 | 87 | 59 |
-| **sum the crates replace** | | **70.8 MB (39%) · 742 B/page** | **286.0 MB (53%) · 750 B/page** | **46.5 (28%) · 487 B/page** | **372.6 (57%) · 977 B/page** | **408.8 (61%) · 1,072 B/page** |
+| structure                                                                                                                       | replaced by                        | 100k cold, end of createPages (183 MB live) | 400k cold, end of createPages (541 MB live) | 100k cold, page phase (165 MB) |       400k warm, after classify (658 MB) | 400k warm, before state writes (667 MB) |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------: | ------------------------------------------: | -----------------------------: | ---------------------------------------: | --------------------------------------: |
+| logfile index Maps: `addresses`, `byType`, `digests`, `owners`, cold-only `changed`/`appended`; `parents` is empty on this site | **lg-node-index**                  |                        28.9 MB · 318 B/node |                       115.6 MB · 318 B/node |                     23.9 · 263 |                              107.3 · 295 |                             107.3 · 295 |
+| ↳ `addresses` (id → address, with the id strings)                                                                               | lg-node-index                      |                                  10.0 · 110 |                                  40.2 · 111 |                     10.0 · 110 |                               45.3 · 125 |                              45.3 · 125 |
+| ↳ `digests` (id → 32-hex digest)                                                                                                | lg-node-index                      |                                    7.9 · 87 |                                   31.4 · 87 |                       7.9 · 87 |                               38.0 · 105 |                              38.0 · 105 |
+| ↳ `owners` / `byType` / `changed`+`appended`                                                                                    | lg-node-index                      |                             3.5 / 2.5 / 5.0 |                          14.0 / 10.0 / 20.0 |                  3.5 / 2.5 / – |                          14.0 / 10.0 / – |                         14.0 / 10.0 / – |
+| `nodeChanges` (redux/node-changes.ts: id → [old, new] digest; cleared before the page phase)                                    | **lg-node-index / lg-incremental** |                           12.2 · 135 B/node |                           48.9 · 135 B/node |                              – |                                        – |                                       – |
+| query-engine `lazyViewCache` + ResultCache (views built for the createPages queries)                                            | **lg-columns**                     |                           29.6 · 326 B/node |                          121.5 · 335 B/node |                   – (released) |                                        – |                                       – |
+| QueryState: `nextQueries.pages` (per-page deps) + `.nodes` (node → pages)                                                       | **lg-incremental**                 |                                           – |                                           – |              14.7 · 154 B/page |            202.9 · 532 B/page (124 + 79) |                      202.9 · 532 B/page |
+| HtmlState `previous.pages` / `nextState.pages` + `queryHashes`                                                                  | **lg-incremental**                 |                                           – |                                           – |                7.8 · 82 B/page |                        62.4 · 164 B/page |        98.6 · 259 B/page (36 + 36 + 26) |
+| `writeQueryState` JSON string, in flight (100k warm, finalize)                                                                  | **lg-incremental** (binary image)  |                                             |                                             |                                | 142 MB at 100k · 1,490 B/page, transient |                                         |
+| `state.pages` (page objects, context, path, component name)                                                                     | stays JS                           |                           41.0 · 430 B/page |                          162.5 · 426 B/page |                     41.6 · 437 |                              170.2 · 446 |                             170.2 · 446 |
+| other redux state (`components` with page Sets, `nodesTouched`)                                                                 | stays JS                           |                                    5.8 · 61 |                                   21.3 · 56 |                       3.3 · 35 |                                11.3 · 30 |                               11.3 · 30 |
+| NodeCache (decoded full nodes, msgpackr; bounded)                                                                               | stays JS                           |                                        15.5 |                                        17.5 |                              – |                                     17.5 |                                    17.5 |
+| page-phase queue (`queries` Map, `items`)                                                                                       | stays JS                           |                                           – |                                           – |              10.6 · 111 B/page |                                        – |                                       – |
+| logfile I/O buffers, a dependency's 16 MB `WebAssembly.Memory`, code and module sources, everything else                        | stays JS                           |                                          50 |                                          54 |                             63 |                                       87 |                                      59 |
+| **sum the crates replace**                                                                                                      |                                    |              **70.8 MB (39%) · 742 B/page** |             **286.0 MB (53%) · 750 B/page** |    **46.5 (28%) · 487 B/page** |             **372.6 (57%) · 977 B/page** |          **408.8 (61%) · 1,072 B/page** |
 
 Notes:
 
@@ -79,14 +79,14 @@ Notes:
 
 ### Query worker (each of the 3 workers holds its own copy)
 
-| structure | replaced by | 100k, post pages (45 MB live) | 100k, list + tag tail (227 MB live) | 400k, post pages (85 MB) | 400k, list pages begin (208 MB) | 400k, list + tag tail (371 MB) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| logfile index: `addresses` + `byType` (readers have no digests or owners) | **lg-node-index** | 13.8 · 152 B/node | 13.8 · 152 | 55.3 · 152 | 55.3 · 152 | 55.3 · 152 |
-| `slimSets` (whole-type slim node copies; under the slim budget only, so 100k) | **lg-columns** | – | 149.8 · 1,572 B/node | – | – | – (over budget) |
-| `lazyViewCache` (projected views; one per projection: list query 116 MB at 400k, tag query 164 MB at 400k) + ResultCache | **lg-columns** | – | 29.6 · 326 B/node | – | 121.5 · 335 B/node | 285.4 · 786 B/node |
-| NodeCache (decoded nodes) | stays JS | 3.0 | 4.8 | 3.0 | 4.0 | 3.7 |
-| code (React, react-dom/server, SSR bundle, graphql, little-gatsby), buffers, other | stays JS | 28.5 | 28.5 | 26.6 | 27.6 | 27.0 |
-| **sum the crates replace** | | **13.8 (30%)** | **193.2 (85%) · 2,128 B/node** | **55.3 (65%)** | **176.8 (85%)** | **340.7 (92%) · 938 B/node** |
+| structure                                                                                                                | replaced by       | 100k, post pages (45 MB live) | 100k, list + tag tail (227 MB live) | 400k, post pages (85 MB) | 400k, list pages begin (208 MB) | 400k, list + tag tail (371 MB) |
+| ------------------------------------------------------------------------------------------------------------------------ | ----------------- | ----------------------------: | ----------------------------------: | -----------------------: | ------------------------------: | -----------------------------: |
+| logfile index: `addresses` + `byType` (readers have no digests or owners)                                                | **lg-node-index** |             13.8 · 152 B/node |                          13.8 · 152 |               55.3 · 152 |                      55.3 · 152 |                     55.3 · 152 |
+| `slimSets` (whole-type slim node copies; under the slim budget only, so 100k)                                            | **lg-columns**    |                             – |                149.8 · 1,572 B/node |                        – |                               – |                – (over budget) |
+| `lazyViewCache` (projected views; one per projection: list query 116 MB at 400k, tag query 164 MB at 400k) + ResultCache | **lg-columns**    |                             – |                   29.6 · 326 B/node |                        – |              121.5 · 335 B/node |             285.4 · 786 B/node |
+| NodeCache (decoded nodes)                                                                                                | stays JS          |                           3.0 |                                 4.8 |                      3.0 |                             4.0 |                            3.7 |
+| code (React, react-dom/server, SSR bundle, graphql, little-gatsby), buffers, other                                       | stays JS          |                          28.5 |                                28.5 |                     26.6 |                            27.6 |                           27.0 |
+| **sum the crates replace**                                                                                               |                   |                **13.8 (30%)** |      **193.2 (85%) · 2,128 B/node** |           **55.3 (65%)** |                 **176.8 (85%)** |   **340.7 (92%) · 938 B/node** |
 
 Workers commit about 2× their live heap. At the 400k peak the committed heaps were 444–786 MB for 208–371 MB live. While post pages run they are about 160 MB committed for 85 MB live.
 

@@ -7,16 +7,16 @@ into builds.
 
 It replaces these parts of `packages/little-gatsby/src/node`:
 
-| TS today | here |
-| --- | --- |
-| `build/incremental.ts` QueryState JSON (`nodes` map of `[digest, type]`, `pages` map of `{q, r, n, c}`), `readQueryState`/`writeQueryState` | node table + page rows in one binary image (`inc_load` / `inc_serialize`) |
-| `applyNodeChanges`, `currentNodeStates`, `diffNodeStates` | `inc_nodes_begin` / `inc_add_node_changes` / `inc_nodes_end` (changed bitset + changed-type mask; `full` mode diffs a complete listing) |
-| `pageQueryHash` + `classifyPages` (incl. `existsSync` at incremental.ts:277) | `inc_set_pages` + `inc_classify` with an output manifest |
-| build/index.ts:289-343 (classification, the `nextQueries` copy of clean pages) | done inside `inc_classify` (clean rows copy `r`/deps/mask) |
-| `serializeDependencies` (MAX_NODE_DEPENDENCIES collapse) + query-workers.ts:886-954 merge + index.ts `recordQuery` | `RecordEncoder` (worker side, JS) + `inc_add_records` |
-| `htmlDigest` + index.ts:684-702 unchanged loop (2×`existsSync`) + query-worker.ts:332-352 skip check | `inc_unchanged_html(ssrHash)` |
-| index.ts:784-802 deleted-page cleanup (the `current` Set of 2N path strings) | `inc_deleted_paths` (flags per path: delete html / page-data) |
-| `build/state.ts`, `build/partitioned-state.ts` (`split`/`writePartitions`/`readPartitions`, pending marker) | `inc_serialize(layout, pending)`, `inc_load_head`/`inc_load_chunk`/`inc_load_finish` |
+| TS today                                                                                                                                    | here                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `build/incremental.ts` QueryState JSON (`nodes` map of `[digest, type]`, `pages` map of `{q, r, n, c}`), `readQueryState`/`writeQueryState` | node table + page rows in one binary image (`inc_load` / `inc_serialize`)                                                               |
+| `applyNodeChanges`, `currentNodeStates`, `diffNodeStates`                                                                                   | `inc_nodes_begin` / `inc_add_node_changes` / `inc_nodes_end` (changed bitset + changed-type mask; `full` mode diffs a complete listing) |
+| `pageQueryHash` + `classifyPages` (incl. `existsSync` at incremental.ts:277)                                                                | `inc_set_pages` + `inc_classify` with an output manifest                                                                                |
+| build/index.ts:289-343 (classification, the `nextQueries` copy of clean pages)                                                              | done inside `inc_classify` (clean rows copy `r`/deps/mask)                                                                              |
+| `serializeDependencies` (MAX_NODE_DEPENDENCIES collapse) + query-workers.ts:886-954 merge + index.ts `recordQuery`                          | `RecordEncoder` (worker side, JS) + `inc_add_records`                                                                                   |
+| `htmlDigest` + index.ts:684-702 unchanged loop (2×`existsSync`) + query-worker.ts:332-352 skip check                                        | `inc_unchanged_html(ssrHash)`                                                                                                           |
+| index.ts:784-802 deleted-page cleanup (the `current` Set of 2N path strings)                                                                | `inc_deleted_paths` (flags per path: delete html / page-data)                                                                           |
+| `build/state.ts`, `build/partitioned-state.ts` (`split`/`writePartitions`/`readPartitions`, pending marker)                                 | `inc_serialize(layout, pending)`, `inc_load_head`/`inc_load_chunk`/`inc_load_finish`                                                    |
 
 These stay in JS: `nodeDigest` (the object walk), `contextJson` (JSON.stringify with the Set/Map
 replacer, copied verbatim into the shim), the hex result hash (`hashString`), and all file I/O
@@ -64,6 +64,7 @@ replacer, copied verbatim into the shim), the hex result hash (`hashString`), an
   The previous table, loaded from the image, and the current table (`set_pages`) both live in the
   instance. Pages are addressed by ordinal, their index in the `pages` array that JS passes, so no
   per-page strings cross the boundary.
+
 - **Single image** (`lg-incremental/state.bin`): `LGIM` header, then a section table, then
   8-aligned raw sections (meta strings, types, node arena/offs/hashes/slots/digest/type/live, path
   arena/offs/hashes/slots, rows, deps). The checksum covers everything after the header.
@@ -112,24 +113,24 @@ files, like index.ts:684-702.
 
 ## ABI (`inc_*`, plus lg_scratch_in/out, lg_alloc/free, lg_bytes_in_use/committed)
 
-| export | input | output (scratch-out) |
-| --- | --- | --- |
-| `inc_reset()` | | |
-| `inc_load(ptr,len) -> ok` | single image | |
-| `inc_load_head(ptr,len) -> ok`, `inc_load_chunk(i,ptr,len) -> ok`, `inc_load_finish() -> ok` | head / chunk files in order | `[nodeChunks, pageChunks]` + 32-byte names |
-| `inc_prev_meta() -> len` | | packed [schema, ssr, generation, outputGeneration] |
-| `inc_intern_types(len) -> n` | packed names in scratch-in | u32 ordinals |
-| `inc_set_components(len)` | packed (componentPath, chunkName, query)* | |
-| `inc_begin(len)` | packed [schemaHash] | |
-| `inc_nodes_begin(full)`, `inc_add_node_changes(ptr,len)`, `inc_nodes_end() -> live` | NodeChangeBatch `[u32 n]([u8 op][u32 len][id] op=1: [u16 type][u8 len][digest])*` | `[live, changed, ids]` |
-| `inc_reserve_pages(n, pathBytes)`, `inc_set_pages(ptr,len)` | PageBatch `[u32 n]([u16 comp][u32 len][path][u32 len][matchPath][u32 len][context JSON])*`, up to 1 MiB per call | |
-| `inc_manifest_clear()`, `inc_manifest_add(len)`, `inc_output_dirs()` | packed paths relative to publicDir | `[ptr, len]` of the packed dirs |
-| `inc_classify(ptr,len,mode) -> dirty` | mode 0 trust, 1 listing at ptr, 2 file manifest, 3 dir manifest | `[dirtyPtr, n, allReason, new, query, node, type, missing, weird, clean]` |
-| `inc_add_records(ptr,len)` | RecordBatch `[u32 n]([u32 ord][u64 r][u32 nn]([u32 len][id])*[u32 nc]([u32 len][type])*)*` | |
-| `inc_unchanged_html(len) -> render` | ssrHash bytes | `[renderPtr, n, skipped]` |
-| `inc_deleted_paths() -> n` | | `[ptr, len]` of `[u32 n]([u8 flags][u32 len][path])*` (1 html, 2 page-data, 4 weird) |
-| `inc_serialize(layout, pending, len) -> parts` | packed [generation, outputGeneration] | 48 B per part: `[kind, ptr, len, reused]` + 32-byte name |
-| `inc_release_output()`, `inc_rows()`, `inc_heap()` | | rows view / byte breakdown |
+| export                                                                                       | input                                                                                                            | output (scratch-out)                                                                 |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `inc_reset()`                                                                                |                                                                                                                  |                                                                                      |
+| `inc_load(ptr,len) -> ok`                                                                    | single image                                                                                                     |                                                                                      |
+| `inc_load_head(ptr,len) -> ok`, `inc_load_chunk(i,ptr,len) -> ok`, `inc_load_finish() -> ok` | head / chunk files in order                                                                                      | `[nodeChunks, pageChunks]` + 32-byte names                                           |
+| `inc_prev_meta() -> len`                                                                     |                                                                                                                  | packed [schema, ssr, generation, outputGeneration]                                   |
+| `inc_intern_types(len) -> n`                                                                 | packed names in scratch-in                                                                                       | u32 ordinals                                                                         |
+| `inc_set_components(len)`                                                                    | packed (componentPath, chunkName, query)*                                                                        |                                                                                      |
+| `inc_begin(len)`                                                                             | packed [schemaHash]                                                                                              |                                                                                      |
+| `inc_nodes_begin(full)`, `inc_add_node_changes(ptr,len)`, `inc_nodes_end() -> live`          | NodeChangeBatch `[u32 n]([u8 op][u32 len][id] op=1: [u16 type][u8 len][digest])*`                                | `[live, changed, ids]`                                                               |
+| `inc_reserve_pages(n, pathBytes)`, `inc_set_pages(ptr,len)`                                  | PageBatch `[u32 n]([u16 comp][u32 len][path][u32 len][matchPath][u32 len][context JSON])*`, up to 1 MiB per call |                                                                                      |
+| `inc_manifest_clear()`, `inc_manifest_add(len)`, `inc_output_dirs()`                         | packed paths relative to publicDir                                                                               | `[ptr, len]` of the packed dirs                                                      |
+| `inc_classify(ptr,len,mode) -> dirty`                                                        | mode 0 trust, 1 listing at ptr, 2 file manifest, 3 dir manifest                                                  | `[dirtyPtr, n, allReason, new, query, node, type, missing, weird, clean]`            |
+| `inc_add_records(ptr,len)`                                                                   | RecordBatch `[u32 n]([u32 ord][u64 r][u32 nn]([u32 len][id])*[u32 nc]([u32 len][type])*)*`                       |                                                                                      |
+| `inc_unchanged_html(len) -> render`                                                          | ssrHash bytes                                                                                                    | `[renderPtr, n, skipped]`                                                            |
+| `inc_deleted_paths() -> n`                                                                   |                                                                                                                  | `[ptr, len]` of `[u32 n]([u8 flags][u32 len][path])*` (1 html, 2 page-data, 4 weird) |
+| `inc_serialize(layout, pending, len) -> parts`                                               | packed [generation, outputGeneration]                                                                            | 48 B per part: `[kind, ptr, len, reused]` + 32-byte name                             |
+| `inc_release_output()`, `inc_rows()`, `inc_heap()`                                           |                                                                                                                  | rows view / byte breakdown                                                           |
 
 Crossings: O(1) per build for load, classify, toRender, deleted and save. Pages and node changes
 cross in batches of up to 1 MiB (about 10k pages). Records cross per worker message of 50 pages,
@@ -165,6 +166,7 @@ in a transferable buffer.
 
   It also checks the single-image byte round trip and partitioned byte stability (one post edited
   wrote 3 of 9 chunks at 20k). Also passes 37/37 at `--n 400000` (6.6 min, mostly site generation).
+
 - **Edge-case chain parity** (`node bench/incremental-edge.mjs`): 59/59 checks. Ten builds in a
   chain (each loads the state the previous one saved, TS through the real `openBuildState`,
   `currentNodeStates`, `classifyPages`, `markHtmlPending` + the pending `writeQueries` copy):

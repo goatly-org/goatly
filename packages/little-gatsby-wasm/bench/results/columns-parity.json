@@ -1,21 +1,21 @@
 {
- "posts": 5000,
- "cases": 10000,
- "seed": 1,
- "a": {
-  "equal": 284,
-  "fallback": 0,
-  "differ": 0
- },
- "c": {
-  "equal": 22,
-  "fallback": 20,
-  "differ": 0
- },
- "b": {
-  "equal": 5755,
-  "fallback": 6245,
-  "differ": 0
- },
- "failures": []
+  "posts": 5000,
+  "cases": 10000,
+  "seed": 1,
+  "a": {
+    "equal": 284,
+    "fallback": 0,
+    "differ": 0
+  },
+  "c": {
+    "equal": 22,
+    "fallback": 20,
+    "differ": 0
+  },
+  "b": {
+    "equal": 5755,
+    "fallback": 6245,
+    "differ": 0
+  },
+  "failures": []
 }

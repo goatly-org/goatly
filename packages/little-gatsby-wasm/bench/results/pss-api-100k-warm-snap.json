@@ -1,1844 +1,1844 @@
 {
- "label": "api-100k-warm-snap",
- "command": "node ../../packages/little-gatsby/bin/little-gatsby.js build",
- "exit": {
-  "code": 0,
-  "signal": null
- },
- "wallS": 41.868,
- "t0": 1795826316392,
- "intervalMs": 250,
- "probeDir": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/probe-api-100k-warm-snap",
- "lines": [
-  {
-   "t": 259,
-   "text": "success load gatsby config - 0.015s"
-  },
-  {
-   "t": 267,
-   "text": "success load plugins - 0.008s"
-  },
-  {
-   "t": 367,
-   "text": "success initialize cache - 0.101s"
-  },
-  {
-   "t": 372,
-   "text": "success createSchemaCustomization - 0.000s"
-  },
-  {
-   "t": 2656,
-   "text": "info Fetched 95220 posts from http://127.0.0.1:4100 (full sync) in 2.27s"
-  },
-  {
-   "t": 2693,
-   "text": "success source and transform nodes - 2.321s - 95227 nodes"
-  },
-  {
-   "t": 2718,
-   "text": "success building schema - 0.025s"
-  },
-  {
-   "t": 5656,
-   "text": "success createPages - 2.937s"
-  },
-  {
-   "t": 5668,
-   "text": "success createPagesStatefully - 0.012s - 100003 pages"
-  },
-  {
-   "t": 5708,
-   "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/author.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
-  },
-  {
-   "t": 5708,
-   "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/category.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
-  },
-  {
-   "t": 5712,
-   "text": "success extract queries from components - 0.020s"
-  },
-  {
-   "t": 5712,
-   "text": "info bootstrap finished - node 22.23.5"
-  },
-  {
-   "t": 5715,
-   "text": "success run static queries - 0.003s - 1 queries"
-  },
-  {
-   "t": 6744,
-   "text": "success run page queries - 0.000s - 0/0 0.00/s - 100003 unchanged"
-  },
-  {
-   "t": 6746,
-   "text": "[pss-timeline] heap snapshot requested: pid 16183 thread 0"
-  },
-  {
-   "t": 16757,
-   "text": "info build JavaScript and HTML renderer (Vite + Rolldown) - running for 11s"
-  },
-  {
-   "t": 16953,
-   "text": "success build JavaScript and HTML renderer (Vite + Rolldown) - 11.237s"
-  },
-  {
-   "t": 17882,
-   "text": "success build static HTML for pages - 0.928s - 0/0 0.00/s - 100003 unchanged"
-  },
-  {
-   "t": 17884,
-   "text": "[pss-timeline] heap snapshot requested: pid 16183 thread 0"
-  },
-  {
-   "t": 41671,
-   "text": "success onPostBuild - 0.000s"
-  },
-  {
-   "t": 41716,
-   "text": "success Done building 100003 pages in 41.48s (node 22.23.5)"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ bootstrap                     5.475s  13%  █████-----------------------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ run static queries            0.003s  <1%  -----█----------------------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ start query workers           0.000s   0%  ----------------------------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ run page queries              1.030s   2%  -----█----------------------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ wait for JavaScript bundles  10.210s  25%  ------██████████------------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ build static HTML             0.928s   2%  ----------------█-----------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        ├─ onPostBuild                   0.000s  <1%  -----------------█----------------------"
-  },
-  {
-   "t": 41716,
-   "text": "        └─ save caches and state        23.832s  57%  -----------------███████████████████████"
-  }
- ],
- "samples": [
-  {
-   "t": 6,
-   "rss": 16656,
-   "pss": 7468,
-   "pssAnon": 940,
-   "pssFile": 6528,
-   "threads": 1,
-   "phase": "load gatsby config"
-  },
-  {
-   "t": 255,
-   "rss": 118872,
-   "pss": 97599,
-   "pssAnon": 61796,
-   "pssFile": 35803,
-   "threads": 22,
-   "phase": "load gatsby config"
-  },
-  {
-   "t": 506,
-   "rss": 209968,
-   "pss": 188351,
-   "pssAnon": 150012,
-   "pssFile": 38339,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 755,
-   "rss": 211208,
-   "pss": 189591,
-   "pssAnon": 150824,
-   "pssFile": 38767,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 1006,
-   "rss": 217844,
-   "pss": 196227,
-   "pssAnon": 157328,
-   "pssFile": 38899,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 1258,
-   "rss": 223428,
-   "pss": 201811,
-   "pssAnon": 162912,
-   "pssFile": 38899,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 1508,
-   "rss": 222964,
-   "pss": 201347,
-   "pssAnon": 162448,
-   "pssFile": 38899,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 1758,
-   "rss": 229684,
-   "pss": 208067,
-   "pssAnon": 169168,
-   "pssFile": 38899,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 2009,
-   "rss": 231864,
-   "pss": 210247,
-   "pssAnon": 171348,
-   "pssFile": 38899,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 2258,
-   "rss": 233916,
-   "pss": 212299,
-   "pssAnon": 173336,
-   "pssFile": 38963,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 2509,
-   "rss": 234800,
-   "pss": 213183,
-   "pssAnon": 174220,
-   "pssFile": 38963,
-   "threads": 22,
-   "phase": "source and transform nodes"
-  },
-  {
-   "t": 2759,
-   "rss": 236656,
-   "pss": 215039,
-   "pssAnon": 176044,
-   "pssFile": 38995,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 3010,
-   "rss": 261472,
-   "pss": 239855,
-   "pssAnon": 200860,
-   "pssFile": 38995,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 3260,
-   "rss": 292760,
-   "pss": 271143,
-   "pssAnon": 232084,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 3511,
-   "rss": 357896,
-   "pss": 336279,
-   "pssAnon": 297220,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 3761,
-   "rss": 404248,
-   "pss": 382631,
-   "pssAnon": 343572,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 4016,
-   "rss": 422292,
-   "pss": 400675,
-   "pssAnon": 361616,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 4266,
-   "rss": 438668,
-   "pss": 417051,
-   "pssAnon": 377992,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 4516,
-   "rss": 444744,
-   "pss": 423127,
-   "pssAnon": 384068,
-   "pssFile": 39059,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 4766,
-   "rss": 471524,
-   "pss": 449875,
-   "pssAnon": 410784,
-   "pssFile": 39091,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 5017,
-   "rss": 487788,
-   "pss": 466139,
-   "pssAnon": 427048,
-   "pssFile": 39091,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 5266,
-   "rss": 570644,
-   "pss": 548995,
-   "pssAnon": 509904,
-   "pssFile": 39091,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 5517,
-   "rss": 661024,
-   "pss": 639375,
-   "pssAnon": 600284,
-   "pssFile": 39091,
-   "threads": 22,
-   "phase": "createPages"
-  },
-  {
-   "t": 5766,
-   "rss": 713888,
-   "pss": 692207,
-   "pssAnon": 652640,
-   "pssFile": 39567,
-   "threads": 22,
-   "phase": "run page queries"
-  },
-  {
-   "t": 6018,
-   "rss": 725108,
-   "pss": 703427,
-   "pssAnon": 663860,
-   "pssFile": 39567,
-   "threads": 22,
-   "phase": "run page queries"
-  },
-  {
-   "t": 6268,
-   "rss": 730720,
-   "pss": 709039,
-   "pssAnon": 669472,
-   "pssFile": 39567,
-   "threads": 22,
-   "phase": "run page queries"
-  },
-  {
-   "t": 6518,
-   "rss": 732900,
-   "pss": 711219,
-   "pssAnon": 671652,
-   "pssFile": 39567,
-   "threads": 22,
-   "phase": "run page queries"
-  },
-  {
-   "t": 6768,
-   "rss": 788980,
-   "pss": 767287,
-   "pssAnon": 727156,
-   "pssFile": 40131,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 7021,
-   "rss": 443248,
-   "pss": 421555,
-   "pssAnon": 380984,
-   "pssFile": 40571,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 7269,
-   "rss": 572396,
-   "pss": 550703,
-   "pssAnon": 510068,
-   "pssFile": 40635,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 7519,
-   "rss": 709256,
-   "pss": 687563,
-   "pssAnon": 646928,
-   "pssFile": 40635,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 7769,
-   "rss": 765616,
-   "pss": 743923,
-   "pssAnon": 703288,
-   "pssFile": 40635,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 8019,
-   "rss": 795536,
-   "pss": 773843,
-   "pssAnon": 733208,
-   "pssFile": 40635,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 8270,
-   "rss": 859448,
-   "pss": 837755,
-   "pssAnon": 797120,
-   "pssFile": 40635,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 8520,
-   "rss": 899684,
-   "pss": 877369,
-   "pssAnon": 837356,
-   "pssFile": 40013,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 8770,
-   "rss": 936188,
-   "pss": 913833,
-   "pssAnon": 873860,
-   "pssFile": 39973,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 9021,
-   "rss": 977108,
-   "pss": 954753,
-   "pssAnon": 914780,
-   "pssFile": 39973,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 9271,
-   "rss": 987428,
-   "pss": 965031,
-   "pssAnon": 925100,
-   "pssFile": 39931,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 9521,
-   "rss": 1062740,
-   "pss": 1040343,
-   "pssAnon": 1000412,
-   "pssFile": 39931,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 9770,
-   "rss": 1121168,
-   "pss": 1098771,
-   "pssAnon": 1058840,
-   "pssFile": 39931,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 10021,
-   "rss": 1150588,
-   "pss": 1128189,
-   "pssAnon": 1088260,
-   "pssFile": 39929,
-   "threads": 22,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 10272,
-   "rss": 1181456,
-   "pss": 1158993,
-   "pssAnon": 1119000,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 10522,
-   "rss": 1202552,
-   "pss": 1180089,
-   "pssAnon": 1140096,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 10772,
-   "rss": 1228672,
-   "pss": 1206209,
-   "pssAnon": 1166216,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 11022,
-   "rss": 1254800,
-   "pss": 1232337,
-   "pssAnon": 1192344,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 11272,
-   "rss": 1278096,
-   "pss": 1255633,
-   "pssAnon": 1215640,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 11523,
-   "rss": 1373196,
-   "pss": 1350733,
-   "pssAnon": 1310740,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 11773,
-   "rss": 1393552,
-   "pss": 1371089,
-   "pssAnon": 1331096,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 12023,
-   "rss": 1412304,
-   "pss": 1389841,
-   "pssAnon": 1349848,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 12273,
-   "rss": 1505648,
-   "pss": 1483185,
-   "pssAnon": 1443192,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 12523,
-   "rss": 1605252,
-   "pss": 1582789,
-   "pssAnon": 1542796,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 12773,
-   "rss": 1627920,
-   "pss": 1605457,
-   "pssAnon": 1565464,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 13023,
-   "rss": 1636636,
-   "pss": 1614173,
-   "pssAnon": 1574180,
-   "pssFile": 39993,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 13274,
-   "rss": 1719960,
-   "pss": 1697467,
-   "pssAnon": 1657284,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 13524,
-   "rss": 1719960,
-   "pss": 1697467,
-   "pssAnon": 1657284,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 13774,
-   "rss": 1719960,
-   "pss": 1697467,
-   "pssAnon": 1657284,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 14025,
-   "rss": 1719960,
-   "pss": 1697467,
-   "pssAnon": 1657284,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 14274,
-   "rss": 1719996,
-   "pss": 1697503,
-   "pssAnon": 1657320,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 14524,
-   "rss": 1769172,
-   "pss": 1746679,
-   "pssAnon": 1706496,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 14774,
-   "rss": 1769172,
-   "pss": 1746679,
-   "pssAnon": 1706496,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 15024,
-   "rss": 1769304,
-   "pss": 1746811,
-   "pssAnon": 1706628,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 15275,
-   "rss": 1769304,
-   "pss": 1746811,
-   "pssAnon": 1706628,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 15525,
-   "rss": 1769304,
-   "pss": 1746811,
-   "pssAnon": 1706628,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 15775,
-   "rss": 1769304,
-   "pss": 1746811,
-   "pssAnon": 1706628,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 16026,
-   "rss": 1769304,
-   "pss": 1746811,
-   "pssAnon": 1706628,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 16277,
-   "rss": 1779140,
-   "pss": 1756647,
-   "pssAnon": 1716464,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 16528,
-   "rss": 1650000,
-   "pss": 1627507,
-   "pssAnon": 1587324,
-   "pssFile": 40183,
-   "threads": 21,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 16777,
-   "rss": 1622280,
-   "pss": 1599787,
-   "pssAnon": 1558952,
-   "pssFile": 40835,
-   "threads": 25,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
-  },
-  {
-   "t": 17028,
-   "rss": 1710528,
-   "pss": 1688035,
-   "pssAnon": 1646844,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "build static HTML for pages"
-  },
-  {
-   "t": 17278,
-   "rss": 1716944,
-   "pss": 1694451,
-   "pssAnon": 1653260,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "build static HTML for pages"
-  },
-  {
-   "t": 17529,
-   "rss": 1720156,
-   "pss": 1697663,
-   "pssAnon": 1656472,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "build static HTML for pages"
-  },
-  {
-   "t": 17780,
-   "rss": 1734732,
-   "pss": 1712239,
-   "pssAnon": 1671048,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "build static HTML for pages"
-  },
-  {
-   "t": 18030,
-   "rss": 1735584,
-   "pss": 1713091,
-   "pssAnon": 1671900,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 18280,
-   "rss": 1746244,
-   "pss": 1723751,
-   "pssAnon": 1682560,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 18531,
-   "rss": 1755864,
-   "pss": 1733371,
-   "pssAnon": 1692180,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 18782,
-   "rss": 1758600,
-   "pss": 1736107,
-   "pssAnon": 1694916,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 19031,
-   "rss": 1760016,
-   "pss": 1737523,
-   "pssAnon": 1696332,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 19282,
-   "rss": 1761788,
-   "pss": 1739295,
-   "pssAnon": 1698104,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 19533,
-   "rss": 1765416,
-   "pss": 1742923,
-   "pssAnon": 1701732,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 19783,
-   "rss": 1772260,
-   "pss": 1749767,
-   "pssAnon": 1708576,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 20034,
-   "rss": 1776928,
-   "pss": 1754435,
-   "pssAnon": 1713244,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 20284,
-   "rss": 1785836,
-   "pss": 1763343,
-   "pssAnon": 1722152,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 20535,
-   "rss": 1793084,
-   "pss": 1770591,
-   "pssAnon": 1729400,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 20785,
-   "rss": 1799812,
-   "pss": 1777319,
-   "pssAnon": 1736128,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 21036,
-   "rss": 1808352,
-   "pss": 1785859,
-   "pssAnon": 1744668,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 21287,
-   "rss": 1818784,
-   "pss": 1796291,
-   "pssAnon": 1755100,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 21537,
-   "rss": 1805548,
-   "pss": 1783055,
-   "pssAnon": 1741864,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 21787,
-   "rss": 1814612,
-   "pss": 1792119,
-   "pssAnon": 1750928,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 22037,
-   "rss": 1822264,
-   "pss": 1799771,
-   "pssAnon": 1758580,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 22287,
-   "rss": 1831812,
-   "pss": 1809319,
-   "pssAnon": 1768128,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 22538,
-   "rss": 1840752,
-   "pss": 1818259,
-   "pssAnon": 1777068,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 22787,
-   "rss": 1852964,
-   "pss": 1830471,
-   "pssAnon": 1789280,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 23037,
-   "rss": 1853780,
-   "pss": 1831287,
-   "pssAnon": 1790096,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 23287,
-   "rss": 1818388,
-   "pss": 1795895,
-   "pssAnon": 1754704,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 23538,
-   "rss": 1817356,
-   "pss": 1794863,
-   "pssAnon": 1753672,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 23789,
-   "rss": 1817464,
-   "pss": 1794971,
-   "pssAnon": 1753780,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 24038,
-   "rss": 1817464,
-   "pss": 1794971,
-   "pssAnon": 1753780,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 24289,
-   "rss": 1817464,
-   "pss": 1794971,
-   "pssAnon": 1753780,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 24540,
-   "rss": 1817464,
-   "pss": 1794971,
-   "pssAnon": 1753780,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 24791,
-   "rss": 1817464,
-   "pss": 1794971,
-   "pssAnon": 1753780,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 25042,
-   "rss": 1817736,
-   "pss": 1795243,
-   "pssAnon": 1754052,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 25293,
-   "rss": 1820320,
-   "pss": 1797827,
-   "pssAnon": 1756636,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 25543,
-   "rss": 1820928,
-   "pss": 1798435,
-   "pssAnon": 1757244,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 25793,
-   "rss": 1824436,
-   "pss": 1801943,
-   "pssAnon": 1760752,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 26044,
-   "rss": 1827752,
-   "pss": 1805259,
-   "pssAnon": 1764068,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 26294,
-   "rss": 1830788,
-   "pss": 1808295,
-   "pssAnon": 1767104,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 26545,
-   "rss": 1740612,
-   "pss": 1718119,
-   "pssAnon": 1676928,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 26795,
-   "rss": 1743460,
-   "pss": 1720967,
-   "pssAnon": 1679776,
-   "pssFile": 41191,
-   "threads": 25,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 27045,
-   "rss": 1750020,
-   "pss": 1727527,
-   "pssAnon": 1686336,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 27295,
-   "rss": 1753176,
-   "pss": 1730683,
-   "pssAnon": 1689492,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 27545,
-   "rss": 1753176,
-   "pss": 1730683,
-   "pssAnon": 1689492,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 27795,
-   "rss": 1755120,
-   "pss": 1732627,
-   "pssAnon": 1691436,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 28044,
-   "rss": 1758568,
-   "pss": 1736075,
-   "pssAnon": 1694884,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 28295,
-   "rss": 1825508,
-   "pss": 1803015,
-   "pssAnon": 1761824,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 28545,
-   "rss": 1769884,
-   "pss": 1747391,
-   "pssAnon": 1706200,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 28795,
-   "rss": 1799792,
-   "pss": 1777299,
-   "pssAnon": 1736108,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 29046,
-   "rss": 1838252,
-   "pss": 1815759,
-   "pssAnon": 1774568,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 29296,
-   "rss": 1882860,
-   "pss": 1860367,
-   "pssAnon": 1819176,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 29547,
-   "rss": 1904248,
-   "pss": 1881755,
-   "pssAnon": 1840564,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 29797,
-   "rss": 1932608,
-   "pss": 1910115,
-   "pssAnon": 1868924,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 30048,
-   "rss": 1955672,
-   "pss": 1933179,
-   "pssAnon": 1891988,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 30297,
-   "rss": 1975072,
-   "pss": 1952579,
-   "pssAnon": 1911388,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 30547,
-   "rss": 1997332,
-   "pss": 1974839,
-   "pssAnon": 1933648,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 30797,
-   "rss": 2025736,
-   "pss": 2003243,
-   "pssAnon": 1962052,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 31047,
-   "rss": 2054964,
-   "pss": 2032471,
-   "pssAnon": 1991280,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 31297,
-   "rss": 2087684,
-   "pss": 2065191,
-   "pssAnon": 2024000,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 31548,
-   "rss": 2211976,
-   "pss": 2189483,
-   "pssAnon": 2148292,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 31799,
-   "rss": 2211976,
-   "pss": 2189483,
-   "pssAnon": 2148292,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 32048,
-   "rss": 2211976,
-   "pss": 2189483,
-   "pssAnon": 2148292,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 32298,
-   "rss": 2211976,
-   "pss": 2189483,
-   "pssAnon": 2148292,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 32549,
-   "rss": 2220236,
-   "pss": 2197743,
-   "pssAnon": 2156552,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 32799,
-   "rss": 2260680,
-   "pss": 2238187,
-   "pssAnon": 2196996,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 33049,
-   "rss": 2669152,
-   "pss": 2646659,
-   "pssAnon": 2605468,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 33300,
-   "rss": 2673852,
-   "pss": 2651359,
-   "pssAnon": 2610168,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 33550,
-   "rss": 2674796,
-   "pss": 2652303,
-   "pssAnon": 2611112,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 33800,
-   "rss": 2674956,
-   "pss": 2652463,
-   "pssAnon": 2611272,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 34051,
-   "rss": 2675096,
-   "pss": 2652603,
-   "pssAnon": 2611412,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 34301,
-   "rss": 2772472,
-   "pss": 2749979,
-   "pssAnon": 2708788,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 34552,
-   "rss": 2852428,
-   "pss": 2829935,
-   "pssAnon": 2788744,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 34803,
-   "rss": 2858592,
-   "pss": 2836099,
-   "pssAnon": 2794908,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 35052,
-   "rss": 2864624,
-   "pss": 2842131,
-   "pssAnon": 2800940,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 35303,
-   "rss": 3078256,
-   "pss": 3055763,
-   "pssAnon": 3014572,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 35555,
-   "rss": 3078256,
-   "pss": 3055763,
-   "pssAnon": 3014572,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 35805,
-   "rss": 3078256,
-   "pss": 3055763,
-   "pssAnon": 3014572,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 36055,
-   "rss": 3078256,
-   "pss": 3055763,
-   "pssAnon": 3014572,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 36306,
-   "rss": 3078256,
-   "pss": 3055763,
-   "pssAnon": 3014572,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 36555,
-   "rss": 2983584,
-   "pss": 2961091,
-   "pssAnon": 2919900,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 36806,
-   "rss": 2983584,
-   "pss": 2961091,
-   "pssAnon": 2919900,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 37056,
-   "rss": 2983584,
-   "pss": 2961091,
-   "pssAnon": 2919900,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 37305,
-   "rss": 2983584,
-   "pss": 2961091,
-   "pssAnon": 2919900,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 37556,
-   "rss": 2983584,
-   "pss": 2961091,
-   "pssAnon": 2919900,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 37807,
-   "rss": 3008152,
-   "pss": 2985659,
-   "pssAnon": 2944468,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 38057,
-   "rss": 3032728,
-   "pss": 3010235,
-   "pssAnon": 2969044,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 38307,
-   "rss": 3066972,
-   "pss": 3044479,
-   "pssAnon": 3003288,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 38557,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 38807,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 39058,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 39307,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 39558,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 39808,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 40059,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 40309,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 40559,
-   "rss": 3032864,
-   "pss": 3010371,
-   "pssAnon": 2969180,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 40810,
-   "rss": 3045488,
-   "pss": 3022995,
-   "pssAnon": 2981804,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 41060,
-   "rss": 2845132,
-   "pss": 2822639,
-   "pssAnon": 2781448,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 41309,
-   "rss": 2845132,
-   "pss": 2822639,
-   "pssAnon": 2781448,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  },
-  {
-   "t": 41560,
-   "rss": 2847524,
-   "pss": 2825031,
-   "pssAnon": 2783840,
-   "pssFile": 41191,
-   "threads": 21,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
-  }
- ],
- "snapRequests": [
-  {
-   "t": 6746,
-   "pid": 16183,
-   "tid": 0
-  },
-  {
-   "t": 17884,
-   "pid": 16183,
-   "tid": 0
-  }
- ],
- "peak": {
-  "pssMB": 2984,
-  "rssMB": 3006,
-  "pssAnonMB": 2944,
-  "pssFileMB": 40,
-  "atS": 35.303,
-  "phase": "finalize: writeHtml/writeQueries state + onPostBuild",
-  "running": [],
-  "threads": []
- },
- "threadMax": [
-  {
-   "tid": 0,
-   "maxCommittedMB": 599,
-   "atS": 6.775,
-   "phase": "build JavaScript and HTML renderer (Vite + Rolldown)",
-   "maxUsedMB": 355,
-   "usedAtS": 6.775,
-   "fromS": 0.025,
-   "toS": 41.481
-  }
- ],
- "perPhase": {
-  "load gatsby config": {
-   "maxPssMB": 95,
-   "samples": 2,
-   "fromS": 0.006,
-   "toS": 0.255,
-   "atS": 0.255,
-   "pssAnonMB": 60
-  },
-  "source and transform nodes": {
-   "maxPssMB": 208,
-   "samples": 9,
-   "fromS": 0.506,
-   "toS": 2.509,
-   "atS": 2.509,
-   "pssAnonMB": 170
-  },
-  "createPages": {
-   "maxPssMB": 624,
-   "samples": 12,
-   "fromS": 2.759,
-   "toS": 5.517,
-   "atS": 5.517,
-   "pssAnonMB": 586
-  },
-  "run page queries": {
-   "maxPssMB": 695,
-   "samples": 4,
-   "fromS": 5.766,
-   "toS": 6.518,
-   "atS": 6.518,
-   "pssAnonMB": 656
-  },
-  "build JavaScript and HTML renderer (Vite + Rolldown)": {
-   "maxPssMB": 1715,
-   "samples": 41,
-   "fromS": 6.768,
-   "toS": 16.777,
-   "atS": 16.277,
-   "pssAnonMB": 1676
-  },
-  "build static HTML for pages": {
-   "maxPssMB": 1672,
-   "samples": 4,
-   "fromS": 17.028,
-   "toS": 17.78,
-   "atS": 17.78,
-   "pssAnonMB": 1632
-  },
-  "finalize: writeHtml/writeQueries state + onPostBuild": {
-   "maxPssMB": 2984,
-   "samples": 95,
-   "fromS": 18.03,
-   "toS": 41.56,
-   "atS": 35.303,
-   "pssAnonMB": 2944
-  }
- },
- "steps": [
-  {
-   "name": "load gatsby config",
-   "end": 259,
-   "seconds": 0.015,
-   "start": 244
-  },
-  {
-   "name": "load plugins",
-   "end": 267,
-   "seconds": 0.008,
-   "start": 259
-  },
-  {
-   "name": "initialize cache",
-   "end": 367,
-   "seconds": 0.101,
-   "start": 266
-  },
-  {
-   "name": "createSchemaCustomization",
-   "end": 372,
-   "seconds": 0,
-   "start": 372
-  },
-  {
-   "name": "source and transform nodes",
-   "end": 2693,
-   "seconds": 2.321,
-   "start": 372,
-   "detail": "95227 nodes"
-  },
-  {
-   "name": "building schema",
-   "end": 2718,
-   "seconds": 0.025,
-   "start": 2693
-  },
-  {
-   "name": "createPages",
-   "end": 5656,
-   "seconds": 2.937,
-   "start": 2719
-  },
-  {
-   "name": "createPagesStatefully",
-   "end": 5668,
-   "seconds": 0.012,
-   "start": 5656,
-   "detail": "100003 pages"
-  },
-  {
-   "name": "extract queries from components",
-   "end": 5712,
-   "seconds": 0.02,
-   "start": 5692
-  },
-  {
-   "name": "run static queries",
-   "end": 5715,
-   "seconds": 0.003,
-   "start": 5712,
-   "detail": "1 queries"
-  },
-  {
-   "name": "run page queries",
-   "end": 6744,
-   "seconds": 0,
-   "start": 6744,
-   "detail": "0/0 0.00/s - 100003 unchanged"
-  },
-  {
-   "name": "build JavaScript and HTML renderer (Vite + Rolldown)",
-   "end": 16953,
-   "seconds": 11.237,
-   "start": 5716
-  },
-  {
-   "name": "build static HTML for pages",
-   "end": 17882,
-   "seconds": 0.928,
-   "start": 16954,
-   "detail": "0/0 0.00/s - 100003 unchanged"
-  },
-  {
-   "name": "finalize: writeHtml/writeQueries state + onPostBuild",
-   "end": 41671,
-   "seconds": 0,
-   "start": 41671
-  }
- ],
- "breakdown": [
-  "├─ bootstrap                     5.475s  13%  █████-----------------------------------",
-  "├─ run static queries            0.003s  <1%  -----█----------------------------------",
-  "├─ start query workers           0.000s   0%  ----------------------------------------",
-  "├─ run page queries              1.030s   2%  -----█----------------------------------",
-  "├─ wait for JavaScript bundles  10.210s  25%  ------██████████------------------------",
-  "├─ build static HTML             0.928s   2%  ----------------█-----------------------",
-  "├─ onPostBuild                   0.000s  <1%  -----------------█----------------------",
-  "└─ save caches and state        23.832s  57%  -----------------███████████████████████"
- ],
- "snapshots": [
-  {
-   "path": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/probe-api-100k-warm-snap/snap-16183-0-1795826339181.heapsnapshot",
-   "start": 1795826339181,
-   "end": 1795826357873,
-   "startS": 22.789,
-   "tookS": 18.692,
-   "phase": "finalize: writeHtml/writeQueries state + onPostBuild",
-   "sizeMB": 528
-  }
- ],
- "gcCount": 0
+  "label": "api-100k-warm-snap",
+  "command": "node ../../packages/little-gatsby/bin/little-gatsby.js build",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "wallS": 41.868,
+  "t0": 1795826316392,
+  "intervalMs": 250,
+  "probeDir": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/probe-api-100k-warm-snap",
+  "lines": [
+    {
+      "t": 259,
+      "text": "success load gatsby config - 0.015s"
+    },
+    {
+      "t": 267,
+      "text": "success load plugins - 0.008s"
+    },
+    {
+      "t": 367,
+      "text": "success initialize cache - 0.101s"
+    },
+    {
+      "t": 372,
+      "text": "success createSchemaCustomization - 0.000s"
+    },
+    {
+      "t": 2656,
+      "text": "info Fetched 95220 posts from http://127.0.0.1:4100 (full sync) in 2.27s"
+    },
+    {
+      "t": 2693,
+      "text": "success source and transform nodes - 2.321s - 95227 nodes"
+    },
+    {
+      "t": 2718,
+      "text": "success building schema - 0.025s"
+    },
+    {
+      "t": 5656,
+      "text": "success createPages - 2.937s"
+    },
+    {
+      "t": 5668,
+      "text": "success createPagesStatefully - 0.012s - 100003 pages"
+    },
+    {
+      "t": 5708,
+      "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/author.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
+    },
+    {
+      "t": 5708,
+      "text": "warn Exported queries are only executed for page components – the query in \"/home/user/little-gatsby/examples/benchmark-api/src/templates/category.js\" is ignored. Use useStaticQuery (or a fragment in the page query) in other components."
+    },
+    {
+      "t": 5712,
+      "text": "success extract queries from components - 0.020s"
+    },
+    {
+      "t": 5712,
+      "text": "info bootstrap finished - node 22.23.5"
+    },
+    {
+      "t": 5715,
+      "text": "success run static queries - 0.003s - 1 queries"
+    },
+    {
+      "t": 6744,
+      "text": "success run page queries - 0.000s - 0/0 0.00/s - 100003 unchanged"
+    },
+    {
+      "t": 6746,
+      "text": "[pss-timeline] heap snapshot requested: pid 16183 thread 0"
+    },
+    {
+      "t": 16757,
+      "text": "info build JavaScript and HTML renderer (Vite + Rolldown) - running for 11s"
+    },
+    {
+      "t": 16953,
+      "text": "success build JavaScript and HTML renderer (Vite + Rolldown) - 11.237s"
+    },
+    {
+      "t": 17882,
+      "text": "success build static HTML for pages - 0.928s - 0/0 0.00/s - 100003 unchanged"
+    },
+    {
+      "t": 17884,
+      "text": "[pss-timeline] heap snapshot requested: pid 16183 thread 0"
+    },
+    {
+      "t": 41671,
+      "text": "success onPostBuild - 0.000s"
+    },
+    {
+      "t": 41716,
+      "text": "success Done building 100003 pages in 41.48s (node 22.23.5)"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ bootstrap                     5.475s  13%  █████-----------------------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ run static queries            0.003s  <1%  -----█----------------------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ start query workers           0.000s   0%  ----------------------------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ run page queries              1.030s   2%  -----█----------------------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ wait for JavaScript bundles  10.210s  25%  ------██████████------------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ build static HTML             0.928s   2%  ----------------█-----------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        ├─ onPostBuild                   0.000s  <1%  -----------------█----------------------"
+    },
+    {
+      "t": 41716,
+      "text": "        └─ save caches and state        23.832s  57%  -----------------███████████████████████"
+    }
+  ],
+  "samples": [
+    {
+      "t": 6,
+      "rss": 16656,
+      "pss": 7468,
+      "pssAnon": 940,
+      "pssFile": 6528,
+      "threads": 1,
+      "phase": "load gatsby config"
+    },
+    {
+      "t": 255,
+      "rss": 118872,
+      "pss": 97599,
+      "pssAnon": 61796,
+      "pssFile": 35803,
+      "threads": 22,
+      "phase": "load gatsby config"
+    },
+    {
+      "t": 506,
+      "rss": 209968,
+      "pss": 188351,
+      "pssAnon": 150012,
+      "pssFile": 38339,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 755,
+      "rss": 211208,
+      "pss": 189591,
+      "pssAnon": 150824,
+      "pssFile": 38767,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 1006,
+      "rss": 217844,
+      "pss": 196227,
+      "pssAnon": 157328,
+      "pssFile": 38899,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 1258,
+      "rss": 223428,
+      "pss": 201811,
+      "pssAnon": 162912,
+      "pssFile": 38899,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 1508,
+      "rss": 222964,
+      "pss": 201347,
+      "pssAnon": 162448,
+      "pssFile": 38899,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 1758,
+      "rss": 229684,
+      "pss": 208067,
+      "pssAnon": 169168,
+      "pssFile": 38899,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 2009,
+      "rss": 231864,
+      "pss": 210247,
+      "pssAnon": 171348,
+      "pssFile": 38899,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 2258,
+      "rss": 233916,
+      "pss": 212299,
+      "pssAnon": 173336,
+      "pssFile": 38963,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 2509,
+      "rss": 234800,
+      "pss": 213183,
+      "pssAnon": 174220,
+      "pssFile": 38963,
+      "threads": 22,
+      "phase": "source and transform nodes"
+    },
+    {
+      "t": 2759,
+      "rss": 236656,
+      "pss": 215039,
+      "pssAnon": 176044,
+      "pssFile": 38995,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 3010,
+      "rss": 261472,
+      "pss": 239855,
+      "pssAnon": 200860,
+      "pssFile": 38995,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 3260,
+      "rss": 292760,
+      "pss": 271143,
+      "pssAnon": 232084,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 3511,
+      "rss": 357896,
+      "pss": 336279,
+      "pssAnon": 297220,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 3761,
+      "rss": 404248,
+      "pss": 382631,
+      "pssAnon": 343572,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 4016,
+      "rss": 422292,
+      "pss": 400675,
+      "pssAnon": 361616,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 4266,
+      "rss": 438668,
+      "pss": 417051,
+      "pssAnon": 377992,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 4516,
+      "rss": 444744,
+      "pss": 423127,
+      "pssAnon": 384068,
+      "pssFile": 39059,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 4766,
+      "rss": 471524,
+      "pss": 449875,
+      "pssAnon": 410784,
+      "pssFile": 39091,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 5017,
+      "rss": 487788,
+      "pss": 466139,
+      "pssAnon": 427048,
+      "pssFile": 39091,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 5266,
+      "rss": 570644,
+      "pss": 548995,
+      "pssAnon": 509904,
+      "pssFile": 39091,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 5517,
+      "rss": 661024,
+      "pss": 639375,
+      "pssAnon": 600284,
+      "pssFile": 39091,
+      "threads": 22,
+      "phase": "createPages"
+    },
+    {
+      "t": 5766,
+      "rss": 713888,
+      "pss": 692207,
+      "pssAnon": 652640,
+      "pssFile": 39567,
+      "threads": 22,
+      "phase": "run page queries"
+    },
+    {
+      "t": 6018,
+      "rss": 725108,
+      "pss": 703427,
+      "pssAnon": 663860,
+      "pssFile": 39567,
+      "threads": 22,
+      "phase": "run page queries"
+    },
+    {
+      "t": 6268,
+      "rss": 730720,
+      "pss": 709039,
+      "pssAnon": 669472,
+      "pssFile": 39567,
+      "threads": 22,
+      "phase": "run page queries"
+    },
+    {
+      "t": 6518,
+      "rss": 732900,
+      "pss": 711219,
+      "pssAnon": 671652,
+      "pssFile": 39567,
+      "threads": 22,
+      "phase": "run page queries"
+    },
+    {
+      "t": 6768,
+      "rss": 788980,
+      "pss": 767287,
+      "pssAnon": 727156,
+      "pssFile": 40131,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 7021,
+      "rss": 443248,
+      "pss": 421555,
+      "pssAnon": 380984,
+      "pssFile": 40571,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 7269,
+      "rss": 572396,
+      "pss": 550703,
+      "pssAnon": 510068,
+      "pssFile": 40635,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 7519,
+      "rss": 709256,
+      "pss": 687563,
+      "pssAnon": 646928,
+      "pssFile": 40635,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 7769,
+      "rss": 765616,
+      "pss": 743923,
+      "pssAnon": 703288,
+      "pssFile": 40635,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 8019,
+      "rss": 795536,
+      "pss": 773843,
+      "pssAnon": 733208,
+      "pssFile": 40635,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 8270,
+      "rss": 859448,
+      "pss": 837755,
+      "pssAnon": 797120,
+      "pssFile": 40635,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 8520,
+      "rss": 899684,
+      "pss": 877369,
+      "pssAnon": 837356,
+      "pssFile": 40013,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 8770,
+      "rss": 936188,
+      "pss": 913833,
+      "pssAnon": 873860,
+      "pssFile": 39973,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 9021,
+      "rss": 977108,
+      "pss": 954753,
+      "pssAnon": 914780,
+      "pssFile": 39973,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 9271,
+      "rss": 987428,
+      "pss": 965031,
+      "pssAnon": 925100,
+      "pssFile": 39931,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 9521,
+      "rss": 1062740,
+      "pss": 1040343,
+      "pssAnon": 1000412,
+      "pssFile": 39931,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 9770,
+      "rss": 1121168,
+      "pss": 1098771,
+      "pssAnon": 1058840,
+      "pssFile": 39931,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 10021,
+      "rss": 1150588,
+      "pss": 1128189,
+      "pssAnon": 1088260,
+      "pssFile": 39929,
+      "threads": 22,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 10272,
+      "rss": 1181456,
+      "pss": 1158993,
+      "pssAnon": 1119000,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 10522,
+      "rss": 1202552,
+      "pss": 1180089,
+      "pssAnon": 1140096,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 10772,
+      "rss": 1228672,
+      "pss": 1206209,
+      "pssAnon": 1166216,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 11022,
+      "rss": 1254800,
+      "pss": 1232337,
+      "pssAnon": 1192344,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 11272,
+      "rss": 1278096,
+      "pss": 1255633,
+      "pssAnon": 1215640,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 11523,
+      "rss": 1373196,
+      "pss": 1350733,
+      "pssAnon": 1310740,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 11773,
+      "rss": 1393552,
+      "pss": 1371089,
+      "pssAnon": 1331096,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 12023,
+      "rss": 1412304,
+      "pss": 1389841,
+      "pssAnon": 1349848,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 12273,
+      "rss": 1505648,
+      "pss": 1483185,
+      "pssAnon": 1443192,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 12523,
+      "rss": 1605252,
+      "pss": 1582789,
+      "pssAnon": 1542796,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 12773,
+      "rss": 1627920,
+      "pss": 1605457,
+      "pssAnon": 1565464,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 13023,
+      "rss": 1636636,
+      "pss": 1614173,
+      "pssAnon": 1574180,
+      "pssFile": 39993,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 13274,
+      "rss": 1719960,
+      "pss": 1697467,
+      "pssAnon": 1657284,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 13524,
+      "rss": 1719960,
+      "pss": 1697467,
+      "pssAnon": 1657284,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 13774,
+      "rss": 1719960,
+      "pss": 1697467,
+      "pssAnon": 1657284,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 14025,
+      "rss": 1719960,
+      "pss": 1697467,
+      "pssAnon": 1657284,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 14274,
+      "rss": 1719996,
+      "pss": 1697503,
+      "pssAnon": 1657320,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 14524,
+      "rss": 1769172,
+      "pss": 1746679,
+      "pssAnon": 1706496,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 14774,
+      "rss": 1769172,
+      "pss": 1746679,
+      "pssAnon": 1706496,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 15024,
+      "rss": 1769304,
+      "pss": 1746811,
+      "pssAnon": 1706628,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 15275,
+      "rss": 1769304,
+      "pss": 1746811,
+      "pssAnon": 1706628,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 15525,
+      "rss": 1769304,
+      "pss": 1746811,
+      "pssAnon": 1706628,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 15775,
+      "rss": 1769304,
+      "pss": 1746811,
+      "pssAnon": 1706628,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 16026,
+      "rss": 1769304,
+      "pss": 1746811,
+      "pssAnon": 1706628,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 16277,
+      "rss": 1779140,
+      "pss": 1756647,
+      "pssAnon": 1716464,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 16528,
+      "rss": 1650000,
+      "pss": 1627507,
+      "pssAnon": 1587324,
+      "pssFile": 40183,
+      "threads": 21,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 16777,
+      "rss": 1622280,
+      "pss": 1599787,
+      "pssAnon": 1558952,
+      "pssFile": 40835,
+      "threads": 25,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)"
+    },
+    {
+      "t": 17028,
+      "rss": 1710528,
+      "pss": 1688035,
+      "pssAnon": 1646844,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "build static HTML for pages"
+    },
+    {
+      "t": 17278,
+      "rss": 1716944,
+      "pss": 1694451,
+      "pssAnon": 1653260,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "build static HTML for pages"
+    },
+    {
+      "t": 17529,
+      "rss": 1720156,
+      "pss": 1697663,
+      "pssAnon": 1656472,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "build static HTML for pages"
+    },
+    {
+      "t": 17780,
+      "rss": 1734732,
+      "pss": 1712239,
+      "pssAnon": 1671048,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "build static HTML for pages"
+    },
+    {
+      "t": 18030,
+      "rss": 1735584,
+      "pss": 1713091,
+      "pssAnon": 1671900,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 18280,
+      "rss": 1746244,
+      "pss": 1723751,
+      "pssAnon": 1682560,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 18531,
+      "rss": 1755864,
+      "pss": 1733371,
+      "pssAnon": 1692180,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 18782,
+      "rss": 1758600,
+      "pss": 1736107,
+      "pssAnon": 1694916,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 19031,
+      "rss": 1760016,
+      "pss": 1737523,
+      "pssAnon": 1696332,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 19282,
+      "rss": 1761788,
+      "pss": 1739295,
+      "pssAnon": 1698104,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 19533,
+      "rss": 1765416,
+      "pss": 1742923,
+      "pssAnon": 1701732,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 19783,
+      "rss": 1772260,
+      "pss": 1749767,
+      "pssAnon": 1708576,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 20034,
+      "rss": 1776928,
+      "pss": 1754435,
+      "pssAnon": 1713244,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 20284,
+      "rss": 1785836,
+      "pss": 1763343,
+      "pssAnon": 1722152,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 20535,
+      "rss": 1793084,
+      "pss": 1770591,
+      "pssAnon": 1729400,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 20785,
+      "rss": 1799812,
+      "pss": 1777319,
+      "pssAnon": 1736128,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 21036,
+      "rss": 1808352,
+      "pss": 1785859,
+      "pssAnon": 1744668,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 21287,
+      "rss": 1818784,
+      "pss": 1796291,
+      "pssAnon": 1755100,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 21537,
+      "rss": 1805548,
+      "pss": 1783055,
+      "pssAnon": 1741864,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 21787,
+      "rss": 1814612,
+      "pss": 1792119,
+      "pssAnon": 1750928,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 22037,
+      "rss": 1822264,
+      "pss": 1799771,
+      "pssAnon": 1758580,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 22287,
+      "rss": 1831812,
+      "pss": 1809319,
+      "pssAnon": 1768128,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 22538,
+      "rss": 1840752,
+      "pss": 1818259,
+      "pssAnon": 1777068,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 22787,
+      "rss": 1852964,
+      "pss": 1830471,
+      "pssAnon": 1789280,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 23037,
+      "rss": 1853780,
+      "pss": 1831287,
+      "pssAnon": 1790096,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 23287,
+      "rss": 1818388,
+      "pss": 1795895,
+      "pssAnon": 1754704,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 23538,
+      "rss": 1817356,
+      "pss": 1794863,
+      "pssAnon": 1753672,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 23789,
+      "rss": 1817464,
+      "pss": 1794971,
+      "pssAnon": 1753780,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 24038,
+      "rss": 1817464,
+      "pss": 1794971,
+      "pssAnon": 1753780,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 24289,
+      "rss": 1817464,
+      "pss": 1794971,
+      "pssAnon": 1753780,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 24540,
+      "rss": 1817464,
+      "pss": 1794971,
+      "pssAnon": 1753780,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 24791,
+      "rss": 1817464,
+      "pss": 1794971,
+      "pssAnon": 1753780,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 25042,
+      "rss": 1817736,
+      "pss": 1795243,
+      "pssAnon": 1754052,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 25293,
+      "rss": 1820320,
+      "pss": 1797827,
+      "pssAnon": 1756636,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 25543,
+      "rss": 1820928,
+      "pss": 1798435,
+      "pssAnon": 1757244,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 25793,
+      "rss": 1824436,
+      "pss": 1801943,
+      "pssAnon": 1760752,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 26044,
+      "rss": 1827752,
+      "pss": 1805259,
+      "pssAnon": 1764068,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 26294,
+      "rss": 1830788,
+      "pss": 1808295,
+      "pssAnon": 1767104,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 26545,
+      "rss": 1740612,
+      "pss": 1718119,
+      "pssAnon": 1676928,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 26795,
+      "rss": 1743460,
+      "pss": 1720967,
+      "pssAnon": 1679776,
+      "pssFile": 41191,
+      "threads": 25,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 27045,
+      "rss": 1750020,
+      "pss": 1727527,
+      "pssAnon": 1686336,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 27295,
+      "rss": 1753176,
+      "pss": 1730683,
+      "pssAnon": 1689492,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 27545,
+      "rss": 1753176,
+      "pss": 1730683,
+      "pssAnon": 1689492,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 27795,
+      "rss": 1755120,
+      "pss": 1732627,
+      "pssAnon": 1691436,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 28044,
+      "rss": 1758568,
+      "pss": 1736075,
+      "pssAnon": 1694884,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 28295,
+      "rss": 1825508,
+      "pss": 1803015,
+      "pssAnon": 1761824,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 28545,
+      "rss": 1769884,
+      "pss": 1747391,
+      "pssAnon": 1706200,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 28795,
+      "rss": 1799792,
+      "pss": 1777299,
+      "pssAnon": 1736108,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 29046,
+      "rss": 1838252,
+      "pss": 1815759,
+      "pssAnon": 1774568,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 29296,
+      "rss": 1882860,
+      "pss": 1860367,
+      "pssAnon": 1819176,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 29547,
+      "rss": 1904248,
+      "pss": 1881755,
+      "pssAnon": 1840564,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 29797,
+      "rss": 1932608,
+      "pss": 1910115,
+      "pssAnon": 1868924,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 30048,
+      "rss": 1955672,
+      "pss": 1933179,
+      "pssAnon": 1891988,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 30297,
+      "rss": 1975072,
+      "pss": 1952579,
+      "pssAnon": 1911388,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 30547,
+      "rss": 1997332,
+      "pss": 1974839,
+      "pssAnon": 1933648,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 30797,
+      "rss": 2025736,
+      "pss": 2003243,
+      "pssAnon": 1962052,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 31047,
+      "rss": 2054964,
+      "pss": 2032471,
+      "pssAnon": 1991280,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 31297,
+      "rss": 2087684,
+      "pss": 2065191,
+      "pssAnon": 2024000,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 31548,
+      "rss": 2211976,
+      "pss": 2189483,
+      "pssAnon": 2148292,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 31799,
+      "rss": 2211976,
+      "pss": 2189483,
+      "pssAnon": 2148292,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 32048,
+      "rss": 2211976,
+      "pss": 2189483,
+      "pssAnon": 2148292,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 32298,
+      "rss": 2211976,
+      "pss": 2189483,
+      "pssAnon": 2148292,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 32549,
+      "rss": 2220236,
+      "pss": 2197743,
+      "pssAnon": 2156552,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 32799,
+      "rss": 2260680,
+      "pss": 2238187,
+      "pssAnon": 2196996,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 33049,
+      "rss": 2669152,
+      "pss": 2646659,
+      "pssAnon": 2605468,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 33300,
+      "rss": 2673852,
+      "pss": 2651359,
+      "pssAnon": 2610168,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 33550,
+      "rss": 2674796,
+      "pss": 2652303,
+      "pssAnon": 2611112,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 33800,
+      "rss": 2674956,
+      "pss": 2652463,
+      "pssAnon": 2611272,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 34051,
+      "rss": 2675096,
+      "pss": 2652603,
+      "pssAnon": 2611412,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 34301,
+      "rss": 2772472,
+      "pss": 2749979,
+      "pssAnon": 2708788,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 34552,
+      "rss": 2852428,
+      "pss": 2829935,
+      "pssAnon": 2788744,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 34803,
+      "rss": 2858592,
+      "pss": 2836099,
+      "pssAnon": 2794908,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 35052,
+      "rss": 2864624,
+      "pss": 2842131,
+      "pssAnon": 2800940,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 35303,
+      "rss": 3078256,
+      "pss": 3055763,
+      "pssAnon": 3014572,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 35555,
+      "rss": 3078256,
+      "pss": 3055763,
+      "pssAnon": 3014572,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 35805,
+      "rss": 3078256,
+      "pss": 3055763,
+      "pssAnon": 3014572,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 36055,
+      "rss": 3078256,
+      "pss": 3055763,
+      "pssAnon": 3014572,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 36306,
+      "rss": 3078256,
+      "pss": 3055763,
+      "pssAnon": 3014572,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 36555,
+      "rss": 2983584,
+      "pss": 2961091,
+      "pssAnon": 2919900,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 36806,
+      "rss": 2983584,
+      "pss": 2961091,
+      "pssAnon": 2919900,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 37056,
+      "rss": 2983584,
+      "pss": 2961091,
+      "pssAnon": 2919900,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 37305,
+      "rss": 2983584,
+      "pss": 2961091,
+      "pssAnon": 2919900,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 37556,
+      "rss": 2983584,
+      "pss": 2961091,
+      "pssAnon": 2919900,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 37807,
+      "rss": 3008152,
+      "pss": 2985659,
+      "pssAnon": 2944468,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 38057,
+      "rss": 3032728,
+      "pss": 3010235,
+      "pssAnon": 2969044,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 38307,
+      "rss": 3066972,
+      "pss": 3044479,
+      "pssAnon": 3003288,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 38557,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 38807,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 39058,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 39307,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 39558,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 39808,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 40059,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 40309,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 40559,
+      "rss": 3032864,
+      "pss": 3010371,
+      "pssAnon": 2969180,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 40810,
+      "rss": 3045488,
+      "pss": 3022995,
+      "pssAnon": 2981804,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 41060,
+      "rss": 2845132,
+      "pss": 2822639,
+      "pssAnon": 2781448,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 41309,
+      "rss": 2845132,
+      "pss": 2822639,
+      "pssAnon": 2781448,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    },
+    {
+      "t": 41560,
+      "rss": 2847524,
+      "pss": 2825031,
+      "pssAnon": 2783840,
+      "pssFile": 41191,
+      "threads": 21,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild"
+    }
+  ],
+  "snapRequests": [
+    {
+      "t": 6746,
+      "pid": 16183,
+      "tid": 0
+    },
+    {
+      "t": 17884,
+      "pid": 16183,
+      "tid": 0
+    }
+  ],
+  "peak": {
+    "pssMB": 2984,
+    "rssMB": 3006,
+    "pssAnonMB": 2944,
+    "pssFileMB": 40,
+    "atS": 35.303,
+    "phase": "finalize: writeHtml/writeQueries state + onPostBuild",
+    "running": [],
+    "threads": []
+  },
+  "threadMax": [
+    {
+      "tid": 0,
+      "maxCommittedMB": 599,
+      "atS": 6.775,
+      "phase": "build JavaScript and HTML renderer (Vite + Rolldown)",
+      "maxUsedMB": 355,
+      "usedAtS": 6.775,
+      "fromS": 0.025,
+      "toS": 41.481
+    }
+  ],
+  "perPhase": {
+    "load gatsby config": {
+      "maxPssMB": 95,
+      "samples": 2,
+      "fromS": 0.006,
+      "toS": 0.255,
+      "atS": 0.255,
+      "pssAnonMB": 60
+    },
+    "source and transform nodes": {
+      "maxPssMB": 208,
+      "samples": 9,
+      "fromS": 0.506,
+      "toS": 2.509,
+      "atS": 2.509,
+      "pssAnonMB": 170
+    },
+    "createPages": {
+      "maxPssMB": 624,
+      "samples": 12,
+      "fromS": 2.759,
+      "toS": 5.517,
+      "atS": 5.517,
+      "pssAnonMB": 586
+    },
+    "run page queries": {
+      "maxPssMB": 695,
+      "samples": 4,
+      "fromS": 5.766,
+      "toS": 6.518,
+      "atS": 6.518,
+      "pssAnonMB": 656
+    },
+    "build JavaScript and HTML renderer (Vite + Rolldown)": {
+      "maxPssMB": 1715,
+      "samples": 41,
+      "fromS": 6.768,
+      "toS": 16.777,
+      "atS": 16.277,
+      "pssAnonMB": 1676
+    },
+    "build static HTML for pages": {
+      "maxPssMB": 1672,
+      "samples": 4,
+      "fromS": 17.028,
+      "toS": 17.78,
+      "atS": 17.78,
+      "pssAnonMB": 1632
+    },
+    "finalize: writeHtml/writeQueries state + onPostBuild": {
+      "maxPssMB": 2984,
+      "samples": 95,
+      "fromS": 18.03,
+      "toS": 41.56,
+      "atS": 35.303,
+      "pssAnonMB": 2944
+    }
+  },
+  "steps": [
+    {
+      "name": "load gatsby config",
+      "end": 259,
+      "seconds": 0.015,
+      "start": 244
+    },
+    {
+      "name": "load plugins",
+      "end": 267,
+      "seconds": 0.008,
+      "start": 259
+    },
+    {
+      "name": "initialize cache",
+      "end": 367,
+      "seconds": 0.101,
+      "start": 266
+    },
+    {
+      "name": "createSchemaCustomization",
+      "end": 372,
+      "seconds": 0,
+      "start": 372
+    },
+    {
+      "name": "source and transform nodes",
+      "end": 2693,
+      "seconds": 2.321,
+      "start": 372,
+      "detail": "95227 nodes"
+    },
+    {
+      "name": "building schema",
+      "end": 2718,
+      "seconds": 0.025,
+      "start": 2693
+    },
+    {
+      "name": "createPages",
+      "end": 5656,
+      "seconds": 2.937,
+      "start": 2719
+    },
+    {
+      "name": "createPagesStatefully",
+      "end": 5668,
+      "seconds": 0.012,
+      "start": 5656,
+      "detail": "100003 pages"
+    },
+    {
+      "name": "extract queries from components",
+      "end": 5712,
+      "seconds": 0.02,
+      "start": 5692
+    },
+    {
+      "name": "run static queries",
+      "end": 5715,
+      "seconds": 0.003,
+      "start": 5712,
+      "detail": "1 queries"
+    },
+    {
+      "name": "run page queries",
+      "end": 6744,
+      "seconds": 0,
+      "start": 6744,
+      "detail": "0/0 0.00/s - 100003 unchanged"
+    },
+    {
+      "name": "build JavaScript and HTML renderer (Vite + Rolldown)",
+      "end": 16953,
+      "seconds": 11.237,
+      "start": 5716
+    },
+    {
+      "name": "build static HTML for pages",
+      "end": 17882,
+      "seconds": 0.928,
+      "start": 16954,
+      "detail": "0/0 0.00/s - 100003 unchanged"
+    },
+    {
+      "name": "finalize: writeHtml/writeQueries state + onPostBuild",
+      "end": 41671,
+      "seconds": 0,
+      "start": 41671
+    }
+  ],
+  "breakdown": [
+    "├─ bootstrap                     5.475s  13%  █████-----------------------------------",
+    "├─ run static queries            0.003s  <1%  -----█----------------------------------",
+    "├─ start query workers           0.000s   0%  ----------------------------------------",
+    "├─ run page queries              1.030s   2%  -----█----------------------------------",
+    "├─ wait for JavaScript bundles  10.210s  25%  ------██████████------------------------",
+    "├─ build static HTML             0.928s   2%  ----------------█-----------------------",
+    "├─ onPostBuild                   0.000s  <1%  -----------------█----------------------",
+    "└─ save caches and state        23.832s  57%  -----------------███████████████████████"
+  ],
+  "snapshots": [
+    {
+      "path": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/probe-api-100k-warm-snap/snap-16183-0-1795826339181.heapsnapshot",
+      "start": 1795826339181,
+      "end": 1795826357873,
+      "startS": 22.789,
+      "tookS": 18.692,
+      "phase": "finalize: writeHtml/writeQueries state + onPostBuild",
+      "sizeMB": 528
+    }
+  ],
+  "gcCount": 0
 }

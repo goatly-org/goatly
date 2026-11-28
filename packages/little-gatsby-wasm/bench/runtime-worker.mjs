@@ -50,7 +50,10 @@ const tasks = {
     const u8 = () => core.u8
     const enc = new TextEncoder()
     for (let i = 0; i < d.ids.length; i++) {
-      const { written } = enc.encodeInto(d.ids[i], u8().subarray(core.scratchIn, core.scratchIn + 256))
+      const { written } = enc.encodeInto(
+        d.ids[i],
+        u8().subarray(core.scratchIn, core.scratchIn + 256),
+      )
       if (core.x.probe_lookup(core.scratchIn, written) !== d.expect[i]) bad++
     }
     return { bad, checked: d.ids.length }
@@ -114,11 +117,14 @@ const tasks = {
     ack()
     waitPhase(2) // main wrote gen-2 values into staging, unsealed
     if (x.pinned_gen() !== 1 || x.kv_check(1, d.mul) !== 0)
-      errors.push(`unsealed writes visible: gen ${x.pinned_gen()} mismatches ${x.kv_check(1, d.mul)}`)
+      errors.push(
+        `unsealed writes visible: gen ${x.pinned_gen()} mismatches ${x.kv_check(1, d.mul)}`,
+      )
     ack()
     waitPhase(3) // gen 2 sealed: still pinned to 1 until re-pin
     if (x.kv_check(1, d.mul) !== 0) errors.push("pinned gen 1 changed after seal(2)")
-    if (x.pin() !== 2 || x.kv_check(2, d.mul) !== 0) errors.push("re-pin did not give exactly gen 2")
+    if (x.pin() !== 2 || x.kv_check(2, d.mul) !== 0)
+      errors.push("re-pin did not give exactly gen 2")
     ack()
     waitPhase(4) // stress: main seals 3.. while we re-pin
     let last = 2

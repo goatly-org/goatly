@@ -35,7 +35,9 @@ function start() {
       if (fs.existsSync(trigger)) {
         fs.unlinkSync(trigger)
         const t = Date.now()
-        const path = v8.writeHeapSnapshot(`${dir}/snap-${process.pid}-${threadId}-${t}.heapsnapshot`)
+        const path = v8.writeHeapSnapshot(
+          `${dir}/snap-${process.pid}-${threadId}-${t}.heapsnapshot`,
+        )
         fs.writeFileSync(`${trigger}.done`, JSON.stringify({ path, start: t, end: Date.now() }))
       }
     } catch {}

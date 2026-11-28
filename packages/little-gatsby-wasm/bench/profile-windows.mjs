@@ -21,7 +21,12 @@ const argv = process.argv.slice(2)
 const dir = argv.includes("--dir") ? argv[argv.indexOf("--dir") + 1] : undefined
 if (!dir) throw new Error("--dir <raw cpuprofile root> is required")
 
-const RUNS = { "cold-100k": "profile", "warm-100k": "profile-warm", "cold-400k": "profile-400k-cold", "warm-400k": "profile-400k-warm" }
+const RUNS = {
+  "cold-100k": "profile",
+  "warm-100k": "profile-warm",
+  "cold-400k": "profile-400k-cold",
+  "warm-400k": "profile-400k-warm",
+}
 const SETUP = /slimSetOf|lazyViews|sortOrder|computeLazyQueryIds|listCandidates|scanNodes/
 
 function load(file) {
@@ -37,7 +42,10 @@ function load(file) {
       let id = id0
       let r = false
       while (id !== undefined) {
-        if (pred(byId.get(id).callFrame)) { r = true; break }
+        if (pred(byId.get(id).callFrame)) {
+          r = true
+          break
+        }
         id = parent.get(id)
       }
       memo.set(id0, r)
@@ -54,7 +62,8 @@ function load(file) {
   return { samples, stackHas, end: t }
 }
 
-const segOf = (log, name) => Number(new RegExp(`[├└]─ ${name}\\s{2,}([\\d.]+)s`).exec(log)?.[1] ?? 0)
+const segOf = (log, name) =>
+  Number(new RegExp(`[├└]─ ${name}\\s{2,}([\\d.]+)s`).exec(log)?.[1] ?? 0)
 const r2 = (x) => Math.round(x * 1000) / 1000
 const out = {}
 for (const [key, sub] of Object.entries(RUNS)) {
@@ -62,7 +71,9 @@ for (const [key, sub] of Object.entries(RUNS)) {
   const files = fs.readdirSync(d).filter((f) => f.endsWith(".cpuprofile"))
   const log = fs.readFileSync(path.join(d, "build.log"), "utf8")
   // main = the largest *.0.001 profile (the other one is the bin wrapper); workers = *.{1,2,3}.00x
-  const mainFile = files.filter((f) => /\.0\.001\.cpuprofile$/.test(f)).sort((a, b) => fs.statSync(path.join(d, b)).size - fs.statSync(path.join(d, a)).size)[0]
+  const mainFile = files
+    .filter((f) => /\.0\.001\.cpuprofile$/.test(f))
+    .sort((a, b) => fs.statSync(path.join(d, b)).size - fs.statSync(path.join(d, a)).size)[0]
   const m = load(path.join(d, mainFile))
   const inCp = m.stackHas((cf) => cf.functionName === "createPages" && /gatsby-node/.test(cf.url))
   const inDistinct = m.stackHas((cf) => cf.functionName === "distinct" && /resolvers/.test(cf.url))
@@ -72,7 +83,10 @@ for (const [key, sub] of Object.entries(RUNS)) {
   let distinctIncl = 0
   let nodeAtIncl = 0
   for (const s of m.samples) {
-    if (inCp(s.id)) { first = Math.min(first, s.t); last = s.t }
+    if (inCp(s.id)) {
+      first = Math.min(first, s.t)
+      last = s.t
+    }
     if (inDistinct(s.id)) distinctIncl += s.dt
     if (inNodeAt(s.id)) nodeAtIncl += s.dt
   }
@@ -86,7 +100,19 @@ for (const [key, sub] of Object.entries(RUNS)) {
     if (k < 0) k = 4
     gc[k] += s.dt
   }
-  const e = { main: { windows: cuts.map(r2), gcSourcing: r2(gc[0]), gcCreatePages: r2(gc[1]), gcClassify: r2(gc[2]), gcSkip: r2(gc[3]), gcSaveRest: r2(gc[4]), gcTotal: r2(gc.reduce((a, x) => a + x, 0)), distinctIncl: r2(distinctIncl), nodeAtIncl: r2(nodeAtIncl) } }
+  const e = {
+    main: {
+      windows: cuts.map(r2),
+      gcSourcing: r2(gc[0]),
+      gcCreatePages: r2(gc[1]),
+      gcClassify: r2(gc[2]),
+      gcSkip: r2(gc[3]),
+      gcSaveRest: r2(gc[4]),
+      gcTotal: r2(gc.reduce((a, x) => a + x, 0)),
+      distinctIncl: r2(distinctIncl),
+      nodeAtIncl: r2(nodeAtIncl),
+    },
+  }
   if (key.startsWith("cold")) {
     e.workers = []
     for (const f of files.filter((x) => /\.[123]\.00\d\.cpuprofile$/.test(x)).sort()) {
@@ -102,11 +128,33 @@ for (const [key, sub] of Object.entries(RUNS)) {
         else b.other += s.dt
         buckets.set(k, b)
       }
-      let setup = 0, gcIn = 0, otherIn = 0, n = 0, gcOut = 0, nOut = 0
+      let setup = 0,
+        gcIn = 0,
+        otherIn = 0,
+        n = 0,
+        gcOut = 0,
+        nOut = 0
       for (const b of buckets.values()) {
-        if (b.setup > 0.05) { setup += b.setup; gcIn += b.gc; otherIn += b.other; n++ } else { gcOut += b.gc; nOut++ }
+        if (b.setup > 0.05) {
+          setup += b.setup
+          gcIn += b.gc
+          otherIn += b.other
+          n++
+        } else {
+          gcOut += b.gc
+          nOut++
+        }
       }
-      e.workers.push({ file: f, end: r2(w.end), burstBuckets: n, setup: r2(setup), gcInBursts: r2(gcIn), otherInBursts: r2(otherIn), gcOutsideBursts: r2(gcOut), gcRateOutside: r2(gcOut / nOut) })
+      e.workers.push({
+        file: f,
+        end: r2(w.end),
+        burstBuckets: n,
+        setup: r2(setup),
+        gcInBursts: r2(gcIn),
+        otherInBursts: r2(otherIn),
+        gcOutsideBursts: r2(gcOut),
+        gcRateOutside: r2(gcOut / nOut),
+      })
     }
   }
   out[key] = e

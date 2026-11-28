@@ -56,8 +56,7 @@ export function wasiStub(mod, mem) {
       return 0
     },
     clock_time_get(id, _precision, outPtr) {
-      const ns =
-        id === 0 ? BigInt(Date.now()) * 1000000n : process.hrtime.bigint()
+      const ns = id === 0 ? BigInt(Date.now()) * 1000000n : process.hrtime.bigint()
       dv().setBigUint64(outPtr, ns, true)
       return 0
     },
@@ -325,7 +324,7 @@ export function wtf8Into(s, u8, off, end) {
 export function probeInsert(core, ids, capacity = ids.length) {
   core.x.probe_reset(capacity)
   let size = 0
-  for (let i = 0; i < ids.length; ) {
+  for (let i = 0; i < ids.length;) {
     // (8192 ids of 36 chars: 0.3 MB packed; non-ASCII ids that don't fit throw RangeError)
     const batch = ids.slice(i, i + 8192)
     encodeStringsColumnar(core, batch)

@@ -56,13 +56,21 @@ export class Results {
   add(row) {
     this.rows.push(row)
     const f = (v) =>
-      v == null ? "-" : typeof v === "number" ? v.toFixed(2) : `${v.median.toFixed(2)} [${v.min.toFixed(2)}–${v.max.toFixed(2)}]`
+      v == null
+        ? "-"
+        : typeof v === "number"
+          ? v.toFixed(2)
+          : `${v.median.toFixed(2)} [${v.min.toFixed(2)}–${v.max.toFixed(2)}]`
     const ratio =
       row.ts != null && row.wasm != null
-        ? ((typeof row.ts === "number" ? row.ts : row.ts.median) /
-            (typeof row.wasm === "number" ? row.wasm : row.wasm.median)).toFixed(2) + "×"
+        ? (
+            (typeof row.ts === "number" ? row.ts : row.ts.median) /
+            (typeof row.wasm === "number" ? row.wasm : row.wasm.median)
+          ).toFixed(2) + "×"
         : ""
-    console.log(`${this.name} n=${row.n} ${row.metric}: ts ${f(row.ts)} | wasm ${f(row.wasm)} ${row.unit ?? "ms"} ${ratio}`)
+    console.log(
+      `${this.name} n=${row.n} ${row.metric}: ts ${f(row.ts)} | wasm ${f(row.wasm)} ${row.unit ?? "ms"} ${ratio}`,
+    )
     this.save()
   }
   save() {
@@ -72,7 +80,12 @@ export class Results {
       JSON.stringify(
         {
           name: this.name,
-          machine: { cpus: os.cpus().length, model: os.cpus()[0]?.model, memGB: Math.round(os.totalmem() / 2 ** 30), node: process.version },
+          machine: {
+            cpus: os.cpus().length,
+            model: os.cpus()[0]?.model,
+            memGB: Math.round(os.totalmem() / 2 ** 30),
+            node: process.version,
+          },
           results: this.rows,
         },
         null,

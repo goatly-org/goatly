@@ -47,7 +47,8 @@ export const wasmMb = (cores) => Math.round(wasmBytes(cores).committed / MB)
 
 /** stores this worker's WASM MB in its control word (next to the HEAP slot) */
 export function publishWasmMb(ctl, cores) {
-  if (ctl && ctl.length > WORKER_CONTROL_WASM) Atomics.store(ctl, WORKER_CONTROL_WASM, wasmMb(cores))
+  if (ctl && ctl.length > WORKER_CONTROL_WASM)
+    Atomics.store(ctl, WORKER_CONTROL_WASM, wasmMb(cores))
 }
 
 /**

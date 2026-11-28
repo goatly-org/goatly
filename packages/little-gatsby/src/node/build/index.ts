@@ -74,6 +74,7 @@ import {
   planRenderWorkers,
 } from "../utils/memory"
 import type { Page } from "../types"
+import { prepareWasmData, type WasmData } from "../wasm-data/host"
 import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
 import {
   materializedChanges,
@@ -467,6 +468,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await buildState.writeQueries(pending, { pending: true })
   }
 
+  let wasmData: WasmData | undefined
   // (the adaptive pool's sampler is closed also when the build fails: on macOS it runs vm_stat)
   if (parallel)
     try {
@@ -532,8 +534,19 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           previous: previous?.pages[page.path],
         })
       let startedWorkers = 0
+      // the WASM data side (LITTLE_GATSBY_WASM_DATA): its store is built while the workers start
+      wasmData = prepareWasmData({
+        ds,
+        schema: getSchema(),
+        queryTexts,
+        componentQueries: workerQueries,
+        dirtyComponents: dirty.map((page) => page.componentPath),
+        cacheDir: program.cacheDir,
+      })
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+        // (the first run only: the store holds the nodes persisted for it)
+        const wasm = startedWorkers ? undefined : wasmData
         // (a later run starts with as many as the memory free now allows – at least one)
         const count =
           adaptive && startedWorkers ? Math.max(1, adaptive.countNow()) : workerPlan.count
@@ -551,8 +564,19 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             cacheRun: getCacheRun(),
             cacheLayout: getCacheLayout(),
           },
-          { heap: workerPlan.heap, minFreeMb: workerPlan.perWorkerMb, adaptive: adaptive?.pool },
+          {
+            heap: workerPlan.heap,
+            minFreeMb: workerPlan.perWorkerMb,
+            adaptive: adaptive?.pool,
+            wasm: wasm && {
+              options: () => wasm.workerOptions(),
+              stop: (o) => wasm.stopWorker(o),
+              exited: (o) => wasm.workerExited(o),
+            },
+          },
         )
+        // (synchronous: the workers get their first pages once it is sealed)
+        wasm?.build()
         startedWorkers ||= queryWorkers.size
         try {
           return await queryWorkers.run(work, renderJob, {
@@ -585,6 +609,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         res = mergeRunResults(res, await runWorkers(res.deferred, true))
       }
       adaptive?.close()
+      if (wasmData) {
+        reporter.info(wasmData.summary())
+        wasmData.close()
+        if (wasmData.mode === "verify" && wasmData.mismatches()) {
+          const message = `wasm-data: ${wasmData.mismatches()} page(s) differ between WASM and JS – see ${path.join(program.cacheDir, "wasm-data-mismatch.jsonl")}`
+          if (process.env.LITTLE_GATSBY_WASM_DATA_STRICT === "1") reporter.panic(message)
+          reporter.warn(message)
+        }
+      }
       setup = await setupPromise
       reportQueryErrors(res.queryErrors)
       for (const q of res.queries) recordQuery(q)
@@ -651,6 +684,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       leftovers = [...leftovers, ...deferredItems]
     } finally {
       adaptive?.close()
+      wasmData?.close()
     }
   if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------

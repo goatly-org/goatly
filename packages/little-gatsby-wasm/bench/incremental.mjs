@@ -64,15 +64,30 @@ for (const n of SCALES) {
   wasmBuild0(site, cacheWasm, publicDir, "single")
   wasmBuild0(site, cacheWasmP, publicDir, "partitioned")
   const fileSize = (f) => fs.statSync(f).size
-  const dirSize = (d) => fs.readdirSync(d, { recursive: true }).reduce((s, f) => s + (fs.statSync(path.join(d, f)).isFile() ? fileSize(path.join(d, f)) : 0), 0)
+  const dirSize = (d) =>
+    fs
+      .readdirSync(d, { recursive: true })
+      .reduce(
+        (s, f) => s + (fs.statSync(path.join(d, f)).isFile() ? fileSize(path.join(d, f)) : 0),
+        0,
+      )
   results.add({
     n: N,
     metric: "state on disk (single)",
-    ts: (fileSize(path.join(cacheTs, "data/query-state.json")) + fileSize(path.join(cacheTs, "html-state.json"))) / MB,
+    ts:
+      (fileSize(path.join(cacheTs, "data/query-state.json")) +
+        fileSize(path.join(cacheTs, "html-state.json"))) /
+      MB,
     wasm: fileSize(path.join(cacheWasm, "lg-incremental/state.bin")) / MB,
     unit: "MB",
   })
-  results.add({ n: N, metric: "state on disk (partitioned)", ts: dirSize(cacheTsP) / MB, wasm: dirSize(path.join(cacheWasmP, "lg-incremental")) / MB, unit: "MB" })
+  results.add({
+    n: N,
+    metric: "state on disk (partitioned)",
+    ts: dirSize(cacheTsP) / MB,
+    wasm: dirSize(path.join(cacheWasmP, "lg-incremental")) / MB,
+    unit: "MB",
+  })
 
   // ---- 1 load ---------------------------------------------------------------------------------
   const tsLoad = (cache, layout) => {
@@ -87,8 +102,18 @@ for (const n of SCALES) {
   // warm up both
   tsLoad(cacheTs, "single")
   wasmLoad(cacheWasm, "single")
-  results.add({ n: N, metric: "1 load (single)", ts: await time(() => tsLoad(cacheTs, "single")), wasm: await time(() => wasmLoad(cacheWasm, "single")) })
-  results.add({ n: N, metric: "1 load (partitioned)", ts: await time(() => tsLoad(cacheTsP, "partitioned")), wasm: await time(() => wasmLoad(cacheWasmP, "partitioned")) })
+  results.add({
+    n: N,
+    metric: "1 load (single)",
+    ts: await time(() => tsLoad(cacheTs, "single")),
+    wasm: await time(() => wasmLoad(cacheWasm, "single")),
+  })
+  results.add({
+    n: N,
+    metric: "1 load (partitioned)",
+    ts: await time(() => tsLoad(cacheTsP, "partitioned")),
+    wasm: await time(() => wasmLoad(cacheWasmP, "partitioned")),
+  })
   {
     // memory retained by the loaded previous state
     let h0 = heapUsed()
@@ -103,16 +128,39 @@ for (const n of SCALES) {
     let ws = wasmLoad(cacheWasm, "single")
     const wsHeap = heapUsed() - h0
     const b = ws.bytes()
-    results.add({ n: N, metric: "1 memory: loaded state (TS heap vs WASM in use + JS heap)", ts: tsHeap / MB, wasm: (b.inUse + wsHeap) / MB, unit: "MB" })
-    results.add({ n: N, metric: "1 memory: WASM committed (linear memory)", ts: tsHeap / MB, wasm: b.committed / MB, unit: "MB" })
-    results.add({ n: N, metric: "1 memory: RSS delta of the load", ts: tsRss / MB, wasm: (procMemory().rss - r1) / MB, unit: "MB" })
+    results.add({
+      n: N,
+      metric: "1 memory: loaded state (TS heap vs WASM in use + JS heap)",
+      ts: tsHeap / MB,
+      wasm: (b.inUse + wsHeap) / MB,
+      unit: "MB",
+    })
+    results.add({
+      n: N,
+      metric: "1 memory: WASM committed (linear memory)",
+      ts: tsHeap / MB,
+      wasm: b.committed / MB,
+      unit: "MB",
+    })
+    results.add({
+      n: N,
+      metric: "1 memory: RSS delta of the load",
+      ts: tsRss / MB,
+      wasm: (procMemory().rss - r1) / MB,
+      unit: "MB",
+    })
     ws = null
   }
 
   // ---- 2 classify, warm, nothing changed -----------------------------------------------------------
   const store = { countNodes: () => site.nodes.length, iterateNodes: () => site.nodes }
   const tsClassify = (prev) => {
-    const current = inc.currentNodeStates({ base: prev.queries, restored: true, changes: new Map(), store })
+    const current = inc.currentNodeStates({
+      base: prev.queries,
+      restored: true,
+      changes: new Map(),
+      store,
+    })
     const nextQueries = inc.createQueryState(SCHEMA_HASH, current.states, current.count)
     const cls = inc.classifyPages({
       pages: site.pages,
@@ -142,17 +190,51 @@ for (const n of SCALES) {
   const wsClsTrust = await time(() => wasmClassify("trust"))
   const wsClsDirs = await time(() => wasmClassify("dirs"))
   const wsClsStat = await time(() => wasmClassify("stat"))
-  results.add({ n: N, metric: "2 classify, nothing changed (WASM: dirs manifest = auto with sentinel)", ts: tsCls, wasm: wsClsDirs })
-  results.add({ n: N, metric: "2 classify, nothing changed (WASM: stat manifest = auto without sentinel)", ts: tsCls, wasm: wsClsStat })
-  results.add({ n: N, metric: "2 classify, nothing changed (WASM: recursive readdir listing)", ts: tsCls, wasm: wsCls })
-  results.add({ n: N, metric: "2 classify, nothing changed (WASM: trusted manifest, no fs)", ts: tsCls, wasm: wsClsTrust })
+  results.add({
+    n: N,
+    metric: "2 classify, nothing changed (WASM: dirs manifest = auto with sentinel)",
+    ts: tsCls,
+    wasm: wsClsDirs,
+  })
+  results.add({
+    n: N,
+    metric: "2 classify, nothing changed (WASM: stat manifest = auto without sentinel)",
+    ts: tsCls,
+    wasm: wsClsStat,
+  })
+  results.add({
+    n: N,
+    metric: "2 classify, nothing changed (WASM: recursive readdir listing)",
+    ts: tsCls,
+    wasm: wsCls,
+  })
+  results.add({
+    n: N,
+    metric: "2 classify, nothing changed (WASM: trusted manifest, no fs)",
+    ts: tsCls,
+    wasm: wsClsTrust,
+  })
   for (const m of ["listing", "dirs", "stat", "trust"]) {
     const check = wasmClassify(m)
-    if (check.dirty.length !== 0) throw new Error(`${m}: expected 0 dirty, got ${check.dirty.length}`)
+    if (check.dirty.length !== 0)
+      throw new Error(`${m}: expected 0 dirty, got ${check.dirty.length}`)
   }
   // classify parts on the WASM side (for the estimate)
-  results.add({ n: N, metric: "2a setPages (contextJson + batch + hashing)", ts: null, wasm: await time(() => { wsWarm.begin(SCHEMA_HASH); wsWarm.setPages(site.pages, componentQueries) }) })
-  results.add({ n: N, metric: "2b readdir listing of public/ alone", ts: null, wasm: await time(() => listOutputs(publicDir)) })
+  results.add({
+    n: N,
+    metric: "2a setPages (contextJson + batch + hashing)",
+    ts: null,
+    wasm: await time(() => {
+      wsWarm.begin(SCHEMA_HASH)
+      wsWarm.setPages(site.pages, componentQueries)
+    }),
+  })
+  results.add({
+    n: N,
+    metric: "2b readdir listing of public/ alone",
+    ts: null,
+    wasm: await time(() => listOutputs(publicDir)),
+  })
   results.add({
     n: N,
     metric: "2c existsSync ×2N alone (html + page-data)",
@@ -193,9 +275,28 @@ for (const n of SCALES) {
     const tsAll = heapUsed() - h0
     keep = null
     void keep
-    results.add({ n: N, metric: "6 memory: loaded + classified (TS heap vs WASM in use + JS shim heap)", ts: tsAll / MB, wasm: (b.inUse + wsJs) / MB, unit: "MB" })
-    results.add({ n: N, metric: "6 memory: WASM committed after classify", ts: tsAll / MB, wasm: b.committed / MB, unit: "MB" })
-    results.add({ n: N, metric: "6 memory: WASM breakdown nodes/prev/cur/buffers (+2 MiB scratch)", ts: null, wasm: (hb.nodes + hb.previous + hb.current + hb.buffers) / MB, unit: "MB", breakdown: hb })
+    results.add({
+      n: N,
+      metric: "6 memory: loaded + classified (TS heap vs WASM in use + JS shim heap)",
+      ts: tsAll / MB,
+      wasm: (b.inUse + wsJs) / MB,
+      unit: "MB",
+    })
+    results.add({
+      n: N,
+      metric: "6 memory: WASM committed after classify",
+      ts: tsAll / MB,
+      wasm: b.committed / MB,
+      unit: "MB",
+    })
+    results.add({
+      n: N,
+      metric: "6 memory: WASM breakdown nodes/prev/cur/buffers (+2 MiB scratch)",
+      ts: null,
+      wasm: (hb.nodes + hb.previous + hb.current + hb.buffers) / MB,
+      unit: "MB",
+      breakdown: hb,
+    })
   }
 
   // ---- 3 unchanged-HTML loop --------------------------------------------------------------------
@@ -228,12 +329,29 @@ for (const n of SCALES) {
     wsWarm.toRender(SSR_HASH)
     const tsT = await time(tsLoop)
     const wsT = await time(() => wsWarm.toRender(SSR_HASH))
-    if (wsWarm.toRender(SSR_HASH).render.length !== tsLoop().outdated.length) throw new Error("unchanged-html mismatch")
+    if (wsWarm.toRender(SSR_HASH).render.length !== tsLoop().outdated.length)
+      throw new Error("unchanged-html mismatch")
     // (the WASM side checks the outputs in classify, the TS loop here: compare 2 + 3 together)
-    results.add({ n: N, metric: "3 unchanged-HTML loop, nothing changed (WASM: output checks were done in classify)", ts: tsT, wasm: wsT })
+    results.add({
+      n: N,
+      metric: "3 unchanged-HTML loop, nothing changed (WASM: output checks were done in classify)",
+      ts: tsT,
+      wasm: wsT,
+    })
     const sum = (a, b) => ({ median: a.median + b.median, min: a.min + b.min, max: a.max + b.max })
-    results.add({ n: N, metric: "2+3 classify + unchanged-HTML loop (TS: 3N existsSync; WASM: dirs manifest)", ts: sum(tsCls, tsT), wasm: sum(wsClsDirs, wsT) })
-    results.add({ n: N, metric: "2+3 classify + unchanged-HTML loop (TS: 3N existsSync; WASM: stat manifest, 2N existsSync)", ts: sum(tsCls, tsT), wasm: sum(wsClsStat, wsT) })
+    results.add({
+      n: N,
+      metric: "2+3 classify + unchanged-HTML loop (TS: 3N existsSync; WASM: dirs manifest)",
+      ts: sum(tsCls, tsT),
+      wasm: sum(wsClsDirs, wsT),
+    })
+    results.add({
+      n: N,
+      metric:
+        "2+3 classify + unchanged-HTML loop (TS: 3N existsSync; WASM: stat manifest, 2N existsSync)",
+      ts: sum(tsCls, tsT),
+      wasm: sum(wsClsStat, wsT),
+    })
   }
 
   // ---- 4 worker record merge (cold build: every page queried) -------------------------------------
@@ -246,9 +364,15 @@ for (const n of SCALES) {
       const queries = records.slice(i, i + 50)
       const d = {}
       for (let k = i; k < Math.min(N, i + 50); k++) d[records[k][0]] = digests[k]
-      messages.push({ type: "batch", queries, render: { rendered: queries.length, skipped: 0, digests: d, errors: [] } })
+      messages.push({
+        type: "batch",
+        queries,
+        render: { rendered: queries.length, skipped: 0, digests: d, errors: [] },
+      })
     }
-    const queryHashes = new Map(site.pages.map((p) => [p.path, inc.pageQueryHash(p, componentQueries[p.componentPath])]))
+    const queryHashes = new Map(
+      site.pages.map((p) => [p.path, inc.pageQueryHash(p, componentQueries[p.componentPath])]),
+    )
     const tsMerge = () => {
       // query-workers.ts onMessage (per message) + done(), then build/index.ts
       const queries = new Map()
@@ -261,7 +385,8 @@ for (const n of SCALES) {
       }
       const res = { queries: [...queries.values()], render }
       const nextQueries = { pages: {} }
-      for (const [pagePath, r, nn, c] of res.queries) nextQueries.pages[pagePath] = { q: queryHashes.get(pagePath), r, n: nn, c }
+      for (const [pagePath, r, nn, c] of res.queries)
+        nextQueries.pages[pagePath] = { q: queryHashes.get(pagePath), r, n: nn, c }
       const nextState = { ssrHash: "", pages: {} }
       Object.assign(nextState.pages, res.render.digests)
       return { nextQueries, nextState }
@@ -298,16 +423,43 @@ for (const n of SCALES) {
       wsMerge()
     })
     const resetT = await time(reset)
-    results.add({ n: N, metric: "4 merge worker records, cold (TS: clone+merge; WASM: encode+transfer+addRecords+html digests)", ts: tsT, wasm: { median: wsT.median - resetT.median, min: wsT.min - resetT.median, max: wsT.max - resetT.median } })
-    results.add({ n: N, metric: "4a worker-side RecordEncoder alone", ts: null, wasm: await time(encodeAll) })
+    results.add({
+      n: N,
+      metric:
+        "4 merge worker records, cold (TS: clone+merge; WASM: encode+transfer+addRecords+html digests)",
+      ts: tsT,
+      wasm: {
+        median: wsT.median - resetT.median,
+        min: wsT.min - resetT.median,
+        max: wsT.max - resetT.median,
+      },
+    })
+    results.add({
+      n: N,
+      metric: "4a worker-side RecordEncoder alone",
+      ts: null,
+      wasm: await time(encodeAll),
+    })
     // memory of the merged state
     let h0 = heapUsed()
     let keep = tsMerge()
     const tsHeap = heapUsed() - h0
     keep = null
     void keep
-    results.add({ n: N, metric: "6 memory: merged records (TS nextQueries+nextState heap vs WASM in use)", ts: tsHeap / MB, wasm: ws.bytes().inUse / MB, unit: "MB" })
-    results.add({ n: N, metric: "6 memory: merged records (TS heap vs WASM committed linear memory)", ts: tsHeap / MB, wasm: ws.bytes().committed / MB, unit: "MB" })
+    results.add({
+      n: N,
+      metric: "6 memory: merged records (TS nextQueries+nextState heap vs WASM in use)",
+      ts: tsHeap / MB,
+      wasm: ws.bytes().inUse / MB,
+      unit: "MB",
+    })
+    results.add({
+      n: N,
+      metric: "6 memory: merged records (TS heap vs WASM committed linear memory)",
+      ts: tsHeap / MB,
+      wasm: ws.bytes().committed / MB,
+      unit: "MB",
+    })
   }
 
   // ---- 5 writing the state (nothing changed) ---------------------------------------------------------
@@ -330,14 +482,38 @@ for (const n of SCALES) {
     wasmClassify("dirs")
     wsWarm.toRender(SSR_HASH)
     await tsWriteSingle()
-    results.add({ n: N, metric: "5 write state (single)", ts: await time(tsWriteSingle), wasm: await time(() => wsWarm.save(cacheWasm, { generation: "gen-0", outputGeneration: "out-0" })) })
+    results.add({
+      n: N,
+      metric: "5 write state (single)",
+      ts: await time(tsWriteSingle),
+      wasm: await time(() =>
+        wsWarm.save(cacheWasm, { generation: "gen-0", outputGeneration: "out-0" }),
+      ),
+    })
     const states = Array.from({ length: RUNS + 1 }, fresh)
     await tsWritePart(states.pop())
     const tsP = await time((i) => tsWritePart(states[i]))
-    const wsP = await time(() => wsWarm.save(cacheWasmP, { layout: "partitioned", generation: "gen-0", outputGeneration: "out-0" }))
-    results.add({ n: N, metric: "5 write state (partitioned, nothing changed)", ts: tsP, wasm: wsP })
+    const wsP = await time(() =>
+      wsWarm.save(cacheWasmP, {
+        layout: "partitioned",
+        generation: "gen-0",
+        outputGeneration: "out-0",
+      }),
+    )
+    results.add({
+      n: N,
+      metric: "5 write state (partitioned, nothing changed)",
+      ts: tsP,
+      wasm: wsP,
+    })
   }
-  results.add({ n: N, metric: "6 process RSS at end of scale", ts: null, wasm: procMemory().rss / MB, unit: "MB" })
+  results.add({
+    n: N,
+    metric: "6 process RSS at end of scale",
+    ts: null,
+    wasm: procMemory().rss / MB,
+    unit: "MB",
+  })
   fs.rmSync(dir, { recursive: true, force: true })
   gc()
 }

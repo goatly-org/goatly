@@ -47,12 +47,21 @@ function randomString() {
   return String.fromCharCode.apply(null, codes)
 }
 
-const NAMESPACES = ["", "gatsby-source-api", "plugin-x", "default-site-plugin", "Post", "ünï©ødé 😀", "x".repeat(300)]
+const NAMESPACES = [
+  "",
+  "gatsby-source-api",
+  "plugin-x",
+  "default-site-plugin",
+  "Post",
+  "ünï©ødé 😀",
+  "x".repeat(300),
+]
 const failures = []
 let checks = 0
 function eq(what, got, want, input) {
   checks++
-  if (got !== want && failures.length < 20) failures.push({ what, got, want, input: String(input).slice(0, 80) })
+  if (got !== want && failures.length < 20)
+    failures.push({ what, got, want, input: String(input).slice(0, 80) })
 }
 
 // API-shaped names (what benchmark-api's gatsby-node.mjs hashes) and random names
@@ -66,14 +75,29 @@ while (names.length < COUNT) names.push(randomString())
 console.time("createNodeId")
 for (let i = 0; i < names.length; i++) {
   const ns = i % 4 === 0 ? NAMESPACES[int(NAMESPACES.length)] : ""
-  eq("createNodeId", h.createNodeId(names[i], ns), createNodeId(names[i], ns), `${names[i]} @ ${ns}`)
-  if (i % 5 === 0) eq("createNodeId memo", hm.createNodeId(names[i], ns), createNodeId(names[i], ns), names[i])
+  eq(
+    "createNodeId",
+    h.createNodeId(names[i], ns),
+    createNodeId(names[i], ns),
+    `${names[i]} @ ${ns}`,
+  )
+  if (i % 5 === 0)
+    eq("createNodeId memo", hm.createNodeId(names[i], ns), createNodeId(names[i], ns), names[i])
 }
-for (const id of [0, 1, 42, -7, 3.5, 1e21]) eq("createNodeId number", h.createNodeId(id), createNodeId(id), id)
+for (const id of [0, 1, 42, -7, 3.5, 1e21])
+  eq("createNodeId number", h.createNodeId(id), createNodeId(id), id)
 for (const bad of [null, undefined, {}]) {
   let a, b
-  try { h.createNodeId(bad) } catch (e) { a = e.message }
-  try { createNodeId(bad) } catch (e) { b = e.message }
+  try {
+    h.createNodeId(bad)
+  } catch (e) {
+    a = e.message
+  }
+  try {
+    createNodeId(bad)
+  } catch (e) {
+    b = e.message
+  }
   eq("createNodeId throws", a, b, bad)
 }
 console.timeEnd("createNodeId")
@@ -82,7 +106,8 @@ console.time("createNodeIds batch")
 for (const ns of NAMESPACES) {
   const slice = names.slice(0, 50_000)
   const got = h.createNodeIds(slice, ns)
-  for (let i = 0; i < slice.length; i++) eq("createNodeIds", got[i], createNodeId(slice[i], ns), slice[i])
+  for (let i = 0; i < slice.length; i++)
+    eq("createNodeIds", got[i], createNodeId(slice[i], ns), slice[i])
 }
 console.timeEnd("createNodeIds batch")
 
@@ -104,7 +129,8 @@ for (let i = 0; i < names.length; i++) {
 }
 eq("partitionHash 0 parts", h.partitionHash(), partitionHash(), "()")
 const batch = h.partitionHashes(names.slice(0, 200_000))
-for (let i = 0; i < batch.length; i++) eq("partitionHashes", batch[i], partitionHash(names[i]), names[i])
+for (let i = 0; i < batch.length; i++)
+  eq("partitionHashes", batch[i], partitionHash(names[i]), names[i])
 console.timeEnd("partitionHash")
 
 console.time("murmurhash")
@@ -126,12 +152,14 @@ for (let i = 0; i < 300_000; i++) {
 console.timeEnd("murmurhash")
 
 console.time("hashString")
-for (let i = 0; i < 200_000; i++) eq("hashString", h.hashString(names[i]), hashString(names[i]), names[i])
+for (let i = 0; i < 200_000; i++)
+  eq("hashString", h.hashString(names[i]), hashString(names[i]), names[i])
 let p = 0
 for await (const post of apiPosts(5000)) {
   const s = JSON.stringify(post)
   eq("hashString post", h.hashString(s), hashString(s), post.slug)
-  if (p++ < 100) eq("hashString big", h.hashString(s.repeat(30)), hashString(s.repeat(30)), post.slug)
+  if (p++ < 100)
+    eq("hashString big", h.hashString(s.repeat(30)), hashString(s.repeat(30)), post.slug)
 }
 console.timeEnd("hashString")
 
@@ -143,22 +171,33 @@ console.time("edge cases")
   const tail = names.slice(-60_000)
   for (const ns of ["", "gatsby-source-api", "ünï©ødé 😀"]) {
     const got = h.createNodeIds(tail, ns)
-    for (let i = 0; i < tail.length; i++) eq("createNodeIds random", got[i], createNodeId(tail[i], ns), tail[i])
+    for (let i = 0; i < tail.length; i++)
+      eq("createNodeIds random", got[i], createNodeId(tail[i], ns), tail[i])
   }
   // batch with numbers, empty strings and one name bigger than the scratch region
   const huge = "é".repeat(400_000) + "😀".repeat(100_000) // > 1 MiB utf8, > 1 MiB/3 units
   const mixed = [0, 1, 3.5, "", huge, "Post-1", "", huge.slice(0, 349_525), "x"]
   for (const ns of ["", "p"]) {
     const got = h.createNodeIds(mixed, ns)
-    for (let i = 0; i < mixed.length; i++) eq("createNodeIds mixed", got[i], createNodeId(mixed[i], ns), mixed[i])
+    for (let i = 0; i < mixed.length; i++)
+      eq("createNodeIds mixed", got[i], createNodeId(mixed[i], ns), mixed[i])
   }
   let a, b
-  try { h.createNodeIds([undefined]) } catch (e) { a = e.message }
-  try { createNodeId(undefined) } catch (e) { b = e.message }
+  try {
+    h.createNodeIds([undefined])
+  } catch (e) {
+    a = e.message
+  }
+  try {
+    createNodeId(undefined)
+  } catch (e) {
+    b = e.message
+  }
   eq("createNodeIds throws", a, b, "undefined")
   // the lg_alloc (> scratch) paths of every single-call function
   const bigAscii = "a".repeat((1 << 20) + 17)
-  const bigU16 = String.fromCharCode(0xd800) + "\u{1F600}".repeat(300_000) + String.fromCharCode(0xdfff)
+  const bigU16 =
+    String.fromCharCode(0xd800) + "\u{1F600}".repeat(300_000) + String.fromCharCode(0xdfff)
   for (const s of [huge, bigAscii, bigU16]) {
     eq("createNodeId huge", h.createNodeId(s, "ns"), createNodeId(s, "ns"), s.length)
     eq("createNodeId huge ''", h.createNodeId(s), createNodeId(s), s.length)
@@ -166,10 +205,20 @@ console.time("edge cases")
     eq("uuidv5 huge", h.uuidv5(s, UUID_NS[0]), uuidv5(s, UUID_NS[0]), s.length)
     eq("partitionHash huge", h.partitionHash(s), partitionHash(s), s.length)
     eq("partitionHash huge 2", h.partitionHash(s, s), partitionHash(s, s), s.length)
-    eq("partitionHashes huge", h.partitionHashes(["a", s, "b"]).join(), [partitionHash("a"), partitionHash(s), partitionHash("b")].join(), s.length)
+    eq(
+      "partitionHashes huge",
+      h.partitionHashes(["a", s, "b"]).join(),
+      [partitionHash("a"), partitionHash(s), partitionHash("b")].join(),
+      s.length,
+    )
     eq("murmurhash huge", h.murmurhash(s, 7), murmurhash(s, 7), s.length)
     eq("hashString huge", h.hashString(s), hashString(s), s.length)
-    eq("xxh3 huge str/bytes", h.xxh3_64Hex(s), h.xxh3_64Bytes(Buffer.from(s)).toString(16).padStart(16, "0"), s.length)
+    eq(
+      "xxh3 huge str/bytes",
+      h.xxh3_64Hex(s),
+      h.xxh3_64Bytes(Buffer.from(s)).toString(16).padStart(16, "0"),
+      s.length,
+    )
     eq("xxh3_128 huge str/bytes", h.xxh3_128Hex(s), h.xxh3_128BytesHex(Buffer.from(s)), s.length)
   }
   // memory growth between calls (another user of the instance allocates): views must refresh
@@ -180,23 +229,55 @@ console.time("edge cases")
     eq("after grow partitionHash", h.partitionHash(s), partitionHash(s), s)
     eq("after grow murmurhash", h.murmurhash(s, 1), murmurhash(s, 1), s)
   }
-  eq("after grow batch", h.createNodeIds(names.slice(0, 3000), "g").join(), names.slice(0, 3000).map((s) => createNodeId(s, "g")).join(), "batch")
+  eq(
+    "after grow batch",
+    h.createNodeIds(names.slice(0, 3000), "g").join(),
+    names
+      .slice(0, 3000)
+      .map((s) => createNodeId(s, "g"))
+      .join(),
+    "batch",
+  )
   h.x.lg_free(grow, 64 << 20)
   // the memo must be per namespace, and a number id shares the memo entry of its string
   const hm2 = new Hasher({ memo: true })
-  for (const ns of ["", "a", "b", ""]) for (const id of ["Post-1", 1, "1", "", "Post-1"]) eq("memo ns", hm2.createNodeId(id, ns), createNodeId(id, ns), `${id}@${ns}`)
+  for (const ns of ["", "a", "b", ""])
+    for (const id of ["Post-1", 1, "1", "", "Post-1"])
+      eq("memo ns", hm2.createNodeId(id, ns), createNodeId(id, ns), `${id}@${ns}`)
   // namespace defaults / odd types (TS: undefined -> ""; non-strings throw)
-  eq("ns undefined", h.createNodeId("Post-1", undefined), createNodeId("Post-1", undefined), "undefined ns")
+  eq(
+    "ns undefined",
+    h.createNodeId("Post-1", undefined),
+    createNodeId("Post-1", undefined),
+    "undefined ns",
+  )
   for (const badNs of [null, 5, {}]) {
-    let x = "no throw", y = "no throw"
-    try { x = h.createNodeId("Post-1", badNs) } catch { x = "throws" }
-    try { y = createNodeId("Post-1", badNs) } catch { y = "throws" }
+    let x = "no throw",
+      y = "no throw"
+    try {
+      x = h.createNodeId("Post-1", badNs)
+    } catch {
+      x = "throws"
+    }
+    try {
+      y = createNodeId("Post-1", badNs)
+    } catch {
+      y = "throws"
+    }
     eq("ns odd type", x, y, String(badNs))
   }
   // uuidv5 with an invalid namespace UUID
   let u1, u2
-  try { h.uuidv5("x", "not-a-uuid") } catch (e) { u1 = e.message }
-  try { uuidv5("x", "not-a-uuid") } catch (e) { u2 = e.message }
+  try {
+    h.uuidv5("x", "not-a-uuid")
+  } catch (e) {
+    u1 = e.message
+  }
+  try {
+    uuidv5("x", "not-a-uuid")
+  } catch (e) {
+    u2 = e.message
+  }
   eq("uuidv5 invalid ns", u1, u2, "not-a-uuid")
 }
 console.timeEnd("edge cases")

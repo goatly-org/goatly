@@ -101,15 +101,25 @@ async function inWorkers(kind, dir, count = 3) {
     }),
   )
   const t = performance.now()
-  const reports = await Promise.all(workers.map((w) => new Promise((resolve) => {
-    w.once("message", resolve)
-    w.postMessage("load")
-  })))
+  const reports = await Promise.all(
+    workers.map(
+      (w) =>
+        new Promise((resolve) => {
+          w.once("message", resolve)
+          w.postMessage("load")
+        }),
+    ),
+  )
   const wall = performance.now() - t
-  await Promise.all(workers.map((w) => new Promise((resolve) => {
-    w.once("exit", resolve)
-    w.postMessage("exit")
-  })))
+  await Promise.all(
+    workers.map(
+      (w) =>
+        new Promise((resolve) => {
+          w.once("exit", resolve)
+          w.postMessage("exit")
+        }),
+    ),
+  )
   return { wall, reports }
 }
 
@@ -117,7 +127,18 @@ const mb = (b) => b / 2 ** 20
 
 /** runs bench/node-index-mem.mjs in a fresh process (heap deltas free of this process' garbage) */
 function memProbe(kind, mode, posts, dir) {
-  const r = spawnSync(process.execPath, ["--expose-gc", fileURLToPath(new URL("./node-index-mem.mjs", import.meta.url)), kind, mode, String(posts), dir], { encoding: "utf8", maxBuffer: 1 << 24 })
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--expose-gc",
+      fileURLToPath(new URL("./node-index-mem.mjs", import.meta.url)),
+      kind,
+      mode,
+      String(posts),
+      dir,
+    ],
+    { encoding: "utf8", maxBuffer: 1 << 24 },
+  )
   if (r.status !== 0) throw new Error(`memory probe ${kind} ${mode} failed: ${r.stderr}`)
   return JSON.parse(r.stdout.trim().split("\n").at(-1))
 }
@@ -187,8 +208,22 @@ for (const pages of SCALES) {
       rm(dir)
     }
   })
-  results.add({ n: pages, nodes: N, metric: "ingest total (setNode+flush+bookkeeping)", ts: tIngest, wasm: wIngest, baseline: base })
-  results.add({ n: pages, nodes: N, metric: "ingest, TS datastore only (no bookkeeping) vs WASM total", ts: tsDsOnly, wasm: wIngest, baseline: base })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "ingest total (setNode+flush+bookkeeping)",
+    ts: tIngest,
+    wasm: wIngest,
+    baseline: base,
+  })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "ingest, TS datastore only (no bookkeeping) vs WASM total",
+    ts: tsDsOnly,
+    wasm: wIngest,
+    baseline: base,
+  })
   results.add({
     n: pages,
     nodes: N,
@@ -213,8 +248,23 @@ for (const pages of SCALES) {
   const wPersist = await time(() => ws.persist(), 1)
   const tsIndexBytes = fs.statSync(path.join(keep.ts.dir, "index")).size
   const wImageBytes = fs.statSync(path.join(keep.wasm.dir, "index.lgim")).size
-  results.add({ n: pages, nodes: N, metric: "persist (index snapshot / image)", ts: tPersist, wasm: wPersist, tsBytes: tsIndexBytes, wasmBytes: wImageBytes })
-  results.add({ n: pages, nodes: N, metric: "index file size", ts: mb(tsIndexBytes), wasm: mb(wImageBytes), unit: "MB" })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "persist (index snapshot / image)",
+    ts: tPersist,
+    wasm: wPersist,
+    tsBytes: tsIndexBytes,
+    wasmBytes: wImageBytes,
+  })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "index file size",
+    ts: mb(tsIndexBytes),
+    wasm: mb(wImageBytes),
+    unit: "MB",
+  })
 
   // ---- 5 random locate -----------------------------------------------------------------------
   const allIds = [...ds.inspect().ids()]
@@ -239,12 +289,26 @@ for (const pages of SCALES) {
     ws.idx.locateBatch(sample, offs, lens)
     sink += offs[0]
   }
-  locTs(), locW(), locWB()
+  ;(locTs(), locW(), locWB())
   const tLoc = await time(locTs)
   const wLoc = await time(locW)
   const wLocB = await time(locWB)
-  results.add({ n: pages, nodes: N, metric: "locate 100k random ids, ns/lookup (per id)", ts: (tLoc.median * 1e6) / 1e5, wasm: (wLoc.median * 1e6) / 1e5, unit: "ns" })
-  results.add({ n: pages, nodes: N, metric: "locate 100k random ids, ns/lookup (batched)", ts: (tLoc.median * 1e6) / 1e5, wasm: (wLocB.median * 1e6) / 1e5, unit: "ns" })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "locate 100k random ids, ns/lookup (per id)",
+    ts: (tLoc.median * 1e6) / 1e5,
+    wasm: (wLoc.median * 1e6) / 1e5,
+    unit: "ns",
+  })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "locate 100k random ids, ns/lookup (batched)",
+    ts: (tLoc.median * 1e6) / 1e5,
+    wasm: (wLocB.median * 1e6) / 1e5,
+    unit: "ns",
+  })
 
   // ---- 6 stale pass --------------------------------------------------------------------------
   const nextRun = new Set(allIds.filter(() => random() >= 0.01))
@@ -260,10 +324,16 @@ for (const pages of SCALES) {
   const wStaleRun = () => {
     for (const id of ws.idx.staleIds(none)) sink += ws.getNode(id) ? 1 : 0
   }
-  tsStaleRun(), wStaleRun()
+  ;(tsStaleRun(), wStaleRun())
   const tStale = await time(tsStaleRun)
   const wStale = await time(wStaleRun)
-  results.add({ n: pages, nodes: N, metric: "stale-node pass (1% untouched, getNode of the stale)", ts: tStale, wasm: wStale })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "stale-node pass (1% untouched, getNode of the stale)",
+    ts: tStale,
+    wasm: wStale,
+  })
 
   // ---- 7 getNodeIdsByType --------------------------------------------------------------------
   const tIds = await time(() => {
@@ -276,8 +346,20 @@ for (const pages of SCALES) {
   const wIdsCached = await time(() => {
     sink += ws.idx.getNodeIdsByType("Post").length
   })
-  results.add({ n: pages, nodes: N, metric: "getNodeIdsByType(Post) string[] (wasm: materialize)", ts: tIds, wasm: wIdsFirst })
-  results.add({ n: pages, nodes: N, metric: "getNodeIdsByType(Post) string[] (wasm: cached per tick)", ts: tIds, wasm: wIdsCached })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "getNodeIdsByType(Post) string[] (wasm: materialize)",
+    ts: tIds,
+    wasm: wIdsFirst,
+  })
+  results.add({
+    n: pages,
+    nodes: N,
+    metric: "getNodeIdsByType(Post) string[] (wasm: cached per tick)",
+    ts: tIds,
+    wasm: wIdsCached,
+  })
 
   ds.close()
   ws.close()
@@ -303,21 +385,68 @@ for (const pages of SCALES) {
       wl.load({ verify: true })
     })
     wl.close()
-    results.add({ n: pages, nodes: N, metric: "load index, main thread (wasm: incl. checksum)", ts: tLoad, wasm: wLoad })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "load index, main thread (wasm: incl. checksum)",
+      ts: tLoad,
+      wasm: wLoad,
+    })
     // memory of a loaded index (main thread, writer: with digests and owners), each side in a
     // fresh process (see bench/node-index-mem.mjs)
     const tm = memProbe("ts", "load", posts, tsDir)
     const wm = memProbe("wasm", "load", posts, wDir)
-    results.add({ n: pages, nodes: N, metric: "memory of a loaded index (main), MB", ts: mb(tm.heapDelta), wasm: mb(wm.heapDelta + wm.wasmInUse), unit: "MB", wasmJsHeap: mb(wm.heapDelta), wasmInUse: mb(wm.wasmInUse), wasmCommitted: mb(wm.wasmCommitted), rssDelta: { ts: mb(tm.rssDelta), wasm: mb(wm.rssDelta) } })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "memory of a loaded index (main), MB",
+      ts: mb(tm.heapDelta),
+      wasm: mb(wm.heapDelta + wm.wasmInUse),
+      unit: "MB",
+      wasmJsHeap: mb(wm.heapDelta),
+      wasmInUse: mb(wm.wasmInUse),
+      wasmCommitted: mb(wm.wasmCommitted),
+      rssDelta: { ts: mb(tm.rssDelta), wasm: mb(wm.rssDelta) },
+    })
     // (linear memory never shrinks: what the instance holds is its committed size, scratch, stack
     // and allocator slack included)
-    results.add({ n: pages, nodes: N, metric: "memory of a loaded index (main), WASM committed, MB", ts: mb(tm.heapDelta), wasm: mb(wm.heapDelta + wm.wasmCommitted), unit: "MB" })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "memory of a loaded index (main), WASM committed, MB",
+      ts: mb(tm.heapDelta),
+      wasm: mb(wm.heapDelta + wm.wasmCommitted),
+      unit: "MB",
+    })
     const tw = await inWorkers("ts", tsDir)
     const ww = await inWorkers("wasm", wDir)
     const avg = (r, k) => r.reports.reduce((s, x) => s + x[k], 0) / r.reports.length
-    results.add({ n: pages, nodes: N, metric: "load index in 3 workers at once (wall)", ts: tw.wall, wasm: ww.wall, tsPerWorker: avg(tw, "ms"), wasmPerWorker: avg(ww, "ms") })
-    results.add({ n: pages, nodes: N, metric: "memory of a loaded index per worker, MB", ts: mb(avg(tw, "heapDelta")), wasm: mb(avg(ww, "heapDelta") + avg(ww, "wasmInUse")), unit: "MB", wasmCommitted: mb(avg(ww, "wasmCommitted")) })
-    results.add({ n: pages, nodes: N, metric: "memory of a loaded index per worker, WASM committed, MB", ts: mb(avg(tw, "heapDelta")), wasm: mb(avg(ww, "heapDelta") + avg(ww, "wasmCommitted")), unit: "MB" })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "load index in 3 workers at once (wall)",
+      ts: tw.wall,
+      wasm: ww.wall,
+      tsPerWorker: avg(tw, "ms"),
+      wasmPerWorker: avg(ww, "ms"),
+    })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "memory of a loaded index per worker, MB",
+      ts: mb(avg(tw, "heapDelta")),
+      wasm: mb(avg(ww, "heapDelta") + avg(ww, "wasmInUse")),
+      unit: "MB",
+      wasmCommitted: mb(avg(ww, "wasmCommitted")),
+    })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "memory of a loaded index per worker, WASM committed, MB",
+      ts: mb(avg(tw, "heapDelta")),
+      wasm: mb(avg(ww, "heapDelta") + avg(ww, "wasmCommitted")),
+      unit: "MB",
+    })
   }
   rm(tsDir)
   rm(wDir)
@@ -343,8 +472,22 @@ for (const pages of SCALES) {
       wasmCommitted: mb(wm.wasmCommitted),
       bytesPerNode: { ts: tm.heapDelta / N, wasm: wasmLive / N },
     })
-    results.add({ n: pages, nodes: N, metric: "memory after ingest, WASM committed (heap delta + linear memory), MB", ts: mb(tm.heapDelta), wasm: mb(wm.heapDelta + wm.wasmCommitted), unit: "MB" })
-    results.add({ n: pages, nodes: N, metric: "RSS growth during the memory ingest, MB (noisy)", ts: mb(tm.rssDelta), wasm: mb(wm.rssDelta), unit: "MB" })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "memory after ingest, WASM committed (heap delta + linear memory), MB",
+      ts: mb(tm.heapDelta),
+      wasm: mb(wm.heapDelta + wm.wasmCommitted),
+      unit: "MB",
+    })
+    results.add({
+      n: pages,
+      nodes: N,
+      metric: "RSS growth during the memory ingest, MB (noisy)",
+      ts: mb(tm.rssDelta),
+      wasm: mb(wm.rssDelta),
+      unit: "MB",
+    })
   }
   nodes.length = 0
   gc()

@@ -111,7 +111,8 @@ export class SlimRowWriter {
       }
       row[key] = value
     }
-    if (omitted || opaque) row[META] = opaque ? (omitted ? { o: omitted, q: opaque } : { q: opaque }) : { o: omitted }
+    if (omitted || opaque)
+      row[META] = opaque ? (omitted ? { o: omitted, q: opaque } : { q: opaque }) : { o: omitted }
     const packed = this.packr.pack(row)
     const len = packed.length
     if (this.used + 8 + len > this.buf.length) this.flush()
@@ -304,7 +305,8 @@ export class WasmColumns {
     const key = `${type}::${JSON.stringify(filter ?? null)}::${JSON.stringify(sorts)}`
     let h = this.plans.get(key)
     if (h !== undefined) return h
-    if (typeof isRaw !== "function") throw new TypeError("WasmColumns.planFor: options.isRaw(path) is required")
+    if (typeof isRaw !== "function")
+      throw new TypeError("WasmColumns.planFor: options.isRaw(path) is required")
     h = this.compilePlan(type, filter, sorts, isLeaf, isRaw)
     this.plans.set(key, h)
     return h
@@ -406,7 +408,10 @@ export class WasmColumns {
     const u32 = this.core.u32
     const o = this.core.scratchOut >>> 2
     const ptr = u32[o + 1] >>> 2
-    return { totalCount: this.core.f64[(this.core.scratchOut >>> 3) + 2], positions: u32.slice(ptr, ptr + u32[o + 2]) }
+    return {
+      totalCount: this.core.f64[(this.core.scratchOut >>> 3) + 2],
+      positions: u32.slice(ptr, ptr + u32[o + 2]),
+    }
   }
 
   /**
@@ -439,7 +444,8 @@ export class WasmColumns {
    */
   distinct(h, path, skip = 0, limit, { isRaw } = {}) {
     if (h === FALLBACK) return undefined
-    if (typeof isRaw !== "function") throw new TypeError("WasmColumns.distinct: options.isRaw(path) is required")
+    if (typeof isRaw !== "function")
+      throw new TypeError("WasmColumns.distinct: options.isRaw(path) is required")
     if (!isRaw(typeof path === "string" ? path.split(".") : path)) return undefined
     let st
     for (;;) {
@@ -470,7 +476,8 @@ export class WasmColumns {
    */
   aggregate(h, path, kind, skip = 0, limit, { isRaw } = {}) {
     if (h === FALLBACK) return undefined
-    if (typeof isRaw !== "function") throw new TypeError("WasmColumns.aggregate: options.isRaw(path) is required")
+    if (typeof isRaw !== "function")
+      throw new TypeError("WasmColumns.aggregate: options.isRaw(path) is required")
     if (!isRaw(typeof path === "string" ? path.split(".") : path)) return undefined
     const k = { min: 0, max: 1, sum: 2 }[kind]
     let st

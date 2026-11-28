@@ -126,7 +126,10 @@ export class WasmNodeIndex {
   put(n) {
     const children = n.children?.length ? n.children : undefined
     // (worst case: utf8 is at most 3 bytes per UTF-16 unit)
-    let need = 40 + 3 * (n.id.length + (n.parent?.length ?? 0) + (n.digest?.length ?? 0)) + (n.fields ? 4 + 3 * n.fields.length : 0)
+    let need =
+      40 +
+      3 * (n.id.length + (n.parent?.length ?? 0) + (n.digest?.length ?? 0)) +
+      (n.fields ? 4 + 3 * n.fields.length : 0)
     if (children) for (const c of children) need += 2 + 3 * c.length
     if (this.batchCount >= PUT_BATCH || this.batchAt + need > SCRATCH) this.flushPuts()
     if (need > SCRATCH) return this.putLarge(n, need)
@@ -165,7 +168,11 @@ export class WasmNodeIndex {
     dv.setUint16(at + 4, (n.loc ? 1 : 0) | (n.fields !== undefined ? 2 : 0) | (many ? 4 : 0), true)
     dv.setUint16(at + 6, many ? 0xffff : kids, true)
     const counter = n.counter
-    dv.setUint32(at + 8, Number.isInteger(counter) && counter > 0 && counter < 2 ** 32 ? counter : 0, true)
+    dv.setUint32(
+      at + 8,
+      Number.isInteger(counter) && counter > 0 && counter < 2 ** 32 ? counter : 0,
+      true,
+    )
     at += 12
     if (many) {
       dv.setUint32(at, kids, true)
@@ -276,7 +283,8 @@ export class WasmNodeIndex {
       const end = this.packIds(ids, start, digests ?? new Array(ids.length).fill(null))
       this.x.ni_touch_batch(end - start, touch ? 1 : 0)
       this.views()
-      for (let i = start; i < end; i++) same[i] = (this.u8[this.out + ((i - start) >> 3)] >> ((i - start) & 7)) & 1
+      for (let i = start; i < end; i++)
+        same[i] = (this.u8[this.out + ((i - start) >> 3)] >> ((i - start) & 7)) & 1
       start = end
     }
     return same
@@ -328,7 +336,16 @@ export class WasmNodeIndex {
   readInfo() {
     const o = this.out >>> 2
     const u32 = this.u32
-    const loc = (this.loc ??= { ord: 0, flags: 0, type: 0, owner: 0, seg: 0, parent: 0, len: 0, off: 0 })
+    const loc = (this.loc ??= {
+      ord: 0,
+      flags: 0,
+      type: 0,
+      owner: 0,
+      seg: 0,
+      parent: 0,
+      len: 0,
+      off: 0,
+    })
     loc.ord = u32[o]
     loc.flags = u32[o + 1] & 0xffff
     loc.type = u32[o + 1] >>> 16
@@ -479,7 +496,9 @@ export class WasmNodeIndex {
     const out = []
     const max = SCRATCH >>> 2
     for (let start = 0; start < ords.length; start += max) {
-      const part = ords.subarray ? ords.subarray(start, start + max) : ords.slice(start, start + max)
+      const part = ords.subarray
+        ? ords.subarray(start, start + max)
+        : ords.slice(start, start + max)
       this.u32.set(part, this.in >>> 2)
       const ids = this.decodeIds(this.x.ni_ids_of(this.in, part.length) >>> 0)
       for (const id of ids) out.push(id)
@@ -526,7 +545,8 @@ export class WasmNodeIndex {
   staleIds(statefulOwners = new Set(), skipType = "SitePage") {
     this.flushPuts()
     const owners = this.x.ni_owner_count()
-    for (let i = 0; i < owners; i++) this.u8[this.in + i] = statefulOwners.has(this.ownerName(i)) ? 1 : 0
+    for (let i = 0; i < owners; i++)
+      this.u8[this.in + i] = statefulOwners.has(this.ownerName(i)) ? 1 : 0
     const skip = this.typeIndexes.get(skipType) ?? 0x10000
     const ptr = this.x.ni_stale(owners, skip) >>> 0
     this.views()
@@ -568,7 +588,8 @@ export class WasmNodeIndex {
   /** the image bytes (a view of the instance's output buffer: valid until the next call) */
   serializeImage(schemaHash = 0) {
     this.flushPuts()
-    const ptr = this.x.ni_serialize_image(schemaHash >>> 0, Math.floor(schemaHash / 2 ** 32) >>> 0) >>> 0
+    const ptr =
+      this.x.ni_serialize_image(schemaHash >>> 0, Math.floor(schemaHash / 2 ** 32) >>> 0) >>> 0
     this.views()
     return this.u8.subarray(ptr, ptr + this.outU32(0))
   }
@@ -579,7 +600,8 @@ export class WasmNodeIndex {
     const tmp = `${file}.${process.pid}.tmp`
     const fd = fs.openSync(tmp, "w")
     try {
-      for (let done = 0; done < bytes.length;) done += fs.writeSync(fd, bytes, done, bytes.length - done)
+      for (let done = 0; done < bytes.length;)
+        done += fs.writeSync(fd, bytes, done, bytes.length - done)
     } finally {
       fs.closeSync(fd)
     }

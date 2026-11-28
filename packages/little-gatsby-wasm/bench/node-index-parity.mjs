@@ -11,7 +11,9 @@ import { apiNodes, CHILD_OWNER, rng } from "./node-index-data.mjs"
 import { WasmLogStore } from "../src/node-index-store.mjs"
 
 const { LogFileDataStore } = await import(lg("node/datastore/logfile/index.js"))
-const { recordNodeChange, recordNodeDelete, takeNodeChanges, resetNodeChanges } = await import(lg("node/redux/node-changes.js"))
+const { recordNodeChange, recordNodeDelete, takeNodeChanges, resetNodeChanges } = await import(
+  lg("node/redux/node-changes.js")
+)
 
 const N = Number(opt("--n", 20000))
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-node-index-parity-"))
@@ -68,13 +70,16 @@ function compareStores(label, a, w) {
     for (const t of a.getTypes()) assert.deepEqual(w.getNodeIdsByType(t), a.getNodeIdsByType(t), t)
   })
   const ids = [...a.inspect().ids()]
-  check(`${label}: getNodeType / getNodeParent / getNodeDigest of ${ids.length} ids (+ unknown ids)`, () => {
-    for (const id of [...ids, "missing", "00000000-0000-0000-0000-000000000000"]) {
-      assert.equal(w.getNodeType(id), a.getNodeType(id), id)
-      assert.equal(w.getNodeParent(id), a.getNodeParent(id), id)
-      assert.equal(w.getNodeDigest(id), a.getNodeDigest(id), id)
-    }
-  })
+  check(
+    `${label}: getNodeType / getNodeParent / getNodeDigest of ${ids.length} ids (+ unknown ids)`,
+    () => {
+      for (const id of [...ids, "missing", "00000000-0000-0000-0000-000000000000"]) {
+        assert.equal(w.getNodeType(id), a.getNodeType(id), id)
+        assert.equal(w.getNodeParent(id), a.getNodeParent(id), id)
+        assert.equal(w.getNodeDigest(id), a.getNodeDigest(id), id)
+      }
+    },
+  )
   return ids
 }
 
@@ -98,7 +103,8 @@ function compareRecords(label, a, w, ids) {
     }
   })
   check(`${label}: decoded nodes equal`, () => {
-    for (const id of ids.filter((_, i) => i % 97 === 0)) assert.deepEqual(w.getNode(id), a.getNode(id), id)
+    for (const id of ids.filter((_, i) => i % 97 === 0))
+      assert.deepEqual(w.getNode(id), a.getNode(id), id)
   })
 }
 
@@ -109,7 +115,12 @@ check("digest compare (createNode's same-digest check)", () => {
   for (const id of ids) {
     const d = ts.getNodeDigest(id)
     assert.equal(ws.idx.digestEquals(id, d), true, id)
-    if (d) assert.equal(ws.idx.digestEquals(id, d.slice(0, -1) + (d.at(-1) === "0" ? "1" : "0")), false, id)
+    if (d)
+      assert.equal(
+        ws.idx.digestEquals(id, d.slice(0, -1) + (d.at(-1) === "0" ? "1" : "0")),
+        false,
+        id,
+      )
   }
   assert.equal(ws.idx.digestEquals("missing", null), false)
 })
@@ -122,7 +133,11 @@ const changed = []
 for (const post of posts) {
   const r = random()
   if (r < 0.01) {
-    const updated = { ...post, title: post.title + " (edited)", internal: { ...post.internal, contentDigest: post.internal.contentDigest.replace(/^./, "f") } }
+    const updated = {
+      ...post,
+      title: post.title + " (edited)",
+      internal: { ...post.internal, contentDigest: post.internal.contentDigest.replace(/^./, "f") },
+    }
     create(updated)
     changed.push(updated)
   } else if (r < 0.015) remove(post)
@@ -142,7 +157,8 @@ check("changedSince = nodeChanges (ids, deleted, types)", () => {
   const { ords, types, deleted } = ws.idx.changedSince(token)
   const mine = new Map()
   const wIds = ws.idx.idsOf(ords)
-  for (let i = 0; i < ords.length; i++) mine.set(wIds[i], deleted[i] ? null : ws.idx.typeName(types[i]))
+  for (let i = 0; i < ords.length; i++)
+    mine.set(wIds[i], deleted[i] ? null : ws.idx.typeName(types[i]))
   assert.equal(mine.size, tsChanges.size)
   for (const [id, state] of tsChanges) assert.equal(mine.get(id), state ? state[1] : null, id)
 })
@@ -195,7 +211,8 @@ for (const stateful of [new Set(), new Set([CHILD_OWNER])]) {
 // ---- image round trip + log frames + torn tails ---------------------------------------------
 await ts.persist()
 ws.persist()
-const snapshot = (w) => Object.fromEntries(w.idx.getTypes().map((t) => [t, w.getNodeIdsByType(t).slice()]))
+const snapshot = (w) =>
+  Object.fromEntries(w.idx.getTypes().map((t) => [t, w.getNodeIdsByType(t).slice()]))
 const states = [snapshot(ws)]
 check("image round trip (fresh WasmLogStore.load vs the writer)", () => {
   const r = new WasmLogStore({ dir: wDir, readonly: true })
@@ -205,7 +222,11 @@ check("image round trip (fresh WasmLogStore.load vs the writer)", () => {
 })
 for (let f = 0; f < 3; f++) {
   for (const post of posts.filter(() => random() < 0.003)) {
-    if (ts.getNodeType(post.id)) create({ ...post, internal: { ...post.internal, contentDigest: `frame${f}-${post.internal.contentDigest}` } })
+    if (ts.getNodeType(post.id))
+      create({
+        ...post,
+        internal: { ...post.internal, contentDigest: `frame${f}-${post.internal.contentDigest}` },
+      })
     else create(post)
   }
   for (const post of posts.filter(() => random() < 0.001)) if (ts.getNodeType(post.id)) remove(post)
@@ -257,7 +278,13 @@ check("writer after loading the image: delete, then puts (copy-on-write grows th
   const committed = w.idx.bytesCommitted()
   w.deleteNode({ id: victim })
   w.idx.clearTouched()
-  for (let i = 0; i < 50; i++) w.setNode({ id: `cow-${i}`, parent: null, children: [], internal: { type: "Post", contentDigest: `c${i}`, owner: "o" } })
+  for (let i = 0; i < 50; i++)
+    w.setNode({
+      id: `cow-${i}`,
+      parent: null,
+      children: [],
+      internal: { type: "Post", contentDigest: `c${i}`, owner: "o" },
+    })
   w.flush()
   assert.equal(w.getNodeType(victim), undefined)
   for (let i = 0; i < 50; i++) assert.equal(w.getNodeType(`cow-${i}`), "Post")
@@ -272,114 +299,177 @@ ws.close()
 
 // ---- edge cases: odd ids/digests/parents/owners, duplicates and deletes inside one batch, a
 // type emptied and refilled, then a writer that continues after loading its image --------------
-await check("edge cases vs LogFileDataStore (unicode, empty, null fields, in-batch dups, writer after load)", async () => {
-  const eTs = path.join(root, "edge-ts")
-  const eW = path.join(root, "edge-wasm")
-  let a = new LogFileDataStore({ dir: eTs })
-  let w = new WasmLogStore({ dir: eW })
-  const set = (n) => (a.setNode(n), w.setNode(n))
-  const del = (n) => (a.deleteNode(n), w.deleteNode(n))
-  const hex = "0123456789abcdef0123456789abcdef"
-  const mk = (id, type, internal = {}, extra = {}) => ({ id, children: [], parent: null, ...extra, internal: { type, contentDigest: hex, owner: "o", ...internal } })
-  const odd = [
-    mk("nöde-🚀-ünïcode", "Odd"),
-    mk("", "Odd", { contentDigest: "" }),
-    mk("ABCDEF01-2345-6789-ABCD-EF0123456789", "Odd", { contentDigest: hex.toUpperCase() }),
-    mk("abcdef01-2345-6789-abcd-ef0123456789", "Odd", { contentDigest: undefined }),
-    mk("abcdef01-2345-6789-abcd-ef012345678g", "Odd", { contentDigest: 42 }),
-    mk("x-parent-self", "Odd", { owner: undefined }, { parent: "x-parent-self" }),
-    mk("x-parent-num", "Odd", { owner: null }, { parent: 7 }),
-    mk("x-parent-empty", "Odd", { contentDigest: "not-hex-🙂" }, { parent: "" }),
-    mk("x-parent-uni", "Ödd", {}, { parent: "nöde-🚀-ünïcode" }),
-    mk("x-parent-unknown", "Ödd", {}, { parent: "gone-🙈" }),
-    mk("x-dup", "Odd", { contentDigest: "a" }),
-    mk("x-dup", "Odd", { contentDigest: "b" }),
-    mk("x-retype", "Odd"),
-    mk("x-retype", "Ödd"),
-    mk("x-del-pending", "Odd"),
-  ]
-  for (const n of odd) set(n)
-  del(mk("x-del-pending", "Odd"))
-  set(mk("x-del-pending", "Odd", { contentDigest: "again" }))
-  del(mk("never-existed", "Odd"))
-  // (a type emptied and filled again keeps its place in getTypes)
-  set(mk("solo", "Solo"))
-  await a.ready(), await w.ready()
-  del(mk("solo", "Solo"))
-  set(mk("after-solo", "Later"))
-  set(mk("solo", "Solo"))
-  await a.ready(), await w.ready()
-  const all = () => [...a.inspect().ids(), "never-existed", "gone-🙈", "x"]
-  const same = (label) => {
-    assert.deepEqual(w.idx.getTypes(), a.getTypes(), `${label}: types`)
-    assert.equal(w.idx.countNodes(), a.countNodes(), `${label}: count`)
-    for (const t of a.getTypes()) assert.deepEqual(w.getNodeIdsByType(t), a.getNodeIdsByType(t), `${label}: ${t}`)
-    for (const id of all()) {
-      assert.equal(w.getNodeType(id), a.getNodeType(id), `${label}: type of ${JSON.stringify(id)}`)
-      assert.equal(w.getNodeParent(id), a.getNodeParent(id), `${label}: parent of ${JSON.stringify(id)}`)
-      assert.equal(w.getNodeDigest(id), a.getNodeDigest(id), `${label}: digest of ${JSON.stringify(id)}`)
-      if (!a.readonly) assert.equal(w.idx.getNodeOwner(id), a.getNodeOwner(id), `${label}: owner of ${JSON.stringify(id)}`)
-      // createNode's check: getNodeDigest(id) === node.internal.contentDigest (for several digests)
-      for (const d of [a.getNodeDigest(id), undefined, "", hex, "b"])
-        assert.equal(w.idx.digestEquals(id, d), a.getNodeType(id) !== undefined && a.getNodeDigest(id) === d, `${label}: digestEquals(${JSON.stringify(id)}, ${d})`)
-      const info = a.getNodeType(id) !== undefined && a.inspect().record(id)
-      if (info) {
-        assert.equal(w.idx.locate(id), 1)
-        assert.equal(w.idx.loc.off, info.offset, `${label}: offset of ${JSON.stringify(id)}`)
-        assert.equal(w.idx.loc.len, info.size, `${label}: size of ${JSON.stringify(id)}`)
+await check(
+  "edge cases vs LogFileDataStore (unicode, empty, null fields, in-batch dups, writer after load)",
+  async () => {
+    const eTs = path.join(root, "edge-ts")
+    const eW = path.join(root, "edge-wasm")
+    let a = new LogFileDataStore({ dir: eTs })
+    let w = new WasmLogStore({ dir: eW })
+    const set = (n) => (a.setNode(n), w.setNode(n))
+    const del = (n) => (a.deleteNode(n), w.deleteNode(n))
+    const hex = "0123456789abcdef0123456789abcdef"
+    const mk = (id, type, internal = {}, extra = {}) => ({
+      id,
+      children: [],
+      parent: null,
+      ...extra,
+      internal: { type, contentDigest: hex, owner: "o", ...internal },
+    })
+    const odd = [
+      mk("nöde-🚀-ünïcode", "Odd"),
+      mk("", "Odd", { contentDigest: "" }),
+      mk("ABCDEF01-2345-6789-ABCD-EF0123456789", "Odd", { contentDigest: hex.toUpperCase() }),
+      mk("abcdef01-2345-6789-abcd-ef0123456789", "Odd", { contentDigest: undefined }),
+      mk("abcdef01-2345-6789-abcd-ef012345678g", "Odd", { contentDigest: 42 }),
+      mk("x-parent-self", "Odd", { owner: undefined }, { parent: "x-parent-self" }),
+      mk("x-parent-num", "Odd", { owner: null }, { parent: 7 }),
+      mk("x-parent-empty", "Odd", { contentDigest: "not-hex-🙂" }, { parent: "" }),
+      mk("x-parent-uni", "Ödd", {}, { parent: "nöde-🚀-ünïcode" }),
+      mk("x-parent-unknown", "Ödd", {}, { parent: "gone-🙈" }),
+      mk("x-dup", "Odd", { contentDigest: "a" }),
+      mk("x-dup", "Odd", { contentDigest: "b" }),
+      mk("x-retype", "Odd"),
+      mk("x-retype", "Ödd"),
+      mk("x-del-pending", "Odd"),
+    ]
+    for (const n of odd) set(n)
+    del(mk("x-del-pending", "Odd"))
+    set(mk("x-del-pending", "Odd", { contentDigest: "again" }))
+    del(mk("never-existed", "Odd"))
+    // (a type emptied and filled again keeps its place in getTypes)
+    set(mk("solo", "Solo"))
+    ;(await a.ready(), await w.ready())
+    del(mk("solo", "Solo"))
+    set(mk("after-solo", "Later"))
+    set(mk("solo", "Solo"))
+    ;(await a.ready(), await w.ready())
+    const all = () => [...a.inspect().ids(), "never-existed", "gone-🙈", "x"]
+    const same = (label) => {
+      assert.deepEqual(w.idx.getTypes(), a.getTypes(), `${label}: types`)
+      assert.equal(w.idx.countNodes(), a.countNodes(), `${label}: count`)
+      for (const t of a.getTypes())
+        assert.deepEqual(w.getNodeIdsByType(t), a.getNodeIdsByType(t), `${label}: ${t}`)
+      for (const id of all()) {
+        assert.equal(
+          w.getNodeType(id),
+          a.getNodeType(id),
+          `${label}: type of ${JSON.stringify(id)}`,
+        )
+        assert.equal(
+          w.getNodeParent(id),
+          a.getNodeParent(id),
+          `${label}: parent of ${JSON.stringify(id)}`,
+        )
+        assert.equal(
+          w.getNodeDigest(id),
+          a.getNodeDigest(id),
+          `${label}: digest of ${JSON.stringify(id)}`,
+        )
+        if (!a.readonly)
+          assert.equal(
+            w.idx.getNodeOwner(id),
+            a.getNodeOwner(id),
+            `${label}: owner of ${JSON.stringify(id)}`,
+          )
+        // createNode's check: getNodeDigest(id) === node.internal.contentDigest (for several digests)
+        for (const d of [a.getNodeDigest(id), undefined, "", hex, "b"])
+          assert.equal(
+            w.idx.digestEquals(id, d),
+            a.getNodeType(id) !== undefined && a.getNodeDigest(id) === d,
+            `${label}: digestEquals(${JSON.stringify(id)}, ${d})`,
+          )
+        const info = a.getNodeType(id) !== undefined && a.inspect().record(id)
+        if (info) {
+          assert.equal(w.idx.locate(id), 1)
+          assert.equal(w.idx.loc.off, info.offset, `${label}: offset of ${JSON.stringify(id)}`)
+          assert.equal(w.idx.loc.len, info.size, `${label}: size of ${JSON.stringify(id)}`)
+        }
       }
     }
-  }
-  same("edge ingest")
-  // a node larger than the 1 MiB scratch (70k children, 400 KB of fields): its own put buffer
-  {
-    const kids = Array.from({ length: 70_000 }, (_, i) => `kid-${i}-ü`)
-    const big = (last) => ({ ...mk("big-node", "Big"), children: [...kids.slice(0, -1), last], fields: { blob: "x".repeat(400_000) } })
-    const token = w.idx.mark()
-    set(big(kids.at(-1)))
-    set(mk("after-big", "Odd"))
-    await a.ready(), await w.ready()
-    const d1 = w.idx.changedSince(token)
-    const at = [...w.idx.idsOf(d1.ords)].indexOf("big-node")
-    assert.ok(at >= 0, "big node changed")
-    const t2 = w.idx.mark()
-    set(big("other-last-kid"))
-    await a.ready(), await w.ready()
-    const d2 = w.idx.changedSince(t2)
-    assert.notEqual(`${d1.digests[2 * at]}:${d1.digests[2 * at + 1]}`, `${d2.digests[0]}:${d2.digests[1]}`, "node digest sees the last child")
-    const t3 = w.idx.mark()
-    set(big(kids.at(-1)))
-    await a.ready(), await w.ready()
-    const d3 = w.idx.changedSince(t3)
-    assert.equal(`${d1.digests[2 * at]}:${d1.digests[2 * at + 1]}`, `${d3.digests[0]}:${d3.digests[1]}`, "same node, same digest")
-    same("edge big node")
-  }
-  await a.persist(), w.persist()
-  a.close(), w.close()
-  // the writer continues after loading the image (copy-on-write of image columns), then reloads
-  a = new LogFileDataStore({ dir: eTs })
-  w = new WasmLogStore({ dir: eW })
-  assert.ok(await a.load())
-  assert.ok(w.load())
-  same("edge loaded")
-  w.idx.clearTouched()
-  w.idx.touch(["x-dup", "nöde-🚀-ünïcode"])
-  del(mk("x-parent-uni", "Ödd"))
-  set(mk("new-after-load-ü", "Odd", {}, { parent: "x-dup" }))
-  set(mk("x-dup", "Odd", { contentDigest: "c" }))
-  for (let i = 0; i < 3000; i++) set(mk(`bulk-${i}`, "Bulk", { contentDigest: `d${i}` }, i % 7 ? {} : { parent: "nöde-🚀-ünïcode" }))
-  await a.ready(), await w.ready()
-  same("edge writer after load")
-  assert.deepEqual(w.idx.staleIds(), tsStale(a, new Set(["x-dup", "nöde-🚀-ünïcode", "new-after-load-ü", ...Array.from({ length: 3000 }, (_, i) => `bulk-${i}`)]), new Set()))
-  await a.persist(), w.persist()
-  a.close(), w.close()
-  a = new LogFileDataStore({ dir: eTs, readonly: true })
-  w = new WasmLogStore({ dir: eW, readonly: true })
-  assert.ok(await a.load())
-  assert.ok(w.load())
-  same("edge reloaded (image + log frame)")
-  a.close(), w.close()
-})
+    same("edge ingest")
+    // a node larger than the 1 MiB scratch (70k children, 400 KB of fields): its own put buffer
+    {
+      const kids = Array.from({ length: 70_000 }, (_, i) => `kid-${i}-ü`)
+      const big = (last) => ({
+        ...mk("big-node", "Big"),
+        children: [...kids.slice(0, -1), last],
+        fields: { blob: "x".repeat(400_000) },
+      })
+      const token = w.idx.mark()
+      set(big(kids.at(-1)))
+      set(mk("after-big", "Odd"))
+      ;(await a.ready(), await w.ready())
+      const d1 = w.idx.changedSince(token)
+      const at = [...w.idx.idsOf(d1.ords)].indexOf("big-node")
+      assert.ok(at >= 0, "big node changed")
+      const t2 = w.idx.mark()
+      set(big("other-last-kid"))
+      ;(await a.ready(), await w.ready())
+      const d2 = w.idx.changedSince(t2)
+      assert.notEqual(
+        `${d1.digests[2 * at]}:${d1.digests[2 * at + 1]}`,
+        `${d2.digests[0]}:${d2.digests[1]}`,
+        "node digest sees the last child",
+      )
+      const t3 = w.idx.mark()
+      set(big(kids.at(-1)))
+      ;(await a.ready(), await w.ready())
+      const d3 = w.idx.changedSince(t3)
+      assert.equal(
+        `${d1.digests[2 * at]}:${d1.digests[2 * at + 1]}`,
+        `${d3.digests[0]}:${d3.digests[1]}`,
+        "same node, same digest",
+      )
+      same("edge big node")
+    }
+    ;(await a.persist(), w.persist())
+    ;(a.close(), w.close())
+    // the writer continues after loading the image (copy-on-write of image columns), then reloads
+    a = new LogFileDataStore({ dir: eTs })
+    w = new WasmLogStore({ dir: eW })
+    assert.ok(await a.load())
+    assert.ok(w.load())
+    same("edge loaded")
+    w.idx.clearTouched()
+    w.idx.touch(["x-dup", "nöde-🚀-ünïcode"])
+    del(mk("x-parent-uni", "Ödd"))
+    set(mk("new-after-load-ü", "Odd", {}, { parent: "x-dup" }))
+    set(mk("x-dup", "Odd", { contentDigest: "c" }))
+    for (let i = 0; i < 3000; i++)
+      set(
+        mk(
+          `bulk-${i}`,
+          "Bulk",
+          { contentDigest: `d${i}` },
+          i % 7 ? {} : { parent: "nöde-🚀-ünïcode" },
+        ),
+      )
+    ;(await a.ready(), await w.ready())
+    same("edge writer after load")
+    assert.deepEqual(
+      w.idx.staleIds(),
+      tsStale(
+        a,
+        new Set([
+          "x-dup",
+          "nöde-🚀-ünïcode",
+          "new-after-load-ü",
+          ...Array.from({ length: 3000 }, (_, i) => `bulk-${i}`),
+        ]),
+        new Set(),
+      ),
+    )
+    ;(await a.persist(), w.persist())
+    ;(a.close(), w.close())
+    a = new LogFileDataStore({ dir: eTs, readonly: true })
+    w = new WasmLogStore({ dir: eW, readonly: true })
+    assert.ok(await a.load())
+    assert.ok(w.load())
+    same("edge reloaded (image + log frame)")
+    ;(a.close(), w.close())
+  },
+)
 
 fs.rmSync(root, { recursive: true, force: true })
 console.log(`\n${checks} checks passed, ${failures} failed`)

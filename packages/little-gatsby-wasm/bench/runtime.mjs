@@ -30,7 +30,9 @@ if (args.includes("--pss-child")) {
     const ptr = core.x.grow_test(pages)
     core.x.region_sum(ptr, pages * 65536)
     for (let i = 1; i <= 3; i++) {
-      const w = new Worker(workerFile, { workerData: { task: "pss", core: core.workerData(i), pages, ptr } })
+      const w = new Worker(workerFile, {
+        workerData: { task: "pss", core: core.workerData(i), pages, ptr },
+      })
       await new Promise((resolve, reject) => {
         w.on("message", (m) => (m.ready ? resolve() : m.error && reject(new Error(m.error))))
         w.on("error", reject)
@@ -41,7 +43,9 @@ if (args.includes("--pss-child")) {
     // (the same 3 workers without any region: the baseline cost of the threads)
     for (let i = 1; i <= 3; i++) {
       const core = loadCore()
-      const w = new Worker(workerFile, { workerData: { task: "pss", core: core.workerData(i), pages: 0 } })
+      const w = new Worker(workerFile, {
+        workerData: { task: "pss", core: core.workerData(i), pages: 0 },
+      })
       await new Promise((resolve) => w.on("message", (m) => m.ready && resolve()))
       workers.push(w)
     }
@@ -81,15 +85,27 @@ const shar = loadCore({ shared: true })
   const tsNs = await nsOp(() => {
     for (let i = 0; i < ITER; i++) sink += jsNoop()
   }, ITER)
-  for (const [name, core] of [["private", priv], ["shared", shar]]) {
+  for (const [name, core] of [
+    ["private", priv],
+    ["shared", shar],
+  ]) {
     const nop = core.x.lg_nop
     const wasmNs = await nsOp(() => {
       for (let i = 0; i < ITER; i++) sink += nop()
     }, ITER)
-    results.add({ n: 0, metric: `empty call (${name}; ts = JS function call)`, ts: tsNs, wasm: wasmNs, unit: "ns" })
+    results.add({
+      n: 0,
+      metric: `empty call (${name}; ts = JS function call)`,
+      ts: tsNs,
+      wasm: wasmNs,
+      unit: "ns",
+    })
   }
   // view refresh: the check when nothing grew, and the rebuild of the 4 views after a grow
-  for (const [name, core] of [["private", priv], ["shared", shar]]) {
+  for (const [name, core] of [
+    ["private", priv],
+    ["shared", shar],
+  ]) {
     const checkNs = await nsOp(() => {
       for (let i = 0; i < ITER; i++) core.refresh()
     }, ITER)
@@ -113,9 +129,27 @@ const shar = loadCore({ shared: true })
       }
       core.x.grow_free()
     }, G)
-    results.add({ n: 0, metric: `view refresh check, unchanged (${name})`, ts: null, wasm: checkNs, unit: "ns" })
-    results.add({ n: 0, metric: `view refresh after grow: rebuild 4 views (${name})`, ts: null, wasm: rebuildNs, unit: "ns" })
-    results.add({ n: 0, metric: `grow_test(16 pages = 1 MiB, filled) + refresh (${name}; grew ${grew}/${G * (RUNS + 1)})`, ts: null, wasm: growNs, unit: "ns" })
+    results.add({
+      n: 0,
+      metric: `view refresh check, unchanged (${name})`,
+      ts: null,
+      wasm: checkNs,
+      unit: "ns",
+    })
+    results.add({
+      n: 0,
+      metric: `view refresh after grow: rebuild 4 views (${name})`,
+      ts: null,
+      wasm: rebuildNs,
+      unit: "ns",
+    })
+    results.add({
+      n: 0,
+      metric: `grow_test(16 pages = 1 MiB, filled) + refresh (${name}; grew ${grew}/${G * (RUNS + 1)})`,
+      ts: null,
+      wasm: growNs,
+      unit: "ns",
+    })
   }
   globalThis.__sink = sink
 }
@@ -141,9 +175,27 @@ const shar = loadCore({ shared: true })
       rows.push(r)
     }
     const med = (k) => rows.map((r) => r[k]).sort((a, b) => a - b)[rows.length >> 1]
-    results.add({ n: 0, metric: `worker attach: instantiate the workerData Module (${name})`, ts: null, wasm: med("instantiateMs"), unit: "ms" })
-    results.add({ n: 0, metric: `worker attach: + stack/TLS setup, init, 2 MiB scratch (${name})`, ts: null, wasm: med("attachMs"), unit: "ms" })
-    results.add({ n: 0, metric: `worker: compile the bytes again (${name}; V8 reuses its in-process native module cache)`, ts: null, wasm: med("compileMs"), unit: "ms" })
+    results.add({
+      n: 0,
+      metric: `worker attach: instantiate the workerData Module (${name})`,
+      ts: null,
+      wasm: med("instantiateMs"),
+      unit: "ms",
+    })
+    results.add({
+      n: 0,
+      metric: `worker attach: + stack/TLS setup, init, 2 MiB scratch (${name})`,
+      ts: null,
+      wasm: med("attachMs"),
+      unit: "ms",
+    })
+    results.add({
+      n: 0,
+      metric: `worker: compile the bytes again (${name}; V8 reuses its in-process native module cache)`,
+      ts: null,
+      wasm: med("compileMs"),
+      unit: "ms",
+    })
   }
 }
 
@@ -165,31 +217,76 @@ const shar = loadCore({ shared: true })
   const I = 1_000_000
   // encodeInto(36 B)
   const ok1 = accept(() => enc.encodeInto(id, shared))
-  const e1 = await nsOp(() => { for (let i = 0; i < I; i++) enc.encodeInto(id, plain) }, I)
-  const e2 = ok1 ? await nsOp(() => { for (let i = 0; i < I; i++) enc.encodeInto(id, shared) }, I) : null
-  results.add({ n: 0, metric: `TextEncoder.encodeInto 36 B into a SAB view (accepted: ${ok1})`, ts: e1, wasm: e2, unit: "ns" })
+  const e1 = await nsOp(() => {
+    for (let i = 0; i < I; i++) enc.encodeInto(id, plain)
+  }, I)
+  const e2 = ok1
+    ? await nsOp(() => {
+        for (let i = 0; i < I; i++) enc.encodeInto(id, shared)
+      }, I)
+    : null
+  results.add({
+    n: 0,
+    metric: `TextEncoder.encodeInto 36 B into a SAB view (accepted: ${ok1})`,
+    ts: e1,
+    wasm: e2,
+    unit: "ns",
+  })
   // TextDecoder.decode(36 B) – shared view directly, or slice() + decode
   enc.encodeInto(id, plain)
   enc.encodeInto(id, shared)
   const ok2 = accept(() => dec.decode(shared.subarray(0, 36)))
-  const d1 = await nsOp(() => { for (let i = 0; i < I; i++) dec.decode(plain.subarray(0, 36)) }, I)
+  const d1 = await nsOp(() => {
+    for (let i = 0; i < I; i++) dec.decode(plain.subarray(0, 36))
+  }, I)
   const d2 = ok2
-    ? await nsOp(() => { for (let i = 0; i < I; i++) dec.decode(shared.subarray(0, 36)) }, I)
-    : await nsOp(() => { for (let i = 0; i < I; i++) dec.decode(shared.slice(0, 36)) }, I)
-  results.add({ n: 0, metric: `TextDecoder.decode 36 B from a SAB view (accepted: ${ok2}${ok2 ? "" : ", copy"})`, ts: d1, wasm: d2, unit: "ns" })
+    ? await nsOp(() => {
+        for (let i = 0; i < I; i++) dec.decode(shared.subarray(0, 36))
+      }, I)
+    : await nsOp(() => {
+        for (let i = 0; i < I; i++) dec.decode(shared.slice(0, 36))
+      }, I)
+  results.add({
+    n: 0,
+    metric: `TextDecoder.decode 36 B from a SAB view (accepted: ${ok2}${ok2 ? "" : ", copy"})`,
+    ts: d1,
+    wasm: d2,
+    unit: "ns",
+  })
   // fs.readSync of 1 MiB into a shared view
   const file = path.join(os.tmpdir(), `lg-runtime-bench-${process.pid}.bin`)
   fs.writeFileSync(file, Buffer.alloc(1 << 20, 7))
   const fd = fs.openSync(file, "r")
   const ok3 = accept(() => fs.readSync(fd, shared, 0, 1 << 20, 0))
   const R = 2000
-  const r1 = await nsOp(() => { for (let i = 0; i < R; i++) fs.readSync(fd, plain, 0, 1 << 20, 0) }, R)
-  const r2 = ok3 ? await nsOp(() => { for (let i = 0; i < R; i++) fs.readSync(fd, shared, 0, 1 << 20, 0) }, R) : null
+  const r1 = await nsOp(() => {
+    for (let i = 0; i < R; i++) fs.readSync(fd, plain, 0, 1 << 20, 0)
+  }, R)
+  const r2 = ok3
+    ? await nsOp(() => {
+        for (let i = 0; i < R; i++) fs.readSync(fd, shared, 0, 1 << 20, 0)
+      }, R)
+    : null
   fs.closeSync(fd)
   fs.rmSync(file)
-  results.add({ n: 0, metric: `fs.readSync 1 MiB into a SAB view (accepted: ${ok3}, read ok: ${ok3 && shared[12345] === 7})`, ts: r1 / 1000, wasm: r2 == null ? null : r2 / 1000, unit: "µs" })
+  results.add({
+    n: 0,
+    metric: `fs.readSync 1 MiB into a SAB view (accepted: ${ok3}, read ok: ${ok3 && shared[12345] === 7})`,
+    ts: r1 / 1000,
+    wasm: r2 == null ? null : r2 / 1000,
+    unit: "µs",
+  })
   // msgpackr unpack of a node-sized record (~1.5 KB) from a shared view vs a Buffer
-  const rec = { id, parent: null, children: [], internal: { type: "Post", contentDigest: "a".repeat(32), owner: "default-site-plugin" }, title: "x".repeat(60), slug: "y".repeat(40), tags: ["a", "b", "c"], body: "<p>".padEnd(1200, "z") }
+  const rec = {
+    id,
+    parent: null,
+    children: [],
+    internal: { type: "Post", contentDigest: "a".repeat(32), owner: "default-site-plugin" },
+    title: "x".repeat(60),
+    slug: "y".repeat(40),
+    tags: ["a", "b", "c"],
+    body: "<p>".padEnd(1200, "z"),
+  }
   const packed = pack(rec)
   const plainBuf = Buffer.from(packed)
   const sharedBuf = new Uint8Array(new SharedArrayBuffer(packed.length))
@@ -199,18 +296,33 @@ const shar = loadCore({ shared: true })
     ok4 = unpack(sharedBuf).id === id
   } catch {}
   const U = 200_000
-  const u1 = await nsOp(() => { for (let i = 0; i < U; i++) unpack(plainBuf) }, U)
+  const u1 = await nsOp(() => {
+    for (let i = 0; i < U; i++) unpack(plainBuf)
+  }, U)
   const u2 = ok4
-    ? await nsOp(() => { for (let i = 0; i < U; i++) unpack(sharedBuf) }, U)
-    : await nsOp(() => { for (let i = 0; i < U; i++) unpack(Buffer.from(sharedBuf)) }, U)
-  results.add({ n: 0, metric: `msgpackr unpack ${packed.length} B from a SAB view (accepted: ${ok4}${ok4 ? "" : ", copy"})`, ts: u1, wasm: u2, unit: "ns" })
+    ? await nsOp(() => {
+        for (let i = 0; i < U; i++) unpack(sharedBuf)
+      }, U)
+    : await nsOp(() => {
+        for (let i = 0; i < U; i++) unpack(Buffer.from(sharedBuf))
+      }, U)
+  results.add({
+    n: 0,
+    metric: `msgpackr unpack ${packed.length} B from a SAB view (accepted: ${ok4}${ok4 ? "" : ", copy"})`,
+    ts: u1,
+    wasm: u2,
+    unit: "ns",
+  })
 }
 
 // ---- per scale: the probe table vs a Map ------------------------------------------------------------
 for (const n of SCALES) {
   // (review fix: FRESH cores per scale – the shared ones above grew to ~200 MB in the grow tests,
   // so a committed delta measured on them was always 0 and hid the index's real footprint)
-  const scaleCores = [["private", loadCore()], ["shared", loadCore({ shared: true })]]
+  const scaleCores = [
+    ["private", loadCore()],
+    ["shared", loadCore({ shared: true })],
+  ]
   gc()
   const hIds = heapUsed()
   const ids = Array.from({ length: n }, (_, i) => createNodeId(`Post-${i}`))
@@ -245,7 +357,12 @@ for (const n of SCALES) {
     const wasmBytes = core.bytesInUse() - b0
     const committedDelta = core.bytesCommitted() - c0 // (before the timed rebuilds below)
     const buildWasm = await time(() => probeInsert(core, ids))
-    results.add({ n, metric: `id index build (${name}; Map.set vs encode+probe_hash_insert)`, ts: buildTs, wasm: buildWasm })
+    results.add({
+      n,
+      metric: `id index build (${name}; Map.set vs encode+probe_hash_insert)`,
+      ts: buildTs,
+      wasm: buildWasm,
+    })
     results.add({
       n,
       metric: `id index bytes (${name}; ts = Map heap delta, ids already alive; wasm = lg_bytes_in_use delta incl. id bytes + JS shim)`,
@@ -284,8 +401,22 @@ for (const n of SCALES) {
     const w2 = await nsOp(() => {
       for (let i = 0; i < n; i++) sink += fast(queries[i])
     }, n)
-    results.add({ n, metric: `lookup 1 id (${name}; Map.get vs encodeInto+probe_lookup, refresh check per call)`, ts: tsLookup, wasm: w1, unit: "ns", gate: "≤ 250 ns", pass: w1 <= 250 })
-    results.add({ n, metric: `lookup 1 id (${name}; view cached per batch)`, ts: tsLookup, wasm: w2, unit: "ns" })
+    results.add({
+      n,
+      metric: `lookup 1 id (${name}; Map.get vs encodeInto+probe_lookup, refresh check per call)`,
+      ts: tsLookup,
+      wasm: w1,
+      unit: "ns",
+      gate: "≤ 250 ns",
+      pass: w1 <= 250,
+    })
+    results.add({
+      n,
+      metric: `lookup 1 id (${name}; view cached per batch)`,
+      ts: tsLookup,
+      wasm: w2,
+      unit: "ns",
+    })
   }
 
   // 500-id batches: Map.get ×500 into a Float64Array vs encodeStrings + lookup_batch + read view
@@ -305,7 +436,13 @@ for (const n of SCALES) {
         }
       }, batches.length * B)
       const how = interleaved ? "Core.encodeStrings interleaved" : "columnar, one encodeInto"
-      results.add({ n, metric: `lookup_batch 500 ids, per id (${name}; ${how})`, ts: tsBatch, wasm: wBatch, unit: "ns" })
+      results.add({
+        n,
+        metric: `lookup_batch 500 ids, per id (${name}; ${how})`,
+        ts: tsBatch,
+        wasm: wBatch,
+        unit: "ns",
+      })
     }
   }
 
@@ -334,8 +471,20 @@ for (const n of SCALES) {
       }, reps)
       const unit = k === 20 ? "ns" : "µs"
       const f = k === 20 ? 1 : 1e-3
-      results.add({ n, metric: `result of ${k === n ? "n" : k} ids as Uint32Array view (${name}; ts = string[] build)`, ts: tsList * f, wasm: view * f, unit })
-      results.add({ n, metric: `result of ${k === n ? "n" : k} ids, view + ordinal->string map (${name})`, ts: tsList * f, wasm: mapped * f, unit })
+      results.add({
+        n,
+        metric: `result of ${k === n ? "n" : k} ids as Uint32Array view (${name}; ts = string[] build)`,
+        ts: tsList * f,
+        wasm: view * f,
+        unit,
+      })
+      results.add({
+        n,
+        metric: `result of ${k === n ? "n" : k} ids, view + ordinal->string map (${name})`,
+        ts: tsList * f,
+        wasm: mapped * f,
+        unit,
+      })
     }
   }
   globalThis.__sink = sink
@@ -347,16 +496,34 @@ for (const n of SCALES) {
 {
   const run = (mode) =>
     JSON.parse(
-      execFileSync(process.execPath, [path.join(here, "runtime.mjs"), "--pss-child", mode, "--region-mb", String(REGION_MB)], {
-        encoding: "utf8",
-        maxBuffer: 1 << 20,
-      }),
+      execFileSync(
+        process.execPath,
+        [path.join(here, "runtime.mjs"), "--pss-child", mode, "--region-mb", String(REGION_MB)],
+        {
+          encoding: "utf8",
+          maxBuffer: 1 << 20,
+        },
+      ),
     )
   const none = run("none")
   const p = run("private")
   const s = run("shared")
   const mb = (b) => b / 2 ** 20
-  results.add({ n: 0, metric: `PSS main + 3 workers, no region (baseline)`, ts: mb(none.mem.pss), wasm: mb(none.mem.pss), unit: "MB" })
-  results.add({ n: 0, metric: `PSS main + 3 workers, ${REGION_MB} MB region (ts = 4 private copies, wasm = 1 shared)`, ts: mb(p.mem.pss), wasm: mb(s.mem.pss), unit: "MB", rssPrivate: mb(p.mem.rss), rssShared: mb(s.mem.rss) })
+  results.add({
+    n: 0,
+    metric: `PSS main + 3 workers, no region (baseline)`,
+    ts: mb(none.mem.pss),
+    wasm: mb(none.mem.pss),
+    unit: "MB",
+  })
+  results.add({
+    n: 0,
+    metric: `PSS main + 3 workers, ${REGION_MB} MB region (ts = 4 private copies, wasm = 1 shared)`,
+    ts: mb(p.mem.pss),
+    wasm: mb(s.mem.pss),
+    unit: "MB",
+    rssPrivate: mb(p.mem.rss),
+    rssShared: mb(s.mem.rss),
+  })
 }
 console.log(`wrote ${path.relative(process.cwd(), results.file)}`)

@@ -6,6 +6,7 @@ import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
 import type { CacheLayout } from "../cache-layout"
 import { WorkerControl } from "./memory-governor"
+import type { WasmWorkerOptions } from "../wasm-data/host"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -37,6 +38,8 @@ export interface QueryWorkerData {
    * writes this worker's budget into it, the worker its heap
    */
   control?: SharedArrayBuffer
+  /** the WASM data side (LITTLE_GATSBY_WASM_DATA, see wasm-data/host.ts) */
+  wasmData?: WasmWorkerOptions
 }
 
 export interface WorkerRenderJob {
@@ -171,6 +174,8 @@ async function main(data: QueryWorkerData) {
       serializeDependencies,
     } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
+    const { WASM_BATCH, createWasmRunner } = await import("../wasm-data/worker")
+    const wasm = data.wasmData ? createWasmRunner(data.wasmData) : undefined
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
@@ -194,6 +199,7 @@ async function main(data: QueryWorkerData) {
     const publish = () => {
       if (!control) return
       Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
+      if (wasm) Atomics.store(control, WorkerControl.WASM, Math.round(wasm.threadBytes() / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -313,6 +319,77 @@ async function main(data: QueryWorkerData) {
       return { page, resultHash, resultJson }
     }
 
+    /**
+     * Runs the pages of `items` whose queries the WASM data side supports, WASM_BATCH per call,
+     * into `ran` (pages it can't answer stay unset: they run in JS). Verify mode: their queries
+     * run in JS, too, the JS result is used and a different WASM result is reported.
+     */
+    async function runWasm(items: WorkItem[], ran: Array<Item | undefined>, out: QueryOutput) {
+      /** the items handled here */
+      const done = new Set<number>()
+      const pending: Array<{ i: number; page: ReturnType<NonNullable<typeof wasm>["page"]> & {} }> =
+        []
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]!
+        if (item.resultHash !== undefined) continue
+        const index = data.componentQueries[item.page.componentPath]
+        if (index === undefined || deferrals.skip(index)) continue
+        const page = wasm!.page(item.page, index)
+        if (page) pending.push({ i, page })
+      }
+      for (let from = 0; from < pending.length; from += WASM_BATCH) {
+        const chunk = pending.slice(from, from + WASM_BATCH)
+        const results = wasm!.run(chunk.map((p) => p.page))
+        if (!results) break
+        for (let k = 0; k < chunk.length; k++) {
+          const r = results[k]!
+          if (r.status !== 0) continue
+          const { i } = chunk[k]!
+          done.add(i)
+          const item = items[i]!
+          const { page } = item
+          const resultJson =
+            page.context === undefined
+              ? `{"data":${r.data}}`
+              : `{"data":${r.data},"pageContext":${JSON.stringify(page.context)}}`
+          const resultHash = hashString(resultJson)
+          if (wasm!.verify) {
+            // (the JS result is the one used)
+            const js = queryOutput()
+            const result = await runQuery(page, js)
+            out.queries.push(...js.queries)
+            out.errors.push(...js.errors)
+            out.deferred.push(...js.deferred)
+            ran[i] = result && { ...result, previous: item.previous }
+            if (!result) continue
+            const record = js.queries[0]
+            const same =
+              !js.errors.length &&
+              result.resultJson === resultJson &&
+              record !== undefined &&
+              record[2].join("\n") === r.n.join("\n") &&
+              record[3].join("\n") === r.c.join("\n")
+            if (!same)
+              wasm!.mismatch({
+                path: page.path,
+                wasm: { resultJson, n: r.n, c: r.c },
+                js: {
+                  resultJson: result.resultJson,
+                  n: record?.[2],
+                  c: record?.[3],
+                  errors: js.errors.map((e) => e.message),
+                },
+              })
+            continue
+          }
+          out.queries.push([page.path, resultHash, r.n, r.c])
+          ran[i] = { page, resultHash, resultJson, previous: item.previous }
+        }
+        publish()
+      }
+      return done
+    }
+
     async function render(items: Item[], queryOut: QueryOutput): Promise<WorkerRenderResult> {
       const out = emptyResult()
       if (!job || !items.length) return out
@@ -423,10 +500,13 @@ async function main(data: QueryWorkerData) {
         const tQuery = clock()
         // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
         const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
+        // the pages the WASM data side answers (a batch per call), before the others
+        const done = wasm ? await runWasm(msg.items, ran, out) : undefined
         let next = 0
         const runNext = async () => {
           while (next < msg.items.length) {
             const i = next++
+            if (done?.has(i)) continue
             const item = msg.items[i]!
             if (item.resultHash !== undefined) {
               ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }

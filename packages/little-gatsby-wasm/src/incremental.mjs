@@ -156,12 +156,17 @@ export function listOutputs(publicDir) {
 /** utils/paths.ts generateHtmlPath relative to publicDir (copied from paths.ts:47-53, dir "") */
 function htmlFile(pagePath) {
   let outputFileName = pagePath.replace(/^(\/|\\)/, "")
-  if (path.extname(outputFileName) !== ".html") outputFileName = path.join(outputFileName, "index.html")
+  if (path.extname(outputFileName) !== ".html")
+    outputFileName = path.join(outputFileName, "index.html")
   return path.join("", outputFileName)
 }
 /** utils/paths.ts generatePageDataPath relative to publicDir (copied from paths.ts:60-66, dir "") */
 function pageDataFile(pagePath) {
-  return path.join("page-data", (pagePath === "/" ? "index" : pagePath).replace(/^\/|\/$/g, ""), "page-data.json")
+  return path.join(
+    "page-data",
+    (pagePath === "/" ? "index" : pagePath).replace(/^\/|\/$/g, ""),
+    "page-data.json",
+  )
 }
 
 export const SENTINEL = ".lg-output-generation"
@@ -302,7 +307,9 @@ export class WasmBuildState {
    */
   applyNodeChanges(changes, { full = false } = {}) {
     this.x.inc_nodes_begin(full ? 1 : 0)
-    const batch = new ScratchBatch(this.core, (len) => this.x.inc_add_node_changes(this.core.scratchIn, len))
+    const batch = new ScratchBatch(this.core, (len) =>
+      this.x.inc_add_node_changes(this.core.scratchIn, len),
+    )
     for (const [id, state] of changes) {
       if (state) {
         let type = this.types.get(state[1])
@@ -339,7 +346,11 @@ export class WasmBuildState {
     for (const page of pages)
       if (!comps.has(page.componentPath)) {
         comps.set(page.componentPath, comps.size)
-        compStrings.push(page.componentPath, page.componentChunkName, componentQueries[page.componentPath] ?? "")
+        compStrings.push(
+          page.componentPath,
+          page.componentChunkName,
+          componentQueries[page.componentPath] ?? "",
+        )
       }
     const len = this.core.encodeStrings(compStrings)
     this.x.inc_set_components(len)
@@ -453,7 +464,14 @@ export class WasmBuildState {
     return {
       dirty: this.core.u32s(out[0], n),
       reason: ALL_REASONS[out[2]],
-      reasons: { new: out[3], query: out[4], node: out[5], type: out[6], missing: out[7], weird: out[8] },
+      reasons: {
+        new: out[3],
+        query: out[4],
+        node: out[5],
+        type: out[6],
+        missing: out[7],
+        weird: out[8],
+      },
       clean: out[9],
       manifest: mode,
     }
@@ -509,7 +527,12 @@ export class WasmBuildState {
     for (let i = 0; i < n; i++) {
       const f = u8[off]
       const len = dv.getUint32(off + 1, true)
-      const entry = { path: this.core.str(off + 5, len), html: !!(f & 1), pageData: !!(f & 2), weird: !!(f & 4) }
+      const entry = {
+        path: this.core.str(off + 5, len),
+        html: !!(f & 1),
+        pageData: !!(f & 2),
+        weird: !!(f & 4),
+      }
       if (entry.weird) {
         // Rust could not decide (Node path normalization): build/index.ts:784-802 with the real
         // path functions over the current pages (only for sites with weird paths)
@@ -535,7 +558,10 @@ export class WasmBuildState {
    * before pages are rendered (dirty pages without results, no html digests, gone paths kept).
    * Returns { files, written, bytes }.
    */
-  save(cacheDir, { layout = "single", pending = false, generation = "", outputGeneration = "" } = {}) {
+  save(
+    cacheDir,
+    { layout = "single", pending = false, generation = "", outputGeneration = "" } = {},
+  ) {
     const len = this.core.encodeStrings([generation, outputGeneration])
     const count = this.x.inc_serialize(layout === "partitioned" ? 1 : 0, pending ? 1 : 0, len)
     const so = this.core.scratchOut
@@ -578,7 +604,8 @@ export class WasmBuildState {
       }
       writeAtomic(path.join(stateDir, "head.bin"), parts[parts.length - 1])
       if (!pending)
-        for (const e of existing) if (!listed.has(e)) fs.rmSync(path.join(stateDir, e), { force: true })
+        for (const e of existing)
+          if (!listed.has(e)) fs.rmSync(path.join(stateDir, e), { force: true })
     }
     this.x.inc_release_output()
     return { files: parts.length, written, bytes }
@@ -593,7 +620,11 @@ export class WasmBuildState {
   rows() {
     const n = this.x.inc_rows()
     const so = this.core.scratchOut >>> 2
-    return { ptr: this.core.u32[so], count: n, view: new DataView(this.core.u8.buffer, this.core.u32[so], n * 56) }
+    return {
+      ptr: this.core.u32[so],
+      count: n,
+      view: new DataView(this.core.u8.buffer, this.core.u32[so], n * 56),
+    }
   }
 
   /** byte breakdown {nodes, previous, current, buffers} */

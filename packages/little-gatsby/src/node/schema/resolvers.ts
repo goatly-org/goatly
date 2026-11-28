@@ -14,6 +14,7 @@ import {
   type RunQueryArgs,
 } from "./query-engine"
 import { rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
+import { tagResolver } from "./resolver-kinds"
 
 export interface PaginationArgs {
   skip?: number
@@ -70,6 +71,7 @@ export function findOneResolver(typeName: string) {
   ) {
     return found(await runQuery(query(args, info), { schema: info.schema, context }), context)
   }
+  tagResolver(resolveFindOne, { k: "findOne", type: typeName })
   // (a lookup by id answers without a promise)
   return withSyncVariant(
     resolveFindOne,
@@ -168,6 +170,10 @@ export function paginateIds(
 }
 
 export function findManyPaginatedResolver(typeName: string) {
+  return tagResolver(resolveFindManyOf(typeName), { k: "findMany", type: typeName })
+}
+
+function resolveFindManyOf(typeName: string) {
   return async function resolveFindMany(
     _source: unknown,
     args: { filter?: any; sort?: any; skip?: number; limit?: number },

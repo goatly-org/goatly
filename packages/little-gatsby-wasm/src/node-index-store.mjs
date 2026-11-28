@@ -14,14 +14,20 @@ import { isMainThread } from "node:worker_threads"
 import { WasmNodeIndex } from "./node-index.mjs"
 
 const lgDist = (rel) => new URL(`../../little-gatsby/dist/${rel}`, import.meta.url).href
-const { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } = await import(lgDist("node/datastore/codec.js"))
-const { writeRecord, encodedSize, dataStartAt } = await import(lgDist("node/datastore/logfile/record.js"))
+const { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } = await import(
+  lgDist("node/datastore/codec.js")
+)
+const { writeRecord, encodedSize, dataStartAt } = await import(
+  lgDist("node/datastore/logfile/record.js")
+)
 
 const FLUSH_EVERY = 1000
 const parentOf = (node) => (typeof node.parent === "string" && node.parent) || null
 const ownerOf = (node) => (typeof node.internal.owner === "string" ? node.internal.owner : "")
 const digestOf = (node) =>
-  typeof node.internal.contentDigest === "string" && node.internal.contentDigest ? node.internal.contentDigest : null
+  typeof node.internal.contentDigest === "string" && node.internal.contentDigest
+    ? node.internal.contentDigest
+    : null
 const newId = () => `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
 
 export class WasmLogStore {
@@ -95,7 +101,8 @@ export class WasmLogStore {
   appendWriteBuffer(used) {
     this.openForAppend()
     const start = this.fileEnd
-    for (let done = 0; done < used;) done += fs.writeSync(this.fd, this.writeBuffer, done, used - done, start + done)
+    for (let done = 0; done < used;)
+      done += fs.writeSync(this.fd, this.writeBuffer, done, used - done, start + done)
     this.fileEnd += used
     return start
   }
@@ -156,7 +163,12 @@ export class WasmLogStore {
       fs.rmSync(log, { force: true })
       this.logBytes = 0
     } else this.logBytes += this.idx.appendLogFrame(log)
-    const meta = { dataId: this.dataId, length: this.fileEnd, structures: this.structures, generation: this.idx.generation() }
+    const meta = {
+      dataId: this.dataId,
+      length: this.fileEnd,
+      structures: this.structures,
+      generation: this.idx.generation(),
+    }
     const tmp = path.join(this.dir, `index.meta.json.${process.pid}.tmp`)
     fs.writeFileSync(tmp, JSON.stringify(meta))
     fs.renameSync(tmp, path.join(this.dir, "index.meta.json"))
@@ -188,7 +200,8 @@ export class WasmLogStore {
     if (this.idx.locate(id) !== 1) return null
     const { off, len } = this.idx.loc
     if (len > this.readBuffer.length) this.readBuffer = Buffer.allocUnsafe(len)
-    for (let done = 0; done < len;) done += fs.readSync(this.fd, this.readBuffer, done, len - done, off + done)
+    for (let done = 0; done < len;)
+      done += fs.readSync(this.fd, this.readBuffer, done, len - done, off + done)
     return this.readBuffer.subarray(0, len)
   }
 

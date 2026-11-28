@@ -12,7 +12,10 @@ import { Worker } from "node:worker_threads"
 import { loadCore, probeInsert, makeLookup, lookupBatch } from "../src/runtime.mjs"
 import { lg, opt } from "./lib.mjs"
 
-const runtime = typeof process.versions.bun === "string" ? `bun-${process.versions.bun}` : `node-${process.version}`
+const runtime =
+  typeof process.versions.bun === "string"
+    ? `bun-${process.versions.bun}`
+    : `node-${process.version}`
 const N = Number(opt("--n", 400000))
 const workerFile = new URL("./runtime-worker.mjs", import.meta.url)
 const { createNodeId } = await import(lg("node/utils/create-node-id.js"))
@@ -35,7 +38,8 @@ function runWorker(data) {
 async function waitAcks(ctl, n, timeoutMs = 30000) {
   const end = Date.now() + timeoutMs
   while (Atomics.load(ctl, C.ACK) < n) {
-    if (Date.now() > end) throw new Error(`timeout waiting for ${n} acks (have ${Atomics.load(ctl, C.ACK)})`)
+    if (Date.now() > end)
+      throw new Error(`timeout waiting for ${n} acks (have ${Atomics.load(ctl, C.ACK)})`)
     await new Promise((r) => setTimeout(r, 1))
   }
 }
@@ -68,7 +72,11 @@ for (const shared of [false, true]) {
         const out = lookupBatch(core, queries.slice(i, i + 500), { interleaved })
         for (let j = 0; j < out.length; j++) if (out[j] !== expect[i + j]) badBatch++
       }
-    record(`1.probe_lookup.${name}`, bad === 0 && badBatch === 0, { checked: queries.length, bad, badBatch })
+    record(`1.probe_lookup.${name}`, bad === 0 && badBatch === 0, {
+      checked: queries.length,
+      bad,
+      badBatch,
+    })
   } catch (e) {
     record(`1.probe_lookup.${name}`, false, { error: String(e.message ?? e) })
   }
@@ -91,23 +99,57 @@ for (const shared of [false, true]) {
   try {
     const core = loadCore({ shared })
     const long = "L".repeat(5000)
-    const odd = ["é", "Post-ü-1", "😀-emoji", "lone-\ud800-surrogate", "lone-\ufffd-surrogate", "", "ascii",
-      "日本語のID", "a\ud83d", "\ude00b", "x\udc00", "dup", "dup", "é", long.slice(0, 4096), long]
+    const odd = [
+      "é",
+      "Post-ü-1",
+      "😀-emoji",
+      "lone-\ud800-surrogate",
+      "lone-\ufffd-surrogate",
+      "",
+      "ascii",
+      "日本語のID",
+      "a\ud83d",
+      "\ude00b",
+      "x\udc00",
+      "dup",
+      "dup",
+      "é",
+      long.slice(0, 4096),
+      long,
+    ]
     probeInsert(core, odd)
     const m = new Map()
     for (const s of odd) if (!m.has(s)) m.set(s, m.size) // (dense ordinals of distinct ids)
-    const probes = [...odd, "e", "Post-u-1", "lone-\ud801-surrogate", "a\ud83d\ude00b", "a", long + "x",
-      long.slice(0, 4097), "\ud800", "\udc00", "x\ud800"]
+    const probes = [
+      ...odd,
+      "e",
+      "Post-u-1",
+      "lone-\ud801-surrogate",
+      "a\ud83d\ude00b",
+      "a",
+      long + "x",
+      long.slice(0, 4097),
+      "\ud800",
+      "\udc00",
+      "x\ud800",
+    ]
     const want = probes.map((p) => m.get(p) ?? -1)
     const got = [...lookupBatch(core, probes)]
     const single = probes.map(makeLookup(core))
     const cached = probes.map(makeLookup(core, { refreshEachCall: false }))
     const empty = lookupBatch(core, []).length
     const eq = (a) => JSON.stringify(a) === JSON.stringify(want)
-    record(`1.probe_lookup.edge-cases-columnar.${name}`, eq(got) && eq(single) && eq(cached) && empty === 0 && core.x.probe_bytes() > 0, {
-      distinct: m.size, size: core.x.probe_hash_insert_cols(0), badBatch: got.filter((g, i) => g !== want[i]).length,
-      badSingle: single.filter((g, i) => g !== want[i]).length, badCached: cached.filter((g, i) => g !== want[i]).length,
-    })
+    record(
+      `1.probe_lookup.edge-cases-columnar.${name}`,
+      eq(got) && eq(single) && eq(cached) && empty === 0 && core.x.probe_bytes() > 0,
+      {
+        distinct: m.size,
+        size: core.x.probe_hash_insert_cols(0),
+        badBatch: got.filter((g, i) => g !== want[i]).length,
+        badSingle: single.filter((g, i) => g !== want[i]).length,
+        badCached: cached.filter((g, i) => g !== want[i]).length,
+      },
+    )
   } catch (e) {
     record(`1.probe_lookup.edge-cases-columnar.${name}`, false, { error: String(e.message ?? e) })
   }
@@ -119,11 +161,18 @@ if (cores.shared) {
     const sample = queries.filter((_, i) => i % 37 === 0)
     const core = cores.shared
     const data = core.workerData(1)
-    const r = await runWorker({ task: "probeRead", core: data, ids: sample, expect: sample.map((q) => map.get(q) ?? -1) }).done
+    const r = await runWorker({
+      task: "probeRead",
+      core: data,
+      ids: sample,
+      expect: sample.map((q) => map.get(q) ?? -1),
+    }).done
     core.releaseWorker(data)
     record("1.probe_lookup.shared-worker-reads-main-table", r.bad === 0, r)
   } catch (e) {
-    record("1.probe_lookup.shared-worker-reads-main-table", false, { error: String(e.message ?? e) })
+    record("1.probe_lookup.shared-worker-reads-main-table", false, {
+      error: String(e.message ?? e),
+    })
   }
 }
 
@@ -134,7 +183,16 @@ async function allocStress() {
   const before = core.bytesInUse()
   const slots = [1, 2, 3].map((s) => core.workerData(s))
   const per = 250000
-  const ws = slots.map((data, i) => runWorker({ task: "alloc", core: data, ctl: ctl.buffer, count: per, seed: 11 + i, tag: 0x41 + i }))
+  const ws = slots.map((data, i) =>
+    runWorker({
+      task: "alloc",
+      core: data,
+      ctl: ctl.buffer,
+      count: per,
+      seed: 11 + i,
+      tag: 0x41 + i,
+    }),
+  )
   await waitAcks(ctl, 3)
   setPhase(ctl, 1)
   const mainBad = core.x.alloc_stress(per, 7, 0x40)
@@ -155,7 +213,9 @@ async function growWhileReading() {
   const fixedPtr = core.x.grow_test(16)
   const slots = [1, 2, 3].map((s) => core.workerData(s))
   const pagesBefore = core.memory.buffer.byteLength / 65536
-  const ws = slots.map((data) => runWorker({ task: "growRead", core: data, ctl: ctl.buffer, fixedPtr, fixedLen: 16 * 65536 }))
+  const ws = slots.map((data) =>
+    runWorker({ task: "growRead", core: data, ctl: ctl.buffer, fixedPtr, fixedLen: 16 * 65536 }),
+  )
   await waitAcks(ctl, 3)
   // grow ~400 MB in 32 steps of 12.5 MB, publishing each new region
   let seq = 0
@@ -220,7 +280,11 @@ async function sealIsolation() {
     retiredLeft: x.retired_count(),
   })
 }
-for (const [name, fn] of [["2.alloc_stress.4-threads-1M", allocStress], ["2.grow-while-reading", growWhileReading], ["3.seal-isolation", sealIsolation]]) {
+for (const [name, fn] of [
+  ["2.alloc_stress.4-threads-1M", allocStress],
+  ["2.grow-while-reading", growWhileReading],
+  ["3.seal-isolation", sealIsolation],
+]) {
   try {
     await fn()
   } catch (e) {
@@ -228,9 +292,15 @@ for (const [name, fn] of [["2.alloc_stress.4-threads-1M", allocStress], ["2.grow
   }
 }
 
-const file = path.join(import.meta.dirname, "results", `runtime-parity-${runtime.split("-")[0]}.json`)
+const file = path.join(
+  import.meta.dirname,
+  "results",
+  `runtime-parity-${runtime.split("-")[0]}.json`,
+)
 fs.mkdirSync(path.dirname(file), { recursive: true })
 fs.writeFileSync(file, JSON.stringify(report, null, 1))
 const failed = Object.values(report.tests).filter((t) => !t.pass).length
-console.log(`${runtime}: ${Object.keys(report.tests).length - failed} passed, ${failed} failed -> ${path.relative(process.cwd(), file)}`)
+console.log(
+  `${runtime}: ${Object.keys(report.tests).length - failed} passed, ${failed} failed -> ${path.relative(process.cwd(), file)}`,
+)
 process.exit(failed ? 1 : 0)

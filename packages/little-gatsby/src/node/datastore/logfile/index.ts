@@ -1361,6 +1361,35 @@ export class LogFileDataStore implements DataStore {
     this.dropWindow()
   }
 
+  /**
+   * What the WASM data side (`wasm-data/host.ts`) ingests: every type with its index and its nodes'
+   * record addresses in insertion order, the shared record structures and the data file. Undefined
+   * when it can't read the store from the file alone: segmented, or nodes not persisted.
+   */
+  persistedImage():
+    | {
+        types: Array<{ name: string; index: number; addresses: Float64Array }>
+        structures: unknown[]
+        dataPath: string
+      }
+    | undefined {
+    if (this.segmented || this.dataId === undefined || this.pending.size) return undefined
+    const types: Array<{ name: string; index: number; addresses: Float64Array }> = []
+    for (const [name, ids] of this.byType) {
+      const index = this.typeIndexes.get(name)
+      if (index === undefined) return undefined
+      const addresses = new Float64Array(ids.size)
+      let i = 0
+      for (const id of ids) {
+        const address = this.addresses.get(id)
+        if (address === undefined || address < 0) return undefined
+        addresses[i++] = address
+      }
+      types.push({ name, index, addresses })
+    }
+    return { types, structures: [...this.structures], dataPath: this.dataFile(this.dataId) }
+  }
+
   /** restores the nodes of the last persist(). Returns true when nodes were restored. */
   async load(): Promise<boolean> {
     this.clear()

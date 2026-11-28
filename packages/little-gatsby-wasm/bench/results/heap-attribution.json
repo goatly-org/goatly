@@ -1,1154 +1,965 @@
 [
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-0-1795826241437.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "cold · main thread · end of createPages",
-  "heapMB": 183.2,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 28.9,
-    "labels": [
-     "LogFileDataStore.addresses 10.0",
-     "LogFileDataStore.digests 7.9",
-     "LogFileDataStore.owners 3.5",
-     "LogFileDataStore.byType 2.5",
-     "LogFileDataStore.changed 2.5",
-     "LogFileDataStore.appended 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 12.22,
-    "labels": [
-     "nodeChanges 12.2"
-    ]
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 29.65,
-    "labels": [
-     "lazyViewCache 29.6"
-    ]
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 40.99,
-    "labels": [
-     "state.pages 41.0"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 5.84,
-    "labels": [
-     "state.components 2.7",
-     "state.nodesTouched 2.5",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 15.530000000000001,
-    "labels": [
-     "NodeCache.old 14.9",
-     "NodeCache 0.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 5.33,
-    "labels": [
-     "Buffer 4.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.57,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 28.180000000000003
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-0-1795826259750.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "cold · main thread · page phase (15 s in)",
-  "heapMB": 165.37,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 23.9,
-    "labels": [
-     "LogFileDataStore.addresses 10.0",
-     "LogFileDataStore.digests 7.9",
-     "LogFileDataStore.owners 3.5",
-     "LogFileDataStore.byType 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 14.72,
-    "labels": [
-     "nextQueries.nodes 14.7"
-    ]
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 7.85,
-    "labels": [
-     "queryHashes 6.5",
-     "render.digests 1.3"
-    ]
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 41.64,
-    "labels": [
-     "state.pages 41.6"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 3.3400000000000003,
-    "labels": [
-     "state.components 2.7",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 10.56,
-    "labels": [
-     "queries 6.0",
-     "items 4.6"
-    ]
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 5.33,
-    "labels": [
-     "Buffer 4.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.34,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 41.69
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-1-1795826259792.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "cold · query worker 1 · page phase, post pages (15 s in)",
-  "heapMB": 45.4,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 13.82,
-    "labels": [
-     "LogFileDataStore.addresses 11.3",
-     "LogFileDataStore.byType 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 3.0399999999999996,
-    "labels": [
-     "NodeCache.old 3.0"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.33,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   }
-  ],
-  "otherMB": 26.200000000000003
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-1-1795826303126.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "cold · query worker 1 · end of page phase (list + tag pages)",
-  "heapMB": 226.55,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 13.82,
-    "labels": [
-     "LogFileDataStore.addresses 11.3",
-     "LogFileDataStore.byType 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 179.41,
-    "labels": [
-     "slimSets 149.8",
-     "lazyViewCache 29.6"
-    ]
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 4.8100000000000005,
-    "labels": [
-     "NodeCache.old 2.9",
-     "NodeCache.young 1.9"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.33,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   }
-  ],
-  "otherMB": 26.180000000000003
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-warm-snap-snap-16183-0-1795826323167.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "warm · main thread · after classify (run page queries, 0 queries)",
-  "heapMB": 210.23,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 26.82,
-    "labels": [
-     "LogFileDataStore.addresses 11.3",
-     "LogFileDataStore.digests 9.5",
-     "LogFileDataStore.owners 3.5",
-     "LogFileDataStore.byType 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 50.72,
-    "labels": [
-     "nextQueries.pages 30.9",
-     "nextQueries.nodes 19.8"
-    ]
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 15.600000000000001,
-    "labels": [
-     "previous.pages 9.1",
-     "queryHashes 6.5"
-    ]
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 42.55,
-    "labels": [
-     "state.pages 42.5"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 3.3400000000000003,
-    "labels": [
-     "state.components 2.7",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 15.51,
-    "labels": [
-     "NodeCache.old 14.9",
-     "NodeCache 0.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.6,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0",
-     "LogFileDataStore 0.6"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.55,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 36.55
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-warm-snap-snap-16183-0-1795826339181.json",
-  "scale": "100k",
-  "nodes": 95227,
-  "pages": 100003,
-  "when": "warm · main thread · finalize (writeQueryState in flight)",
-  "heapMB": 354.34,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 26.82,
-    "labels": [
-     "LogFileDataStore.addresses 11.3",
-     "LogFileDataStore.digests 9.5",
-     "LogFileDataStore.owners 3.5",
-     "LogFileDataStore.byType 2.5"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 50.72,
-    "labels": [
-     "nextQueries.pages 30.9",
-     "nextQueries.nodes 19.8"
-    ]
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 24.650000000000002,
-    "labels": [
-     "previous.pages 9.1",
-     "nextState.pages 9.1",
-     "queryHashes 6.5"
-    ]
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 42.55,
-    "labels": [
-     "state.pages 42.5"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 3.3400000000000003,
-    "labels": [
-     "state.components 2.7",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 15.51,
-    "labels": [
-     "NodeCache.old 14.9",
-     "NodeCache 0.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.6,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0",
-     "LogFileDataStore 0.6"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.34,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 171.81
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap-snap-15040-0-1795824815189.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "cold · main thread · end of createPages",
-  "heapMB": 541.21,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 115.6,
-    "labels": [
-     "LogFileDataStore.addresses 40.2",
-     "LogFileDataStore.digests 31.4",
-     "LogFileDataStore.owners 14.0",
-     "LogFileDataStore.byType 10.0",
-     "LogFileDataStore.changed 10.0",
-     "LogFileDataStore.appended 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 48.88,
-    "labels": [
-     "nodeChanges 48.9"
-    ]
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 121.53999999999999,
-    "labels": [
-     "lazyViewCache 118.6",
-     "ResultCache.entries 2.9"
-    ]
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 162.46,
-    "labels": [
-     "state.pages 162.5"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 21.310000000000002,
-    "labels": [
-     "state.components 10.6",
-     "state.nodesTouched 10.0",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 17.509999999999998,
-    "labels": [
-     "NodeCache.old 14.8",
-     "NodeCache.young 2.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 6.01,
-    "labels": [
-     "Buffer 4.0",
-     "Buffer 1.7"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.57,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 31.35
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap-snap-15040-1-1795824911419.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "cold · query worker 1 · page phase, post pages (58%)",
-  "heapMB": 84.93,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 55.29,
-    "labels": [
-     "LogFileDataStore.addresses 45.3",
-     "LogFileDataStore.byType 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 3.05,
-    "labels": [
-     "NodeCache.old 3.0"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.33,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   }
-  ],
-  "otherMB": 24.26
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap2-snap-15501-1-1795825545605.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "cold · query worker 1 · list pages begin (heap 319 MB)",
-  "heapMB": 208.48,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 55.29,
-    "labels": [
-     "LogFileDataStore.addresses 45.3",
-     "LogFileDataStore.byType 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 121.53999999999999,
-    "labels": [
-     "lazyViewCache 118.6",
-     "ResultCache.entries 2.9"
-    ]
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 4.04,
-    "labels": [
-     "NodeCache.old 3.0",
-     "NodeCache.young 1.1"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.33,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   }
-  ],
-  "otherMB": 25.3
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap3-snap-16547-1-1795826670658.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "cold · query worker 1 · end of page phase, list + tag pages (heap 522 MB)",
-  "heapMB": 371.42,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 55.29,
-    "labels": [
-     "LogFileDataStore.addresses 45.3",
-     "LogFileDataStore.byType 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 285.42,
-    "labels": [
-     "lazyViewCache 282.4",
-     "ResultCache.entries 3.0"
-    ]
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 3.73,
-    "labels": [
-     "NodeCache.old 2.9",
-     "NodeCache 0.8"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 2.33,
-    "labels": [
-     "Buffer 1.0",
-     "Buffer 1.0"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   }
-  ],
-  "otherMB": 24.66
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-warm-snap-snap-15677-0-1795825654747.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "warm · main thread · after classify (run page queries, 0 queries)",
-  "heapMB": 658.3,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 107.3,
-    "labels": [
-     "LogFileDataStore.addresses 45.3",
-     "LogFileDataStore.digests 38.0",
-     "LogFileDataStore.owners 14.0",
-     "LogFileDataStore.byType 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 202.91,
-    "labels": [
-     "nextQueries.pages 123.7",
-     "nextQueries.nodes 79.2"
-    ]
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 62.42,
-    "labels": [
-     "previous.pages 36.2",
-     "queryHashes 26.2"
-    ]
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 170.21,
-    "labels": [
-     "state.pages 170.2"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 11.31,
-    "labels": [
-     "state.components 10.6",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 17.509999999999998,
-    "labels": [
-     "NodeCache.old 14.8",
-     "NodeCache.young 2.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 5.640000000000001,
-    "labels": [
-     "Buffer 2.0",
-     "LogFileDataStore 1.9",
-     "Buffer 1.7"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.349999999999998,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 64.66000000000001
- },
- {
-  "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-warm-snap-snap-15677-0-1795825748421.json",
-  "scale": "400k",
-  "nodes": 380939,
-  "pages": 400001,
-  "when": "warm · main thread · end of build static HTML (before state writes)",
-  "heapMB": 666.67,
-  "cats": [
-   {
-    "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
-    "crate": "lg-node-index",
-    "MB": 107.3,
-    "labels": [
-     "LogFileDataStore.addresses 45.3",
-     "LogFileDataStore.digests 38.0",
-     "LogFileDataStore.owners 14.0",
-     "LogFileDataStore.byType 10.0"
-    ]
-   },
-   {
-    "name": "node-change digests (redux/node-changes nodeChanges)",
-    "crate": "lg-node-index / lg-incremental",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "query-engine slim sets / lazy views / result caches",
-    "crate": "lg-columns",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
-    "crate": "lg-incremental",
-    "MB": 202.91,
-    "labels": [
-     "nextQueries.pages 123.7",
-     "nextQueries.nodes 79.2"
-    ]
-   },
-   {
-    "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
-    "crate": "lg-incremental",
-    "MB": 98.63,
-    "labels": [
-     "previous.pages 36.2",
-     "nextState.pages 36.2",
-     "queryHashes 26.2"
-    ]
-   },
-   {
-    "name": "state.pages (page objects, context, paths)",
-    "crate": "stays JS",
-    "MB": 170.21,
-    "labels": [
-     "state.pages 170.2"
-    ]
-   },
-   {
-    "name": "other redux state (components, nodesTouched, …)",
-    "crate": "stays JS",
-    "MB": 11.31,
-    "labels": [
-     "state.components 10.6",
-     "state 0.7"
-    ]
-   },
-   {
-    "name": "NodeCache (decoded full nodes, msgpackr)",
-    "crate": "stays JS",
-    "MB": 17.509999999999998,
-    "labels": [
-     "NodeCache.old 14.8",
-     "NodeCache.young 2.7"
-    ]
-   },
-   {
-    "name": "page-phase queue (queries, items)",
-    "crate": "stays JS",
-    "MB": 0,
-    "labels": []
-   },
-   {
-    "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
-    "crate": "stays JS",
-    "MB": 5.640000000000001,
-    "labels": [
-     "Buffer 2.0",
-     "LogFileDataStore 1.9",
-     "Buffer 1.7"
-    ]
-   },
-   {
-    "name": "a dependency's WebAssembly.Memory (16 MB)",
-    "crate": "stays JS",
-    "MB": 16.349999999999998,
-    "labels": [
-     "Memory 16.1"
-    ]
-   }
-  ],
-  "otherMB": 36.83
- }
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-0-1795826241437.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "cold · main thread · end of createPages",
+    "heapMB": 183.2,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 28.9,
+        "labels": [
+          "LogFileDataStore.addresses 10.0",
+          "LogFileDataStore.digests 7.9",
+          "LogFileDataStore.owners 3.5",
+          "LogFileDataStore.byType 2.5",
+          "LogFileDataStore.changed 2.5",
+          "LogFileDataStore.appended 2.5"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 12.22,
+        "labels": ["nodeChanges 12.2"]
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 29.65,
+        "labels": ["lazyViewCache 29.6"]
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 40.99,
+        "labels": ["state.pages 41.0"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 5.84,
+        "labels": ["state.components 2.7", "state.nodesTouched 2.5", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 15.530000000000001,
+        "labels": ["NodeCache.old 14.9", "NodeCache 0.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 5.33,
+        "labels": ["Buffer 4.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.57,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 28.180000000000003
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-0-1795826259750.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "cold · main thread · page phase (15 s in)",
+    "heapMB": 165.37,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 23.9,
+        "labels": [
+          "LogFileDataStore.addresses 10.0",
+          "LogFileDataStore.digests 7.9",
+          "LogFileDataStore.owners 3.5",
+          "LogFileDataStore.byType 2.5"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 14.72,
+        "labels": ["nextQueries.nodes 14.7"]
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 7.85,
+        "labels": ["queryHashes 6.5", "render.digests 1.3"]
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 41.64,
+        "labels": ["state.pages 41.6"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 3.3400000000000003,
+        "labels": ["state.components 2.7", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 10.56,
+        "labels": ["queries 6.0", "items 4.6"]
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 5.33,
+        "labels": ["Buffer 4.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.34,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 41.69
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-1-1795826259792.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "cold · query worker 1 · page phase, post pages (15 s in)",
+    "heapMB": 45.4,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 13.82,
+        "labels": ["LogFileDataStore.addresses 11.3", "LogFileDataStore.byType 2.5"]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 3.0399999999999996,
+        "labels": ["NodeCache.old 3.0"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.33,
+        "labels": ["Buffer 1.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      }
+    ],
+    "otherMB": 26.200000000000003
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-cold-snap-snap-16131-1-1795826303126.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "cold · query worker 1 · end of page phase (list + tag pages)",
+    "heapMB": 226.55,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 13.82,
+        "labels": ["LogFileDataStore.addresses 11.3", "LogFileDataStore.byType 2.5"]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 179.41,
+        "labels": ["slimSets 149.8", "lazyViewCache 29.6"]
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 4.8100000000000005,
+        "labels": ["NodeCache.old 2.9", "NodeCache.young 1.9"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.33,
+        "labels": ["Buffer 1.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      }
+    ],
+    "otherMB": 26.180000000000003
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-warm-snap-snap-16183-0-1795826323167.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "warm · main thread · after classify (run page queries, 0 queries)",
+    "heapMB": 210.23,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 26.82,
+        "labels": [
+          "LogFileDataStore.addresses 11.3",
+          "LogFileDataStore.digests 9.5",
+          "LogFileDataStore.owners 3.5",
+          "LogFileDataStore.byType 2.5"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 50.72,
+        "labels": ["nextQueries.pages 30.9", "nextQueries.nodes 19.8"]
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 15.600000000000001,
+        "labels": ["previous.pages 9.1", "queryHashes 6.5"]
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 42.55,
+        "labels": ["state.pages 42.5"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 3.3400000000000003,
+        "labels": ["state.components 2.7", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 15.51,
+        "labels": ["NodeCache.old 14.9", "NodeCache 0.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.6,
+        "labels": ["Buffer 1.0", "Buffer 1.0", "LogFileDataStore 0.6"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.55,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 36.55
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-100k-warm-snap-snap-16183-0-1795826339181.json",
+    "scale": "100k",
+    "nodes": 95227,
+    "pages": 100003,
+    "when": "warm · main thread · finalize (writeQueryState in flight)",
+    "heapMB": 354.34,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 26.82,
+        "labels": [
+          "LogFileDataStore.addresses 11.3",
+          "LogFileDataStore.digests 9.5",
+          "LogFileDataStore.owners 3.5",
+          "LogFileDataStore.byType 2.5"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 50.72,
+        "labels": ["nextQueries.pages 30.9", "nextQueries.nodes 19.8"]
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 24.650000000000002,
+        "labels": ["previous.pages 9.1", "nextState.pages 9.1", "queryHashes 6.5"]
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 42.55,
+        "labels": ["state.pages 42.5"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 3.3400000000000003,
+        "labels": ["state.components 2.7", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 15.51,
+        "labels": ["NodeCache.old 14.9", "NodeCache 0.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.6,
+        "labels": ["Buffer 1.0", "Buffer 1.0", "LogFileDataStore 0.6"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.34,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 171.81
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap-snap-15040-0-1795824815189.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "cold · main thread · end of createPages",
+    "heapMB": 541.21,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 115.6,
+        "labels": [
+          "LogFileDataStore.addresses 40.2",
+          "LogFileDataStore.digests 31.4",
+          "LogFileDataStore.owners 14.0",
+          "LogFileDataStore.byType 10.0",
+          "LogFileDataStore.changed 10.0",
+          "LogFileDataStore.appended 10.0"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 48.88,
+        "labels": ["nodeChanges 48.9"]
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 121.53999999999999,
+        "labels": ["lazyViewCache 118.6", "ResultCache.entries 2.9"]
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 162.46,
+        "labels": ["state.pages 162.5"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 21.310000000000002,
+        "labels": ["state.components 10.6", "state.nodesTouched 10.0", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 17.509999999999998,
+        "labels": ["NodeCache.old 14.8", "NodeCache.young 2.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 6.01,
+        "labels": ["Buffer 4.0", "Buffer 1.7"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.57,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 31.35
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap-snap-15040-1-1795824911419.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "cold · query worker 1 · page phase, post pages (58%)",
+    "heapMB": 84.93,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 55.29,
+        "labels": ["LogFileDataStore.addresses 45.3", "LogFileDataStore.byType 10.0"]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 3.05,
+        "labels": ["NodeCache.old 3.0"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.33,
+        "labels": ["Buffer 1.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      }
+    ],
+    "otherMB": 24.26
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap2-snap-15501-1-1795825545605.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "cold · query worker 1 · list pages begin (heap 319 MB)",
+    "heapMB": 208.48,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 55.29,
+        "labels": ["LogFileDataStore.addresses 45.3", "LogFileDataStore.byType 10.0"]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 121.53999999999999,
+        "labels": ["lazyViewCache 118.6", "ResultCache.entries 2.9"]
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 4.04,
+        "labels": ["NodeCache.old 3.0", "NodeCache.young 1.1"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.33,
+        "labels": ["Buffer 1.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      }
+    ],
+    "otherMB": 25.3
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-cold-snap3-snap-16547-1-1795826670658.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "cold · query worker 1 · end of page phase, list + tag pages (heap 522 MB)",
+    "heapMB": 371.42,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 55.29,
+        "labels": ["LogFileDataStore.addresses 45.3", "LogFileDataStore.byType 10.0"]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 285.42,
+        "labels": ["lazyViewCache 282.4", "ResultCache.entries 3.0"]
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 3.73,
+        "labels": ["NodeCache.old 2.9", "NodeCache 0.8"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 2.33,
+        "labels": ["Buffer 1.0", "Buffer 1.0"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      }
+    ],
+    "otherMB": 24.66
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-warm-snap-snap-15677-0-1795825654747.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "warm · main thread · after classify (run page queries, 0 queries)",
+    "heapMB": 658.3,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 107.3,
+        "labels": [
+          "LogFileDataStore.addresses 45.3",
+          "LogFileDataStore.digests 38.0",
+          "LogFileDataStore.owners 14.0",
+          "LogFileDataStore.byType 10.0"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 202.91,
+        "labels": ["nextQueries.pages 123.7", "nextQueries.nodes 79.2"]
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 62.42,
+        "labels": ["previous.pages 36.2", "queryHashes 26.2"]
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 170.21,
+        "labels": ["state.pages 170.2"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 11.31,
+        "labels": ["state.components 10.6", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 17.509999999999998,
+        "labels": ["NodeCache.old 14.8", "NodeCache.young 2.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 5.640000000000001,
+        "labels": ["Buffer 2.0", "LogFileDataStore 1.9", "Buffer 1.7"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.349999999999998,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 64.66000000000001
+  },
+  {
+    "file": "/tmp/claude-0/-home-user-little-gatsby/c78be249-e467-5ef1-85c2-484134603e4b/scratchpad/heap/A-probe-api-400k-warm-snap-snap-15677-0-1795825748421.json",
+    "scale": "400k",
+    "nodes": 380939,
+    "pages": 400001,
+    "when": "warm · main thread · end of build static HTML (before state writes)",
+    "heapMB": 666.67,
+    "cats": [
+      {
+        "name": "logfile index Maps (addresses, byType, parents, digests, owners, changed/appended)",
+        "crate": "lg-node-index",
+        "MB": 107.3,
+        "labels": [
+          "LogFileDataStore.addresses 45.3",
+          "LogFileDataStore.digests 38.0",
+          "LogFileDataStore.owners 14.0",
+          "LogFileDataStore.byType 10.0"
+        ]
+      },
+      {
+        "name": "node-change digests (redux/node-changes nodeChanges)",
+        "crate": "lg-node-index / lg-incremental",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "query-engine slim sets / lazy views / result caches",
+        "crate": "lg-columns",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "QueryState (nextQueries.pages/.nodes: per-page deps, node → pages)",
+        "crate": "lg-incremental",
+        "MB": 202.91,
+        "labels": ["nextQueries.pages 123.7", "nextQueries.nodes 79.2"]
+      },
+      {
+        "name": "HtmlState (previous.pages, nextState.pages) + queryHashes",
+        "crate": "lg-incremental",
+        "MB": 98.63,
+        "labels": ["previous.pages 36.2", "nextState.pages 36.2", "queryHashes 26.2"]
+      },
+      {
+        "name": "state.pages (page objects, context, paths)",
+        "crate": "stays JS",
+        "MB": 170.21,
+        "labels": ["state.pages 170.2"]
+      },
+      {
+        "name": "other redux state (components, nodesTouched, …)",
+        "crate": "stays JS",
+        "MB": 11.31,
+        "labels": ["state.components 10.6", "state 0.7"]
+      },
+      {
+        "name": "NodeCache (decoded full nodes, msgpackr)",
+        "crate": "stays JS",
+        "MB": 17.509999999999998,
+        "labels": ["NodeCache.old 14.8", "NodeCache.young 2.7"]
+      },
+      {
+        "name": "page-phase queue (queries, items)",
+        "crate": "stays JS",
+        "MB": 0,
+        "labels": []
+      },
+      {
+        "name": "logfile I/O buffers (Buffer: writeBuffer, pendingBytes, window)",
+        "crate": "stays JS",
+        "MB": 5.640000000000001,
+        "labels": ["Buffer 2.0", "LogFileDataStore 1.9", "Buffer 1.7"]
+      },
+      {
+        "name": "a dependency's WebAssembly.Memory (16 MB)",
+        "crate": "stays JS",
+        "MB": 16.349999999999998,
+        "labels": ["Memory 16.1"]
+      }
+    ],
+    "otherMB": 36.83
+  }
 ]

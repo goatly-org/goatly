@@ -128,7 +128,11 @@ function readStrings() {
       j++
     }
     const raw = buf.subarray(i, j + 1)
-    out.push(raw.indexOf(92) === -1 ? raw.toString("utf8", 1, raw.length - 1) : JSON.parse(raw.toString("utf8")))
+    out.push(
+      raw.indexOf(92) === -1
+        ? raw.toString("utf8", 1, raw.length - 1)
+        : JSON.parse(raw.toString("utf8")),
+    )
     i = j + 1
   }
 }
@@ -307,7 +311,9 @@ let unreachableSize = 0
 for (let v = 0; v < N; v++) if (semi[v] === UNSET) unreachableSize += selfSize[v]
 let totalSelf = 0
 for (let v = 0; v < N; v++) totalSelf += selfSize[v]
-log(`retained sizes: root ${(retained[0] / 1048576).toFixed(1)} MB, all self ${(totalSelf / 1048576).toFixed(1)} MB`)
+log(
+  `retained sizes: root ${(retained[0] / 1048576).toFixed(1)} MB, all self ${(totalSelf / 1048576).toFixed(1)} MB`,
+)
 
 // ---- class keys -------------------------------------------------------------------------------------
 const classIds = new Map()
@@ -317,7 +323,11 @@ function classKey(v) {
   const t = NT(v)
   if (t === "object" || t === "closure" || t === "native" || t === "synthetic") {
     const n = nameOf(v)
-    return t === "closure" ? `(closure) ${n}` : t === "native" ? `(native) ${n.length > 60 ? n.slice(0, 60) : n}` : n
+    return t === "closure"
+      ? `(closure) ${n}`
+      : t === "native"
+        ? `(native) ${n.length > 60 ? n.slice(0, 60) : n}`
+        : n
   }
   if (t === "string" || t === "concatenated string" || t === "sliced string") return `(${t})`
   if (t === "array" || t === "hidden" || t === "code" || t === "object shape") {
@@ -427,11 +437,19 @@ const MB = (b) => +(b / 1048576).toFixed(2)
 const tree = []
 function walk(v, depth) {
   const kids = []
-  for (let p = childStart[v]; p < childStart[v + 1]; p++) if (retained[children[p]] >= treeMin) kids.push(children[p])
+  for (let p = childStart[v]; p < childStart[v + 1]; p++)
+    if (retained[children[p]] >= treeMin) kids.push(children[p])
   kids.sort((a, b) => retained[b] - retained[a])
   for (const k of kids) {
     // the children below the threshold summed
-    tree.push({ depth, node: k, retainedMB: MB(retained[k]), selfMB: MB(selfSize[k]), what: describe(k), path: pathOf(k) })
+    tree.push({
+      depth,
+      node: k,
+      retainedMB: MB(retained[k]),
+      selfMB: MB(selfSize[k]),
+      what: describe(k),
+      path: pathOf(k),
+    })
     if (depth < 12) walk(k, depth + 1)
   }
 }
@@ -450,19 +468,37 @@ for (let v = 0; v < N; v++) {
     const w = eTo(e)
     if (retained[w] < 65536) continue
     // size (entries) of a Map/Set: "table" hidden array length is not exposed; give its self size
-    props.push({ prop: eName(e), what: describe(w), retainedMB: MB(retained[w]), dominatedByHolder: idom[w] === v, idom: idom[w] === v ? undefined : describe(idom[w]) })
+    props.push({
+      prop: eName(e),
+      what: describe(w),
+      retainedMB: MB(retained[w]),
+      dominatedByHolder: idom[w] === v,
+      idom: idom[w] === v ? undefined : describe(idom[w]),
+    })
   }
   props.sort((a, b) => b.retainedMB - a.retainedMB)
   const own = props.filter((p) => p.dominatedByHolder).reduce((a, p) => a + p.retainedMB, 0)
-  holders.push({ class: n, node: v, retainedMB: MB(retained[v]), sharedRemainderMB: +(MB(retained[v]) - own).toFixed(2), path: pathOf(v), props })
+  holders.push({
+    class: n,
+    node: v,
+    retainedMB: MB(retained[v]),
+    sharedRemainderMB: +(MB(retained[v]) - own).toFixed(2),
+    path: pathOf(v),
+    props,
+  })
 }
 holders.sort((a, b) => b.retainedMB - a.retainedMB)
 
 const classes = []
-for (let c = 0; c < C; c++) classes.push({ class: classNames[c], count: cCount[c], selfMB: MB(cSelf[c]), retainedMB: MB(cRetained[c]) })
+for (let c = 0; c < C; c++)
+  classes.push({
+    class: classNames[c],
+    count: cCount[c],
+    selfMB: MB(cSelf[c]),
+    retainedMB: MB(cRetained[c]),
+  })
 const bySelf = [...classes].sort((a, b) => b.selfMB - a.selfMB).slice(0, topN)
 const byRetained = [...classes].sort((a, b) => b.retainedMB - a.retainedMB).slice(0, topN)
-
 
 // ---- ownership attribution (shared strings/objects assigned once, by priority) ---------------------
 // Candidate structures: every module/closure context variable whose target retains >= 1 MB or is a
@@ -477,12 +513,15 @@ const nameIdx = (n) => nodes[n * NF + nf.name]
 const isContext = (n) => nameOf(n) === "system / Context"
 const tableSelf = (n) => {
   // a Map/Set's hash table (edge "table")
-  for (let e = firstEdge[n]; e < firstEdge[n + 1]; e++) if (eName(e) === "table") return selfSize[eTo(e)]
+  for (let e = firstEdge[n]; e < firstEdge[n + 1]; e++)
+    if (eName(e) === "table") return selfSize[eTo(e)]
   return 0
 }
 const stopNode = (n) => {
   const t = NT(n)
-  return t === "code" || t === "closure" || t === "object shape" || isContext(n) || t === "synthetic"
+  return (
+    t === "code" || t === "closure" || t === "object shape" || isContext(n) || t === "synthetic"
+  )
 }
 const stopEdge = (e) => {
   if (!usable(e)) return true
@@ -491,11 +530,13 @@ const stopEdge = (e) => {
   return nm === "map" || nm === "__proto__" || nm === "constructor" || nm === "prototype"
 }
 const candidates = new Map() // node -> label
-const bigOwn = (n) => retained[n] >= 1048576 || ((nameOf(n) === "Map" || nameOf(n) === "Set") && tableSelf(n) >= 262144)
+const bigOwn = (n) =>
+  retained[n] >= 1048576 || ((nameOf(n) === "Map" || nameOf(n) === "Set") && tableSelf(n) >= 262144)
 // (an object whose big properties are shared with another holder retains little itself)
 const sizeOk = (n) => {
   if (bigOwn(n)) return true
-  for (let e = firstEdge[n]; e < firstEdge[n + 1]; e++) if (eType(e) === T_PROPERTY && !stopEdge(e) && bigOwn(eTo(e))) return true
+  for (let e = firstEdge[n]; e < firstEdge[n + 1]; e++)
+    if (eType(e) === T_PROPERTY && !stopEdge(e) && bigOwn(eTo(e))) return true
   return false
 }
 const PLAIN = new Set(["Object", "Map", "Set", "Array"])
@@ -510,7 +551,8 @@ function addCandidate(w, lbl, depth) {
     if (eType(f) !== T_PROPERTY || stopEdge(f)) continue
     const x = eTo(f)
     if (NT(x) !== "object" || candidates.has(x)) continue
-    if (PLAIN.has(nameOf(x)) ? bigOwn(x) : sizeOk(x)) addCandidate(x, `${base}.${eName(f)}`, PLAIN.has(nameOf(x)) ? depth + 1 : 1)
+    if (PLAIN.has(nameOf(x)) ? bigOwn(x) : sizeOk(x))
+      addCandidate(x, `${base}.${eName(f)}`, PLAIN.has(nameOf(x)) ? depth + 1 : 1)
   }
 }
 for (let v = 0; v < N; v++) {
@@ -523,22 +565,36 @@ for (let v = 0; v < N; v++) {
   }
 }
 const PRIORITY = [
-  /^LogFileDataStore\.addresses$/, /^LogFileDataStore\.byType$/, /^LogFileDataStore\.parents$/,
-  /^LogFileDataStore\.digests$/, /^LogFileDataStore\.owners$/, /^LogFileDataStore\./, /^LogFileDataStore$/,
-  /^state\.pages$/, /^state\./, /^state$/,
+  /^LogFileDataStore\.addresses$/,
+  /^LogFileDataStore\.byType$/,
+  /^LogFileDataStore\.parents$/,
+  /^LogFileDataStore\.digests$/,
+  /^LogFileDataStore\.owners$/,
+  /^LogFileDataStore\./,
+  /^LogFileDataStore$/,
+  /^state\.pages$/,
+  /^state\./,
+  /^state$/,
 ]
 const rank = (l) => {
   const k = PRIORITY.findIndex((r) => r.test(l))
   return k === -1 ? PRIORITY.length : k
 }
-const cand = [...candidates].sort((a, b) => rank(a[1]) - rank(b[1]) || retained[b[0]] - retained[a[0]])
+const cand = [...candidates].sort(
+  (a, b) => rank(a[1]) - rank(b[1]) || retained[b[0]] - retained[a[0]],
+)
 const owner = new Int32Array(N).fill(-1)
 const stamp = new Uint32Array(N)
 const bfsQ = new Uint32Array(N)
 const owned = []
 for (let c = 0; c < cand.length; c++) {
   const [root, lbl] = cand[c]
-  let h = 0, t = 0, claimed = 0, claimedCount = 0, reach = 0, strBytes = 0
+  let h = 0,
+    t = 0,
+    claimed = 0,
+    claimedCount = 0,
+    reach = 0,
+    strBytes = 0
   const byClass = new Map()
   bfsQ[t++] = root
   stamp[root] = c + 1
@@ -550,7 +606,8 @@ for (let c = 0; c < cand.length; c++) {
       claimed += selfSize[v]
       claimedCount++
       const k = classKey(v)
-      if (k.startsWith("(string") || k.startsWith("(sliced") || k.startsWith("(concat")) strBytes += selfSize[v]
+      if (k.startsWith("(string") || k.startsWith("(sliced") || k.startsWith("(concat"))
+        strBytes += selfSize[v]
       byClass.set(k, (byClass.get(k) ?? 0) + selfSize[v])
     }
     for (let e = firstEdge[v]; e < firstEdge[v + 1]; e++) {
@@ -561,21 +618,40 @@ for (let c = 0; c < cand.length; c++) {
       bfsQ[t++] = w
     }
   }
-  owned.push({ label: lbl, class: nameOf(root), retainedMB: MB(retained[root]), ownedMB: MB(claimed), ownedObjects: claimedCount, reachableMB: MB(reach), stringsMB: MB(strBytes), top: [...byClass].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, b]) => `${k} ${MB(b)}`).join(", ") })
+  owned.push({
+    label: lbl,
+    class: nameOf(root),
+    retainedMB: MB(retained[root]),
+    ownedMB: MB(claimed),
+    ownedObjects: claimedCount,
+    reachableMB: MB(reach),
+    stringsMB: MB(strBytes),
+    top: [...byClass]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k, b]) => `${k} ${MB(b)}`)
+      .join(", "),
+  })
 }
 let unowned = 0
 const unownedByClass = new Map()
-for (let v = 0; v < N; v++) if (owner[v] === -1 && semi[v] !== UNSET) {
-  unowned += selfSize[v]
-  const k = classKey(v)
-  unownedByClass.set(k, (unownedByClass.get(k) ?? 0) + selfSize[v])
-}
+for (let v = 0; v < N; v++)
+  if (owner[v] === -1 && semi[v] !== UNSET) {
+    unowned += selfSize[v]
+    const k = classKey(v)
+    unownedByClass.set(k, (unownedByClass.get(k) ?? 0) + selfSize[v])
+  }
 owned.sort((a, b) => b.ownedMB - a.ownedMB)
 // where the unowned bytes hang: group by the last 3 edges of their shortest retaining path
 const unownedPaths = new Map()
 for (let v = 0; v < N; v++) {
   if (owner[v] !== -1 || semi[v] === UNSET || selfSize[v] === 0) continue
-  const p = pathOf(v, 4).split(" › ").slice(-5, -1).join(" › ").replace(/\[\d+\]/g, "[n]").replace(/ › \d+/g, " › n")
+  const p = pathOf(v, 4)
+    .split(" › ")
+    .slice(-5, -1)
+    .join(" › ")
+    .replace(/\[\d+\]/g, "[n]")
+    .replace(/ › \d+/g, " › n")
   unownedPaths.set(p, (unownedPaths.get(p) ?? 0) + selfSize[v])
 }
 log("ownership attribution")
@@ -587,13 +663,19 @@ for (let v = 0; v < N; v++) {
   if (t !== "string" && t !== "sliced string" && t !== "concatenated string") continue
   const s = nameOf(v)
   const k =
-    t !== "string" ? `(${t})`
-    : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s) ? "uuid (node id)"
-    : /^[0-9a-f]{32}$/.test(s) ? "hex32 (content digest)"
-    : /^[0-9a-f]{16,64}$/.test(s) ? "hex (other hash)"
-    : s.startsWith("/") ? "path"
-    : s.length > 1000 ? "long text (>1000 chars)"
-    : "other"
+    t !== "string"
+      ? `(${t})`
+      : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)
+        ? "uuid (node id)"
+        : /^[0-9a-f]{32}$/.test(s)
+          ? "hex32 (content digest)"
+          : /^[0-9a-f]{16,64}$/.test(s)
+            ? "hex (other hash)"
+            : s.startsWith("/")
+              ? "path"
+              : s.length > 1000
+                ? "long text (>1000 chars)"
+                : "other"
   const c = (strClasses[k] ??= { count: 0, selfMB: 0, owners: {} })
   c.count++
   c.selfMB += selfSize[v] / 1048576
@@ -601,19 +683,33 @@ for (let v = 0; v < N; v++) {
   c.owners[o] = (c.owners[o] ?? 0) + selfSize[v] / 1048576
   c.samples ??= {}
   const sm = (c.samples[o] ??= [])
-  if (sm.length < 3 && (v % 97 === 0)) sm.push(`${s.slice(0, 60)} (${selfSize[v]} B, ⟵ ${pathOf(v, 3).split(" › ").slice(-3).join(" › ")})`)
+  if (sm.length < 3 && v % 97 === 0)
+    sm.push(
+      `${s.slice(0, 60)} (${selfSize[v]} B, ⟵ ${pathOf(v, 3).split(" › ").slice(-3).join(" › ")})`,
+    )
 }
 for (const c of Object.values(strClasses)) {
   c.selfMB = +c.selfMB.toFixed(2)
-  c.owners = Object.fromEntries(Object.entries(c.owners).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, b]) => [k, +b.toFixed(2)]))
+  c.owners = Object.fromEntries(
+    Object.entries(c.owners)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([k, b]) => [k, +b.toFixed(2)]),
+  )
 }
 
 const result = {
   owned,
   unownedMB: MB(unowned),
-  unownedByClass: [...unownedByClass].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, b]) => ({ class: k, MB: MB(b) })),
+  unownedByClass: [...unownedByClass]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([k, b]) => ({ class: k, MB: MB(b) })),
   strings: strClasses,
-  unownedPaths: [...unownedPaths].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([p, b]) => ({ path: p, MB: MB(b) })),
+  unownedPaths: [...unownedPaths]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([p, b]) => ({ path: p, MB: MB(b) })),
   file,
   fileMB: MB(size),
   nodes: N,
@@ -627,26 +723,54 @@ const result = {
   holders,
 }
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(result, null, 1))
-console.log(`\n${file}: ${result.fileMB} MB file, ${N} nodes, ${E} edges, heap ${result.totalSelfMB} MB (reachable ${result.reachableRetainedMB} MB)`)
+console.log(
+  `\n${file}: ${result.fileMB} MB file, ${N} nodes, ${E} edges, heap ${result.totalSelfMB} MB (reachable ${result.reachableRetainedMB} MB)`,
+)
 console.log("\nTop classes by self size:")
-for (const c of bySelf) console.log(`  ${String(c.selfMB).padStart(9)} MB self ${String(c.retainedMB).padStart(9)} MB ret ${String(c.count).padStart(10)}×  ${c.class}`)
+for (const c of bySelf)
+  console.log(
+    `  ${String(c.selfMB).padStart(9)} MB self ${String(c.retainedMB).padStart(9)} MB ret ${String(c.count).padStart(10)}×  ${c.class}`,
+  )
 console.log("\nTop classes by retained size:")
-for (const c of byRetained.slice(0, 25)) console.log(`  ${String(c.retainedMB).padStart(9)} MB ret ${String(c.selfMB).padStart(9)} MB self ${String(c.count).padStart(10)}×  ${c.class}`)
+for (const c of byRetained.slice(0, 25))
+  console.log(
+    `  ${String(c.retainedMB).padStart(9)} MB ret ${String(c.selfMB).padStart(9)} MB self ${String(c.count).padStart(10)}×  ${c.class}`,
+  )
 console.log(`\nDominator tree (>= ${treeMin / 1048576} MB):`)
-for (const t of tree.slice(0, 250)) console.log(`${String(t.retainedMB).padStart(9)} MB ${"· ".repeat(t.depth)}${t.what}   ⟵ ${t.path}`)
+for (const t of tree.slice(0, 250))
+  console.log(
+    `${String(t.retainedMB).padStart(9)} MB ${"· ".repeat(t.depth)}${t.what}   ⟵ ${t.path}`,
+  )
 console.log("\nHolders:")
 for (const h of holders.slice(0, 20)) {
-  console.log(`  ${h.class} ${h.retainedMB} MB (not under one property: ${h.sharedRemainderMB} MB)  ⟵ ${h.path}`)
-  for (const p of h.props.slice(0, 20)) console.log(`      .${p.prop}: ${p.retainedMB} MB ${p.what}${p.dominatedByHolder ? "" : ` (dominated by ${p.idom})`}`)
+  console.log(
+    `  ${h.class} ${h.retainedMB} MB (not under one property: ${h.sharedRemainderMB} MB)  ⟵ ${h.path}`,
+  )
+  for (const p of h.props.slice(0, 20))
+    console.log(
+      `      .${p.prop}: ${p.retainedMB} MB ${p.what}${p.dominatedByHolder ? "" : ` (dominated by ${p.idom})`}`,
+    )
 }
 console.log("\nOwnership (shared nodes claimed once, by priority):")
-for (const o of owned.filter((o) => o.ownedMB >= 0.5)) console.log(`  ${String(o.ownedMB).padStart(9)} MB owned ${String(o.reachableMB).padStart(9)} MB reach ${String(o.retainedMB).padStart(9)} MB ret  ${o.label} [${o.class}] objs ${o.ownedObjects}: ${o.top}`)
-console.log(`  ${String(MB(unowned)).padStart(9)} MB not owned by a candidate: ${result.unownedByClass.slice(0, 8).map((c) => `${c.class} ${c.MB}`).join(", ")}`)
+for (const o of owned.filter((o) => o.ownedMB >= 0.5))
+  console.log(
+    `  ${String(o.ownedMB).padStart(9)} MB owned ${String(o.reachableMB).padStart(9)} MB reach ${String(o.retainedMB).padStart(9)} MB ret  ${o.label} [${o.class}] objs ${o.ownedObjects}: ${o.top}`,
+  )
+console.log(
+  `  ${String(MB(unowned)).padStart(9)} MB not owned by a candidate: ${result.unownedByClass
+    .slice(0, 8)
+    .map((c) => `${c.class} ${c.MB}`)
+    .join(", ")}`,
+)
 console.log("  unowned by retaining path (suffix):")
-for (const [p, b] of [...unownedPaths].sort((a, b) => b[1] - a[1]).slice(0, 25)) console.log(`    ${String(MB(b)).padStart(8)} MB  ${p}`)
+for (const [p, b] of [...unownedPaths].sort((a, b) => b[1] - a[1]).slice(0, 25))
+  console.log(`    ${String(MB(b)).padStart(8)} MB  ${p}`)
 console.log("\nStrings by content:")
 for (const [k, c] of Object.entries(strClasses)) {
-  console.log(`  ${String(c.selfMB).padStart(9)} MB ${String(c.count).padStart(9)}×  ${k}  owners: ${JSON.stringify(c.owners)}`)
-  for (const [o, sm] of Object.entries(c.samples ?? {}).filter(([o]) => o in c.owners)) for (const x of sm) console.log(`        e.g. [${o}] ${x}`)
+  console.log(
+    `  ${String(c.selfMB).padStart(9)} MB ${String(c.count).padStart(9)}×  ${k}  owners: ${JSON.stringify(c.owners)}`,
+  )
+  for (const [o, sm] of Object.entries(c.samples ?? {}).filter(([o]) => o in c.owners))
+    for (const x of sm) console.log(`        e.g. [${o}] ${x}`)
 }
 log("done")

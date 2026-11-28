@@ -13,7 +13,15 @@ import os from "node:os"
 import path from "node:path"
 import { opt } from "./lib.mjs"
 import { apiNodeStream, rng } from "./node-index-data.mjs"
-import { tsSite, tsQuery, tsDistinct, tsAggregate, schemaPaths, engine, API_TYPES } from "./columns-ts.mjs"
+import {
+  tsSite,
+  tsQuery,
+  tsDistinct,
+  tsAggregate,
+  schemaPaths,
+  engine,
+  API_TYPES,
+} from "./columns-ts.mjs"
 import { SlimRowWriter, WasmColumns, FALLBACK } from "../src/columns.mjs"
 
 const POSTS = Number(opt("--posts", 5000))
@@ -47,14 +55,16 @@ async function sites(nodes, types) {
   const cols = new WasmColumns({ slimFile })
   for (const [type, t] of byType) {
     const ids = ds.getNodeIdsByType(type)
-    if (ids.length !== t.ids.length || ids.some((id, i) => id !== t.ids[i])) throw new Error(`insertion order of ${type} differs`)
+    if (ids.length !== t.ids.length || ids.some((id, i) => id !== t.ids[i]))
+      throw new Error(`insertion order of ${type} differs`)
     cols.setType(type, Uint32Array.from(t.ords), ids)
   }
   return { schema, ds, cols }
 }
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
-const fmt = (v) => JSON.stringify(v, (_, x) => (Number.isNaN(x) ? "NaN" : x === undefined ? "undefined" : x))
+const fmt = (v) =>
+  JSON.stringify(v, (_, x) => (Number.isNaN(x) ? "NaN" : x === undefined ? "undefined" : x))
 
 const stats = { equal: 0, fallback: 0, differ: 0 }
 function check(label, ts, wasm, failures) {
@@ -62,14 +72,19 @@ function check(label, ts, wasm, failures) {
     stats.fallback++
     return "fallback"
   }
-  const ok =
-    Array.isArray(ts) ? Array.isArray(wasm) && same(ts, wasm)
-    : typeof ts === "object" && ts !== null ? ts.totalCount === wasm.totalCount && same(ts.ids, wasm.ids)
-    : Object.is(ts, wasm) || ts === wasm
+  const ok = Array.isArray(ts)
+    ? Array.isArray(wasm) && same(ts, wasm)
+    : typeof ts === "object" && ts !== null
+      ? ts.totalCount === wasm.totalCount && same(ts.ids, wasm.ids)
+      : Object.is(ts, wasm) || ts === wasm
   if (ok) stats.equal++
   else {
     stats.differ++
-    failures.push({ label, ts: Array.isArray(ts) || ts?.ids ? fmt(ts).slice(0, 400) : ts, wasm: fmt(wasm).slice(0, 400) })
+    failures.push({
+      label,
+      ts: Array.isArray(ts) || ts?.ids ? fmt(ts).slice(0, 400) : ts,
+      wasm: fmt(wasm).slice(0, 400),
+    })
   }
   return ok ? "equal" : "differ"
 }
@@ -88,7 +103,8 @@ async function partA() {
     if (r === "fallback") failures.push({ label, error: "unexpected fallback" })
   }
   const pages = Math.ceil(POSTS / 20)
-  for (let i = 0; i < pages; i++) await run(`list page ${i + 1}`, undefined, { date: "DESC" }, i * 20, 20)
+  for (let i = 0; i < pages; i++)
+    await run(`list page ${i + 1}`, undefined, { date: "DESC" }, i * 20, 20)
   // createPages: allPost(sort: { date: DESC }) { nodes { id slug } }
   await run("createPages allPost", undefined, { date: "DESC" })
   const tags = await tsDistinct(schema, "Post", undefined, undefined, { tags: "SELECT" })
@@ -97,20 +113,51 @@ async function partA() {
   for (const tag of tags) await run(`tag ${tag}`, { tags: { in: [tag] } }, { date: "DESC" }, 0, 50)
   // more raw shapes
   await run("slug eq", { slug: { eq: "post-77" } }, undefined)
-  await run("readingTime gt + sort", { readingTime: { gt: 3 } }, [{ readingTime: "ASC" }, { title: "DESC" }], 5, 30)
+  await run(
+    "readingTime gt + sort",
+    { readingTime: { gt: 3 } },
+    [{ readingTime: "ASC" }, { title: "DESC" }],
+    5,
+    30,
+  )
   await run("tags nin", { tags: { nin: ["tag-1", "tag-2"] } }, { slug: "ASC" }, 0, 10)
-  await run("date range", { date: { gte: "2016-01-01T00:00:00.000Z", lt: "2017-01-01" } }, { date: "ASC" })
+  await run(
+    "date range",
+    { date: { gte: "2016-01-01T00:00:00.000Z", lt: "2017-01-01" } },
+    { date: "ASC" },
+  )
   await run("id ne", { id: { ne: "nope" } }, { date: "DESC" }, 0, 3)
-  await run("tags eq + slug ne", { tags: { eq: "tag-3" }, slug: { ne: "post-3" } }, { title: "ASC" })
+  await run(
+    "tags eq + slug ne",
+    { tags: { eq: "tag-3" }, slug: { ne: "post-3" } },
+    { title: "ASC" },
+  )
   await run("title in", { title: { in: [] } }, undefined)
   for (const kind of ["min", "max", "sum"]) {
-    const ts = await tsAggregate(schema, "Post", undefined, undefined, { readingTime: "SELECT" }, kind)
-    check(`${kind}(readingTime)`, ts, cols.aggregate(h, ["readingTime"], kind, 0, undefined, paths), failures)
+    const ts = await tsAggregate(
+      schema,
+      "Post",
+      undefined,
+      undefined,
+      { readingTime: "SELECT" },
+      kind,
+    )
+    check(
+      `${kind}(readingTime)`,
+      ts,
+      cols.aggregate(h, ["readingTime"], kind, 0, undefined, paths),
+      failures,
+    )
   }
   // other types: no filter/sort (lazyIds)
   for (const type of ["Author", "Category"]) {
     const ts = await tsQuery(schema, type, undefined, [], 0, undefined)
-    check(`all${type}`, ts, cols.queryIds(cols.planFor(type, undefined, [], schemaPaths(schema, type)), 0, undefined), failures)
+    check(
+      `all${type}`,
+      ts,
+      cols.queryIds(cols.planFor(type, undefined, [], schemaPaths(schema, type)), 0, undefined),
+      failures,
+    )
   }
   return failures
 }
@@ -120,7 +167,10 @@ async function partA() {
 // author/category template queries and anything on those paths must be equal or fall back
 // (the kernels see only stored values; TS materializes resolvers). Then nodes are updated
 // (a later slim row of the same ordinal), deleted and added, and the queries re-checked.
-const C_TYPES = API_TYPES.replace("seo: PostSeo", 'seo: PostSeo\n    alias: String @proxy(from: "slug")')
+const C_TYPES = API_TYPES.replace(
+  "seo: PostSeo",
+  'seo: PostSeo\n    alias: String @proxy(from: "slug")',
+)
 
 async function partC() {
   const failures = []
@@ -158,14 +208,24 @@ async function partC() {
   const reload = () => {
     cols = new WasmColumns({ slimFile })
     const ids = ds.getNodeIdsByType("Post")
-    cols.setType("Post", Uint32Array.from(ids, (id) => ordOf.get(id)), ids)
+    cols.setType(
+      "Post",
+      Uint32Array.from(ids, (id) => ordOf.get(id)),
+      ids,
+    )
   }
   reload()
   const shapes = () => [
     ["author page", { author: { id: { eq: authorIds[3] } } }, { date: "DESC" }, 0, 50],
     ["author slug", { author: { slug: { eq: "author-3" } } }, undefined, 0, 10],
     ["sort author.name", undefined, [{ author: { name: "ASC" } }, { date: "DESC" }], 0, 20],
-    ["category page", { categories: { elemMatch: { id: { eq: catIds[2] } } } }, { date: "DESC" }, 0, 50],
+    [
+      "category page",
+      { categories: { elemMatch: { id: { eq: catIds[2] } } } },
+      { date: "DESC" },
+      0,
+      50,
+    ],
     ["categories.id", { categories: { id: { eq: catIds[2] } } }, undefined, 0, 20],
     ["proxy eq", { alias: { eq: "post-5" } }, undefined, 0, 5],
     ["proxy sort", undefined, { alias: "DESC" }, 0, 20],
@@ -181,18 +241,52 @@ async function partC() {
     for (const [label, filter, sortArg, skip, limit] of shapes()) {
       const ts = await tsQuery(schema, "Post", filter, sortArg, skip, limit)
       const h = cols.planFor("Post", filter, engine.normalizeSort(sortArg), paths)
-      if (check(`${phase} ${label}`, ts, h === FALLBACK ? undefined : cols.queryIds(h, skip, limit), failures) === "fallback") fallbacks++
+      if (
+        check(
+          `${phase} ${label}`,
+          ts,
+          h === FALLBACK ? undefined : cols.queryIds(h, skip, limit),
+          failures,
+        ) === "fallback"
+      )
+        fallbacks++
     }
     const all = cols.planFor("Post", undefined, [], paths)
-    for (const field of [{ alias: "SELECT" }, { author: "SELECT" }, { categories: "SELECT" }, { tags: "SELECT" }, { title: "SELECT" }]) {
+    for (const field of [
+      { alias: "SELECT" },
+      { author: "SELECT" },
+      { categories: "SELECT" },
+      { tags: "SELECT" },
+      { title: "SELECT" },
+    ]) {
       const fpath = engine.fieldSelectorToPath(field).split(".")
       const ts = await tsDistinct(schema, "Post", undefined, undefined, field)
-      if (check(`${phase} distinct ${fpath}`, ts, cols.distinct(all, fpath, 0, undefined, paths), failures) === "fallback") fallbacks++
+      if (
+        check(
+          `${phase} distinct ${fpath}`,
+          ts,
+          cols.distinct(all, fpath, 0, undefined, paths),
+          failures,
+        ) === "fallback"
+      )
+        fallbacks++
     }
     for (const kind of ["min", "max", "sum"]) {
-      const ts = await tsAggregate(schema, "Post", { tags: { in: ["tag-3"] } }, undefined, { readingTime: "SELECT" }, kind)
+      const ts = await tsAggregate(
+        schema,
+        "Post",
+        { tags: { in: ["tag-3"] } },
+        undefined,
+        { readingTime: "SELECT" },
+        kind,
+      )
       const h = cols.planFor("Post", { tags: { in: ["tag-3"] } }, [], paths)
-      check(`${phase} ${kind}(readingTime)`, ts, cols.aggregate(h, ["readingTime"], kind, 0, undefined, paths), failures)
+      check(
+        `${phase} ${kind}(readingTime)`,
+        ts,
+        cols.aggregate(h, ["readingTime"], kind, 0, undefined, paths),
+        failures,
+      )
     }
     return fallbacks
   }
@@ -240,13 +334,37 @@ async function partC() {
   engine.clearQueryEngineCaches()
   reload()
   const after = await run("C after changes")
-  console.log(`C (resolver fields + ${updated} updated / ${deleted} deleted / ${added} added posts): fallbacks ${before} before, ${after} after`)
+  console.log(
+    `C (resolver fields + ${updated} updated / ${deleted} deleted / ${added} added posts): fallbacks ${before} before, ${after} after`,
+  )
   return failures
 }
 
 // ---- B: randomized cases --------------------------------------------------------------------------
 const FUZZ_TYPES = `${API_TYPES}\n type Fuzz implements Node @dontInfer { unusedField: String }`
-const STRINGS = ["", "a", "b", "B", "ab", "é", "\u{E000}", "\u{FFFD}", "\u{1F600}x", "\u{10000}", "1", "10", "2", " 2 ", "0x10", "-1.5e1", "abc", "2020-01-01T00:00:00+02:00", "2020-01-01T00:00:00Z", "2019-12-31T23:00:00.000Z", "2020-01-01"]
+const STRINGS = [
+  "",
+  "a",
+  "b",
+  "B",
+  "ab",
+  "é",
+  "\u{E000}",
+  "\u{FFFD}",
+  "\u{1F600}x",
+  "\u{10000}",
+  "1",
+  "10",
+  "2",
+  " 2 ",
+  "0x10",
+  "-1.5e1",
+  "abc",
+  "2020-01-01T00:00:00+02:00",
+  "2020-01-01T00:00:00Z",
+  "2019-12-31T23:00:00.000Z",
+  "2020-01-01",
+]
 const NUMBERS = [0, 1, -1, 2.5, 10, 2, 100, 1e21, 0.1, -0.5]
 const JSONS = [...STRINGS, ...NUMBERS, true, false, null]
 
@@ -277,15 +395,30 @@ function fuzzData(random, n) {
   const nodes = []
   for (let i = 0; i < n; i++) {
     const fields = {}
-    for (const [k, pools] of Object.entries(fieldPools)) if (random() < 0.9) fields[k] = scalar(pools)
-    if (random() < 0.9) fields.arr = arrMode === "strings" ? [pick(STRINGS), pick(STRINGS)].slice(0, Math.floor(random() * 3)) : arrays()
+    for (const [k, pools] of Object.entries(fieldPools))
+      if (random() < 0.9) fields[k] = scalar(pools)
+    if (random() < 0.9)
+      fields.arr =
+        arrMode === "strings"
+          ? [pick(STRINGS), pick(STRINGS)].slice(0, Math.floor(random() * 3))
+          : arrays()
     const nr = random()
-    if (nr < 0.6) fields.n = { x: scalar(nMode === "objects" ? [STRINGS] : wild), ...(random() < 0.5 ? { y: scalar([NUMBERS]) } : {}) }
+    if (nr < 0.6)
+      fields.n = {
+        x: scalar(nMode === "objects" ? [STRINGS] : wild),
+        ...(random() < 0.5 ? { y: scalar([NUMBERS]) } : {}),
+      }
     else if (nr < 0.7) fields.n = null
     else if (nr < 0.75 && nMode === "mixed") fields.n = pick([5, true, [{ x: "a" }], "str"])
     else if (nr < 0.8) fields.n = {}
     if (random() < 0.003) fields.d = new Date(Math.floor(random() * 1e12))
-    nodes.push({ ...fields, id: `f${i}`, parent: null, children: [], internal: { type: "Fuzz", contentDigest: `d${i}`, owner: "fuzz" } })
+    nodes.push({
+      ...fields,
+      id: `f${i}`,
+      parent: null,
+      children: [],
+      internal: { type: "Fuzz", contentDigest: `d${i}`, owner: "fuzz" },
+    })
   }
   return nodes
 }
@@ -302,7 +435,12 @@ function fuzzQuery(random) {
     const nops = random() < 0.85 ? 1 : 2
     for (let k = 0; k < nops; k++) {
       const op = random() < 0.01 ? "regex" : pick(ops)
-      opsObj[op] = op === "in" || op === "nin" ? Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(JSONS)) : op === "regex" ? "/a/" : pick(JSONS)
+      opsObj[op] =
+        op === "in" || op === "nin"
+          ? Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(JSONS))
+          : op === "regex"
+            ? "/a/"
+            : pick(JSONS)
     }
     const isOps = (o) => Object.keys(o).some((k) => ops.includes(k) || k === "regex")
     let target = filter
@@ -324,7 +462,12 @@ function fuzzQuery(random) {
   }
   const skip = random() < 0.5 ? 0 : Math.floor(random() * 50)
   const limit = random() < 0.4 ? undefined : 1 + Math.floor(random() * 40)
-  return { filter: Object.keys(filter).length ? filter : undefined, sort: sort.length ? sort : undefined, skip, limit }
+  return {
+    filter: Object.keys(filter).length ? filter : undefined,
+    sort: sort.length ? sort : undefined,
+    skip,
+    limit,
+  }
 }
 
 async function partB() {
@@ -344,7 +487,12 @@ async function partB() {
       const h = cols.planFor("Fuzz", q.filter, engine.normalizeSort(q.sort), paths)
       check(label, ts, h === FALLBACK ? undefined : cols.queryIds(h, q.skip, q.limit), failures)
       if (c % 10 === 0) {
-        const field = random() < 0.5 ? { arr: "SELECT" } : random() < 0.5 ? { n: { x: "SELECT" } } : { [["a", "b", "s", "num"][c % 4]]: "SELECT" }
+        const field =
+          random() < 0.5
+            ? { arr: "SELECT" }
+            : random() < 0.5
+              ? { n: { x: "SELECT" } }
+              : { [["a", "b", "s", "num"][c % 4]]: "SELECT" }
         const fpath = engine.fieldSelectorToPath(field).split(".")
         let tsd
         try {
@@ -354,7 +502,8 @@ async function partB() {
         }
         const wd = h === FALLBACK ? undefined : cols.distinct(h, fpath, q.skip, q.limit, paths)
         if (typeof tsd === "string") {
-          if (wd !== undefined) failures.push({ label: `distinct ${label}`, ts: tsd, wasm: fmt(wd) })
+          if (wd !== undefined)
+            failures.push({ label: `distinct ${label}`, ts: tsd, wasm: fmt(wd) })
         } else check(`distinct ${fmt(field)} ${label}`, tsd, wd, failures)
         const kind = ["min", "max", "sum"][c % 3]
         let tsa
@@ -363,7 +512,8 @@ async function partB() {
         } catch (e) {
           tsa = `throws ${e.message}`
         }
-        const wa = h === FALLBACK ? undefined : cols.aggregate(h, fpath, kind, q.skip, q.limit, paths)
+        const wa =
+          h === FALLBACK ? undefined : cols.aggregate(h, fpath, kind, q.skip, q.limit, paths)
         if (typeof tsa === "string") {
           if (wa !== undefined) failures.push({ label: `${kind} ${label}`, ts: tsa, wasm: fmt(wa) })
         } else check(`${kind} ${fmt(field)} ${label}`, tsa, wa, failures)
@@ -377,7 +527,9 @@ async function partB() {
 const t0 = performance.now()
 const a = await partA()
 const aStats = { ...stats }
-console.log(`A (benchmark-api queries, ${POSTS} posts): ${aStats.equal} equal, ${aStats.fallback} fallback, ${aStats.differ} differ`)
+console.log(
+  `A (benchmark-api queries, ${POSTS} posts): ${aStats.equal} equal, ${aStats.fallback} fallback, ${aStats.differ} differ`,
+)
 for (const f of a.slice(0, 10)) console.log("  FAIL", f)
 Object.assign(stats, { equal: 0, fallback: 0, differ: 0 })
 const c = await partC()
@@ -386,10 +538,27 @@ console.log(`C: ${cStats.equal} equal, ${cStats.fallback} fallback, ${cStats.dif
 for (const f of c.slice(0, 10)) console.log("  FAIL", f)
 Object.assign(stats, { equal: 0, fallback: 0, differ: 0 })
 const b = await partB()
-console.log(`B (randomized, ${CASES} query cases + distinct/aggregates): ${stats.equal} equal, ${stats.fallback} fallback, ${stats.differ} differ`)
+console.log(
+  `B (randomized, ${CASES} query cases + distinct/aggregates): ${stats.equal} equal, ${stats.fallback} fallback, ${stats.differ} differ`,
+)
 for (const f of b.slice(0, 10)) console.log("  FAIL", f)
 console.log(`(${((performance.now() - t0) / 1000).toFixed(1)} s)`)
 const out = path.join(import.meta.dirname, "results", "columns-parity.json")
 fs.mkdirSync(path.dirname(out), { recursive: true })
-fs.writeFileSync(out, JSON.stringify({ posts: POSTS, cases: CASES, seed: SEED, a: aStats, c: cStats, b: { ...stats }, failures: [...a, ...c, ...b].slice(0, 50) }, null, 1))
+fs.writeFileSync(
+  out,
+  JSON.stringify(
+    {
+      posts: POSTS,
+      cases: CASES,
+      seed: SEED,
+      a: aStats,
+      c: cStats,
+      b: { ...stats },
+      failures: [...a, ...c, ...b].slice(0, 50),
+    },
+    null,
+    1,
+  ),
+)
 process.exitCode = a.length || b.length || c.length ? 1 : 0

@@ -40,9 +40,13 @@ const interval = Number(opt("--interval", 250))
 const outDir = opt("--out", path.join(here, "results"))
 const probeDir = opt("--probe", fs.mkdtempSync(path.join(os.tmpdir(), "lg-probe-")))
 const traceGc = opts.includes("--trace-gc")
-const snaps = opts.flatMap((o, k) => (o === "--snap" ? [{ spec: opts[k + 1], state: "armed" }] : []))
+const snaps = opts.flatMap((o, k) =>
+  o === "--snap" ? [{ spec: opts[k + 1], state: "armed" }] : [],
+)
 fs.mkdirSync(probeDir, { recursive: true })
-for (const f of fs.readdirSync(probeDir)) if (/^heap-|^snap-.*(done)?$/.test(f) && !f.endsWith(".heapsnapshot")) fs.rmSync(path.join(probeDir, f))
+for (const f of fs.readdirSync(probeDir))
+  if (/^heap-|^snap-.*(done)?$/.test(f) && !f.endsWith(".heapsnapshot"))
+    fs.rmSync(path.join(probeDir, f))
 
 // ---- /proc ----------------------------------------------------------------------------------------
 function rollup(pid) {
@@ -82,12 +86,15 @@ const probe = path.join(here, "heap-probe.mjs")
 // (--trace-gc is not allowed in NODE_OPTIONS: it goes to the node arguments, which the bin wrapper
 // passes on when it restarts node; V8 flags are per process, so worker isolates log, too)
 if (traceGc && path.basename(cmd).startsWith("node")) cmdArgs.unshift("--trace-gc")
-const nodeOptions = [process.env.NODE_OPTIONS, `--import=${probe}`]
-  .filter(Boolean)
-  .join(" ")
+const nodeOptions = [process.env.NODE_OPTIONS, `--import=${probe}`].filter(Boolean).join(" ")
 const t0 = Date.now()
 const child = spawn(cmd, cmdArgs, {
-  env: { ...process.env, NODE_OPTIONS: nodeOptions, LG_PROBE_DIR: probeDir, LG_PROBE_MS: String(interval) },
+  env: {
+    ...process.env,
+    NODE_OPTIONS: nodeOptions,
+    LG_PROBE_DIR: probeDir,
+    LG_PROBE_MS: String(interval),
+  },
   stdio: ["ignore", "pipe", "pipe"],
 })
 const lines = [] // { t, text }
@@ -107,7 +114,9 @@ function checkHeapTrigger() {
     if (isMain !== which.includes("main") && !(which.includes("workers") && !isMain)) continue
     if (s.rows.at(-1).used / 1048576 >= Number(limitMb)) {
       snapHeapDone = true
-      onLine(`[pss-timeline] thread ${s.tid} heap ${Math.round(s.rows.at(-1).used / 1048576)} MB >= ${limitMb} MB`)
+      onLine(
+        `[pss-timeline] thread ${s.tid} heap ${Math.round(s.rows.at(-1).used / 1048576)} MB >= ${limitMb} MB`,
+      )
       requestSnapshots(which.split(","))
       return
     }
@@ -116,9 +125,20 @@ function checkHeapTrigger() {
 function onLine(text) {
   const t = Date.now() - t0
   // [pid:0xisolate]   1234 ms: Scavenge 12.3 (14.1) -> 11.9 (15.1) MB, ...
-  const g = /^\[(\d+):(0x[0-9a-f]+)\]\s+\d+ ms: ([\w-]+(?: \([^)]*\))?)[^\d]*([\d.]+) \(([\d.]+)\) -> ([\d.]+) \(([\d.]+)\) MB/.exec(text)
+  const g =
+    /^\[(\d+):(0x[0-9a-f]+)\]\s+\d+ ms: ([\w-]+(?: \([^)]*\))?)[^\d]*([\d.]+) \(([\d.]+)\) -> ([\d.]+) \(([\d.]+)\) MB/.exec(
+      text,
+    )
   if (g) {
-    gc.push({ t, pid: +g[1], isolate: g[2], kind: g[3].split(" ")[0], before: +g[4], after: +g[6], committed: +g[7] })
+    gc.push({
+      t,
+      pid: +g[1],
+      isolate: g[2],
+      kind: g[3].split(" ")[0],
+      before: +g[4],
+      after: +g[6],
+      committed: +g[7],
+    })
     return
   }
   // eslint-disable-next-line no-control-regex
@@ -162,7 +182,8 @@ function probeSeries() {
 }
 /** the build process: the pid whose main thread reached the largest heap */
 function buildPid(series) {
-  let best, max = -1
+  let best,
+    max = -1
   for (const s of series.values())
     for (const r of s.rows) if (r.used > max) ((max = r.used), (best = s.pid))
   return best
@@ -200,12 +221,26 @@ const tick = () => {
 }
 const timer = setInterval(tick, interval)
 tick()
-const exit = await new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })))
+const exit = await new Promise((resolve) =>
+  child.on("exit", (code, signal) => resolve({ code, signal })),
+)
 clearInterval(timer)
 const wall = Date.now() - t0
 
 // ---- analysis (pss-analyze.mjs) ------------------------------------------------------------------
-const raw = { label, command: [cmd, ...cmdArgs].join(" "), exit, wallS: wall / 1000, t0, intervalMs: interval, probeDir, lines, samples: samples.map(({ byPid, ...s }) => s), gc, snapRequests }
+const raw = {
+  label,
+  command: [cmd, ...cmdArgs].join(" "),
+  exit,
+  wallS: wall / 1000,
+  t0,
+  intervalMs: interval,
+  probeDir,
+  lines,
+  samples: samples.map(({ byPid, ...s }) => s),
+  gc,
+  snapRequests,
+}
 fs.mkdirSync(outDir, { recursive: true })
 const out = path.join(outDir, `pss-${label}.json`)
 const result = analyze(raw)

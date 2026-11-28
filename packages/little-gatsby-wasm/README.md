@@ -4,6 +4,7 @@ This spike asks how much of little-gatsby's own internals could move to Rust com
 WebAssembly, and what that would buy for API-sourced builds of 100k, 200k and 400k pages.
 
 These parts stay in JS:
+
 - the Gatsby lifecycle and the public API surface;
 - the reporter and logger;
 - Vite, Rolldown and React SSR;
@@ -22,21 +23,21 @@ benchmarked.
 
 ## Layout
 
-| path | what |
-|---|---|
-| `../../crates/lg-abi` | the raw `extern "C"` ABI shared by all crates: i32/i64/f64 arguments only, no wasm-bindgen, 1 MiB scratch in/out regions, `lg_alloc`/`lg_free`, and a counting allocator (`lg_bytes_in_use`, `lg_bytes_committed`) |
-| `../../crates/lg-runtime` | loader, the cost of a call across the JS/WASM boundary, and the shared-memory go/no-go gate (a private build plus a `wasm32-wasip1-threads` shared build) |
-| `../../crates/lg-node-index` | the compact node index of the logfile datastore and its bookkeeping, plus a zero-parse index image |
-| `../../crates/lg-columns` | slim rows, typed columns and sort/filter/in/distinct kernels for the lazy path of the query engine. Unsupported plans fall back to JS |
-| `../../crates/lg-incremental` | compact page rows, node digests, classify, worker record merge, a binary state image and an output manifest |
-| `../../crates/lg-hash` | bit-identical `createNodeId`/uuidv5, partition hash and murmur2, plus internal XXH3 |
-| `src/abi.mjs`, `src/runtime.mjs` | the JS side: `Core` (views, string packing) and `loadCore`/`attachCore` for private and shared memory |
-| `bench/*-parity.mjs` | parity against the TS implementations, using real `createNodeId` ids and benchmark-api queries |
-| `bench/<crate>.mjs` | microbenchmarks at 100k/200k/400k pages, TS vs WASM time and memory |
-| `bench/baseline/` | baseline API builds (`api-*.json`, logs) and the CPU profiles of cold and warm builds at 100k and 400k (`profiles/*.txt` aggregated, `profiles/raw-cpuprofiles.tgz` raw) |
-| `bench/results/` | microbench and parity results, `HEAP.md` (heap attribution and PSS timelines), `profile-windows.json`, and `estimate.json` |
-| `bench/estimate.mjs` | the build-level model. It runs no build: it only reads `bench/baseline` and `bench/results` |
-| `spike-plan.json` | the design that was chosen (memory-first), with the scoring of the alternatives |
+| path                             | what                                                                                                                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `../../crates/lg-abi`            | the raw `extern "C"` ABI shared by all crates: i32/i64/f64 arguments only, no wasm-bindgen, 1 MiB scratch in/out regions, `lg_alloc`/`lg_free`, and a counting allocator (`lg_bytes_in_use`, `lg_bytes_committed`) |
+| `../../crates/lg-runtime`        | loader, the cost of a call across the JS/WASM boundary, and the shared-memory go/no-go gate (a private build plus a `wasm32-wasip1-threads` shared build)                                                          |
+| `../../crates/lg-node-index`     | the compact node index of the logfile datastore and its bookkeeping, plus a zero-parse index image                                                                                                                 |
+| `../../crates/lg-columns`        | slim rows, typed columns and sort/filter/in/distinct kernels for the lazy path of the query engine. Unsupported plans fall back to JS                                                                              |
+| `../../crates/lg-incremental`    | compact page rows, node digests, classify, worker record merge, a binary state image and an output manifest                                                                                                        |
+| `../../crates/lg-hash`           | bit-identical `createNodeId`/uuidv5, partition hash and murmur2, plus internal XXH3                                                                                                                                |
+| `src/abi.mjs`, `src/runtime.mjs` | the JS side: `Core` (views, string packing) and `loadCore`/`attachCore` for private and shared memory                                                                                                              |
+| `bench/*-parity.mjs`             | parity against the TS implementations, using real `createNodeId` ids and benchmark-api queries                                                                                                                     |
+| `bench/<crate>.mjs`              | microbenchmarks at 100k/200k/400k pages, TS vs WASM time and memory                                                                                                                                                |
+| `bench/baseline/`                | baseline API builds (`api-*.json`, logs) and the CPU profiles of cold and warm builds at 100k and 400k (`profiles/*.txt` aggregated, `profiles/raw-cpuprofiles.tgz` raw)                                           |
+| `bench/results/`                 | microbench and parity results, `HEAP.md` (heap attribution and PSS timelines), `profile-windows.json`, and `estimate.json`                                                                                         |
+| `bench/estimate.mjs`             | the build-level model. It runs no build: it only reads `bench/baseline` and `bench/results`                                                                                                                        |
+| `spike-plan.json`                | the design that was chosen (memory-first), with the scoring of the alternatives                                                                                                                                    |
 
 Each crate's README says what it replaces, what it leaves in JS and what it doesn't implement.
 
@@ -80,13 +81,13 @@ Both reproduce the committed JSON byte for byte, apart from the timestamp.
 
 ### Parity (last run)
 
-| crate | result |
-|---|---|
-| lg-runtime | 9/9 on Node 22.23 and on Bun 1.4.4 (400k ids, 3 workers on one shared memory, grow while reading, sealed generations) |
-| lg-node-index | 29/29 against `LogFileDataStore` |
-| lg-columns | 0 differing results. Randomized: 5,755 equal and 6,245 fall back to JS (bucket counts from 10,000 query cases plus the extra distinct/aggregate checks). Benchmark-api queries: 22 equal, 20 fall back |
-| lg-incremental | 37/37 at 400k |
-| lg-hash | 3,738,196 checks, 0 failures |
+| crate          | result                                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| lg-runtime     | 9/9 on Node 22.23 and on Bun 1.4.4 (400k ids, 3 workers on one shared memory, grow while reading, sealed generations)                                                                                  |
+| lg-node-index  | 29/29 against `LogFileDataStore`                                                                                                                                                                       |
+| lg-columns     | 0 differing results. Randomized: 5,755 equal and 6,245 fall back to JS (bucket counts from 10,000 query cases plus the extra distinct/aggregate checks). Benchmark-api queries: 22 equal, 20 fall back |
+| lg-incremental | 37/37 at 400k                                                                                                                                                                                          |
+| lg-hash        | 3,738,196 checks, 0 failures                                                                                                                                                                           |
 
 Native `cargo test --release --workspace`: 53 passed, 0 failed, 1 ignored.
 
@@ -108,31 +109,31 @@ Ranges run from the best case to the worst case.
 
 ### Time (wall seconds)
 
-| pages | build | baseline | A: Rust only | B: A + JS fixes |
-|---|---|---:|---:|---:|
-| 100k | cold | 34.5 | 31.4–32.4 (1.07–1.10×) | 29.3–32.2 (1.07–1.18×) |
-| 100k | warm | 8.9 | 6.8–8.0 (1.12–1.31×) | 4.9–6.1 (1.47–1.81×) |
-| 100k | one post edited | 11.9 | 7.8–9.5 (1.25–1.52×) | 7.0–9.1 (1.31–1.69×) |
-| 200k | cold | 79.7 | 72.2–75.0 (1.06–1.10×) | 67.4–74.7 (1.07–1.18×) |
-| 200k | warm | 18.5 | 13.6–16.4 (1.13–1.37×) | 9.7–12.9 (1.43–1.91×) |
-| 200k | one post edited | 23.7 | 15.4–19.2 (1.24–1.54×) | 13.7–18.3 (1.30–1.73×) |
-| 400k | cold | 166.8 | 150–156 (1.07–1.12×) | 140–156 (1.07–1.19×) |
-| 400k | warm | 45.8 | 35.0–41.2 (1.11–1.31×) | 20.6–28.8 (1.59–2.22×) |
-| 400k | one post edited | 52.1 | 34.2–42.4 (1.23–1.52×) | 29.0–39.1 (1.33–1.80×) |
+| pages | build           | baseline |           A: Rust only |        B: A + JS fixes |
+| ----- | --------------- | -------: | ---------------------: | ---------------------: |
+| 100k  | cold            |     34.5 | 31.4–32.4 (1.07–1.10×) | 29.3–32.2 (1.07–1.18×) |
+| 100k  | warm            |      8.9 |   6.8–8.0 (1.12–1.31×) |   4.9–6.1 (1.47–1.81×) |
+| 100k  | one post edited |     11.9 |   7.8–9.5 (1.25–1.52×) |   7.0–9.1 (1.31–1.69×) |
+| 200k  | cold            |     79.7 | 72.2–75.0 (1.06–1.10×) | 67.4–74.7 (1.07–1.18×) |
+| 200k  | warm            |     18.5 | 13.6–16.4 (1.13–1.37×) |  9.7–12.9 (1.43–1.91×) |
+| 200k  | one post edited |     23.7 | 15.4–19.2 (1.24–1.54×) | 13.7–18.3 (1.30–1.73×) |
+| 400k  | cold            |    166.8 |   150–156 (1.07–1.12×) |   140–156 (1.07–1.19×) |
+| 400k  | warm            |     45.8 | 35.0–41.2 (1.11–1.31×) | 20.6–28.8 (1.59–2.22×) |
+| 400k  | one post edited |     52.1 | 34.2–42.4 (1.23–1.52×) | 29.0–39.1 (1.33–1.80×) |
 
 ### Peak memory (PSS, MB)
 
-| pages | build | baseline | A: private memory | A: shared memory (hypothetical) | B |
-|---|---|---:|---:|---:|---:|
-| 100k | cold | 1,489 | 847–919 (−38 to −43%) | 767–838 | 835–911 |
-| 100k | warm | 826 | 658–865 (no firm gain) | 658–865 | 534–757 |
-| 100k | one post edited | 1,499 | 784–1,242 | 718–1,161 | 660–1,133 |
-| 200k | cold | 2,182 | 944–1,330 (−39 to −57%) | 923–1,229 | 921–1,313 |
-| 200k | warm | 1,358 | 848–1,482 | 848–1,482 | 769–1,234 |
-| 200k | one post edited | 1,693 | 1,218–1,792 | 1,090–1,614 | 967–1,545 |
-| 400k | cold | 3,039 | 1,943–2,351 (−23 to −36%) | 1,662–2,351 | 1,897–2,317 |
-| 400k | warm | 2,687 | 1,779–2,484 (−8 to −34%) | 1,779–2,484 | 1,729–2,089 |
-| 400k | one post edited | 2,921 | 2,567–3,090 (−12 to +6%) | 2,256–2,739 | 1,942–2,589 |
+| pages | build           | baseline |         A: private memory | A: shared memory (hypothetical) |           B |
+| ----- | --------------- | -------: | ------------------------: | ------------------------------: | ----------: |
+| 100k  | cold            |    1,489 |     847–919 (−38 to −43%) |                         767–838 |     835–911 |
+| 100k  | warm            |      826 |    658–865 (no firm gain) |                         658–865 |     534–757 |
+| 100k  | one post edited |    1,499 |                 784–1,242 |                       718–1,161 |   660–1,133 |
+| 200k  | cold            |    2,182 |   944–1,330 (−39 to −57%) |                       923–1,229 |   921–1,313 |
+| 200k  | warm            |    1,358 |                 848–1,482 |                       848–1,482 |   769–1,234 |
+| 200k  | one post edited |    1,693 |               1,218–1,792 |                     1,090–1,614 |   967–1,545 |
+| 400k  | cold            |    3,039 | 1,943–2,351 (−23 to −36%) |                     1,662–2,351 | 1,897–2,317 |
+| 400k  | warm            |    2,687 |  1,779–2,484 (−8 to −34%) |                     1,779–2,484 | 1,729–2,089 |
+| 400k  | one post edited |    2,921 |  2,567–3,090 (−12 to +6%) |                     2,256–2,739 | 1,942–2,589 |
 
 The 200k figures that depend on profiles, snapshots or timelines are interpolated between 100k and
 400k. The 200k microbenchmarks and baselines are measured.
@@ -168,6 +169,7 @@ All figures are at 400k; the full per-component tables are printed by `bench/est
 ### Why cold barely moves
 
 React SSR and file I/O are about 80% of cold worker time, and they stay in JS.
+
 - At 400k the page phase is 129.6 s, and a render-only build (the template edit) still takes 100.4 s.
 - Making every query and every first-time mkdir free would shrink a cold build by at most 1.21×.
 - Even a free Rust GraphQL executor would add only about 1.05× on top of A.
@@ -191,6 +193,7 @@ Cold therefore stays at 1.06–1.12×. The measurable cold win is memory, not ti
   resolves full nodes, so only the distinct half of the createPages query moves.
 
 **Shared memory is a no-go for now.**
+
 - An empty call costs 7.5 ns with shared memory against 2.7 ns with private memory, and a single-id
   crossing doesn't meet the ≤ 250 ns gate.
 - `lg_abi`'s static scratch regions aren't safe to share.
@@ -216,6 +219,7 @@ Validate with an integrated build before committing to Rust. Put `lg-columns` an
 behind a flag (`LITTLE_GATSBY_WASM=1`), then run cold and warm API builds at 100k and 400k.
 
 The model's largest assumptions:
+
 - **Worker view bursts.** The 7.4–9.1 s comes from one profiled run per scale, with uneven bursts
   per worker.
 - **GC.** The GC reduction factors are modelled.

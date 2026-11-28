@@ -10,7 +10,10 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "cargo test --manifest-path ../../crates/Cargo.toml --release"
+    "test": "cargo test --manifest-path ../../crates/Cargo.toml --release",
+    "build:data": "node scripts/build-data.mjs",
+    "test:data": "cargo test --manifest-path ../../crates/Cargo.toml -p lg-data && node test/data-smoke.mjs",
+    "fixtures:data": "node scripts/gen-data-fixtures.mjs"
   },
   "dependencies": {
     "little-gatsby": "workspace:*",

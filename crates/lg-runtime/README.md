@@ -9,12 +9,13 @@ This crate is a probe. It replaces no little-gatsby code. It has two jobs:
 
 ## Builds
 
-| mode | target | file | build |
-|---|---|---|---|
-| private (default, the shipping design) | `wasm32-unknown-unknown` | `dist/lg-runtime.wasm` (37 KB) | `node scripts/build.mjs lg-runtime` |
-| shared (behind this gate) | `wasm32-wasip1-threads` | `dist/lg-runtime-shared.wasm` (74 KB) | `node scripts/build-shared.mjs` |
+| mode                                   | target                   | file                                  | build                               |
+| -------------------------------------- | ------------------------ | ------------------------------------- | ----------------------------------- |
+| private (default, the shipping design) | `wasm32-unknown-unknown` | `dist/lg-runtime.wasm` (37 KB)        | `node scripts/build.mjs lg-runtime` |
+| shared (behind this gate)              | `wasm32-wasip1-threads`  | `dist/lg-runtime-shared.wasm` (74 KB) | `node scripts/build-shared.mjs`     |
 
 How the shared build is set up:
+
 - `scripts/build-shared.mjs` passes `CARGO_ENCODED_RUSTFLAGS` with
   `--import-memory --shared-memory --max-memory=4294967296` and exports `__stack_pointer`,
   `__tls_base`, `__tls_size`, `__tls_align`, `__wasm_init_tls` and `__heap_base`.
@@ -34,21 +35,22 @@ cd crates && cargo test --release -p lg-runtime --target-dir target/lg-runtime
 
 ## ABI (exports; i32/f64 only)
 
-| export | what |
-|---|---|
-| `lg_scratch_in/out`, `lg_alloc/lg_free`, `lg_bytes_in_use/committed` | Standard ABI. In the private build these come from `lg_abi::export_abi!()`. In the shared build they are defined here, with **per-thread** scratch regions held in thread-locals. |
-| `lg_thread_release()` | Shared build only. Frees this thread's 2 MiB of scratch, its result buffer and its pin. A worker calls it before it exits. |
-| `lg_runtime_init()` | Installs a panic hook that reports through `env.host_panic(ptr, len)`. |
-| `lg_nop()` | Measures the cost of one crossing. |
-| `probe_reset(cap)`, `probe_hash_insert(n)`, `probe_hash_insert_cols(n)` | A toy open-addressed table over byte-string ids. Ordinals are dense and follow insertion order. |
-| `probe_lookup(ptr, len) -> f64` | Returns the ordinal, or -1. |
-| `lookup_batch(n)`, `lookup_batch_cols(n)` | Reads `n` packed ids from `scratch_in` and writes `n` f64 to `scratch_out`. |
-| `slice_ordinals(n) -> ptr` | Writes `[ptr, len]` to `scratch_out`. The result buffer is per thread. JS reads it as a `Uint32Array` view. |
-| `grow_test(pages) -> ptr`, `grow_free()`, `region_sum`, `region_check` | Grow the memory through the allocator, fill it with a pattern, and touch or verify it. |
-| `alloc_stress(n, seed, tag) -> corrupted` | Allocator stress with a ring of 64 live blocks that are verified before they are freed. |
-| `kv_reset/kv_put/kv_fill`, `seal(gen)`, `sealed_gen`, `pin`, `unpin`, `pinned_gen`, `kv_get`, `kv_check`, `retired_count` | Sealed generations. These exist in the shared build and natively, not in the private build. |
+| export                                                                                                                    | what                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lg_scratch_in/out`, `lg_alloc/lg_free`, `lg_bytes_in_use/committed`                                                      | Standard ABI. In the private build these come from `lg_abi::export_abi!()`. In the shared build they are defined here, with **per-thread** scratch regions held in thread-locals. |
+| `lg_thread_release()`                                                                                                     | Shared build only. Frees this thread's 2 MiB of scratch, its result buffer and its pin. A worker calls it before it exits.                                                        |
+| `lg_runtime_init()`                                                                                                       | Installs a panic hook that reports through `env.host_panic(ptr, len)`.                                                                                                            |
+| `lg_nop()`                                                                                                                | Measures the cost of one crossing.                                                                                                                                                |
+| `probe_reset(cap)`, `probe_hash_insert(n)`, `probe_hash_insert_cols(n)`                                                   | A toy open-addressed table over byte-string ids. Ordinals are dense and follow insertion order.                                                                                   |
+| `probe_lookup(ptr, len) -> f64`                                                                                           | Returns the ordinal, or -1.                                                                                                                                                       |
+| `lookup_batch(n)`, `lookup_batch_cols(n)`                                                                                 | Reads `n` packed ids from `scratch_in` and writes `n` f64 to `scratch_out`.                                                                                                       |
+| `slice_ordinals(n) -> ptr`                                                                                                | Writes `[ptr, len]` to `scratch_out`. The result buffer is per thread. JS reads it as a `Uint32Array` view.                                                                       |
+| `grow_test(pages) -> ptr`, `grow_free()`, `region_sum`, `region_check`                                                    | Grow the memory through the allocator, fill it with a pattern, and touch or verify it.                                                                                            |
+| `alloc_stress(n, seed, tag) -> corrupted`                                                                                 | Allocator stress with a ring of 64 live blocks that are verified before they are freed.                                                                                           |
+| `kv_reset/kv_put/kv_fill`, `seal(gen)`, `sealed_gen`, `pin`, `unpin`, `pinned_gen`, `kv_get`, `kv_check`, `retired_count` | Sealed generations. These exist in the shared build and natively, not in the private build.                                                                                       |
 
 There are two packed string formats, both little-endian:
+
 - interleaved `[u32 count]([u32 len][utf8])*`. This is `Core.encodeStrings`.
 - columnar `[u32 count][u32 len]*count[utf8...]`. This is `encodeStringsColumnar` in
   `src/runtime.mjs`. It does one `encodeInto` over the joined batch. For ASCII batches the lengths
@@ -64,7 +66,7 @@ There are two packed string formats, both little-endian:
 The main thread writes into a staging table. `seal(g)` copies staging into an immutable
 `Snapshot{gen, data}` and publishes it with an `AtomicPtr` swap (SeqCst).
 
-A reader calls `pin()`. It stores the loaded pointer in its own *hazard slot* (one `AtomicPtr` per
+A reader calls `pin()`. It stores the loaded pointer in its own _hazard slot_ (one `AtomicPtr` per
 reader thread, at most `MAX_READERS = 64`, claimed on first pin and given back by
 `lg_thread_release`), then re-checks that the snapshot is still current, and retries otherwise. It
 never touches the snapshot before that check. The reader then reads only its pinned snapshot, so
@@ -73,7 +75,7 @@ later staging writes stay invisible to it.
 A superseded snapshot goes on a retired list under a mutex. It is freed by a later `seal` once no
 hazard slot holds it. The read path takes no lock.
 
-(Review fix: the first version incremented a pin count stored *inside* the snapshot after loading
+(Review fix: the first version incremented a pin count stored _inside_ the snapshot after loading
 the pointer. A seal between the load and the increment could free the snapshot, so the increment
 wrote to freed memory; with address reuse the re-check could even pass on an ABA pointer. The
 tests did not catch it because the window is a few instructions wide.)
@@ -112,6 +114,7 @@ read-only. This is the sealed-generation discipline without a lock per lookup.
 ## Parity status
 
 **Native (`cargo test`): 7/7 pass.**
+
 - The probe table matches `HashMap` for 400k ids, including misses, duplicates and empty or short
   keys.
 - ABI insert, lookup, batch and slice.
@@ -141,14 +144,15 @@ and 8/8 pass on Bun 1.4.4.** Results are in `bench/results/runtime-parity-{node,
 
 ## Go/no-go (smoke, n = 20,000 ids, 1 run on a loaded machine; full scale is pending)
 
-| criterion | result |
-|---|---|
+| criterion                                                   | result                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | lookup ≤ 250 ns, including encodeInto and the refresh check | **pass at 20k only** (111–167 ns). **Fails at 400k** (review, 1 run: 255–320 ns private, 290–375 ns shared, vs Map.get 105–117 ns; cache misses on slots + offs + id bytes dominate once the table is ~23 MB). 100k is borderline (200–360 ns). |
-| shared mode works on Node 22 | **pass**, and on Bun 1.4.4 too. |
+| shared mode works on Node 22                                | **pass**, and on Bun 1.4.4 too.                                                                                                                                                                                                                 |
 
 Context for those numbers, and for using them in the other crates:
 
 **Lookups.**
+
 - One `Map.get` costs about 30 ns. A single-id crossing is 4–5× slower:
   - encodeInto of 36 B is about 25 ns;
   - the lookup in WASM is about 25 ns after the u64-word compare fix;
@@ -159,7 +163,7 @@ Context for those numbers, and for using them in the other crates:
 
 **Memory of the id index.** (Review: at 400k the probe table is 23.3 MB in use and its committed
 delta is 23.4 MB, vs a Map of 14.0 MB over id strings that stay alive anyway: the table is 1.7x
-*bigger* than the Map whenever callers look ids up by string. The "incl. the id strings" row is
+_bigger_ than the Map whenever callers look ids up by string. The "incl. the id strings" row is
 hypothetical. `probe_reset` used to build the new table before dropping the old one, which doubled
 the committed memory on every rebuild; fixed.)
 
@@ -168,6 +172,7 @@ the committed memory on every rebuild; fixed.)
 - It is about 1.7× smaller than Map plus the id strings (2.15 MB), if JS keeps only ordinals.
 
 **Result lists.**
+
 - A `Uint32Array` view of n = 20k ordinals costs 3–6 µs, against 370 µs to build a `string[]`.
 - Mapping the ordinals back to id strings costs about 570 µs, so it is only a win if callers
   consume ordinals.
@@ -177,10 +182,12 @@ the committed memory on every rebuild; fixed.)
 as plain buffers.
 
 **PSS of main + 3 workers holding a 200 MB region.**
+
 - 4 private copies: 864 MB. 1 shared region: 263 MB. A baseline with no region: 67 MB.
 - So shared memory saves (threads − 1) × region, as expected.
 
 **Instantiation per worker** (private / shared):
+
 - Instantiating the Module from `workerData` takes 0.07 / 0.18 ms.
 - A full attach, including stack and TLS setup, init and the 2 MiB of scratch, takes 1.0 / 0.5 ms.
 - Compiling the bytes again in the worker takes only 0.1 ms, because V8 reuses its in-process
@@ -188,6 +195,7 @@ as plain buffers.
   not a speed item.
 
 **View refresh.**
+
 - The check costs 10 ns (private) and 16 ns (shared).
 - Rebuilding the 4 views after a grow costs about 100 ns.
 

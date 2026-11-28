@@ -13,8 +13,9 @@
 //! - `d4 00 00` undefined; Date ext `ff` in its 4/8/12-byte forms (any other length: an invalid
 //!   Date);
 //! - maps decode to `Map`s (NODE_CODEC leaves `mapsAsObjects` off), Sets, Errors, RegExps, typed
-//!   arrays, BigInts, bin and the structured-clone references `69`/`70` are *unrenderable*: the
-//!   value becomes `val::UNREND` and the decoder's `unrend` flag is set. The bundled-strings ext
+//!   arrays, BigInts, bin and cyclic structured-clone references are *unrenderable*: the value
+//!   becomes `val::UNREND` and the decoder's `unrend` flag is set. A non-cyclic reference (`69`
+//!   id + target, `70` pointer: one object twice in a node) is the target's value again. The bundled-strings ext
 //!   `62` and unknown ext types are decode errors (msgpackr throws too).
 //! - record keys: `__proto__` becomes `__proto_`; objects get JS key order (array-index keys
 //!   first, ascending; a repeated key keeps its first position and its last value).
@@ -36,6 +37,8 @@ fn err<T>(m: impl Into<String>) -> R<T> {
 pub struct Struct {
     pub keys: Vec<Box<[u8]>>,
     pub high: Option<u8>,
+    /// a hole of the shared list (no structure there)
+    pub hole: bool,
 }
 
 /// The shared structures (index.structures of the store).
@@ -53,6 +56,7 @@ impl Structures {
         let mut shared = Vec::with_capacity(arr.len());
         for (i, s) in arr.iter().enumerate() {
             // (a hole: msgpackr would find no structure there)
+            let hole = !s.is_array();
             let keys = match s.as_array() {
                 Some(keys) => keys
                     .iter()
@@ -68,7 +72,7 @@ impl Structures {
                     .collect::<R<Vec<_>>>()?,
                 None => Vec::new(),
             };
-            shared.push(Struct { keys, high: if i >= 32 { Some(((i - 32) >> 5) as u8) } else { None } });
+            shared.push(Struct { keys, high: if i >= 32 { Some(((i - 32) >> 5) as u8) } else { None }, hole });
         }
         Ok(Structures { shared })
     }
@@ -175,17 +179,14 @@ pub enum ShapeSink<'a> {
 }
 
 impl ShapeSink<'_> {
+    fn cached(&self, i: usize) -> Option<Layout> {
+        let s = match self {
+            ShapeSink::Intern(s) => &**s,
+            ShapeSink::Lookup(s) => s,
+        };
+        s.shared.get(i).and_then(|l| l.clone())
+    }
     fn layout(&mut self, keys: &[Box<[u8]>], shared: Option<usize>) -> R<Layout> {
-        if let (Some(i), ShapeSink::Intern(s)) = (shared, &*self) {
-            if let Some(Some(l)) = s.shared.get(i) {
-                return Ok(l.clone());
-            }
-        }
-        if let (Some(i), ShapeSink::Lookup(s)) = (shared, &*self) {
-            if let Some(Some(l)) = s.shared.get(i) {
-                return Ok(l.clone());
-            }
-        }
         let (ordered, slots) = Shapes::order(keys);
         let len = ordered.len();
         let shape = match self {
@@ -220,6 +221,9 @@ pub struct Decoder<'a, 's> {
     shapes: ShapeSink<'s>,
     /// an unrenderable value was read since the last reset
     pub unrend: bool,
+    /// structured-clone references of this record: id → the target's encoding (None: still being
+    /// read – a pointer to it is a cycle)
+    refs: HashMap<u32, Option<Vec<u8>>>,
 }
 
 #[inline]
@@ -233,6 +237,15 @@ fn be(b: &[u8], p: usize, n: usize) -> R<u64> {
         v = (v << 8) | x as u64;
     }
     Ok(v)
+}
+
+/// the id of a structured-clone id/pointer ext (`getUint32(position - 4)`: its last 4 bytes)
+fn ref_id(payload: &[u8]) -> u32 {
+    let n = payload.len();
+    if n < 4 {
+        return u32::MAX;
+    }
+    u32::from_be_bytes(payload[n - 4..].try_into().unwrap())
 }
 
 /// the time value of msgpackr's Date ext (`new Date(x)`: NaN when invalid)
@@ -271,7 +284,7 @@ pub fn date_ms(d: &[u8]) -> f64 {
 
 impl<'a, 's> Decoder<'a, 's> {
     pub fn new(b: &'a [u8], st: &'a Structures, shapes: ShapeSink<'s>) -> Self {
-        Decoder { b, p: 0, st, local: HashMap::new(), shapes, unrend: false }
+        Decoder { b, p: 0, st, local: HashMap::new(), shapes, unrend: false, refs: HashMap::new() }
     }
 
     /// starts a node record at `p` (record definitions are scoped to one record)
@@ -280,6 +293,7 @@ impl<'a, 's> Decoder<'a, 's> {
         self.p = 0;
         self.local.clear();
         self.unrend = false;
+        self.refs.clear();
     }
 
     #[inline]
@@ -308,7 +322,7 @@ impl<'a, 's> Decoder<'a, 's> {
             return Some(s);
         }
         if id >= 0 {
-            return self.st.shared.get(id as usize).filter(|s| !s.keys.is_empty() || true);
+            return self.st.shared.get(id as usize).filter(|s| !s.hole);
         }
         None
     }
@@ -382,7 +396,7 @@ impl<'a, 's> Decoder<'a, 's> {
             (low, None)
         };
         let keys = self.def_keys()?;
-        self.local.insert(id, Struct { keys, high });
+        self.local.insert(id, Struct { keys, high, hole: false });
         Ok(id)
     }
 
@@ -425,21 +439,26 @@ impl<'a, 's> Decoder<'a, 's> {
 
     /// reads one record of structure `id` (the values) as an object
     fn record(&mut self, id: i32, out: Option<&mut Vec<u8>>) -> R<()> {
-        let (keys, shared) = {
-            let s = self.get_struct(id).unwrap();
-            (s.keys.clone(), if self.local.contains_key(&id) { None } else { Some(id as usize) })
-        };
+        let local = self.local.contains_key(&id);
+        let n = self.get_struct(id).unwrap().keys.len();
         let Some(out) = out else {
-            for _ in 0..keys.len() {
+            for _ in 0..n {
                 self.value(None)?;
             }
             return Ok(());
         };
-        let l = self.shapes.layout(&keys, shared)?;
+        let cached = if local { None } else { self.shapes.cached(id as usize) };
+        let l = match cached {
+            Some(l) => l,
+            None => {
+                let keys = self.get_struct(id).unwrap().keys.clone();
+                self.shapes.layout(&keys, (!local).then_some(id as usize))?
+            }
+        };
         val::write_obj(l.shape, out);
         match &l.slots {
             None => {
-                for _ in 0..keys.len() {
+                for _ in 0..n {
                     self.value(Some(out))?;
                 }
             }
@@ -500,14 +519,40 @@ impl<'a, 's> Decoder<'a, 's> {
                 }
                 Ok(())
             }
-            // Error, Set, RegExp, a structured-clone id: the value that follows is read too
-            0x65 | 0x73 | 0x78 | 0x69 => {
+            // a structured-clone id: the value that follows is its target (a plain value when no
+            // pointer inside it refers back to it: msgpackr returns the value itself then)
+            0x69 => {
+                let id = ref_id(payload);
+                self.refs.insert(id, None);
+                let mut v = Vec::new();
+                self.value(Some(&mut v))?;
+                if let Some(o) = out {
+                    o.extend_from_slice(&v);
+                }
+                self.refs.insert(id, Some(v));
+                Ok(())
+            }
+            // a structured-clone pointer: the same value again (a cycle: unrenderable)
+            0x70 => {
+                match self.refs.get(&ref_id(payload)) {
+                    Some(Some(v)) => {
+                        let v = v.clone();
+                        if let Some(o) = out {
+                            o.extend_from_slice(&v);
+                        }
+                    }
+                    _ => self.mark_unrend(out),
+                }
+                Ok(())
+            }
+            // Error, Set, RegExp: the value that follows is read too
+            0x65 | 0x73 | 0x78 => {
                 self.value(None)?;
                 self.mark_unrend(out.as_deref_mut());
                 Ok(())
             }
-            // BigInt, typed arrays, a structured-clone pointer
-            0x42 | 0x74 | 0x70 => {
+            // BigInt, typed arrays
+            0x42 | 0x74 => {
                 self.mark_unrend(out);
                 Ok(())
             }
