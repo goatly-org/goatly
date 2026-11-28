@@ -71,6 +71,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "joi-17": "npm:joi@^17.13.9",
+    "oxc-transform-react": "0.158.0",
     "pino": "^10.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -79,8 +80,18 @@
     "winston": "^3.19.0"
   },
   "peerDependencies": {
+    "oxc-transform-react": ">=0.158.0 <1",
     "react": "^18.0.0 || ^19.0.0",
+    "react-compiler-runtime": "*",
     "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "oxc-transform-react": {
+      "optional": true
+    },
+    "react-compiler-runtime": {
+      "optional": true
+    }
   },
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
