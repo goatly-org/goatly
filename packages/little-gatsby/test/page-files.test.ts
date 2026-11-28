@@ -43,6 +43,18 @@ describe("writePageFile", () => {
     expect(fs.readFileSync(unexpected, "utf8")).toBe("new")
   })
 
+  it("overwrites a file it may write but not read, like a write that truncates", () => {
+    const file = path.join(caseDir(), "write-only", "index.html")
+    writePageFile(file, "an older and longer file", false)
+    fs.chmodSync(file, 0o200)
+    try {
+      writePageFile(file, "new", true)
+    } finally {
+      fs.chmodSync(file, 0o644)
+    }
+    expect(fs.readFileSync(file, "utf8")).toBe("new")
+  })
+
   it("fails like a write when the path can't be written", () => {
     const dir = caseDir()
     fs.mkdirSync(path.join(dir, "a-directory"), { recursive: true })
@@ -66,6 +78,14 @@ describe("output paths", () => {
       (pagePath === "/" ? "index" : pagePath).replace(/^\/|\/$/g, ""),
       "page-data.json",
     )
+
+  it("reject a directory that isn't a string, like path.join", () => {
+    for (const dir of [undefined, null, 1])
+      for (const pagePath of ["/a/", "/"]) {
+        expect(() => generateHtmlPath(dir as never, pagePath)).toThrow(TypeError)
+        expect(() => generatePageDataPath(dir as never, pagePath)).toThrow(TypeError)
+      }
+  })
 
   it("are the same as with path.join for every kind of page path", () => {
     const pagePaths = [
@@ -130,5 +150,14 @@ describe("the pending HTML state (single layout)", () => {
     expect(state.readHtml()).toEqual({ ssrHash: "", pages: previous.pages })
     state.markHtmlPending({ ssrHash: "s", pages: {} }, ["/x/"])
     expect(state.readHtml()).toEqual({ ssrHash: "", pages: { "/x/": "" } })
+    // (a state file that was read, but whose pages are no map)
+    for (const pages of [[], true, null, "/a/"])
+      for (const paths of [[], ["/x/"]]) {
+        state.markHtmlPending({ ssrHash: "s", pages } as never, paths)
+        expect(state.readHtml()).toEqual({
+          ssrHash: "",
+          pages: Object.fromEntries(paths.map((p) => [p, ""])),
+        })
+      }
   })
 })

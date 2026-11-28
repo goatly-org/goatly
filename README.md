@@ -344,7 +344,9 @@ to keep that cheap:
   three trips through libuv's thread pool (open, write, close; `mkdir` a fourth), which all worker
   threads of the process share (4 threads by default). Writing 100,000 pages from 3 threads (2
   files each, 0.5 ms of rendering per page) took 22–32 s instead of 30–39 s, with less kernel
-  time (11 s instead of 25 s on the first round).
+  time (11 s instead of 25 s on the first round). The event loop still turns after every page:
+  React schedules a callback per render that holds the page, and without a turn every page
+  rendered in the main thread (one worker, e.g. on 2 CPUs) would stay in memory until the end.
 - **Files that exist are overwritten in place**: written from the start, and truncated only when
   the new content is shorter. Truncating a file to zero frees its blocks and the write allocates
   new ones, and on ext4 (`auto_da_alloc`) closing such a file starts its writeback at once.
@@ -380,10 +382,11 @@ The API site with the small profile on Node 22.23, before and after (one run eac
   (105,022 pages) and 12.9 s instead of 51.5 s (210,022).
 - **Warm builds**: the render step, which checks the files of every unchanged page, took 1.4 s
   instead of 2.1 s for 210,022 pages, and saving the state at the end 0.7 s instead of 2.0 s.
-- The second cold build of a run (delta sync) was slower in both versions: it creates its files
-  right after the files of the builds before were deleted, which the disk was still busy freeing
-  (ext4 with `discard`). Peak memory didn't change beyond the variation between runs (warm builds
-  of 200k pages peaked at 1.4–1.7 GB in runs of either version).
+- Cold builds varied by 2–3 s between runs of the same version. The second cold build of a run
+  (delta sync) was slower in both versions: it creates its files right after the files of the
+  builds before were deleted, which the disk was still busy freeing (ext4 with `discard`). Peak
+  memory didn't change beyond the variation between runs (warm builds of 200k pages peaked at
+  1.4–1.7 GB in runs of either version).
 
 ### Incremental builds in Docker (buildx)
 

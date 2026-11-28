@@ -57,7 +57,7 @@ const POSIX = path.sep === "/"
 let plainDir: string | undefined
 /** an absolute directory that `path.join` leaves as it is (no trailing slash, nothing to resolve) */
 function isPlainDir(dir: string): boolean {
-  if (dir === plainDir) return true
+  if (dir === plainDir && plainDir !== undefined) return true
   if (!POSIX || !path.isAbsolute(dir) || dir.length < 2 || path.normalize(dir) !== dir) return false
   if (dir.endsWith("/")) return false
   plainDir = dir

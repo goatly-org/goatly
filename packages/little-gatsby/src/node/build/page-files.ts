@@ -31,7 +31,8 @@ export function writePageFile(file: string, data: string, exists: boolean): void
 function overwrite(file: string, data: string): boolean {
   let fd: number
   try {
-    fd = fs.openSync(file, "r+")
+    // (write-only like the "w" of writeFileSync, without its O_TRUNC and O_CREAT)
+    fd = fs.openSync(file, fs.constants.O_WRONLY)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return false
     throw e

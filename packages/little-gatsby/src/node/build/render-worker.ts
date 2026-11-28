@@ -163,12 +163,11 @@ export async function createRenderer(options: RendererOptions) {
     for (const task of tasks) {
       try {
         const staticQueryHashes = await renderTask(task)
-        if (!staticQueryHashes) {
-          result.missing.push(task.pagePath)
-          continue
+        if (!staticQueryHashes) result.missing.push(task.pagePath)
+        else {
+          result.staticQueryHashes[task.pagePath] = staticQueryHashes
+          result.rendered++
         }
-        result.staticQueryHashes[task.pagePath] = staticQueryHashes
-        result.rendered++
       } catch (e) {
         const err = e as Error
         result.errors.push({
@@ -177,6 +176,12 @@ export async function createRenderer(options: RendererOptions) {
           stack: err?.stack,
         })
       }
+      // The event loop turns after every page: React schedules a callback per render (setImmediate
+      // on Node, setTimeout on Bun) that holds the page's request – its element tree and parsed
+      // result. Nothing here waits for I/O (the files are written synchronously), so without this
+      // no callback would run until the batch (in the main thread: the whole render step) ended,
+      // and every page rendered meanwhile would stay in memory.
+      await new Promise<void>((resolve) => setImmediate(resolve))
     }
     return result
   }
