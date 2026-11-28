@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
+import { outputDirs } from "../src/node/build/output-dirs"
 import { writePageFile } from "../src/node/build/page-files"
 import { openBuildState } from "../src/node/build/state"
 import { generateHtmlPath, generatePageDataPath } from "../src/node/utils/paths"
@@ -53,6 +54,18 @@ describe("writePageFile", () => {
       fs.chmodSync(file, 0o644)
     }
     expect(fs.readFileSync(file, "utf8")).toBe("new")
+  })
+
+  it("leaves the directories of pages an earlier build wrote out of the directory pre-pass", () => {
+    const dir = caseDir()
+    const task = (slug: string, filesExist: boolean) => ({
+      htmlFile: path.join(dir, slug, "index.html"),
+      pageDataFile: path.join(dir, "page-data", slug, "page-data.json"),
+      filesExist,
+    })
+    expect(outputDirs([task("new", false), task("built", true)]).sort()).toEqual(
+      [path.join(dir, "new"), path.join(dir, "page-data", "new")].sort(),
+    )
   })
 
   it("fails like a write when the path can't be written", () => {

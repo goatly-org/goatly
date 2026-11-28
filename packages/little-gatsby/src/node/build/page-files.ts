@@ -16,15 +16,21 @@ import path from "node:path"
  *   (`auto_da_alloc`) closing a file that was truncated to zero starts its writeback at once.
  *   Rewriting the files of 100,000 pages took 18 s instead of 36 s. A file that is missing after
  *   all is created.
- * - New pages: their directory is created first (there is no failed write to try before).
+ * - New pages: written first – the build creates the directories of new pages before rendering
+ *   them (output-dirs.ts) – and their directory is created when the write finds none.
  *
  * Neither way is atomic: a build that stops while writing leaves the files it was writing, as
  * before. Its HTML state is still marked pending then, so the next build writes them again.
  */
 export function writePageFile(file: string, data: string, exists: boolean): void {
   if (exists && overwrite(file, data)) return
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, data)
+  try {
+    fs.writeFileSync(file, data)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, data)
+  }
 }
 
 /** overwrites `file` in place; false when it doesn't exist */
