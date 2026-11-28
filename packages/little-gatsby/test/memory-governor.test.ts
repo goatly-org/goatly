@@ -4,6 +4,7 @@ import {
   MIN_BUDGET,
   type Decision,
   type GovernorInput,
+  type GovernorSample,
   type WorkerView,
 } from "../src/node/build/memory-governor"
 
@@ -135,7 +136,7 @@ describe("memory governor rules", () => {
     expect(d.retire).not.toContain(1)
   })
 
-  it("starts one more worker only when memory stayed free and work is left", () => {
+  it("starts one more worker when memory stayed free for a moment and work is left", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     const ws = [worker(0)]
     let spawned: number | undefined
@@ -146,8 +147,8 @@ describe("memory governor rules", () => {
         break
       }
     }
-    // (after 5 s of green)
-    expect(spawned).toBe(5000)
+    // (after 2 s of green)
+    expect(spawned).toBe(2000)
     // a starting worker, little work left, or low memory: none
     const h = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     const decide = (more: Partial<GovernorInput>, workers = ws) => {
@@ -162,12 +163,124 @@ describe("memory governor rules", () => {
     expect(few).toBe(false)
   })
 
+  it("doesn't start one under memory pressure (PSI, macOS's level)", () => {
+    const spawnsWith = (sample: Partial<GovernorSample>) => {
+      const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+      let psi = 0
+      for (let t = 0; t <= 10_000; t += 250) {
+        psi += (sample.psiSomeUs ?? 0) * 250
+        const at = input(t, 9000, [worker(0)])
+        const more = { ...sample, ...(sample.psiSomeUs !== undefined ? { psiSomeUs: psi } : {}) }
+        if (g.step({ ...at, sample: { ...at.sample, ...more } }).spawn) return true
+      }
+      return false
+    }
+    expect(spawnsWith({ pressureLevel: "normal" })).toBe(true)
+    expect(spawnsWith({ pressureLevel: "warn" })).toBe(false)
+    // (stalled 10% of the time: µs per ms)
+    expect(spawnsWith({ psiSomeUs: 100 })).toBe(false)
+    expect(spawnsWith({ psiSomeUs: 1 })).toBe(true)
+  })
+
   it("only lets a worker that ran out of memory be replaced when memory allows", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     expect(g.admitRespawn(input(0, 6000, [worker(0)]))).toBe(true)
     expect(g.admitRespawn(input(0, 1000, [worker(0)]))).toBe(false)
     // (the last one: when its need fits next to the reserve)
     expect(g.admitRespawn(input(0, 1600, []))).toBe(true)
+  })
+})
+
+describe("memory governor: taking more, and giving it back", () => {
+  /**
+   * one worker whose heap fills 90% of its budget on a machine with 4000 MB free without it
+   * (reserve 900 MB): free memory falls by 1.2 × its heap
+   */
+  function oneWorker() {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 1, needMb: 512 })
+    const w = worker(0, { budgetMb: 1024, heapMb: 900 })
+    let t = 0
+    let psi = 0
+    const tick = (more: { availMb?: number; psiShare?: number } = {}) => {
+      psi += (more.psiShare ?? 0) * 250_000
+      const availMb = more.availMb ?? 4000 - 1.2 * w.heapMb
+      const at = input(t, availMb, [w])
+      const ownMb = 1000 + 1.2 * w.heapMb
+      const d = g.step({ ...at, sample: { ...at.sample, ownMb, psiSomeUs: psi } })
+      w.budgetMb = d.budgets.get(0)!
+      w.heapMb = 0.9 * w.budgetMb
+      t += 250
+      return g.state!
+    }
+    return {
+      tick,
+      seconds: (n: number, more?: Parameters<typeof tick>[0]) => {
+        for (let i = 0; i < 4 * n; i++) tick(more)
+        return g.state!
+      },
+    }
+  }
+
+  it("leaves less memory free, step by step, while the build could use it and nothing pushes back", () => {
+    const { tick, seconds } = oneWorker()
+    // (2 × the reserve at first, then 64 MB less every second, down to 1.25 × the reserve)
+    expect(tick().freeTargetMb).toBe(1800)
+    expect(seconds(4).freeTargetMb).toBe(1800 - 4 * 64)
+    const s = seconds(10)
+    expect(s.freeTargetMb).toBe(1125)
+    expect(s.zone).toBe("green")
+    // (the budget grew into what was taken)
+    expect(s.poolMb).toBeGreaterThan(4000 - 1.2 * 1600 + 1600 - 1800 - 256)
+  })
+
+  it("gives it back when the system slows down, and waits before taking it again", () => {
+    const { seconds } = oneWorker()
+    expect(seconds(14).freeTargetMb).toBe(1125)
+    // stalled for memory 10% of the time (noticed within 5 s of it): half of what was taken every
+    // second, then 64 MB more left free every second, up to 3 × the reserve
+    const back = seconds(10, { psiShare: 0.1 })
+    expect(back.pressure).toBe(true)
+    expect(back.freeTargetMb).toBeGreaterThan(1800)
+    expect(seconds(30, { psiShare: 0.1 }).freeTargetMb).toBe(2700)
+    // calm again (once the 10 s of PSI passed): nothing changes for 20 s, then a step a second –
+    // back to 2 × the reserve, and beyond it half as far as before (320 MB) plus a step for 30 s
+    // without trouble
+    expect(seconds(22).freeTargetMb).toBe(2700)
+    expect(seconds(30).freeTargetMb).toBe(1800 - 320 - 64)
+  })
+
+  it("gives all of it back at once when memory runs low", () => {
+    const { tick, seconds } = oneWorker()
+    expect(seconds(14).freeTargetMb).toBe(1125)
+    expect(tick({ availMb: 800 }).zone).toBe("red")
+    expect(tick().freeTargetMb).toBe(1800)
+  })
+
+  it("retires one worker at a time while the system slows down for memory", () => {
+    for (const sample of [{ psi: 0.4 }, { pressureLevel: "critical" as const }]) {
+      const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+      let ws = [0, 1, 2, 3].map((id) => worker(id))
+      const stops = new Map<number, number>()
+      const retired: number[] = []
+      let psi = 0
+      for (let t = 0; t <= 20_000; t += 250) {
+        psi += (sample.psi ?? 0) * 250_000
+        // (a retiring worker renders what it holds and stops a second later)
+        ws = ws.filter((w) => !(stops.get(w.id)! <= t))
+        const at = input(t, 9000, ws)
+        const level = "pressureLevel" in sample ? { pressureLevel: sample.pressureLevel } : {}
+        const d = g.step({ ...at, sample: { ...at.sample, psiSomeUs: psi, ...level } })
+        expect(d.spawn).toBe(false)
+        for (const id of d.retire) {
+          ws.find((w) => w.id === id)!.retiring = true
+          stops.set(id, t + 1000)
+          retired.push(t)
+        }
+      }
+      // (after a second of it, then every 5 s – never the last one)
+      expect(retired).toEqual("psi" in sample ? [1250, 6250, 11_250] : [1000, 6000, 11_000])
+      expect(ws.filter((w) => !w.retiring)).toHaveLength(1)
+    }
   })
 })
 
@@ -256,7 +369,10 @@ interface PlantWorker {
  * Simulates a build on a machine of `limit` MB whose other processes use `others(t)` MB: workers
  * start in 1.5 s with 150 MB, their heaps grow towards their budgets while they work and drop their
  * caches (back to 250 MB) at 85% of it, every 0.5 s; the build's memory is the main thread's plus
- * 1.2 × the workers' heaps. Returns what happened.
+ * 1.2 × the workers' heaps. `reclaimable`: memory of the others the OS frees (1 GB/s) once less
+ * than `reclaimBelow` MB is free (it compresses or swaps out idle pages: 2% stalled); `thrash`:
+ * below it with nothing left to free, 40% of the time stalled; `psi(t)`: stalls of the others'
+ * making. Returns what happened.
  */
 function simulate(options: {
   limit: number
@@ -265,13 +381,20 @@ function simulate(options: {
   maxWorkers?: number
   runtime?: "node" | "bun"
   pages?: number
+  reclaimable?: number
+  reclaimBelow?: number
+  thrash?: boolean
+  psi?: (t: number) => number
 }) {
   const runtime = options.runtime ?? "node"
   const f = runtime === "bun" ? 1.7 : 1.2
   const g = createMemoryGovernor({ runtime, maxWorkers: options.maxWorkers ?? 5, needMb: 512 })
   const main = 700
   const own = (ws: PlantWorker[]) => main + ws.reduce((n, w) => n + f * w.heap, 0) + 100
-  const avail = (t: number, ws: PlantWorker[]) => options.limit - options.others(t) - own(ws)
+  let reclaimed = 0
+  let psi = 0
+  const avail = (t: number, ws: PlantWorker[]) =>
+    options.limit - (options.others(t) - reclaimed) - own(ws)
   let pending = options.pages ?? 1e9
   const startT = 0
   let ws: PlantWorker[] = []
@@ -281,14 +404,16 @@ function simulate(options: {
     ownMb: own(ws),
     limitMb: options.limit,
     ageMs: 0,
+    psiSomeUs: psi,
   })
   const n0 = g.initialCount(sample(startT))
-  for (let i = 0; i < n0; i++)
+  // (at least one, as the pool starts)
+  for (let i = 0; i < Math.max(1, n0); i++)
     ws.push({
       id: nextId++,
       heap: 150,
       startsAt: 0,
-      budget: g.initialBudget(sample(0), n0, 3600),
+      budget: g.initialBudget(sample(0), Math.max(1, n0), 3600),
       retiring: false,
     })
   const counts: number[] = []
@@ -299,8 +424,19 @@ function simulate(options: {
   let spawns = 0
   let events = 0
   const decisions: Decision[] = []
+  let stalled = 0
   for (let ms = 0; ms <= options.seconds * 1000; ms += 250) {
     const t = ms / 1000
+    // the OS frees memory of the others when little is free – or the system thrashes
+    let share = options.psi?.(t) ?? 0
+    if (avail(t, ws) < (options.reclaimBelow ?? -Infinity)) {
+      if (reclaimed < (options.reclaimable ?? 0)) {
+        reclaimed = Math.min(options.reclaimable!, reclaimed + 250)
+        share = Math.max(share, 0.02)
+      } else if (options.thrash) share = Math.max(share, 0.4)
+    }
+    psi += share * 250_000
+    if (share >= 0.2) stalled++
     // workers work, drop their caches at 85% of their budget (batch ends every 0.5 s)
     for (const w of ws) {
       if (t < w.startsAt + 1.5) continue
@@ -361,7 +497,19 @@ function simulate(options: {
     }
     counts.push(ws.filter((w) => !w.retiring).length)
   }
-  return { counts, minAvail, oom, sheds, retires, spawns, events, n0, decisions }
+  return {
+    counts,
+    minAvail,
+    oom,
+    sheds,
+    retires,
+    spawns,
+    events,
+    n0,
+    decisions,
+    reclaimed,
+    stalled,
+  }
 }
 
 /** a seeded random walk (±step MB per second) */
@@ -430,6 +578,55 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     expect(r.oom).toBe(0)
     // (without the cooldown it would follow every change: 40)
     expect(r.spawns).toBeLessThanOrEqual(8)
+  })
+
+  it("takes the memory the OS frees only once the build asks for it", () => {
+    // (2.6 GB free of 16 GB: room for one worker; the OS frees up to 4 GB of the others' once
+    // less than 1.3 GB is free – what is left free without asking is 2 × the reserve, 1 GB, plus
+    // the main thread's room)
+    const r = simulate({
+      limit: 16384,
+      others: () => 13000,
+      reclaimable: 4000,
+      reclaimBelow: 1300,
+      seconds: 120,
+    })
+    expect(r.n0).toBe(1)
+    expect(r.reclaimed).toBeGreaterThan(0)
+    expect(r.counts[40 * 4]).toBeGreaterThanOrEqual(3)
+    expect(r.counts.at(-1)).toBeGreaterThanOrEqual(3)
+    expect(r.oom).toBe(0)
+    expect(r.sheds + r.retires).toBe(0)
+  })
+
+  it("backs off when taking more makes the system slow down", () => {
+    // (nothing to free: below 1.3 GB free the system thrashes)
+    const r = simulate({
+      limit: 16384,
+      others: () => 13000,
+      reclaimBelow: 1300,
+      thrash: true,
+      seconds: 300,
+    })
+    expect(r.oom).toBe(0)
+    expect(r.sheds).toBe(0)
+    expect(Math.max(...r.counts)).toBeLessThanOrEqual(2)
+    // (it doesn't keep trying: a few seconds of it, not minutes)
+    expect(r.stalled / 4).toBeLessThan(30)
+  })
+
+  it("gives way to a system that slows down for memory, and comes back after", () => {
+    // others thrash from 60 s to 90 s
+    const r = simulate({
+      limit: 30000,
+      others: () => 20000,
+      psi: (t) => (t >= 60 && t < 90 ? 0.4 : 0),
+      seconds: 240,
+    })
+    expect(r.counts[59 * 4]).toBe(5)
+    expect(r.counts[89 * 4]).toBe(1)
+    expect(r.counts.at(-1)).toBe(5)
+    expect(r.oom + r.sheds).toBe(0)
   })
 
   it("gives way down to one worker when others take almost everything", () => {
