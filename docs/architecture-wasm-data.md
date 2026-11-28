@@ -365,7 +365,8 @@ read hits the segment of the read before), against reads of up to 8 MiB.
 - One descriptor per segment while a host is open: the datastore keeps at most a few hundred
   segments (64 MiB each, the small ones merged once there are more than 64), so this stays far
   below the usual descriptor limits. `close()` closes all of them, after the workers that read
-  them.
+  them, and a `createDataHost` that throws after opening them (a mismatched module, a refused
+  memory reservation; the build then falls back to JS) closes them before it throws.
 
 ## Measured effect
 

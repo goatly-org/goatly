@@ -9,6 +9,7 @@ export {
   createDataHost,
   segmentIndexOf,
   loadDataModule,
+  makePread,
   wasmFile,
   wasmSupported,
   type AttachedData,

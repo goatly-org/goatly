@@ -85,6 +85,15 @@ export interface OpenSegment extends DataSegment {
 }
 /** the index of the segment that holds `pos` (-1: none), from `hint` (the last hit) or a search */
 export function segmentIndexOf(segments: readonly DataSegment[], pos: number, hint?: number): number
+/**
+ * `env.lg_pread` over open segments (exported for the tests): reads up to `len` bytes at the
+ * virtual offset `pos` into the memory at `ptr` (both taken as unsigned i32s), never past the end
+ * of the segment that holds `pos`; 0 where no segment does, -1 on an I/O error
+ */
+export function makePread(
+  memory: WebAssembly.Memory,
+  table: () => readonly OpenSegment[],
+): (ptr: number, len: number, pos: number) => number
 
 /** what a worker thread needs to attach to the store (structured-cloneable) */
 export interface DataWorkerData {

@@ -79,6 +79,8 @@ function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
   const impl: Record<string, (...args: any[]) => number> = {
     // (panic messages)
     fd_write(fd: number, iovs: number, iovsLen: number, nwrittenPtr: number) {
+      iovs >>>= 0
+      nwrittenPtr >>>= 0
       const d = dv()
       let n = 0
       let text = ""
@@ -95,13 +97,13 @@ function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
     },
     clock_time_get(id: number, _precision: bigint, outPtr: number) {
       const ns = id === 0 ? BigInt(Date.now()) * 1000000n : process.hrtime.bigint()
-      dv().setBigUint64(outPtr, ns, true)
+      dv().setBigUint64(outPtr >>> 0, ns, true)
       return 0
     },
     random_get(ptr: number, len: number) {
       const tmp = new Uint8Array(len)
       crypto.getRandomValues(tmp)
-      new Uint8Array(memory.buffer, ptr, len).set(tmp)
+      new Uint8Array(memory.buffer, ptr >>> 0, len).set(tmp)
       return 0
     },
     proc_exit(code: number) {
@@ -110,8 +112,8 @@ function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
     sched_yield: () => 0,
     environ_sizes_get(countPtr: number, sizePtr: number) {
       const d = dv()
-      d.setUint32(countPtr, 0, true)
-      d.setUint32(sizePtr, 0, true)
+      d.setUint32(countPtr >>> 0, 0, true)
+      d.setUint32(sizePtr >>> 0, 0, true)
       return 0
     },
     environ_get: () => 0,
@@ -173,12 +175,15 @@ export function segmentIndexOf(segments: readonly DataSegment[], pos: number, hi
  * `env.lg_pread` of one instance (its own last-hit cache): reads up to `len` bytes at the virtual
  * offset `pos` from the segment that holds it – never past that segment's end (a short read there;
  * the crate does not continue a read after a short one) – and reads fully otherwise. 0 at an
- * offset no segment holds, -1 on an I/O error.
+ * offset no segment holds, -1 on an I/O error. (Exported for the tests.)
  */
-function makePread(memory: WebAssembly.Memory, table: () => readonly OpenSegment[]) {
+export function makePread(memory: WebAssembly.Memory, table: () => readonly OpenSegment[]) {
   let last = -1
   return (ptr: number, len: number, pos: number): number => {
     try {
+      // (an i32 argument arrives signed: an address at 2 GiB or above is negative)
+      ptr >>>= 0
+      len >>>= 0
       const segments = table()
       const i = (last = segmentIndexOf(segments, pos, last))
       if (i < 0) return 0
@@ -234,7 +239,7 @@ class Mem {
   }
   /** `bytes` in this thread's input buffer: their address */
   put(x: Exports, bytes: Uint8Array): number {
-    const ptr = x.lgd_scratch(bytes.length)
+    const ptr = x.lgd_scratch(bytes.length) >>> 0
     this.refresh()
     this.u8.set(bytes, ptr)
     return ptr
@@ -251,6 +256,7 @@ class Mem {
   message(ptr: number): string {
     this.refresh()
     if (!ptr) return ""
+    ptr >>>= 0
     return this.str(ptr + 4, this.dv.getUint32(ptr, true))
   }
 }
@@ -306,7 +312,7 @@ function makeRunBatch(x: Exports, mem: Mem, gate?: CallGate) {
     const parts = pages.map((p) => encoder.encode(p.vars))
     let len = 4
     for (const b of parts) len += 8 + b.length
-    const ptr: number = call(() => x.lgd_scratch(len))
+    const ptr: number = call(() => x.lgd_scratch(len)) >>> 0
     mem.refresh()
     const dv = mem.dv
     dv.setUint32(ptr, pages.length, true)
@@ -317,7 +323,7 @@ function makeRunBatch(x: Exports, mem: Mem, gate?: CallGate) {
       mem.u8.set(parts[i]!, at + 8)
       at += 8 + parts[i]!.length
     }
-    const out: number = call(() => x.lgd_run_batch(ptr, len))
+    const out: number = call(() => x.lgd_run_batch(ptr, len)) >>> 0
     mem.refresh()
     const d = mem.dv
     const count = d.getUint32(out, true)
@@ -430,23 +436,33 @@ export function createDataHost(options: {
     for (const s of segments) fs.closeSync(s.fd)
     throw e
   }
-  const memory = new WebAssembly.Memory({
-    initial: INITIAL_PAGES,
-    maximum: MAXIMUM_PAGES,
-    shared: true,
-  })
   const table = () => {
     if (segments === undefined) throw new Error("lg-data: the host was closed")
     return segments
   }
-  const x = instantiate(mod, memory, table)
-  const mem = new Mem(memory)
-  const tlsSize: number = x.__tls_size.value
-  const tlsAlign: number = Math.max(16, x.__tls_align.value)
-  /** where a thread's buffer slot is in its TLS block (for freeing a gone worker's buffers) */
-  const slotOffset: number = x.lgd_thread_slot() - x.__tls_base.value
-  if (slotOffset < 0 || slotOffset + 4 > tlsSize)
-    throw new Error(`lg-data: unexpected TLS layout (slot at ${slotOffset} of ${tlsSize})`)
+  // (the descriptors are closed when the rest of the setup fails: a module that does not match,
+  // a memory reservation refused – the caller falls back to JS and may try again)
+  let memory: WebAssembly.Memory, x: Exports, mem: Mem
+  let tlsSize: number, tlsAlign: number, slotOffset: number
+  try {
+    memory = new WebAssembly.Memory({
+      initial: INITIAL_PAGES,
+      maximum: MAXIMUM_PAGES,
+      shared: true,
+    })
+    x = instantiate(mod, memory, table)
+    mem = new Mem(memory)
+    tlsSize = x.__tls_size.value
+    tlsAlign = Math.max(16, x.__tls_align.value)
+    /** where a thread's buffer slot is in its TLS block (for freeing a gone worker's buffers) */
+    slotOffset = (x.lgd_thread_slot() >>> 0) - (x.__tls_base.value >>> 0)
+    if (slotOffset < 0 || slotOffset + 4 > tlsSize)
+      throw new Error(`lg-data: unexpected TLS layout (slot at ${slotOffset} of ${tlsSize})`)
+  } catch (e) {
+    for (const s of segments) fs.closeSync(s.fd)
+    segments = undefined
+    throw e
+  }
   const check = (status: number, what: string) => {
     if (status !== 0) throw new Error(`lg-data: ${what}: ${mem.message(x.lgd_error())}`)
   }
@@ -512,9 +528,9 @@ export function createDataHost(options: {
     /** a stack and a TLS block for one more worker thread (in the shared heap) */
     workerData(): DataWorkerData {
       const open = table()
-      const stackPtr: number = x.lgd_alloc(STACK_BYTES)
+      const stackPtr: number = x.lgd_alloc(STACK_BYTES) >>> 0
       const tlsLen = tlsSize + tlsAlign
-      const tlsPtr: number = x.lgd_alloc(tlsLen)
+      const tlsPtr: number = x.lgd_alloc(tlsLen) >>> 0
       if (!stackPtr || !tlsPtr) throw new Error("lg-data: out of shared memory for a worker")
       // (zeroed: until the worker initializes it, its buffer slot reads as empty – releaseWorker)
       mem.refresh()
@@ -524,10 +540,10 @@ export function createDataHost(options: {
         memory,
         segments: open.map((s) => ({ ...s })),
         stackPtr,
-        stackTop: (stackPtr + STACK_BYTES) & ~15,
+        stackTop: ((stackPtr + STACK_BYTES) & ~15) >>> 0,
         tlsPtr,
         tlsLen,
-        tlsBase: (tlsPtr + tlsAlign - 1) & ~(tlsAlign - 1),
+        tlsBase: ((tlsPtr + tlsAlign - 1) & ~(tlsAlign - 1)) >>> 0,
       }
     },
     /**
@@ -543,11 +559,11 @@ export function createDataHost(options: {
     /** runs a batch in this thread (after `build`) */
     runBatch,
     /** the private buffer bytes of this thread */
-    threadBytes: (): number => x.lgd_thread_bytes(),
+    threadBytes: (): number => x.lgd_thread_bytes() >>> 0,
     /** the memory's size */
     committedBytes: () => memory.buffer.byteLength,
     /** the allocator's live bytes */
-    bytesInUse: (): number => x.lgd_bytes_in_use(),
+    bytesInUse: (): number => x.lgd_bytes_in_use() >>> 0,
     /** the store's files and their descriptors (until `close()`) */
     segments: (): readonly OpenSegment[] => segments ?? [],
     /** closes every file (after the workers that read them: their descriptors are these) */
@@ -577,7 +593,7 @@ export function attachData(wd: DataWorkerData, gate?: CallGate) {
   return {
     runBatch: makeRunBatch(x, mem, gate),
     /** this thread's private WASM bytes (input and output buffers; never allocates) */
-    threadBytes: (): number => x.lgd_thread_bytes(),
+    threadBytes: (): number => x.lgd_thread_bytes() >>> 0,
     /**
      * frees this thread's buffers (before it exits; a later call allocates them again): false when
      * the gate refused the call

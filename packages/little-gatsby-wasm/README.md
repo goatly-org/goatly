@@ -45,6 +45,9 @@ on Linux and macOS. On Windows that depends on the share mode the file was opene
 files with `FILE_SHARE_DELETE`, so a delete should succeed and the open handle keep reading, but this
 is not tested there). `dataPath` instead of `segments` reads one file at its offsets, unbounded.
 A read never crosses a segment: `lg_pread` is short at a segment's end, and the crate stops there.
+When `createDataHost` throws (a missing file, a module that does not match the loader, a refused
+memory reservation), it has closed the descriptors it opened. Addresses from the module are taken
+as unsigned 32-bit numbers, so buffers at 2 GiB and above of the 4 GiB memory work too.
 
 A result with `status: 0` carries the bytes `JSON.stringify` writes for the query's `data` and the
 page's dependencies as little-gatsby records them. A page with `status: 1` (a fallback, `reason`
