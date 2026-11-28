@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="118 11 62 62" width="248" height="248" role="img" aria-labelledby="t">
+<title id="t">goatly</title>
+<defs>
+<mask id="gl-gap" maskUnits="userSpaceOnUse" x="80" y="0" width="120" height="100">
+<rect x="80" y="0" width="120" height="100" fill="#fff"/>
+<circle cx="162" cy="45" r="2.6" fill="#000"/>
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#000" stroke="#000" stroke-width="3"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#000" stroke="#000" stroke-width="3"/>
+</mask>
+<mask id="gl-hat" maskUnits="userSpaceOnUse" x="80" y="0" width="120" height="100">
+<rect x="80" y="0" width="120" height="100" fill="#fff"/>
+<rect x="157" y="22" width="3" height="13" rx="1.5" fill="#000"/>
+</mask>
+</defs>
+<g mask="url(#gl-gap)" fill="#FFFFFF">
+<path d="M152 36 C146 22 136 16 124 20" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z"/><path d="M169 55 L167 67 L162 55 Z"/><path d="M150 45 L137 49 L148 52 Z"/>
+</g>
+<g mask="url(#gl-hat)" fill="#FFFFFF"><path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z"/><rect x="141" y="35" width="37" height="5" rx="2.5"/></g>
+</svg>

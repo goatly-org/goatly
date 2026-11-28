@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="118 11 62 62" width="32" height="32">
+<style>
+.horn{stroke:#8C7B66} .face{fill:#1E2227} .ear{fill:#4A4F57} .eye{fill:#F3EDE2}
+@media (prefers-color-scheme: dark){
+.horn{stroke:#C9B79C} .face{fill:#F3EDE2} .ear{fill:#E2D6C3} .eye{fill:#1E2227}
+}
+</style>
+<path class="horn" d="M152 36 C146 22 136 16 124 20" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path class="face" d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z"/>
+<path class="face" d="M169 55 L167 67 L162 55 Z"/>
+<path class="ear" d="M150 45 L137 49 L148 52 Z"/>
+<circle class="eye" cx="162" cy="45" r="2.4"/>
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</svg>
