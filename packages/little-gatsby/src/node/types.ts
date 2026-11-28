@@ -169,6 +169,32 @@ export interface LittleGatsbyExtras {
   gqlTada?: boolean | { typesOutputPath?: string }
   /** 404 pages of site sections (path prefixes), e.g. one per language; see README "Multiple 404 pages" */
   notFoundPages?: NotFoundPagesOption
+  /**
+   * React Compiler, run with Oxc's port (`oxc-transform-react`) instead of Babel. Unset: on when
+   * the site's Babel config uses `babel-plugin-react-compiler`. See README "React Compiler".
+   */
+  reactCompiler?: boolean | ReactCompilerConfig
+}
+
+/** Options of the `reactCompiler` option (those of babel-plugin-react-compiler that Oxc's port has). */
+export interface ReactCompilerConfig {
+  compilationMode?: "infer" | "syntax" | "annotation" | "all"
+  panicThreshold?: "none" | "critical_errors" | "all_errors"
+  /** default: the installed React (17, 18 or 19); 19 with another renderer */
+  target?: "17" | "18" | "19"
+  gating?: { source: string; importSpecifierName: string }
+  dynamicGating?: { source: string }
+  /** "client" (default), "ssr" (SSR output in server bundles), "lint" (diagnostics only) */
+  outputMode?: "client" | "ssr" | "lint"
+  /** print React Compiler's diagnostics (default: only in lint mode) */
+  reportDiagnostics?: boolean
+  eslintSuppressionRules?: string[]
+  flowSuppressions?: boolean
+  ignoreUseNoForget?: boolean
+  customOptOutDirectives?: string[]
+  /** files to compile: substrings of their path, or a function (default: all but node_modules) */
+  sources?: string[] | ((filename: string) => boolean)
+  environment?: Record<string, unknown>
 }
 
 export type NotFoundPagesOption = ReadonlyArray<string> | Readonly<Record<string, string>>

@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
@@ -51,10 +50,11 @@ export interface WorkerRenderJob {
   /** the SSR hash of the previous build (pages whose HTML digest is unchanged are skipped) */
   previousSsrHash: string | null
   /**
-   * there is no HTML state of an earlier build, but `public` has its page data: the files of any
-   * page may exist (otherwise only those of pages with a `previous` digest)
+   * which pages' files probably exist, to be overwritten in place (see writePageFile): none
+   * (public/ was missing or empty), those the HTML state lists (pages with a `previous` digest), or
+   * any page's (no HTML state, but public/ had page data)
    */
-  filesMayExist: boolean
+  outputFiles: "none" | "listed" | "any"
 }
 
 export interface WorkerRenderResult {
@@ -171,8 +171,13 @@ async function main(data: QueryWorkerData) {
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
-    const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
-      await import("./incremental")
+    const {
+      hashString,
+      htmlDigest,
+      htmlRemovedEachBuild,
+      readCachedResult,
+      serializeDependencies,
+    } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
     await bootstrapWorker({
       directory: data.directory,
@@ -290,7 +295,10 @@ async function main(data: QueryWorkerData) {
           return undefined
         }
         const start = deferrals.start()
-        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
+          // (only serialized)
+          plainObjects: true,
+        })
         if (deferrals.missed(start, index!)) {
           out.deferred.push(page.path)
           return undefined
@@ -339,20 +347,19 @@ async function main(data: QueryWorkerData) {
       }
       for (let item of items) {
         const { page } = item
-        const htmlFile = generateHtmlPath(job.publicDir, page.path)
-        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         let digest = htmlDigest(page, item.resultHash)
-        // (a cached result's page-data.json was checked when the pages were classified)
+        // (the html state is trusted as the record of the files written, as in the main thread)
         if (
           job.previousSsrHash === job.ssrHash &&
           item.previous === digest &&
-          fs.existsSync(htmlFile) &&
-          (item.resultJson === undefined || fs.existsSync(pageDataFile))
+          !htmlRemovedEachBuild(page.path)
         ) {
           out.digests[page.path] = digest
           out.skipped++
           continue
         }
+        const htmlFile = generateHtmlPath(job.publicDir, page.path)
+        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         const cached =
           item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
         let resultJson = item.resultJson ?? cached?.resultJson
@@ -381,7 +388,9 @@ async function main(data: QueryWorkerData) {
           htmlFile,
           pageDataFile,
           pageDataStaticQueryHashes: cached?.staticQueryHashes,
-          filesExist: item.previous !== undefined || job.filesMayExist,
+          filesExist:
+            job.outputFiles === "any" ||
+            (job.outputFiles === "listed" && item.previous !== undefined),
         })
         taskChars += resultJson.length
         if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()

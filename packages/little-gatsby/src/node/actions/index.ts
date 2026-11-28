@@ -7,7 +7,7 @@ import { recordPathDependency } from "../query/dependencies"
 import { isSerializable, sanitize } from "../utils/serializable"
 import { applyTrailingSlashOption, generateComponentChunkName, slash } from "../utils/paths"
 import type { FlattenedPlugin, Node, Page } from "../types"
-import { runOnCreateNode, trackCascade, apiRunnerNode } from "../api-runner"
+import { runOnCreateNode, runOnCreatePage } from "../api-runner"
 import { createJobV2 } from "./jobs"
 import { deleteSitePageNode, resetSitePageNodes, sitePageNodeActions } from "../site-page-nodes"
 
@@ -512,12 +512,7 @@ export function createPage(
   ])
 
   // onCreatePage for all other plugins (Gatsby's plugin-runner does this on CREATE_PAGE)
-  const run = apiRunnerNode(
-    "onCreatePage",
-    { page: internalPage, traceId: actionOptions.traceId, parentSpan: actionOptions.parentSpan },
-    { pluginSource: plugin?.name },
-  )
-  trackCascade(actionOptions.traceId, run)
+  runOnCreatePage(internalPage, actionOptions.traceId, actionOptions.parentSpan, plugin?.name)
 }
 
 export function deletePage(page: { path: string; component?: string }) {

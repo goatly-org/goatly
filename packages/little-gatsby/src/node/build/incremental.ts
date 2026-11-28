@@ -248,9 +248,8 @@ export function classifyPages(options: {
   /** the node changes since `previous` when known (otherwise `nodes` are compared with its nodes) */
   changed?: NodeChanges
   schemaHash: string
-  publicDir: string
 }): Classification {
-  const { pages, componentQueries, previous, nodes, schemaHash, publicDir } = options
+  const { pages, componentQueries, previous, nodes, schemaHash } = options
   const queryHashes = new Map<string, string>()
   for (const page of pages)
     queryHashes.set(page.path, pageQueryHash(page, componentQueries[page.componentPath]))
@@ -265,6 +264,8 @@ export function classifyPages(options: {
   }
   const { nodes: changedNodes, types: changedTypes } = changed
 
+  // (like Gatsby, the query state is trusted as the record of the page-data written: whether the
+  // files still exist in public/ is not checked, which would cost a stat per page)
   const dirty: Page[] = []
   const clean: Page[] = []
   for (const page of pages) {
@@ -273,13 +274,18 @@ export function classifyPages(options: {
       !before ||
       before.q !== queryHashes.get(page.path) ||
       before.n.some((id) => changedNodes.has(id)) ||
-      before.c.some((type) =>
-        type === ALL_TYPES ? changedNodes.size > 0 : changedTypes.has(type),
-      ) ||
-      !fs.existsSync(generatePageDataPath(publicDir, page.path))
+      before.c.some((type) => (type === ALL_TYPES ? changedNodes.size > 0 : changedTypes.has(type)))
     ;(isDirty ? dirty : clean).push(page)
   }
   return { dirty, clean, queryHashes }
+}
+
+/**
+ * Whether the HTML of a page lies in public/assets/, which every build deletes before bundling:
+ * the HTML state cannot vouch for it (it is rendered on every build).
+ */
+export function htmlRemovedEachBuild(pagePath: string): boolean {
+  return pagePath === "/assets" || pagePath.startsWith("/assets/")
 }
 
 /** Digest of everything the HTML/page-data of a page depends on (besides the renderer). */

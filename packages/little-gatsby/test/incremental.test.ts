@@ -19,6 +19,7 @@ import {
   createQueryState,
   currentNodeStates,
   hashString,
+  htmlRemovedEachBuild,
   nodeDigest,
   pageQueryHash,
   readCachedResult,
@@ -330,11 +331,6 @@ describe("incremental query running", () => {
   const page = (p: string, context: Record<string, unknown> = {}): Page =>
     ({ path: p, componentPath: "/t.js", context }) as Page
   const pages = [page("/a/", { id: "a" }), page("/b/", { id: "b" }), page("/list/"), page("/all/")]
-  for (const p of pages) {
-    const file = generatePageDataPath(publicDir, p.path)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, "{}")
-  }
   const query = "query { x }"
   const nodesA = [node("Post", "a", { v: 1 }), node("Post", "b", { v: 1 }), node("Tag", "t", {})]
 
@@ -354,7 +350,6 @@ describe("incremental query running", () => {
       previous: previousState(),
       nodes: computeNodeStates(nodes),
       schemaHash: options.schemaHash ?? "schema",
-      publicDir,
     })
     return result.dirty.map((p) => p.path).sort()
   }
@@ -378,7 +373,6 @@ describe("incremental query running", () => {
       previous: null,
       nodes: computeNodeStates(nodesA),
       schemaHash: "schema",
-      publicDir,
     })
     expect(result.dirty).toHaveLength(4)
     expect(result.reason).toBe("no cached query results")
@@ -393,12 +387,18 @@ describe("incremental query running", () => {
     expect(c).not.toBe(d)
   })
 
-  it("re-runs a query when its context changed or its page-data is missing", () => {
+  it("re-runs a query when its context changed", () => {
     expect(classify(nodesA, { pages: [page("/a/", { id: "other" }), ...pages.slice(1)] })).toEqual([
       "/a/",
     ])
-    fs.rmSync(generatePageDataPath(publicDir, "/b/"))
-    expect(classify(nodesA)).toEqual(["/b/"])
+  })
+
+  it("trusts the query state without looking at public/ (like Gatsby)", () => {
+    // (no page-data.json was written for these pages: one deleted by hand is not restored)
+    expect(classify(nodesA)).toEqual([])
+    expect(htmlRemovedEachBuild("/assets/")).toBe(true)
+    expect(htmlRemovedEachBuild("/assets")).toBe(true)
+    expect(htmlRemovedEachBuild("/assets-list/")).toBe(false)
   })
 
   const cachedPage = (p: string, extra: Partial<Page> = {}) =>
@@ -691,11 +691,6 @@ describe("incremental node states", () => {
     componentPath: "/t.js",
     context: { i },
   })) as unknown as Page[]
-  for (const page of pages) {
-    const file = generatePageDataPath(publicDir, page.path)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, "{}")
-  }
   const ids = [
     "__proto__",
     "constructor",
@@ -765,7 +760,6 @@ describe("incremental node states", () => {
       nodes,
       changed,
       schemaHash: "schema",
-      publicDir,
     })
       .dirty.map((p) => p.path)
       .sort()

@@ -10,15 +10,23 @@ import { isBun } from "./runtime"
  */
 const SHARED_FROM = isBun ? 3 : 13
 
+/** (V8: see detachString) */
+const internTable: Record<string, unknown> = Object.create(null)
+
 /**
- * A copy of `value` that shares no memory with the string it came from (for strings kept longer
- * than the node they were read from, e.g. the query engine's views and indexes). V8: the slice of a
- * new flat string, one character longer (a third of the time of a JSON round trip). JavaScriptCore
- * keeps the base of such a slice, a JSON round trip copies.
+ * `value` without the memory of the string it came from (for strings kept longer than the node they
+ * were read from, e.g. the query engine's views and indexes). V8: a property lookup internalizes its
+ * key, turning a slice into a reference to a flat copy in the string table, which equal strings
+ * share (a type's views and indexes keep the same ids and values many times; 35% less heap kept
+ * after the page queries of 200k posts than with a copy of each). JavaScriptCore keeps the base of
+ * a slice it atomizes, and of a slice of a new string: a JSON round trip copies.
  */
 export const detachString: (value: string) => string = isBun
   ? (value) => (value.length < SHARED_FROM ? value : JSON.parse(JSON.stringify(value)))
-  : (value) => (value.length < SHARED_FROM ? value : (" " + value).slice(1))
+  : (value) => {
+      if (value.length >= SHARED_FROM) Reflect.has(internTable, value)
+      return value
+    }
 
 /**
  * A copy of plain data (strings, arrays, plain objects) whose strings share no memory with the ones

@@ -8,10 +8,12 @@ import {
   queryResultNode,
   queryResultNodes,
   resolveFieldPath,
+  runIdQuery,
   runQuery,
   runQueryIds,
+  type RunQueryArgs,
 } from "./query-engine"
-import { rootFree } from "./inline-objects"
+import { rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
 
 export interface PaginationArgs {
   skip?: number
@@ -50,22 +52,39 @@ export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
 }
 
 export function findOneResolver(typeName: string) {
-  return async function resolveFindOne(
+  const query = (args: Record<string, any>, info: GraphQLResolveInfo): RunQueryArgs => ({
+    type: info.schema.getType(typeName)!,
+    query: { filter: Object.keys(args).length ? args : undefined },
+    firstOnly: true,
+  })
+  const found = (result: Node[], context: any) => {
+    const node = result[0] ?? null
+    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
+    return node
+  }
+  const resolveFindOne = async function resolveFindOne(
     _source: unknown,
     args: Record<string, any>,
     context: any,
     info: GraphQLResolveInfo,
   ) {
-    const type = info.schema.getType(typeName)!
-    const filter = Object.keys(args).length ? args : undefined
-    const result = await runQuery(
-      { type, query: { filter }, firstOnly: true },
-      { schema: info.schema, context },
-    )
-    const node = result[0] ?? null
-    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
-    return node
+    return found(await runQuery(query(args, info), { schema: info.schema, context }), context)
   }
+  // (a lookup by id answers without a promise)
+  return withSyncVariant(
+    resolveFindOne,
+    function resolveFindOneSync(
+      _source: unknown,
+      args: Record<string, any>,
+      context: any,
+      info: GraphQLResolveInfo,
+    ): Node | null | Promise<Node | null> {
+      const q = query(args, info)
+      const rc = { schema: info.schema, context }
+      const byId = runIdQuery(q, rc)
+      return byId ? found(byId, context) : runQuery(q, rc).then((result) => found(result, context))
+    },
+  )
 }
 
 /** connections with more nodes than this are resolved node by node (lazy datastores) */
@@ -256,8 +275,10 @@ export function createChildrenField(typeName: string) {
   return {
     type: () => `[${typeName}]`,
     description: `Returns all children nodes filtered by type ${typeName}`,
-    resolve: rootFree((source: Node, _args: unknown, context: any) =>
-      context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+    resolve: sharedArgs(
+      rootFree((source: Node, _args: unknown, context: any) =>
+        context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+      ),
     ),
   }
 }
@@ -266,9 +287,11 @@ export function createChildField(typeName: string) {
   return {
     type: () => typeName,
     description: `Returns the first child node of type ${typeName} or null if there are no children of given type on this node`,
-    resolve: rootFree((source: Node, _args: unknown, context: any) => {
-      const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
-      return result.length ? result[0] : null
-    }),
+    resolve: sharedArgs(
+      rootFree((source: Node, _args: unknown, context: any) => {
+        const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
+        return result.length ? result[0] : null
+      }),
+    ),
   }
 }
