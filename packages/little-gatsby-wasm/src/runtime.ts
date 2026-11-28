@@ -1,0 +1,458 @@
+/**
+ * The JS side of lg-data.wasm (the crate in ../crate): the one place that knows its ABI.
+ *
+ * The module runs on one shared `WebAssembly.Memory`. The main thread instantiates it, builds and
+ * seals the node store (`createDataHost`) and can run batches itself (`host.runBatch`); every
+ * worker thread instantiates it on the same memory with a stack and TLS block of its own
+ * (`attachData`) and runs batches of pages: one call per batch, which returns each page's `data`
+ * JSON and its dependencies.
+ */
+import fs from "node:fs"
+import { fileURLToPath } from "node:url"
+import { projectionOf, type PlanIR } from "./plan"
+
+/** dist/lg-data.wasm, next to this file once built */
+export const wasmFile: string = fileURLToPath(new URL("./lg-data.wasm", import.meta.url))
+
+/** a worker's stack in the shared heap */
+const STACK_BYTES = 1 << 20
+/** shared memory pages: 32 MiB initially, 4 GiB at most */
+const INITIAL_PAGES = 512
+const MAXIMUM_PAGES = 65536
+/** the most bytes each of a thread's input and output buffers keeps between batches */
+const TRIM_BYTES = 8 << 20
+
+/** the fallback reasons (index: the reason byte of a FALLBACK page) */
+export const REASONS: readonly string[] = [
+  "ok",
+  "not-ready",
+  "no-plan",
+  "vars",
+  "non-null",
+  "shape",
+  "leaf",
+  "date",
+  "link",
+  "filter",
+  "pagination",
+  "find-one",
+  "cold-read",
+  "unrenderable",
+  "input",
+]
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder("utf-8")
+/** whether TextDecoder takes views of a SharedArrayBuffer (else they are copied first) */
+const decoderTakesShared = (() => {
+  try {
+    decoder.decode(new Uint8Array(new SharedArrayBuffer(8)))
+    return true
+  } catch {
+    return false
+  }
+})()
+
+type Exports = Record<string, any>
+
+/** whether this runtime has what the module needs: shared memory and WebAssembly threads */
+export function wasmSupported(): boolean {
+  if (typeof SharedArrayBuffer === "undefined" || typeof WebAssembly === "undefined") return false
+  try {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })
+    return memory.buffer instanceof SharedArrayBuffer
+  } catch {
+    return false
+  }
+}
+
+/** compiles the module (`file`: default dist/lg-data.wasm); undefined when the file is missing */
+export function loadDataModule(file: string = wasmFile): WebAssembly.Module | undefined {
+  if (!fs.existsSync(file)) return undefined
+  return new WebAssembly.Module(fs.readFileSync(file))
+}
+
+/** the wasi_snapshot_preview1 imports the module declares (no node:wasi): ENOSYS for others */
+function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
+  const ENOSYS = 52
+  const dv = () => new DataView(memory.buffer)
+  const impl: Record<string, (...args: any[]) => number> = {
+    // (panic messages)
+    fd_write(fd: number, iovs: number, iovsLen: number, nwrittenPtr: number) {
+      const d = dv()
+      let n = 0
+      let text = ""
+      for (let i = 0; i < iovsLen; i++) {
+        const ptr = d.getUint32(iovs + i * 8, true)
+        const len = d.getUint32(iovs + i * 8 + 4, true)
+        text += decoder.decode(new Uint8Array(memory.buffer, ptr, len).slice())
+        n += len
+      }
+      if (fd === 1) process.stdout.write(text)
+      else process.stderr.write(text)
+      d.setUint32(nwrittenPtr, n, true)
+      return 0
+    },
+    clock_time_get(id: number, _precision: bigint, outPtr: number) {
+      const ns = id === 0 ? BigInt(Date.now()) * 1000000n : process.hrtime.bigint()
+      dv().setBigUint64(outPtr, ns, true)
+      return 0
+    },
+    random_get(ptr: number, len: number) {
+      const tmp = new Uint8Array(len)
+      crypto.getRandomValues(tmp)
+      new Uint8Array(memory.buffer, ptr, len).set(tmp)
+      return 0
+    },
+    proc_exit(code: number) {
+      throw new Error(`lg-data: wasm proc_exit(${code})`)
+    },
+    sched_yield: () => 0,
+    environ_sizes_get(countPtr: number, sizePtr: number) {
+      const d = dv()
+      d.setUint32(countPtr, 0, true)
+      d.setUint32(sizePtr, 0, true)
+      return 0
+    },
+    environ_get: () => 0,
+  }
+  const wasi: Record<string, (...args: any[]) => number> = {}
+  for (const imp of WebAssembly.Module.imports(mod))
+    if (imp.module === "wasi_snapshot_preview1" && imp.kind === "function")
+      wasi[imp.name] = impl[imp.name] ?? (() => ENOSYS)
+  return wasi
+}
+
+function instantiate(mod: WebAssembly.Module, memory: WebAssembly.Memory, fd: () => number) {
+  return new WebAssembly.Instance(mod, {
+    env: {
+      memory,
+      // a positional read of the data file into the memory (one fd serves every thread)
+      lg_pread: (ptr: number, len: number, pos: number) => {
+        try {
+          return fs.readSync(fd(), new Uint8Array(memory.buffer, ptr, len), 0, len, pos)
+        } catch {
+          return -1
+        }
+      },
+    },
+    wasi_snapshot_preview1: wasiStub(mod, memory),
+  }).exports as Exports
+}
+
+/** views of the memory, re-created when it grew (another thread may grow it) */
+class Mem {
+  u8!: Uint8Array
+  dv!: DataView
+  private len = -1
+  /** a non-shared copy buffer (for a TextDecoder that rejects shared views) */
+  private copy = new Uint8Array(0)
+  constructor(readonly memory: WebAssembly.Memory) {
+    this.refresh()
+  }
+  refresh() {
+    const b = this.memory.buffer
+    if (b.byteLength !== this.len) {
+      this.u8 = new Uint8Array(b)
+      this.dv = new DataView(b)
+      this.len = b.byteLength
+    }
+  }
+  /** `bytes` in this thread's input buffer: their address */
+  put(x: Exports, bytes: Uint8Array): number {
+    const ptr = x.lgd_scratch(bytes.length)
+    this.refresh()
+    this.u8.set(bytes, ptr)
+    return ptr
+  }
+  str(ptr: number, len: number): string {
+    if (len === 0) return ""
+    const view = this.u8.subarray(ptr, ptr + len)
+    if (decoderTakesShared) return decoder.decode(view)
+    if (this.copy.length < len) this.copy = new Uint8Array(Math.max(len, 2 * this.copy.length))
+    this.copy.set(view)
+    return decoder.decode(this.copy.subarray(0, len))
+  }
+  /** a `[u32 len][utf8]` message */
+  message(ptr: number): string {
+    this.refresh()
+    if (!ptr) return ""
+    return this.str(ptr + 4, this.dv.getUint32(ptr, true))
+  }
+}
+
+export interface BatchPage {
+  /** the plan's id (its index in `host.build`'s plans) */
+  planId: number
+  /** the plan's declared variables, as JSON (`undefined` values left out) */
+  vars: string
+}
+export interface BatchResult {
+  /** 0: OK, 1: FALLBACK (the page runs in JS) */
+  status: number
+  /** why it fell back (one of REASONS), "ok" otherwise */
+  reason: string
+  /** the bytes JSON.stringify writes for the result's `data` */
+  data: string
+  /** the node dependencies, as `serializeDependencies` writes them */
+  n: string[]
+  /** the connection dependencies, likewise */
+  c: string[]
+}
+
+function makeRunBatch(x: Exports, mem: Mem) {
+  return function runBatch(pages: readonly BatchPage[]): BatchResult[] {
+    // input: u32 count, then per page u32 planId | u32 varsLen | vars JSON
+    const parts = pages.map((p) => encoder.encode(p.vars))
+    let len = 4
+    for (const b of parts) len += 8 + b.length
+    const ptr = x.lgd_scratch(len)
+    mem.refresh()
+    const dv = mem.dv
+    dv.setUint32(ptr, pages.length, true)
+    let at = ptr + 4
+    for (let i = 0; i < pages.length; i++) {
+      dv.setUint32(at, pages[i]!.planId, true)
+      dv.setUint32(at + 4, parts[i]!.length, true)
+      mem.u8.set(parts[i]!, at + 8)
+      at += 8 + parts[i]!.length
+    }
+    const out = x.lgd_run_batch(ptr, len)
+    mem.refresh()
+    const d = mem.dv
+    const count = d.getUint32(out, true)
+    const results: BatchResult[] = []
+    let p = out + 4
+    const list = (s: string) => (s === "" ? [] : s.split("\n"))
+    for (let i = 0; i < count; i++) {
+      const status = mem.u8[p]!
+      const reason = mem.u8[p + 1]!
+      const dataLen = d.getUint32(p + 4, true)
+      const nLen = d.getUint32(p + 8, true)
+      const cLen = d.getUint32(p + 12, true)
+      p += 16
+      results[i] =
+        status === 0
+          ? {
+              status,
+              reason: "ok",
+              data: mem.str(p, dataLen),
+              n: list(mem.str(p + dataLen, nLen)),
+              c: list(mem.str(p + dataLen + nLen, cLen)),
+            }
+          : { status, reason: REASONS[reason] ?? String(reason), data: "", n: [], c: [] }
+      p += dataLen + nLen + cLen
+    }
+    // (the results are copied out: buffers a batch grew past TRIM_BYTES give the bytes back)
+    x.lgd_thread_trim(TRIM_BYTES)
+    return results
+  }
+}
+
+/** what a worker thread needs to attach to the store (structured-cloneable) */
+export interface DataWorkerData {
+  module: WebAssembly.Module
+  memory: WebAssembly.Memory
+  /** the main thread's descriptor of the data file (valid in every thread of the process) */
+  fd: number
+  dataPath: string
+  stackPtr: number
+  stackTop: number
+  tlsPtr: number
+  tlsLen: number
+  tlsBase: number
+}
+
+/** one node type of the store: its index and its records' addresses, in list order */
+export interface StoreType {
+  name: string
+  index: number
+  addresses: Float64Array
+}
+
+export interface BuildStats {
+  plans: Array<{ ok: boolean; reason?: string | null } | undefined>
+  nodes: number
+  types: Array<Record<string, unknown>>
+  bytes: Record<string, number>
+  ms: Record<string, number>
+  [key: string]: unknown
+}
+
+export interface BuildResult {
+  stats: BuildStats
+  /** each plan's id for `runBatch`: -1 where it was rejected */
+  planIds: number[]
+  /** why each rejected plan was rejected ("" for the others) */
+  reasons: string[]
+  ms: number
+}
+
+/** the main thread's side: one shared memory with the module instantiated on it */
+export function createDataHost(options: { module: WebAssembly.Module; dataPath: string }) {
+  const mod = options.module
+  const memory = new WebAssembly.Memory({
+    initial: INITIAL_PAGES,
+    maximum: MAXIMUM_PAGES,
+    shared: true,
+  })
+  const dataPath = options.dataPath
+  let fd: number | undefined = fs.openSync(dataPath, "r")
+  const x = instantiate(mod, memory, () => {
+    if (fd === undefined) throw new Error("lg-data: the host was closed")
+    return fd
+  })
+  const mem = new Mem(memory)
+  const tlsSize: number = x.__tls_size.value
+  const tlsAlign: number = Math.max(16, x.__tls_align.value)
+  /** where a thread's buffer slot is in its TLS block (for freeing a gone worker's buffers) */
+  const slotOffset: number = x.lgd_thread_slot() - x.__tls_base.value
+  if (slotOffset < 0 || slotOffset + 4 > tlsSize)
+    throw new Error(`lg-data: unexpected TLS layout (slot at ${slotOffset} of ${tlsSize})`)
+  const check = (status: number, what: string) => {
+    if (status !== 0) throw new Error(`lg-data: ${what}: ${mem.message(x.lgd_error())}`)
+  }
+  const json = (value: unknown) => encoder.encode(JSON.stringify(value))
+  const runBatch = makeRunBatch(x, mem)
+  let sealed = false
+  return {
+    memory,
+    /**
+     * Builds and seals the store: every type of the datastore (`types`, with the records'
+     * addresses), the datastore's shared msgpackr structures, and the plans (`undefined`: none
+     * for that id). The store holds only the fields the plans read; types they read that have no
+     * nodes are added empty. Once per host.
+     */
+    build(input: {
+      types: readonly StoreType[]
+      structures: unknown[]
+      plans: ReadonlyArray<PlanIR | undefined>
+    }): BuildResult {
+      if (sealed) throw new Error("lg-data: the store was built already")
+      const t = performance.now()
+      const projection = projectionOf(input.plans)
+      const types = [...input.types]
+      let free = Math.max(-1, ...types.map((type) => type.index)) + 1
+      for (const name of projection.keys())
+        if (!types.some((type) => type.name === name))
+          types.push({ name, index: free++, addresses: new Float64Array(0) })
+      const config = json({
+        types: types.map((type) => ({
+          name: type.name,
+          index: type.index,
+          fields: projection.has(type.name) ? [...projection.get(type.name)!] : null,
+        })),
+      })
+      check(x.lgd_init(mem.put(x, config), config.length), "init")
+      const structures = json(input.structures)
+      check(x.lgd_set_structures(mem.put(x, structures), structures.length), "structures")
+      for (const type of types) {
+        const a = type.addresses
+        const bytes = new Uint8Array(a.buffer, a.byteOffset, a.byteLength)
+        check(x.lgd_ingest_type(type.index, mem.put(x, bytes), a.length), `ingest of ${type.name}`)
+      }
+      const early: string[] = input.plans.map((ir, i) => {
+        if (!ir) return "not lowered"
+        const b = json(ir)
+        return x.lgd_register_plan(i, mem.put(x, b), b.length) === 0
+          ? ""
+          : mem.message(x.lgd_error())
+      })
+      const p = x.lgd_finish()
+      if (!p) throw new Error(`lg-data: finish: ${mem.message(x.lgd_error())}`)
+      const stats = JSON.parse(mem.message(p)) as BuildStats
+      check(x.lgd_seal(), "seal")
+      sealed = true
+      x.lgd_thread_trim(TRIM_BYTES)
+      mem.refresh()
+      const planIds = input.plans.map((_, i) => (stats.plans?.[i]?.ok ? i : -1))
+      const reasons = input.plans.map((_, i) =>
+        planIds[i]! >= 0 ? "" : stats.plans?.[i]?.reason || early[i] || "rejected",
+      )
+      return { stats, planIds, reasons, ms: performance.now() - t }
+    },
+    /** a stack and a TLS block for one more worker thread (in the shared heap) */
+    workerData(): DataWorkerData {
+      if (fd === undefined) throw new Error("lg-data: the host was closed")
+      const stackPtr: number = x.lgd_alloc(STACK_BYTES)
+      const tlsLen = tlsSize + tlsAlign
+      const tlsPtr: number = x.lgd_alloc(tlsLen)
+      if (!stackPtr || !tlsPtr) throw new Error("lg-data: out of shared memory for a worker")
+      // (zeroed: until the worker initializes it, its buffer slot reads as empty – releaseWorker)
+      mem.refresh()
+      mem.u8.fill(0, tlsPtr, tlsPtr + tlsLen)
+      return {
+        module: mod,
+        memory,
+        fd,
+        dataPath,
+        stackPtr,
+        stackTop: (stackPtr + STACK_BYTES) & ~15,
+        tlsPtr,
+        tlsLen,
+        tlsBase: (tlsPtr + tlsAlign - 1) & ~(tlsAlign - 1),
+      }
+    },
+    /**
+     * Frees what a worker had in the shared heap: its input and output buffers (also when it was
+     * terminated without `detach()`), its stack and TLS block. Only once it is gone and was not
+     * in a call.
+     */
+    releaseWorker(d: DataWorkerData) {
+      x.lgd_release_thread_at(d.tlsBase + slotOffset)
+      x.lgd_free(d.stackPtr, STACK_BYTES)
+      x.lgd_free(d.tlsPtr, d.tlsLen)
+    },
+    /** runs a batch in this thread (after `build`) */
+    runBatch,
+    /** the private buffer bytes of this thread */
+    threadBytes: (): number => x.lgd_thread_bytes(),
+    /** the memory's size */
+    committedBytes: () => memory.buffer.byteLength,
+    /** the allocator's live bytes */
+    bytesInUse: (): number => x.lgd_bytes_in_use(),
+    /** closes the data file (workers attached later open their own) */
+    close() {
+      if (fd !== undefined) fs.closeSync(fd)
+      fd = undefined
+    },
+  }
+}
+
+export type DataHost = ReturnType<typeof createDataHost>
+
+/**
+ * Attaches a worker thread to the store: instantiates the module on the shared memory and switches
+ * to this worker's stack and TLS block before any other call.
+ */
+export function attachData(wd: DataWorkerData) {
+  let fd: number | undefined = wd.fd
+  let ownFd = false
+  const getFd = () => {
+    // (the main thread's descriptor is valid in every thread; reopened only once it was closed)
+    if (fd === undefined) {
+      fd = fs.openSync(wd.dataPath, "r")
+      ownFd = true
+    }
+    return fd
+  }
+  const x = instantiate(wd.module, wd.memory, getFd)
+  x.__stack_pointer.value = wd.stackTop
+  x.__wasm_init_tls(wd.tlsBase)
+  const mem = new Mem(wd.memory)
+  return {
+    runBatch: makeRunBatch(x, mem),
+    /** 0: the plan was accepted, 1 rejected, 2 unknown */
+    planStatus: (id: number): number => x.lgd_plan_status(id),
+    /** this thread's private WASM bytes (input and output buffers) */
+    threadBytes: (): number => x.lgd_thread_bytes(),
+    /** frees this thread's buffers (before it exits; a later call allocates them again) */
+    detach() {
+      x.lgd_thread_release()
+      if (ownFd && fd !== undefined) fs.closeSync(fd)
+      fd = undefined
+    },
+  }
+}
+
+export type AttachedData = ReturnType<typeof attachData>

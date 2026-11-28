@@ -314,6 +314,12 @@ importers:
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
 
+  packages/little-gatsby-wasm:
+    devDependencies:
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
+
   packages/little-gatsby/test/fixtures/kitchen-sink:
     dependencies:
       gatsby:
