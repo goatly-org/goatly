@@ -1,11 +1,11 @@
 import crypto from "node:crypto"
-import fs from "node:fs"
 import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import v8 from "node:v8"
 import type { PluginOption } from "vite"
 import { setRendererNodeHooks } from "./compat/module-hooks"
 import { importModule } from "./loader/import-module"
+import { resolveModule } from "./utils/resolver"
 import { runtimeDir } from "./vite/paths"
 import { reporter } from "./reporter"
 
@@ -164,7 +164,8 @@ export async function resolveRendererDescriptor(
   else if (descriptor.module.startsWith(".")) file = path.resolve(root, descriptor.module)
   else {
     try {
-      file = await resolveFromSite(descriptor.module, root)
+      // like `import` from the site (the "import" condition, package "imports" of the site)
+      file = resolveModule(descriptor.module, root)
     } catch (e) {
       throw new Error(
         `The renderer "${descriptor.name}" (gatsby-config "renderer") was not found: cannot resolve "${descriptor.module}" from ${root}`,
@@ -173,29 +174,6 @@ export async function resolveRendererDescriptor(
     }
   }
   return { ...descriptor, module: file }
-}
-
-const RESOLVE_HELPER = "export default (specifier) => import.meta.resolve(specifier)\n"
-
-/**
- * Resolves a bare specifier from the site like `import` does (the "import" condition, package
- * "imports" of the site), which `require.resolve` cannot: through a module in the site's `.cache`
- * that calls `import.meta.resolve` (it takes no parent URL without a Node flag).
- */
-async function resolveFromSite(specifier: string, root: string): Promise<string> {
-  const helper = path.join(root, ".cache", "little-gatsby-resolve.mjs")
-  let current: string | undefined
-  try {
-    current = fs.readFileSync(helper, "utf8")
-  } catch {}
-  if (current !== RESOLVE_HELPER) {
-    fs.mkdirSync(path.dirname(helper), { recursive: true })
-    fs.writeFileSync(helper, RESOLVE_HELPER)
-  }
-  const { default: resolve } = await import(pathToFileURL(helper).href)
-  const url: string = await resolve(specifier)
-  if (!url.startsWith("file:")) throw new Error(`"${specifier}" resolves to ${url}, not a file`)
-  return fileURLToPath(url)
 }
 
 let current: Renderer = reactRenderer

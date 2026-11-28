@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
@@ -157,14 +156,20 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
+    const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
-    const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
-      await import("./incremental")
+    const {
+      hashString,
+      htmlDigest,
+      htmlRemovedEachBuild,
+      readCachedResult,
+      serializeDependencies,
+    } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
     await bootstrapWorker({
       directory: data.directory,
@@ -198,6 +203,8 @@ async function main(data: QueryWorkerData) {
     type Item = { page: Page; resultHash: string; resultJson?: string; previous?: string }
     let job: WorkerRenderJob | undefined
     let renderer: Awaited<ReturnType<typeof createRenderer>> | undefined
+    /** creates the output directories of the pages this worker renders */
+    let dirs: ReturnType<typeof createDirectoryMaker> | undefined
     let assets: InstanceType<typeof AssetResolver> | undefined
     /** the renderer could not be set up: every page fails with this error */
     let setupError: Error | undefined
@@ -282,7 +289,10 @@ async function main(data: QueryWorkerData) {
           return undefined
         }
         const start = deferrals.start()
-        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps)
+        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
+          // (only serialized)
+          plainObjects: true,
+        })
         if (deferrals.missed(start, index!)) {
           out.deferred.push(page.path)
           return undefined
@@ -324,6 +334,9 @@ async function main(data: QueryWorkerData) {
         const chunk = tasks
         tasks = []
         taskChars = 0
+        // (the chunk's new directories once each, before its pages are written – not two
+        // recursive mkdirs per page in the renderer)
+        await dirs?.ensure(outputDirs(chunk))
         const res = await renderer!.renderBatch(chunk)
         publish()
         out.rendered += res.rendered
@@ -331,19 +344,19 @@ async function main(data: QueryWorkerData) {
       }
       for (let item of items) {
         const { page } = item
-        const htmlFile = generateHtmlPath(job.publicDir, page.path)
-        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         let digest = htmlDigest(page, item.resultHash)
+        // (the html state is trusted as the record of the files written, as in the main thread)
         if (
           job.previousSsrHash === job.ssrHash &&
           item.previous === digest &&
-          fs.existsSync(htmlFile) &&
-          fs.existsSync(pageDataFile)
+          !htmlRemovedEachBuild(page.path)
         ) {
           out.digests[page.path] = digest
           out.skipped++
           continue
         }
+        const htmlFile = generateHtmlPath(job.publicDir, page.path)
+        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         const cached =
           item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
         let resultJson = item.resultJson ?? cached?.resultJson
@@ -454,9 +467,12 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "render") {
         const tSetup = clock()
         job = msg.job
+        // (a directory maker belongs to one job's public directory)
+        dirs = undefined
         try {
           assets = new AssetResolver(job.manifest, job.root, job.base)
           renderer = await createRenderer(job.renderer)
+          dirs = createDirectoryMaker(job.publicDir)
         } catch (e) {
           // (reported for each page this worker gets – they are not built)
           setupError = e instanceof Error ? e : new Error(String(e))

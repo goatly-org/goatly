@@ -1,5 +1,4 @@
 import {
-  execute,
   parse,
   specifiedRules,
   validate,
@@ -10,6 +9,7 @@ import {
   type GraphQLSchema,
 } from "../gql"
 import { createGraphQLContext, getSchema } from "../schema"
+import { executeQuery } from "./execute"
 import {
   registerRunningQuery,
   unregisterRunningQuery,
@@ -65,6 +65,8 @@ export async function runGraphQL(
   variables: Record<string, unknown> = {},
   path?: string,
   dependencies?: QueryDependencies,
+  /** `plainObjects`: the result is only serialized (see executeQuery) */
+  options?: { plainObjects?: boolean },
 ): Promise<QueryResult> {
   const schema = getSchema()
   let document: DocumentNode
@@ -77,12 +79,15 @@ export async function runGraphQL(
   const track = dependencies && path ? path : undefined
   if (track) registerRunningQuery(track, dependencies!)
   try {
-    return (await execute({
-      schema,
-      document,
-      variableValues: variables,
-      contextValue: createGraphQLContext(path, dependencies),
-    })) as QueryResult
+    return (await executeQuery(
+      {
+        schema,
+        document,
+        variableValues: variables,
+        contextValue: createGraphQLContext(path, dependencies),
+      },
+      options,
+    )) as QueryResult
   } finally {
     if (track) unregisterRunningQuery(track, dependencies!)
   }

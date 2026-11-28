@@ -41,6 +41,23 @@ export interface RenderBatchResult {
 
 const cssCache = new Map<string, string>()
 
+/**
+ * Writes a page's file, creating its directory only when it's missing: the build creates the
+ * directories of new pages before rendering them (output-dirs.ts), and those of pages built before
+ * are there – a mkdir per file would cost a threadpool round trip (and a syscall or two) per page
+ * for nothing. (A page's HTML and page-data files are written at the same time, and a recursive
+ * mkdir doesn't fail when another one created the directory first.)
+ */
+export async function writeOutput(file: string, data: string) {
+  try {
+    await fs.promises.writeFile(file, data)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+    await fs.promises.mkdir(path.dirname(file), { recursive: true })
+    await fs.promises.writeFile(file, data)
+  }
+}
+
 /** pages of a batch in flight: one renders while the files of the one before are written */
 const RENDER_CONCURRENCY = 2
 
@@ -65,15 +82,6 @@ export async function createRenderer(options: RendererOptions) {
   const renderPage = mod.renderPage as (
     input: any,
   ) => Promise<{ html: string; staticQueryHashes: string[] }>
-  // (bounded: two directories per page would otherwise grow with the site)
-  const createdDirs = new Set<string>()
-  const ensureDir = async (file: string) => {
-    const dir = path.dirname(file)
-    if (createdDirs.has(dir)) return
-    await fs.promises.mkdir(dir, { recursive: true })
-    if (createdDirs.size >= 4096) createdDirs.clear()
-    createdDirs.add(dir)
-  }
   const inlineStyles = async (hrefs: string[]) => {
     const out: Array<{ href: string; content: string }> = []
     for (const href of hrefs) {
@@ -127,15 +135,14 @@ export async function createRenderer(options: RendererOptions) {
     // (the same hashes: the file already holds what this would write – it keeps its mtime, and
     // rendering again after a template edit writes only the HTML)
     const writePageData = sq !== task.pageDataStaticQueryHashes
-    await Promise.all([ensureDir(task.htmlFile), writePageData && ensureDir(task.pageDataFile)])
     await Promise.all([
       writePageData &&
-        fs.promises.writeFile(
+        writeOutput(
           task.pageDataFile,
           pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
             `${task.resultJson},"staticQueryHashes":${sq},"slicesMap":{}}`,
         ),
-      fs.promises.writeFile(task.htmlFile, html),
+      writeOutput(task.htmlFile, html),
     ])
     return { staticQueryHashes }
   }

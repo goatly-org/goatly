@@ -6,6 +6,7 @@ import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
+import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
@@ -174,6 +175,11 @@ export async function createViteConfig({
   const rendererRuntimeRes = [
     ...new Set(Object.values(renderer.runtime).map((file) => path.dirname(file))),
   ].map(dirRe)
+  const reactCompilerOptions = await resolveReactCompiler(stage, renderer.name)
+  const reactCompiler = reactCompilerOptions
+    ? await createReactCompilerTransform(reactCompilerOptions, directory)
+    : undefined
+
   const reactPlugin = react({
     jsxRuntime: config.jsxRuntime,
     jsxImportSource: config.jsxImportSource,
@@ -212,6 +218,9 @@ export async function createViteConfig({
         ...ctx,
         jsxRuntime: config.jsxRuntime,
         jsxImportSource: config.jsxImportSource,
+        reactCompiler,
+        // little-gatsby's own runtime and the renderer's are never compiled again
+        precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,

@@ -67,11 +67,20 @@ export class LocalNodeModel {
   }
 
   private matchesType(node: Node, type?: unknown): boolean {
-    if (!type) return true
+    return this.typeMatcher(type)(node)
+  }
+
+  /** `matchesType` for one type and many nodes (the type is looked up once) */
+  private typeMatcher(type?: unknown): (node: Node) => boolean {
+    if (!type) return () => true
     const t = this.resolveType(type)
-    if (!t) return node.internal.type === type
-    if (isAbstractType(t)) return getNodeTypeNames(t, this.schema).includes(node.internal.type)
-    return t.name === node.internal.type
+    if (!t) return (node) => node.internal.type === type
+    if (isAbstractType(t)) {
+      const names = getNodeTypeNames(t, this.schema)
+      return (node) => names.includes(node.internal.type)
+    }
+    const name = t.name
+    return (node) => name === node.internal.type
   }
 
   getNodeById(args: { id: string; type?: unknown }, _pageDependencies?: unknown): Node | null {
@@ -89,10 +98,12 @@ export class LocalNodeModel {
     const { ids, type } = args ?? ({} as any)
     if (!Array.isArray(ids)) return []
     const result: Node[] = []
+    // (the type is looked up once a node is found, as before)
+    let matches: ((node: Node) => boolean) | undefined
     for (const id of ids) {
       this.dependencies?.addNode(id)
       const node = getNode(id)
-      if (node && this.matchesType(node, type)) {
+      if (node && (matches ??= this.typeMatcher(type))(node)) {
         trackInlineObjects(node)
         result.push(node)
       }
