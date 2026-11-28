@@ -71,7 +71,14 @@ execFileSync("cargo", ["build", "--release", "--locked", "--target", target], {
   // (CARGO_ENCODED_RUSTFLAGS: flags with spaces or commas survive; it replaces config rustflags)
   env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags },
 })
-const file = path.join(crate, "target", target, "release", "lg_data.wasm")
+// (where cargo put it: CARGO_TARGET_DIR or a cargo config may move the target directory)
+const { target_directory: targetDir } = JSON.parse(
+  execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--locked"], {
+    cwd: crate,
+    encoding: "utf8",
+  }),
+)
+const file = path.join(targetDir, target, "release", "lg_data.wasm")
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.copyFileSync(file, out)
 console.log(`dist/lg-data.wasm: ${(fs.statSync(out).size / 1024).toFixed(0)} KB`)

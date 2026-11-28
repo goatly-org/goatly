@@ -331,20 +331,6 @@ mod exports {
         message(&e)
     }
 
-    /// 0 accepted, 1 rejected (see the stats), 2 unknown id
-    #[no_mangle]
-    pub extern "C" fn lgd_plan_status(id: u32) -> u32 {
-        let s = sealed();
-        match s {
-            Some(s) => match s.plans.get(id as usize) {
-                Some(Some(_)) => 0,
-                Some(None) => 1,
-                None => 2,
-            },
-            None => 2,
-        }
-    }
-
     /// this thread's input buffer of at least `len` bytes (valid until the next lgd_scratch)
     #[no_mangle]
     pub extern "C" fn lgd_scratch(len: u32) -> u32 {
@@ -387,16 +373,20 @@ mod exports {
         crate::IN_USE.load(Ordering::Relaxed) as f64
     }
 
-    #[no_mangle]
-    pub extern "C" fn lgd_bytes_committed() -> f64 {
-        bytes_committed()
-    }
-
-    /// this thread's private buffers (input, output arena): what a worker reports as its WASM bytes
+    /// this thread's private buffers (input, output arena): what a worker reports as its WASM bytes.
+    /// Never allocates (0 before the first batch): it is called outside the call gates, where a
+    /// thread must not take the allocator's lock (see little-gatsby's wasm-data/host.ts)
     #[no_mangle]
     pub extern "C" fn lgd_thread_bytes() -> f64 {
-        let b = bufs();
-        (b.input.capacity() + b.output.capacity() + b.msg.capacity()) as f64
+        BUFS.with(|c| {
+            let p = c.get();
+            if p.is_null() {
+                return 0.0;
+            }
+            // SAFETY: this thread's buffers (see bufs()), only read here.
+            let b = unsafe { &*p };
+            (b.input.capacity() + b.output.capacity() + b.msg.capacity()) as f64
+        })
     }
 
     /// frees this thread's buffers (before a worker exits; the next call allocates them again)
@@ -436,7 +426,12 @@ mod exports {
     /// shrinks this thread's buffers to `max` bytes each when they grew past it
     #[no_mangle]
     pub extern "C" fn lgd_thread_trim(max: u32) {
-        let b = bufs();
+        let p = BUFS.with(|c| c.get());
+        if p.is_null() {
+            return;
+        }
+        // SAFETY: this thread's buffers (see bufs()).
+        let b = unsafe { &mut *p };
         for v in [&mut b.input, &mut b.output] {
             if v.capacity() > max as usize {
                 v.clear();

@@ -200,13 +200,39 @@ export interface BatchResult {
   c: string[]
 }
 
-function makeRunBatch(x: Exports, mem: Mem) {
+/**
+ * A worker's call gate (see `attachData`): `enter()` before each call of an export that can take
+ * the shared allocator's lock (false: the call is not made), `leave()` after it
+ */
+export interface CallGate {
+  enter(): boolean
+  leave(): void
+}
+
+/** thrown by a worker's `runBatch` when its gate refused a call (no call was made since) */
+export class CallRefused extends Error {
+  constructor() {
+    super("lg-data: the call gate is closed")
+    this.name = "CallRefused"
+  }
+}
+
+function makeRunBatch(x: Exports, mem: Mem, gate?: CallGate) {
+  /** one export call, through the gate */
+  const call = <T>(f: () => T): T => {
+    if (gate && !gate.enter()) throw new CallRefused()
+    try {
+      return f()
+    } finally {
+      gate?.leave()
+    }
+  }
   return function runBatch(pages: readonly BatchPage[]): BatchResult[] {
     // input: u32 count, then per page u32 planId | u32 varsLen | vars JSON
     const parts = pages.map((p) => encoder.encode(p.vars))
     let len = 4
     for (const b of parts) len += 8 + b.length
-    const ptr = x.lgd_scratch(len)
+    const ptr: number = call(() => x.lgd_scratch(len))
     mem.refresh()
     const dv = mem.dv
     dv.setUint32(ptr, pages.length, true)
@@ -217,7 +243,7 @@ function makeRunBatch(x: Exports, mem: Mem) {
       mem.u8.set(parts[i]!, at + 8)
       at += 8 + parts[i]!.length
     }
-    const out = x.lgd_run_batch(ptr, len)
+    const out: number = call(() => x.lgd_run_batch(ptr, len))
     mem.refresh()
     const d = mem.dv
     const count = d.getUint32(out, true)
@@ -243,8 +269,14 @@ function makeRunBatch(x: Exports, mem: Mem) {
           : { status, reason: REASONS[reason] ?? String(reason), data: "", n: [], c: [] }
       p += dataLen + nLen + cLen
     }
-    // (the results are copied out: buffers a batch grew past TRIM_BYTES give the bytes back)
-    x.lgd_thread_trim(TRIM_BYTES)
+    // (the results are copied out: buffers a batch grew past TRIM_BYTES give the bytes back; not
+    // once the gate is closed – the next batch is not run either)
+    if (!gate || gate.enter())
+      try {
+        x.lgd_thread_trim(TRIM_BYTES)
+      } finally {
+        gate?.leave()
+      }
     return results
   }
 }
@@ -423,34 +455,32 @@ export type DataHost = ReturnType<typeof createDataHost>
 
 /**
  * Attaches a worker thread to the store: instantiates the module on the shared memory and switches
- * to this worker's stack and TLS block before any other call.
+ * to this worker's stack and TLS block before any other call. `gate`: around each call that can
+ * take the shared allocator's lock (a thread terminated while it holds it would hang every other
+ * thread): `runBatch` throws `CallRefused` when it refuses one, `detach` then frees nothing.
  */
-export function attachData(wd: DataWorkerData) {
-  let fd: number | undefined = wd.fd
-  let ownFd = false
-  const getFd = () => {
-    // (the main thread's descriptor is valid in every thread; reopened only once it was closed)
-    if (fd === undefined) {
-      fd = fs.openSync(wd.dataPath, "r")
-      ownFd = true
-    }
-    return fd
-  }
-  const x = instantiate(wd.module, wd.memory, getFd)
+export function attachData(wd: DataWorkerData, gate?: CallGate) {
+  // (the main thread's descriptor is valid in every thread; it is closed after the workers)
+  const x = instantiate(wd.module, wd.memory, () => wd.fd)
   x.__stack_pointer.value = wd.stackTop
   x.__wasm_init_tls(wd.tlsBase)
   const mem = new Mem(wd.memory)
   return {
-    runBatch: makeRunBatch(x, mem),
-    /** 0: the plan was accepted, 1 rejected, 2 unknown */
-    planStatus: (id: number): number => x.lgd_plan_status(id),
-    /** this thread's private WASM bytes (input and output buffers) */
+    runBatch: makeRunBatch(x, mem, gate),
+    /** this thread's private WASM bytes (input and output buffers; never allocates) */
     threadBytes: (): number => x.lgd_thread_bytes(),
-    /** frees this thread's buffers (before it exits; a later call allocates them again) */
-    detach() {
-      x.lgd_thread_release()
-      if (ownFd && fd !== undefined) fs.closeSync(fd)
-      fd = undefined
+    /**
+     * frees this thread's buffers (before it exits; a later call allocates them again): false when
+     * the gate refused the call
+     */
+    detach(): boolean {
+      if (gate && !gate.enter()) return false
+      try {
+        x.lgd_thread_release()
+      } finally {
+        gate?.leave()
+      }
+      return true
     },
   }
 }

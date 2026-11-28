@@ -3,6 +3,7 @@
  * loader. See README.md.
  */
 export {
+  CallRefused,
   REASONS,
   attachData,
   createDataHost,
@@ -14,6 +15,7 @@ export {
   type BatchResult,
   type BuildResult,
   type BuildStats,
+  type CallGate,
   type DataHost,
   type DataWorkerData,
   type StoreType,

@@ -245,7 +245,16 @@ pub struct Decoder<'a, 's> {
     /// structured-clone references of this record: id → the target's encoding (None: still being
     /// read – a pointer to it is a cycle)
     refs: HashMap<u32, Option<Vec<u8>>>,
+    /// how deep `value` is nested now (see MAX_DEPTH)
+    depth: u32,
 }
+
+/// The deepest nesting of values a node may have. The shadow stack in linear memory has no guard
+/// page: unbounded recursion (here, and in rendering the stored value) would write past it into
+/// the shared heap instead of trapping. A deeper node is a decode error (the store is not built,
+/// the page queries run in JS). A level takes under 100 bytes of a thread's 1 MiB stack, in decoding
+/// and in rendering (frames of the release build): 1000 levels stay far below it.
+pub const MAX_DEPTH: u32 = 1000;
 
 #[inline]
 fn be(b: &[u8], p: usize, n: usize) -> R<u64> {
@@ -316,6 +325,7 @@ impl<'a, 's> Decoder<'a, 's> {
             shapes,
             unrend: false,
             refs: HashMap::new(),
+            depth: 0,
         }
     }
 
@@ -326,6 +336,7 @@ impl<'a, 's> Decoder<'a, 's> {
         self.local.clear();
         self.unrend = false;
         self.refs.clear();
+        self.depth = 0;
     }
 
     #[inline]
@@ -615,7 +626,17 @@ impl<'a, 's> Decoder<'a, 's> {
     }
 
     /// Reads one value, re-encoded into `out` (None: skipped – record definitions still count).
-    pub fn value(&mut self, mut out: Option<&mut Vec<u8>>) -> R<()> {
+    pub fn value(&mut self, out: Option<&mut Vec<u8>>) -> R<()> {
+        if self.depth >= MAX_DEPTH {
+            return err(format!("a value nested deeper than {MAX_DEPTH} levels"));
+        }
+        self.depth += 1;
+        let r = self.value_at(out);
+        self.depth -= 1;
+        r
+    }
+
+    fn value_at(&mut self, mut out: Option<&mut Vec<u8>>) -> R<()> {
         let t = self.byte()?;
         match t {
             0x00..=0x3f => {
@@ -794,6 +815,39 @@ mod tests {
             0,
         ];
         assert_eq!(date_ms(&d), 1.0);
+    }
+
+    #[test]
+    fn depth_limit() {
+        // (in a thread with a larger stack: the unoptimized test build's frames are much larger than
+        // the release module's)
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(|| {
+                let st = Structures::default();
+                let mut shapes = Shapes::default();
+                // [[[…null…]]]: `n` nested one-element arrays
+                let nested = |n: usize| {
+                    let mut b = vec![0x91u8; n];
+                    b.push(0xc0);
+                    b
+                };
+                let ok = nested(MAX_DEPTH as usize - 1);
+                let mut dec = Decoder::new(&ok, &st, ShapeSink::Intern(&mut shapes));
+                let mut out = Vec::new();
+                assert!(dec.value(Some(&mut out)).is_ok());
+                assert_eq!(dec.p, ok.len());
+                let deep = nested(MAX_DEPTH as usize);
+                let mut dec = Decoder::new(&deep, &st, ShapeSink::Intern(&mut shapes));
+                let e = dec.value(None).unwrap_err();
+                assert!(e.0.contains("nested deeper"), "{}", e.0);
+                // (the depth is per record)
+                dec.reset(&ok);
+                assert!(dec.value(None).is_ok());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

@@ -139,15 +139,29 @@ export interface DataHost {
 /** the main thread's side: one shared memory with the module instantiated on it */
 export function createDataHost(options: { module: WebAssembly.Module; dataPath: string }): DataHost
 
-export interface AttachedData {
-  runBatch(pages: readonly BatchPage[]): BatchResult[]
-  /** 0: the plan was accepted, 1 rejected, 2 unknown */
-  planStatus(id: number): number
-  /** this thread's private WASM bytes (input and output buffers) */
-  threadBytes(): number
-  /** frees this thread's buffers (before it exits) */
-  detach(): void
+/**
+ * A worker's call gate: `enter()` before each call of an export that can take the shared
+ * allocator's lock (false: the call is not made), `leave()` after it
+ */
+export interface CallGate {
+  enter(): boolean
+  leave(): void
 }
 
-/** attaches a worker thread to the store (its own stack and TLS block on the shared memory) */
-export function attachData(wd: DataWorkerData): AttachedData
+/** thrown by a worker's `runBatch` when its gate refused a call */
+export class CallRefused extends Error {}
+
+export interface AttachedData {
+  /** throws `CallRefused` when the gate refused one of its calls */
+  runBatch(pages: readonly BatchPage[]): BatchResult[]
+  /** this thread's private WASM bytes (input and output buffers; never allocates) */
+  threadBytes(): number
+  /** frees this thread's buffers (before it exits): false when the gate refused the call */
+  detach(): boolean
+}
+
+/**
+ * attaches a worker thread to the store (its own stack and TLS block on the shared memory); `gate`
+ * around each call that can take the shared allocator's lock
+ */
+export function attachData(wd: DataWorkerData, gate?: CallGate): AttachedData
