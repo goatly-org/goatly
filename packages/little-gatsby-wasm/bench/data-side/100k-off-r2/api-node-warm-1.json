@@ -1,0 +1,12 @@
+{
+  "label": "/opt/node22/bin/node",
+  "exitCode": 0,
+  "signal": null,
+  "wallSeconds": 9.14,
+  "peakRssMB": 625,
+  "peakPssMB": 595,
+  "peakAnonMB": 562,
+  "maxProcesses": 1,
+  "maxThreads": 25,
+  "samples": 92
+}

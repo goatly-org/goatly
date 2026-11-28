@@ -1,0 +1,38 @@
+== cold
+load gatsby config                                0.0-   0.3s  max PSS 98
+source and transform nodes                        0.3-   4.0s  max PSS 218
+createPages                                       4.1-   6.3s  max PSS 419
+build JavaScript and HTML renderer (Vite + Ro     6.3-   7.5s  max PSS 465
+run page queries and build static HTML            7.5-  44.3s  max PSS 1365
+onPostBuild                                      44.3-  44.5s  max PSS 540
+== warm
+load gatsby config                                0.0-   0.4s  max PSS 70
+initialize cache                                  0.4-   0.6s  max PSS 158
+source and transform nodes                        0.6-   3.2s  max PSS 190
+createPages                                       3.3-   5.7s  max PSS 403
+extract queries from components                   5.7-   5.8s  max PSS 415
+run page queries                                  5.8-   6.4s  max PSS 460
+build JavaScript and HTML renderer (Vite + Ro     6.4-   6.7s  max PSS 565
+build static HTML for pages                       6.7-   6.9s  max PSS 573
+onPostBuild                                       6.9-   7.7s  max PSS 611
+== post
+load gatsby config                                0.0-   0.4s  max PSS 63
+initialize cache                                  0.4-   0.5s  max PSS 149
+source and transform nodes                        0.5-   3.2s  max PSS 200
+building schema                                   3.2-   3.2s  max PSS 201
+createPages                                       3.2-   5.8s  max PSS 440
+run static queries                                5.8-   5.9s  max PSS 443
+build JavaScript and HTML renderer (Vite + Ro     5.9-   7.7s  max PSS 596
+run page queries and build static HTML            7.7-  10.7s  max PSS 1266
+onPostBuild                                      10.7-  11.5s  max PSS 719
+== template
+load gatsby config                                0.0-   0.4s  max PSS 54
+initialize cache                                  0.4-   0.5s  max PSS 152
+source and transform nodes                        0.5-   3.1s  max PSS 215
+createPages                                       3.1-   5.3s  max PSS 431
+extract queries from components                   5.3-   5.3s  max PSS 434
+run page queries                                  5.4-   6.0s  max PSS 475
+build JavaScript and HTML renderer (Vite + Ro     6.0-   6.3s  max PSS 595
+build static HTML for pages                       6.3-  26.3s  max PSS 777
+onPostBuild                                      26.3-  27.2s  max PSS 676
+(after: save caches/exit)                        27.2-  27.2s  max PSS 675
