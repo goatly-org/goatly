@@ -106,11 +106,12 @@ function packageVersion(): string {
 
 async function loadReporterModule(directory: string, specifier: string) {
   const { importModule, normalizeModuleExports } = await import("../node/loader/import-module")
-  const { createRequire } = await import("node:module")
+  const { resolveModule } = await import("../node/utils/resolver")
+  // a package is resolved as `import` resolves it (importModule imports it)
   const resolved =
     specifier.startsWith(".") || path.isAbsolute(specifier)
       ? path.resolve(directory, specifier)
-      : createRequire(path.join(directory, "package.json")).resolve(specifier)
+      : resolveModule(specifier, directory)
   const mod = normalizeModuleExports(await importModule(resolved)) as any
   let transports = mod?.default ?? mod
   if (typeof transports === "function") transports = await transports()
