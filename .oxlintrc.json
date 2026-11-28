@@ -32,6 +32,7 @@
     "import/no-unassigned-import": "off"
   },
   "ignorePatterns": [
+    "packages/little-gatsby-wasm/bench/**",
     "**/dist/**",
     "**/public/**",
     "**/.cache/**",

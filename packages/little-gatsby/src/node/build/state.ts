@@ -75,8 +75,18 @@ function singleState(cacheDir: string): LayoutState {
       return typeof state?.ssrHash === "string" && state.pages ? state : null
     },
     markHtmlPending(previous, paths) {
-      const pages = { ...Object.fromEntries(paths.map((p) => [p, ""])), ...previous?.pages }
-      fs.writeFileSync(htmlFile, JSON.stringify({ ssrHash: "", pages }))
+      // the previous pages as they are (without an SSR hash their digests match no page) and the
+      // paths they don't list – not a merged copy of a map with an entry per page
+      // (a state read from a file whose `pages` is no map: only the paths)
+      const map =
+        !!previous?.pages && typeof previous.pages === "object" && !Array.isArray(previous.pages)
+      const added = map ? paths.filter((p) => !Object.hasOwn(previous.pages, p)) : paths
+      let pages = map ? JSON.stringify(previous.pages) : "{}"
+      if (added.length) {
+        const entries = added.map((p) => `${JSON.stringify(p)}:""`).join(",")
+        pages = pages === "{}" ? `{${entries}}` : `${pages.slice(0, -1)},${entries}}`
+      }
+      fs.writeFileSync(htmlFile, `{"ssrHash":"","pages":${pages}}`)
     },
     writeHtml: (state) => fs.writeFileSync(htmlFile, JSON.stringify(state)),
     removeHtml: () => fs.rmSync(htmlFile, { force: true }),

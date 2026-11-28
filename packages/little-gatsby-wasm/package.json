@@ -9,7 +9,7 @@
     "./*": "./src/*.mjs"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build:spike": "node scripts/build.mjs",
     "test": "cargo test --manifest-path ../../crates/Cargo.toml --release",
     "build:data": "node scripts/build-data.mjs",
     "test:data": "cargo test --manifest-path ../../crates/Cargo.toml -p lg-data && node test/data-smoke.mjs",

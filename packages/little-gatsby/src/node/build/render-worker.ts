@@ -3,23 +3,31 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
-import { pageDataPrefix } from "./page-data"
+import { pageDataPrefix, readPageDataResult } from "./page-data"
+import { writePageFile } from "./page-files"
 
 export interface RenderTask {
   pagePath: string
   componentChunkName: string
   matchPath?: string
-  /** JSON string of `{ data, pageContext }` */
-  resultJson: string
+  /**
+   * JSON string of `{ data, pageContext }`. Unset: the page's query result didn't change, and is
+   * read from its page-data.json by the thread that renders it (when the file is gone or has no
+   * result, the page is reported `missing` and not rendered)
+   */
+  resultJson?: string
   assets: { scripts: string[]; modulePreloads: string[]; stylesheets: string[] }
   pageDataUrl: string
   htmlFile: string
   pageDataFile: string
   /**
    * the static query hashes (JSON) of the page-data.json the result was read from, when that file
-   * is otherwise what this task writes: it is written again only if they changed
+   * is otherwise what this task writes: it is written again only if they changed (set by the
+   * renderer when it reads the result)
    */
   pageDataStaticQueryHashes?: string
+  /** an earlier build wrote the page's files: they are overwritten in place (see writePageFile) */
+  filesExist?: boolean
 }
 
 export interface RendererOptions {
@@ -37,32 +45,14 @@ export interface RenderBatchResult {
   rendered: number
   errors: Array<{ pagePath: string; message: string; stack?: string }>
   staticQueryHashes: Record<string, string[]>
+  /** pages without `resultJson` whose page-data.json had no result to read: not rendered */
+  missing: string[]
 }
 
 const cssCache = new Map<string, string>()
 
 /**
- * Writes a page's file, creating its directory only when it's missing: the build creates the
- * directories of new pages before rendering them (output-dirs.ts), and those of pages built before
- * are there – a mkdir per file would cost a threadpool round trip (and a syscall or two) per page
- * for nothing. (A page's HTML and page-data files are written at the same time, and a recursive
- * mkdir doesn't fail when another one created the directory first.)
- */
-export async function writeOutput(file: string, data: string) {
-  try {
-    await fs.promises.writeFile(file, data)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-    await fs.promises.mkdir(path.dirname(file), { recursive: true })
-    await fs.promises.writeFile(file, data)
-  }
-}
-
-/** pages of a batch in flight: one renders while the files of the one before are written */
-const RENDER_CONCURRENCY = 2
-
-/**
- * Pages are rendered one at a time (writing a page's files overlaps the next render): plugins
+ * Pages are rendered one at a time (also by concurrent batches of the in-process pool): plugins
  * keep per-page state in module scope between rendering and `onRenderBody` – react-helmet's
  * `Helmet.renderStatic()` in gatsby-plugin-react-helmet, a react-helmet-async context created in
  * `wrapRootElement` – and would read another page's state if pages interleaved (Gatsby renders
@@ -106,7 +96,22 @@ export async function createRenderer(options: RendererOptions) {
     return out
   }
 
-  async function renderTask(task: RenderTask) {
+  /** renders the page (false: it had no result, see `missing`) */
+  async function renderTask(task: RenderTask): Promise<string[] | false> {
+    let { resultJson, pageDataStaticQueryHashes } = task
+    if (resultJson === undefined) {
+      // (read here, not by the thread that sends the tasks: in parallel, and not copied over)
+      const cached = readPageDataResult(
+        task.pageDataFile,
+        task.componentChunkName,
+        task.pagePath,
+        task.matchPath,
+      )
+      if (!cached) return false
+      resultJson = cached.resultJson
+      pageDataStaticQueryHashes = cached.staticQueryHashes
+    }
+    const json = resultJson
     const styles = options.inlineCss ? await inlineStyles(task.assets.stylesheets) : undefined
     // (parsed when it's the page's turn: the tasks of a batch wait for each other, and only one
     // page's data is alive as objects at a time – pages with large query results)
@@ -117,7 +122,7 @@ export async function createRenderer(options: RendererOptions) {
           componentChunkName: task.componentChunkName,
           path: task.pagePath,
           ...(task.matchPath ? { matchPath: task.matchPath } : {}),
-          result: JSON.parse(task.resultJson),
+          result: JSON.parse(json),
           staticQueryHashes: [] as string[],
           slicesMap: {},
         },
@@ -134,17 +139,15 @@ export async function createRenderer(options: RendererOptions) {
     const sq = JSON.stringify(staticQueryHashes)
     // (the same hashes: the file already holds what this would write – it keeps its mtime, and
     // rendering again after a template edit writes only the HTML)
-    const writePageData = sq !== task.pageDataStaticQueryHashes
-    await Promise.all([
-      writePageData &&
-        writeOutput(
-          task.pageDataFile,
-          pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
-            `${task.resultJson},"staticQueryHashes":${sq},"slicesMap":{}}`,
-        ),
-      writeOutput(task.htmlFile, html),
-    ])
-    return { staticQueryHashes }
+    if (sq !== pageDataStaticQueryHashes)
+      writePageFile(
+        task.pageDataFile,
+        pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
+          `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
+        !!task.filesExist,
+      )
+    writePageFile(task.htmlFile, html, !!task.filesExist)
+    return staticQueryHashes
   }
 
   async function renderBatch(tasks: RenderTask[]): Promise<RenderBatchResult> {
@@ -152,30 +155,34 @@ export async function createRenderer(options: RendererOptions) {
       rendered: 0,
       errors: [],
       staticQueryHashes: {},
+      missing: [],
     }
-    // (RENDER_CONCURRENCY pages at a time: a page's files are written while the next one renders.
-    // React 19 renders a page in microtasks – with all pages of a batch started at once, no write
-    // would complete before the last page is rendered, and every page's HTML and page data would be
-    // in memory together)
-    let next = 0
-    const run = async () => {
-      while (next < tasks.length) {
-        const task = tasks[next++]!
-        try {
-          const out = await renderTask(task)
-          result.staticQueryHashes[task.pagePath] = out.staticQueryHashes
+    // (one page at a time, its files written before the next one renders: only one page's HTML
+    // and page data are in memory. React 19 renders a page in microtasks – with all pages of a
+    // batch started at once, every page's HTML and page data would be in memory together)
+    for (const task of tasks) {
+      try {
+        const staticQueryHashes = await renderTask(task)
+        if (!staticQueryHashes) result.missing.push(task.pagePath)
+        else {
+          result.staticQueryHashes[task.pagePath] = staticQueryHashes
           result.rendered++
-        } catch (e) {
-          const err = e as Error
-          result.errors.push({
-            pagePath: task.pagePath,
-            message: err?.message ?? String(e),
-            stack: err?.stack,
-          })
         }
+      } catch (e) {
+        const err = e as Error
+        result.errors.push({
+          pagePath: task.pagePath,
+          message: err?.message ?? String(e),
+          stack: err?.stack,
+        })
       }
+      // The event loop turns after every page: React schedules a callback per render (setImmediate
+      // on Node, setTimeout on Bun) that holds the page's request – its element tree and parsed
+      // result. Nothing here waits for I/O (the files are written synchronously), so without this
+      // no callback would run until the batch (in the main thread: the whole render step) ended,
+      // and every page rendered meanwhile would stay in memory.
+      await new Promise<void>((resolve) => setImmediate(resolve))
     }
-    await Promise.all(Array.from({ length: Math.min(RENDER_CONCURRENCY, tasks.length) }, run))
     return result
   }
 

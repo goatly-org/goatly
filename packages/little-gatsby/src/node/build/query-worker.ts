@@ -52,6 +52,12 @@ export interface WorkerRenderJob {
   ssrHash: string
   /** the SSR hash of the previous build (pages whose HTML digest is unchanged are skipped) */
   previousSsrHash: string | null
+  /**
+   * which pages' files probably exist, to be overwritten in place (see writePageFile): none
+   * (public/ was missing or empty), those the HTML state lists (pages with a `previous` digest), or
+   * any page's (no HTML state, but public/ had page data)
+   */
+  outputFiles: "none" | "listed" | "any"
 }
 
 export interface WorkerRenderResult {
@@ -76,11 +82,15 @@ export interface WorkerTimings {
   render: WorkSpan
 }
 
-/** a page whose query has to run (`resultHash` unset) or whose cached result is still valid */
+/**
+ * a page whose query has to run (`resultHash` unset) or whose cached result is still valid: read
+ * from its page-data.json when the page is rendered – when that file is gone or has no result, the
+ * query runs after all (`classifyPages` doesn't check public/)
+ */
 export interface WorkItem {
   page: Page
   resultHash?: string
-  /** the page's HTML digest in the previous build */
+  /** the page's HTML digest in the previous build (also "": it may have been written) */
   previous?: string
 }
 
@@ -462,6 +472,9 @@ async function main(data: QueryWorkerData) {
           htmlFile,
           pageDataFile,
           pageDataStaticQueryHashes: cached?.staticQueryHashes,
+          filesExist:
+            job.outputFiles === "any" ||
+            (job.outputFiles === "listed" && item.previous !== undefined),
         })
         taskChars += resultJson.length
         if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()

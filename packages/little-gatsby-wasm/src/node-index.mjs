@@ -280,6 +280,7 @@ export class WasmNodeIndex {
     this.flushPuts()
     const same = new Uint8Array(ids.length)
     for (let start = 0; start < ids.length;) {
+      // oxlint-disable-next-line unicorn/no-new-array -- a holey array of that length
       const end = this.packIds(ids, start, digests ?? new Array(ids.length).fill(null))
       this.x.ni_touch_batch(end - start, touch ? 1 : 0)
       this.views()
@@ -512,6 +513,7 @@ export class WasmNodeIndex {
     const count = this.outU32(0)
     const ascii = this.outU32(2) === 1
     const textOff = this.outU32(3)
+    // oxlint-disable-next-line unicorn/no-new-array -- a holey array of that length
     const ids = new Array(count)
     const u32 = this.u32
     const buf = this.buf

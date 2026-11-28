@@ -105,6 +105,7 @@ export class Hasher {
    */
   createNodeIds(ids, namespace = "") {
     const slot = this.slot(namespace)
+    // oxlint-disable-next-line unicorn/no-new-array -- a holey array of that length
     const res = new Array(ids.length)
     for (let start = 0; start < ids.length;) {
       this._views()

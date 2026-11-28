@@ -426,6 +426,7 @@ export class WasmColumns {
     const ptr = u32[o + 1] >>> 2
     const len = u32[o + 2]
     const all = this.planType[h].ids
+    // oxlint-disable-next-line unicorn/no-new-array -- a holey array of that length
     const ids = new Array(len)
     for (let i = 0; i < len; i++) ids[i] = all[u32[ptr + i]]
     return { totalCount: this.core.f64[(this.core.scratchOut >>> 3) + 2], ids }
@@ -460,6 +461,7 @@ export class WasmColumns {
     const dv = this.core.dv
     const u8 = this.core.u8
     const n = dv.getUint32(ptr, true)
+    // oxlint-disable-next-line unicorn/no-new-array -- a holey array of that length
     const out = new Array(n)
     let p = ptr + 4
     for (let i = 0; i < n; i++) {

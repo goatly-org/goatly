@@ -55,7 +55,6 @@ import {
   currentNodeStates,
   hashString,
   htmlDigest,
-  readCachedResult,
   htmlRemovedEachBuild,
   serializeDependencies,
 } from "./incremental"
@@ -180,6 +179,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const state = store.getState()
   const { program, config } = state
   const publicDir = program.publicDir
+  // (app-data.json is written at the end of a completed build: its output is in public/)
+  const hadOutput = fs.existsSync(path.join(publicDir, "page-data", "app-data.json"))
   fs.mkdirSync(publicDir, { recursive: true })
 
   await apiRunnerNode("onPreBuild", { graphql: graphqlForApis })
@@ -255,6 +256,20 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // exist in public/ is not checked (two stats a page). Not when public/ was missing or empty,
   // though (bootstrap deletes .cache/data then, but not always the HTML state).
   const renderedSsrHash = publicDirWasMissing ? undefined : previous?.ssrHash
+  /**
+   * Which pages' files probably exist (an earlier build wrote them): they are overwritten in place
+   * (see writePageFile). None when public/ was missing or empty; without an HTML state, any page's
+   * when public/ holds the output of a completed build; else those of the pages the state lists.
+   */
+  const outputFiles: WorkerRenderJob["outputFiles"] = publicDirWasMissing
+    ? "none"
+    : previous
+      ? "listed"
+      : hadOutput
+        ? "any"
+        : "none"
+  const filesExist = (pagePath: string) =>
+    outputFiles === "any" || (outputFiles === "listed" && previous?.pages[pagePath] !== undefined)
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
@@ -457,15 +472,28 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       pages.map((p) => p.path),
     )
   }
-  // (query workers render as soon as their queries ran – and they only run with dirty pages, at
-  // least `parallelQueryThreshold` of them: the state is written in the end anyway)
-  if (parallel) markHtmlPending()
-  if (previousQueries && dirty.length) {
-    // (with the current node digests: the persisted nodes may already be the ones of this build.
-    // Without dirty pages the saved state is still true for every page it lists.)
-    const pending = { ...nextQueries, pages: { ...previousQueries.pages } }
-    for (const page of dirty) delete pending.pages[page.path]
-    await buildState.writeQueries(pending, { pending: true })
+  // Query workers render as soon as their queries ran – and they only run with dirty pages, at
+  // least `parallelQueryThreshold` of them: the state is written in the end anyway. A build after
+  // public/ was missing or empty renders every page: an interrupted one must not leave the state of
+  // the files that were deleted trusted (public/ is not empty any more then). Both marked before
+  // the nodes are persisted and the query workers start.
+  if (parallel || (publicDirWasMissing && previous)) markHtmlPending()
+  // The pending state, written once before the first page: while query workers start (they write
+  // pages once they have the render job, which waits for it), or before the main thread runs
+  // queries. It is taken when this is first called, before any query is recorded.
+  let pendingWritten: Promise<void> | undefined
+  const writePendingState = () => {
+    if (pendingWritten) return pendingWritten
+    pendingWritten = (async () => {
+      // The clean pages only (as classified: no query was recorded yet), with the current node
+      // digests: the persisted nodes may already be the ones of this build. Without dirty pages the
+      // saved state is still true for every page it lists.
+      if (previousQueries && dirty.length)
+        await buildState.writeQueries(nextQueries, { pending: true })
+    })()
+    // (awaited before pages are written: a failure fails the build there)
+    pendingWritten.catch(() => {})
+    return pendingWritten
   }
 
   let wasmData: WasmData | undefined
@@ -511,16 +539,21 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         workerQueries[componentPath] = index
       }
       const setupPromise = bundlePromise.then(prepareRender)
-      const renderJob: Promise<WorkerRenderJob> = setupPromise.then((s) => ({
-        renderer: s.rendererOptions,
-        manifest: s.manifest,
-        root: program.directory,
-        base,
-        pagePrefix,
-        publicDir,
-        ssrHash: s.ssrHash,
-        previousSsrHash: renderedSsrHash ?? null,
-      }))
+      // (the workers write pages once they have it: after the pending state)
+      const renderJob: Promise<WorkerRenderJob> = setupPromise.then(async (s) => {
+        await writePendingState()
+        return {
+          renderer: s.rendererOptions,
+          manifest: s.manifest,
+          root: program.directory,
+          base,
+          pagePrefix,
+          publicDir,
+          ssrHash: s.ssrHash,
+          previousSsrHash: renderedSsrHash ?? null,
+          outputFiles,
+        }
+      })
       // queries first, pages with valid results are only rendered (when their HTML is outdated)
       // (each with its previous HTML digest – not the whole map for every worker)
       const items: WorkItem[] = dirty.map((page) => ({
@@ -575,6 +608,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             },
           },
         )
+        // (while the workers load the nodes: before the first query is recorded)
+        void writePendingState()
         // (synchronous: the workers get their first pages once it is sealed)
         wasm?.build()
         startedWorkers ||= queryWorkers.size
@@ -689,6 +724,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   if (!parallel || leftovers.length) {
     // ---- queries in the main thread (small sites / incremental builds), then render ------------
     // (or the pages query workers left)
+    await writePendingState()
     const queryPages = parallel
       ? leftovers
           .filter((item) => item.resultHash === undefined && !queriedLater.has(item.page.path))
@@ -764,19 +800,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     // (unchanged pages are not part of the progress: they would make up a rendering rate)
     renderProgress.total = outdated.length
-    // results of unchanged queries are read from page-data.json right before rendering
-    const toTask = async (page: Page): Promise<RenderTask> => {
-      const cached =
-        results.has(page.path) || queriedLater.has(page.path)
-          ? undefined
-          : readCachedResult(publicDir, page)
-      let resultJson = results.get(page.path) ?? cached?.resultJson
-      if (resultJson === undefined) {
-        // the cached result is gone (or the query runs now): run the query
+    // Results of unchanged queries are read from page-data.json by the thread that renders the
+    // page: render workers read them in parallel, and they are not copied to them. A page whose
+    // result is gone comes back `missing`: its query runs (`rerun`), and it is rendered with it.
+    const toTask = async (page: Page, rerun = false): Promise<RenderTask> => {
+      let resultJson = results.get(page.path)
+      results.delete(page.path)
+      if (resultJson === undefined && (rerun || queriedLater.has(page.path))) {
+        // (the query runs now, or the cached result is gone)
         resultJson = await runPageQuery(page)
         nextState.pages[page.path] = htmlDigest(page, nextQueries.pages[page.path]!.r)
       }
-      results.delete(page.path)
       const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
       return {
         pagePath: page.path,
@@ -787,7 +821,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         pageDataUrl: `${pagePrefix}/page-data/${fixed}/page-data.json`,
         htmlFile: generateHtmlPath(publicDir, page.path),
         pageDataFile: generatePageDataPath(publicDir, page.path),
-        pageDataStaticQueryHashes: cached?.staticQueryHashes,
+        filesExist: filesExist(page.path),
       }
     }
     let status = ""
@@ -816,12 +850,21 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       const dirs = createDirectoryMaker(publicDir)
       try {
         await mapLimit(batches, Math.max(4, pool.size * 3), async (batch) => {
-          const tasks = await Promise.all(batch.map(toTask))
-          await dirs.ensure(outputDirs(tasks))
-          const res = await pool.render(tasks)
-          rendered += res.rendered
-          renderProgress.tick(res.rendered)
-          renderErrors = renderErrors.concat(res.errors)
+          let tasks = await Promise.all(batch.map((page) => toTask(page)))
+          while (tasks.length) {
+            await dirs.ensure(outputDirs(tasks))
+            const res = await pool.render(tasks)
+            rendered += res.rendered
+            renderProgress.tick(res.rendered)
+            renderErrors = renderErrors.concat(res.errors)
+            // (once: these tasks have their results)
+            const missing = new Set(res.missing)
+            tasks = missing.size
+              ? await Promise.all(
+                  batch.filter((p) => missing.has(p.path)).map((p) => toTask(p, true)),
+                )
+              : []
+          }
         })
       } finally {
         await pool.close()
@@ -846,17 +889,22 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
     reporter.panic(`Building static HTML failed for ${renderErrors.length} page(s)`)
   }
-
+  // (written before the first page, and before the state of the completed build)
+  await writePendingState()
   // remove output of deleted pages – only files no current page writes (e.g. /a/ vs /a), and
   // page-data directories only when empty (nested pages keep theirs)
   if (previous) {
-    const current = new Set<string>()
-    for (const page of pages) {
-      current.add(generateHtmlPath(publicDir, page.path))
-      current.add(generatePageDataPath(publicDir, page.path))
-    }
+    // (the files of all pages: only when a page is gone)
+    let current: Set<string> | undefined
     for (const oldPath of Object.keys(previous.pages)) {
       if (nextState.pages[oldPath]) continue
+      if (!current) {
+        current = new Set()
+        for (const page of pages) {
+          current.add(generateHtmlPath(publicDir, page.path))
+          current.add(generatePageDataPath(publicDir, page.path))
+        }
+      }
       const htmlFile = generateHtmlPath(publicDir, oldPath)
       const pageDataFile = generatePageDataPath(publicDir, oldPath)
       markHtmlPending()

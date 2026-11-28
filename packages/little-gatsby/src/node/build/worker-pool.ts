@@ -104,6 +104,7 @@ export function createWorkerPool(
     if (group.settled) return
     group.result.rendered += result.rendered
     group.result.errors.push(...result.errors)
+    group.result.missing.push(...result.missing)
     Object.assign(group.result.staticQueryHashes, result.staticQueryHashes)
     if (--group.pending === 0) {
       group.settled = true
@@ -262,7 +263,7 @@ export function createWorkerPool(
           settled: false,
           resolve,
           reject,
-          result: { rendered: 0, errors: [], staticQueryHashes: {} },
+          result: { rendered: 0, errors: [], staticQueryHashes: {}, missing: [] },
         }
         queue.push({ tasks, attempt: 0, group, tried: [] })
         dispatch()
