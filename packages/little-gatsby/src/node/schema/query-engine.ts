@@ -19,6 +19,7 @@ import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../da
 import { QueryDependencies } from "../query/dependencies"
 import { readsOwnFieldOnly, syncVariantOf, trackInlineObjects } from "./inline-objects"
 import { detachString, detachValue } from "../utils/strings"
+import { isBun } from "../utils/runtime"
 import { getTypesTick, onAction } from "../redux"
 import type { Node } from "../types"
 
@@ -1364,9 +1365,35 @@ let slimBytes = 0
 /** nodes after which the size of a type's slim set is estimated (to give up early) */
 const SLIM_SAMPLE = 255
 
+/**
+ * Bytes that approxSize and sizeUpTo counted beyond V8's size of one-byte strings since it was
+ * reset (they count every character as 2 bytes). V8 keeps strings of Latin-1 characters at one
+ * byte per character, in about 32 + length bytes: a flat string's 16-byte header, and 16 more for
+ * the slice of a decoded node's string or the string table entry of an interned copy (see
+ * detachString). A slim set's estimate subtracts the difference, for strings of 16 or more
+ * characters (shorter ones are counted as before). JavaScriptCore's strings take more memory
+ * besides: there the estimate stays as it is.
+ */
+let oneByteSaving = 0
+const countOneByte = !isBun
+/** any character beyond Latin-1 (V8 then keeps the string at two bytes per character) */
+const TWO_BYTE = /[\u0100-\uffff]/
+/**
+ * strings this long are counted at 2 bytes per character (unread: a field with one is left out
+ * of slim nodes, unless it is one of SLIM_KEEP's)
+ */
+const ONE_BYTE_CHECKED = (SLIM_OMIT_BYTES - 16) / 2
+
+function stringSize(value: string): number {
+  const { length } = value
+  if (countOneByte && length > 16 && length < ONE_BYTE_CHECKED && !TWO_BYTE.test(value))
+    oneByteSaving += length - 16
+  return 16 + length * 2
+}
+
 /** a rough size of a value in memory (strings 2 bytes per character) */
 function approxSize(value: unknown, depth = 0): number {
-  if (typeof value === "string") return 16 + value.length * 2
+  if (typeof value === "string") return stringSize(value)
   if (value === null || typeof value !== "object") return 8
   if (depth > 4) return 64
   let size = 32
@@ -1380,13 +1407,13 @@ function approxSize(value: unknown, depth = 0): number {
  * nested JSON, whose content approxSize counts as 64 bytes per object from depth 5 on)
  */
 function sizeUpTo(value: unknown, limit: number): number {
-  if (typeof value === "string") return 16 + value.length * 2
+  if (typeof value === "string") return stringSize(value)
   if (value === null || typeof value !== "object") return 8
   let size = 0
   const stack: unknown[] = [value]
   while (stack.length && size < limit) {
     const v = stack.pop()
-    if (typeof v === "string") size += 16 + v.length * 2
+    if (typeof v === "string") size += stringSize(v)
     else if (v === null || typeof v !== "object") size += 8
     else if (Array.isArray(v)) {
       size += 32
@@ -1405,7 +1432,13 @@ function sizeUpTo(value: unknown, limit: number): number {
   return size
 }
 
-function slimSetOf(type: string): SlimSet | undefined {
+/**
+ * A type's slim set given up during its scan: the slim nodes so far and the rest of the store's
+ * scan, for the view the scan was for (no node of it is decoded twice)
+ */
+type SlimSetGivenUp = { givenUp: SlimSet; rest: Iterator<Node> }
+
+function slimSetOf(type: string): SlimSet | SlimSetGivenUp | undefined {
   const stamp = typesStamp([type])
   const cached = slimSets.get(type)
   if (cached && cached.stamp === stamp) {
@@ -1425,49 +1458,65 @@ function slimSetOf(type: string): SlimSet | undefined {
     omitted: new Map(),
     bytes: 0,
   }
-  for (const node of getDataStore().iterateNodesByType(type)) {
-    let slim: any = node
-    let omitted: string[] | undefined
-    // (the node's entries in ids, positions and nodes)
-    let size = 96
-    for (const key in node) {
-      const value = (node as any)[key]
-      if (SLIM_KEEP.has(key)) {
-        size += 24 + approxSize(value)
-        continue
+  const scan = getDataStore().iterateNodesByType(type)[Symbol.iterator]()
+  // (like for…of: an error closes the store's scan)
+  try {
+    for (let next = scan.next(); !next.done; next = scan.next()) {
+      const node = next.value
+      let slim: any = node
+      let omitted: string[] | undefined
+      // (the node's entries in ids, positions and nodes)
+      let size = 96
+      oneByteSaving = 0
+      for (const key in node) {
+        const value = (node as any)[key]
+        if (SLIM_KEEP.has(key)) {
+          size += 24 + approxSize(value)
+          continue
+        }
+        const saving = oneByteSaving
+        const bytes = sizeUpTo(value, SLIM_OMIT_BYTES)
+        if (bytes >= SLIM_OMIT_BYTES) {
+          ;(omitted ??= []).push(key)
+          // (a field left out takes no memory)
+          oneByteSaving = saving
+        } else size += 24 + bytes
       }
-      const bytes = sizeUpTo(value, SLIM_OMIT_BYTES)
-      if (bytes >= SLIM_OMIT_BYTES) (omitted ??= []).push(key)
-      else size += 24 + bytes
+      // (the fields kept, at their size in memory: what is left out is decided at 2 bytes per
+      // character, as before)
+      size -= oneByteSaving
+      if (omitted) {
+        // (copies: the decoded node's strings would keep its string blocks alive – with the strings
+        // of the fields left out, see detachString)
+        slim = {}
+        for (const key in node)
+          if (!omitted.includes(key)) slim[key] = detachValue((node as any)[key])
+        set.omitted.set(set.nodes.length, omitted)
+      }
+      set.bytes += size
+      set.ids.push(slim.id)
+      set.nodes.push(slim)
+      // (after a sample: the estimate for all of the type's nodes)
+      const expected =
+        set.nodes.length === SLIM_SAMPLE + 1
+          ? (set.bytes / set.nodes.length) * getDataStore().countNodes(type)
+          : set.bytes
+      if (slimBytes + expected > SLIM_BUDGET) {
+        // (views of the type are built with scans of their own; this one goes on for its view)
+        slimSets.set(type, {
+          stamp,
+          tooLarge: slimBytes,
+          ids: [],
+          nodes: [],
+          omitted: new Map(),
+          bytes: 0,
+        })
+        return { givenUp: set, rest: scan }
+      }
     }
-    if (omitted) {
-      // (copies: the decoded node's strings would keep its string blocks alive – with the strings
-      // of the fields left out, see detachString)
-      slim = {}
-      for (const key in node)
-        if (!omitted.includes(key)) slim[key] = detachValue((node as any)[key])
-      set.omitted.set(set.nodes.length, omitted)
-    }
-    set.bytes += size
-    // (after a sample: the estimate for all of the type's nodes)
-    const expected =
-      set.nodes.length === SLIM_SAMPLE
-        ? (set.bytes / (SLIM_SAMPLE + 1)) * getDataStore().countNodes(type)
-        : set.bytes
-    if (slimBytes + expected > SLIM_BUDGET) {
-      // (the scan so far is lost: views are built with their own scans)
-      slimSets.set(type, {
-        stamp,
-        tooLarge: slimBytes,
-        ids: [],
-        nodes: [],
-        omitted: new Map(),
-        bytes: 0,
-      })
-      return undefined
-    }
-    set.ids.push(slim.id)
-    set.nodes.push(slim)
+  } catch (error) {
+    scan.return?.()
+    throw error
   }
   slimBytes += set.bytes
   slimSets.set(type, set)
@@ -1479,18 +1528,30 @@ function slimSetOf(type: string): SlimSet | undefined {
  * where one of these fields was left out), or the store's nodes when the type has no slim set.
  */
 function* scanNodes(type: string, heads: ReadonlySet<string> | undefined): Iterable<Node> {
-  const set = heads ? slimSetOf(type) : undefined
-  if (!set) {
+  const slim = heads ? slimSetOf(type) : undefined
+  if (!slim) {
     yield* getDataStore().iterateNodesByType(type)
     return
   }
+  const givenUp = "givenUp" in slim
+  const set = givenUp ? slim.givenUp : slim
   const { ids, nodes, omitted } = set
   for (let i = 0; i < nodes.length; i++) {
     const left = omitted.get(i)
-    if (left && left.some((key) => heads!.has(key))) {
-      const node = getDataStore().getNode(ids[i]!)
-      if (node) yield node
-    } else yield nodes[i]
+    const node =
+      left && left.some((key) => heads!.has(key)) ? getDataStore().getNode(ids[i]!) : nodes[i]
+    // (a set given up: its nodes are released once read)
+    if (givenUp) nodes[i] = undefined
+    if (node) yield node
+  }
+  if (!givenUp) return
+  // (like yield*: a scan stopped early stops the store's scan)
+  let done = false
+  try {
+    for (let next = slim.rest.next(); !(done = !!next.done); next = slim.rest.next())
+      yield next.value
+  } finally {
+    if (!done) slim.rest.return?.()
   }
 }
 
