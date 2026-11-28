@@ -192,11 +192,12 @@ Memory at these sizes:
   HTML the build writes) counted as free; on macOS like Activity Monitor (its memory pressure level
   every second, too). Only other processes change what the build may use – its own growth doesn't.
   `--verbose` logs every change.
-  `LITTLE_GATSBY_ADAPTIVE_WORKERS=false` keeps the number of workers and their budgets fixed at
-  the start.
+  `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
+  HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
+  as they were at the start, and `renderWorkers` / `LITTLE_GATSBY_RENDER_WORKERS` don't apply.
 
   The 50k-post large profile below with 5 workers in a 6 GB cgroup, while another process took
-  3.5 GB at 1 GB/s for 25 s: the fixed pool ran the cgroup out of memory (the kernel killed the
+  3.5 GB at 1 GB/s for 25 s: the fixed pool (`LITTLE_GATSBY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
   build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
   of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given
   back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same

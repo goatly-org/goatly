@@ -26,6 +26,7 @@ import {
   createInProcessPool,
   createWorkerPool,
   defaultWorkerCount,
+  fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
 import type { RendererOptions, RenderTask } from "./render-worker"
@@ -372,7 +373,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   if (previousQueries && reason) reporter.info(`Running all page queries: ${reason}`)
   const unchangedQueries = clean.length ? `${clean.length} unchanged` : ""
 
-  const workerCount = defaultWorkerCount(config.renderWorkers)
+  // LITTLE_GATSBY_WORKERS=<n>: exactly n workers (as many as fit), fixed at the start; else the
+  // adaptive pool starts up to `renderWorkers` / LITTLE_GATSBY_RENDER_WORKERS / the cores − 1
+  const fixedWorkers = fixedWorkerCount()
+  const workerCount = fixedWorkers ?? defaultWorkerCount(config.renderWorkers)
   let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
@@ -402,10 +406,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
   })
-  // the adaptive pool (default): the number of workers and their budgets follow the free memory
-  // during the run – `workerCount` is the most
+  // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
+  // follow the free memory during the run – `workerCount` is the most
   const adaptive =
-    wantParallel && workerCount > 1 && process.env.LITTLE_GATSBY_ADAPTIVE_WORKERS !== "false"
+    wantParallel && workerCount > 1 && fixedWorkers === undefined
       ? createAdaptivePool(workerCount, workerPlan)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
