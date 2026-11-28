@@ -7,6 +7,7 @@ assets/brand/
 ├── logo/      app icon on its tile, wordmarks (icon + "goatly")
 ├── mark/      the goat without a background
 ├── head/      head + hat crop, for small sizes
+├── motion/    animated icon (CSS-animated SVG): hat drop, hop in, nod, idle …
 └── favicon/   favicon.svg, favicon.ico, touch and manifest icons
 ```
 
@@ -14,15 +15,16 @@ Every folder has its own README with the details.
 
 ## Which file do I need?
 
-| I need …                                                   | Use                                                                                      |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| The logo in a README, on the website header or in docs     | [`logo/goatly-wordmark-light.svg`](logo/goatly-wordmark-light.svg) on light backgrounds  |
-| The same on a dark background or in dark mode              | [`logo/goatly-wordmark-dark.svg`](logo/goatly-wordmark-dark.svg)                         |
-| A square icon: avatar, GitHub org, npm, social image, app  | [`logo/goatly-icon.svg`](logo/goatly-icon.svg)                                           |
-| The goat on top of a photo, a coloured area or merchandise | [`mark/goatly-mark-outline.svg`](mark/goatly-mark-outline.svg) (works on any background) |
-| Print or engraving in a single ink, on a dark material     | [`mark/goatly-mark-white.svg`](mark/goatly-mark-white.svg)                               |
-| A tiny icon (24 px or less) inside a UI                    | a file from [`head/`](head/)                                                             |
-| The browser tab icon of a website                          | [`favicon/`](favicon/), see its README for the HTML                                      |
+| I need …                                                    | Use                                                                                      |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| The logo in a README, on the website header or in docs      | [`logo/goatly-wordmark-light.svg`](logo/goatly-wordmark-light.svg) on light backgrounds  |
+| The same on a dark background or in dark mode               | [`logo/goatly-wordmark-dark.svg`](logo/goatly-wordmark-dark.svg)                         |
+| A square icon: avatar, GitHub org, npm, social image, app   | [`logo/goatly-icon.svg`](logo/goatly-icon.svg)                                           |
+| The goat on top of a photo, a coloured area or merchandise  | [`mark/goatly-mark-outline.svg`](mark/goatly-mark-outline.svg) (works on any background) |
+| Print or engraving in a single ink, on a dark material      | [`mark/goatly-mark-white.svg`](mark/goatly-mark-white.svg)                               |
+| A tiny icon (24 px or less) inside a UI                     | a file from [`head/`](head/)                                                             |
+| The browser tab icon of a website                           | [`favicon/`](favicon/), see its README for the HTML                                      |
+| An animated logo for a website (load, hover, loading, idle) | a file from [`motion/`](motion/), see its README for which one when                      |
 
 Rules of thumb:
 
@@ -54,5 +56,5 @@ installed.
 - recolour the goat or the hat outside the colours above
 - stretch, rotate or add effects (shadows, gradients, glows) to the logo
 - put the white mark on a light background without the outline
-- separate the hat from the goat, except in the documented animations
+- separate the hat from the goat, except in the animations in [`motion/`](motion/)
 - crowd it: keep a clear space around the logo of at least the height of the hat
