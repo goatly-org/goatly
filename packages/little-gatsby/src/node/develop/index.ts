@@ -424,8 +424,14 @@ export async function develop(options: DevelopOptions) {
   })
   await apiRunnerNode("onCreateDevServer", { app, store, graphql: graphqlForApis })
   if (typeof config.developMiddleware === "function") config.developMiddleware(app)
+  const servePublicFiles = publicFiles(store.getState().program.publicDir)
+  // public/static (processed images, copied files) before Vite, whose publicDir static/ makes it
+  // warn about every /static/… URL ("Files in the public directory are served at the root path")
+  app.use((req: any, res: any, next: any) =>
+    (req.url ?? "").startsWith("/static/") ? servePublicFiles(req, res, next) : next(),
+  )
   app.use(vite.middlewares)
-  app.use(publicFiles(store.getState().program.publicDir))
+  app.use(servePublicFiles)
   app.use(async (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
     const accept = String(req.headers.accept ?? "")

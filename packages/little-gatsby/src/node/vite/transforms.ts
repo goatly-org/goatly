@@ -163,6 +163,70 @@ export function transformRequireInEsm(code: string, id: string) {
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 
+/** `import * as ns` of a converted CommonJS module: its `module.exports`' properties and `default` */
+const CJS_NAMESPACE = `function __lg_cjs_ns(m) { return m !== null && (typeof m === "object" || typeof m === "function") ? Object.assign(Object.create(null), m, { default: m }) : { default: m } }`
+
+/**
+ * Rewrites imports of CommonJS modules in an ES module served unbundled in development (the
+ * packages of plugins, which Vite does not pre-bundle, and their dependencies). The dev server
+ * converts those CommonJS modules to ESM with a default export and only the export names it finds
+ * statically, so `import * as PropTypes from "prop-types"` (whose `module.exports` is a function
+ * call) would get only `default`, and `import { a } from` a name set dynamically would not link.
+ * Like webpack and Rolldown, a namespace import becomes `module.exports` plus `default`, and named
+ * imports of names the module doesn't export statically read `module.exports`' properties.
+ * `cjsExports(spec)`: the static export names of the CommonJS module `spec` resolves to, `null` when
+ * it doesn't resolve to one.
+ */
+export async function transformCjsImportsInEsm(
+  code: string,
+  id: string,
+  cjsExports: (spec: string) => Promise<string[] | null>,
+): Promise<{ code: string; map: any } | null> {
+  if (!/\bimport\s*(?:[\w$]+\s*,\s*)?[*{]/.test(code)) return null
+  const file = id.split("?")[0]!
+  let parsed: any
+  try {
+    parsed = parseSync(file, code, { lang: langFor(file), sourceType: "module" })
+  } catch {
+    return null
+  }
+  if (parsed.errors?.length) return null
+  const s = new MagicString(code)
+  let changed = false
+  for (const [i, stmt] of (parsed.program.body as any[]).entries()) {
+    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue
+    const specifiers = (stmt.specifiers as any[]).filter((sp) => sp.importKind !== "type")
+    const namespace = specifiers.find((sp) => sp.type === "ImportNamespaceSpecifier")
+    const named = specifiers.filter((sp) => sp.type === "ImportSpecifier")
+    if (!namespace && !named.length) continue
+    const statics = await cjsExports(stmt.source.value)
+    if (!statics) continue
+    const importedName = (sp: any) => sp.imported.name ?? sp.imported.value
+    const dynamic = named.filter((sp) => !statics.includes(importedName(sp)))
+    if (!namespace && !dynamic.length) continue
+    const def = specifiers.find((sp) => sp.type === "ImportDefaultSpecifier")
+    const local = def ? def.local.name : `__lg_cjs_${i}`
+    const kept = named.filter((sp) => !dynamic.includes(sp))
+    const keptList = kept.map((sp) =>
+      importedName(sp) === sp.local.name
+        ? sp.local.name
+        : `${JSON.stringify(importedName(sp))} as ${sp.local.name}`,
+    )
+    let out = `import ${local}${keptList.length ? `, { ${keptList.join(", ")} }` : ""} from ${JSON.stringify(stmt.source.value)};`
+    if (namespace) out += ` const ${namespace.local.name} = __lg_cjs_ns(${local});`
+    if (dynamic.length) {
+      const fields = dynamic.map((sp) => `${JSON.stringify(importedName(sp))}: ${sp.local.name}`)
+      out += ` const { ${fields.join(", ")} } = ${local};`
+    }
+    // on the import's own lines, so the source map lines stay the same
+    s.overwrite(stmt.start, stmt.end, out)
+    changed = true
+  }
+  if (!changed) return null
+  s.append(`\n${CJS_NAMESPACE}\n`)
+  return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
 const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
 
 /**
