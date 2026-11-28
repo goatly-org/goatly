@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { Page } from "../types"
@@ -163,8 +162,13 @@ async function main(data: QueryWorkerData) {
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
-    const { hashString, htmlDigest, readCachedResult, serializeDependencies } =
-      await import("./incremental")
+    const {
+      hashString,
+      htmlDigest,
+      htmlRemovedEachBuild,
+      readCachedResult,
+      serializeDependencies,
+    } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
     await bootstrapWorker({
       directory: data.directory,
@@ -334,19 +338,19 @@ async function main(data: QueryWorkerData) {
       }
       for (let item of items) {
         const { page } = item
-        const htmlFile = generateHtmlPath(job.publicDir, page.path)
-        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         let digest = htmlDigest(page, item.resultHash)
+        // (the html state is trusted as the record of the files written, as in the main thread)
         if (
           job.previousSsrHash === job.ssrHash &&
           item.previous === digest &&
-          fs.existsSync(htmlFile) &&
-          fs.existsSync(pageDataFile)
+          !htmlRemovedEachBuild(page.path)
         ) {
           out.digests[page.path] = digest
           out.skipped++
           continue
         }
+        const htmlFile = generateHtmlPath(job.publicDir, page.path)
+        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
         const cached =
           item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
         let resultJson = item.resultJson ?? cached?.resultJson

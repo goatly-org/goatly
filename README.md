@@ -628,7 +628,10 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
   `contentDigest`, its `createNodeField` fields and its parent/children.
 - Incremental HTML: a page is re-rendered only if its query result, template or the bundles changed.
   Pages with an unchanged query are rendered from their existing `page-data.json`. The build hash is
-  derived from the client manifest, so bundles are deterministic.
+  derived from the client manifest, so bundles are deterministic. Like Gatsby, the build trusts its
+  own record of the files it wrote and does not check `public/` page by page: files deleted from
+  `public/` by hand are not restored until their page changes. Delete `public/` to rebuild
+  everything.
 - No work, no workers: when few queries are dirty they run in the main thread. Starting query workers
   costs time and memory, so they only start when that pays off.
 

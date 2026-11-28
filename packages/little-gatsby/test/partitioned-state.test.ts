@@ -578,7 +578,11 @@ describe("e2e: build state in the partitioned cache layout", () => {
   })
 
   it("does not trust the output of a failed build", () => {
-    fs.rmSync(path.join(site, "public/about/index.html"))
+    // a stale record for the about page: the failing build has to render it
+    const stateDir = path.join(cacheDir, "html-state")
+    const state = readPartitionedHtmlState(stateDir)!
+    expect(state.pages["/about"]).toBeDefined()
+    writePartitionedHtmlState(stateDir, { ...state, pages: { ...state.pages, "/about": "x" } })
     expect(() => buildSite({ KS_FAIL_ABOUT: "1", KS_PRODUCT_2_PRICE_BUMP: "3" })).toThrow()
     expect(fs.existsSync(path.join(cacheDir, "html-state/pending.json"))).toBe(true)
     // back to the previous input: every page is rendered again, the changed query runs again

@@ -4,7 +4,13 @@ import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
-import { bootstrap, datastoreRestored, persistState, restoredGeneration } from "../bootstrap"
+import {
+  bootstrap,
+  datastoreRestored,
+  persistState,
+  publicDirWasMissing,
+  restoredGeneration,
+} from "../bootstrap"
 import { apiRunnerNode } from "../api-runner"
 import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
@@ -49,6 +55,7 @@ import {
   hashString,
   htmlDigest,
   readCachedResult,
+  htmlRemovedEachBuild,
   serializeDependencies,
 } from "./incremental"
 import { openBuildState, type HtmlState } from "./state"
@@ -242,6 +249,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const base = `${pagePrefix}/`
   const buildState = openBuildState(program.cacheDir)
   const previous = buildState.readHtml()
+  // Like Gatsby, the HTML state is trusted as the record of the files written: whether they still
+  // exist in public/ is not checked (two stats a page). Not when public/ was missing or empty,
+  // though (bootstrap deletes .cache/data then, but not always the HTML state).
+  const renderedSsrHash = publicDirWasMissing ? undefined : previous?.ssrHash
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
@@ -334,7 +345,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     nodes: nextQueries.nodes,
     changed: current.changed,
     schemaHash,
-    publicDir,
   })
   for (const page of clean) nextQueries.pages[page.path] = previousQueries!.pages[page.path]!
   const recordQuery = ([pagePath, r, n, c]: QueryRecord) => {
@@ -492,7 +502,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         pagePrefix,
         publicDir,
         ssrHash: s.ssrHash,
-        previousSsrHash: previous?.ssrHash ?? null,
+        previousSsrHash: renderedSsrHash ?? null,
       }))
       // queries first, pages with valid results are only rendered (when their HTML is outdated)
       // (each with its previous HTML digest – not the whole map for every worker)
@@ -691,11 +701,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
       const digest = htmlDigest(page, nextQueries.pages[page.path]!.r)
       nextState.pages[page.path] = digest
+      // (a file deleted from public/ by hand is not restored until its page changes, see above)
       if (
-        previous?.ssrHash === setup.ssrHash &&
-        previous.pages[page.path] === digest &&
-        fs.existsSync(generateHtmlPath(publicDir, page.path)) &&
-        fs.existsSync(generatePageDataPath(publicDir, page.path))
+        renderedSsrHash === setup.ssrHash &&
+        previous?.pages[page.path] === digest &&
+        !htmlRemovedEachBuild(page.path)
       ) {
         skipped++
         skippedHere++
