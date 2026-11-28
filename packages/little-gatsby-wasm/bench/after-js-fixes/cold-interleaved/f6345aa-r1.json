@@ -1,0 +1,12 @@
+{
+  "label": "node",
+  "exitCode": 0,
+  "signal": null,
+  "wallSeconds": 168.24,
+  "peakRssMB": 3032,
+  "peakPssMB": 2998,
+  "peakAnonMB": 2968,
+  "maxProcesses": 1,
+  "maxThreads": 28,
+  "samples": 1672
+}
