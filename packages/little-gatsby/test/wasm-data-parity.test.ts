@@ -453,11 +453,47 @@ describe.skipIf(!ready && !process.env.CI)("lg-data.wasm parity with the JS quer
     }
   })
 
+  /** every page's batch entry, and the checks of a run of all of them against runGraphQL */
+  const pageChecks = () => {
+    const batch: BatchPage[] = pages.map((p) => ({
+      planId: NAMES.indexOf(p.q),
+      vars: varsOf(irs[p.q]!, p),
+    }))
+    const fallbacks = expectedFallbacks()
+    const compare = (got: BatchResult[]) => {
+      const differ: string[] = []
+      got.forEach((g, i) => {
+        const page = pages[i]!
+        const w = want[i]!
+        if (g.status !== 0) {
+          // (a fallback where the JS path reports an error, or by design)
+          if (!w.errors && !fallbacks.has(page.path)) differ.push(`${page.path}: ${g.reason}`)
+          return
+        }
+        if (w.errors) differ.push(`${page.path}: ok in WASM, errors in JS`)
+        else if (resultJsonOf(page as any, g.data) !== w.resultJson)
+          differ.push(`${page.path}: ${g.data.slice(0, 200)} vs ${w.data.slice(0, 200)}`)
+        else if (g.n.join("\n") !== w.n.join("\n") || g.c.join("\n") !== w.c.join("\n"))
+          differ.push(`${page.path}: dependencies differ`)
+      })
+      expect(differ).toEqual([])
+      expect(got.length).toBe(pages.length)
+      expect(got.filter((g) => g.status === 0).length).toBeGreaterThan(pages.length * 0.9)
+    }
+    const runAll = (run: (b: BatchPage[]) => BatchResult[]) => {
+      const got: BatchResult[] = []
+      for (let i = 0; i < batch.length; i += 64) got.push(...run(batch.slice(i, i + 64)))
+      return got
+    }
+    return { batch, compare, runAll }
+  }
+
   it("answers every page as runGraphQL does, in this thread and in worker threads", async () => {
     const image = ds.persistedImage()!
+    expect(image.segments).toHaveLength(1)
     const rejected = fixturePlans().filter((p) => !p.ok)
     const plans = [...NAMES.map((n) => irs[n]!), ...rejected.map((p) => p.ir)]
-    const host = lib.createDataHost({ module: lib.loadDataModule()!, dataPath: image.dataPath })
+    const host = lib.createDataHost({ module: lib.loadDataModule()!, segments: image.segments })
     try {
       const res = host.build({ types: image.types, structures: image.structures, plans })
       NAMES.forEach((name, i) => expect(res.planIds[i], `${name}: ${res.reasons[i]}`).toBe(i))
@@ -465,35 +501,7 @@ describe.skipIf(!ready && !process.env.CI)("lg-data.wasm parity with the JS quer
       if (writeFixtures)
         writeSiteFixture(lib, image, plans, [...NAMES, ...rejected.map((p) => p.name)], want)
 
-      const batch: BatchPage[] = pages.map((p) => ({
-        planId: NAMES.indexOf(p.q),
-        vars: varsOf(irs[p.q]!, p),
-      }))
-      const fallbacks = expectedFallbacks()
-      const compare = (got: BatchResult[]) => {
-        const differ: string[] = []
-        got.forEach((g, i) => {
-          const page = pages[i]!
-          const w = want[i]!
-          if (g.status !== 0) {
-            // (a fallback where the JS path reports an error, or by design)
-            if (!w.errors && !fallbacks.has(page.path)) differ.push(`${page.path}: ${g.reason}`)
-            return
-          }
-          if (w.errors) differ.push(`${page.path}: ok in WASM, errors in JS`)
-          else if (resultJsonOf(page as any, g.data) !== w.resultJson)
-            differ.push(`${page.path}: ${g.data.slice(0, 200)} vs ${w.data.slice(0, 200)}`)
-          else if (g.n.join("\n") !== w.n.join("\n") || g.c.join("\n") !== w.c.join("\n"))
-            differ.push(`${page.path}: dependencies differ`)
-        })
-        expect(differ).toEqual([])
-        expect(got.filter((g) => g.status === 0).length).toBeGreaterThan(pages.length * 0.9)
-      }
-      const runAll = (run: (b: BatchPage[]) => BatchResult[]) => {
-        const got: BatchResult[] = []
-        for (let i = 0; i < batch.length; i += 64) got.push(...run(batch.slice(i, i + 64)))
-        return got
-      }
+      const { batch, compare, runAll } = pageChecks()
       // this thread
       compare(runAll(host.runBatch))
       // two workers on the same memory, half the pages each: one detaches, one is terminated
@@ -512,6 +520,67 @@ describe.skipIf(!ready && !process.env.CI)("lg-data.wasm parity with the JS quer
     } finally {
       host.close()
     }
+  }, 120_000)
+
+  it("reads the records from segment files: a record at the very end of one, the next at the start of the next", async () => {
+    const image = ds.persistedImage()!
+    const data = fs.readFileSync(image.segments[0]!.path)
+    // the records' offsets, in file order: segments are cut at record boundaries, with 1 to 4
+    // records each (the window's read-ahead and the cold reads meet a segment end all the time)
+    const offsets = [
+      ...new Set(image.types.flatMap((t) => [...t.addresses].map((a) => Math.floor(a / 65536)))),
+    ].sort((a, b) => a - b)
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-wasm-segments-"))
+    const segments: Array<{ base: number; length: number; path: string; from: number }> = []
+    let end = 1 << 20
+    for (let i = 0, k = 0; i < offsets.length; k++) {
+      const j = Math.min(offsets.length, i + 1 + (k % 4))
+      const from = offsets[i]!
+      const to = j < offsets.length ? offsets[j]! : data.length
+      // (every other one right after the previous one, the others after a gap)
+      const base = k % 2 ? end : end + 4096 + k
+      const file = path.join(dir, `segment-${k}`)
+      fs.writeFileSync(file, data.subarray(from, to))
+      segments.push({ base, length: to - from, path: file, from })
+      end = base + (to - from)
+      i = j
+    }
+    const segmentOf = (offset: number) => segments.findLast((s) => s.from <= offset)!
+    const types = image.types.map((t) => ({
+      ...t,
+      addresses: Float64Array.from(t.addresses, (a) => {
+        const offset = Math.floor(a / 65536)
+        const s = segmentOf(offset)
+        return (s.base + offset - s.from) * 65536 + (a % 65536)
+      }),
+    }))
+    expect(segments.length).toBeGreaterThan(50)
+    const table = segments.map(({ base, length, path }) => ({ base, length, path }))
+    expect(lib.segmentIndexOf(table, segments[3]!.base)).toBe(3)
+    expect(lib.segmentIndexOf(table, segments[3]!.base + segments[3]!.length, 3)).toBe(
+      segments[4]!.base === segments[3]!.base + segments[3]!.length ? 4 : -1,
+    )
+    expect(lib.segmentIndexOf(table, 0)).toBe(-1)
+    // (overlapping or unsorted segments are refused)
+    expect(() =>
+      lib.createDataHost({ module: lib.loadDataModule()!, segments: [table[1]!, table[0]!] }),
+    ).toThrow(/overlap or are not sorted/)
+    const host = lib.createDataHost({ module: lib.loadDataModule()!, segments: table })
+    try {
+      // (deleted, as a compaction deletes segments: read through the descriptors opened above)
+      fs.rmSync(dir, { recursive: true, force: true })
+      expect(host.segments()).toHaveLength(segments.length)
+      const plans = NAMES.map((n) => irs[n]!)
+      const res = host.build({ types, structures: image.structures, plans })
+      NAMES.forEach((name, i) => expect(res.planIds[i], `${name}: ${res.reasons[i]}`).toBe(i))
+      const { batch, compare, runAll } = pageChecks()
+      compare(runAll(host.runBatch))
+      compare(await runInWorker(host, batch, true))
+    } finally {
+      host.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    expect(host.segments()).toEqual([])
   }, 120_000)
 
   it("stops query workers without blocking the main thread, and waits for a call to return", async () => {
@@ -664,7 +733,7 @@ function writeSiteFixture(
   const to = path.join(fixtures, "site")
   fs.rmSync(to, { recursive: true, force: true })
   fs.mkdirSync(to, { recursive: true })
-  fs.copyFileSync(image.dataPath, path.join(to, "data.bin"))
+  fs.copyFileSync(image.segments[0]!.path, path.join(to, "data.bin"))
   // (the config lgd_init gets: what createDataHost's build passes)
   const projection = lib.projectionOf(plans)
   const types = [...image.types]
