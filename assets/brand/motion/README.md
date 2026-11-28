@@ -3,15 +3,20 @@
 Animated versions of the app icon. Each file is a self-contained SVG with CSS animations: no
 JavaScript, no player library, a few kB each.
 
-| File                                             | Trigger   | Duration    | What happens                                                                  |
-| ------------------------------------------------ | --------- | ----------- | ----------------------------------------------------------------------------- |
-| [`goatly-hat-drop.svg`](goatly-hat-drop.svg)     | page load | 2.7 s, once | The hat is thrown in, lands on the head; the goat tilts its head to settle it |
-| [`goatly-hop-in.svg`](goatly-hop-in.svg)         | page load | 2.2 s, once | The goat hops in from the left in two bounces                                 |
-| [`goatly-build-done.svg`](goatly-build-done.svg) | success   | 1.6 s, once | The goat jumps and flips its hat in a full spin                               |
-| [`goatly-nod.svg`](goatly-nod.svg)               | hover     | 1.2 s       | Two quick nods                                                                |
-| [`goatly-hat-tip.svg`](goatly-hat-tip.svg)       | hover     | 2 s         | The goat lifts its hat and winks                                              |
-| [`goatly-trot.svg`](goatly-trot.svg)             | loading   | 0.7 s loop  | Trotting on the spot                                                          |
-| [`goatly-idle.svg`](goatly-idle.svg)             | always    | loops       | Barely visible breathing, blinking, ear and tail flicks, looking up           |
+| File                                                 | Trigger   | Duration    | What happens                                                                  |
+| ---------------------------------------------------- | --------- | ----------- | ----------------------------------------------------------------------------- |
+| [`goatly-hat-drop.svg`](goatly-hat-drop.svg)         | page load | 2.7 s, once | The hat is thrown in, lands on the head; the goat tilts its head to settle it |
+| [`goatly-hop-in.svg`](goatly-hop-in.svg)             | page load | 2.2 s, once | The goat hops in from the left in two bounces                                 |
+| [`goatly-build-done.svg`](goatly-build-done.svg)     | success   | 1.6 s, once | The goat jumps and flips its hat in a full spin                               |
+| [`goatly-nod.svg`](goatly-nod.svg)                   | hover     | 1.2 s       | Two quick nods                                                                |
+| [`goatly-hat-tip.svg`](goatly-hat-tip.svg)           | hover     | 2 s         | The goat lifts its hat and winks                                              |
+| [`goatly-trot.svg`](goatly-trot.svg)                 | loading   | 0.7 s loop  | Trotting on the spot                                                          |
+| [`goatly-idle.svg`](goatly-idle.svg)                 | always    | loops       | All five idle loops below together, each at a slightly different speed        |
+| [`goatly-idle-breathe.svg`](goatly-idle-breathe.svg) | always    | 4.5 s loop  | The body swells by about 4 % and settles                                      |
+| [`goatly-idle-blink.svg`](goatly-idle-blink.svg)     | always    | every 5 s   | A quick blink                                                                 |
+| [`goatly-idle-ear.svg`](goatly-idle-ear.svg)         | always    | every 7 s   | The ear twitches back and springs forward                                     |
+| [`goatly-idle-tail.svg`](goatly-idle-tail.svg)       | always    | every 6 s   | Two quick flicks of the tail                                                  |
+| [`goatly-idle-look.svg`](goatly-idle-look.svg)       | always    | 10 s loop   | The head slowly tilts up 4°, holds, comes back                                |
 
 Every animation ends in the same rest pose as the static [`../logo/goatly-icon.svg`](../logo/goatly-icon.svg),
 and all of them are switched off when the visitor has **reduced motion** turned on
@@ -19,7 +24,8 @@ and all of them are switched off when the visitor has **reduced motion** turned 
 
 ## Which one when
 
-- **Website header logo:** `goatly-idle.svg`, or `goatly-nod.svg` if it should react to the cursor.
+- **Website header logo:** `goatly-idle.svg`, or a single idle loop such as `goatly-idle-blink.svg`
+  for something even calmer; `goatly-nod.svg` if it should react to the cursor.
   Don't combine an idle loop with a hover animation on the same logo.
 - **Hero or splash screen, once per visit:** `goatly-hat-drop.svg` (the signature animation) or
   `goatly-hop-in.svg`.
