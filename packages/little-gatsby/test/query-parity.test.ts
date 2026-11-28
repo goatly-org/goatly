@@ -68,6 +68,8 @@ function entryData(r: Rng, posts: number) {
     authorId: `author-${int(r, AUTHORS + 1)}`,
     relatedSlugs: Array.from({ length: int(r, 4) }, () => `/s${int(r, posts)}/`),
     items: [{ k: pick(r, ["x", "y", "z"]), v: int(r, 3) }],
+    // (sorted by compareAscending: numbers, strings and booleans mixed)
+    mixed: pick(r, [1, "1", "a", true, false, null, 2.5, [3], "b", 0, "", [], ["c"]]),
   }
   // missing values (not in any index bucket)
   if (r() >= 0.1) data.cat = pick(r, CATS)
@@ -175,6 +177,34 @@ const QUERIES: Array<[string, (r: Rng, posts: number) => Record<string, unknown>
   [
     `query($title: String) { allNote(filter: { title: { ne: $title } }, sort: { n: ASC }, limit: 6) { nodes { id } } }`,
     (r) => ({ title: `T${int(r, 40)}` }),
+  ],
+  // filters through resolvers: candidates from an index of the views (eq, in, elemMatch)
+  [
+    `query($id: String) { allPost(filter: { authorById: { id: { eq: $id } } }, sort: { n: DESC }) { totalCount nodes { id } } }`,
+    (r) => ({ id: `author-${int(r, AUTHORS + 1)}` }),
+  ],
+  [
+    `query($ids: [String]) { allPost(filter: { authorById: { id: { in: $ids } } }, sort: [{ authorById: { born: DESC } }, { n: ASC }], limit: 8) { totalCount nodes { id } } }`,
+    (r) => ({ ids: [`author-${int(r, AUTHORS + 1)}`, `author-${int(r, AUTHORS + 1)}`] }),
+  ],
+  [
+    `query($id: String) { allPost(filter: { related: { elemMatch: { id: { eq: $id } } } }, sort: { title: ASC }) { nodes { id } } }`,
+    (r) => ({ id: `e${int(r, 200)}` }),
+  ],
+  [
+    `query($name: String, $tags: [String]) { allPost(filter: { author: { name: { ne: $name } }, tags: { in: $tags } }, sort: { slowN: ASC }) { nodes { id } } }`,
+    (r) => ({ name: `A${int(r, AUTHORS + 1)}`, tags: [pick(r, TAGS)] }),
+  ],
+  [`{ allPost(filter: { authorById: { id: { eq: null } } }) { nodes { id } } }`, () => ({})],
+  // sorts of mixed values, booleans, missing values
+  [`{ allPost(sort: [{ mixed: ASC }, { n: DESC }], limit: 12) { nodes { id } } }`, () => ({})],
+  [
+    `query($cat: String) { allPost(filter: { cat: { ne: $cat } }, sort: { mixed: DESC }) { nodes { id } } }`,
+    (r) => ({ cat: pick(r, CATS) }),
+  ],
+  [
+    `{ allPost(sort: [{ published: DESC }, { cat: DESC }, { title: ASC }], limit: 10) { nodes { id } } }`,
+    () => ({}),
   ],
 ]
 
@@ -288,6 +318,7 @@ async function scenario(
       author: Author @link(by: "name", from: "authorName")
       authorById: Author @link(from: "authorId")
       related: [Post] @link(by: "slug", from: "relatedSlugs")
+      mixed: JSON
     }
     type Note implements Node & Entry { title: String n: Int cat: String tags: [String] }
   `)

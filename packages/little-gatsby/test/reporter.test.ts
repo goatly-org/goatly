@@ -350,7 +350,11 @@ describe("timing breakdown", () => {
     expect(overlapping).toEqual([
       { text: "persist data for the query workers", elapsed: 0.2 },
       { text: "start query workers", elapsed: 0.3, status: "2 workers" },
-      { text: "run page queries", elapsed: 0.5, status: "1 query" },
+      {
+        text: "run page queries",
+        elapsed: 0.5,
+        status: "1 query, workers busy 0.900s in total",
+      },
       {
         text: "build static HTML for pages",
         elapsed: 1,
