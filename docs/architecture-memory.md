@@ -3,7 +3,7 @@
 How builds of large sites stay within the machine's memory: the heap limits of the threads, the
 adaptive pool of query workers and their budgets, the bounded caches, what happens when a worker
 runs out of memory, and what is different on Bun. The measurements these numbers come from are in
-[Large sites (100k+ pages)](../README.md#large-sites-100k-pages).
+[Large sites (100k+ pages)](benchmarks.md#large-sites-100k-pages).
 
 ## Contents
 
@@ -93,7 +93,7 @@ flowchart LR
   HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
   as they were at the start, and `renderWorkers` / `LITTLE_GATSBY_RENDER_WORKERS` don't apply.
 
-  The 50k-post [large profile](../README.md#bigger-pages-the-large-profile) with 5 workers in a 6 GB cgroup, while another process took
+  The 50k-post [large profile](benchmarks.md#bigger-pages-the-large-profile) with 5 workers in a 6 GB cgroup, while another process took
   3.5 GB at 1 GB/s for 25 s: the fixed pool (`LITTLE_GATSBY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
   build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
   of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given

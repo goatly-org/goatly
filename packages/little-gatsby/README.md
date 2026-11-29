@@ -46,295 +46,31 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 ## Performance
 
-Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That
-makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
-query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](../../examples/benchmark).
-All builds use identical site files and content on 4-core / 15 GB Linux machines: Gatsby 5.16.1
-(React 18) on Node 22.23, and little-gatsby (React 19) with its default logfile datastore on Node
-22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). little-gatsby's numbers are the median of 3 runs,
-measured later than Gatsby's on another machine of the same type, so small differences between the
-columns are within noise:
+A site of 20,000 Markdown posts (21,022 pages, `gatsby-source-filesystem` and
+`gatsby-transformer-remark`, [`examples/benchmark`](../../examples/benchmark)) on a 4-core / 15 GB Linux
+machine, Gatsby 5.16.1 against little-gatsby with its defaults:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **53.6 s** (2.3× faster) | **47.0 s** (2.7× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **5.1 s** (4.6× faster) |  **4.2 s** (5.6× faster) |
-| **Warm build**, one post edited                    |    **31.0 s** |  **9.2 s** (3.4× faster) |  **7.5 s** (4.1× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.4 s** (3.3× faster) |  **7.8 s** (4.4× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
+| **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** | **10.7 s** (3.2× faster) |  **7.0 s** (4.9× faster) |
 
-Peak memory of the whole process tree (all processes and worker threads), in MB:
+Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with little-gatsby on Node and
+1,592 MB on Bun. More in [Benchmarks](../../docs/benchmarks.md):
 
-|                      | Gatsby PSS | Gatsby anon | Node PSS | Node anon | Bun PSS | Bun anon |
-| -------------------- | ---------: | ----------: | -------: | --------: | ------: | -------: |
-| Cold build           |      4,245 |       3,771 |    1,043 |       992 |   1,459 |    1,396 |
-| Nothing changed      |      2,136 |       1,371 |      560 |       512 |     621 |      566 |
-| One post edited      |      3,183 |       1,968 |      673 |       623 |     769 |      706 |
-| Post template edited |      2,613 |       1,561 |      730 |       678 |     747 |      693 |
+- [100k+ pages](../../docs/benchmarks.md#large-sites-100k-pages): a cold build of 105,022 pages takes 274 s
+  on Node (198 s on Bun) and 1.8 GB, a warm build 21 s.
+- [Data from an API](../../docs/benchmarks.md#data-from-an-api): the same posts from a REST API build cold
+  in 11.7 s, and in 28 s with 33 KB pages that reference each other
+  ([large profile](../../docs/benchmarks.md#bigger-pages-the-large-profile)).
+- [Page queries](../../docs/benchmarks.md#page-queries) alone, with the compiled query execution.
 
-- **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
-  fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,103 MB for little-gatsby on Node,
-  which is a single process with worker threads.
-- **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
-- Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
-  (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
-  page's HTML, because the other results did not change.
-- The template edit makes little-gatsby re-render all pages from their existing page-data, with no queries.
-  Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
-  HTML); little-gatsby is still faster.
-
-Where the time goes (cold build):
-
-| Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
-| ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
-| Source & transform nodes      |                     19.1 s |                                      6.8 s |                4.8 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                0.9 s |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              43.2 s (3 workers, pipelined) |               39.4 s |
-
-Notes:
-
-- All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
-  With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
-  one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
-  sourcing after 15 minutes with 125 TB of reserved virtual memory). little-gatsby replaces that module
-  with native `node:crypto` (identical digests) and builds the default config cold in about 54 s.
-- Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
-  little-gatsby's query engine plus graphql-js account for about 3%.
-- Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
-  `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
-  of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
-  (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
-  columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
-  on a quiet machine.
-
-### Large sites (100k+ pages)
-
-The same benchmark site with 100,000 posts (105,022 pages, 300k nodes) and each datastore: a cold
-build, a warm build with nothing changed and a build with one post edited, with Node 22.23 and 3
-query workers, on a 4-core / 15 GB machine that was slower than the one of the 20k builds above
-(compare within each table). Two rounds in opposite store order; mean wall time and peak PSS of the
-process tree:
-
-| 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
-| ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
-| logfile (default) |  **318 s** | **2.3 GB** | **34.6 s** | **1.3 GB** |      **52.0 s** | **2.0 GB** |
-| SQLite            |      335 s |     2.7 GB |     35.5 s |     1.5 GB |          63.2 s |     2.7 GB |
-
-- **logfile** (the default) has the lowest peak memory in every build and the lowest mean build
-  times. Against SQLite's cold and warm builds, its lead is within the spread between rounds.
-- **SQLite** peaks at 17–32% more PSS than logfile (up to 11% more anonymous memory). Its cold and
-  warm builds were 3–5% slower on average (within the spread between rounds), its build with one
-  post edited 22% slower (19–24% per round).
-
-On Bun 1.4.4 (the same machine, one round), the logfile store:
-
-| 100k posts, Bun 1.4.4 | Cold build | Peak PSS | Warm build | Peak PSS | One post edited | Peak PSS |
-| --------------------- | ---------: | -------: | ---------: | -------: | --------------: | -------: |
-| logfile (default)     |      241 s |   2.8 GB |     21.9 s |   1.5 GB |          40.9 s |   2.5 GB |
-
-An earlier run with 200,000 posts (210,022 pages, about 600k nodes) and on Bun, before the logfile
-store existed (older code, on the same machine type: compare within this table):
-
-| Posts | Datastore | Runtime | Cold build | Peak PSS | Warm build | Peak PSS |
-| ----: | --------- | ------- | ---------: | -------: | ---------: | -------: |
-|  200k | SQLite    | Node    |      546 s |   3.4 GB |     64.2 s |   2.4 GB |
-|  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
-
-In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
-of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches.sqlite`)
-9% (7% in a 20k-post profile). The stores keep nodes out of memory and pay with CPU when a query
-reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes.
-
-How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
-
-|                   | logfile (default)                                       | [SQLite](../little-gatsby-datastore-sqlite)                   |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
-| Query workers     | load the index, read the same file                      | read the same file                                            |
-| Warm build start  | reads the index                                         | reads the index columns of every row (321 MB with 100k posts) |
-| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
-| Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
-
-Memory at these sizes: the CLI raises the main thread's V8 heap limit to 75% of the machine's
-memory, and query workers follow the memory that is free now (an adaptive pool that changes their
-budgets and their number while the build runs; `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number).
-How the heap limits, budgets, caches and retries work on Node and Bun, and the `LITTLE_GATSBY_*`
-settings that change them: [Architecture: memory and the worker pool](../../docs/architecture-memory.md).
-
-The store operations themselves, with 300,009 nodes of this site (Node 22.23,
-`node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
-operation varied by up to 70%, so differences under about a third are within noise):
-
-|                                  | logfile |  SQLite |
-| -------------------------------- | ------: | ------: |
-| Write all nodes + persist        |   4.4 s |   5.5 s |
-| Load (warm build start)          |  0.66 s |   2.0 s |
-| 100k random `getNode`            |  0.96 s |   2.5 s |
-| Scan 100k `MarkdownRemark` nodes |   1.1 s |   1.6 s |
-| 3 query workers loaded           |   1.1 s |   2.9 s |
-| Heap after load                  | 0.09 GB | 0.08 GB |
-| Memory added by 3 workers (RSS)  | 0.40 GB |  1.5 GB |
-
-Both stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
-the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
-version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
-store and the plugin cache.) logfile keeps recently used nodes decoded in a two-generation cache,
-SQLite in an LRU cache.
-
-**LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
-datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
-logfile store and needs a native module. RocksDB, Turso Database, libSQL, LevelDB, fjall, libmdbx and
-DuckDB were measured and not packaged. The measurements and the reasons:
-[Experiments: datastore engines](../../docs/experiments-datastores.md).
-
-Other limits that large sites hit, and what little-gatsby does about them:
-
-- **inotify watches** (`ENOSPC`): `gatsby-source-filesystem` starts a chokidar watcher even in
-  `gatsby build`. During builds plugins get a chokidar that only lists files
-  (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
-- **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
-  `gatsby-transformer-remark` opening all of them at once.
-- **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
-  recorded by actions are applied to the previous build's node digests, inference results of
-  unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
-  answer from their digest indexes), and stale nodes are found through the store's indexes.
-- Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
-  (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
-  once (`node generate.mjs 2000 && FAST_HASH=1 pnpm build`) and run `node datastores.mjs [--posts N]`.
-
-### Incremental builds in Docker (buildx)
-
-What an incremental build reads and rewrites of the node datastore, with the 305k nodes of a
-100k-post build of the benchmark site and one changed node: the store is written once, then loaded
-in a new process, one node is changed and the store is persisted. "Changed files" is the size of
-the files that changed, which is what a new image layer (overlayfs copy-up) carries.
-
-| Datastore         | On disk | Read at load | Written per incremental build | Changed files (layer diff) |
-| ----------------- | ------: | -----------: | ----------------------------: | -------------------------: |
-| logfile (default) |  510 MB |        25 MB |                        < 1 MB |                     485 MB |
-| SQLite            |  591 MB |       321 MB |                        < 1 MB |                     591 MB |
-
-With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
---mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
-builder that keeps them, the default logfile store fits best: an incremental build loads only its
-25 MB index (then reads the records it needs) and usually writes only the changed records and an
-index log entry (all live records and a new index when it compacts the file, and a new index when
-the index log gets long), with no required native dependency and the lowest peak PSS. When the
-cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
-archive), each store's single data file changes on every build, so (almost) the whole store is
-transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts before its values were compressed, about
-half of that since) is the larger part of `.cache`. Like Gatsby,
-little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
-skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
-and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
-mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
-adding or pruning the `public` mount discards the `.cache` (one cold build).
-
-### Data from an API
-
-The same 20,000 posts, sourced from a JSON REST API instead of Markdown files:
-[`examples/benchmark-api`](../../examples/benchmark-api). A local mock API (`api-server.mjs`) serves the
-posts like a headless CMS: 100 per request, with the body as HTML and an `excerpt` and `readingTime`.
-`sourceNodes` fetches them (8 requests at a time) and creates `Post` nodes with an explicit schema
-(`@dontInfer`). Templates, layout and pages are the same as in the Markdown site, and every page
-renders the same HTML. The site sources in one of two ways:
-
-- **full sync** (`API_SYNC=full`, the default): every build fetches all posts, like the `sourceNodes` in
-  Gatsby's "sourcing from an API" docs. Nodes with an unchanged `contentDigest` are only touched.
-- **delta sync** (`API_SYNC=delta`): warm builds fetch only the posts changed since the last sync,
-  plus the list of ids to delete removed posts, like the delta syncs of CMS source plugins. The other
-  nodes are kept with `enableStatefulSourceNodes`.
-
-Both sites measured one after the other with the default logfile store, median of 3 runs, on the
-machine of little-gatsby's numbers above (the Markdown columns are the same runs):
-
-| 21,022 pages                         | Markdown, Node | API full, Node | API delta, Node | Markdown, Bun | API full, Bun | API delta, Bun |
-| ------------------------------------ | -------------: | -------------: | --------------: | ------------: | ------------: | -------------: |
-| **Cold build**                       |     **53.6 s** |     **11.4 s** |      **11.0 s** |    **47.0 s** |    **10.4 s** |     **11.1 s** |
-| **Warm build**, nothing changed      |          5.1 s |          3.8 s |           2.9 s |         4.2 s |         3.0 s |          2.5 s |
-| **Warm build**, one post edited      |          9.2 s |          4.3 s |           3.7 s |         7.5 s |         3.6 s |          3.3 s |
-| **Warm build**, post template edited |         10.4 s |          7.9 s |           7.1 s |         7.8 s |         6.7 s |          6.2 s |
-| Peak PSS, cold build                 |       1,043 MB |         858 MB |          854 MB |      1,459 MB |        993 MB |         975 MB |
-| Peak PSS, nothing changed            |         560 MB |         514 MB |          458 MB |        621 MB |        533 MB |         527 MB |
-
-| Cold build, Node / Bun        |        Markdown | API, full sync |
-| ----------------------------- | --------------: | -------------: |
-| Source & transform nodes      |   6.8 s / 4.8 s |  1.1 s / 0.8 s |
-| Page queries + page-data/HTML | 43.2 s / 39.4 s |  8.0 s / 7.5 s |
-
-- **Cold builds are 4.5× (Bun) to 4.7× (Node) faster with the API.** The Markdown site spends its
-  page-query time in `gatsby-transformer-remark`, which parses the Markdown and computes `html`,
-  `excerpt` and `timeToRead` while the queries run. The API delivers all three. Sourcing is faster
-  too: 200 requests of 100 posts and 20,000 nodes, instead of reading 20,000 files into 40,000 nodes
-  (`File` and `MarkdownRemark`) with inferred frontmatter types.
-- **Warm builds**: sourcing takes 1.7 s on Node in the Markdown site (it lists and stats all 20,000
-  files and touches their nodes), 0.8 s with a full sync (it downloads and hashes every post, 42 MB
-  of JSON) and 0.2 s with a delta sync (two requests).
-- Editing one post re-runs the same **1,021** queries in all three (the post, the list and the tag
-  pages). Editing the template re-renders all pages from their page-data, with no queries.
-- Peak memory of cold builds is 18% lower on Node and 32% lower on Bun: half the nodes, and no
-  Markdown processing in the query workers.
-- Measurement setup: the API server runs in its own process, outside the measured process tree, on
-  localhost. `.cache` and `public` of both sites were on the machine's disk. (On another VM, creating
-  the same 42,000 files got slower with every round, 2.6 s → 14.8 s over 7 rounds, which hits the API
-  site hardest because writing files is most of its build: `bench.mjs` also works with `.cache` and
-  `public` on a tmpfs.)
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
-  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store; without `--sites` it
-  benchmarks the two API sites only). It generates the posts for both sites, starts the API, runs the four builds per site through
-  `measure.mjs`, undoes its edits, and prints these tables.
-
-#### Bigger pages: the large profile
-
-CMS entries are often much bigger than these posts, and they reference each other. With
-`--profile large`, every post has 20 extra sections (about 33 KB of HTML instead of 2 KB), an
-author, 1–2 categories, up to 6 related posts, 8 images and SEO fields. The 200 authors and 30
-categories are API collections of their own, and posts reference them by node id with `@link`, like
-CMS source plugins create them. Post pages render the byline, images and related posts (title,
-excerpt, date and author of each), list pages show each post's author, and there are author and
-category pages (posts filtered by a linked field). One run of each profile on Node with the default
-logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build above):
-
-|                                      | Small, full | Small, delta | Large, full | Large, delta |
-| ------------------------------------ | ----------: | -----------: | ----------: | -----------: |
-| Pages                                |      21,022 |       21,022 |      21,252 |       21,252 |
-| JSON a full sync downloads           |       44 MB |        44 MB |      711 MB |       711 MB |
-| HTML / page-data per post page       | 3 KB / 2 KB |  3 KB / 2 KB |  38 / 37 KB |   38 / 37 KB |
-| `public` (HTML + page-data)          |      125 MB |       125 MB |    1,553 MB |     1,553 MB |
-| **Cold build**                       |   **9.2 s** |   **14.6 s** |  **27.6 s** |   **28.9 s** |
-| **Warm build**, nothing changed      |       2.0 s |        1.6 s |       8.4 s |        1.9 s |
-| **Warm build**, one post edited      |       2.5 s |        1.9 s |      10.3 s |        3.9 s |
-| **Warm build**, one author edited    |           – |            – |       9.9 s |        4.4 s |
-| **Warm build**, post template edited |       5.4 s |        5.1 s |      20.5 s |       14.7 s |
-| Sourcing, warm builds                |   0.6–0.7 s |    0.0–0.1 s |   5.9–6.3 s |    0.0–0.1 s |
-| Peak PSS, cold build                 |      739 MB |       739 MB |    2,093 MB |     2,199 MB |
-| Peak PSS, nothing changed            |      423 MB |       425 MB |      585 MB |       503 MB |
-
-- **Post pages 13–18× bigger build about 3× slower cold** (worker query rate 2,800/s → 1,200/s):
-  the page-data of a post page holds its 33 KB body, and each related post adds a node to read and
-  resolve.
-- **Delta sync matters more with big entries**: a full sync downloads and hashes 711 MB on every
-  build (about 6 s), a delta sync two small requests per collection (under 0.1 s).
-- **Edits re-run more queries** because of the references: editing one post re-runs 1,257 queries
-  (the post, the 6 posts that relate to it, and all 1,250 list, tag, category and author pages,
-  which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
-  written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
-  posts, and the list and category pages with one of its posts).
-- **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
-  1,021 of the small profile. The changes this profile led to took the query step of a post edit
-  from 8.0 s to about 1.1 s and halved the peak memory of warm builds:
-  [Decisions: incremental queries on referenced content](../../docs/decisions-incremental-queries.md).
-
-- Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
-  `--profile small`). `--sections <n>` changes the size of the bodies, `--latency <ms>` delays every
-  API response (a remote CMS instead of localhost), and `--sites markdown,api,api-delta` adds the
-  Markdown site with the same bodies (the references, images and author/category pages are API-only,
-  so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
-  sourcing time and the number of page queries per scenario.
+On large sites, query workers follow the memory that is free now (an adaptive pool;
+`LITTLE_GATSBY_WORKERS=<n>` starts a fixed number). The heap limits, budgets and the
+`LITTLE_GATSBY_*` settings that change them:
+[Architecture: memory and the worker pool](../../docs/architecture-memory.md).
 
 ### Why it is faster
 
@@ -387,7 +123,12 @@ peerDependencyRules:
 ```
 
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
-about the peer dependency, Bun skips the install scripts. Yarn 4 needs the version in the alias:
+about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
+
+Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` in `allowBuilds`
+(pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
+libvips in its install script. When the script doesn't run, the build fails with `Something went
+wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
 `yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](../../examples/blog).)
@@ -406,10 +147,24 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 
 ```
 gatsby develop  [-H host] [-p port]     # dev server with SSR + HMR, GraphiQL at /___graphql
-gatsby build    [--prefix-paths]        # static build into public/
+gatsby build    [--prefix-paths] [--docker]  # static build into public/
 gatsby serve    [-p port]               # serve public/ (client-only routes + 404 pages)
 gatsby clean                            # delete .cache and public
+gatsby info     [--json]                # environment report for bug reports
+gatsby --version
 ```
+
+`gatsby info` prints the little-gatsby, runtime and OS versions, memory and the heap limit (and where
+it comes from), the site's gatsby-* files, the size of `.cache` and `public`,
+the installed versions of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in
+`package.json`, and the `LITTLE_GATSBY_*`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*` settings. It doesn't load gatsby-config, prints the home
+directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
+pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
+
+`gatsby build --docker` builds with [`cacheLayout: "partitioned"`](#cachelayout-partitioned), the
+`.cache` layout for caches that travel between Docker builds, like `LITTLE_GATSBY_CACHE_LAYOUT=partitioned`
+(it takes precedence over both). Use it on every build of the site: a build without it uses the
+configured layout, and switching layouts starts with an empty cache.
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
@@ -433,6 +188,8 @@ const config: GatsbyConfig = {
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
   prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
+  cacheLayout: "single", // "partitioned": for caches in Docker image layers (see "Incremental builds in Docker")
+  reactCompiler: true, // React Compiler without Babel (Oxc's port, experimental; see "React Compiler")
 }
 export default config
 ```
@@ -542,6 +299,46 @@ export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) =
 A provider's `prefetch` overrides gatsby-config's `prefetch` for the links below it. Providers can be nested (the inner one overrides the values it sets), e.g. `prefetch={false}` for a
 long list of links. A link's own props win over the provider's defaults. `useLinkConfig()` returns
 the merged configuration. `navigate()` is not affected by `LinkProvider`.
+
+### React Compiler
+
+[React Compiler](https://react.dev/learn/react-compiler) runs without Babel, with Oxc's Rust port of it
+(experimental). Install [`oxc-transform-react`](https://www.npmjs.com/package/oxc-transform-react), and
+on React 18 also `react-compiler-runtime`, then turn it on in gatsby-config:
+
+```bash
+npm install -D oxc-transform-react
+```
+
+```ts
+// gatsby-config.ts
+const config: GatsbyConfig = {
+  reactCompiler: true, // or an object with React Compiler's options:
+  // reactCompiler: { compilationMode: "annotation", panicThreshold: "critical_errors" },
+}
+```
+
+A site that already uses `babel-plugin-react-compiler` in its `.babelrc` or `babel.config.*` (or a
+plugin that registers it with `setBabelPlugin`) needs no option: its options are used, and options
+the port has no equivalent for (`logger`, function-valued `environment` settings) are ignored with a
+warning. `reactCompiler: false` turns it off in any case.
+
+- **What is compiled**: the site's sources (also JSX in `.js` files) and linked workspace packages,
+  but nothing in `node_modules` (React Compiler's default, as with the Babel plugin), so gatsby
+  themes and npm plugins only with `sources`: substrings of the path (replacing the default), or a
+  function, e.g. `sources: (file) => !file.includes("/node_modules/") || file.includes("/gatsby-theme-")`.
+- **Target**: the installed React (`target: "18"` imports `react-compiler-runtime`); 19 with another
+  `renderer` such as Redact, which provides `react/compiler-runtime`.
+- **`outputMode`**: `"client"` (default) uses the compiled output in the browser and the SSR bundle.
+  `"ssr"` gives the SSR bundle React Compiler's server output (no memoization, no event handlers or
+  effects) and the browser the compiled one. `"lint"` leaves the code unchanged and only prints React
+  Compiler's diagnostics: a way to find the components it would skip before turning it on.
+- **Diagnostics** (rule violations, components React Compiler skipped) are printed with
+  `reportDiagnostics: true` (on by default in lint mode), once per file and change, with a code
+  frame. With `panicThreshold: "critical_errors"` or `"all_errors"`, they fail the build.
+- **Fast Refresh** works with compiled components in `develop`: edits show and state is kept.
+- Compiled files get their TypeScript removed by Oxc's port, not by Vite with the tsconfig's
+  settings. Files React Compiler does not change are left to Vite.
 
 ### Typed GraphQL (gql.tada)
 
@@ -703,11 +500,14 @@ export default {
 }
 ```
 
-How the store encodes, reads, indexes, persists and compacts nodes:
+The [SQLite store](../little-gatsby-datastore-sqlite) or a custom store can be set instead.
+Which one fits a site, compared by build times, memory and Docker builds:
+[Choosing a node datastore](../../docs/datastores.md). How the logfile store works:
 [Architecture: the logfile datastore](../../docs/architecture-logfile-datastore.md).
 
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
-`cacheSize` (decoded nodes per thread).
+`cacheSize` (decoded nodes per thread), `segmented` (immutable segment files instead of one data
+file, default: on with [`cacheLayout: "partitioned"`](#cachelayout-partitioned)).
 
 `new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
 throw (experimental); [`little-gatsby-devtools`](../little-gatsby-devtools) uses it.
@@ -757,6 +557,32 @@ next start, so the plugin caches match the nodes that are restored. A datastore 
 source plugins that keep a sync token in their cache can miss content. little-gatsby warns when such
 a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
 `gatsby clean` before each run.
+
+### Incremental builds in Docker (buildx)
+
+Keep both `.cache` and `public` between builds, e.g. with BuildKit cache mounts (`RUN
+--mount=type=cache,target=/app/.cache --mount=type=cache,target=/app/public …`, copying `public` out
+of the mount in the same `RUN`). Like Gatsby, little-gatsby discards a `.cache` without `public`, and
+it treats an empty `public` like a missing one. Which layout fits how `.cache` travels to the next
+build, with measurements: [Incremental builds in Docker](../../docs/docker.md).
+
+#### `cacheLayout: "partitioned"`
+
+The `"partitioned"` layout lays `.cache` out for caches that travel between builds file by file: an
+incremental build writes what changed into new files and rewrites only small manifests. Files of
+earlier builds are only read, and deleted when they are merged or compacted.
+
+```ts
+// gatsby-config.ts
+export default { cacheLayout: "partitioned" } // or LITTLE_GATSBY_CACHE_LAYOUT=partitioned
+```
+
+```bash
+gatsby build --docker   # the same for one build
+```
+
+`gatsby build --docker` takes precedence over the environment variable, which takes precedence over
+the option. Changing the layout starts with an empty cache (one cold build).
 
 ### Logging (pluggable reporter)
 
@@ -876,7 +702,7 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 **Browser APIs** (`gatsby-browser`): `onClientEntry`, `onInitialClientRender`, `onPreRouteUpdate`,
 `onRouteUpdate`, `onRouteUpdateDelayed`, `shouldUpdateScroll`, `wrapRootElement`, `wrapPageElement`,
 `replaceHydrateFunction`, `onPrefetchPathname`, `onPostPrefetchPathname`, `disableCorePrefetching`,
-`registerServiceWorker` + `onServiceWorker*`.
+`registerServiceWorker` + `onServiceWorker*`, `onCaughtError` + `onUncaughtError` (Gatsby 5.16, React 19).
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
@@ -901,9 +727,17 @@ are ignored with a warning.
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
-  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
-  component ids always on so dev SSR and the browser generate the same class names.
+- **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
+  - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
+    Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
+    generate the same class names.
+  - `babel-plugin-react-compiler`, in the site's `.babelrc`/`babel.config.*` or from `setBabelPlugin`:
+    turns on React Compiler with its options (see [React Compiler](#react-compiler)).
+  - `babel-plugin-parse-static-images` (from `gatsby-plugin-image`): a Vite transform gives each
+    `<StaticImage>` the image data that the plugin's `preprocessSource` generated (with the plugin's
+    own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
+    files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
+    changed `StaticImage` or a changed source image gets its new images on the next hot update.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -911,12 +745,41 @@ are ignored with a warning.
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not
   match`), which React does not repair: the DOM keeps the server value.
+- **`onCaughtError`/`onUncaughtError`** become React 19's root options of the same name only when a plugin
+  or the site implements them, and then behave as in Gatsby: an uncaught error is logged with
+  `console.error` before the API runs, a caught one only goes to the API. Gatsby always sets both, so on
+  Gatsby with React 19, errors an error boundary caught are never logged and uncaught ones never reach
+  `window.onerror`, on every site. Here, sites that don't use the APIs keep React's own error reporting.
+  React 18 has no such options and never calls them.
 - **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
   as document singletons (and React 18 can't render them inside a `Head` either).
 - **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
   (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
+- **`GatsbyImageData`** is a built-in scalar (JSON values), as in Gatsby 5: plugins declare
+  `gatsbyImageData: GatsbyImageData!` (gatsby-plugin-image, gatsby-transformer-sharp, CMS source
+  plugins).
+- **`/static/` URLs in develop** (files plugins write to `public/static`, e.g. processed images) are
+  served before Vite, without its warning about its `publicDir` (the site's `static/`).
+- **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
+  the site and their gatsby-browser files share one copy), so their CommonJS modules are converted to
+  ESM, and the ES modules that import them get what webpack gives: `module.exports`' properties for
+  `import * as PropTypes from "prop-types"` and for named imports the converter can't see, and
+  `exports.default` for the default import of a module compiled from ESM (`__esModule`, e.g.
+  gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
+- **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
+  plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
+- **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are
+  finished before `onPostBuild`, like Gatsby. Query workers send theirs to the main thread, like
+  Gatsby's worker messaging: it runs them, deduplicated across workers and with one concurrency limit,
+  and replies with the result. Like in Gatsby's main process, a `gatsby-worker` function shares the
+  main thread's event loop: one that computes synchronously (rather than in native code, like sharp)
+  runs one at a time. `process.env.gatsby_executing_command` is set as gatsby-cli sets it, so
+  gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are kept
+  between builds (see API compatibility).
+- **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
+  (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -943,8 +806,8 @@ are ignored with a warning.
   `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
 - A render error inside a `<Suspense>` boundary fails the page, as in Gatsby (React would ship the
   fallback instead).
-- Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
-  transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
+- Plugins that depend on webpack/Babel internals other than the ones under
+  [Compatibility shims](#compatibility-shims).
 - `graphqlTypegen`: Gatsby's `Queries.*` types are not generated (a warning points to typed `graphql()`
   queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
   UI from a CDN.
@@ -964,13 +827,16 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
            data changes → schema/pages/queries refresh → HMR event → page updates in place
 ```
 
-[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md) draws this as diagrams
-and explains how page queries, bundles and HTML overlap in one step and what an incremental build
-runs again. More in [`docs/`](../../docs/README.md).
+[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md) draws this as diagrams and
+explains how page queries, bundles and HTML overlap in one step and what an incremental build runs
+again. More in [`docs/`](../../docs/README.md).
 
 - `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
-  the bundle.
+  the bundle. An exported query only runs in a page component. Gatsby warns about every other file
+  that exports one; little-gatsby only warns when the site imports such a file (e.g. a component
+  that exports `query` where `useStaticQuery` was meant). Templates that no page uses (e.g. for a
+  content type without entries in the CMS) are listed only with `--verbose`.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
@@ -982,6 +848,8 @@ runs again. More in [`docs/`](../../docs/README.md).
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](../../docs/devtools.md)),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
+  [`examples/gallery`](../../examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
+  `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
   [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
 
 ## Development
@@ -989,7 +857,7 @@ runs again. More in [`docs/`](../../docs/README.md).
 ```bash
 pnpm install
 pnpm build          # build the packages (tsdown; lg-data.wasm with Rust, see below)
-pnpm test           # vitest (unit + e2e build of examples/blog)
+pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt

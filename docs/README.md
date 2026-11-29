@@ -5,6 +5,15 @@ Guides that go deeper than the package READMEs.
 - [DevTools: the Datastore panel and the offline CLI](devtools.md): look at the node datastore while
   `gatsby develop` runs, or at a `.cache` saved by another build (e.g. staging).
 
+Guides:
+
+- [Benchmarks](benchmarks.md): the Markdown site at 20k and 100k+ posts, the same posts from an API,
+  bigger pages that reference each other, and the page queries alone.
+- [Choosing a node datastore](datastores.md): the logfile and SQLite stores compared, by build
+  times, memory, store operations and Docker builds.
+- [Incremental builds in Docker](docker.md): cache mounts, and which `.cache` layout fits how the
+  cache travels between builds.
+
 Architecture:
 
 - [The build pipeline](architecture-build-pipeline.md): the lifecycle of bootstrap, build and

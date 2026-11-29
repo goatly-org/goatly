@@ -1,6 +1,6 @@
 # Decisions: incremental queries on referenced content
 
-The [large profile](../README.md#bigger-pages-the-large-profile) of the API benchmark has posts
+The [large profile](benchmarks.md#bigger-pages-the-large-profile) of the API benchmark has posts
 that reference authors, categories and related posts by node id with `@link`. Editing one post
 re-runs 1,257 queries, and those incremental queries ran on the main thread at 130–150/s at first,
 against 1,400–1,900/s for the 1,021 of the small profile. Changes this profile led to (median of 5

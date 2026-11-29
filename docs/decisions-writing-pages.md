@@ -1,7 +1,7 @@
 # Decision: writing the pages
 
 How the build writes `index.html` and `page-data.json` of every page, and the alternatives it
-measured. The numbers are from the [API site](../README.md#data-from-an-api) of the benchmarks.
+measured. The numbers are from the [API site](benchmarks.md#data-from-an-api) of the benchmarks.
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ xychart-beta
 Every page is two files in directories of their own (`posts/<slug>/index.html` and
 `page-data/posts/<slug>/page-data.json`), so a build of 200,000 pages creates 400,000 directories
 and files, and a build after a code change writes 200,000 of them again. In a cold build of the
-[API site](../README.md#data-from-an-api), writing them took more than half of the query workers' time. What the build does
+[API site](benchmarks.md#data-from-an-api), writing them took more than half of the query workers' time. What the build does
 to keep that cheap:
 
 - **Synchronous writes** in the worker that rendered the page. `fs.promises.writeFile` takes

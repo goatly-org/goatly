@@ -4,7 +4,7 @@
 lays `.cache` out for caches that travel between builds file by file: an incremental build writes
 what changed into new files and rewrites only small manifests. Files of earlier builds are only
 read, and deleted when they are merged or compacted. When to use it is in
-[Incremental builds in Docker](../README.md#incremental-builds-in-docker-buildx).
+[Incremental builds in Docker](docker.md).
 
 ```mermaid
 flowchart TD

@@ -4,7 +4,7 @@ Besides the logfile and [SQLite](../packages/little-gatsby-datastore-sqlite) sto
 were built or measured as node datastores and not kept. A store has to read synchronously (resolvers
 and `getNode()` are synchronous), be shared by the query workers of one process, and run on Node.js
 and Bun. The current stores are compared in
-[Large sites (100k+ pages)](../README.md#large-sites-100k-pages).
+[Large sites (100k+ pages)](benchmarks.md#large-sites-100k-pages).
 
 ```mermaid
 flowchart LR
@@ -19,10 +19,10 @@ flowchart LR
 
 **LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
 datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
-logfile store and needs a native module. In an earlier run of the [100k-post builds](../README.md#large-sites-100k-pages) it was 1–8% slower than
+logfile store and needs a native module. In an earlier run of the [100k-post builds](benchmarks.md#large-sites-100k-pages) it was 1–8% slower than
 logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
 rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
-anonymous memory was within 5% of logfile's). Of the [store operations](../README.md#large-sites-100k-pages) it was about as fast as
+anonymous memory was within 5% of logfile's). Of the [store operations](benchmarks.md#large-sites-100k-pages) it was about as fast as
 logfile at writes, random reads and scans (within noise) and slower to start query workers (1.5 s),
 and its database took 701 MB on disk (logfile: 510 MB).
 
