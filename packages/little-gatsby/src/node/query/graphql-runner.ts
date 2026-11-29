@@ -84,7 +84,9 @@ export async function runGraphQL(
         schema,
         document,
         variableValues: variables,
-        contextValue: createGraphQLContext(path, dependencies),
+        // As in Gatsby (withResolverContext), the resolver context starts with the query's
+        // variables: for page queries the page (`componentPath`, `path`, …) and its context
+        contextValue: { ...variables, ...createGraphQLContext(path, dependencies) },
       },
       options,
     )) as QueryResult

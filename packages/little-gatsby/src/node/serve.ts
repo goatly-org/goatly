@@ -28,6 +28,9 @@ export async function serve(options: ServeOptions) {
   const config = normalizeConfig(typeof raw === "function" ? {} : raw)
   const prefix = options.prefixPaths ? config.pathPrefix : ""
   const assets = sirv(publicDir, {
+    // look files up on each request (like Gatsby's express.static): a rebuild while serving
+    // replaces public/, and sirv's startup file index would 404 new files and send stale sizes
+    dev: true,
     etag: true,
     extensions: ["html"],
     setHeaders(res, pathname) {

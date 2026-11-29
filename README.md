@@ -893,8 +893,9 @@ are ignored with a warning.
     turns on React Compiler with its options (see [React Compiler](#react-compiler)).
   - `babel-plugin-parse-static-images` (from `gatsby-plugin-image`): a Vite transform gives each
     `<StaticImage>` the image data that the plugin's `preprocessSource` generated (with the plugin's
-    own parser and hashing), or the error the component shows. In develop a changed `StaticImage`
-    gets its new images on the next hot update.
+    own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
+    files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
+    changed `StaticImage` or a changed source image gets its new images on the next hot update.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -927,6 +928,13 @@ are ignored with a warning.
   gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
+- **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create, also
+  in query workers, are finished before `onPostBuild`, like Gatsby. `process.env.gatsby_executing_command`
+  is set as gatsby-cli sets it, so gatsby-plugin-sharp processes images on their first request in
+  develop. Completed jobs are not kept between builds: a page query that runs again processes its
+  images again.
+- **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
+  (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -1366,7 +1374,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   [DevTools guide](docs/devtools.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
-  `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`, `gatsby-plugin-manifest`),
+  `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
   [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
 
 ## Development

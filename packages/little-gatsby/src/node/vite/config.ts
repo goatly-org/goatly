@@ -217,6 +217,8 @@ export async function createViteConfig({
       },
     } as any,
     plugins: [
+      // before the little-gatsby plugin, which compiles the JSX of .js files
+      ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       littleGatsbyVitePlugin({
         ...ctx,
         jsxRuntime: config.jsxRuntime,
@@ -226,7 +228,6 @@ export async function createViteConfig({
         precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
-      ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       reactPlugin,
       ...(rendererConfig.plugins ?? []),
     ],

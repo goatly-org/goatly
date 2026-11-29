@@ -11,18 +11,6 @@ const config: GatsbyConfig = {
     "gatsby-plugin-image",
     "gatsby-plugin-sharp",
     "gatsby-transformer-sharp",
-    {
-      resolve: "gatsby-plugin-manifest",
-      options: {
-        name: "little-gatsby gallery",
-        short_name: "Gallery",
-        start_url: "/",
-        background_color: "#ffffff",
-        theme_color: "#663399",
-        display: "standalone",
-        icon: "src/images/icon.png",
-      },
-    },
   ],
 }
 

@@ -169,6 +169,7 @@ async function main(data: QueryWorkerData) {
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
+    const { waitUntilAllJobsComplete } = await import("../actions/jobs")
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
@@ -453,6 +454,9 @@ async function main(data: QueryWorkerData) {
         await Promise.all(
           Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
         )
+        // jobs the resolvers created (e.g. gatsby-plugin-sharp's image processing) are done before
+        // the pages count as built: the worker may be stopped once it replied
+        await waitUntilAllJobsComplete()
         const items = ran.filter((item) => item !== undefined)
         if (out.queries.length || out.deferred.length) track(timings.query, tQuery)
         let bytes = 0

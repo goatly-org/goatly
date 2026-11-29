@@ -69,12 +69,13 @@ describe("dev server app: res.sendFile (Express 4 semantics)", () => {
   })
 
   it("applies the dotfiles option to every segment below root", async () => {
-    expect(await get("/static/.git/config")).toMatchObject({ status: 404, body: "Not found" })
+    // without the option, `send` (Express 4) only ignores a file whose own name is a dotfile
+    expect(await get("/static/.git/config")).toMatchObject({ status: 200, body: "git config" })
     expect(await get("/dotfiles/deny/.secret.html")).toMatchObject({ status: 403 })
     expect(await get("/dotfiles/allow/.secret.html")).toMatchObject({ status: 200, body: "dot" })
-    // root itself may be in a dot directory; without root, every segment counts (as in Express)
+    // root itself may be in a dot directory, and so may an absolute path (a site in ~/.projects)
     expect(await get("/dot-root")).toMatchObject({ status: 200, body: "in dot root" })
-    expect(await get("/dot-abs")).toMatchObject({ status: 404 })
+    expect(await get("/dot-abs")).toMatchObject({ status: 200, body: "in dot root" })
   })
 
   it("rejects `..` without root too", async () => {

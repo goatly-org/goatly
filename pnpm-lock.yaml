@@ -116,9 +116,6 @@ importers:
       gatsby-plugin-image:
         specifier: ^3.16.0
         version: 3.16.0(@babel/core@7.29.16)(bare-buffer@3.7.3)(gatsby-plugin-sharp@5.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0))(gatsby-source-filesystem@5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+little-gatsby))(gatsby@packages+little-gatsby)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      gatsby-plugin-manifest:
-        specifier: ^5.16.0
-        version: 5.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0)
       gatsby-plugin-sharp:
         specifier: ^5.16.0
         version: 5.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0)

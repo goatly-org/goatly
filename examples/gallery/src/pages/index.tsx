@@ -1,4 +1,4 @@
-import { graphql, type HeadFC, type PageProps, type ResultOf } from "gatsby"
+import { Link, graphql, type HeadFC, type PageProps, type ResultOf } from "gatsby"
 import { GatsbyImage, StaticImage, getImage } from "gatsby-plugin-image"
 
 export default function IndexPage({ data }: PageProps<ResultOf<typeof query>>) {
@@ -10,6 +10,7 @@ export default function IndexPage({ data }: PageProps<ResultOf<typeof query>>) {
         {/* StaticImage: a fixed image, processed at build time from its props */}
         <StaticImage src="../images/icon.png" alt="" width={48} placeholder="none" />
         <h1>Gallery</h1>
+        <Link to="/about/">About</Link>
       </header>
       <div
         style={{
@@ -24,7 +25,9 @@ export default function IndexPage({ data }: PageProps<ResultOf<typeof query>>) {
           const image = getImage(photo.childImageSharp)
           return (
             <figure key={photo.id} style={{ margin: 0 }}>
-              {image && <GatsbyImage image={image} alt={photo.name ?? ""} />}
+              <Link to={`/photos/${photo.name}/`}>
+                {image && <GatsbyImage image={image} alt={photo.name ?? ""} />}
+              </Link>
               <figcaption>{photo.name}</figcaption>
             </figure>
           )

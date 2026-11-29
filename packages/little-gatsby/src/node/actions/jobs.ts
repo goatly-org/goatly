@@ -112,6 +112,10 @@ export function createJobV2(
   return run
 }
 
+export function hasPendingJobs() {
+  return pending.size > 0
+}
+
 export async function waitUntilAllJobsComplete() {
   while (pending.size) await Promise.allSettled(pending)
 }

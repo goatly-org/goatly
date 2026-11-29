@@ -51,6 +51,9 @@ jobs:
       - name: Build the example site with Bun
         working-directory: examples/blog
         run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+      - name: Build the gallery example (gatsby-plugin-image, sharp) with Bun
+        working-directory: examples/gallery
+        run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
       - name: Build the gatsby-plugin-manifest fixture with Bun
         working-directory: packages/little-gatsby/test/fixtures/manifest
         run: bun --bun ../../../bin/little-gatsby.js build

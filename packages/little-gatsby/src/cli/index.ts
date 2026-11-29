@@ -141,6 +141,8 @@ export async function run(argv: string[]) {
     )
     process.exit(1)
   }
+  // as gatsby-cli: plugins read it (e.g. gatsby-plugin-sharp processes images lazily in develop)
+  process.env.gatsby_executing_command = command
   for (const option of unknownOptions(values))
     reporter.warn(`Unknown option ${option}. It will be ignored.`)
   const dockerWarning = applyDockerOption(command, values)
