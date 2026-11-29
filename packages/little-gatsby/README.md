@@ -439,6 +439,16 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
   invalidated per node type: the page node of a `createPage` between two queries of `createPages`
   keeps the caches of every other type.
+- **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
+  [`little-gatsby-wasm`](../little-gatsby-wasm)), in the query workers and in the main thread. The main
+  thread builds a sealed store of the fields the queries read, from the logfile datastore's data
+  file, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
+  back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
+  can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
+  datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
+  and took 161–163 s instead of 184–189 s. `LITTLE_GATSBY_WASM_DATA=0` runs every page query in JS,
+  `=verify` runs both and compares them (debugging aids, see
+  [the architecture notes](../../docs/architecture-wasm-data.md)).
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
   LMDB cache, but built into the runtime).
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
@@ -1010,6 +1020,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
+  [`little-gatsby-wasm`](../little-gatsby-wasm) (`lg-data.wasm`, the Rust side of the page
+  queries, and its loader),
   [`little-gatsby-redact`](../little-gatsby-redact) (TanStack Redact as the renderer),
   [`little-gatsby-devtools`](../little-gatsby-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
@@ -1021,13 +1033,18 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 
 ```bash
 pnpm install
-pnpm build          # build packages/little-gatsby (tsdown)
+pnpm build          # build the packages (tsdown; lg-data.wasm with Rust, see below)
 pnpm test           # vitest (unit + e2e build of examples/blog)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
+
+`pnpm build` compiles `lg-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
+are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
+every page query in JS (CI requires them). The published `little-gatsby-wasm` package contains the
+compiled module.
 
 ## License
 
