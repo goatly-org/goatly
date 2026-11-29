@@ -19,6 +19,7 @@ import {
   type CacheLayout,
 } from "./cache-layout"
 import { partitionHash } from "./utils/partition-hash"
+import { renameSync } from "./utils/fs-retry"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
@@ -367,6 +368,16 @@ abstract class BufferedBackend implements CacheBackend {
     this.schedule()
   }
 
+  /** drops the buffered writes (a process killed before they were written) */
+  protected discardPending() {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = undefined
+    }
+    this.pending.clear()
+    this.bytes?.clear()
+  }
+
   flush() {
     if (this.timer) {
       clearTimeout(this.timer)
@@ -697,12 +708,22 @@ export function setRelistInterval(ms = 1000) {
   RELIST_MS = ms
 }
 
-/** removes a run file and what SQLite may have left next to it (fails silently: Windows, EBUSY) */
+/**
+ * removes a run file and what SQLite may have left next to it. On Windows a file another
+ * connection (also of another process) has open can't be removed: it is marked as old instead
+ * (its modification time), so the next start removes it once it is closed (`removeUnlisted`). The
+ * callers unlisted the file before, or never listed it.
+ */
 function removeRunFile(file: string) {
   for (const suffix of ["", "-journal", "-wal", "-shm"])
     try {
       fs.rmSync(file + suffix, { force: true })
-    } catch {}
+    } catch {
+      try {
+        // (also possible while the file is open: only its attributes are written)
+        if (fs.existsSync(file + suffix)) fs.utimesSync(file + suffix, 0, 0)
+      } catch {}
+    }
 }
 
 /** the entries a run file holds (0 when it can't be read) */
@@ -1158,7 +1179,10 @@ class RunFilesBackend extends BufferedBackend {
     return reverted
   }
 
-  /** removes old run files the manifest doesn't list, and merge outputs a process left */
+  /**
+   * removes old run files the manifest doesn't list, and merge outputs a process left (also the
+   * files a removal found open, see `removeRunFile`)
+   */
   private removeUnlisted() {
     let names: string[]
     let listed: Set<string>
@@ -1222,6 +1246,12 @@ class RunFilesBackend extends BufferedBackend {
       warnWriteFailure(e)
       return
     }
+    // (closed first: Windows can't remove a file that is open)
+    this.open = this.open.filter((r) => {
+      if (!runs.includes(r.run)) return true
+      r.close()
+      return false
+    })
     for (const file of discarded) removeRunFile(file)
     if (discarded.length && !warnedDiscardedRun) {
       warnedDiscardedRun = true
@@ -1229,11 +1259,6 @@ class RunFilesBackend extends BufferedBackend {
         "The plugin cache entries of this run were discarded by another process that started meanwhile",
       )
     }
-    this.open = this.open.filter((r) => {
-      if (!runs.includes(r.run)) return true
-      r.close()
-      return false
-    })
     this.load()
   }
 
@@ -1448,7 +1473,7 @@ class RunFilesBackend extends BufferedBackend {
         db.close()
       }
       // (a new name: no file is ever overwritten, readers of the inputs keep reading them)
-      fs.renameSync(tmp, out)
+      renameSync(tmp, out)
     } catch (e) {
       removeRunFile(tmp)
       if (process.env.LITTLE_GATSBY_VERBOSE) console.warn("could not merge plugin cache files", e)
@@ -1500,6 +1525,17 @@ class RunFilesBackend extends BufferedBackend {
       r.close()
       if (empty) removeRunFile(r.file)
     }
+    for (const file of this.byName.values()) file.close()
+    this.byName.clear()
+    this.files = []
+    this.meta.close()
+  }
+
+  /** (tests) a process killed: closes the connections, writes and removes nothing */
+  abandon() {
+    this.discardPending()
+    for (const r of this.open) r.close()
+    this.open = []
     for (const file of this.byName.values()) file.close()
     this.byName.clear()
     this.files = []
@@ -1895,5 +1931,17 @@ export function closeCaches() {
   for (const backend of backends.values()) backend.close()
   backends.clear()
   // (a new connection can't tell what other connections committed in the meantime)
+  lruGeneration++
+}
+
+/**
+ * @internal (tests) the process is killed: its connections are closed (as the OS closes a killed
+ * process's files), the partitioned layout's without writing or removing anything
+ */
+export function abandonCaches() {
+  for (const backend of backends.values())
+    if (backend instanceof RunFilesBackend) backend.abandon()
+    else backend.close()
+  backends.clear()
   lruGeneration++
 }

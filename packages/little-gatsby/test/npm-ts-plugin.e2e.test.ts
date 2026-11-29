@@ -47,7 +47,8 @@ describe("e2e: npm plugin with TypeScript sources only", () => {
     site = createSite()
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    // (Windows: files the stopped processes had open may be released a moment later)
+    if (site) fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
 
   describe("build", () => {

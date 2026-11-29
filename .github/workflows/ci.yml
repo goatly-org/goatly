@@ -43,6 +43,41 @@ jobs:
       - run: pnpm fmt:check
       - run: pnpm test
 
+  # the same build and tests on Windows and macOS (one Node version each): file sharing and
+  # deletion of open datastore files, positional reads from worker threads, paths, the WASM build
+  os:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    steps:
+      # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
+      # this is a redundant safety net in case an attribute is ever missed.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/little-gatsby-wasm/crate
+      - run: pnpm build
+      # the crate's native tests (its positional reads differ per platform: see src/io.rs), before
+      # the vitest suite so a failure there still shows the crate result
+      - run: cargo test --locked
+        working-directory: packages/little-gatsby-wasm/crate
+      - run: pnpm test
+
   # the Rust side of the page queries (packages/little-gatsby-wasm/crate): formatting and its
   # native parity tests (the JS parity and e2e tests run with the WASM module in the jobs above)
   rust:

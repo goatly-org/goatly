@@ -140,7 +140,8 @@ describe("e2e: graphql() documents and their generated types", () => {
   })
 
   it("type checks the site with them", () => {
-    const tsrs = path.resolve(pkgDir, "../../node_modules/.bin/tsrs")
+    // the package's bin script, run with node (on Windows node_modules/.bin only has .cmd/.ps1 shims)
+    const tsrs = path.resolve(pkgDir, "../../node_modules/tsrs/bin/tsrs")
     fs.writeFileSync(
       path.join(dir, "src/check.ts"),
       `import { graphql, useStaticQuery, type ResultOf } from "gatsby"
@@ -152,7 +153,11 @@ const wrong: string = ({} as ResultOf<typeof query>).allBook.nodes[0]!.pages!
 `,
     )
     try {
-      execFileSync(tsrs, ["--noEmit", "-p", "."], { cwd: dir, encoding: "utf8", stdio: "pipe" })
+      execFileSync(process.execPath, [tsrs, "--noEmit", "-p", "."], {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: "pipe",
+      })
     } catch (e: any) {
       throw new Error(`type errors:\n${e.stdout}${e.stderr}`, { cause: e })
     }

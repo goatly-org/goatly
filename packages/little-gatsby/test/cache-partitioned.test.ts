@@ -180,6 +180,8 @@ describe("partitioned plugin cache", () => {
     expect(await failed.getCache("plugin").get("key-1")).toBe("uncommitted")
     expect(await failed.getCache("other").get("key")).toBeUndefined()
     expect(runFiles()).toHaveLength(2)
+    // (killed: the OS closes its files)
+    failed.abandonCaches()
 
     const next = await proc()
     // (10 sets, 5 deletes, 1 new key and a reset)
@@ -216,7 +218,10 @@ describe("partitioned plugin cache", () => {
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8",
     })
-    expect(child.signal, child.stderr).toBe("SIGKILL")
+    // (Windows has no signals: process.kill(pid, "SIGKILL") terminates the process, Node's with
+    // status 1)
+    if (process.platform === "win32") expect(child.status ?? 0, child.stderr).not.toBe(0)
+    else expect(child.signal, child.stderr).toBe("SIGKILL")
     expect(fs.existsSync(marker)).toBe(true)
     expect(runFiles().length).toBeGreaterThanOrEqual(2)
 
@@ -236,6 +241,8 @@ describe("partitioned plugin cache", () => {
     await failed.getCache("plugin").set("key", "uncommitted")
     failed.persistCaches()
     const file = path.join(lsm, `run-${failed.getCacheRun()}.sqlite`)
+    // (the process goes on in the script, then is killed: the OS closes its files)
+    failed.abandonCaches()
     // a write cut short: the changed pages are in the file (a tiny page cache spills them), the
     // original ones in the journal
     const script = `
@@ -468,12 +475,21 @@ describe("partitioned plugin cache", () => {
     `
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script])
     expect(child.status, String(child.stderr)).toBe(0)
-    // (the files the second reader listed are gone: it lists them anew)
-    expect(runFiles()).toHaveLength(1)
-    for (const f of merged) expect(fs.existsSync(path.join(lsm, f))).toBe(false)
+    // (the files the second reader listed are gone: it lists them anew. Windows can't remove a
+    // file another process has open: there they are left until the readers closed them)
+    if (process.platform !== "win32") {
+      expect(runFiles()).toHaveLength(1)
+      for (const f of merged) expect(fs.existsSync(path.join(lsm, f))).toBe(false)
+    }
     for (const r of readers)
       for (const [key, v] of expected) expect(await r.getCache("plugin").get(key)).toBe(v)
     for (const warn of warns) expect(warn).not.toHaveBeenCalled()
+    // (the next start removes the merged files left open, once closed)
+    for (const r of readers) r.closeCaches()
+    const next = await proc()
+    next.startCacheRun()
+    expect(runFiles().filter((f) => f !== `run-${next.getCacheRun()}.sqlite`)).toHaveLength(1)
+    for (const f of merged) expect(fs.existsSync(path.join(lsm, f))).toBe(false)
   })
 
   it("a listed file that is missing (a torn copy): its entries and older ones are misses, with a warning", async () => {

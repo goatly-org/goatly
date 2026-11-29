@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util"
 import type { DevframeRpcClient } from "devframe/client"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { RPC, type Summary } from "../src/protocol"
-import { chromium, connectPanel, newPage } from "./e2e-helpers"
+import { chromium, connectPanel, ipcSignals, newPage, sendSignal } from "./e2e-helpers"
 import { binCommand, built, cliEnv, hasBun } from "./offline-cli-helpers"
 import { expectUnchanged, makeSite, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
@@ -46,7 +46,12 @@ function serve(args: string[], runtime: "Node" | "Bun" = "Node"): Served {
   const cwd = path.join(home, "cwd")
   fs.mkdirSync(cwd, { recursive: true })
   const [command, argv] = binCommand(["serve", ...args], runtime)
-  const child = spawn(command, argv, { cwd, env: cliEnv(home), stdio: ["ignore", "pipe", "pipe"] })
+  // (with an IPC channel where signals are sent over it: Windows can't deliver them, see sendSignal)
+  const child = spawn(command, argv, {
+    cwd,
+    env: cliEnv(home),
+    stdio: ipcSignals ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
+  })
   let stdout = ""
   let stderr = ""
   child.stdout!.on("data", (d) => (stdout += stripVTControlCharacters(String(d))))
@@ -86,7 +91,8 @@ async function oneTimeCode(served: Served, client: DevframeRpcClient) {
 
 async function stop(served: Served, signal: NodeJS.Signals) {
   if (served.child.exitCode !== null) return served.child.exitCode
-  served.child.kill(signal)
+  if (signal === "SIGKILL") served.child.kill(signal)
+  else sendSignal(served.child, signal)
   return served.exited
 }
 

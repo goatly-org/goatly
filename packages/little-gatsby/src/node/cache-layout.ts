@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { renameSync, retrySync } from "./utils/fs-retry"
 
 /**
  * How `.cache` is laid out on disk (`cacheLayout` in gatsby-config, or the
@@ -135,7 +136,8 @@ export function writeFileIfChanged(
   if (!options.atomic) return fs.writeFileSync(file, data)
   const tmp = path.join(path.dirname(file), `${TMP_PREFIX}${process.pid}-${tmpCounter++}`)
   fs.writeFileSync(tmp, data)
-  fs.renameSync(tmp, file)
+  // (retried on Windows while a reader holds the old file open)
+  renameSync(tmp, file)
 }
 
 /** where the SSR bundle is built before `syncDirectory` moves it to page-ssr */
@@ -183,8 +185,9 @@ export function syncDirectory(src: string, dest: string) {
     const to = path.join(dest, rel)
     if (sameBytes(to, fs.readFileSync(from))) continue
     fs.mkdirSync(path.dirname(to), { recursive: true })
-    fs.rmSync(to, { recursive: true, force: true })
-    fs.renameSync(from, to)
+    // (both retried on Windows while a reader holds the old file open, or its name is still taken)
+    retrySync(() => fs.rmSync(to, { recursive: true, force: true }))
+    renameSync(from, to)
   }
   pruneEmpty(dest)
   fs.rmSync(src, { recursive: true, force: true })

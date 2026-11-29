@@ -187,7 +187,8 @@ describe("GraphQL types for graphql() (gql.tada)", () => {
   })
 
   describe("type checking", () => {
-    const tsrs = path.resolve(pkgDir, "../../node_modules/.bin/tsrs")
+    // the package's bin script, run with node (on Windows node_modules/.bin only has .cmd/.ps1 shims)
+    const tsrs = path.resolve(pkgDir, "../../node_modules/tsrs/bin/tsrs")
     const dirs: string[] = []
     afterAll(() => {
       for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
@@ -228,20 +229,27 @@ describe("GraphQL types for graphql() (gql.tada)", () => {
      * tsrs' errors in the site and in types/graphql-tada.d.ts and the vendored gql.tada types (other
      * declaration files, including types/index.d.ts, have errors of their own with skipLibCheck: false)
      */
+    /** `checker` is the bin script of tsrs or tsc, run with node */
     function typecheck(files: Record<string, string>, checker = tsrs, options = {}): string {
       const dir = site(files, options)
       try {
-        execFileSync(checker, ["--noEmit", "-p", "."], {
+        execFileSync(process.execPath, [checker, "--noEmit", "-p", "."], {
           cwd: dir,
           encoding: "utf8",
           stdio: "pipe",
         })
         return ""
       } catch (e: any) {
-        return String(e.stdout)
-          .split("\n")
-          .filter((l) => /^(src\/|.*types\/(graphql-tada|vendor\/))/.test(l.trim()))
-          .join("\n")
+        // the checker did not run (rather than reporting errors)
+        if (typeof e.stdout !== "string" || e.status == null) throw e
+        return (
+          e.stdout
+            .split("\n")
+            // the file name before "(line,col)" with / (in case a checker prints \ on Windows)
+            .map((l: string) => l.trim().replace(/^[^(]*/, (file) => file.replaceAll("\\", "/")))
+            .filter((l: string) => /^(src\/|.*types\/(graphql-tada|vendor\/))/.test(l))
+            .join("\n")
+        )
       }
     }
 

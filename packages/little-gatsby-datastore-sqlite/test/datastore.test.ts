@@ -1,12 +1,14 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { afterAll, describe, expect, it } from "vitest"
 import { SqliteDataStore, sqliteDataStore, type Node } from "../src/index"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-sqlite-store-"))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+// (Windows can't remove a file that is open: retried while a terminated worker's are closed)
+afterAll(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
 let n = 0
 const tmpFile = () => path.join(root, `nodes-${++n}.sqlite`)
 
@@ -327,17 +329,22 @@ describe("SqliteDataStore", () => {
         let writeError = ""
         try { ds.setNode({ id: "x", parent: null, children: [], internal: { type: "T", contentDigest: "x" } }) }
         catch (e) { writeError = e.message }
-        parentPort.postMessage({ loaded, count: ds.countNodes(), node: ds.getNode("n999"), writeError })
+        const result = { loaded, count: ds.countNodes(), node: ds.getNode("n999"), writeError }
+        ds.close()
+        parentPort.postMessage(result)
       })`,
-      { eval: true, workerData: { file, entry } },
+      { eval: true, workerData: { file, entry: pathToFileURL(entry).href } },
     )
-    const result = await new Promise<any>((resolve, reject) => {
-      worker.once("message", resolve)
-      worker.once("error", reject)
-    })
-    await worker.terminate()
-    expect(result).toMatchObject({ loaded: true, count: 1000, node: { i: 999 } })
-    expect(result.writeError).toMatch(/read-only/)
-    ds.close()
+    try {
+      const result = await new Promise<any>((resolve, reject) => {
+        worker.once("message", resolve)
+        worker.once("error", reject)
+      })
+      expect(result).toMatchObject({ loaded: true, count: 1000, node: { i: 999 } })
+      expect(result.writeError).toMatch(/read-only/)
+    } finally {
+      await worker.terminate()
+      ds.close()
+    }
   })
 })

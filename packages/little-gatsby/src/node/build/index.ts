@@ -20,7 +20,7 @@ import { createViteConfig } from "../vite/config"
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
-import { AssetResolver, readManifest } from "./assets"
+import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
 import { createDirectoryMaker, outputDirs } from "./output-dirs"
 import {
   createInProcessPool,
@@ -296,7 +296,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
       ),
     )
-    const buildHash = hashString(JSON.stringify(manifest))
+    const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
     const ssrHash = hashString(
       fs.readFileSync(ssrBundle, "utf8") +

@@ -11,6 +11,7 @@ import { store } from "../redux"
 import { reporter } from "../reporter"
 import { importModule } from "../loader/import-module"
 import { findInstalledPackage } from "../info"
+import { slash } from "../utils/paths"
 import type { ReactCompilerConfig } from "../types"
 
 /**
@@ -457,7 +458,7 @@ export async function createReactCompilerTransform(
       if ((reported.get(file) ?? "") !== signature) {
         reported.set(file, signature)
         if (signature) {
-          const rel = path.relative(directory, file) || file
+          const rel = slash(path.relative(directory, file)) || file
           reporter.warn(
             `React Compiler: ${diagnostics.length} diagnostic${diagnostics.length === 1 ? "" : "s"} in ${rel}\n${signature}`,
           )

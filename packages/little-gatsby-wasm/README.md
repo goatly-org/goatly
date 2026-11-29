@@ -41,9 +41,13 @@ data.detach() // before it exits; the main thread then calls host.releaseWorker(
 `createDataHost` opens every file read-only right away and keeps it open until `host.close()`;
 workers read through the same descriptors (`workerData()` carries them). A file deleted after the
 host was created (a compaction of the partitioned datastore) is still read through its descriptor
-on Linux and macOS. On Windows that depends on the share mode the file was opened with (libuv opens
-files with `FILE_SHARE_DELETE`, so a delete should succeed and the open handle keep reading, but this
-is not tested there). `dataPath` instead of `segments` reads one file at its offsets, unbounded.
+on Linux and macOS, and on Windows: libuv opens files with `FILE_SHARE_DELETE`, so the delete
+succeeds and the open handle keeps reading. On NTFS with Windows 10 1809+ or 11 (Node 22.22 / 24.11
+delete with POSIX semantics there) the name also goes at once, as on Linux; on FAT/exFAT, and
+possibly ReFS and network shares, it stays "delete pending" until the host closes the file. Reads
+from the main thread and the workers share one descriptor per file; on Windows such positional reads
+are serialized per handle (correct, possibly slower with many workers). `dataPath` instead of
+`segments` reads one file at its offsets, unbounded.
 A read never crosses a segment: `lg_pread` is short at a segment's end, and the crate stops there.
 When `createDataHost` throws (a missing file, a module that does not match the loader, a refused
 memory reservation), it has closed the descriptors it opened. Addresses from the module are taken

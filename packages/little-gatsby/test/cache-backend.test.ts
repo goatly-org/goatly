@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
+import { slash } from "../src/node/utils/paths"
 
 // (a fresh module per test: the cache warns once per thread)
 let cache: typeof import("../src/node/cache")
@@ -12,7 +13,10 @@ let warn: MockInstance<(text: string) => void>
 function listFiles(dir: string): string[] {
   return fs
     .readdirSync(dir, { recursive: true, withFileTypes: true })
-    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)) + (e.isDirectory() ? "/" : ""))
+    .map(
+      (e) =>
+        slash(path.relative(dir, path.join(e.parentPath, e.name))) + (e.isDirectory() ? "/" : ""),
+    )
     .sort()
 }
 

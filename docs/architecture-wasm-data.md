@@ -362,9 +362,19 @@ read hits the segment of the read before), against reads of up to 8 MiB.
   workers closes its host before the next `persist()` – the deferred SitePage pages' second run
   persists first and takes a new image; the main thread's host is closed before the end-of-build
   persist), but nothing depends on that: the descriptor keeps a deleted file readable on Linux and
-  macOS (the tests delete the files right after creating the host). On Windows, Node opens files
-  with `FILE_SHARE_DELETE`, so the delete should succeed and the handle keep reading; this is not
-  verified there (no Windows CI).
+  macOS (the tests delete the files right after creating the host). On Windows, libuv opens files
+  with `FILE_SHARE_DELETE` and, since libuv 1.49 (Node 22.22 / 24.11, both supported minimums),
+  unlinks with POSIX delete semantics where the file system has them (NTFS on Windows 10 1809+ and
+  Windows 11): the name goes at once and the open handle keeps reading, as on Linux. On FAT/exFAT,
+  and possibly ReFS and network shares, the delete falls back to delete-on-close: the handle keeps
+  reading, but the name stays "delete pending" until the last reader closes it, and creating a file
+  of that name fails with `EPERM` meanwhile. The cleanup tolerates that (a segment it cannot remove
+  is left and removed by a later `persist()`; new segments get new names). CI runs the tests on
+  Windows (NTFS) and macOS too.
+- Positional reads (`fs.readSync` with a position) on one descriptor shared by the main thread and
+  the workers are correct on every platform; on Windows they are serialized per handle (a
+  synchronous handle has one file position, so the I/O manager runs its reads one at a time), so
+  parallel workers reading the same segment may wait for each other there.
 - `rebase()` changes the store's bases, not an image's: the image has the bases its addresses
   were computed with. A rebase only happens inside `persist()`, which also makes a new image
   necessary for the workers anyway.
@@ -397,6 +407,14 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 - Thread buffers are freed when a worker finishes or exits; while a worker runs they are bounded by
   the 8 MiB trim per buffer.
 - The memory is at most 4 GiB (wasm32).
+- Windows: see decision 14 for deleted-but-open segments (like Linux on NTFS with Windows 10
+  1809+/11; "delete pending" names on FAT/exFAT and possibly ReFS/network shares) and for positional
+  reads, which are serialized per shared handle (correct, possibly slower with many workers).
+  Renames and removals that Windows fails while another handle (a reader, antivirus, the search
+  indexer) holds the file are retried for about 1.5 s (`utils/fs-retry.ts`). The memory governor
+  sees only `os.freemem()` there: no pressure signal (PSI, macOS's pressure level), no commit
+  charge, no job-object limit, so it reacts to memory running out but not to the system slowing
+  down for it.
 - A thread's stack in the shared memory has no guard page, so the decoder refuses node values
   nested deeper than 1000 levels: such a node makes the store build fail, and that build's page
   queries run in JS (with a warning).

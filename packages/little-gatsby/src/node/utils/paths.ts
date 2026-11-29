@@ -143,16 +143,17 @@ export function isRelativeOrAbsolute(p: string): boolean {
  * shortened path, and deletePage shortens the path it gets the same way. (Idempotent: a shortened
  * segment has 82 characters.)
  */
-const MAX_PATH_SEGMENT_CHARS = 255
-const MAX_PATH_SEGMENT_BYTES = 255
+const MAX_PATH_SEGMENT_LENGTH = 255
 const SLICING_INDEX = 50
 const pathSegmentRe = /[^/]+/g
-// macOS (APFS, HFS+) limits file names to 255 UTF-16 characters, other file systems to 255 bytes
+// macOS (APFS, HFS+) and Windows (NTFS, exFAT, ReFS) limit file names to 255 UTF-16 code units,
+// other file systems (ext4, btrfs, xfs, ZFS, ...) to 255 bytes
+const countsUtf16Units = process.platform === "darwin" || process.platform === "win32"
+/** The unit segmentLength counts in ("characters" or "bytes") */
+export const segmentLengthUnit: "characters" | "bytes" = countsUtf16Units ? "characters" : "bytes"
 export const segmentLength = (segment: string): number =>
-  process.platform === "darwin" ? segment.length : Buffer.byteLength(segment)
-const isNameTooLong = (segment: string): boolean =>
-  segmentLength(segment) >
-  (process.platform === "darwin" ? MAX_PATH_SEGMENT_CHARS : MAX_PATH_SEGMENT_BYTES)
+  countsUtf16Units ? segment.length : Buffer.byteLength(segment)
+const isNameTooLong = (segment: string): boolean => segmentLength(segment) > MAX_PATH_SEGMENT_LENGTH
 
 export function tooLongSegmentsInPath(pagePath: string): string[] {
   return (pagePath.match(pathSegmentRe) ?? []).filter(isNameTooLong)

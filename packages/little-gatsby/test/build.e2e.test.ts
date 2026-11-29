@@ -7,9 +7,23 @@ const site = path.resolve(import.meta.dirname, "../../../examples/blog")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const envFile = path.join(site, "src/gatsby-graphql-env.d.ts")
-const tsrs = path.resolve(import.meta.dirname, "../../../node_modules/.bin/tsrs")
+// the package's bin script, run with node (on Windows node_modules/.bin only has .cmd/.ps1 shims)
+const tsrs = path.resolve(import.meta.dirname, "../../../node_modules/tsrs/bin/tsrs")
 /** the committed GraphQL types of the blog */
 let committedEnv: string | undefined
+/**
+ * The generated types with the stat fields dev and ino of File/Directory nodes as Int. Their type is
+ * inferred from the values (like in Gatsby): Int on Linux (where the committed file is generated),
+ * Float where the volume serial number or the 64-bit file id doesn't fit in an int32 (Windows, or
+ * some Linux file systems).
+ */
+const withIntDevIno = (env: string | undefined) =>
+  env
+    ?.replace(/('(dev|ino)': \{ name: '\2'; type: \{ kind: 'SCALAR'; name: )'Float'/g, "$1'Int'")
+    .replace(
+      /(\{ name: '(dev|ino)'; type: \{ kind: 'INPUT_OBJECT'; name: )'FloatQueryOperatorInput'/g,
+      "$1'IntQueryOperatorInput'",
+    )
 
 describe("e2e: building the example blog with real Gatsby plugins", () => {
   afterAll(() => {
@@ -116,7 +130,8 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     // the fragment of the page query in src/templates/blog-post.tsx, global like in Gatsby
     expect(env).toMatch(/"PostLink": readonly \["fragment PostLink on MarkdownRemark \{/)
     // deterministic, and the committed file is up to date (commit it after changing the example)
-    expect(env).toBe(committedEnv)
+    // (but for the OS-dependent stat fields dev and ino: Int or Float)
+    expect(withIntDevIno(env)).toBe(withIntDevIno(committedEnv))
   })
 
   it("type checks the site with the generated types", () => {
@@ -142,7 +157,7 @@ const wrong: number = ({} as Data).markdownRemark!.frontmatter!.title
     )
     for (const project of [site, dir]) {
       try {
-        execFileSync(tsrs, ["--noEmit", "-p", project], {
+        execFileSync(process.execPath, [tsrs, "--noEmit", "-p", project], {
           cwd: site,
           encoding: "utf8",
           stdio: "pipe",
