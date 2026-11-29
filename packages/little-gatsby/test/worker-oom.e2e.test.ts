@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { removeDir } from "./e2e-helpers"
 
 /**
  * Worker threads that run out of memory (ERR_WORKER_OUT_OF_MEMORY, "Worker terminated due to
@@ -179,7 +180,7 @@ function createSite(): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeDir(dir)
 })
 
 /** env of the test run without settings that would change heap limits or the build path */
