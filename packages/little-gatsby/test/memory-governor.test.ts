@@ -654,18 +654,23 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
 
 describe("memory governor: what a worker needs", () => {
   /** a governor stepped every 250 ms with ready workers of `liveMb` (heap and WASM memory) */
-  function stepped(options: { needMb: number; learnNeed?: boolean }) {
+  function stepped(options: { needMb: number; learnNeed?: boolean; runtime?: "node" | "bun" }) {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, ...options })
     let t = 0
     return {
       g,
-      run(seconds: number, liveMb: number | ((t: number) => number), workers = 2) {
+      run(
+        seconds: number,
+        liveMb: number | ((t: number) => number),
+        workers = 2,
+        bundlesReady = true,
+      ) {
         for (let i = 0; i < 4 * seconds; i++, t += 250) {
           const mb = typeof liveMb === "number" ? liveMb : liveMb(t)
           const ws = Array.from({ length: workers }, (_, id) =>
             worker(id, { heapMb: mb, liveMb: mb, budgetMb: 2048 }),
           )
-          g.step(input(t, 20000, ws))
+          g.step(input(t, 20000, ws, { bundlesReady }))
         }
         return g.state!.needMb
       },
@@ -683,6 +688,34 @@ describe("memory governor: what a worker needs", () => {
     expect(run(240, 60)).toBeCloseTo(107, 0)
     // (at least 64 MB)
     expect(run(600, 10)).toBe(64)
+  })
+
+  it("keeps the prior while the bundles are built: the workers haven't loaded their renderers", () => {
+    const { run } = stepped({ needMb: 256, learnNeed: true })
+    // (queries only, results buffered: 30 MB live)
+    expect(run(30, 30, 2, false)).toBe(256)
+    // (the renderer: 80 MB) – the prior until a worker reported with the bundles built for 5 s
+    expect(run(4, 80)).toBe(256)
+    expect(run(2, 80)).toBeCloseTo(1.25 * 80 + 32, 0)
+  })
+
+  it("learns with Bun's larger margin and overhead, never below the prior (Bun)", () => {
+    const { run } = stepped({ needMb: 256, learnNeed: true, runtime: "bun" })
+    expect(run(30, 60)).toBe(256)
+    // (1.7 × 200 + 64)
+    expect(run(0.25, 200)).toBeCloseTo(404, 0)
+  })
+
+  it("blames a worker's pages by the JS path's need also in WASM", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    g.setNeed(256, true)
+    // (a worker on a 256 MB budget grew from 80 to 600 MB on one batch: below 1.25 × 512)
+    const grown = (heapMb: number) =>
+      worker(0, { heapMb, liveMb: 80, budgetMb: 256, unit: "query", unitHeapMb: 80 })
+    const other = worker(1, { heapMb: 80, liveMb: 80, budgetMb: 256 })
+    g.step(input(0, 20000, [grown(80), other]))
+    const d = g.step(input(250, 100, [grown(600), other]))
+    expect(d.shed).toEqual({ id: 0, own: false })
   })
 
   it("only raises the prior by the reports when the page queries run in JS", () => {

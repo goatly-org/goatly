@@ -589,16 +589,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           work.every(
             (item) => item.resultHash !== undefined || wasm.covers(item.page.componentPath),
           )
-        const needChanged = adaptive?.queriesInWasm(queriesInWasm()) ?? false
-        // (a later run starts with as many as the memory free now allows – at least one)
-        const count = !adaptive
-          ? workerPlan.count
-          : startedWorkers
-            ? adaptive.countNow()
-            : needChanged
-              ? Math.max(workerPlan.count, adaptive.countNow(false))
-              : workerPlan.count
-        if (adaptive && needChanged && !startedWorkers && count > workerPlan.count)
+        const inWasm = queriesInWasm()
+        // the count by the JS path's need (a later run: as many as the memory free now allows – at
+        // least one)
+        adaptive?.queriesInWasm(false)
+        const jsCount = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
+        // in WASM as many as fit by its need – before the store took the plans (see build below)
+        adaptive?.queriesInWasm(inWasm)
+        const count =
+          adaptive && inWasm ? Math.max(jsCount, adaptive.countNow(!!startedWorkers)) : jsCount
+        if (count > jsCount)
           reporter.verbose(
             `query workers: the page queries run in WASM – ${count} to start (of at most ${workerCount})`,
           )
@@ -634,9 +634,19 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
           // (synchronous: the workers get their first pages once it is sealed – the store may take
-          // fewer queries than were lowered: then workers need what they need in JS)
+          // fewer queries than were lowered: then workers need what they need in JS, and those
+          // started for WASM's need beyond the JS path's count stop before they get pages; so does
+          // the need when the data side is given up during the run)
           wasm?.build()
-          adaptive?.queriesInWasm(queriesInWasm())
+          const stillInWasm = queriesInWasm()
+          adaptive?.queriesInWasm(stillInWasm)
+          if (!stillInWasm && count > jsCount) {
+            queryWorkers.trim(jsCount)
+            reporter.verbose(
+              `query workers: the store took fewer page queries than were lowered – ${queryWorkers.size} to start`,
+            )
+          }
+          wasm?.onGiveUp(() => adaptive?.queriesInWasm(false))
           startedWorkers ||= queryWorkers.size
           result = await queryWorkers.run(work, renderJob, {
             onQueried: (n) => {

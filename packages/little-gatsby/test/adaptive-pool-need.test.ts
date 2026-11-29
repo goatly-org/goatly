@@ -4,10 +4,12 @@ import { createAdaptivePool } from "../src/node/build/query-workers"
 describe("adaptive pool: what a worker needs", () => {
   it("starts more workers when the page queries run in WASM, the JS path's count without", () => {
     const adaptive = createAdaptivePool(
-      8,
+      32,
       { count: 1, perWorkerMb: 512, heap: { ladder: [], source: "default" } },
-      // (3.3 GB of capacity less this process: the reserve 512 MB, twice it left free)
-      { LITTLE_GATSBY_TEST_MEMORY: "3300" },
+      // (6 GB of capacity less this process – whatever it uses, 0.1–1.5 GB: twice the reserve of
+      // 512 MB left free and 512 MB for the main thread leave 2.5–4.4 GB, 3–6 workers of 640 MB,
+      // 7–13 of 320 MB)
+      { LITTLE_GATSBY_TEST_MEMORY: "6000" },
     )
     try {
       const js = adaptive.countNow(false)
@@ -18,9 +20,12 @@ describe("adaptive pool: what a worker needs", () => {
       const wasm = adaptive.countNow(false)
       expect(wasm).toBeGreaterThan(js)
       expect(adaptive.queriesInWasm(true)).toBe(false)
-      // a run whose queries go to JS again: the JS path's need
+      // a run whose queries go to JS again: the JS path's need (this process's memory may have
+      // changed a little since)
       expect(adaptive.queriesInWasm(false)).toBe(true)
-      expect(adaptive.countNow(false)).toBe(js)
+      const again = adaptive.countNow(false)
+      expect(again).toBeLessThan(wasm)
+      expect(Math.abs(again - js)).toBeLessThanOrEqual(1)
     } finally {
       adaptive.close()
     }

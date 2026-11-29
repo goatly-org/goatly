@@ -161,8 +161,8 @@ Memory at these sizes:
 - The number of query workers depends on the free memory: each one needs about 512 MB when its
   page queries run in JS (a custom store that is not shared between threads: about 1.25 × the main
   thread's heap plus 256 MB); when they run in WASM, 256 MB to start with, then what the workers
-  report (1.25 × the recent peak of a worker's heap and WASM memory, plus 32 MB – about 90–135 MB
-  for 20k–100k posts). If the configured number doesn't fit, the build uses fewer workers and says
+  report once the bundles are built (1.25 × the recent peak of a worker's heap and WASM memory,
+  plus 32 MB – about 75–135 MB for 20k–100k posts; on Bun 1.7 × plus 64 MB, at least 256 MB). If the configured number doesn't fit, the build uses fewer workers and says
   so.
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,

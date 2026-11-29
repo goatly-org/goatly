@@ -142,6 +142,11 @@ export interface AdaptivePool {
 export interface QueryWorkers {
   size: number
   /**
+   * Stops the workers beyond the first `count` (the newest), before `run`: they hold nothing yet
+   * (e.g. the page queries that were to run in WASM run in JS after all, where fewer fit)
+   */
+  trim(count: number): void
+  /**
    * Runs the page queries (work stealing in batches) and renders the pages in the same workers.
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built) – up to a share
    * of their heap, then they wait – afterwards each batch is queried, rendered and written
@@ -493,6 +498,14 @@ export function createQueryWorkers(
   return {
     get size() {
       return live().filter((s) => !s.retiring).length
+    },
+    trim(count) {
+      if (hooks) return
+      for (const s of live().slice(Math.max(1, count))) {
+        s.dead = true
+        void stop(s)
+        settleStarting(s)
+      }
     },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {

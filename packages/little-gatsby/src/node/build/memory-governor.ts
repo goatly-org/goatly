@@ -29,10 +29,11 @@
  * when P / n < N). Until the workers report, it is a prior: 512 MB when the page queries run in
  * JS (a worker's heap holds the nodes and caches its queries read), 256 MB when they run in WASM
  * (the nodes are in the main thread's shared store: a worker holds its renderer and its pages'
- * results). In WASM it then follows the reports: 1.25 × the decaying peak of a ready worker's live
- * heap and WASM memory, plus what a worker takes beside them (its thread, V8's young generation
- * and code: ~32 MB), at least 64 MB – about 90–135 MB for 20k–100k pages. In JS the reports only
- * raise it (1.25 × a worker's live heap).
+ * results). In WASM it then follows the reports, once a ready worker reported for 5 s with the
+ * bundles built (its renderer loaded): 1.25 × the decaying peak of a ready worker's live heap and
+ * WASM memory, plus what a worker takes beside them (its thread, V8's young generation and code:
+ * ~32 MB), at least 64 MB – about 75–135 MB for 20k–100k pages (Bun: 1.7 × plus 64 MB, never below
+ * the prior). In JS the reports only raise it (1.25 × a worker's live heap).
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -204,13 +205,15 @@ const PROBE_RECOVER = 30
 /**
  * the need a worker learned (learnNeed): NEED_MARGIN × the peak of a ready worker's live heap and
  * WASM memory (half-life NEED_HALF_LIFE s) plus WORKER_OVERHEAD MB for what the reports don't
- * count – its thread's stack, V8's young generation and code space (measured: a worker adds ~90 MB
- * of RSS next to ~60 MB of heap) – at least NEED_FLOOR MB; it replaces the prior once a ready
- * worker reported for NEED_LEARN s (before, the higher of both)
+ * count – its thread's stack, V8's young generation and code space (measured on Node: a worker adds
+ * ~90 MB of RSS next to ~60 MB of heap) – at least NEED_FLOOR MB. It replaces the prior once a ready
+ * worker reported for NEED_LEARN s after the bundles were built (before, the higher of both: until
+ * then a worker hasn't loaded its renderer). Bun (not measured: a worker's RSS is ~1.7 × its heap,
+ * and a JSC VM beside it) has a larger margin and overhead, and the prior stays the least.
  */
-const NEED_MARGIN = 1.25
+const NEED_MARGIN = { node: 1.25, bun: 1.7 } as const
 const NEED_HALF_LIFE = 60
-export const WORKER_OVERHEAD = 32
+export const WORKER_OVERHEAD = { node: 32, bun: 64 } as const
 const NEED_FLOOR = BUDGET_STEP
 const NEED_LEARN = 5
 
@@ -280,7 +283,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
   let lastRecover = -Infinity
   let heavySince: number | undefined
   let lastPressureRetire = -Infinity
-  /** the need's prior (MB), whether it follows the reports, their peak (MB) and since when (s) */
+  /**
+   * the need's prior (MB), whether it follows the reports, their peak (MB) and since when (s) they
+   * came with the bundles built
+   */
   let prior = options.needMb
   let learn = !!options.learnNeed
   let peakLive = 0
@@ -306,8 +312,12 @@ export function createMemoryGovernor(options: GovernorOptions) {
   /** what a worker needs (MB) at `t` (s), before the live sizes of the workers in JS */
   function baseNeed(t: number | undefined): number {
     if (!learn) return prior
-    const learned = Math.max(NEED_FLOOR, NEED_MARGIN * peakLive + WORKER_OVERHEAD)
-    return reportedSince !== undefined && t !== undefined && t - reportedSince >= NEED_LEARN - 1e-9
+    const rt = options.runtime === "bun" ? "bun" : "node"
+    const learned = Math.max(NEED_FLOOR, NEED_MARGIN[rt] * peakLive + WORKER_OVERHEAD[rt])
+    return rt === "node" &&
+      reportedSince !== undefined &&
+      t !== undefined &&
+      t - reportedSince >= NEED_LEARN - 1e-9
       ? learned
       : Math.max(prior, learned)
   }
@@ -460,7 +470,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
         any = true
       }
       peakLive = Math.max(reported, peakLive * Math.pow(0.5, dt / NEED_HALF_LIFE))
-      if (any) reportedSince ??= t
+      // (with its renderer: once the bundles are built)
+      if (any && input.bundlesReady) reportedSince ??= t
       const ids = new Set(input.workers.map((w) => w.id))
       for (const map of [live, lastSqueeze, lastPing])
         for (const id of map.keys()) if (!ids.has(id)) map.delete(id)
@@ -514,7 +525,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
           const budgetAtPost = victim.unitBudgetMb ?? victim.budgetMb
           const own =
             victim.heapMb - atPost > Math.max(512, 0.5 * budgetAtPost) &&
-            victim.heapMb > 1.25 * Math.max(budgetAtPost, prior)
+            victim.heapMb > 1.25 * Math.max(budgetAtPost, options.needMb)
           decision.shed = { id: victim.id, own }
           notes.push(`stopped a worker (${Math.round(victim.heapMb)} MB)`)
           workers = workers.filter((w) => w !== victim)
