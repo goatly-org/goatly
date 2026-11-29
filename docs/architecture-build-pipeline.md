@@ -80,11 +80,11 @@ What a warm build does with each page:
 
 ```mermaid
 flowchart TD
-  P["page"] --> Qquery text, page context,<br/>schema or a recorded<br/>dependency changed?
+  P["page"] --> Q{"query text, page context,<br/>schema or a recorded<br/>dependency changed?"}
   Q -- yes --> RQ["run the page query again"]
   Q -- no --> KEEP["keep its page-data.json"]
-  RQ --> Cresult, template<br/>or bundles changed?
-  KEEP --> C2template or<br/>bundles changed?
+  RQ --> C{"result, template<br/>or bundles changed?"}
+  KEEP --> C2{"template or<br/>bundles changed?"}
   C -- yes --> H["render the HTML"]
   C -- no --> SKIP["nothing to write"]
   C2 -- yes --> H2["render from the existing page-data.json<br/>(read by the worker that renders it)"]

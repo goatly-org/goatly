@@ -5,10 +5,10 @@ measured. The numbers are from the [API site](benchmarks.md#data-from-an-api) of
 
 ```mermaid
 flowchart TD
-  R["page rendered in a query worker"] --> Edoes the file exist?<br/>(the previous build's HTML state)
+  R["page rendered in a query worker"] --> E{"does the file exist?<br/>(the previous build's HTML state)"}
   E -- no --> C["create it and write synchronously"]
   E -- yes --> O["overwrite it from the start"]
-  O --> Tnew content shorter?
+  O --> T{"new content shorter?"}
   T -- yes --> TR["truncate to the new length"]
   T -- no --> DONE["done: no blocks freed,<br/>no early writeback"]
   TR --> DONE

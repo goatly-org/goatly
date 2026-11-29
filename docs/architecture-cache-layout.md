@@ -30,7 +30,7 @@ A plugin cache read looks into the newest file that may have the key:
 
 ```mermaid
 flowchart LR
-  GET["cache.get(key)"] --> Fhash filter of the<br/>newest file: may have it?
+  GET["cache.get(key)"] --> F{"hash filter of the<br/>newest file: may have it?"}
   F -- yes --> READ["read that file"]
   READ -- "found" --> HIT["value"]
   READ -- "not there" --> NEXT["next older file"]

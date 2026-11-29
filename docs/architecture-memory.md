@@ -20,7 +20,7 @@ first (details under [Node](#node)):
 
 ```mermaid
 flowchart TD
-  T["every 250 ms: sample the free memory"] --> Awhat changed?
+  T["every 250 ms: sample the free memory"] --> A{"what changed?"}
   A -- "free for 2 s, nothing pushes back,<br/>enough pages left" --> G["start one more worker<br/>(up to the configured number)"]
   A -- "less memory the build may use" --> B["lower each worker's budget<br/>(after its current batch)"]
   A -- "memory gets low" --> C["budgets = the workers' heaps<br/>(they drop their caches)"]
