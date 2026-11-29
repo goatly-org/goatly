@@ -761,6 +761,18 @@ are ignored with a warning.
   between builds (see API compatibility).
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
+- **`public/webpack.stats.json`** is written for plugins that read it after the build, with two of
+  the fields of Gatsby's: `assetsByChunkName` and `namedChunkGroups` list the files of the client
+  entry (`app`) and of each page component (by its component chunk name), relative to `public/`.
+  Besides the JS and CSS that webpack lists, they include the images and fonts the code imports,
+  which Vite writes to `public/assets/` (`vite.build.assetsDir`) next to the chunks (Gatsby:
+  `public/static/`). With it, gatsby-plugin-netlify works unchanged (tested: `headers`,
+  `allPageHeaders`, the security and caching headers, `transformHeaders`, `createRedirect` and
+  client-only route rewrites in `_redirects`, and the site's own `static/_redirects`): its
+  `_headers` give each listed file immutable caching headers. Chunks that are only loaded with
+  `import()` are not listed, as in Gatsby; for those, add `"/assets/*": ["Cache-Control: public,
+  max-age=31536000, immutable"]` to its `headers` (every file there is content-hashed). A `Link` header in its options can point at a file of `static/`,
+  not at a bundle by its unhashed name (`</app.js>`): the plugin finds those through a webpack plugin.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -776,9 +788,9 @@ are ignored with a warning.
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
   imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
   the copy.
-- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
-  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
-  `sw.js` and `registerServiceWorker`.
+- `gatsby-plugin-offline`: it needs webpack's chunks (`webpack-runtime`, `app-*.js`), so the build
+  stops and explains how to remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep
+  offline support with your own `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and

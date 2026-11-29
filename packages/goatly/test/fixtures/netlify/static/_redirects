@@ -1,0 +1,2 @@
+# rules of the site itself (static/), which gatsby-plugin-netlify keeps
+/blog/*  https://blog.example.com/:splat  301

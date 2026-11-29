@@ -166,7 +166,7 @@ describe("unsupported Gatsby features", () => {
     freshState()
     const dir = tmp()
     await expect(loadSitePlugins(dir, ["gatsby-plugin-offline"])).rejects.toThrow(
-      /"gatsby-plugin-offline" is not supported.*webpack\.stats\.json[\s\S]*gatsby-plugin-remove-serviceworker[\s\S]*registerServiceWorker/,
+      /"gatsby-plugin-offline" is not supported.*webpack-runtime[\s\S]*gatsby-plugin-remove-serviceworker[\s\S]*registerServiceWorker/,
     )
     await expect(
       loadSitePlugins(dir, [{ resolve: "gatsby-plugin-offline", options: {} }]),

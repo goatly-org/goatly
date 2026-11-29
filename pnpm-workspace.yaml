@@ -17,6 +17,15 @@ peerDependencyRules:
   allowedVersions:
     "@vitejs/plugin-react>oxc-transform-react": ">=0.158.0 <1"
 
+# gatsby-plugin-netlify (test/fixtures/netlify) depends on webpack-assets-manifest, a webpack plugin
+# that it only hands to setWebpackConfig. Loading it doesn't load webpack, so its webpack peer is
+# made optional: else pnpm installs webpack, whose terser then becomes a peer of every vite here.
+packageExtensions:
+  webpack-assets-manifest:
+    peerDependenciesMeta:
+      webpack:
+        optional: true
+
 # Dependency install scripts. lmdb and msgpackr-extract only compile from source when none of their
 # prebuilt platform packages (optional dependencies) matches, so they don't run. pnpm 11 fails the
 # install on dependencies with install scripts that are not listed here.

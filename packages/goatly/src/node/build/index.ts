@@ -283,11 +283,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const prepareRender = () => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
+    const resolver = new AssetResolver(manifest, program.directory, base)
+    const pageComponents = getPageComponents()
     fs.writeFileSync(
       path.join(publicDir, "chunk-map.json"),
-      JSON.stringify(
-        new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
-      ),
+      JSON.stringify(resolver.chunkMap(pageComponents)),
+    )
+    // what plugins read of webpack's stats after the build (gatsby-plugin-netlify's caching headers)
+    fs.writeFileSync(
+      path.join(publicDir, "webpack.stats.json"),
+      JSON.stringify(resolver.webpackStats(pageComponents)),
     )
     const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
