@@ -1,0 +1,145 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+// Completed jobs are kept between builds (actions/job-store.ts): each "process" below gets fresh
+// modules (no in-memory state) on the same .cache.
+describe.each(["single", "partitioned"] as const)("createJobV2 across builds (%s)", (layout) => {
+  let dir: string
+  let cacheDir: string
+  let input: string
+  let outputDir: string
+  let calls: string
+  let current: Awaited<ReturnType<typeof start>> | undefined
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-jobs-"))
+    cacheDir = path.join(dir, ".cache")
+    input = path.join(dir, "image.png")
+    outputDir = path.join(dir, "public", "static", "abc")
+    calls = path.join(dir, "calls.txt")
+    fs.writeFileSync(input, "pixels")
+    fs.mkdirSync(path.join(dir, "plugin"))
+    fs.writeFileSync(
+      path.join(dir, "plugin", "gatsby-worker.js"),
+      `const fs = require("node:fs")
+const path = require("node:path")
+exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
+  fs.appendFileSync(args.calls, "x")
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.writeFileSync(path.join(outputDir, "out.png"), fs.readFileSync(inputPaths[0].path))
+  return { width: args.width, digest: inputPaths[0].contentDigest }
+}
+`,
+    )
+  })
+  afterEach(async () => {
+    await current?.stop()
+    current = undefined
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  async function start() {
+    vi.resetModules()
+    const cache = await import("../src/node/cache")
+    cache.setCacheLayout(layout)
+    cache.setCacheRoot(cacheDir)
+    cache.startCacheRun()
+    const { store } = await import("../src/node/redux")
+    store.getState().flattenedPlugins.push({
+      name: "test-plugin",
+      version: "1.0.0",
+      resolve: path.join(dir, "plugin"),
+      gatsbyWorkerPath: path.join(dir, "plugin", "gatsby-worker.js"),
+    } as any)
+    const jobs = await import("../src/node/actions/jobs")
+    const jobStore = await import("../src/node/actions/job-store")
+    const pruned = await jobStore.pruneCompletedJobs()
+    let stopped = false
+    return {
+      pruned,
+      run: (width = 100) =>
+        jobs.createJobV2(
+          { name: "IMAGE_PROCESSING", inputPaths: [input], outputDir, args: { width, calls } },
+          { name: "test-plugin" },
+        ),
+      /** the end of the build: its cache writes become permanent with its nodes (`commit`) */
+      async stop(commit = true) {
+        if (stopped) return
+        stopped = true
+        await jobs.waitUntilAllJobsComplete()
+        if (commit) await cache.commitCacheRun()
+        else cache.persistCaches()
+        cache.closeCaches()
+      },
+    }
+  }
+
+  /** a build: runs the job, returns its result */
+  async function build(width?: number) {
+    current = await start()
+    const result = await current.run(width)
+    await current.stop()
+    return result
+  }
+  const callCount = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").length : 0)
+
+  it("reuses a job completed in an earlier build", async () => {
+    const first = await build()
+    expect(callCount()).toBe(1)
+    expect(await build()).toEqual(first)
+    expect(callCount()).toBe(1)
+  })
+
+  it("runs the job again when its output directory is gone", async () => {
+    await build()
+    fs.rmSync(outputDir, { recursive: true })
+    await build()
+    expect(callCount()).toBe(2)
+    expect(fs.existsSync(path.join(outputDir, "out.png"))).toBe(true)
+  })
+
+  it("runs the job again when an input's content changed, not when it was only touched", async () => {
+    await build()
+    const later = new Date(Date.now() + 5000)
+    fs.utimesSync(input, later, later)
+    await build()
+    expect(callCount()).toBe(1)
+    fs.writeFileSync(input, "other pixels")
+    const changed = await build()
+    expect(callCount()).toBe(2)
+    expect(fs.readFileSync(path.join(outputDir, "out.png"), "utf8")).toBe("other pixels")
+    // (the changed job's record replaced the earlier one)
+    expect(await build()).toEqual(changed)
+    expect(callCount()).toBe(2)
+  })
+
+  it("does not reuse a record the build that wrote it did not commit", async () => {
+    current = await start()
+    await current.run()
+    await current.stop(false)
+    await build()
+    expect(callCount()).toBe(2)
+  })
+
+  it("runs a job once per build for the same digest", async () => {
+    current = await start()
+    const results = await Promise.all([current.run(), current.run()])
+    expect(results[0]).toEqual(results[1])
+    expect(callCount()).toBe(1)
+  })
+
+  it("deletes the records of jobs whose inputs are gone", async () => {
+    await build()
+    await build(200)
+    expect(callCount()).toBe(2)
+    fs.rmSync(input)
+    current = await start()
+    expect(current.pruned).toBe(2)
+    await current.stop()
+    fs.writeFileSync(input, "pixels")
+    await build()
+    expect(callCount()).toBe(3)
+  })
+})

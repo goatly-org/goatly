@@ -7,6 +7,7 @@ import type { RendererDescriptor } from "../renderer"
 import type { CacheLayout } from "../cache-layout"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
+import type { JobIndexEntry } from "../actions/job-store"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -141,8 +142,10 @@ export type FromWorker =
       deferred: string[]
       /** SitePage nodes were read in this worker (so far) */
       sitePagesRead: boolean
+      /** the completed jobs this worker recorded or reused since its last message (job-store.ts) */
+      jobs?: JobIndexEntry[]
     }
-  | { type: "finished"; id: number; timings: WorkerTimings }
+  | { type: "finished"; id: number; timings: WorkerTimings; jobs?: JobIndexEntry[] }
 
 /**
  * Query worker (parallel query running): loads the datastore (e.g. the logfile store's index), runs
@@ -171,6 +174,8 @@ async function main(data: QueryWorkerData) {
     const { createRenderer } = await import("./render-worker")
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
+    const { waitUntilAllJobsComplete } = await import("../actions/jobs")
+    const { takeReportedJobs } = await import("../actions/job-store")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
@@ -498,6 +503,7 @@ async function main(data: QueryWorkerData) {
         render: emptyResult(),
         deferred: [],
         sitePagesRead: sitePageNodesWereRead(),
+        jobs: takeReportedJobs(),
         ...result,
       } satisfies FromWorker)
     const outputOf = (out: QueryOutput) => ({
@@ -593,6 +599,8 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         // (no more batches: its buffers in the shared memory are freed now)
         wasm?.detach()
+        // (the jobs the queries started, e.g. image processing: their records are saved, too)
+        await waitUntilAllJobsComplete()
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
         finishCaches()
@@ -600,7 +608,12 @@ async function main(data: QueryWorkerData) {
           reporter.verbose(
             `query worker ${data.workerId} dropped its caches ${guard.releases} time(s): its heap was full${budget() ? ` (budget ${data.heapBudgetMb && data.heapBudgetMb !== budget() ? `${data.heapBudgetMb} → ` : ""}${budget()} MB)` : ""}`,
           )
-        port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
+        port.postMessage({
+          type: "finished",
+          id: msg.id,
+          timings,
+          jobs: takeReportedJobs(),
+        } satisfies FromWorker)
       }
     }
 
@@ -616,7 +629,12 @@ async function main(data: QueryWorkerData) {
           }
           reply(msg.id, { render: { ...emptyResult(), errors: [error] } })
           if (msg.type === "finish")
-            port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
+            port.postMessage({
+              type: "finished",
+              id: msg.id,
+              timings,
+              jobs: takeReportedJobs(),
+            } satisfies FromWorker)
         }),
       )
     })

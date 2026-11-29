@@ -44,6 +44,7 @@ import {
 import type { TypeMetadata } from "./schema/infer"
 import { clearQueryEngineCaches } from "./schema/query-engine"
 import { deleteNode } from "./actions"
+import { pruneCompletedJobs } from "./actions/job-store"
 import {
   sitePageNodesCreated,
   startSitePageNodes,
@@ -553,6 +554,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // versions or a previous Gatsby build – would be extracted too (and conflict).
   fs.rmSync(path.join(cacheDir, "fragments"), { recursive: true, force: true })
   fs.mkdirSync(path.join(cacheDir, "fragments"), { recursive: true })
+  // (the completed jobs of earlier builds are kept: those whose files are gone are not)
+  const prunedJobs = await pruneCompletedJobs()
+  if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
   activity.end()
 
   // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read

@@ -570,6 +570,13 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
+output directory and input file contents resolves with its earlier result without running again
+(e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
+directory still exists. Inputs are compared by content, so a file that was only touched is not
+processed again. The records live in the plugin cache, in both cache layouts: they are deleted
+with it (changed plugins, config or gatsby-node, `gatsby clean`), and those whose inputs or output
+directory are gone are dropped at the next start.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
