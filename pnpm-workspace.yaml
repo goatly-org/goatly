@@ -7,9 +7,15 @@ packages:
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
 # "gatsby" is goatly 0.1.1.
+#
+# @vitejs/plugin-react only loads its optional peer oxc-transform-react for `react({ compiler: true })`,
+# which goatly doesn't use: goatly runs React Compiler itself (src/node/vite/react-compiler.ts) and
+# needs oxc-transform-react 0.158+, above plugin-react 6.3.0's range (>=0.152.0 <0.157.0).
 peerDependencyRules:
   allowAny:
     - gatsby
+  allowedVersions:
+    "@vitejs/plugin-react>oxc-transform-react": ">=0.158.0 <1"
 
 # Dependency install scripts. lmdb and msgpackr-extract only compile from source when none of their
 # prebuilt platform packages (optional dependencies) matches, so they don't run. pnpm 11 fails the
