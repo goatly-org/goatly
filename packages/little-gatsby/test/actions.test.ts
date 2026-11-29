@@ -177,7 +177,10 @@ describe("actions", () => {
       expect(pages.get(`/ok/${"b".repeat(255)}/`)).toBeDefined()
       expect(warnings).toHaveLength(2)
       expect(warnings[0]).toBe(
-        `Page path too long for a file name (segment of 300 bytes, max. 255): "/blog/${long}/" is shortened to "${truncated}"`,
+        `Page path too long for a file name (segment of 300 ${
+          // macOS and Windows file systems count UTF-16 code units, others bytes
+          process.platform === "darwin" || process.platform === "win32" ? "characters" : "bytes"
+        }, max. 255): "/blog/${long}/" is shortened to "${truncated}"`,
       )
       // (created again: the same page)
       createPage({ path: `/blog/${long}/`, component, context: { n: 2 } })

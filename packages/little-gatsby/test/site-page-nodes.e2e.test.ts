@@ -4,7 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput } from "./e2e-helpers"
+import { pipeStdio, stopProcess, waitForOutput } from "./e2e-helpers"
+import { slash } from "../src/node/utils/paths"
 
 /**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
@@ -187,7 +188,7 @@ function readTree(root: string): Record<string, string> {
   for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue
     const file = path.join(entry.parentPath, entry.name)
-    files[path.relative(root, file)] = fs.readFileSync(file, "utf8")
+    files[slash(path.relative(root, file))] = fs.readFileSync(file, "utf8")
   }
   return files
 }
@@ -334,7 +335,7 @@ async function develop(dir: string, env: Record<string, string> = {}) {
   const port = await freePort()
   const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
     cwd: dir,
-    stdio: "pipe",
+    stdio: pipeStdio,
     env: { ...cleanEnv(), LITTLE_GATSBY_VERBOSE: "1", ...env },
   })
   let out = ""

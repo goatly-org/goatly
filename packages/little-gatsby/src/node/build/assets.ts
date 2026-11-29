@@ -27,6 +27,31 @@ export function readManifest(publicDir: string): Manifest {
   return manifest
 }
 
+/**
+ * The manifest without its keys (source paths, relative to the project root, so for modules
+ * outside it, like little-gatsby's client entry, they depend on where the project is): its chunks
+ * by output file (content-hashed), with what they import as output files too. What the build hash
+ * is computed from, so that the same output gives the same hash wherever the site is built (on
+ * Windows the paths across drives differ even more, e.g. a temp dir on C: and the package on D:).
+ */
+export function manifestFingerprint(manifest: Manifest): string {
+  const file = (key: string) => manifest[key]?.file ?? key
+  const chunks = Object.values(manifest).map((c) =>
+    JSON.stringify({
+      file: c.file,
+      name: c.name,
+      isEntry: c.isEntry,
+      isDynamicEntry: c.isDynamicEntry,
+      imports: c.imports?.map(file),
+      dynamicImports: c.dynamicImports?.map(file),
+      css: c.css,
+      assets: c.assets,
+    }),
+  )
+  // (sorted: the order of the keys is that of the source paths)
+  return `[${chunks.sort().join(",")}]`
+}
+
 /** entries of AssetResolver's cache (MDX pages have a component path each: bounded) */
 const CACHE_ENTRIES = 1000
 

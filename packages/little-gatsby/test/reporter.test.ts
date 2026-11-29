@@ -1,6 +1,7 @@
 import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { PassThrough, Writable } from "node:stream"
+import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import winston from "winston"
@@ -475,7 +476,7 @@ describe("worker threads", () => {
     reporter.receiveWorkerOutput()
     const reporterModule = path.resolve(import.meta.dirname, "../dist/node/reporter.js")
     const worker = new Worker(
-      `import(${JSON.stringify(reporterModule)}).then(({ reporter }) => {
+      `import(${JSON.stringify(pathToFileURL(reporterModule).href)}).then(({ reporter }) => {
         reporter.info("from worker")
         reporter.verbose("worker details")
         reporter.error({ id: "1", context: { sourceMessage: "worker error" } })

@@ -678,6 +678,13 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
       handlers.set(signal, handler)
       process.on(signal, handler)
     }
+  // Windows can't deliver signals to another process (kill() terminates it there): a parent with
+  // an IPC channel can send { type: "little-gatsby:signal", signal: "SIGINT" } instead
+  const onMessage = (message: unknown) => {
+    const { type, signal } = (message ?? {}) as { type?: unknown; signal?: unknown }
+    if (type === "little-gatsby:signal" && typeof signal === "string") handlers.get(signal)?.()
+  }
+  if (cli.signals && process.send) process.on("message", onMessage)
   try {
     return await command.run(ctx)
   } catch (error) {
@@ -697,5 +704,6 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
     return EXIT.PROBLEM
   } finally {
     for (const [signal, handler] of handlers) process.off(signal, handler)
+    process.off("message", onMessage)
   }
 }

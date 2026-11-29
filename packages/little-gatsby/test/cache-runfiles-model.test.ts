@@ -165,10 +165,12 @@ describe("partitioned plugin cache: randomized model", () => {
           overlay.applyTo(committed)
           overlay = new Overlay()
         } else if (r < 0.87) {
-          // killed after the write-behind wrote its writes: nothing is committed (left open)
+          // killed after the write-behind wrote its writes: nothing is committed (the OS closes
+          // its files)
           log.push("kill")
           endWorker()
           main.persistCaches()
+          main.abandonCaches()
           main = await proc()
           main.startCacheRun()
           overlay = new Overlay()

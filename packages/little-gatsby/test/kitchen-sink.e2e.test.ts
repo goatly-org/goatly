@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, pipeStdio, sendSignal, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
@@ -12,12 +12,12 @@ const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8"
 async function developSession(port: number, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
     cwd: site,
-    stdio: "pipe",
+    stdio: pipeStdio,
     env: { ...process.env, ...env },
   })
   const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
   await waitForOutput(child, "/___graphql", "dev server")
-  child.kill("SIGTERM")
+  sendSignal(child, "SIGTERM")
   return exited
 }
 
@@ -556,7 +556,7 @@ describe("e2e: kitchen sink in develop", () => {
   beforeAll(async () => {
     child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
       cwd: site,
-      stdio: "pipe",
+      stdio: pipeStdio,
     })
     await waitForOutput(child, "/___graphql", "dev server")
   })

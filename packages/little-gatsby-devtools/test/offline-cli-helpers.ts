@@ -46,13 +46,19 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv
 }
 
-/** the environment of a spawned CLI: HOME, TMPDIR and devframe's instances below `home` */
+/**
+ * the environment of a spawned CLI: HOME, TMPDIR and devframe's instances below `home` (on
+ * Windows, os.homedir() reads USERPROFILE and os.tmpdir() TEMP / TMP: they are set, too)
+ */
 export function cliEnv(home: string | undefined, env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...process.env, ...env }
   if (home) {
     fs.mkdirSync(path.join(home, "tmp"), { recursive: true })
     out.HOME = home
+    out.USERPROFILE = home
     out.TMPDIR = path.join(home, "tmp")
+    out.TEMP = path.join(home, "tmp")
+    out.TMP = path.join(home, "tmp")
     out.DEVFRAME_INSTANCES_DIR = path.join(home, "instances")
   }
   return out

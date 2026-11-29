@@ -6,7 +6,14 @@ import { stripVTControlCharacters } from "node:util"
 import { connectDevframe, type DevframeRpcClient } from "devframe/client"
 import type { DatastoreRpc } from "../src/protocol"
 
-export { chromium, newPage, stopProcess } from "../../little-gatsby/test/e2e-helpers"
+export {
+  chromium,
+  ipcSignals,
+  newPage,
+  pipeStdio,
+  sendSignal,
+  stopProcess,
+} from "../../little-gatsby/test/e2e-helpers"
 
 /** this package */
 export const pkgDir = path.resolve(import.meta.dirname, "..")
