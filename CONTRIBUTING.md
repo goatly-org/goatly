@@ -31,6 +31,37 @@ deleting or renaming files another handle holds open – see `src/node/utils/fs-
 
 ## Publishing
 
+The packages are published from GitHub Actions with
+[npm trusted publishing](https://docs.npmjs.com/trusted-publishers): the
+[Publish workflow](.github/workflows/publish.yml) (run it from the Actions tab, on the default
+branch) gets a short-lived npm token through OIDC, so no npm token is stored anywhere. Each package
+on npmjs.com trusts `goatly-org/goatly` and the workflow file `publish.yml` (Settings, Trusted
+publishing): keep that file name, and keep `repository` in the packages' `package.json` (npm checks
+it against the repository the provenance names once this repository is public).
+
+For now the workflow only publishes `0.0.0` of each package in `packages/`: an empty placeholder
+that reserves the name ([`scripts/npm-reserve.mjs`](scripts/npm-reserve.mjs)).
+
+### Reserving the name of a new package
+
+npm only adds a trusted publisher to a package that is already on npm, so a new package's first
+version comes from a maintainer's machine. With npm 11.15.0 or later, logged in (`npm login`) to an
+npm account with two-factor authentication:
+
+```bash
+node scripts/npm-reserve.mjs bootstrap --dry-run  # what it would do
+node scripts/npm-reserve.mjs bootstrap
+```
+
+For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
+makes the package trust `publish.yml` (`npm trust github`, which asks for 2FA: npm offers to skip it
+for 5 minutes). Then, **within 2 days** (npm expires a trusted publisher that hasn't published by
+then), run the Publish workflow: it publishes `0.0.0` of each package through trusted publishing,
+which validates the trusted publisher. After that, on npmjs.com, set each package's Publishing access
+to "Require two-factor authentication and disallow tokens".
+
+### Releases
+
 `goatly` depends on `goatly-wasm` (`workspace:*`, which `pnpm publish` turns into
 the exact version), so the two are published together, at matching versions:
 
