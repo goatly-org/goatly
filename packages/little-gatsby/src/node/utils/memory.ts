@@ -291,10 +291,18 @@ export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): 
   return `That is about as much as a worker thread gets here: the page, or code that runs for it, needs too much memory (e.g. a very large query result, or an endless loop). LITTLE_GATSBY_WORKER_HEAP_MB=<MB> sets the heap limit of worker threads.${mainThread}`
 }
 
+/**
+ * what a query worker needs (MB) when its page queries run in WASM, until it reports what it uses
+ * (see memory-governor.ts): the nodes are in the main thread's shared store, a worker's heap holds
+ * its renderer and its pages' results – measured 35–80 MB of heap (20k–100k pages, ~140 MB at
+ * 400k) and ~90 MB of RSS per worker (100k pages); 1.25 × 140 + 32 MB rounded up
+ */
+export const WASM_QUERY_WORKER_MB = 256
+
 export interface QueryWorkerPlan {
   /** query workers that fit into memory (0 or 1: run queries in the main thread) */
   count: number
-  /** estimated memory of one query worker (MB) */
+  /** estimated memory of one query worker (MB) whose page queries run in JS */
   perWorkerMb: number
   /** heap limits of the workers */
   heap: WorkerHeap

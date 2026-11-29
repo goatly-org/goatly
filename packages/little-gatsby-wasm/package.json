@@ -1,0 +1,33 @@
+{
+  "name": "little-gatsby-wasm",
+  "version": "0.1.0",
+  "description": "The Rust/WebAssembly side of little-gatsby's page queries: lg-data.wasm (a sealed node store in one shared memory that runs batches of lowered page queries) and its loader",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "types",
+    "README.md"
+  ],
+  "type": "module",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./lg-data.wasm": "./dist/lg-data.wasm",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown && node scripts/build-wasm.mjs",
+    "prepack": "node scripts/build-wasm.mjs --check",
+    "test:crate": "cargo test --locked --manifest-path crate/Cargo.toml",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "devDependencies": {
+    "tsdown": "^0.23.7"
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}
