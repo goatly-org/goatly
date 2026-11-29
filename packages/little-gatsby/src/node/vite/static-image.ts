@@ -85,7 +85,14 @@ export function staticImagePlugin(options: { pluginFile: string; cacheDir: strin
           }, 50),
         )
       })
-      server.httpServer?.once("close", () => watcher.close())
+      // (no httpServer in middleware mode: closed with the Vite server)
+      const close = server.close.bind(server)
+      server.close = async () => {
+        watcher.close()
+        for (const timer of timers.values()) clearTimeout(timer)
+        timers.clear()
+        return close()
+      }
     },
     transform: {
       filter: { id: /\.(m?[jt]sx?|[mc]ts|cjs)(\?|$)/, code: "StaticImage" },

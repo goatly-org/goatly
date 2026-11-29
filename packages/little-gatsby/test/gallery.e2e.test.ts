@@ -12,6 +12,7 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const PORT = 9391
+const DEV_PORT = 9392
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const PAGES = ["index.html", "about/index.html", "photos/sea/index.html"]
 
@@ -78,18 +79,21 @@ describe("e2e: the gallery example (gatsby-plugin-image, gatsby-plugin-sharp, ga
 
   describe("build with query workers", () => {
     // the photo pages' queries run in worker threads, which create the image jobs there
+    let output = ""
     beforeAll(() => {
-      build({ LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1", LITTLE_GATSBY_WORKERS: "2" })
+      output = build({ LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1", LITTLE_GATSBY_WORKERS: "2" })
     })
 
     it("waits for the jobs the workers created", () => {
+      expect(output).toMatch(/run page queries and build static HTML .* - 2 workers, 6 queries/)
       expect(staticFiles().missing).toEqual([])
     })
   })
 
-  describe.skipIf(!chromium)("in the browser", () => {
+  describe("gatsby serve", () => {
     let child: ChildProcess | undefined
     beforeAll(async () => {
+      fs.writeFileSync(path.join(site, "public/.secret"), "secret")
       child = spawn(process.execPath, [bin, "serve", "-p", String(PORT)], {
         cwd: site,
         stdio: "pipe",
@@ -98,35 +102,69 @@ describe("e2e: the gallery example (gatsby-plugin-image, gatsby-plugin-sharp, ga
     })
     afterAll(() => stopProcess(child))
 
-    it("shows the images after hydration and after client-side navigation", async () => {
-      const browser = await chromium.launch()
-      try {
-        const { page, errors } = await newPage(browser)
-        // the main images that loaded and faded in
-        const shown = () =>
-          page.$$eval(
-            "img[data-main-image]",
-            (imgs: HTMLImageElement[]) =>
-              imgs.filter(
-                (img) =>
-                  img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity === "1",
-              ).length,
-          )
-        await page.goto(`http://localhost:${PORT}/`)
-        await expect.poll(shown).toBe(5)
-        await page.evaluate(() => ((window as any).__notReloaded = true))
-        await page.click('a[href="/photos/dusk/"]')
-        await page.waitForURL("**/photos/dusk/")
-        await expect.poll(shown).toBe(1)
-        await page.click('a[href="/"]')
-        await page.click('a[href="/about/"]')
-        await page.waitForURL("**/about/")
-        await expect.poll(shown).toBe(1)
-        expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(true)
-        expect(errors).toEqual([])
-      } finally {
-        await browser.close()
-      }
+    it("serves no dot files (like express.static)", async () => {
+      expect((await fetch(`http://localhost:${PORT}/.secret`)).status).toBe(404)
+    })
+
+    it.skipIf(!chromium)(
+      "shows the images after hydration and after client-side navigation",
+      async () => {
+        const browser = await chromium.launch()
+        try {
+          const { page, errors } = await newPage(browser)
+          // the main images that loaded and faded in
+          const shown = () =>
+            page.$$eval(
+              "img[data-main-image]",
+              (imgs: HTMLImageElement[]) =>
+                imgs.filter(
+                  (img) =>
+                    img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity === "1",
+                ).length,
+            )
+          await page.goto(`http://localhost:${PORT}/`)
+          await expect.poll(shown).toBe(5)
+          await page.evaluate(() => ((window as any).__notReloaded = true))
+          await page.click('a[href="/photos/dusk/"]')
+          await page.waitForURL("**/photos/dusk/")
+          await expect.poll(shown).toBe(1)
+          await page.click('a[href="/"]')
+          await page.click('a[href="/about/"]')
+          await page.waitForURL("**/about/")
+          await expect.poll(shown).toBe(1)
+          expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(true)
+          expect(errors).toEqual([])
+        } finally {
+          await browser.close()
+        }
+      },
+    )
+  })
+
+  describe("develop", () => {
+    let child: ChildProcess | undefined
+    beforeAll(async () => {
+      fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+      fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+      child = spawn(process.execPath, [bin, "develop", "-p", String(DEV_PORT)], {
+        cwd: site,
+        stdio: "pipe",
+        // (gatsby-plugin-sharp processes images eagerly on CI otherwise)
+        env: { ...process.env, GATSBY_ENABLE_LAZY_IMAGES_IN_CI: "1" },
+      })
+      await waitForOutput(child, "/___graphql", "dev server")
+    })
+    afterAll(() => stopProcess(child))
+
+    it("processes an image of a page query when the browser requests it (gatsby-plugin-sharp)", async () => {
+      const html = await (await fetch(`http://localhost:${DEV_PORT}/`)).text()
+      const url = html.match(/<source type="image\/avif" data-srcset="(\/static\/[^" ]+)/)![1]!
+      // not processed before it is requested
+      expect(fs.existsSync(path.join(site, "public", url))).toBe(false)
+      const res = await fetch(`http://localhost:${DEV_PORT}${url}`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get("content-type")).toBe("image/avif")
+      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0)
     })
   })
 })

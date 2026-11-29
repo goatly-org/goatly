@@ -426,10 +426,21 @@ export async function develop(options: DevelopOptions) {
   if (typeof config.developMiddleware === "function") config.developMiddleware(app)
   const servePublicFiles = publicFiles(store.getState().program.publicDir)
   // public/static (processed images, copied files) before Vite, whose publicDir static/ makes it
-  // warn about every /static/… URL ("Files in the public directory are served at the root path")
-  app.use((req: any, res: any, next: any) =>
-    (req.url ?? "").startsWith("/static/") ? servePublicFiles(req, res, next) : next(),
-  )
+  // warn about every /static/… URL ("Files in the public directory are served at the root path").
+  // A file of the site's own static/static/ is Vite's to serve (public/ may hold an older copy of
+  // it from a build)
+  const siteStatic = path.join(directory, "static")
+  app.use((req: any, res: any, next: any) => {
+    const url: string = req.url ?? ""
+    if (!url.startsWith("/static/")) return next()
+    let pathname = url.split("?")[0]!
+    try {
+      pathname = decodeURIComponent(pathname)
+    } catch {}
+    const own = path.join(siteStatic, pathname)
+    if (own.startsWith(`${siteStatic}${path.sep}`) && fs.existsSync(own)) return next()
+    servePublicFiles(req, res, next)
+  })
   app.use(vite.middlewares)
   app.use(servePublicFiles)
   app.use(async (req: any, res: any, next: any) => {

@@ -920,6 +920,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       )
     )
   }
+  // like Gatsby: the jobs of the page queries (e.g. gatsby-plugin-sharp's images) are done before
+  // onPostBuild, whose plugins read public/ (service worker precache lists, compression), and
+  // before the state records the queries as done (a build stopped meanwhile would leave images
+  // that no later build creates: the queries that create their jobs wouldn't run again)
+  if (hasPendingJobs()) {
+    const jobs = reporter.activityTimer("Waiting for jobs to finish")
+    jobs.start()
+    await waitUntilAllJobsComplete()
+    jobs.end()
+  }
+
   const stateKept = keepState()
   if (stateKept) reporter.verbose("build state unchanged but for node digests – not written again")
   else buildState.writeHtml(nextState)
@@ -949,15 +960,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   })
 
   segments.until("finalize")
-
-  // like Gatsby: the jobs of the page queries (e.g. gatsby-plugin-sharp's images) are done before
-  // onPostBuild, whose plugins read public/ (service worker precache lists, compression)
-  if (hasPendingJobs()) {
-    const jobs = reporter.activityTimer("Waiting for jobs to finish")
-    jobs.start()
-    await waitUntilAllJobsComplete()
-    jobs.end()
-  }
 
   const post = reporter.activityTimer("onPostBuild")
   post.start()

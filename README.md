@@ -933,7 +933,8 @@ are ignored with a warning.
   in query workers, are finished before `onPostBuild`, like Gatsby. `process.env.gatsby_executing_command`
   is set as gatsby-cli sets it, so gatsby-plugin-sharp processes images on their first request in
   develop. Completed jobs are not kept between builds: a page query that runs again processes its
-  images again.
+  images again. Query workers don't share their jobs: an image that queries in two workers request
+  with the same arguments is processed in both.
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).

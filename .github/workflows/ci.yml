@@ -53,7 +53,13 @@ jobs:
         run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
       - name: Build the gallery example (gatsby-plugin-image, sharp) with Bun
         working-directory: examples/gallery
-        run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+        run: |
+          bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+          # every image the pages reference was written, and every StaticImage got its data
+          ! grep -rq "No data found for image" public --include=*.html
+          for url in $(grep -oh '/static/[^" ,&)<]*' public/index.html public/about/index.html public/photos/*/index.html | sort -u); do
+            test -s "public$url" || { echo "missing: $url"; exit 1; }
+          done
       - name: Build the gatsby-plugin-manifest fixture with Bun
         working-directory: packages/little-gatsby/test/fixtures/manifest
         run: bun --bun ../../../bin/little-gatsby.js build
