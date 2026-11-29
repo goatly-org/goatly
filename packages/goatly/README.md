@@ -704,7 +704,7 @@ are ignored with a warning.
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
+- **Babel APIs** are accepted and have no effect, except for these plugins, which goatly replaces:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
     generate the same class names.
@@ -715,6 +715,22 @@ are ignored with a warning.
     own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
     files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
     changed `StaticImage` or a changed source image gets its new images on the next hot update.
+  - `@emotion/babel-plugin` and `@emotion/babel-preset-css-prop` (from `gatsby-plugin-emotion`):
+    `@emotion/react` becomes the JSX import source when gatsby-config sets no `jsxImportSource`, so
+    the `css` prop works in every file without a pragma (with either `jsxRuntime`), and styled
+    components get the plugin's `target` class, which component selectors (`${Card} { … }`) need,
+    and in develop its `label` (per `autoLabel` and `labelFormat`). Only registrations through
+    `setBabelPlugin`/`setBabelPreset` count: with emotion in a `.babelrc`, set
+    `jsxImportSource: "@emotion/react"` in gatsby-config.
+- **`@jsx` pragmas** (`/** @jsx jsx */`, e.g. with theme-ui's or emotion's `jsx`) switch their file to
+  the classic JSX runtime, as with Gatsby's default `jsxRuntime`: goatly's default is the automatic
+  one, which would ignore the pragma.
+- **Component shadowing of plugins** (not themes, see Not supported): a file in `src/<plugin name>/`
+  replaces the file at the same path in the plugin's `src/` (with any extension), and can import the
+  file it replaces. gatsby-plugin-theme-ui reads the site's theme this way
+  (`src/gatsby-plugin-theme-ui/index.js`). A new shadowing directory takes effect after a restart of
+  develop. Tested with gatsby-plugin-theme-ui and gatsby-plugin-emotion (`test/theme-ui.e2e.test.ts`,
+  `test/emotion.e2e.test.ts`).
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the

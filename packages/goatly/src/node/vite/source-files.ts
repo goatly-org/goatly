@@ -12,7 +12,7 @@ const isWindows = process.platform === "win32"
  * fs.realpathSync.native expands them (C:/Users/runneradmin), and Vite resolves with either (the JS
  * one until `net use` has answered, then the native one), so both forms are returned there.
  */
-function realDirs(dir: string): string[] {
+export function realDirs(dir: string): string[] {
   let real: string
   try {
     real = slash(fs.realpathSync(dir))
@@ -29,7 +29,7 @@ function realDirs(dir: string): string[] {
 }
 
 /** Windows paths are case-insensitive (NTFS), and their spelling can differ between sources */
-const comparable = (p: string) => (isWindows ? p.toLowerCase() : p)
+export const comparable = (p: string) => (isWindows ? p.toLowerCase() : p)
 
 /**
  * Directories of the site's plugins that are installed in node_modules: slashed real paths, like the
