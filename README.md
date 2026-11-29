@@ -912,11 +912,15 @@ are ignored with a warning.
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
-  the site and their gatsby-browser files share one copy), so their CommonJS modules are converted to
-  ESM, and the ES modules that import them get what webpack gives: `module.exports`' properties for
-  `import * as PropTypes from "prop-types"` and for named imports the converter can't see, and
-  `exports.default` for the default import of a module compiled from ESM (`__esModule`, e.g.
-  gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
+  the site and their gatsby-browser files share one copy) and doesn't discover what files in
+  node_modules import. So the CommonJS packages that a plugin's browser code imports (its
+  gatsby-browser file and its package entry, following relative imports, not gatsby-node) are
+  pre-bundled as nested `optimizeDeps.include` entries (`"gatsby-plugin-image > prop-types"`), with
+  Vite's interop. The plugins' own CommonJS files are converted to ESM by little-gatsby, and the ES
+  modules that import them get what webpack gives: `module.exports`' properties for `import * as ns`
+  and for named imports the converter can't see, and `exports.default` for the default import of a
+  module compiled from ESM (`__esModule`, e.g. gatsby-plugin-manifest's gatsby-browser importing its
+  Babel-compiled helpers).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
