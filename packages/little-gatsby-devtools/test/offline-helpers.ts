@@ -5,6 +5,7 @@ import path from "node:path"
 import { afterAll, expect } from "vitest"
 import { LogFileDataStore } from "../../little-gatsby/src/node/datastore/logfile"
 import type { Node } from "../../little-gatsby/src/node/types"
+import { removeSite } from "../../little-gatsby/test/e2e-helpers"
 
 // Helpers of the offline tests: stores written by core's writer and snapshots of their files.
 
@@ -14,7 +15,7 @@ import type { Node } from "../../little-gatsby/src/node/types"
  */
 export function scratch(name: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `lg-devtools-test-${name}-`))
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeSite(root))
   let n = 0
   return { root, fresh: (base: string) => path.join(root, `${base}-${++n}`) }
 }

@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * 404 pages of site sections (gatsby-config `notFoundPages`) with a pathPrefix and trailingSlash
@@ -139,7 +139,7 @@ describe("e2e: notFoundPages (pathPrefix, trailingSlash never, i18n catch-all 40
     })
   })
   afterAll(() => {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) removeSite(dir)
   })
 
   describe("build", () => {

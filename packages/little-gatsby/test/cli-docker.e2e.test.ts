@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { removeSite } from "./e2e-helpers"
 
 const fixture = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
@@ -32,7 +33,7 @@ describe("e2e: gatsby build --docker", () => {
       filter: (src) => ![".cache", "public"].includes(path.relative(fixture, src)),
     })
   })
-  afterAll(() => fs.rmSync(site, { recursive: true, force: true }))
+  afterAll(() => removeSite(site))
 
   it("builds with the partitioned cache layout, and keeps the cache on the next --docker build", () => {
     build("--docker")

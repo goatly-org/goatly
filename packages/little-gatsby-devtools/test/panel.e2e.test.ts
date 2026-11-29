@@ -21,6 +21,7 @@ import {
   stopProcess,
   waitForDevelop,
   type PanelClient,
+  removeSite,
 } from "./e2e-helpers"
 import { hasBun } from "./offline-cli-helpers"
 
@@ -105,7 +106,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
   })
   afterAll(async () => {
     await stop()
-    fs.rmSync(site, { recursive: true, force: true })
+    removeSite(site)
   })
 
   it("serves DevTools, the panel and its connection descriptor", async () => {

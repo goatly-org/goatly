@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import { createRequire } from "node:module"
 import type { ChildProcess, StdioOptions } from "node:child_process"
 
@@ -68,4 +69,18 @@ export async function newPage(browser: any, options: { warnings?: boolean } = {}
   })
   page.on("pageerror", (e: Error) => errors.push(String(e)))
   return { page, errors }
+}
+
+/**
+ * Removes a test site. On Windows, a failure to remove it is ignored: a directory can't be removed
+ * there while the handles of a process that just exited (a build, develop or serve) are still being
+ * released, or while antivirus or the indexer briefly holds a file, and a temp directory left on
+ * the machine doesn't change a test's result. Elsewhere a failure fails the test.
+ */
+export function removeSite(dir: string) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch (e) {
+    if (process.platform !== "win32") throw e
+  }
 }

@@ -10,6 +10,7 @@ import {
   redactFixtureCopy,
   stopProcess,
   waitForOutput,
+  removeSite,
 } from "./e2e-helpers"
 
 /**
@@ -359,7 +360,7 @@ describe("effect order with Redact (little-gatsby's patch)", () => {
       })
     })
     afterAll(() => {
-      if (dir) fs.rmSync(dir, { recursive: true, force: true })
+      if (dir) removeSite(dir)
     })
 
     it("server-renders the page (effects do not run on the server)", () => {

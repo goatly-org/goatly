@@ -14,6 +14,7 @@ import {
   stopProcess,
   useRedactScript,
   waitForOutput,
+  removeSite,
 } from "./e2e-helpers"
 
 /**
@@ -104,7 +105,7 @@ console.log(JSON.stringify(out))
 `
   let out: Record<string, string>
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-redact-metadata-"))
-  afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  afterAll(() => removeSite(tmp))
   beforeAll(() => {
     const script = path.join(tmp, "render.mjs")
     fs.writeFileSync(script, SCRIPT)
@@ -500,7 +501,7 @@ describe("e2e: document metadata with Redact", () => {
     })
   })
   afterAll(() => {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) removeSite(dir)
   })
 
   it("puts the metadata of components into <head> in the static HTML", () => {
@@ -1095,7 +1096,7 @@ export default { renderer: redact() }
   afterAll(async () => {
     await browser?.close()
     await stopProcess(server)
-    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) removeSite(dir)
   })
 
   it("puts Helmet's tags into <head> in the static HTML", (ctx) => {

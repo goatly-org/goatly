@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { coreBin, redactFixtureCopy } from "./e2e-helpers"
+import { coreBin, redactFixtureCopy, removeSite } from "./e2e-helpers"
 
 /**
  * Render errors of pages rendered with Redact (little-gatsby's own test/ssr-errors.e2e covers
@@ -23,7 +23,7 @@ const build = (dir: string, env: Record<string, string> = {}) =>
 
 const sites: string[] = []
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeSite(dir)
 })
 
 describe("e2e: render errors", () => {

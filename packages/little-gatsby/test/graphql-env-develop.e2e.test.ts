@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput } from "./e2e-helpers"
+import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * `graphql()` documents (gql.tada's form) in a TypeScript site: compiled away in develop and build,
@@ -106,7 +106,7 @@ describe("e2e: graphql() documents and their generated types", () => {
   })
   afterAll(async () => {
     await stopProcess(child)
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeSite(dir)
   })
 
   it("compiles graphql() page and static queries in develop", async () => {
