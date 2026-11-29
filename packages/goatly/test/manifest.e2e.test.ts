@@ -196,6 +196,8 @@ describe("e2e: gatsby-plugin-manifest", () => {
         const href = () =>
           page.evaluate(() => document.querySelector('link[rel="manifest"]')!.getAttribute("href"))
         await page.goto(`http://localhost:${PORT}/`)
+        // (a click before hydration would be a full page load; the fixture's gatsby-browser sets it)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
         await page.evaluate(() => ((window as any).__notReloaded = true))
         await page.click("#next")
         await page.waitForURL(`**/de/about/`)
