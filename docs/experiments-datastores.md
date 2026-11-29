@@ -6,6 +6,16 @@ and `getNode()` are synchronous), be shared by the query workers of one process,
 and Bun. The current stores are compared in
 [Large sites (100k+ pages)](benchmarks.md#large-sites-100k-pages).
 
+| Engine               | Outcome                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| LMDB (lmdb-js)       | removed: not faster than logfile, needs a native module, 0.7–0.8 GB more peak PSS        |
+| RocksDB (rocksdb-js) | not packaged: slower than LMDB at writes, random reads, scans and starting query workers |
+| Turso Database       | not packaged: writes 16× slower than `node:sqlite`, slower random reads                  |
+| libSQL               | not packaged: writes more slowly than `node:sqlite`                                      |
+| LevelDB, fjall       | not packaged: writes only asynchronously, iterates asynchronously or not at all          |
+| libmdbx              | not packaged: no second open in one process (lmdbx: abandoned, doesn't load in Bun)      |
+| DuckDB               | not packaged: about 1 ms per point lookup                                                |
+
 **LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
 datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
 logfile store and needs a native module. In an earlier run of the [100k-post builds](benchmarks.md#large-sites-100k-pages) it was 1–8% slower than
