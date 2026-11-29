@@ -19,6 +19,7 @@ import {
   type CacheLayout,
 } from "./cache-layout"
 import { partitionHash } from "./utils/partition-hash"
+import { renameSync } from "./utils/fs-retry"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
@@ -1472,7 +1473,7 @@ class RunFilesBackend extends BufferedBackend {
         db.close()
       }
       // (a new name: no file is ever overwritten, readers of the inputs keep reading them)
-      fs.renameSync(tmp, out)
+      renameSync(tmp, out)
     } catch (e) {
       removeRunFile(tmp)
       if (process.env.LITTLE_GATSBY_VERBOSE) console.warn("could not merge plugin cache files", e)
