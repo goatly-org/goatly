@@ -1,6 +1,4 @@
 import crypto from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
 import type { Node, Page } from "../types"
 import type { DataStore } from "../datastore"
 import { ALL_TYPES, type QueryDependencies } from "../query/dependencies"
@@ -63,25 +61,6 @@ export interface QueryState {
   /** number of `nodes` (counting the keys of large sites takes a while) */
   nodeCount?: number
   pages: Record<string, PageQueryState>
-}
-
-export function readQueryState(file: string): QueryState | null {
-  try {
-    const state = JSON.parse(fs.readFileSync(file, "utf8")) as QueryState
-    if (state?.version !== QUERY_STATE_VERSION) return null
-    // (a node with the id "constructor" must not be found in Object.prototype)
-    Object.setPrototypeOf(state.nodes, null)
-    return state
-  } catch {
-    return null
-  }
-}
-
-/** writes the state as it is when this is called (it is serialized right away) */
-export async function writeQueryState(file: string, state: QueryState) {
-  const json = JSON.stringify(state)
-  await fs.promises.mkdir(path.dirname(file), { recursive: true })
-  await fs.promises.writeFile(file, json)
 }
 
 export function createQueryState(

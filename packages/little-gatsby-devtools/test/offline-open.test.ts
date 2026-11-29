@@ -1,6 +1,5 @@
 import fs from "node:fs"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 import zlib from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OpenError, type OpenErrorCode } from "../src/offline/errors"
@@ -74,11 +73,10 @@ describe("openOffline", () => {
     expect(store.getNodeType("u0")).toBeUndefined()
     const inspection = store.inspect()
     expect(inspection.readonly).toBe(true)
-    expect(inspection.formatVersion).toBe(3)
+    expect(inspection.formatVersion).toBe(1)
     expect([...store.iterateNodes()].length).toBe(301)
     await store.persist()
     await store.ready()
-    const dataSize = fs.statSync(path.join(site.dir, `data-${site.dataId}`)).size
     expect(source).toEqual({
       mode: "offline",
       input: site.site,
@@ -86,8 +84,12 @@ describe("openOffline", () => {
       readonly: true,
       writerVersion: "9.8.7",
       buildPersisted: true,
-      unpersistedBytes: dataSize - inspection.fileEnd,
-      notes: [],
+      unpersistedBytes: inspection.segments.reduce((n, s) => n + s.size - s.length, 0),
+      // (the leftover segment, the torn index log file)
+      notes: [
+        expect.stringMatching(/^1 segment file\(s\) .* the index does not list are not read/),
+        expect.stringMatching(/^1 index log file\(s\) of the snapshot are not read/),
+      ],
       openedAt: expect.any(Number),
     })
     expect(source.unpersistedBytes).toBeGreaterThan(0)
@@ -136,7 +138,7 @@ describe("openOffline", () => {
     const before = snapshot(dir)
     const opened = await open(dir)
     expect(opened.store.countNodes()).toBe(0)
-    expect(opened.store.inspect().dataId).toBe(made.dataId)
+    expect(opened.store.inspect().snapshotId).not.toBeNull()
     opened.close()
     expectUnchanged(before, dir)
   })
@@ -171,23 +173,23 @@ describe("openOffline", () => {
       await expectRefused(
         dir,
         "FORMAT",
-        `store format 2; this little-gatsby (${coreVersion}) reads format 3: inspect it with the little-gatsby version that wrote it (writer: 9.8.7) (--core <dir>)`,
+        `store format 2; this little-gatsby (${coreVersion}) reads format 1: inspect it with the little-gatsby version that wrote it (writer: 9.8.7) (--core <dir>)`,
       )
     })
 
-    it("NOT_A_STORE: a store that cannot be restored (corrupt index, missing or short data)", async () => {
+    it("NOT_A_STORE: a store that cannot be restored (corrupt index, missing or short segment)", async () => {
       const corrupt = copyStore(site)
       const bytes = fs.readFileSync(path.join(corrupt, "index"))
       bytes.fill(0xc1, 13)
       fs.writeFileSync(path.join(corrupt, "index"), bytes)
       const missing = copyStore(site)
-      fs.rmSync(path.join(missing, `data-${site.dataId}`))
+      fs.rmSync(path.join(missing, site.segment))
       const short = copyStore(site)
-      fs.truncateSync(path.join(short, `data-${site.dataId}`), 1000)
+      fs.truncateSync(path.join(short, site.segment), 1000)
       for (const dir of [corrupt, missing, short])
         await expectRefused(dir, "NOT_A_STORE", /the store could not be restored/)
       const error = await openError(short)
-      expect(error.message).toContain(`data-${site.dataId} (1000 bytes)`)
+      expect(error.message).toContain(`${site.segment} (1000 bytes)`)
     })
 
     it("NOT_A_STORE: a store that was never persisted", async () => {
@@ -265,7 +267,7 @@ export class LogFileDataStore {
       const error = await openError(site.site, { core: fake.dir })
       expect(error.code).toBe("FORMAT")
       expect(error.message).toBe(
-        "store format 3; this little-gatsby (0.0.1-old) reads format 4: inspect it with the little-gatsby version that wrote it (writer: 9.8.7) (--core <dir>)",
+        "store format 1; this little-gatsby (0.0.1-old) reads format 4: inspect it with the little-gatsby version that wrote it (writer: 9.8.7) (--core <dir>)",
       )
       expect(fs.existsSync(fake.loaded)).toBe(false)
     })
@@ -280,7 +282,7 @@ export class LogFileDataStore {
 
     it("NOT_A_STORE: load() throwing (a corrupt index or index log)", async () => {
       const fake = fakeCore(
-        { readonly: true, formatVersion: 3, dataId: null },
+        { readonly: true, formatVersion: 1 },
         { load: 'throw new TypeError("bad")' },
       )
       const error = await openError(site.site, { core: fake.dir })
@@ -299,17 +301,16 @@ export class LogFileDataStore {
   })
 })
 
-describe("openOffline: a segmented store (the partitioned cache layout)", () => {
+describe("openOffline: segments the index does not list", () => {
   it("opens the persisted state read-only without changing a byte", async () => {
-    const made = await makeSite(fresh("segmented"), {
+    const made = await makeSite(fresh("segments"), {
       nodes: 200,
       unpersisted: 30,
       tornLog: true,
-      segmented: true,
     })
     // a run that wrote and did not persist: a segment the index does not list
     const { LogFileDataStore } = await import("../../little-gatsby/src/node/datastore/logfile")
-    const run = new LogFileDataStore({ dir: made.dir, segmented: true })
+    const run = new LogFileDataStore({ dir: made.dir })
     await run.load()
     run.setNode({ id: "orphan", parent: null, children: [], internal: { type: "U" } } as never)
     run.close()
@@ -331,7 +332,7 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
       const opened = await open(input)
       const { store, source } = opened
       const inspection = store.inspect()
-      expect(inspection).toMatchObject({ readonly: true, segmented: true, dataId: null })
+      expect(inspection.readonly).toBe(true)
       expect(store.countNodes()).toBe(201)
       expect(store.getNodeType("late")).toBe("C")
       expect(store.getNodeType("u0")).toBeUndefined()
@@ -359,7 +360,7 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
         ),
       ])
       const summary = opened.handlers.summary()
-      expect(summary.logfile).toMatchObject({ segmented: true, segments: inspection.segments })
+      expect(summary.logfile).toMatchObject({ segments: inspection.segments })
       const roles = summary.logfile!.files.map((f) => f.role)
       expect(roles.filter((r) => r === "segment")).toHaveLength(listed.size)
       expect(roles).toContain("stale-segment")
@@ -372,36 +373,5 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
       opened.close()
     }
     expectUnchanged(before, made.site)
-  })
-
-  it("refuses a segmented store with a little-gatsby that reads one data file", async () => {
-    const made = await makeStore(fresh("segmented-old"), { nodes: 5, segmented: true })
-    // (an older little-gatsby: no segmented option, inspect() without it)
-    const old = fresh("old-core")
-    fs.mkdirSync(old)
-    fs.writeFileSync(
-      path.join(old, "package.json"),
-      JSON.stringify({
-        name: "little-gatsby",
-        version: "0.0.1",
-        type: "module",
-        exports: { "./node": "./node.js", "./package.json": "./package.json" },
-      }),
-    )
-    const real = pathToFileURL(path.join(corePkg, "dist", "node", "index.js")).href
-    fs.writeFileSync(
-      path.join(old, "node.js"),
-      `import { LogFileDataStore as Real } from ${JSON.stringify(real)}
-export class LogFileDataStore extends Real {
-  constructor(options) { super({ ...options, segmented: false }) }
-  inspect() { const { segmented, segments, ...rest } = super.inspect(); return rest }
-}
-`,
-    )
-    const before = snapshot(made.dir)
-    const error = await openError(made.dir, { core: old })
-    expect(error.code).toBe("FORMAT")
-    expect(error.message).toMatch(/a segmented store .* reads only stores in one data file/)
-    expectUnchanged(before, made.dir)
   })
 })

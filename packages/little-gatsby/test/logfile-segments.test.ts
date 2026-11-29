@@ -10,12 +10,11 @@ import { LogFileDataStore, logFileDataStore } from "../src/node/datastore/logfil
 import { recordSize } from "../src/node/datastore/logfile/record"
 import type { Node } from "../src/node/types"
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-logfile-segmented-"))
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-logfile-segments-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 let n = 0
 const tmpDir = () => path.join(root, `store-${++n}`)
-const open = (dir: string, cacheSize?: number) =>
-  new LogFileDataStore({ dir, segmented: true, cacheSize })
+const open = (dir: string, cacheSize?: number) => new LogFileDataStore({ dir, cacheSize })
 /** a store whose segments are closed at `cap` bytes */
 function capped(dir: string, cap: number, cacheSize?: number) {
   const ds = open(dir, cacheSize)
@@ -65,8 +64,8 @@ const state = (ds: LogFileDataStore) =>
     .getNodes()
     .map((x) => [x.id, x.internal.type, x.v, ds.getNodeParent(x.id), ds.getNodeDigest(x.id)])
 
-describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
-  it("round trips nodes in segment files, which the single-file mode does not restore", async () => {
+describe("LogFileDataStore segments", () => {
+  it("round trips nodes in segment files", async () => {
     const dir = tmpDir()
     const ds = open(dir)
     expect(await ds.load()).toBe(false)
@@ -92,27 +91,15 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
     expect(restored.getNodeDigest("n7")).toBe("d7")
     expect(restored.getMaxNodeCounter()).toBe(2499)
     restored.close()
-    // the other mode's files are not restored (load() false: the caches are deleted upstream)
-    const single = new LogFileDataStore({ dir })
-    expect(await single.load()).toBe(false)
-    single.close()
-    const other = tmpDir()
-    const plain = new LogFileDataStore({ dir: other })
-    plain.setNode(node("a", "T"))
-    await plain.persist()
-    plain.close()
-    expect(await open(other).load()).toBe(false)
   })
 
-  it("logFileDataStore() is segmented with the partitioned layout", async () => {
+  it("logFileDataStore() writes segment files", async () => {
     const dir = tmpDir()
-    const ds = logFileDataStore({ dir })({ cacheDir: root, cacheLayout: "partitioned" })
+    const ds = logFileDataStore({ dir })({ cacheDir: root })
     ds.setNode(node("a", "T"))
     await ds.persist()
     ds.close()
     expect(segmentFiles(dir)).toHaveLength(1)
-    const single = logFileDataStore({ dir: tmpDir() })({ cacheDir: root, cacheLayout: "single" })
-    expect((single as any).segmented).toBe(false)
   })
 
   it("never modifies the files of earlier persists: new segments and index log files", async () => {
@@ -665,7 +652,7 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
       `
       const { parentPort, workerData } = require("node:worker_threads")
       import(workerData.entry).then(async ({ LogFileDataStore }) => {
-        const ds = new LogFileDataStore({ dir: workerData.dir, segmented: true, cacheSize: 1 })
+        const ds = new LogFileDataStore({ dir: workerData.dir, cacheSize: 1 })
         const loaded = await ds.load()
         const read = () => ({
           loaded, count: ds.countNodes(), n1: ds.getNode("n1").i, n999: ds.getNode("n999").i,
@@ -708,7 +695,7 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
   })
 })
 
-describe("segmented logfile store: directories", () => {
+describe("logfile store segments: directories", () => {
   it("persists a store without records into a directory that does not exist yet", async () => {
     const dir = tmpDir()
     const store = open(dir)
@@ -733,7 +720,7 @@ function rewriteIndex(dir: string, change: (main: any) => unknown) {
   fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 9), length, main, raw.subarray(end)]))
 }
 
-describe("segmented logfile store: read-only opens and inspect()", () => {
+describe("logfile store segments: read-only opens and inspect()", () => {
   /**
    * three runs in small segments: a tail the index does not cover (written after the last
    * persist), a segment of a run that did not persist, and an index log file a writer would remove
@@ -797,7 +784,7 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
     let loaded = false
     let writeError = ""
     try {
-      ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+      ro = new LogFileDataStore({ dir, readonly: true })
       loaded = await ro.load()
       expect([...ro.iterateNodes()]).toHaveLength(40)
       try {
@@ -822,7 +809,7 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
     expect(fs.statSync(dir).mtimeMs).toBe(dirStat.mtimeMs)
 
     // the persisted state: the second run's persist, not its later write or the third run's
-    const again = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    const again = new LogFileDataStore({ dir, readonly: true })
     expect(await again.load()).toBe(true)
     expect(again.getNode("n1")!.i).toBe(-1)
     expect(again.getNode("n2")).toBeUndefined()
@@ -843,13 +830,11 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
 
   it("inspects the segments: what the index covers, tails, live bytes, records", async () => {
     const dir = await saved()
-    const ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    const ro = new LogFileDataStore({ dir, readonly: true })
     await ro.load()
     const view = ro.inspect()
     expect(view).toMatchObject({
       readonly: true,
-      segmented: true,
-      dataId: null,
       formatVersion: 1,
       pendingWrites: 0,
       dirty: true,
@@ -942,7 +927,7 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
       }
       return main
     })
-    const ro = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    const ro = new LogFileDataStore({ dir, readonly: true })
     expect(await ro.load()).toBe(true)
     expect(ro.getNode("a")).toBeDefined()
     expect(() => ro.getNode("b")).toThrow(/no segment for offset/)
@@ -972,13 +957,13 @@ describe("segmented logfile store: read-only opens and inspect()", () => {
     const copy = tmpDir()
     fs.cpSync(dir, copy, { recursive: true })
     fs.writeFileSync(path.join(copy, log!), Buffer.concat([head, length, bytes]))
-    const ro = new LogFileDataStore({ dir: copy, segmented: true, readonly: true })
+    const ro = new LogFileDataStore({ dir: copy, readonly: true })
     expect(await ro.load()).toBe(true)
     expect(ro.getNodeIdsByType("T")).toEqual(["a"])
     ro.close()
     // an index without its segments restores nothing
     rewriteIndex(dir, ({ segments: _, ...main }) => main)
-    const broken = new LogFileDataStore({ dir, segmented: true, readonly: true })
+    const broken = new LogFileDataStore({ dir, readonly: true })
     expect(await broken.load()).toBe(false)
     broken.close()
   })

@@ -45,11 +45,11 @@ class Overlay {
 }
 
 /**
- * The partitioned plugin cache against a model (a Map): random set/del/reset by the main thread and
+ * The plugin cache against a model (a Map): random set/del/reset by the main thread and
  * a query worker, across runs that commit, runs that are discarded (a process killed before it
  * committed), merges with small thresholds, and processes that start again.
  */
-describe("partitioned plugin cache: randomized model", () => {
+describe("plugin cache: randomized model", () => {
   let dir: string
   let modules: CacheModule[]
   beforeEach(() => {
@@ -65,7 +65,6 @@ describe("partitioned plugin cache: randomized model", () => {
   const proc = async () => {
     vi.resetModules()
     const c: CacheModule = await import("../src/node/cache")
-    c.setCacheLayout("partitioned")
     c.setCacheRoot(dir)
     modules.push(c)
     return c

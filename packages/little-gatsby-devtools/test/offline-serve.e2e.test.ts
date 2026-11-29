@@ -164,7 +164,7 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
         expect(await page.locator(".topbar .badge-warn").textContent()).toBe("offline")
         await expect.poll(() => page.locator("body").textContent()).toContain("Offline:")
         const body = (await page.locator("body").textContent())!
-        expect(body).toContain("Persisted")
+        expect(body).toContain("Segment files")
         expect(body).toContain(site.site)
         expect(body).not.toContain("Pending writes")
         expect(await page.locator("input[role=switch]").count()).toBe(0)

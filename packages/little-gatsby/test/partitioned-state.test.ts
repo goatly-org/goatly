@@ -3,12 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import {
-  createQueryState,
-  readQueryState,
-  writeQueryState,
-  type QueryState,
-} from "../src/node/build/incremental"
+import { createQueryState, type QueryState } from "../src/node/build/incremental"
 import {
   markHtmlStatePending,
   MIN_PARTITION_COUNT,
@@ -89,8 +84,6 @@ describe("partitioned query state", () => {
     expect(fs.readdirSync(dir).sort()).toEqual(
       ["head.json", ...h.nodes, ...h.pages].filter(Boolean).sort(),
     )
-    // (the other layout's reader does not find it)
-    expect(readQueryState(path.join(dir, "query-state.json"))).toBeNull()
   })
 
   it("gives the same files for the same entries in another order", () => {
@@ -210,15 +203,6 @@ describe("partitioned query state", () => {
       writePartitionedQueryState(d, state)
       expect(readPartitionedQueryState(d), `case ${i}`).not.toBeNull()
     }
-  })
-
-  it("leaves the single layout's file as it was", async () => {
-    const file = path.join(dir, "query-state.json")
-    const state = sampleState(3, 2)
-    await writeQueryState(file, state)
-    expect(fs.readFileSync(file, "utf8")).toBe(JSON.stringify(state))
-    expect(readQueryState(file)).toEqual(state)
-    expect(readPartitionedQueryState(dir)).toBeNull()
   })
 })
 
@@ -418,35 +402,6 @@ describe("partitioned HTML state", () => {
     expect(readPartitionedHtmlState(dir)).toEqual({ ssrHash: "", pages: { "/a/": "da2" } })
   })
 
-  it("starts from the single layout's file, and deletes it with the first write", () => {
-    const legacy = path.join(dir, "html-state.json")
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(legacy, JSON.stringify({ ssrHash: "s", pages: { "/a/": "d" } }))
-    const state = openBuildState(dir, "partitioned")
-    expect(state.readHtml()).toEqual({ ssrHash: "s", pages: { "/a/": "d" } })
-    state.writeHtml({ ssrHash: "s2", pages: { "/a/": "d" } })
-    expect(fs.existsSync(legacy)).toBe(false)
-    expect(state.readHtml()).toEqual({ ssrHash: "s2", pages: { "/a/": "d" } })
-  })
-
-  it("trusts neither layout's state when both are on disk", () => {
-    const legacy = path.join(dir, "html-state.json")
-    const stateDir = path.join(dir, "html-state")
-    writePartitionedHtmlState(stateDir, { ssrHash: "s", pages: { "/a/": "da", "/b/": "db" } })
-    // (a single-layout build that did not complete)
-    fs.writeFileSync(legacy, JSON.stringify({ ssrHash: "s", pages: { "/a/": "da2", "/c/": "dc" } }))
-    const merged = { ssrHash: "", pages: { "/a/": "", "/b/": "", "/c/": "" } }
-    expect(openBuildState(dir, "partitioned").readHtml()).toEqual(merged)
-    expect(openBuildState(dir, "single").readHtml()).toEqual(merged)
-    // a completed build removes the other layout's state
-    openBuildState(dir, "single").writeHtml({ ssrHash: "s", pages: { "/a/": "da" } })
-    expect(fs.existsSync(stateDir)).toBe(false)
-    expect(openBuildState(dir, "partitioned").readHtml()).toEqual({
-      ssrHash: "s",
-      pages: { "/a/": "da" },
-    })
-  })
-
   it("reads no state when a partition is broken", () => {
     writePartitionedHtmlState(dir, { ssrHash: "s", pages: pages(50) })
     const name = head(dir).pages.find(Boolean)
@@ -458,66 +413,15 @@ describe("partitioned HTML state", () => {
 describe("node digests kept next to the state (writeNodeChanges)", () => {
   const plain = (state: QueryState | null) => state && { ...state, nodes: { ...state.nodes } }
 
-  it("single layout: a patch the next read applies, until the state is written again", async () => {
-    const queriesFile = path.join(dir, "data/query-state.json")
-    const patchFile = path.join(dir, "data/query-state-patch.json")
-    await openBuildState(dir, "single").writeQueries(sampleState())
-    const stateBefore = fs.readFileSync(queriesFile, "utf8")
-    // a changed, a deleted and a new node
-    let build = openBuildState(dir, "single")
-    const next = build.readQueries()!
-    next.nodes["node-1"] = ["changed", "A"]
-    delete next.nodes["node-2"]
-    next.nodes["__proto__"] = ["new", "B"]
-    next.nodeCount = 500
-    expect(build.writeNodeChanges(next, ["node-1", "node-2", "__proto__"])).toBe(true)
-    expect(fs.readFileSync(queriesFile, "utf8")).toBe(stateBefore)
-    build = openBuildState(dir, "single")
-    expect(plain(build.readQueries())).toEqual(plain(next))
-    // the next patch also lists the nodes of the one before
-    const again = build.readQueries()!
-    again.nodes["node-3"] = ["changed", "A"]
-    expect(build.writeNodeChanges(again, ["node-3"])).toBe(true)
-    expect(Object.keys(JSON.parse(fs.readFileSync(patchFile, "utf8")).nodes).sort()).toEqual(
-      ["__proto__", "node-1", "node-2", "node-3"].sort(),
-    )
-    build = openBuildState(dir, "single")
-    expect(plain(build.readQueries())).toEqual(plain(again))
-    // not for a state of another generation (one written after it)
-    const other = { ...sampleState(), generation: "gen-2" }
-    await build.writeQueries(other)
-    expect(fs.existsSync(patchFile)).toBe(false)
-    fs.writeFileSync(
-      patchFile,
-      JSON.stringify({ version: 1, generation: "gen-1", nodes: { "node-1": ["x", "A"] } }),
-    )
-    expect(plain(openBuildState(dir, "single").readQueries())).toEqual(plain(other))
-    // a broken patch of the state: its node digests are not trusted
-    fs.writeFileSync(patchFile, '{"version":1,"generation":"gen-2","nodes":{"node-1":')
-    expect(openBuildState(dir, "single").readQueries()!.generation).toBeUndefined()
-    fs.writeFileSync(
-      patchFile,
-      JSON.stringify({ version: 1, generation: "gen-2", nodes: { "node-1": "x" } }),
-    )
-    expect(openBuildState(dir, "single").readQueries()!.generation).toBeUndefined()
-    // too many changes, or no generation: the state has to be written
-    const state = openBuildState(dir, "single")
-    const many = Array.from({ length: 5000 }, (_, i) => `node-${i}`)
-    expect(state.writeNodeChanges(sampleState(), many)).toBe(false)
-    expect(state.writeNodeChanges({ ...sampleState(), generation: undefined }, ["node-1"])).toBe(
-      false,
-    )
-  })
-
-  it("partitioned layout: the changed partitions", async () => {
+  it("writes the changed partitions", async () => {
     const queriesDir = path.join(dir, "data/query-state")
-    await openBuildState(dir, "partitioned").writeQueries(sampleState())
+    await openBuildState(dir).writeQueries(sampleState())
     const before = snapshot(queriesDir)
-    const build = openBuildState(dir, "partitioned")
+    const build = openBuildState(dir)
     const next = build.readQueries()!
     next.nodes["node-1"] = ["changed", "A"]
     expect(build.writeNodeChanges(next, ["node-1"])).toBe(true)
-    expect(plain(openBuildState(dir, "partitioned").readQueries())).toEqual(plain(next))
+    expect(plain(openBuildState(dir).readQueries())).toEqual(plain(next))
     const after = snapshot(queriesDir)
     expect(changed(before, after).sort()).toEqual([
       "head.json",
@@ -527,14 +431,14 @@ describe("node digests kept next to the state (writeNodeChanges)", () => {
   })
 })
 
-// ---- e2e: the kitchen sink fixture built with the partitioned layout ------------------------------
+// ---- e2e: the build state of the kitchen sink fixture ---------------------------------------------
 
 const fixture = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 // (next to the fixture: its node_modules links are relative)
 const site = path.resolve(import.meta.dirname, `fixtures/.partitioned-kitchen-sink-${process.pid}`)
 
-describe("e2e: build state in the partitioned cache layout", () => {
+describe("e2e: build state", () => {
   const buildSite = (env: Record<string, string> = {}) =>
     execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
@@ -544,7 +448,6 @@ describe("e2e: build state in the partitioned cache layout", () => {
         ...process.env,
         LITTLE_GATSBY_SILENT: "",
         CI: "1",
-        LITTLE_GATSBY_CACHE_LAYOUT: "partitioned",
         ...env,
       },
     })
@@ -595,11 +498,9 @@ describe("e2e: build state in the partitioned cache layout", () => {
   })
   afterAll(() => fs.rmSync(site, { recursive: true, force: true }))
 
-  it("writes the partitioned state files, not the single layout's", () => {
+  it("writes the partitioned state files", () => {
     expect(fs.existsSync(path.join(cacheDir, "data/query-state/head.json"))).toBe(true)
     expect(fs.existsSync(path.join(cacheDir, "html-state/head.json"))).toBe(true)
-    expect(fs.existsSync(path.join(cacheDir, "data/query-state.json"))).toBe(false)
-    expect(fs.existsSync(path.join(cacheDir, "html-state.json"))).toBe(false)
     expect(fs.existsSync(path.join(cacheDir, "html-state/pending.json"))).toBe(false)
     const files = [...snapshot(cacheDir).keys()]
     expect(files.filter((f) => path.basename(f).startsWith(".tmp-"))).toEqual([])
@@ -693,26 +594,5 @@ describe("e2e: build state in the partitioned cache layout", () => {
     const out = buildSite(workers)
     expect(line(out, /run page queries and build static HTML/)).toMatch(/workers/)
     expect(changed(before, snapshot(cacheDir))).not.toContain(file)
-  })
-
-  it("does not trust the other layout's earlier state after switching back", () => {
-    // a page the partitioned state lists that is gone now: the single layout cleans it up
-    const stateDir = path.join(cacheDir, "html-state")
-    const state = readPartitionedHtmlState(stateDir)!
-    writePartitionedHtmlState(stateDir, { ...state, pages: { ...state.pages, "/gone/": "d" } })
-    fs.mkdirSync(path.join(site, "public/gone"), { recursive: true })
-    fs.writeFileSync(path.join(site, "public/gone/index.html"), "stale")
-    const product2 = path.join(site, "public/products/product-2/index.html")
-    buildSite({ LITTLE_GATSBY_CACHE_LAYOUT: "single", KS_PRODUCT_2_PRICE_BUMP: "5" })
-    expect(fs.readFileSync(product2, "utf8")).toContain("$25")
-    expect(fs.existsSync(path.join(site, "public/gone/index.html"))).toBe(false)
-    expect(fs.existsSync(stateDir)).toBe(false)
-    expect(fs.existsSync(path.join(cacheDir, "html-state.json"))).toBe(true)
-    // back to the partitioned layout and the previous input: the page is rendered again
-    const out = buildSite()
-    expect(fs.readFileSync(product2, "utf8")).toContain("$20")
-    expect(htmlUnchanged(out)).toBeLessThanOrEqual(5)
-    expect(fs.existsSync(path.join(cacheDir, "html-state.json"))).toBe(false)
-    expect(htmlUnchanged(buildSite())).toBe(6)
   })
 })

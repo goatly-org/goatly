@@ -105,12 +105,8 @@ export class UnreadableNode extends Error {
   }
 }
 
-/**
- * where the persisted bytes of the file that holds `offset` end: the data file's persisted length,
- * or (segmented) the end of the segment's (null: in no segment)
- */
+/** where the persisted bytes of the segment that holds `offset` end (null: in no segment) */
 function persistedEnd(inspection: LogFileInspection, offset: number): number | null {
-  if (inspection.segmented !== true) return inspection.fileEnd
   const segment = inspection.segments.find((s) => offset >= s.base && offset < s.base + s.length)
   return segment ? segment.base + segment.length : null
 }

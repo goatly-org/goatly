@@ -72,7 +72,7 @@ export interface BatchResult {
 
 /**
  * A file the store's records are read from: it holds the virtual offsets [base, base + length)
- * (the records' addresses), at `offset - base` in the file. A single data file is one at base 0.
+ * (the records' addresses), at `offset - base` in the file (a segment file of the logfile store).
  */
 export interface DataSegment {
   base: number
@@ -164,13 +164,12 @@ export interface DataHost {
 
 /**
  * The main thread's side: one shared memory with the module instantiated on it, reading the
- * records from `segments` (sorted by base, not overlapping) or from one data file (`dataPath`).
+ * records from `segments` (the logfile store's segment files, sorted by base, not overlapping).
  * Every file is opened now and stays open until `close()`.
  */
 export function createDataHost(options: {
   module: WebAssembly.Module
-  dataPath?: string
-  segments?: readonly DataSegment[]
+  segments: readonly DataSegment[]
 }): DataHost
 
 /**

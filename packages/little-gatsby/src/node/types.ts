@@ -1,5 +1,4 @@
 import type { DataStore } from "./datastore/types"
-import type { CacheLayout } from "./cache-layout"
 import type { ReporterTransport } from "./reporter-transports"
 import type { RendererDescriptor } from "./renderer"
 
@@ -136,15 +135,7 @@ export interface LittleGatsbyExtras {
   /** Reporter transports all output goes to (default: the console), see `little-gatsby/reporter` */
   reporter?: ReporterTransport | ReporterTransport[]
   /** Custom datastore implementation (default: the logfile store, see `logFileDataStore`) */
-  datastore?:
-    | DataStore
-    | ((ctx: { cacheDir: string; cacheLayout: CacheLayout }) => DataStore | Promise<DataStore>)
-  /**
-   * How `.cache` is laid out on disk (default: `"single"`). `"partitioned"` keeps what an
-   * incremental build changes in new or small files, for caches that travel as Docker image layers
-   * (see README "Incremental builds in Docker"). `LITTLE_GATSBY_CACHE_LAYOUT` takes precedence.
-   */
-  cacheLayout?: CacheLayout
+  datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /** Additional Vite configuration merged into the generated config */
   vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
   /** Number of worker threads for query running / HTML rendering. Defaults to available parallelism - 1 */
@@ -209,12 +200,7 @@ export interface NotFoundScope {
   explicit: boolean
 }
 
-export interface NormalizedConfig extends Omit<
-  LittleGatsbyExtras,
-  "notFoundPages" | "cacheLayout"
-> {
-  /** the effective layout (`LITTLE_GATSBY_CACHE_LAYOUT`, else the option, else "single") */
-  cacheLayout: CacheLayout
+export interface NormalizedConfig extends Omit<LittleGatsbyExtras, "notFoundPages"> {
   /** normalized sections, longest prefix first; undefined without the option */
   notFoundPages?: NotFoundScope[]
   siteMetadata: Record<string, unknown>

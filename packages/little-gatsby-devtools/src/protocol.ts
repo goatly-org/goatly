@@ -48,7 +48,8 @@ export const MAX_STRING = 1024 * 1024
 export interface Stamp {
   version: number | null
   nodes: number
-  dataId: string | null
+  /** the logfile store's persisted index snapshot (null for other stores) */
+  snapshotId: string | null
 }
 
 /** shared state: updated by the Node side whenever the store changed (polled about every second) */
@@ -69,39 +70,25 @@ export interface FileRow {
   name: string
   size: number
   /**
-   * data: the data file of the store (`data-<dataId>`); stale-data: another data file (an earlier
-   * run's or a compaction's, removed by the next persist); segment / stale-segment: a segment file
-   * the index lists / does not list (a segmented store: compacted, or of a run that did not
-   * persist); index / index-log: the persisted index (segmented: the log files of its snapshot);
+   * segment / stale-segment: a segment file the index lists / does not list (compacted, or of a
+   * run that did not persist); index / index-log: the persisted index (the log files of its
+   * snapshot);
    * stale-index-log: a log file of another snapshot, or one after a log file that is missing or
    * unreadable (not read); temp: a temporary file of an index write; other
    */
-  role:
-    | "data"
-    | "stale-data"
-    | "segment"
-    | "stale-segment"
-    | "index"
-    | "index-log"
-    | "stale-index-log"
-    | "temp"
-    | "other"
+  role: "segment" | "stale-segment" | "index" | "index-log" | "stale-index-log" | "temp" | "other"
 }
 
 export interface LogFileSummary {
   dir: string
-  /** records in segment files (the "partitioned" cache layout) instead of one data file */
-  segmented: boolean
-  /** null when segmented */
-  dataId: string | null
   snapshotId: string | null
-  /** bytes written to the data file (segmented: the bytes of the segment files) */
+  /** the bytes of the segment files */
   fileEnd: number
   /** bytes of superseded and deleted records */
   garbage: number
   liveBytes: number
   garbageShare: number
-  /** segmented: the segments the index lists, by base (empty otherwise) */
+  /** the segments the index lists, by base */
   segments: SegmentInfo[]
   pendingWrites: number
   changed: number
@@ -134,7 +121,7 @@ export type SourceInfo =
        */
       buildPersisted: boolean | null
       /**
-       * bytes of the data file past the persisted length (segmented: past each segment's): a run
+       * bytes of the segment files past their persisted lengths: a run
        * that did not persist (null: unknown). Segment files the index does not list and index log
        * files that are not read are in `notes`.
        */
@@ -159,7 +146,7 @@ export interface Summary {
   source: SourceInfo
 }
 
-/** pending: a newer version waits in memory; written: the latest version is in the data file */
+/** pending: a newer version waits in memory; written: the latest version is in a segment */
 export type NodeStatus = "all" | "pending" | "written"
 
 export interface NodesQuery {
@@ -179,7 +166,7 @@ export interface NodeRow {
   type: string | null
   parent: string | null
   digest: string | null
-  /** record offset and size in the data file (logfile store; null: not written or other stores) */
+  /** record offset and size in the segments (logfile store; null: not written or other stores) */
   offset: number | null
   size: number | null
   pending: boolean

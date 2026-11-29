@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // What incremental builds change on disk: the bytes a new image layer (or a file-level sync)
-// carries per build, for each cacheLayout.
+// carries per build.
 //
-//   node cache-diff.mjs [--layout single,partitioned] [--posts 3000] [--edits 10]
-//                       [--edit post,title,tag,date] [--dir path] [--keep] [--json out.json]
-//                       [--overlay]
+//   node cache-diff.mjs [--posts 3000] [--edits 10] [--edit post,title,tag,date] [--dir path]
+//                       [--keep] [--json out.json] [--overlay]
 //
-// Per layout, in a copy of this site (--dir, default a temporary directory; deleted unless --keep):
+// In a copy of this site (--dir, default a temporary directory; deleted unless --keep):
 // a cold build, a build with nothing changed, then --edits builds that each edit one post. --edit
 // picks what an edit changes, cycling through a comma-separated list:
 //   - post:  appends a paragraph to the body (re-runs the post's page query)
@@ -18,8 +17,7 @@
 // mtime in ns): a path that appears is created, one whose ino, size or mtime changed is modified,
 // one that disappears is deleted. That is what a file-level sync (rsync, rclone, aws s3 sync)
 // transfers. An image layer can hold more: overlayfs copies a file up when it is opened for
-// writing, also when nothing is written (e.g. the "single" layout's caches.sqlite, whose writes go
-// to its WAL). --overlay (Linux, root) measures the layers themselves: every build runs in an
+// writing, also when nothing is written (e.g. a SQLite database that is opened for writing). --overlay (Linux, root) measures the layers themselves: every build runs in an
 // overlay mount of the site stacked on the earlier builds' upper directories, and a build's
 // changes are the files in its upper directory (whiteouts: deleted, no bytes). "Changed" is created + modified bytes, per
 // directory, per store of .cache and per top-level directory of public (in --json); "stack" is the sum of every build's changed bytes, cold build
@@ -35,7 +33,6 @@ const EDIT_KINDS = ["post", "title", "tag", "date"]
 
 function parseArgs(argv) {
   const opts = {
-    layouts: ["single", "partitioned"],
     posts: 3000,
     edits: 10,
     kinds: ["post"],
@@ -51,8 +48,7 @@ function parseArgs(argv) {
       if (v === undefined) usage(`${arg} needs a value`)
       return v
     }
-    if (arg === "--layout") opts.layouts = value().split(",")
-    else if (arg === "--posts") opts.posts = Number(value())
+    if (arg === "--posts") opts.posts = Number(value())
     else if (arg === "--edits") opts.edits = Number(value())
     else if (arg === "--edit") opts.kinds = value().split(",")
     else if (arg === "--dir") opts.dir = path.resolve(value())
@@ -61,8 +57,6 @@ function parseArgs(argv) {
     else if (arg === "--overlay") opts.overlay = true
     else usage(`unknown argument ${arg}`)
   }
-  for (const l of opts.layouts)
-    if (l !== "single" && l !== "partitioned") usage(`unknown layout ${l}`)
   for (const k of opts.kinds) if (!EDIT_KINDS.includes(k)) usage(`unknown edit ${k}`)
   if (!(opts.posts >= 1) || !Number.isInteger(opts.posts))
     usage("--posts must be a positive integer")
@@ -72,7 +66,7 @@ function parseArgs(argv) {
 
 function usage(problem) {
   console.error(
-    `${problem}\nusage: node cache-diff.mjs [--layout single,partitioned] [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json] [--overlay]`,
+    `${problem}\nusage: node cache-diff.mjs [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json] [--overlay]`,
   )
   process.exit(2)
 }
@@ -135,18 +129,17 @@ function editPost(dir, n, kind, posts) {
 
 const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "little-gatsby.js")
 
-function build(dir, layout) {
+function build(dir) {
   const start = performance.now()
   const result = spawnSync(process.execPath, [gatsbyBin, "build"], {
     cwd: dir,
-    env: { ...process.env, LITTLE_GATSBY_CACHE_LAYOUT: layout },
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   })
   const seconds = (performance.now() - start) / 1000
   if (result.status !== 0) {
     process.stderr.write(result.stdout + result.stderr)
-    throw new Error(`gatsby build (${layout}) failed with ${result.status ?? result.signal}`)
+    throw new Error(`gatsby build failed with ${result.status ?? result.signal}`)
   }
   return seconds
 }
@@ -179,14 +172,9 @@ function snapshot(root) {
   return files
 }
 
-/** the store of a path in .cache (both layouts' names) */
+/** the store of a path in .cache */
 function storeOf(rel) {
-  if (
-    rel.startsWith("caches-lsm/") ||
-    rel.startsWith("caches-db/") ||
-    rel.startsWith("caches.sqlite")
-  )
-    return "plugin-cache"
+  if (rel.startsWith("caches-lsm/")) return "plugin-cache"
   if (rel.startsWith("data/logfile")) return "logfile"
   if (rel.startsWith("data/query-state")) return "query-state"
   if (rel.startsWith("html-state")) return "html-state"
@@ -330,10 +318,8 @@ function layerDiff(upper, sub, before, groupOf) {
 
 // --- the run ----------------------------------------------------------------------------------
 
-function runLayout(opts, layout) {
-  const dir = opts.dir
-    ? path.join(opts.dir, layout)
-    : fs.mkdtempSync(path.join(os.tmpdir(), `cache-diff-${layout}-`))
+function runBuilds(opts) {
+  const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "cache-diff-"))
   prepareSite(dir, opts.posts)
   const layers = opts.overlay ? overlayLayers(dir) : undefined
   const cacheDir = path.join(dir, ".cache")
@@ -353,7 +339,7 @@ function runLayout(opts, layout) {
       // (the edit is part of the build's layer, like a COPY of the sources before the RUN)
       const upper = layers?.push()
       const label = step.n === undefined ? step.label : editPost(dir, step.n, step.kind, opts.posts)
-      const seconds = build(dir, layout)
+      const seconds = build(dir)
       const next = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
       const result = {
         label,
@@ -369,7 +355,7 @@ function runLayout(opts, layout) {
       builds.push(result)
       snaps = next
       console.error(
-        `[${layout}] ${label}: ${result.seconds}s, .cache ${fmt(changedBytes(result.cache))} changed in ${result.cache.files} files, public ${fmt(changedBytes(result.public))}`,
+        `${label}: ${result.seconds}s, .cache ${fmt(changedBytes(result.cache))} changed in ${result.cache.files} files, public ${fmt(changedBytes(result.public))}`,
       )
     }
   } finally {
@@ -379,7 +365,6 @@ function runLayout(opts, layout) {
   }
   const sum = (key) => builds.reduce((s, b) => s + changedBytes(b[key]), 0)
   return {
-    layout,
     dir: opts.keep || opts.dir ? dir : undefined,
     builds,
     stack: { cache: sum("cache"), public: sum("public") },
@@ -414,7 +399,7 @@ function report(opts, results) {
   const out = []
   for (const r of results) {
     out.push(
-      `\n${r.layout}, ${opts.posts} posts (${opts.overlay ? "image layers, overlayfs" : "changed files by stat: what a file sync transfers"})`,
+      `\n${opts.posts} posts (${opts.overlay ? "image layers, overlayfs" : "changed files by stat: what a file sync transfers"})`,
     )
     out.push(
       table([
@@ -439,7 +424,7 @@ function report(opts, results) {
   out.push(`\nsummary, ${opts.posts} posts (.cache changed: mean / max)`)
   out.push(
     table([
-      ["", ...results.map((r) => r.layout)],
+      ["", ".cache"],
       ...kinds.flatMap((kind) => {
         const of = results.map((r) => r.builds.filter((b) => b.kind === kind))
         if (of.every((bs) => bs.length === 0)) return []
@@ -472,7 +457,7 @@ if (!fs.existsSync(gatsbyBin)) {
   console.error(`${gatsbyBin} is missing: run pnpm install and pnpm build in the repository first`)
   process.exit(1)
 }
-const results = opts.layouts.map((layout) => runLayout(opts, layout))
+const results = [runBuilds(opts)]
 console.log(report(opts, results))
 if (opts.json) {
   const { dir: _, ...options } = opts

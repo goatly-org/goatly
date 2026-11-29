@@ -19,9 +19,9 @@ const post = (i: number, bytes = 2000, type = "Post") =>
   node(`p${i}`, type, { i, body: String(i % 10).repeat(bytes), tags: [`t${i % 7}`] })
 
 /** a persisted store of these nodes (written in this order: one record after another) */
-async function persisted(nodes: Node[], options: { segmented?: boolean } = {}) {
+async function persisted(nodes: Node[]) {
   const dir = tmpDir()
-  const ds = new LogFileDataStore({ dir, ...options })
+  const ds = new LogFileDataStore({ dir })
   await ds.load()
   for (const x of nodes) ds.setNode(x)
   await ds.persist()
@@ -29,7 +29,7 @@ async function persisted(nodes: Node[], options: { segmented?: boolean } = {}) {
   return dir
 }
 /** a store reading `dir` as a query worker does (read-only, a small cache) */
-async function reader(dir: string, options: { segmented?: boolean; cacheSize?: number } = {}) {
+async function reader(dir: string, options: { cacheSize?: number } = {}) {
   const ds = new LogFileDataStore({ dir, readonly: true, cacheSize: 1, ...options })
   expect(await ds.load()).toBe(true)
   return ds
@@ -94,14 +94,12 @@ describe("LogFileDataStore reads", () => {
     const sizes = [10, 9000, 20, 15_000, 17_000, 5, 40_000, 31_000, 33_000, 7, 70_000, 2, 300_000]
     for (let k = 0; k < 40; k++) sizes.push(500 + ((k * 3571) % 9000))
     const nodes = sizes.map((size, i) => post(i, size))
-    for (const segmented of [false, true]) {
-      const ds = await reader(await persisted(nodes, { segmented }), { segmented })
-      expect(nodes.map((x) => ds.getNode(x.id))).toEqual(nodes)
-      // (and backwards, and from the windows of the first pass)
-      expect([...nodes].reverse().map((x) => ds.getNode(x.id))).toEqual([...nodes].reverse())
-      expect(nodes.map((x) => ds.getNode(x.id))).toEqual(nodes)
-      ds.close()
-    }
+    const ds = await reader(await persisted(nodes))
+    expect(nodes.map((x) => ds.getNode(x.id))).toEqual(nodes)
+    // (and backwards, and from the windows of the first pass)
+    expect([...nodes].reverse().map((x) => ds.getNode(x.id))).toEqual([...nodes].reverse())
+    expect(nodes.map((x) => ds.getNode(x.id))).toEqual(nodes)
+    ds.close()
   })
 
   it("scans decode records around the read buffer's size like single reads", async () => {
@@ -136,7 +134,7 @@ describe("LogFileDataStore reads", () => {
     ds.close()
   })
 
-  it("drops the windows when records move (compaction) and when the store loads again", async () => {
+  it("drops the windows when the store loads again", async () => {
     const dir = tmpDir()
     const ds = new LogFileDataStore({ dir, cacheSize: 1 })
     await ds.load()
@@ -148,8 +146,6 @@ describe("LogFileDataStore reads", () => {
       range(150, 200).map((i) => fixed(i)),
     )
     for (let i = 0; i < 100; i++) ds.deleteNode(fixed(i))
-    // (the other records move to the start of a new file, where the deleted ones were)
-    ;(ds as any).compact()
     expect(range(100, 200).map((i) => ds.getNode(id(i)))).toEqual(
       range(100, 200).map((i) => fixed(i)),
     )
@@ -176,12 +172,12 @@ describe("LogFileDataStore reads", () => {
 
   it("drops the windows when segments are compacted or rebased", async () => {
     const dir = tmpDir()
-    const first = new LogFileDataStore({ dir, segmented: true })
+    const first = new LogFileDataStore({ dir })
     await first.load()
     for (let i = 0; i < 300; i++) first.setNode(fixed(i))
     await first.persist()
     first.close()
-    const ds = new LogFileDataStore({ dir, segmented: true, cacheSize: 1 })
+    const ds = new LogFileDataStore({ dir, cacheSize: 1 })
     await ds.load()
     const runs = range(0, 100).flatMap((k) => [k, 100 + k, 200 + k])
     expect(runs.map((i) => ds.getNode(id(i)))).toEqual(runs.map((i) => fixed(i)))
@@ -196,7 +192,7 @@ describe("LogFileDataStore reads", () => {
     const expected = range(0, 300).map((i) => fixed(i, i < 200 ? 1 : 0))
     expect(runs.map((i) => ds.getNode(id(i)))).toEqual(runs.map((i) => expected[i]))
     ds.close()
-    const ro = await reader(dir, { segmented: true })
+    const ro = await reader(dir)
     expect(range(0, 300).map((i) => ro.getNode(id(i)))).toEqual(expected)
     ro.close()
   })
@@ -205,7 +201,8 @@ describe("LogFileDataStore reads", () => {
     const ro = await reader(await persisted([post(0, 100), post(1, 100), post(2, 100)]))
     // (a run: p1 from a window that ends at the persisted length)
     expect([ro.getNode("p0"), ro.getNode("p1")]).toEqual([post(0, 100), post(1, 100)])
-    const length = (ro as any).fileEnd as number
+    const [segment] = (ro as any).segments as Array<{ base: number; length: number }>
+    const length = segment!.base + segment!.length
     const addresses = (ro as any).addresses as Map<string, number>
     const move = (id: string, offset: number) =>
       addresses.set(id, offset * 65536 + (addresses.get(id)! % 65536))
@@ -213,7 +210,7 @@ describe("LogFileDataStore reads", () => {
     move("p2", length - 3)
     expect(() => ro.getNode("p2")).toThrow(/past the persisted length/)
     move("p2", length)
-    expect(() => ro.getNode("p2")).toThrow(/past the persisted length/)
+    expect(() => ro.getNode("p2")).toThrow(/no segment for offset/)
     expect(ro.getNode("p1")).toEqual(post(1, 100))
     ro.close()
   })

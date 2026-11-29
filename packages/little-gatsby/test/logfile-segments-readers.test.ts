@@ -10,7 +10,7 @@ import { LogFileDataStore } from "../src/node/datastore/logfile"
 import type { Node } from "../src/node/types"
 
 /**
- * The partitioned (segmented) logfile layout while WASM readers hold its files open, as query
+ * The logfile store's segments while WASM readers hold its files open, as query
  * workers do during a build: a data host of little-gatsby-wasm reads the segments through its
  * descriptors from the main thread and from a worker thread, the worker also holds descriptors of
  * its own (a segment, the index log, the index) – and the main thread's persist() compacts a
@@ -28,8 +28,7 @@ const ready = fs.existsSync(path.join(wasmPkg, "dist/lg-data.wasm")) && fs.exist
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-logfile-readers-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
-const open = (dir: string, cacheSize?: number) =>
-  new LogFileDataStore({ dir, segmented: true, cacheSize })
+const open = (dir: string, cacheSize?: number) => new LogFileDataStore({ dir, cacheSize })
 const segmentFiles = (dir: string) =>
   fs
     .readdirSync(dir)
@@ -152,7 +151,7 @@ import(workerData.entry).then(({ attachData }) => {
 }).catch((e) => parentPort.postMessage({ error: e.stack }))`
 
 describe.skipIf(!ready && !process.env.CI)(
-  "segmented logfile store: compaction while WASM readers hold the files open",
+  "logfile store: compaction while WASM readers hold the files open",
   () => {
     it("deletes and replaces files that readers in this thread and a worker have open", async () => {
       const lib = await import("little-gatsby-wasm")

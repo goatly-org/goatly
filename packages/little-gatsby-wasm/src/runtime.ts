@@ -127,7 +127,7 @@ function wasiStub(mod: WebAssembly.Module, memory: WebAssembly.Memory) {
 
 /**
  * A file the store's records are read from: it holds the virtual offsets [base, base + length)
- * (the records' addresses), at `offset - base` in the file. A single data file is one at base 0.
+ * (the records' addresses), at `offset - base` in the file (a segment file of the logfile store).
  */
 export interface DataSegment {
   base: number
@@ -405,8 +405,8 @@ export interface BuildResult {
 
 /**
  * The main thread's side: one shared memory with the module instantiated on it. The records are
- * read from `segments` (the files of a partitioned store, each holding [base, base + length) of
- * the addresses) or from one data file (`dataPath`: every address, at its offset). Each file is
+ * read from `segments` (the logfile store's segment files, each holding [base, base + length) of
+ * the addresses). Each file is
  * opened read-only now and stays open until `close()`: a file deleted after (a datastore's
  * compaction) is still read through its descriptor, on every platform (Windows: libuv opens files
  * with FILE_SHARE_DELETE; on NTFS with Windows 10 1809+ the name goes at once as on Linux, on
@@ -415,15 +415,10 @@ export interface BuildResult {
  */
 export function createDataHost(options: {
   module: WebAssembly.Module
-  dataPath?: string
-  segments?: readonly DataSegment[]
+  segments: readonly DataSegment[]
 }) {
   const mod = options.module
-  const wanted: readonly DataSegment[] =
-    options.segments ??
-    (options.dataPath !== undefined ? [{ base: 0, length: Infinity, path: options.dataPath }] : [])
-  if (!options.segments && options.dataPath === undefined)
-    throw new Error("lg-data: createDataHost needs `segments` or `dataPath`")
+  const wanted = options.segments
   checkSegments(wanted)
   let segments: OpenSegment[] | undefined = []
   try {

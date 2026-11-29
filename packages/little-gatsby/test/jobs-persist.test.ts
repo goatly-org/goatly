@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // Completed jobs are kept between builds (actions/job-store.ts): each "process" below gets fresh
 // modules (no in-memory state) on the same .cache.
-describe.each(["single", "partitioned"] as const)("createJobV2 across builds (%s)", (layout) => {
+describe("createJobV2 across builds", () => {
   let dir: string
   let cacheDir: string
   let input: string
@@ -45,7 +45,6 @@ exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
   async function start() {
     vi.resetModules()
     const cache = await import("../src/node/cache")
-    cache.setCacheLayout(layout)
     cache.setCacheRoot(cacheDir)
     cache.startCacheRun()
     const { store } = await import("../src/node/redux")

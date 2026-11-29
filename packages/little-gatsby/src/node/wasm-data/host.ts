@@ -4,8 +4,8 @@
  * and in JS where it can't run them.
  *
  * Per build (or per run of query workers): the page queries are lowered to plans (lower.ts); the
- * node store is built in one shared WebAssembly memory from the logfile datastore's files (its
- * data file, or the segment files of the partitioned layout) and sealed; pages then run in
+ * node store is built in one shared WebAssembly memory from the logfile datastore's segment files
+ * and sealed; pages then run in
  * batches, one call per batch, which returns each page's `data` JSON and dependencies (byte for
  * byte what the JS path writes). The JS path stays for everything else:
  * queries the lowering does not support (custom resolvers, SitePage, …), pages WASM answers with
@@ -167,8 +167,8 @@ function logReasons(reasons: readonly string[], components: Record<string, numbe
 // ---- the store -----------------------------------------------------------------------------------
 
 /**
- * a datastore's description of its nodes in its files (LogFileDataStore): the data file, or the
- * segments of the partitioned layout, each with the virtual offsets it holds
+ * a datastore's description of its nodes in its files (LogFileDataStore): the segments, each with
+ * the virtual offsets it holds
  */
 interface StoreImage {
   types: StoreType[]
@@ -178,7 +178,7 @@ interface StoreImage {
 interface ImageSource {
   /** the nodes as they were persisted (what query workers load) */
   persistedImage?(): StoreImage | undefined
-  /** the nodes as they are now (writes flushed to the data file) */
+  /** the nodes as they are now (writes flushed to the segments) */
   liveImage?(): StoreImage | undefined
 }
 
@@ -188,7 +188,7 @@ function openHost(lib: Lib, module: WebAssembly.Module, image: StoreImage, where
     const host = lib.createDataHost({ module, segments: image.segments })
     const bytes = image.segments.reduce((sum, s) => sum + s.length, 0)
     reporter.verbose(
-      `wasm-data: reading ${image.segments.length === 1 ? "1 file" : `${image.segments.length} segment files`} (${(bytes / 1048576).toFixed(0)} MB, ${where})`,
+      `wasm-data: reading ${image.segments.length} segment file${image.segments.length === 1 ? "" : "s"} (${(bytes / 1048576).toFixed(0)} MB, ${where})`,
     )
     return host
   } catch (e) {

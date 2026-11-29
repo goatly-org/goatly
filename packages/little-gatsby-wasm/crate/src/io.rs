@@ -1,9 +1,9 @@
 //! Positional reads of the store's records: the `env.lg_pread` import in WASM, a table of std
 //! files natively (tests).
 //!
-//! Positions are virtual offsets (the records' addresses / 65536). The host maps them to its files:
-//! one data file, or the segment files of a partitioned store, each holding [base, base + length)
-//! at `offset - base` (runtime.ts, `makePread`). A read never crosses a file: it is short at the end
+//! Positions are virtual offsets (the records' addresses / 65536). The host maps them to its files,
+//! the logfile store's segment files, each holding [base, base + length) at `offset - base`
+//! (runtime.ts, `makePread`). A read never crosses a file: it is short at the end
 //! of the file that holds `pos` (also when the next one starts right there), and reads fully
 //! otherwise. Records never cross a file either, so a short read only ever cuts read-ahead.
 

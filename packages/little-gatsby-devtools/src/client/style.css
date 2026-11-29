@@ -404,7 +404,7 @@ dd {
   padding: 8px 0;
 }
 
-/* the data file's bytes */
+/* the segment files' bytes */
 
 .bar {
   display: flex;

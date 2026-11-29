@@ -188,18 +188,13 @@ function formatStats(summary: OfflineSummary): string {
   const lf = summary.logfile
   if (lf) {
     out += fields([
-      // (segmented: the bytes of the segment files, their unpersisted tails as garbage)
-      [
-        lf.segmented ? "segment files" : "persisted",
-        `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`,
-      ],
+      // (the bytes of the segment files, their unpersisted tails as garbage)
+      ["segment files", `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`],
       ["live", bytes(lf.liveBytes)],
       ["garbage", `${bytes(lf.garbage)} (${percent(lf.garbageShare)})`],
       ["log entries", num(lf.logEntries)],
       ["structures", `${num(lf.structures)} of ${num(lf.maxStructures)}`],
-      lf.segmented
-        ? ["segments", `${num(lf.segments.length)} (the "partitioned" cache layout)`]
-        : ["data id", dash(lf.dataId)],
+      ["segments", num(lf.segments.length)],
       ["snapshot id", dash(lf.snapshotId)],
     ])
     if (lf.files.length) {
@@ -217,7 +212,7 @@ const recordText = (record: RecordInfo | null) =>
   record?.offset == null
     ? "–"
     : `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes` +
-      // (a segmented store's offsets are virtual: the file and the offset in it)
+      // (offsets are virtual: the segment file and the offset in it)
       (record.file?.startsWith("segment-")
         ? ` (${record.file} at ${num(record.fileOffset ?? 0)})`
         : "")

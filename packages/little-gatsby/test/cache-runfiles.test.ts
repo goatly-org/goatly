@@ -44,16 +44,16 @@ function diff(before: Map<string, string>, after: Map<string, string>) {
 }
 
 /**
- * The partitioned layout of the plugin cache (`cacheLayout: "partitioned"`): a SQLite file per run,
+ * The plugin cache's run files: a SQLite file per run,
  * listed in `meta.sqlite`; files of committed runs are only read, and merged into new files.
  */
-describe("partitioned plugin cache", () => {
+describe("plugin cache run files", () => {
   let dir: string
   let lsm: string
   /** the processes (and query workers) of a test: connections of their own (fresh modules) */
   let others: CacheModule[]
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-partitioned-"))
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-runfiles-"))
     lsm = path.join(dir, "caches-lsm")
     others = []
   })
@@ -69,7 +69,6 @@ describe("partitioned plugin cache", () => {
     vi.resetModules()
     const c = await import("../src/node/cache")
     const { reporter } = await import("../src/node/reporter")
-    c.setCacheLayout("partitioned")
     c.setCacheRoot(dir)
     others.push(c)
     return Object.assign(Object.create(c), { reporter })
@@ -111,7 +110,6 @@ describe("partitioned plugin cache", () => {
       for (let i = 0; i < 50; i++) await c.getCache("plugin-b").set(i, `b${i}`)
       await c.getCache("plugin-a").del("key-1")
     })
-    expect(fs.existsSync(path.join(dir, "caches.sqlite"))).toBe(false)
     expect(fs.readdirSync(lsm).sort()).toEqual(["meta.sqlite", runFiles()[0]].sort())
     expect(manifest().filter((r) => r.committed)).toHaveLength(1)
 
@@ -233,7 +231,6 @@ describe("partitioned plugin cache", () => {
       process.emitWarning = () => {}
       const fs = await import("node:fs")
       const cache = await import(${JSON.stringify(distCache)})
-      cache.setCacheLayout("partitioned")
       cache.setCacheRoot(${JSON.stringify(dir)})
       cache.startCacheRun()
       const source = cache.getCache("source")
@@ -495,7 +492,6 @@ describe("partitioned plugin cache", () => {
     const script = `
       process.emitWarning = () => {}
       const cache = await import(${JSON.stringify(distCache)})
-      cache.setCacheLayout("partitioned")
       cache.setCacheRoot(${JSON.stringify(dir)})
       cache.setMergePolicy({ maxFiles: 1 })
       cache.openPluginCache()
@@ -818,19 +814,16 @@ exports.onPostBuild = () => {
 }
 `
 
-describe("e2e: partitioned plugin cache", () => {
+describe("e2e: plugin cache run files", () => {
   let site: string
   beforeEach(() => {
-    site = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-partitioned-site-"))
+    site = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-runfiles-site-"))
     const write = (file: string, content: string) => {
       fs.mkdirSync(path.dirname(path.join(site, file)), { recursive: true })
       fs.writeFileSync(path.join(site, file), content)
     }
-    write("package.json", JSON.stringify({ name: "partitioned-site", private: true }))
-    write(
-      "gatsby-config.js",
-      `module.exports = { cacheLayout: "partitioned", plugins: ["cache-writer"] }\n`,
-    )
+    write("package.json", JSON.stringify({ name: "runfiles-site", private: true }))
+    write("gatsby-config.js", `module.exports = { plugins: ["cache-writer"] }\n`)
     write(
       "plugins/cache-writer/package.json",
       JSON.stringify({ name: "cache-writer", version: "1.0.0" }),
@@ -890,7 +883,6 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
   it("discards the query workers' writes of a failed or killed build, then only creates files", () => {
     const first = build("1")
     expect(first.status, first.output).toBe(0)
-    expect(fs.existsSync(path.join(site, ".cache/caches.sqlite"))).toBe(false)
     // (closed at the end of the build: nothing but the databases)
     expect(fs.readdirSync(lsm()).filter((f) => !f.endsWith(".sqlite"))).toEqual([])
 
@@ -948,28 +940,5 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     expect(next.status, next.output).toBe(0)
     expect(next.output).not.toContain("deleting the cache")
     expect(trace("2").find((e) => e.api === "onPluginInit")?.pages).toBe("1")
-  })
-
-  it("an earlier format of the partitioned plugin cache: one cold build", () => {
-    const first = build("1")
-    expect(first.status, first.output).toBe(0)
-    const legacy = path.join(site, ".cache/caches-db")
-    fs.mkdirSync(legacy)
-    fs.writeFileSync(path.join(legacy, "part-00.sqlite"), "")
-    const next = build("2")
-    expect(next.status, next.output).toBe(0)
-    expect(next.output).toContain(
-      `The "partitioned" cache layout's format changed – deleting the cache`,
-    )
-    expect(fs.existsSync(legacy)).toBe(false)
-    // (cold: the plugin cache is empty when the plugins start)
-    expect(trace("2").find((e) => e.api === "onPluginInit")).toEqual({
-      run: "2",
-      api: "onPluginInit",
-    })
-    const third = build("3")
-    expect(third.status, third.output).toBe(0)
-    expect(third.output).not.toContain("deleting the cache")
-    expect(trace("3").find((e) => e.api === "onPluginInit")?.pages).toBe("2")
   })
 })
