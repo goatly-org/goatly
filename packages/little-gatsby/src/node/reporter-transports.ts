@@ -49,6 +49,11 @@ export interface ActivityInfo {
   share?: number
   /** parts: the last part of the parent */
   lastPart?: boolean
+  /**
+   * parts: when the part ran, as fractions (0–1) of the parent's time: [start, end]. Parts can
+   * overlap (e.g. HTML rendering while the page queries still run).
+   */
+  span?: [number, number]
 }
 
 export interface LogEntry {
@@ -140,7 +145,9 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
       // parts of an activity: below the parent's text, without a label
       if (entry.activity?.parentId) {
         const branch = colors.gray(entry.activity.lastPart ? PART_LAST : PART_BRANCH)
-        return void out.write(`${PART_INDENT}${branch}${text}\n`)
+        const span = entry.activity.span
+        const bar = span ? `${formatSpanBar(span, PART_BAR_WIDTH, colors)} ` : ""
+        return void out.write(`${PART_INDENT}${branch}${bar}${text}\n`)
       }
       if (entry.breakdown)
         text = formatTimingBreakdown(entry.breakdown.segments, {
@@ -170,6 +177,30 @@ const SEGMENT_COLORS: Array<keyof Colors> = [
 ]
 const BAR = "█"
 const TRACK = "-"
+/** characters of the timeline of an activity's parts */
+const PART_BAR_WIDTH = 20
+
+/**
+ * A bar on a timeline of `width` cells for `span` ([start, end] as fractions of the timeline):
+ * `-----██████---------`. A span with time gets at least one cell.
+ */
+export function formatSpanBar(
+  span: [number, number],
+  width: number,
+  colors: Colors = pc.createColors(false),
+): string {
+  const clamp = (x: number) => Math.min(1, Math.max(0, x))
+  const start = clamp(span[0])
+  const end = Math.max(start, clamp(span[1]))
+  let from = Math.round(start * width)
+  let to = Math.round(end * width)
+  if (end > start && to === from) {
+    if (to < width) to++
+    else from--
+  }
+  const track = (n: number) => (n > 0 ? colors.gray(TRACK.repeat(n)) : "")
+  return `${track(from)}${colors.cyan(BAR.repeat(to - from))}${track(width - to)}`
+}
 
 export interface TimingBreakdownFormatOptions {
   /** characters of the timeline (default: 40) */

@@ -58,11 +58,12 @@ export class SegmentClock {
 }
 
 /**
- * The parts of the pipelined worker step, one after another so that they add up to the step's
- * time: persisting the data for the workers, starting them (each loads the datastore, e.g. the
- * logfile store's index), running the page queries, waiting for the bundles (when the queries were
- * done first) and rendering the rest of the pages. Rendering starts as soon as the bundles exist,
- * possibly while queries still run; that part is counted with the queries.
+ * The parts of the pipelined worker step on its timeline: persisting the data for the workers,
+ * starting them (each loads the datastore, e.g. the logfile store's index), running the page
+ * queries, waiting for the bundles (when the queries were done first) and building the HTML.
+ * The first parts follow one another; HTML rendering starts as soon as the bundles exist, often
+ * while queries still run, so its part (with its `offset`) overlaps the queries: its time is the
+ * whole time it ran, and its status says how much of it was alongside the queries.
  */
 export function pipelineParts(o: {
   /** start of the step (ms since the epoch) */
@@ -107,19 +108,27 @@ export function pipelineParts(o: {
       .filter(Boolean)
       .join(", "),
   })
+  const queriesEnd = last
   if (o.timings.renderJob > last) {
     parts.push({ text: "wait for the JavaScript bundles", elapsed: until(o.timings.renderJob) })
   }
   const rendering = render.end >= render.start
-  const early = rendering && queried ? query.end - render.start : 0
+  // (rendering from its first page to the end of the step, at the earliest after the workers
+  // were ready)
+  const renderStart = rendering
+    ? Math.min(o.end, Math.max(o.timings.ready, o.start, render.start))
+    : queriesEnd
+  const alongside = Math.max(0, queriesEnd - renderStart)
+  const after = Math.max(0, o.end - Math.max(renderStart, queriesEnd))
   parts.push({
     text: "build static HTML for pages",
-    elapsed: until(o.end),
+    elapsed: (o.end - renderStart) / 1000,
+    offset: (renderStart - o.start) / 1000,
     status: [
       plural(o.rendered, "page"),
       rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
-      early > 0 && `started ${seconds(early)} before the queries finished`,
+      alongside > 0 && `${seconds(alongside)} alongside the queries, ${seconds(after)} after them`,
       rendering && `workers busy ${seconds(render.ms)} in total`,
     ]
       .filter(Boolean)
