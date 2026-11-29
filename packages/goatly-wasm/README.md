@@ -1,4 +1,4 @@
-# goatly-wasm
+# @goatly/wasm
 
 The Rust/WebAssembly side of [goatly](../goatly)'s page queries: `goatly-data.wasm`, a
 node store sealed in one shared `WebAssembly.Memory` that runs batches of lowered page queries, and
@@ -24,7 +24,7 @@ It does not depend on goatly. goatly lowers its GraphQL documents to plans
 ## API
 
 ```ts
-import { attachData, createDataHost, loadDataModule } from "goatly-wasm"
+import { attachData, createDataHost, loadDataModule } from "@goatly/wasm"
 
 // main thread: one shared memory, the store built from the logfile datastore's segment files: each
 // holds the record offsets [base, base + length), sorted by base
@@ -59,8 +59,8 @@ says why) runs in JS.
 ## Build
 
 ```bash
-pnpm --filter goatly-wasm build   # tsdown (the loader), then cargo (dist/goatly-data.wasm)
-pnpm --filter goatly-wasm test:crate
+pnpm --filter @goatly/wasm build   # tsdown (the loader), then cargo (dist/goatly-data.wasm)
+pnpm --filter @goatly/wasm test:crate
 ```
 
 The module is built in CI and when the package is published, and is not committed. Building it

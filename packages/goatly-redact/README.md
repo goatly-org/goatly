@@ -1,4 +1,4 @@
-# goatly-redact
+# @goatly/redact
 
 Renders a [goatly](../goatly) site with **[TanStack Redact](https://github.com/TanStack/redact)**
 instead of react-dom. Redact is an alternative runtime for React apps: it implements React's API
@@ -14,7 +14,7 @@ and their npm dependencies resolves to Redact: in the browser bundle, in the ser
 
 ```ts
 // gatsby-config.ts
-import { redact } from "goatly-redact"
+import { redact } from "@goatly/redact"
 
 export default {
   renderer: redact(),
@@ -35,16 +35,16 @@ installed).
 
 Requirements: goatly with the `renderer` option, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and
 `@tanstack/redact` **0.3.1** exactly. This package patches Redact's published files (see
-[Fixed by goatly-redact](#fixed-by-goatly-redact)), and the patches are exact edits of
+[Fixed by @goatly/redact](#fixed-by-goatlyredact)), and the patches are exact edits of
 that version: with another version, a patch that no longer applies is skipped with a warning.
 
 ```bash
-npm install --legacy-peer-deps gatsby@npm:goatly goatly-redact @tanstack/redact@0.3.1
+npm install --legacy-peer-deps gatsby@npm:goatly @goatly/redact @tanstack/redact@0.3.1
 npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # TypeScript only
 ```
 
 `--legacy-peer-deps`: official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.1.0) does not satisfy, so with plugins in the site npm stops with
+goatly's version (0.1.1) does not satisfy, so with plugins in the site npm stops with
 `ERESOLVE` (with react-dom too). goatly and many plugins also declare `react` and `react-dom`
 as peers; with the flag npm installs no peers, so no `react` either. Put `legacy-peer-deps=true` into
 the site's `.npmrc` to make it the default. `--force` works too, but adds `react`/`react-dom`
@@ -56,8 +56,8 @@ unmet peers; pnpm 11 and later also need `allowBuilds` for `msgpackr-extract` an
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.1.0",
-    "goatly-redact": "^0.1.0",
+    "gatsby": "npm:goatly@^0.1.1",
+    "@goatly/redact": "^0.1.1",
     "@tanstack/redact": "0.3.1"
   }
 }
@@ -73,7 +73,7 @@ npx gatsby serve
 
 ### Moving a React site to Redact
 
-1. `npm install --legacy-peer-deps goatly-redact @tanstack/redact@0.3.1`
+1. `npm install --legacy-peer-deps @goatly/redact @tanstack/redact@0.3.1`
 2. Add `renderer: redact()` to gatsby-config.
 3. `npm uninstall --legacy-peer-deps react react-dom` (optional: with the renderer on, `react`
    resolves to Redact even when React is installed, for example because another package depends on
@@ -102,7 +102,7 @@ options of `redact()` are passed to Redact's Vite plugin (browser bundle only):
 
 ```ts
 // gatsby-config.ts
-import { redact } from "goatly-redact"
+import { redact } from "@goatly/redact"
 
 export default {
   renderer: redact({
@@ -145,7 +145,7 @@ Details that differ from rendering with react-dom:
   In the browser it renders into a detached element inside the app tree (through a portal) and is
   synced into `document.head` in the same commit as the page (before `onRouteUpdate`). Scripts and
   styles of a `Head` export end up in `<head>` too. `<title>`, `<meta>` and `<link>` that components
-  render anywhere else go into `<head>` as with React 19 (see [Fixed by goatly-redact](#fixed-by-goatly-redact)).
+  render anywhere else go into `<head>` as with React 19 (see [Fixed by @goatly/redact](#fixed-by-goatlyredact)).
 - **Resources that Redact hoists** (stylesheets and styles with a `precedence`, `async` scripts,
   `preload()`/`preinit()` hints) are moved into `<head>`, where Redact's browser runtime adopts them.
 - **Suspense in static HTML.** Redact streams a Suspense boundary that suspended out of order
@@ -182,7 +182,7 @@ What behaves differently from rendering with react-dom 19, and what to do about 
 - **`useId`** looks different (`:R0` instead of React 19's `_R_0_`). Ids are counted in render order:
   inside several Suspense boundaries whose content arrives in a different order in the browser than
   during the build (lazy chunks, data), the ids differ and Redact re-creates those boundaries.
-- **Hydration mismatches** behave like React 19 with goatly-redact's patch (see below), with two
+- **Hydration mismatches** behave like React 19 with @goatly/redact's patch (see below), with two
   exceptions. A value that contains one of Redact's `useId` ids re-creates the DOM, because those ids
   can differ where React's do not (see `useId`). And an element whose only child is text is not
   matched by its text content: server content made of elements inside it (`<b>x</b>`) re-creates the
@@ -200,15 +200,15 @@ like Redact's own markers, such as `<!-- -->`, are dropped from that content), a
 Suspense boundaries a `replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the
 browser.
 
-### Fixed by goatly-redact
+### Fixed by @goatly/redact
 
-goatly-redact patches Redact where Redact differs from React in ways sites would hit. The patches
+@goatly/redact patches Redact where Redact differs from React in ways sites would hit. The patches
 are exact edits of Redact's published files, applied wherever Redact is loaded – by Vite (browser
 bundle, SSR bundle, develop), by Node's module hooks (develop's server rendering, Node code) and by
 Bun's loader – like Redact's own Vite plugin rewrites its runtime for React 18. Each patch checks
 that the code it changes is exactly what it expects; with a Redact version where that code has
 changed, it is skipped and the build warns which fix is missing (`TanStack Redact <version>:
-goatly-redact could not apply its fix "…"`). Fixes whose server and browser halves only work
+@goatly/redact could not apply its fix "…"`). Fixes whose server and browser halves only work
 together (class components' `componentWillMount`, document metadata) are applied all or none, so a
 new Redact version never gets static HTML that its browser half cannot hydrate. A linked or
 workspace checkout of Redact (`link:`) is patched too, and in `develop` the source maps of patched
@@ -219,7 +219,7 @@ against the same pages built with the React 19 version (static HTML, hydration, 
 `develop`). Together they add 3.9 kB (brotli) to the browser bundle, most of it for events in
 portals (see [JavaScript](#javascript)).
 
-| Area                   | Redact 0.3.1 alone                                                                                                                                                                                                                                                                                                                                                       | With goatly-redact's patch (like React)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Area                   | Redact 0.3.1 alone                                                                                                                                                                                                                                                                                                                                                       | With @goatly/redact's patch (like React)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `javascript:` URLs     | Written as they are in `href`, `src`, `action`, `formAction`, `xlinkHref`, `<object data>`.                                                                                                                                                                                                                                                                              | Replaced with a URL that throws, on the server, in the browser and in hydration.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | SVG attributes         | Only `fill*`/`stroke*`/`clip*` props hyphenated; `stopColor`, `fontSize`, `textAnchor`, `xlinkHref`, … written in camelCase, which browsers ignore.                                                                                                                                                                                                                      | React's names (`stop-color`, `font-size`, `text-anchor`, `xlink:href` with its namespace; `clipPathUnits` stays camelCase).                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -303,7 +303,7 @@ too), gatsby-plugin-styled-components 6.16, local plugins with `gatsby-ssr`/`gat
 **Installs**: npm (alias and `goatly`), pnpm 10 with strict `node_modules` (also when
 `@tanstack/redact` is only the renderer's auto-installed peer), bun install, existing CommonJS
 Gatsby sites, sites that also have `react` 18 or 19 installed (never loaded). Without
-`@tanstack/redact`, `build` and `develop` stop with "The renderer goatly-redact renders with
+`@tanstack/redact`, `build` and `develop` stop with "The renderer @goatly/redact renders with
 TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)".
 
 **develop**: Fast Refresh keeps state for function components, `memo`, `forwardRef`, `React.lazy`,
@@ -325,7 +325,7 @@ Redact became this package, on the branch that rendered with Redact inside goatl
 `960d016`). The rendering code and the patches are the same in this package; the
 [Reproduce](#reproduce) steps measure both renderers with one checkout.
 
-**In short:** Redact ships 54% less JavaScript (goatly-redact's patches included), and pages hydrate
+**In short:** Redact ships 54% less JavaScript (@goatly/redact's patches included), and pages hydrate
 about a quarter faster with a quarter of the script time. On the server, Redact renders a page 19%
 faster on Node and 2.5× faster on Bun. Whole builds change little (−5% to +4% on Node), because they
 are dominated by Markdown queries and file I/O; re-rendering all pages after a template change is 19%
@@ -344,7 +344,7 @@ the site:
 | All JavaScript of the site     |     240.7 kB | 76.5 kB | 66.0 kB |    90.8 kB | 34.4 kB | 30.9 kB |      **−53%** |
 
 Most of it is the framework: the site's own code and goatly's runtime are the same in both.
-3.9 kB (brotli) of Redact's share are goatly-redact's [patches](#fixed-by-goatly-redact) (without
+3.9 kB (brotli) of Redact's share are @goatly/redact's [patches](#fixed-by-goatlyredact) (without
 them: 76.3 kB raw, 29.0 kB gzip, 26.3 kB brotli, −60%). The largest ones, measured per file
 (minified, brotli): events in portals 1.8 kB, `reconcile.js` (controlled fields, effect order,
 metadata) 0.9 kB, hydration 0.7 kB, attribute names and `javascript:` URLs 0.7 kB, class components
@@ -389,7 +389,7 @@ version.
 | Bun: pages per second  |    5,263 | 12,987 | **2.5×** |
 
 The renderers alone (`renderer-bench.mjs`: a table of N elements rendered with each renderer's
-`renderToPipeableStream`, median; Redact's published files, without goatly-redact's patches, which
+`renderToPipeableStream`, median; Redact's published files, without @goatly/redact's patches, which
 the page numbers above include):
 
 | elements | Node: React 19 | Node: Redact |  Node | Bun: React 19 | Bun: Redact |   Bun |
@@ -431,7 +431,7 @@ On Bun (`bun --bun gatsby build`):
 
 ¹ Within the noise: the runs of both versions span 6.9 to 7.8 s.
 ² The Redact runs followed the React runs. Three more runs that alternated between React, Redact and
-Redact without goatly-redact's patches (after another cold build of each) gave medians of 9.5, 9.1
+Redact without @goatly/redact's patches (after another cold build of each) gave medians of 9.5, 9.1
 and 9.1 s: within the noise, and the patches do not slow builds.
 ³ Within the noise: the first three runs of each version favoured React, the two later alternating
 runs favoured Redact (4.71 and 5.80 s against 6.11 and 5.97 s).

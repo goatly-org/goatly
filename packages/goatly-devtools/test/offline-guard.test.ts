@@ -93,7 +93,7 @@ function violations(name: string, source: string): string[] {
     if (STORE_WRITES.includes(m[1]!)) report(m.index, `.${m[1]}()`)
   for (const m of code.matchAll(/\[\s*["'`](\w+)["'`]\s*\]/g))
     if (STORE_WRITES.includes(m[1]!)) report(m.index, `["${m[1]}"]`)
-  for (const m of code.matchAll(/["'`]goatly-datastore-sqlite["'`]/g))
+  for (const m of code.matchAll(/["'`]@goatly\/datastore-sqlite["'`]/g))
     report(m.index, "the SQLite store (logfile only)")
 
   // files: fs as `import fs from "node:fs"` used as fs.member, members that read only; no other way

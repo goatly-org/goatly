@@ -1,7 +1,7 @@
 # goatly-data
 
 The Rust side of goatly's page queries, compiled to WebAssembly (`dist/goatly-data.wasm` of the
-[`goatly-wasm`](..) package). Why it is built this way:
+[`@goatly/wasm`](..) package). Why it is built this way:
 [docs/architecture-wasm-data.md](../../../docs/architecture-wasm-data.md).
 
 The main thread builds a node store from the logfile datastore's segment files and seals it in one
@@ -14,7 +14,7 @@ That is one crossing per batch.
 ## Build and test
 
 ```bash
-pnpm --filter goatly-wasm build      # dist/goatly-data.wasm (wasm32-wasip1-threads) and the loader
+pnpm --filter @goatly/wasm build      # dist/goatly-data.wasm (wasm32-wasip1-threads) and the loader
 cargo test                                  # (in this directory) unit and fixture parity tests
 pnpm vitest run packages/goatly/test/wasm-data-parity.test.ts   # against goatly's runGraphQL
 pnpm vitest run packages/goatly/test/wasm-data.e2e.test.ts      # whole builds, WASM vs JS

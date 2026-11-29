@@ -4,8 +4,9 @@ name: Publish
 # trusts this workflow by its file name (publish.yml) in goatly-org/goatly, so renaming the file
 # breaks publishing until every package's trusted publisher is recreated on npmjs.com.
 #
-# For now it only publishes 0.0.0 of each package in packages/*: an empty placeholder that reserves
-# the name (scripts/npm-reserve.mjs, and "Publishing" in CONTRIBUTING.md).
+# For now it only publishes 0.1.0 of each package in packages/*: an empty placeholder (their first
+# release is 0.1.1) that reserves the name goatly and sets up trusted publishing for the @goatly/*
+# packages (scripts/npm-reserve.mjs, and "Publishing" in CONTRIBUTING.md).
 
 on:
   workflow_dispatch:
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   placeholders:
-    name: Reserve the package names (0.0.0)
+    name: Publish the placeholders (0.1.0)
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest

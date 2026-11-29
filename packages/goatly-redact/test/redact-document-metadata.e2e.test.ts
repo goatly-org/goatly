@@ -18,7 +18,7 @@ import {
 } from "./e2e-helpers"
 
 /**
- * React 19 document metadata with Redact (goatly-redact's patches,
+ * React 19 document metadata with Redact (@goatly/redact's patches,
  * src/redact-patches/document-metadata.ts): `<title>`, `<meta>` and `<link>` rendered by
  * components go into `<head>` – in the static HTML, when the page hydrates (the server's elements
  * are adopted) and on client navigation (added and removed) – while the `Head` export works as
@@ -991,7 +991,7 @@ describe("e2e: document metadata with Redact", () => {
 /**
  * react-helmet-async 3 renders native <title>/<meta>/<link> elements when React reports version
  * 19 (Redact does), and leaves hoisting them to React. A separate npm site (it needs the registry,
- * or npm's cache; skipped on network errors) that links goatly and goatly-redact of
+ * or npm's cache; skipped on network errors) that links goatly and @goatly/redact of
  * the workspace (npm does not install their workspace: dependencies).
  */
 describe("e2e: react-helmet-async 3 with Redact", () => {
@@ -1034,7 +1034,7 @@ export default function Page() {
           "react-helmet-async": "3.1.0",
         },
       }),
-      "gatsby-config.mjs": `import { redact } from "goatly-redact"
+      "gatsby-config.mjs": `import { redact } from "@goatly/redact"
 
 export default { renderer: redact() }
 `,
@@ -1078,7 +1078,8 @@ export default { renderer: redact() }
     // the workspace packages (after npm install, which would remove them)
     // (junctions on Windows, which need no symlink privilege; the type is ignored elsewhere)
     fs.symlinkSync(coreDir, path.join(dir, "node_modules/gatsby"), "junction")
-    fs.symlinkSync(pkgDir, path.join(dir, "node_modules/goatly-redact"), "junction")
+    fs.mkdirSync(path.join(dir, "node_modules/@goatly"), { recursive: true })
+    fs.symlinkSync(pkgDir, path.join(dir, "node_modules/@goatly/redact"), "junction")
     installed = true
     execFileSync(process.execPath, [bin, "build"], {
       cwd: dir,

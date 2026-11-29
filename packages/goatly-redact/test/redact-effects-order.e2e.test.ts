@@ -14,7 +14,7 @@ import {
 } from "./e2e-helpers"
 
 /**
- * Effects run in React's order with Redact (goatly-redact's patch, src/redact-patches/
+ * Effects run in React's order with Redact (@goatly/redact's patch, src/redact-patches/
  * effects-order.ts): useEffect/useLayoutEffect child before parent and siblings in tree order, on
  * hydration, client-side rendering, updates and unmounts. The expected logs are what the same page
  * logs with React 19 (the React version of goatly).

@@ -1,4 +1,4 @@
-# goatly-devtools
+# @goatly/devtools
 
 A [Vite DevTools](https://github.com/vitejs/devtools) "Datastore" panel for `goatly develop`:
 the live node store's counts, types, nodes, each node's record, parent, children and value, and for
@@ -9,7 +9,7 @@ and never change it. The [DevTools guide](../../docs/devtools.md) shows each vie
 ## Install and wire up
 
 ```bash
-pnpm add -D goatly-devtools @vitejs/devtools
+pnpm add -D @goatly/devtools @vitejs/devtools
 ```
 
 ```ts
@@ -25,7 +25,7 @@ const config: GatsbyConfig = {
             (await import("@vitejs/devtools")).DevTools({
               builtinDevTools: { integrations: false, terminals: false },
             }),
-            (await import("goatly-devtools")).datastoreInspector(),
+            (await import("@goatly/devtools")).datastoreInspector(),
           ],
         }
       : {},
@@ -71,8 +71,8 @@ Bun 1.4, and `@vitejs/devtools` 0.8.x.
 ## Saved stores: the CLI
 
 ```bash
-npx goatly-devtools stats .                # the site in the current directory
-npx goatly-devtools serve ./staging/.cache
+npx @goatly/devtools stats .                # the site in the current directory
+npx @goatly/devtools serve ./staging/.cache
 ```
 
 `<input>` is a site, its `.cache`, the logfile store directory or a store file. An archive (`.tar`,

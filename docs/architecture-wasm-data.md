@@ -1,7 +1,7 @@
 # Architecture: page queries in WebAssembly
 
 The page queries of a build run in `goatly-data.wasm`, a Rust crate compiled to WebAssembly (package
-[`goatly-wasm`](../packages/goatly-wasm)), in the query workers and in the main
+[`@goatly/wasm`](../packages/goatly-wasm)), in the query workers and in the main
 thread. The JS query engine (graphql-js and the compiled plans of `query/execute.ts`) stays as the
 fallback for everything WASM does not run. This page records the decisions behind that design, in
 the form of architecture decision records: the context, what was decided, and the alternatives
@@ -64,7 +64,7 @@ createDataHost(): one shared WebAssembly.Memory                 ▼
   says why it can't (the query then runs in JS).
 - The logfile datastore describes its nodes as records in its segment files (`persistedImage()`
   for the query workers, `liveImage()` for the main thread).
-- `createDataHost` (goatly-wasm) instantiates the module on a new shared memory; the store is
+- `createDataHost` (@goatly/wasm) instantiates the module on a new shared memory; the store is
   built from the segment files in Rust, with only the fields the plans read, and sealed.
 - Every thread that runs page queries hands a batch of pages (plan id and variables as JSON) to
   `runBatch` and gets each page's `data` JSON and its dependency lists back, or a fallback.
@@ -264,7 +264,7 @@ runner, and the build wiring (`src/node/wasm-data/`, `build/index.ts`, `build/qu
 in goatly next to a JS copy in the spike package). Two implementations of the same ABI, and
 the Rust build inside the core package. Rejected; there is one runtime implementation now.
 
-**Consequences.** goatly imports the package lazily (`import("goatly-wasm")`): when
+**Consequences.** goatly imports the package lazily (`import("@goatly/wasm")`): when
 the package or its module can't be loaded, builds warn once and run in JS.
 
 ### 10. The crate lives in the package

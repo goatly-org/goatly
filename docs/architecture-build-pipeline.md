@@ -112,7 +112,7 @@ flowchart TD
   which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
   with variables).
 - **Page queries in WebAssembly**: the page queries of a build run in `goatly-data.wasm` (Rust, in
-  [`goatly-wasm`](../packages/goatly-wasm)), in the query workers and in the main thread. The main
+  [`@goatly/wasm`](../packages/goatly-wasm)), in the query workers and in the main thread. The main
   thread builds a sealed store of the fields the queries read, from the logfile datastore's
   segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it

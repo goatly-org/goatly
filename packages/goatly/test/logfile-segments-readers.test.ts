@@ -4,14 +4,14 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
-import type { Op, PlanIR } from "goatly-wasm"
+import type { Op, PlanIR } from "@goatly/wasm"
 import { afterAll, describe, expect, it } from "vitest"
 import { LogFileDataStore } from "../src/node/datastore/logfile"
 import type { Node } from "../src/node/types"
 
 /**
  * The logfile store's segments while WASM readers hold its files open, as query
- * workers do during a build: a data host of goatly-wasm reads the segments through its
+ * workers do during a build: a data host of @goatly/wasm reads the segments through its
  * descriptors from the main thread and from a worker thread, the worker also holds descriptors of
  * its own (a segment, the index log, the index) – and the main thread's persist() compacts a
  * segment away, rebases (a new `index` snapshot replaces the old one) and removes the files the
@@ -154,7 +154,7 @@ describe.skipIf(!ready && !process.env.CI)(
   "logfile store: compaction while WASM readers hold the files open",
   () => {
     it("deletes and replaces files that readers in this thread and a worker have open", async () => {
-      const lib = await import("goatly-wasm")
+      const lib = await import("@goatly/wasm")
       const dir = path.join(root, "store")
       const body = "x".repeat(1000)
       // run 1: a segment of 100 records; run 2: a small one (and an index log file)

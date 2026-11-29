@@ -182,7 +182,7 @@ export async function redactVitePlugins(options: {
     applyToEnvironment: isServer,
     resolveId: (id) => files.get(id) ?? null,
   }
-  // goatly-redact's fixes of Redact (see redact-patches.ts), in every environment
+  // @goatly/redact's fixes of Redact (see redact-patches.ts), in every environment
   const patches: Plugin = {
     name: "goatly:redact-patches",
     enforce: "pre",

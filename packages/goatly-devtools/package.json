@@ -1,6 +1,6 @@
 {
-  "name": "goatly-devtools",
-  "version": "0.1.0",
+  "name": "@goatly/devtools",
+  "version": "0.1.1",
   "description": "A Vite DevTools panel for goatly develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI for logfile stores saved on disk",
   "homepage": "https://github.com/goatly-org/goatly/tree/main/packages/goatly-devtools",
   "license": "MIT",
@@ -25,6 +25,9 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown && vite build",

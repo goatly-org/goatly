@@ -14,7 +14,7 @@ import { removeSite } from "./e2e-helpers"
  * in verify mode (both paths, compared page by page; strict: a difference fails the build) – in
  * query workers and in the main thread. The output and the recorded query state must be the
  * same, and every page but those formatting that one date must run in WASM (those fall back to
- * JS). Without goatly-data.wasm (`pnpm --filter goatly-wasm build`, needs Rust) it is skipped,
+ * JS). Without goatly-data.wasm (`pnpm --filter @goatly/wasm build`, needs Rust) it is skipped,
  * except in CI, where it fails.
  */
 

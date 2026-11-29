@@ -4,7 +4,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 /**
- * goatly-wasm's loader without a store: the descriptors of a host whose setup fails are
+ * @goatly/wasm's loader without a store: the descriptors of a host whose setup fails are
  * closed, and `env.goatly_pread` reads into memory at 2 GiB and above (an i32 address arrives signed).
  */
 
@@ -13,13 +13,13 @@ const ready = fs.existsSync(path.join(wasmPkg, "dist/index.js"))
 const procFd = "/proc/self/fd"
 const openFds = () => fs.readdirSync(procFd).length
 
-describe.skipIf(!ready && !process.env.CI)("goatly-wasm runtime", () => {
-  let lib: typeof import("goatly-wasm")
+describe.skipIf(!ready && !process.env.CI)("@goatly/wasm runtime", () => {
+  let lib: typeof import("@goatly/wasm")
   let dir: string
   const files: string[] = []
 
   beforeAll(async () => {
-    lib = await import("goatly-wasm")
+    lib = await import("@goatly/wasm")
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-wasm-runtime-"))
     for (let i = 0; i < 3; i++) {
       const file = path.join(dir, `segment-${i}`)

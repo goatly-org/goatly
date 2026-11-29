@@ -1,7 +1,7 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { sqliteDataStore } from "goatly-datastore-sqlite"
-import { redact } from "goatly-redact"
+import { sqliteDataStore } from "@goatly/datastore-sqlite"
+import { redact } from "@goatly/redact"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 

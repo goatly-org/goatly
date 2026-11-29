@@ -150,7 +150,7 @@ export async function loadCore(
   if (peerError instanceof OpenError) throw peerError
   throw new OpenError(
     "NO_CORE",
-    `goatly could not be found next to goatly-devtools or in ${places.join(", ")} ${where}: install goatly (the version that wrote the store), or pass --core <dir> (${(peerError as Error)?.message ?? peerError})`,
+    `goatly could not be found next to @goatly/devtools or in ${places.join(", ")} ${where}: install goatly (the version that wrote the store), or pass --core <dir> (${(peerError as Error)?.message ?? peerError})`,
     { cause: peerError },
   )
 }

@@ -118,7 +118,7 @@ export const query = graphql\`
       '<main><h1>Extra</h1><p id="title">Redact fixture</p>' +
         '<p id="count">Clicked <!-- -->2<!-- --> times</p></main>',
     )
-    // rendered with Redact (the React version it implements) and goatly-redact's patches
+    // rendered with Redact (the React version it implements) and @goatly/redact's patches
     const { version } = await import("@tanstack/redact")
     expect(read("index.html")).toContain(`<p id="react-version-ssr">${version}</p>`)
     expect(read("redact-fixes/index.html")).toContain(

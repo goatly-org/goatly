@@ -20,7 +20,7 @@ import { patchRedactFile } from "../src/redact-patches"
 import { redactFiles } from "../src/specifiers"
 
 /**
- * Class components with goatly-redact's patches of Redact (src/redact-patches/class-components.ts)
+ * Class components with @goatly/redact's patches of Redact (src/redact-patches/class-components.ts)
  * behave like React 19: legacy lifecycles (componentWillMount, componentWillReceiveProps,
  * componentWillUpdate, also UNSAFE_) on the server and in the browser, PureComponent, forceUpdate()
  * without shouldComponentUpdate, and the current this.props/this.state in those methods.
@@ -560,7 +560,7 @@ describe("Redact class components (patched)", () => {
     })
     afterAll(() => browser?.close())
 
-    /** BROWSER_SCENARIOS bundled with Redact (and goatly-redact's patches of it) */
+    /** BROWSER_SCENARIOS bundled with Redact (and @goatly/redact's patches of it) */
     async function runScenarios(mode: "production" | "development") {
       const entry = path.join(tmp, "scenarios.js")
       fs.writeFileSync(entry, BROWSER_SCENARIOS)

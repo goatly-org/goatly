@@ -10,7 +10,7 @@ import {
   type BatchPage,
   type BatchResult,
   type CallGate,
-} from "goatly-wasm"
+} from "@goatly/wasm"
 import type { Page } from "../types"
 import type { WasmWorkerOptions } from "./host"
 import { GATE_CALL, WasmState, countResults, pageVars, recordMismatch } from "./runner"

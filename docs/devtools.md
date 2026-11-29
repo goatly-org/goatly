@@ -1,6 +1,6 @@
 # DevTools: the Datastore panel and the offline CLI
 
-[`goatly-devtools`](../packages/goatly-devtools) shows what is in goatly's
+[`@goatly/devtools`](../packages/goatly-devtools) shows what is in goatly's
 node datastore, the store that `createNode` writes to and GraphQL reads from:
 
 - **Live**, as a "Datastore" panel in [Vite DevTools](https://github.com/vitejs/devtools) while
@@ -28,7 +28,7 @@ Both only read the store and never change it. The views below are from the repo'
 ## Set up the panel
 
 ```bash
-pnpm add -D goatly-devtools @vitejs/devtools
+pnpm add -D @goatly/devtools @vitejs/devtools
 ```
 
 ```ts
@@ -43,7 +43,7 @@ const config: GatsbyConfig = {
             (await import("@vitejs/devtools")).DevTools({
               builtinDevTools: { integrations: false, terminals: false },
             }),
-            (await import("goatly-devtools")).datastoreInspector(),
+            (await import("@goatly/devtools")).datastoreInspector(),
           ],
         }
       : {},
@@ -135,7 +135,7 @@ unzip cache-artifact.zip -d staging   # e.g. a GitHub Actions artifact
 ### The panel
 
 ```bash
-npx goatly-devtools serve staging
+npx @goatly/devtools serve staging
 ```
 
 It opens the same panel on `localhost:9871` in offline mode: the store as it was last saved,

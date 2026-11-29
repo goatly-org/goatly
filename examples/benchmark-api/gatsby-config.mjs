@@ -1,4 +1,4 @@
-import { sqliteDataStore } from "goatly-datastore-sqlite"
+import { sqliteDataStore } from "@goatly/datastore-sqlite"
 
 // DATASTORE=sqlite (default: the logfile store), the same as in ../benchmark
 const datastores = { sqlite: sqliteDataStore }

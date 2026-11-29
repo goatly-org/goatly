@@ -66,7 +66,7 @@ export interface BootstrapResult {
   cacheRestored: boolean
 }
 
-const GOATLY_VERSION = "0.1.0"
+const GOATLY_VERSION = "0.1.1"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
