@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 18/19 – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly"
+  },
   "bin": {
     "gatsby": "./bin/goatly.js",
     "goatly": "./bin/goatly.js"

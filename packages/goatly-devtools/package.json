@@ -4,6 +4,11 @@
   "description": "A Vite DevTools panel for goatly develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI for logfile stores saved on disk",
   "homepage": "https://github.com/goatly-org/goatly/tree/main/packages/goatly-devtools",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-devtools"
+  },
   "bin": {
     "goatly-devtools": "./bin/goatly-devtools.js"
   },

@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Disk-backed, lazy node datastore for goatly – bounded memory for sites with 100k+ pages (built-in SQLite, Node.js and Bun)",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-datastore-sqlite"
+  },
   "files": [
     "dist",
     "types"

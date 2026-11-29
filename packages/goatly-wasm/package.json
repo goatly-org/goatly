@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "The Rust/WebAssembly side of goatly's page queries: goatly-data.wasm (a sealed node store in one shared memory that runs batches of lowered page queries) and its loader",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-wasm"
+  },
   "files": [
     "dist",
     "types",
