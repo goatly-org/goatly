@@ -3,7 +3,15 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, coreDir, newPage, pkgDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  coreDir,
+  newPage,
+  pkgDir,
+  stopProcess,
+  waitForOutput,
+  removeSite,
+} from "./e2e-helpers"
 
 /**
  * A site with little-gatsby (as `gatsby`) and little-gatsby-redact installed in node_modules, as
@@ -78,7 +86,7 @@ beforeAll(() => {
   bin = path.join(dir, "node_modules/gatsby/bin/little-gatsby.js")
 })
 afterAll(() => {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  removeSite(dir)
 })
 
 describe("e2e: build with little-gatsby-redact installed in node_modules", () => {

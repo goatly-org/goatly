@@ -13,6 +13,7 @@ export {
   pipeStdio,
   sendSignal,
   stopProcess,
+  removeSite,
 } from "../../little-gatsby/test/e2e-helpers"
 
 /** this package */

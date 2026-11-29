@@ -4,7 +4,7 @@ import path from "node:path"
 import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * The same site (test/fixtures/react18) built, served and developed with React 18 (the fixture
@@ -123,7 +123,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     })
   })
   afterAll(() => {
-    if (site && site !== fixture) removeDir(site)
+    if (site && site !== fixture) removeSite(site)
   })
 
   it("renders with the site's React on the server and in the browser bundle", () => {

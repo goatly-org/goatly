@@ -15,7 +15,7 @@ import {
 } from "../src/redact-patches"
 import { redactFiles } from "../src/specifiers"
 import { redactVitePlugins } from "../src/vite"
-import { fixture, pkgDir, useRedactScript } from "./e2e-helpers"
+import { fixture, pkgDir, useRedactScript, removeSite } from "./e2e-helpers"
 
 const redactEntry = redactFiles(fixture).get("@tanstack/redact")!
 const redactRoot = path.resolve(redactEntry, "../../..")
@@ -23,7 +23,7 @@ const hasBun = spawnSync("bun", ["--version"]).status === 0
 const patchedFiles = [...new Set(REDACT_PATCHES.map((p) => p.file))]
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-redact-patches-"))
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+afterAll(() => removeSite(tmp))
 
 /**
  * renders with Redact through `react`/`react-dom/server`, after loading the Redact renderer for the

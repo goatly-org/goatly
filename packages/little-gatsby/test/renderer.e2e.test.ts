@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
 import { bunPathFilter, esmOnly } from "../src/node/compat/module-hooks"
-import { removeDir } from "./e2e-helpers"
+import { removeSite } from "./e2e-helpers"
 
 /**
  * The `renderer` option of gatsby-config: a site with a renderer of its own that wraps the
@@ -227,7 +227,7 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
     dir = createSite()
     log = build(runtime, dir)
   })
-  afterAll(() => removeDir(dir))
+  afterAll(() => removeSite(dir))
 
   it("renders in worker threads", () => {
     expect(log).toMatch(/2 workers/)
@@ -383,7 +383,7 @@ await import(${JSON.stringify(pathToFileURL(path.join(dir, "main.mjs")).href)})
       })
       expect(out.trim()).toBe("transformed transformed transformed")
     } finally {
-      removeDir(dir)
+      removeSite(dir)
     }
   })
 })
