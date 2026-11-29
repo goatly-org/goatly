@@ -1077,12 +1077,16 @@ export default {
   ```
   success run page queries and build static HTML - 602.000s - 8422/8422 14/s - 3 workers, 8422 queries
           ├─ █------------------- persist data for the query workers - 0.400s (0%)
-          ├─ █------------------- start query workers - 1.600s (0%) - 3 workers
-          ├─ ████████████████████ run page queries - 598.000s (99%) - 8422 queries, 14/s, workers busy 1650.000s in total
+          ├─ -█------------------ start query workers - 1.600s (0%) - 3 workers
+          ├─ --██████████████████ run page queries - 598.000s (99%) - 8422 queries, 14/s, workers busy 1650.000s in total
           └─ -------█████████████ build static HTML for pages - 402.000s (67%) - 8422 pages, 21/s, 400.000s alongside the queries, 2.000s after them, workers busy 310.000s in total
   ```
 
-  Each part shows its wall-clock time and the busy time summed over all workers. Transports
+  Each part shows its wall-clock time and the busy time summed over all workers. Only parts that
+  ran at the same time overlap: parts that ran one after another never share a cell of the
+  timeline, however short they are. The timing breakdown at the end of the build draws its
+  segments the same way, so there too "build static HTML" overlaps "run page queries" (its log
+  entry has the segments in `breakdown.segments`, each with `spans`: when it ran). Transports
   receive the parts as activity end events with `parentId` set to the step's activity, `share`
   (their fraction of its time) and `span` (`[start, end]` as fractions of its time).
 

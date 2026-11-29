@@ -13,6 +13,7 @@ import {
   formatRate,
   formatTimingBreakdown,
   jsonTransport,
+  layoutBars,
   loggerTransport,
   type ActivityInfo,
   type LogEntry,
@@ -296,11 +297,78 @@ describe("timing breakdown", () => {
       ],
       { width: 4 },
     ).split("\n")
+    // (b ran after a: it gets a cell of its own, not one of a's)
     expect(tiny.slice(1)).toEqual([
-      "        ├─ a  0.999s  100%  ████",
+      "        ├─ a  0.999s  100%  ███-",
       "        └─ b  0.001s   <1%  ---█",
     ])
     expect(formatTimingBreakdown([], { width: 4 })).toBe("timing breakdown")
+  })
+
+  it("overlaps only the segments that ran at the same time", () => {
+    const overlapping = formatTimingBreakdown(
+      [
+        { key: "w", label: "workers", ms: 1000, spans: [[0, 1000]] },
+        { key: "q", label: "queries", ms: 6000, spans: [[1000, 7000]] },
+        // alongside the queries, a little longer
+        { key: "h", label: "html", ms: 4000, spans: [[4000, 8000]] },
+        // (ran twice)
+        {
+          key: "f",
+          label: "finalize",
+          ms: 2000,
+          spans: [
+            [8000, 9000],
+            [9000, 10000],
+          ],
+        },
+      ],
+      { width: 10 },
+    ).split("\n")
+    expect(overlapping.slice(1)).toEqual([
+      "        ├─ workers   1.000s  10%  █---------",
+      "        ├─ queries   6.000s  60%  -██████---",
+      "        ├─ html      4.000s  40%  ----████--",
+      "        └─ finalize  2.000s  20%  --------██",
+    ])
+    const twice = formatTimingBreakdown(
+      [
+        {
+          key: "q",
+          label: "q",
+          ms: 4000,
+          spans: [
+            [0, 2000],
+            [6000, 8000],
+          ],
+        },
+        { key: "h", label: "h", ms: 4000, spans: [[2000, 6000]] },
+      ],
+      { width: 8 },
+    ).split("\n")
+    expect(twice.slice(1)).toEqual([
+      "        ├─ q  4.000s  50%  ██----██",
+      "        └─ h  4.000s  50%  --████--",
+    ])
+  })
+
+  it("lays out bars so that only spans that overlap in time share cells", () => {
+    // short sequential spans: a cell each, one after another (not rounded into the same cell)
+    expect(layoutBars([[[0, 0.01]], [[0.01, 0.02]], [[0.02, 1]]], 10)).toEqual([
+      [[0, 1]],
+      [[1, 2]],
+      [[2, 10]],
+    ])
+    // at the end of the timeline: the earlier ones make room
+    expect(layoutBars([[[0, 0.98]], [[0.98, 0.99]], [[0.99, 1]]], 10)).toEqual([
+      [[0, 8]],
+      [[8, 9]],
+      [[9, 10]],
+    ])
+    // overlapping spans share cells, also a short one inside a long one
+    expect(layoutBars([[[0, 1]], [[0.5, 0.51]]], 10)).toEqual([[[0, 10]], [[5, 6]]])
+    // no time: no cell
+    expect(layoutBars([[[0.5, 0.5]], []], 10)).toEqual([[[5, 5]], []])
   })
 
   it("is a log entry with the segments, drawn below its line by the console transport", () => {
@@ -331,7 +399,8 @@ describe("timing breakdown", () => {
     clock.until("bundle", 160) // earlier than the last checkpoint: nothing to wait for
     clock.until("render", 200)
     clock.until("finalize", 210)
-    expect(clock.totals()).toEqual({
+    const totals = clock.totals()
+    expect(totals).toEqual({
       bootstrap: 50,
       staticQueries: 0,
       queryWorkers: 0,
@@ -341,7 +410,27 @@ describe("timing breakdown", () => {
       postBuild: 0,
       finalize: 10,
     })
+    expect(Object.values(totals).reduce((a, b) => a + b, 0)).toBe(110)
     expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
+    expect(clock.segments().find((s) => s.key === "render")!.spans).toEqual([[70, 100]])
+  })
+
+  it("lets a segment begin alongside the previous one", () => {
+    const clock = new SegmentClock(0)
+    clock.until("queryWorkers", 10)
+    clock.until("pageQueries", 70)
+    // rendering began at 40, while the queries ran
+    clock.until("render", 80, 40)
+    // (never before the start)
+    clock.until("finalize", 90, -5)
+    const spans = Object.fromEntries(clock.segments().map((s) => [s.key, s.spans]))
+    expect(spans).toMatchObject({
+      queryWorkers: [[0, 10]],
+      pageQueries: [[10, 70]],
+      render: [[40, 80]],
+      finalize: [[0, 90]],
+    })
+    expect(clock.totals().render).toBe(40)
   })
 
   it("shows a rough average speed", () => {
@@ -411,6 +500,19 @@ describe("timing breakdown", () => {
     ])
     // (no overlap: nothing about it in the status)
     expect(waiting.at(-1)!.status).not.toContain("alongside")
+    // a first page recorded a little before the bundles arrived (clocks of the threads): the
+    // HTML still begins after the wait, so that only the queries overlap it
+    const early = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(2390, 3000, 1000),
+        handled: 2000,
+        renderJob: 2400,
+      },
+    })
+    expect(early.at(-1)).toMatchObject({ elapsed: 0.6, offset: 1.4 })
   })
 })
 
