@@ -22,7 +22,7 @@ import type { RedactPatch } from "../redact-patches"
  * For the patch of controlled fields (controlled-inputs.ts), the renderer also gives the React path
  * of an event's target (`document.__goatlyPortalPath(e, target)`, null when the event crosses no
  * portal), and when a portal ancestor's handler stops the propagation it restores the target like
- * dom.js does (`target.__lgr`; the document's listener does not see the event then), except after
+ * dom.js does (`target.__goatlyRestore`; the document's listener does not see the event then), except after
  * a capture handler other than onChangeCapture: React runs those before its change plugin, and a
  * stop there means React neither calls onChange nor restores. The patches only share these
  * properties, so each works without the other.
@@ -194,8 +194,8 @@ function goatlyCall(nodes, e, type, capture, outermostFirst, overrides) {
         event.currentTarget = null;
       }
       if (!overrides && event.isPropagationStopped()) {
-        if ((!capture || name === "onChangeCapture") && e.target && e.target.__lgr)
-          e.target.__lgr(e);
+        if ((!capture || name === "onChangeCapture") && e.target && e.target.__goatlyRestore)
+          e.target.__goatlyRestore(e);
         return;
       }
     }

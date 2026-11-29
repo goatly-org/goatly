@@ -472,7 +472,7 @@ describe("e2e: controlled fields with Redact", () => {
       .filter((f) => f.endsWith(".js"))
       .map((f) => fs.readFileSync(path.join(assets, f), "utf8"))
       .join("\n")
-    expect(js).toContain("__lgr")
+    expect(js).toContain("__goatlyRestore")
   })
 
   describe.skipIf(!chromium)("in the browser", () => {

@@ -6,7 +6,7 @@ import type { RedactPatch } from "../redact-patches"
  * rejects is undone. Redact only syncs a field when it renders it again.
  *
  * reconcile.js remembers the props a controlled `<input>`, `<textarea>` or `<select>` was last
- * committed with (also when it was hydrated) and gives the element a function (`__lgr`) that queues
+ * committed with (also when it was hydrated) and gives the element a function (`__goatlyRestore`) that queues
  * the restore in a microtask. It is called by a listener on the element's document, so after every
  * handler of the event ran (like React's root listener: an outer `onChange` and native listeners
  * still see what the user did). The element is tracked once the commit placed it, so the listener
@@ -42,7 +42,7 @@ export const patches: RedactPatch[] = [
         "function renderHost(fiber) {\n",
         `const GOATLY_CONTROLLED_DOCUMENTS = /* @__PURE__ */ new WeakSet();
 function goatlySyncControlled(el) {
-  const props = el.__lgp;
+  const props = el.__goatlyProps;
   if (!props)
     return;
   if (el.tagName === "INPUT") {
@@ -56,7 +56,7 @@ function goatlySyncControlled(el) {
   }
 }
 function goatlyRestoreControlled(el) {
-  el.__lgq = false;
+  el.__goatlyQueued = false;
   goatlySyncControlled(el);
   if (el.tagName === "INPUT" && el.type === "radio" && el.name) {
     for (const other of el.getRootNode().querySelectorAll('input[type="radio"]')) {
@@ -81,8 +81,8 @@ function goatlyHandlesEvent(e, el, type) {
 }
 function goatlyControlledEvent(e) {
   const el = e.composedPath()[0];
-  if (el && el.__lgr)
-    el.__lgr(e);
+  if (el && el.__goatlyRestore)
+    el.__goatlyRestore(e);
 }
 let goatlyControlledTracked = false;
 function goatlyListenControlled(node) {
@@ -94,20 +94,20 @@ function goatlyListenControlled(node) {
   }
 }
 function goatlyTrackControlled(el, props) {
-  el.__lgp = props;
+  el.__goatlyProps = props;
   goatlyControlledTracked = true;
   goatlyListenControlled(el);
-  if (el.__lgr)
+  if (el.__goatlyRestore)
     return;
-  el.__lgr = (e) => {
+  el.__goatlyRestore = (e) => {
     const type = e.type;
-    if (el.__lgp.value == null && el.__lgp.checked == null || type !== "change" && (type !== "input" || el.tagName === "SELECT" || /^(checkbox|radio)$/.test(el.type)))
+    if (el.__goatlyProps.value == null && el.__goatlyProps.checked == null || type !== "change" && (type !== "input" || el.tagName === "SELECT" || /^(checkbox|radio)$/.test(el.type)))
       return;
     if (type === "input" && !goatlyHandlesEvent(e, el, "input") && goatlyHandlesEvent(e, el, "change"))
       return;
-    if (el.__lgq)
+    if (el.__goatlyQueued)
       return;
-    el.__lgq = true;
+    el.__goatlyQueued = true;
     queueMicrotask(() => goatlyRestoreControlled(el));
   };
 }
@@ -143,8 +143,8 @@ function renderHost(fiber) {
       [
         "        event.currentTarget = null;\n",
         `        event.currentTarget = null;
-        if (goatlyRestoresOnStop && (e.cancelBubble || !e.bubbles) && e.target && e.target.__lgr)
-          e.target.__lgr(e);
+        if (goatlyRestoresOnStop && (e.cancelBubble || !e.bubbles) && e.target && e.target.__goatlyRestore)
+          e.target.__goatlyRestore(e);
 `,
       ],
     ],

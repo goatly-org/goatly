@@ -10,6 +10,7 @@ import {
 } from "./datastore/codec"
 import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
+import { compatEnv } from "./utils/env"
 import { isSerializable, sanitize } from "./utils/serializable"
 import {
   getCacheLayout as getEffectiveLayout,
@@ -269,7 +270,7 @@ function writeRows(
     warnWriteFailure(first?.error ?? e)
     return
   }
-  if (first && process.env.GOATLY_VERBOSE)
+  if (first && compatEnv("GOATLY_VERBOSE"))
     console.warn(
       `could not write ${failures} of ${rows.length} cache entries (first: key ${first.key} of cache "${first.name}")`,
       first.error,
@@ -1451,7 +1452,7 @@ class RunFilesBackend extends BufferedBackend {
       fs.renameSync(tmp, out)
     } catch (e) {
       removeRunFile(tmp)
-      if (process.env.GOATLY_VERBOSE) console.warn("could not merge plugin cache files", e)
+      if (compatEnv("GOATLY_VERBOSE")) console.warn("could not merge plugin cache files", e)
       // (a damaged input would fail every merge: lost, dropped by the next round)
       const damaged = isDamaged(e) && [newer, older].find((f) => !f.intact())
       if (!damaged) return false
