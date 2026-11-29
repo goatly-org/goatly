@@ -1,3 +1,7 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { extractFromSource } from "../src/node/query/extract"
 import {
@@ -297,6 +301,27 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     const mod = await import(/* @vite-ignore */ url)
     expect(mod.default).toEqual({ self: true, a: 1 })
     expect(mod.a).toBe(1)
+  })
+  it("require() of a CommonJS module that exports a function with __esModule returns the function", async () => {
+    // @babel/runtime/helpers/interopRequireDefault, which gatsby-plugin-manifest's gatsby-ssr
+    // requires: Node 24+ adds "module.exports" to the namespace of a CommonJS module
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-"))
+    try {
+      const helper = path.join(dir, "interopRequireDefault.cjs")
+      fs.writeFileSync(
+        helper,
+        `function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e } }\n` +
+          `module.exports = _interopRequireDefault, module.exports.__esModule = true, module.exports["default"] = module.exports`,
+      )
+      const out = transformCommonJsApiFile(
+        `var _interop = require(${JSON.stringify(pathToFileURL(helper).href)})\nexports.wrapped = _interop(1)`,
+        "/x/node_modules/p/common.js",
+      )!
+      const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out)}`)
+      expect(mod.default.wrapped).toEqual({ default: 1 })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(

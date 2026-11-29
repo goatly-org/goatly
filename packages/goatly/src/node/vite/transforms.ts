@@ -95,8 +95,13 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 
-/** What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules). */
-const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
+/**
+ * What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules).
+ * `"module.exports"` is not a named export: Node 24+ adds it to the namespace of every CommonJS
+ * module (the same value as `default`), so counting it made a `module.exports = function` with
+ * `__esModule` (Babel's `@babel/runtime` helpers) return the namespace instead of the function.
+ */
+const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule" && k !== "module.exports").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
 
 /**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
