@@ -3,10 +3,12 @@ import path from "node:path"
 import { transformWithOxc, type Plugin, type Rolldown, type ViteDevServer } from "vite"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
-import { isCommonJsSource } from "../plugins/static-exports"
+import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
 import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import {
+  type CjsExports,
+  transformCjsImportsInEsm,
   transformCommonJsApiFile,
   transformGraphQLTags,
   transformHtmlBodyJsx,
@@ -149,6 +151,49 @@ export interface LittleGatsbyVitePluginApi {
   getDataStore(): DataStore
 }
 
+/** per resolved file: what the dev server converts it to, when it is a CommonJS module */
+const cjsExportsCache = new Map<string, CjsExports | null>()
+
+/** `exports.__esModule = true` / `Object.defineProperty(exports, "__esModule", …)` (Babel, tsc) */
+const ES_MODULE_FLAG_RE =
+  /\b(?:module\.)?exports\.__esModule\s*=|\bObject\.defineProperty\(\s*(?:module\.)?exports\s*,\s*["']__esModule["']/
+
+/**
+ * The CommonJS module that `spec` (imported by `importer`) resolves to, when the dev server serves
+ * it converted to ESM: its static export names and whether it was compiled from ESM. `null` for ES
+ * modules, pre-bundled dependencies (Vite's own interop applies to them), virtual modules and
+ * specifiers that don't resolve.
+ */
+async function cjsExportsOf(
+  plugin: Rolldown.PluginContext,
+  spec: string,
+  importer: string,
+): Promise<CjsExports | null> {
+  const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
+  if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
+  const file = resolved.id.split("?")[0]!
+  if (!/\.(c?js)$/.test(file) || file.includes("/.vite/") || file.includes("/.cache/vite/"))
+    return null
+  let exports = cjsExportsCache.get(file)
+  if (exports === undefined) {
+    let code: string | undefined
+    try {
+      code = fs.readFileSync(file, "utf8")
+    } catch {}
+    exports =
+      code !== undefined && isCommonJsSource(code)
+        ? {
+            names: getStaticExports(file, code).filter(
+              (n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== "default" && n !== "__esModule",
+            ),
+            esModule: ES_MODULE_FLAG_RE.test(code),
+          }
+        : null
+    cjsExportsCache.set(file, exports)
+  }
+  return exports
+}
+
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
@@ -244,6 +289,21 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
           // ES modules of the site that also call `require()` (webpack accepted that); not
           // dependencies, whose `require()` calls are often optional and guarded
           const r = transformRequireInEsm(code, id)
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        if (
+          isServe &&
+          result === null &&
+          file.includes("/node_modules/") &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/")
+        ) {
+          // ES modules of packages served unbundled (plugins, and what they import) that import a
+          // CommonJS module the dev server converts (see above)
+          const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
           if (r) {
             code = r.code
             result = r
