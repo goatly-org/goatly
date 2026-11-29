@@ -643,6 +643,11 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+What plugins set with `setPluginStatus` (`store.getState().status.plugins`) is kept between runs,
+like Gatsby's restored redux state: it is stored with the plugin caches, so it becomes permanent with
+the run's nodes and is deleted with the caches. Source plugins keep their sync state there, e.g.
+gatsby-source-contentful's sync token, with which a cached build fetches only what changed, deleted
+entries included.
 Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
 output directory and input file contents resolves with its earlier result without running again
 (e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
@@ -761,6 +766,19 @@ are ignored with a warning.
   between builds (see API compatibility).
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
+- **Gatsby internals that source plugins import**: `gatsby/dist/datastore` (`getDataStore()`
+  with `getTypes`, `getNode`, `countNodes` and `iterateNodes`/`iterateNodesByType`, which return a
+  re-iterable `GatsbyIterable` with `slice`, `map`, `filter`, `concat` and `forEach`, plus
+  `getNodes`/`getNodesByType`) and `gatsby/dist/utils/get-cache` (`getCache`).
+- **The `RemoteFile` interface** (`resize`, `gatsbyImage`, `publicUrl` on the asset types of source
+  plugins, e.g. `ContentfulAsset`): goatly has no Image CDN, so it doesn't report Gatsby's
+  `image-cdn` feature, and gatsby-plugin-utils defines the interface and resolves its fields itself,
+  as on Gatsby without Image CDN: the builds download and transform the images with jobs
+  (`createJobV2` runs the `gatsby-worker` of the `resolve` directory a plugin passes with the job,
+  like Gatsby), and develop serves them from the `/_gatsby/image/` routes the source plugin adds in
+  `onCreateDevServer`. gatsby-source-contentful 8 (the Contentful starters) is tested with a mock
+  of Contentful's APIs (`test/contentful.e2e.test.ts`): rich text, `gatsbyImageData` with Images
+  API urls and placeholders, `resize`, and cached builds with its sync token.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -770,7 +788,8 @@ are ignored with a warning.
 
 - Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
   move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
-- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN
+  (`RemoteFile` fields are processed locally, see [Compatibility shims](#compatibility-shims)).
 - Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
   The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point

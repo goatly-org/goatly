@@ -1,0 +1,13 @@
+{
+  "name": "contentful-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "gatsby": "workspace:goatly@*",
+    "gatsby-plugin-image": "^3.16.0",
+    "gatsby-plugin-sharp": "^5.16.0",
+    "gatsby-source-contentful": "^8.17.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

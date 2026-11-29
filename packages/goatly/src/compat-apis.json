@@ -62,11 +62,5 @@
       "version": "2.25.0"
     }
   },
-  "features": [
-    "image-cdn",
-    "graphql-typegen",
-    "content-file-path",
-    "stateful-source-nodes",
-    "adapters"
-  ]
+  "features": ["graphql-typegen", "content-file-path", "stateful-source-nodes", "adapters"]
 }

@@ -4,7 +4,7 @@ import path from "node:path"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { createContentDigest } from "../utils/content-digest"
-import { importModule, normalizeModuleExports } from "../loader/import-module"
+import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/import-module"
 import type { Job } from "../types"
 import {
   fallbackDigest,
@@ -43,7 +43,7 @@ export interface JobInput {
   outputDir: string
   args: Record<string, unknown>
 }
-export type JobPlugin = { name: string; version?: string }
+export type JobPlugin = { name: string; version?: string; resolve?: string }
 
 /** a query worker's: runs its jobs in the main thread (see forwardJobs) */
 let forward: ((job: JobInput, plugin: JobPlugin | null) => Promise<unknown>) | undefined
@@ -64,17 +64,22 @@ export function forwardJobs(to: typeof forward) {
  * without running again, as long as its output directory still exists.
  */
 export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<unknown> {
-  const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
+  const flattened = jobWorker(plugin)
   // (also before forwarding: a query worker has the plugins too, and rejects at once, as without
   // workers – a resolver that doesn't await the job fails the build with an unhandled rejection)
-  if (!flattened?.gatsbyWorkerPath) {
+  if (!flattened) {
     return Promise.reject(
       new Error(`Plugin "${plugin?.name}" called createJobV2 but has no gatsby-worker file`),
     )
   }
-  // (the plugin by name: the main thread looks it up in its flattenedPlugins, and runs the job –
-  // hashing its inputs and reusing a completed one – there)
-  if (forward) return forward(job, { name: flattened.name, version: flattened.version })
+  // (the plugin by name, or by the directory it passed: the main thread looks it up again, and
+  // runs the job – hashing its inputs and reusing a completed one – there)
+  if (forward)
+    return forward(job, {
+      name: flattened.name,
+      version: flattened.version,
+      resolve: flattened.explicit ? flattened.resolve : undefined,
+    })
   const promise = (async () => {
     const paths = job.inputPaths.map((p) => path.resolve(p))
     const hashes = await Promise.all(paths.map(inputFileDigest))
@@ -105,7 +110,7 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
     if (existing) return existing
     const done = store.getState().jobsV2.complete.get(enhanced.contentDigest)
     if (done && fs.existsSync(job.outputDir)) return done.result
-    const run = runJob(enhanced, paths, persist, flattened.gatsbyWorkerPath!, plugin)
+    const run = runJob(enhanced, paths, persist, flattened.gatsbyWorkerPath, plugin)
     inFlight.set(enhanced.contentDigest, run)
     run.finally(() => inFlight.delete(enhanced.contentDigest)).catch(() => {})
     return run
@@ -113,6 +118,38 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
   pending.add(promise)
   promise.finally(() => pending.delete(promise)).catch(() => {})
   return promise
+}
+
+/**
+ * The gatsby-worker that runs a plugin's jobs. Gatsby takes it from the `resolve` directory of the
+ * plugin argument, which plugins usually leave to the bound action (the calling plugin), but some
+ * pass explicitly: gatsby-plugin-utils' remote file resolvers (the `RemoteFile` interface that
+ * source plugins like gatsby-source-contentful add to their asset types: `resize`, `gatsbyImage`,
+ * `publicUrl`) dispatch their IMAGE_CDN and FILE_CDN jobs as plugin "gatsby", with `resolve` set
+ * to their own jobs directory, which has the gatsby-worker. So an explicit `resolve` with a
+ * gatsby-worker in it wins; otherwise the plugin is looked up by name among the site's plugins.
+ */
+function jobWorker(plugin?: JobPlugin | null) {
+  if (plugin?.resolve) {
+    const gatsbyWorkerPath = resolveApiFile(plugin.resolve, "gatsby-worker")
+    if (gatsbyWorkerPath)
+      return {
+        name: plugin.name,
+        version: plugin.version ?? "",
+        resolve: plugin.resolve,
+        gatsbyWorkerPath,
+        explicit: true,
+      }
+  }
+  const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
+  if (!flattened?.gatsbyWorkerPath) return undefined
+  return {
+    name: flattened.name,
+    version: flattened.version,
+    resolve: flattened.resolve,
+    gatsbyWorkerPath: flattened.gatsbyWorkerPath,
+    explicit: false,
+  }
 }
 
 async function runJob(

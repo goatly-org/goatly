@@ -36,6 +36,7 @@ import type { TypeMetadata } from "./schema/infer"
 import { clearQueryEngineCaches } from "./schema/query-engine"
 import { deleteNode } from "./actions"
 import { pruneCompletedJobs } from "./actions/job-store"
+import { restorePluginStatus, startPluginStatusRun } from "./plugin-status"
 import {
   sitePageNodesCreated,
   startSitePageNodes,
@@ -425,6 +426,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState).
   const reverted = startCacheRun()
+  startPluginStatusRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
@@ -514,6 +516,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // (the completed jobs of earlier builds are kept: those whose files are gone are not)
   const prunedJobs = await pruneCompletedJobs()
   if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
+  // setPluginStatus of the last run, like Gatsby's restored redux `status` (gone with the plugin
+  // caches above when they were deleted)
+  await restorePluginStatus()
   activity.end()
 
   // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read
