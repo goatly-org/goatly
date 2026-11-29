@@ -224,8 +224,11 @@ describe("e2e: plugin cache that cannot be opened", () => {
   let site: string
   beforeAll(() => {
     site = createSite({
-      // (BREAK_PLUGIN_CACHE: caches.sqlite becomes a directory after the main thread opened it,
-      // when it persists the nodes for the query workers)
+      // (BREAK_PLUGIN_CACHE: after the main thread opened caches.sqlite, when it persists the nodes
+      // for the query workers, the database is changed so that a new connection cannot open it: of
+      // another schema version, and its migration fails on a view named like a table it drops. The
+      // main thread's connection reads neither again. The file stays in place: it is open, and on
+      // Windows a file another handle has open without FILE_SHARE_DELETE can't be removed)
       "gatsby-config.mjs": `
 import fs from "node:fs"
 import path from "node:path"
@@ -241,8 +244,15 @@ export default {
       await persist()
       const file = path.join(options.cacheDir, "caches.sqlite")
       if (!isMainThread || !process.env.BREAK_PLUGIN_CACHE || !fs.statSync(file).isFile()) return
-      fs.rmSync(file)
-      fs.mkdirSync(file)
+      const { DatabaseSync } = await import("node:sqlite")
+      const db = new DatabaseSync(file)
+      try {
+        db.exec("PRAGMA busy_timeout = 10000")
+        db.exec("CREATE VIEW IF NOT EXISTS files AS SELECT 1 AS run")
+        db.exec("PRAGMA user_version = 999")
+      } finally {
+        db.close()
+      }
     }
     return store
   },

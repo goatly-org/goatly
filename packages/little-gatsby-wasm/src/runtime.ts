@@ -408,8 +408,10 @@ export interface BuildResult {
  * read from `segments` (the files of a partitioned store, each holding [base, base + length) of
  * the addresses) or from one data file (`dataPath`: every address, at its offset). Each file is
  * opened read-only now and stays open until `close()`: a file deleted after (a datastore's
- * compaction) is still read through its descriptor (on Linux and macOS; on Windows a delete of an
- * open file depends on its share mode – see the package README).
+ * compaction) is still read through its descriptor, on every platform (Windows: libuv opens files
+ * with FILE_SHARE_DELETE; on NTFS with Windows 10 1809+ the name goes at once as on Linux, on
+ * FAT/exFAT it stays "delete pending" until close() – see the package README). Windows serializes
+ * the positional reads of the threads on one descriptor (correct, possibly slower).
  */
 export function createDataHost(options: {
   module: WebAssembly.Module

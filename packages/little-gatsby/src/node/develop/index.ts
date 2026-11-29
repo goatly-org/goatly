@@ -67,6 +67,37 @@ export interface DevServer {
   close(): Promise<void>
 }
 
+/**
+ * Vite's dev-server URL of an absolute file outside the root: `/@fs/` + the path with forward
+ * slashes (`/@fs/home/x/a.js`; on Windows `/@fs/D:/x/a.js`, where `/@fs${path}` would give
+ * `/@fsD:/x/a.js`, which Vite can't load).
+ */
+function fsUrl(file: string): string {
+  return `/@fs/${slash(file).replace(/^\//, "")}`
+}
+
+const isWindows = process.platform === "win32"
+/** Windows paths are case-insensitive (NTFS), and their spelling can differ between sources */
+const comparablePath = (p: string) => (isWindows ? p.toLowerCase() : p)
+
+/**
+ * The slashed spellings of a directory that paths of Vite's watcher can start with, comparable
+ * with {@link comparablePath}: as given, and its real paths – Vite watches its root realpath'd,
+ * which on Windows is fs.realpathSync.native, expanding 8.3 short names (C:/Users/RUNNER~1, e.g. in
+ * %TEMP%, becomes C:/Users/runneradmin), or fs.realpathSync, keeping them.
+ */
+function watchedDirForms(dir: string): string[] {
+  const forms = new Set([slash(dir)])
+  for (const real of [fs.realpathSync, fs.realpathSync.native]) {
+    try {
+      forms.add(slash(real(dir)))
+    } catch {
+      // not there (yet)
+    }
+  }
+  return [...forms].map(comparablePath)
+}
+
 function findPageForPath(rawPath: string): Page | undefined {
   const { pages } = store.getState()
   let pathname = rawPath
@@ -271,7 +302,7 @@ export async function develop(options: DevelopOptions) {
     const toUrl = (file: string) =>
       slash(file).startsWith(`${slash(directory)}/`)
         ? `/${slash(path.relative(directory, file))}`
-        : `/@fs${slash(file)}`
+        : fsUrl(file)
     // page component + gatsby-ssr files: SSR module graph
     for (const file of [componentPath.split("?")[0]!, ssrEntry]) {
       for (const mod of vite.environments.ssr.moduleGraph.getModulesByFile(slash(file)) ?? [])
@@ -308,7 +339,7 @@ export async function develop(options: DevelopOptions) {
     status = 200,
   ): Promise<{ status: number; html: string }> {
     const pageData = await getPageData(page)
-    const clientScript = `/@fs${slash(clientEntry)}`
+    const clientScript = fsUrl(clientEntry)
     let html: string
     if (devSSR) {
       try {
@@ -638,20 +669,29 @@ export async function develop(options: DevelopOptions) {
   const pageDirs = store
     .getState()
     .flattenedPlugins.filter((p) => p.name === "gatsby-plugin-page-creator")
-    .map((p) => slash(p.resolve))
+    .flatMap((p) => watchedDirForms(p.resolve))
   const pageExtensions = new Set(pageFileExtensions())
   let fileTimer: NodeJS.Timeout | undefined
   const pendingFiles = new Set<string>()
   let pageFilesChanged = false
-  const restartFiles = ["gatsby-config", "gatsby-node"].map((b) => slash(path.join(directory, b)))
+  const directoryForms = watchedDirForms(directory)
+  const restartFiles = directoryForms.flatMap((d) =>
+    ["gatsby-config", "gatsby-node"].map((b) => `${d}/${comparablePath(b)}`),
+  )
   // the GraphQL types little-gatsby writes itself (after query extraction)
   const envFile = graphqlEnvFile(directory, store.getState().config.gqlTada)
-  const generatedFile = envFile && slash(envFile)
+  const generatedFiles = envFile
+    ? watchedDirForms(path.dirname(envFile)).map(
+        (d) => `${d}/${comparablePath(path.basename(envFile))}`,
+      )
+    : []
   vite.watcher.on("all", (event, file) => {
     const f = slash(file)
     if (f.includes("/node_modules/") || f.includes("/.cache/") || f.includes("/public/")) return
-    if (f === generatedFile) return
-    if (restartFiles.some((r) => f.startsWith(`${r}.`))) {
+    // (the watcher's spelling of the path, e.g. without 8.3 short names on Windows)
+    const key = comparablePath(f)
+    if (generatedFiles.includes(key)) return
+    if (restartFiles.some((r) => key.startsWith(`${r}.`))) {
       reporter.warn(
         `${path.basename(f)} changed – restart "little-gatsby develop" to apply the change.`,
       )
@@ -660,7 +700,7 @@ export async function develop(options: DevelopOptions) {
     // page files of any page extension, e.g. .mdx from resolvableExtensions
     const pageFile =
       (event === "add" || event === "unlink") &&
-      pageDirs.some((d) => f.startsWith(`${d}/`)) &&
+      pageDirs.some((d) => key.startsWith(`${d}/`)) &&
       pageExtensions.has(path.extname(f))
     if (!pageFile && !/\.(m|c)?[jt]sx?$/.test(f)) return
     if (pageFile) pageFilesChanged = true

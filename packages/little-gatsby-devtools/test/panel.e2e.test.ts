@@ -17,6 +17,7 @@ import {
   coreBin,
   devtoolsFixtureCopy,
   newPage,
+  pipeStdio,
   stopProcess,
   waitForDevelop,
   type PanelClient,
@@ -58,7 +59,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
       runtime === "Bun"
         ? ["bun", ["--bun", coreBin, "develop", "-p", String(port)]]
         : [process.execPath, [coreBin, "develop", "-p", String(port)]]
-    child = spawn(command, args, { cwd: site, stdio: "pipe", env })
+    child = spawn(command, args, { cwd: site, stdio: pipeStdio, env })
     output = ""
     // (without colors: they are on in CI, and the checks below match line starts)
     const collect = (d: unknown) => (output += stripVTControlCharacters(String(d)))

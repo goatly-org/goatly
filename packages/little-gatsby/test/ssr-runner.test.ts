@@ -50,7 +50,7 @@ describe("dev SSR external interop", () => {
   })
 
   it("applies to CommonJS files only: ES module namespaces and builtins stay unchanged", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-interop-"))
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lg-interop-")))
     const file = path.join(dir, "styled.cjs")
     fs.writeFileSync(
       file,

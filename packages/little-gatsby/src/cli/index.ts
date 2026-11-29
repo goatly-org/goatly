@@ -5,6 +5,18 @@ import pc from "picocolors"
 import { reporter } from "../node/reporter"
 import { runtimeName } from "../node/utils/runtime"
 
+/**
+ * The signal a parent process sends over its IPC channel (`{ type: "little-gatsby:signal",
+ * signal: "SIGTERM" }`), for platforms that can't deliver signals to another process (Windows).
+ */
+function ipcSignal(message: unknown): NodeJS.Signals | undefined {
+  if (!message || typeof message !== "object") return undefined
+  const { type, signal } = message as { type?: unknown; signal?: unknown }
+  return type === "little-gatsby:signal" && typeof signal === "string"
+    ? (signal as NodeJS.Signals)
+    : undefined
+}
+
 const HELP = `
 ${pc.bold("little-gatsby")} – Gatsby compatible static site generator (Vite + Rolldown + React 18/19)
 
@@ -177,12 +189,23 @@ export async function run(argv: string[]) {
         // away). Installed before starting, and the server is known from right before the ready
         // message: a signal sent on that message must not meet Node's default handler, which
         // would end the process without persisting. While starting, a signal exits as before.
+        // Windows can't deliver signals to another process (child.kill() terminates it there):
+        // a parent with an IPC channel can send { type: "little-gatsby:signal", signal } instead,
+        // and the parent going away (its channel closes) stops develop like SIGTERM.
         let server: { close(): Promise<void> } | undefined
         let closing = false
+        const onMessage = (message: unknown) => {
+          const signal = ipcSignal(message)
+          if (signal === "SIGINT" || signal === "SIGTERM") shutdown(signal)
+        }
+        // (not a second signal: closing already is enough)
+        const onDisconnect = () => closing || shutdown("SIGTERM")
         const shutdown = (signal: NodeJS.Signals) => {
           if (!server) {
             process.off("SIGINT", shutdown)
             process.off("SIGTERM", shutdown)
+            process.off("message", onMessage)
+            process.off("disconnect", onDisconnect)
             process.kill(process.pid, signal)
             return
           }
@@ -200,6 +223,10 @@ export async function run(argv: string[]) {
         }
         process.on("SIGINT", shutdown)
         process.on("SIGTERM", shutdown)
+        if (process.send) {
+          process.on("message", onMessage)
+          process.on("disconnect", onDisconnect)
+        }
         await develop({
           directory,
           host: (values.host as string) ?? "localhost",
