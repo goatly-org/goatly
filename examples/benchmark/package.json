@@ -10,11 +10,11 @@
   },
   "dependencies": {
     "@tanstack/redact": "0.3.1",
-    "gatsby": "workspace:little-gatsby@*",
+    "gatsby": "workspace:goatly@*",
     "gatsby-source-filesystem": "^5.16.0",
     "gatsby-transformer-remark": "^6.16.0",
-    "little-gatsby-datastore-sqlite": "workspace:*",
-    "little-gatsby-redact": "workspace:*",
+    "goatly-datastore-sqlite": "workspace:*",
+    "goatly-redact": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

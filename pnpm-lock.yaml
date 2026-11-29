@@ -41,20 +41,20 @@ importers:
         specifier: 0.3.1
         version: 0.3.1(vite@8.3.8)
       gatsby:
-        specifier: workspace:little-gatsby@*
-        version: link:../../packages/little-gatsby
+        specifier: workspace:goatly@*
+        version: link:../../packages/goatly
       gatsby-source-filesystem:
         specifier: ^5.16.0
-        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+little-gatsby)
+        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)
       gatsby-transformer-remark:
         specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+little-gatsby)
-      little-gatsby-datastore-sqlite:
+        version: 6.16.0(gatsby@packages+goatly)
+      goatly-datastore-sqlite:
         specifier: workspace:*
-        version: link:../../packages/little-gatsby-datastore-sqlite
-      little-gatsby-redact:
+        version: link:../../packages/goatly-datastore-sqlite
+      goatly-redact:
         specifier: workspace:*
-        version: link:../../packages/little-gatsby-redact
+        version: link:../../packages/goatly-redact
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -65,11 +65,11 @@ importers:
   examples/benchmark-api:
     dependencies:
       gatsby:
-        specifier: workspace:little-gatsby@*
-        version: link:../../packages/little-gatsby
-      little-gatsby-datastore-sqlite:
+        specifier: workspace:goatly@*
+        version: link:../../packages/goatly
+      goatly-datastore-sqlite:
         specifier: workspace:*
-        version: link:../../packages/little-gatsby-datastore-sqlite
+        version: link:../../packages/goatly-datastore-sqlite
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -80,17 +80,17 @@ importers:
   examples/blog:
     dependencies:
       gatsby:
-        specifier: workspace:little-gatsby@*
-        version: link:../../packages/little-gatsby
+        specifier: workspace:goatly@*
+        version: link:../../packages/goatly
       gatsby-plugin-sitemap:
         specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+little-gatsby)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-source-filesystem:
         specifier: ^5.16.0
-        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+little-gatsby)
+        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)
       gatsby-transformer-remark:
         specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+little-gatsby)
+        version: 6.16.0(gatsby@packages+goatly)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -108,7 +108,7 @@ importers:
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
 
-  packages/little-gatsby:
+  packages/goatly:
     dependencies:
       '@sindresorhus/slugify':
         specifier: ^1.1.2
@@ -119,6 +119,9 @@ importers:
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
+      goatly-wasm:
+        specifier: workspace:*
+        version: link:../goatly-wasm
       graphql:
         specifier: ^16.15.0
         version: 16.15.0
@@ -128,9 +131,6 @@ importers:
       joi:
         specifier: ^18.3.1
         version: 18.3.2
-      little-gatsby-wasm:
-        specifier: workspace:*
-        version: link:../little-gatsby-wasm
       magic-string:
         specifier: ^1.4.5
         version: 1.4.5
@@ -199,20 +199,20 @@ importers:
         specifier: ^3.19.0
         version: 3.19.0
 
-  packages/little-gatsby-datastore-sqlite:
+  packages/goatly-datastore-sqlite:
     dependencies:
       msgpackr:
         specifier: ^2.1.4
         version: 2.1.4
     devDependencies:
-      little-gatsby:
+      goatly:
         specifier: workspace:*
-        version: link:../little-gatsby
+        version: link:../goatly
       tsdown:
         specifier: ^0.23.7
         version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
 
-  packages/little-gatsby-devtools:
+  packages/goatly-devtools:
     dependencies:
       devframe:
         specifier: 1.4.0
@@ -233,9 +233,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.3.0
         version: 6.3.0(oxc-transform-react@0.158.0)(vite@8.3.8)
-      little-gatsby:
+      goatly:
         specifier: workspace:*
-        version: link:../little-gatsby
+        version: link:../goatly
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -249,15 +249,15 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@22.18.13)(@vitejs/devtools@0.8.3)
 
-  packages/little-gatsby-devtools/test/fixtures/devtools:
+  packages/goatly-devtools/test/fixtures/devtools:
     dependencies:
       '@vitejs/devtools':
         specifier: 0.8.3
         version: 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       gatsby:
-        specifier: workspace:little-gatsby@*
-        version: link:../../../../little-gatsby
-      little-gatsby-devtools:
+        specifier: workspace:goatly@*
+        version: link:../../../../goatly
+      goatly-devtools:
         specifier: workspace:*
         version: link:../../..
       react:
@@ -267,7 +267,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
-  packages/little-gatsby-redact:
+  packages/goatly-redact:
     dependencies:
       magic-string:
         specifier: ^0.30.21
@@ -282,9 +282,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
-      little-gatsby:
+      goatly:
         specifier: workspace:*
-        version: link:../little-gatsby
+        version: link:../goatly
       rolldown:
         specifier: ^1.3.2
         version: 1.3.2
@@ -295,15 +295,15 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@22.18.13)(@vitejs/devtools@0.8.3)
 
-  packages/little-gatsby-redact/test/fixtures/redact:
+  packages/goatly-redact/test/fixtures/redact:
     dependencies:
       '@tanstack/redact':
         specifier: 0.3.1
         version: 0.3.1(vite@8.3.8)
       gatsby:
-        specifier: workspace:little-gatsby@*
-        version: link:../../../../little-gatsby
-      little-gatsby-redact:
+        specifier: workspace:goatly@*
+        version: link:../../../../goatly
+      goatly-redact:
         specifier: workspace:*
         version: link:../../..
     devDependencies:
@@ -317,20 +317,20 @@ importers:
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
 
-  packages/little-gatsby-wasm:
+  packages/goatly-wasm:
     devDependencies:
       tsdown:
         specifier: ^0.23.7
         version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
 
-  packages/little-gatsby/test/fixtures/kitchen-sink:
+  packages/goatly/test/fixtures/kitchen-sink:
     dependencies:
       gatsby:
-        specifier: workspace:little-gatsby@*
+        specifier: workspace:goatly@*
         version: link:../../..
-      little-gatsby-datastore-sqlite:
+      goatly-datastore-sqlite:
         specifier: workspace:*
-        version: link:../../../../little-gatsby-datastore-sqlite
+        version: link:../../../../goatly-datastore-sqlite
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -338,14 +338,14 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
-  packages/little-gatsby/test/fixtures/manifest:
+  packages/goatly/test/fixtures/manifest:
     dependencies:
       gatsby:
-        specifier: workspace:little-gatsby@*
+        specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-manifest:
         specifier: ^5.16.0
-        version: 5.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0)
+        version: 5.16.0(bare-buffer@3.7.3)(gatsby@packages+goatly)(graphql@16.15.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -353,10 +353,10 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
-  packages/little-gatsby/test/fixtures/react18:
+  packages/goatly/test/fixtures/react18:
     dependencies:
       gatsby:
-        specifier: workspace:little-gatsby@*
+        specifier: workspace:goatly@*
         version: link:../../..
       react:
         specifier: 18.3.1
@@ -4294,12 +4294,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-plugin-manifest@5.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0):
+  gatsby-plugin-manifest@5.16.0(bare-buffer@3.7.3)(gatsby@packages+goatly)(graphql@16.15.0):
     dependencies:
       '@babel/runtime': 7.29.14
-      gatsby: link:packages/little-gatsby
+      gatsby: link:packages/goatly
       gatsby-core-utils: 4.16.0(patch_hash=949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1)
-      gatsby-plugin-utils: 4.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0)
+      gatsby-plugin-utils: 4.16.0(bare-buffer@3.7.3)(gatsby@packages+goatly)(graphql@16.15.0)
       semver: 7.8.6
       sharp: 0.32.6(bare-buffer@3.7.3)
     transitivePeerDependencies:
@@ -4309,22 +4309,22 @@ snapshots:
       - react-native-b4a
       - supports-color
 
-  gatsby-plugin-sitemap@6.16.0(gatsby@packages+little-gatsby)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gatsby-plugin-sitemap@6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.14
       common-tags: 1.8.2
-      gatsby: link:packages/little-gatsby
+      gatsby: link:packages/goatly
       minimatch: 3.1.5
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       sitemap: 7.1.3
 
-  gatsby-plugin-utils@4.16.0(bare-buffer@3.7.3)(gatsby@packages+little-gatsby)(graphql@16.15.0):
+  gatsby-plugin-utils@4.16.0(bare-buffer@3.7.3)(gatsby@packages+goatly)(graphql@16.15.0):
     dependencies:
       '@babel/runtime': 7.29.14
       fastq: 1.20.3
       fs-extra: 11.4.1
-      gatsby: link:packages/little-gatsby
+      gatsby: link:packages/goatly
       gatsby-core-utils: 4.16.0(patch_hash=949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1)
       gatsby-sharp: 1.16.0(bare-buffer@3.7.3)
       graphql: 16.15.0
@@ -4346,13 +4346,13 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  gatsby-source-filesystem@5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+little-gatsby):
+  gatsby-source-filesystem@5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.14
       chokidar: 3.6.0
       file-type: 21.3.4
       fs-extra: 11.4.1
-      gatsby: link:packages/little-gatsby
+      gatsby: link:packages/goatly
       gatsby-core-utils: 4.16.0(patch_hash=949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1)
       mime: 3.0.0
       pretty-bytes: 5.6.0
@@ -4361,10 +4361,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-transformer-remark@6.16.0(gatsby@packages+little-gatsby):
+  gatsby-transformer-remark@6.16.0(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.14
-      gatsby: link:packages/little-gatsby
+      gatsby: link:packages/goatly
       gatsby-core-utils: 4.16.0(patch_hash=949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1)
       gray-matter: 4.0.3
       hast-util-raw: 6.1.0

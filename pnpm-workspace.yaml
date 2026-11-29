@@ -1,12 +1,12 @@
 packages:
   - packages/*
-  - packages/little-gatsby/test/fixtures/*
-  - packages/little-gatsby-redact/test/fixtures/*
-  - packages/little-gatsby-devtools/test/fixtures/*
+  - packages/goatly/test/fixtures/*
+  - packages/goatly-redact/test/fixtures/*
+  - packages/goatly-devtools/test/fixtures/*
   - examples/*
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
-# "gatsby" is little-gatsby 0.1.0.
+# "gatsby" is goatly 0.1.0.
 peerDependencyRules:
   allowAny:
     - gatsby

@@ -1,8 +1,13 @@
-# little-gatsby
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo/goatly-wordmark-dark.svg" />
+    <img src="assets/brand/logo/goatly-wordmark-light.svg" alt="goatly" height="64" />
+  </picture>
+</h1>
 
 A Gatsby-compatible static site generator built on **Vite 8 (Rolldown)**, **oxc** and **React 18 or 19**.
 
-little-gatsby implements Gatsby 5's **Node, SSR and Browser APIs with the same method signatures** (the
+goatly implements Gatsby 5's **Node, SSR and Browser APIs with the same method signatures** (the
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
 Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
@@ -13,18 +18,18 @@ through Vite and hydrated.
 
 Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
 them instead, opt-in and experimental, with
-[`little-gatsby-redact`](packages/little-gatsby-redact): smaller browser bundles and faster hydration.
+[`goatly-redact`](packages/goatly-redact): smaller browser bundles and faster hydration.
 
 ```bash
-# in an existing Gatsby site: install little-gatsby under the name "gatsby"
+# in an existing Gatsby site: install goatly under the name "gatsby"
 npm pkg set 'overrides.gatsby=$gatsby'   # for the Gatsby plugins' peer dependency (see Setup)
-npm install gatsby@npm:little-gatsby react@19 react-dom@19   # or react@18 react-dom@18
+npm install gatsby@npm:goatly react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
 
 ## What is different from Gatsby
 
-|                                 | Gatsby 5                                                                                                                                                                     | little-gatsby                                                                                                                                                                                                                                               |
+|                                 | Gatsby 5                                                                                                                                                                     | goatly                                                                                                                                                                                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Bundler                         | webpack (+ Babel)                                                                                                                                                            | Vite 8 / Rolldown, oxc transforms, **no Babel, no webpack**                                                                                                                                                                                                 |
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                                                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                                                    |
@@ -50,12 +55,12 @@ Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-tra
 makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](examples/benchmark).
 All builds use identical site files and content on 4-core / 15 GB Linux machines: Gatsby 5.16.1
-(React 18) on Node 22.23, and little-gatsby (React 19) with its default logfile datastore on Node
-22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). little-gatsby's numbers are the median of 3 runs
+(React 18) on Node 22.23, and goatly (React 19) with its default logfile datastore on Node
+22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). goatly's numbers are the median of 3 runs
 with `.cache` and `public` on a tmpfs, measured later than Gatsby's on another machine of the same
 type, so small differences between the columns are within noise:
 
-| 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
+| 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
 | **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
 | **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
@@ -73,37 +78,37 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
 
 - **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
   fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,092 MB for little-gatsby on Node,
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,092 MB for goatly on Node,
   which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
 - Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
   (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
   page's HTML, because the other results did not change.
-- The template edit makes little-gatsby re-render all pages from their existing page-data, with no queries.
+- The template edit makes goatly re-render all pages from their existing page-data, with no queries.
   Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
-  HTML); little-gatsby is still faster.
+  HTML); goatly is still faster.
 
 Where the time goes (cold build):
 
-| Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
-| ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
-| Source & transform nodes      |                     19.1 s |                                      7.2 s |                4.5 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                0.8 s |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              49.5 s (3 workers, pipelined) |               37.2 s |
+| Phase                         |                     Gatsby |                             goatly on Node | goatly on Bun |
+| ----------------------------- | -------------------------: | -----------------------------------------: | ------------: |
+| Source & transform nodes      |                     19.1 s |                                      7.2 s |         4.5 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |         0.8 s |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              49.5 s (3 workers, pipelined) |        37.2 s |
 
 Notes:
 
 - All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
   With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
   one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
-  sourcing after 15 minutes with 125 TB of reserved virtual memory). little-gatsby replaces that module
+  sourcing after 15 minutes with 125 TB of reserved virtual memory). goatly replaces that module
   with native `node:crypto` (identical digests) and builds the default config cold in about 54 s.
 - Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
-  little-gatsby's query engine plus graphql-js account for about 3%.
+  goatly's query engine plus graphql-js account for about 3%.
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
   `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
   of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
+  The goatly numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
   (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
   columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
   on a quiet machine.
@@ -147,7 +152,7 @@ reads every node of a type (e.g. `createPages` listing every post), because they
 
 How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
-|                   | logfile (default)                                       | [SQLite](packages/little-gatsby-datastore-sqlite)             |
+|                   | logfile (default)                                       | [SQLite](packages/goatly-datastore-sqlite)                    |
 | ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
 | Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
 | Query workers     | load the index, read the same file                      | read the same file                                            |
@@ -158,7 +163,7 @@ How the stores differ ([Node datastore](#node-datastore) shows how to choose one
 Memory at these sizes:
 
 - The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
-  memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
+  memory. `GOATLY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
 - Query workers follow the memory that is free now, also while other processes on the machine take
   or give back memory during the build (an adaptive pool, on Node and Bun). Every 250 ms the main
   thread samples the free memory and adjusts, cheapest first:
@@ -173,7 +178,7 @@ Memory at these sizes:
   - when the system slows down for memory (Linux: tasks stalled for it 20% of the time, PSI; macOS:
     memory pressure critical), one worker retires every 5 s;
   - when memory stayed free for 2 s, nothing pushes back and enough pages are left, one more worker
-    starts, up to the configured number (`renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`, or the
+    starts, up to the configured number (`renderWorkers`, `GOATLY_RENDER_WORKERS`, or the
     cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min).
 
@@ -190,7 +195,7 @@ Memory at these sizes:
   JS count stop before they get pages, and the need is the JS one again – also when the WASM data
   side is given up during the run. It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
-  `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
+  `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
   compresses or swaps out idle memory, other programs drop caches). So while the build could use
   more memory – one more worker doesn't fit, or the workers' heaps fill their budgets – and nothing
@@ -204,12 +209,12 @@ Memory at these sizes:
   HTML the build writes) counted as free; on macOS like Activity Monitor (its memory pressure level
   every second, too). Only other processes change what the build may use – its own growth doesn't.
   `--verbose` logs every change.
-  `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
+  `GOATLY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
   HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
-  as they were at the start, and `renderWorkers` / `LITTLE_GATSBY_RENDER_WORKERS` don't apply.
+  as they were at the start, and `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
 
   The 50k-post large profile below with 5 workers in a 6 GB cgroup, while another process took
-  3.5 GB at 1 GB/s for 25 s: the fixed pool (`LITTLE_GATSBY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
+  3.5 GB at 1 GB/s for 25 s: the fixed pool (`GOATLY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
   build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
   of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given
   back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same
@@ -219,16 +224,16 @@ Memory at these sizes:
   them and the main thread as their heap limit, never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
   limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
-  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
+  `NODE_OPTIONS` or the node arguments, or `GOATLY_HEAP_LIMIT=<MB>`) applies to every worker
   too, as in plain Node.
-  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
+  `GOATLY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
 - Together these limits can be far more than the free memory (5 workers × 4 GB, or × the 6 GB of a
   `--max-old-space-size=6144`, on a machine with 10 GB free). They are fixed when a worker starts and
-  stay its ceiling; the query workers' budgets stay below them (90%; `LITTLE_GATSBY_WORKER_HEAP_MB`
+  stay its ceiling; the query workers' budgets stay below them (90%; `GOATLY_WORKER_HEAP_MB`
   caps them, too). With a fixed pool a worker's budget is its share of the free memory at the start.
   In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post large profile below with
   3.2 GB of peak memory; without budgets the build ran out of memory at 4.8 GB.
-- Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
+- Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
 - Until the bundles are built, query workers only run page queries (pages whose query result is
@@ -249,7 +254,7 @@ Memory at these sizes:
   would keep all of it (1.5–6 KB per node and view set instead of a few dozen bytes).
 - Slim nodes leave out every top-level field of 2 KB or more (long strings, and rich text or
   lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
-  MB; `LITTLE_GATSBY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
+  MB; `GOATLY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
   of its view sets and indexes.
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Writing the pages](#writing-the-pages)).
@@ -260,28 +265,28 @@ Memory at these sizes:
   thread builds the rest.
 - One allocation that doesn't fit (e.g. a huge string) aborts the whole process instead ("FATAL
   ERROR … JavaScript heap out of memory"): raise the limit of the thread that ran out
-  (`LITTLE_GATSBY_HEAP_LIMIT` for the main thread, `LITTLE_GATSBY_WORKER_HEAP_MB` for workers), or
+  (`GOATLY_HEAP_LIMIT` for the main thread, `GOATLY_WORKER_HEAP_MB` for workers), or
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
-  `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
+  `GOATLY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
 On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `resourceLimits` of
 worker threads):
 
 - Worker threads get budgets instead: a query worker measures its heap against its budget, so it
   waits for the bundles and drops its caches at the same shares of it as on Node. The adaptive pool
-  sets them as on Node, up to `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`
+  sets them as on Node, up to `GOATLY_WORKER_HEAP_MB=<MB>` or `GOATLY_HEAP_LIMIT=<MB>`
   (else up to 4 GB); a fixed pool's budget is one of those or an equal share of the free memory.
   V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
   no worker runs out of memory on its own: the adaptive pool stops workers before the system has no
   memory left; when it runs out anyway, the kernel kills the whole build (or another process).
   Fewer worker threads (`renderWorkers`) need less memory.
-- A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
+- A small budget lowers the peak memory: with `GOATLY_WORKER_HEAP_MB=150` the 20k-post
   benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
   variation between runs); with 256 MB, 3% less memory.
 - JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
   collection, about 3× on machines with 16 GiB of memory or more). Limiting it costs more time than
   it saves memory: with `BUN_JSC_smallHeapGrowthFactor=1.5` (read when Bun starts) the benchmark
-  built 11% slower with 3–8% less peak memory. `LITTLE_GATSBY_HEAP_GROWING_PERCENT` is for Node.
+  built 11% slower with 3–8% less peak memory. `GOATLY_HEAP_GROWING_PERCENT` is for Node.
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
@@ -298,13 +303,13 @@ operation varied by up to 70%, so differences under about a third are within noi
 | Memory added by 3 workers (RSS)  | 0.50 GB |  1.6 GB |
 
 Both stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
-the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
+the runtime. (The cache does: goatly's cache key includes the runtime and its major
 version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
 store and the plugin cache.) logfile keeps recently used nodes decoded in a two-generation cache,
 SQLite in an LRU cache.
 
 **LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
-datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
+datastore package (`goatly-datastore-lmdb`) and was removed: it was not faster than the
 logfile store and needs a native module. In an earlier run of the 100k-post builds above it was 1–8% slower than
 logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
 rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
@@ -341,11 +346,11 @@ harness and the same nodes (older store code: compare within this table):
   index next to a key-value store it would only speed up filtered sorts, which are part of the query
   engine's 4–5% of build CPU time.
 
-Other limits that large sites hit, and what little-gatsby does about them:
+Other limits that large sites hit, and what goatly does about them:
 
 - **inotify watches** (`ENOSPC`): `gatsby-source-filesystem` starts a chokidar watcher even in
   `gatsby build`. During builds plugins get a chokidar that only lists files
-  (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
+  (`GOATLY_BUILD_FILE_WATCHERS=true` restores real watchers).
 - **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
   `gatsby-transformer-remark` opening all of them at once.
 - **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
@@ -353,10 +358,10 @@ Other limits that large sites hit, and what little-gatsby does about them:
   unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
   answer from their digest indexes), and stale nodes are found through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  `FAST_HASH=1 node measure.mjs -- node ../../packages/goatly/bin/goatly.js build`
   (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
   once with its SitePage nodes in the store (`node generate.mjs 2000 &&
-  LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build`) and run
+  GOATLY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build`) and run
   `node datastores.mjs [--posts N]`.
 
 #### Writing the pages
@@ -442,10 +447,10 @@ cache has to travel to the next build, each store's single data file changes on 
 the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) on top. The
 [`"partitioned"` layout](#cachelayout-partitioned) below avoids that where the transfer works file by
 file. Like Gatsby,
-little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
+goatly discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
 skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
 and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
-mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
+mount's directory always exists, so goatly treats an empty `public` like a missing one:
 adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 #### `cacheLayout: "partitioned"`
@@ -456,7 +461,7 @@ earlier builds are only read, and deleted when they are merged or compacted.
 
 ```ts
 // gatsby-config.ts
-export default { cacheLayout: "partitioned" } // or LITTLE_GATSBY_CACHE_LAYOUT=partitioned
+export default { cacheLayout: "partitioned" } // or GOATLY_CACHE_LAYOUT=partitioned
 ```
 
 ```bash
@@ -532,7 +537,7 @@ What the layout changes:
 In both layouts, the other small state files and the files of the SSR bundle (`.cache/page-ssr`,
 built next to it and then moved in) are only written when their content changed.
 
-The [SQLite datastore](packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
+The [SQLite datastore](packages/goatly-datastore-sqlite) keeps its nodes in one database file
 in either layout: use the default logfile store with `"partitioned"`.
 
 ### Data from an API
@@ -551,7 +556,7 @@ renders the same HTML. The site sources in one of two ways:
   nodes are kept with `enableStatefulSourceNodes`.
 
 Both sites measured one after the other with the default logfile store, median of 3 runs, on the
-machine of little-gatsby's numbers above (the Markdown columns are the same runs):
+machine of goatly's numbers above (the Markdown columns are the same runs):
 
 | 21,022 pages                         | Markdown, Node | API full, Node | API delta, Node | Markdown, Bun | API full, Bun | API delta, Bun |
 | ------------------------------------ | -------------: | -------------: | --------------: | ------------: | ------------: | -------------: |
@@ -679,7 +684,7 @@ The results and the recorded dependencies of all queries are the same (the bench
 digest of them). In a build, the query workers render the pages of each batch right after
 querying it, so the "run page queries" step also contains rendering; its line shows the workers'
 query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
---pages 50000` (and `bun …`; `--dist <dir>` measures another build of little-gatsby).
+--pages 50000` (and `bun …`; `--dist <dir>` measures another build of goatly).
 
 ### Why it is faster
 
@@ -693,7 +698,7 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
   keeps the caches of every other type.
 - **Compiled query execution** instead of graphql-js' `execute`: a query document is compiled once
   into a plan. The fields of a selection set are collected once, not for every node of a list, the
-  arguments of little-gatsby's own resolvers are computed once per query, fields without a resolver
+  arguments of goatly's own resolvers are computed once per query, fields without a resolver
   are read without a resolve info, and `@link` by id, `@dateformat` and `x(id: { eq })` answer
   without promises (the executor calls synchronous variants of them; the schema keeps Gatsby's
   async resolvers for plugins). Page query results are plain objects: graphql-js' prototype-less
@@ -701,14 +706,14 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
   calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
   which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
   with variables).
-- **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
-  [`little-gatsby-wasm`](packages/little-gatsby-wasm)), in the query workers and in the main thread. The main
+- **Page queries in WebAssembly**: the page queries of a build run in `goatly-data.wasm` (Rust, in
+  [`goatly-wasm`](packages/goatly-wasm)), in the query workers and in the main thread. The main
   thread builds a sealed store of the fields the queries read, from the logfile datastore's data
   file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
   can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
   datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
-  and took 161–163 s instead of 184–189 s. `LITTLE_GATSBY_WASM_DATA=0` runs every page query in JS,
+  and took 161–163 s instead of 184–189 s. `GOATLY_WASM_DATA=0` runs every page query in JS,
   `=verify` runs both and compares them (debugging aids, see
   [the architecture notes](docs/architecture-wasm-data.md)).
 - `@dateformat` compiles English format strings once (dayjs' tokens, including its
@@ -737,13 +742,13 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 
 ### Drop-in (recommended)
 
-Install little-gatsby **as `gatsby`** so that `import { Link } from "gatsby"`, `gatsby/graphql`, types
+Install goatly **as `gatsby`** so that `import { Link } from "gatsby"`, `gatsby/graphql`, types
 and the `gatsby` CLI resolve to it:
 
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:little-gatsby@^0.1.0",
+    "gatsby": "npm:goatly@^0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -756,7 +761,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-little-gatsby's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -783,11 +788,11 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:little-gatsby@^0.1.0`.
+`yarn add gatsby@npm:goatly@^0.1.0`.
 
-(pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)
+(pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](examples/blog).)
 
-Without the alias it also works: install `little-gatsby` and run the `little-gatsby` CLI. Inside the
+Without the alias it also works: install `goatly` and run the `goatly` CLI. Inside the
 bundles `gatsby`, `gatsby-link`, `gatsby-script`, `@reach/router` and `@gatsbyjs/reach-router` are
 aliased automatically. For Node plugins, `require("gatsby/…")` is redirected by a module resolution hook
 (`module.registerHooks` on Node, `Module._resolveFilename` on Bun).
@@ -808,19 +813,36 @@ gatsby info     [--json]                # environment report for bug reports
 gatsby --version
 ```
 
-`gatsby info` prints the little-gatsby, runtime and OS versions, memory and the heap limit (and where
+`gatsby info` prints the goatly, runtime and OS versions, memory and the heap limit (and where
 it comes from), the site's gatsby-* files, the size of `.cache` and `public`,
 the installed versions of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in
-`package.json`, and the `LITTLE_GATSBY_*`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*` settings. It doesn't load gatsby-config, prints the home
+`package.json`, and the `GOATLY_*`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*` settings. It doesn't load gatsby-config, prints the home
 directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
 pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
 
 `gatsby build --docker` builds with [`cacheLayout: "partitioned"`](#cachelayout-partitioned), the
-`.cache` layout for caches that travel between Docker builds, like `LITTLE_GATSBY_CACHE_LAYOUT=partitioned`
+`.cache` layout for caches that travel between Docker builds, like `GOATLY_CACHE_LAYOUT=partitioned`
 (it takes precedence over both). Use it on every build of the site: a build without it uses the
 configured layout, and switching layouts starts with an empty cache.
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
+
+### Environment variables
+
+goatly's own options are `GOATLY_*` variables (`GOATLY_WORKERS`, `GOATLY_HEAP_LIMIT`, …, described
+where they apply). The environment variables of Gatsby that goatly supports have a `GOATLY_` name as
+well, and their Gatsby name keeps working, so a site moved from Gatsby needs no changes:
+
+| goatly                               | Gatsby                               | Effect                                                   |
+| ------------------------------------ | ------------------------------------ | -------------------------------------------------------- |
+| `GOATLY_ACTIVE_ENV`                  | `GATSBY_ACTIVE_ENV`                  | which `.env.<mode>` file is loaded (default: `NODE_ENV`) |
+| `GOATLY_VERBOSE`                     | `GATSBY_VERBOSE`                     | verbose output, like `--verbose`                         |
+| `ENABLE_GOATLY_REFRESH_ENDPOINT`     | `ENABLE_GATSBY_REFRESH_ENDPOINT`     | `POST /__refresh` in develop re-sources the data         |
+| `GOATLY_EXPERIMENTAL_ENABLE_REFRESH` | `GATSBY_EXPERIMENTAL_ENABLE_REFRESH` | the same                                                 |
+
+When both names are set, the `GOATLY_` one wins. The mapping goes one way: goatly's own options are
+not read under a `GATSBY_` name (`GATSBY_WORKERS` does nothing). As in Gatsby, `GATSBY_*` variables
+are what browser code can read (`process.env.GATSBY_API_URL`).
 
 ## API compatibility
 
@@ -874,8 +896,8 @@ created so far, in page order, before it is answered, and a build after one that
 from the start. Query workers can't create them: pages whose queries read them there (e.g. through a
 resolver calling `nodeModel.findAll({ type: "SitePage" })`) are built again once the main thread created
 them, in query workers when there are many. As before, `onCreateNode` is not called for SitePage nodes.
-For a plugin that reads them in a way little-gatsby doesn't notice (e.g. `emitter` events of SitePage
-nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
+For a plugin that reads them in a way goatly doesn't notice (e.g. `emitter` events of SitePage
+nodes), `GOATLY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
 
 **SSR APIs** (`gatsby-ssr`): `onRenderBody`, `onPreRenderHTML`, `replaceRenderer`, `wrapRootElement`,
 `wrapPageElement`, and custom `src/html.js`.
@@ -887,7 +909,7 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
-`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
+`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and goatly's `useLink`,
 `LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
@@ -973,7 +995,7 @@ are ignored with a warning.
   queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
   UI from a CDN.
 
-## little-gatsby specific configuration
+## goatly specific configuration
 
 ```ts
 // gatsby-config.ts
@@ -986,10 +1008,10 @@ const config: GatsbyConfig = {
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
   parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
-  inlineCss: false, // Gatsby inlines CSS; little-gatsby links it by default
+  inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
-  renderer: undefined, // react-dom 18/19 (default); e.g. redact() from little-gatsby-redact (experimental)
+  renderer: undefined, // react-dom 18/19 (default); e.g. redact() from goatly-redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
   prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
@@ -1004,8 +1026,8 @@ returns a partial config that gets merged.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
-[`little-gatsby-redact`](packages/little-gatsby-redact). The renderer interface (`Renderer`, `RendererServer`,
-`RendererClient`, … in `little-gatsby/node`) is experimental and may change between versions.
+[`goatly-redact`](packages/goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
+`RendererClient`, … in `goatly/node`) is experimental and may change between versions.
 
 ### Link prefetching
 
@@ -1147,7 +1169,7 @@ warning. `reactCompiler: false` turns it off in any case.
 
 ### Typed GraphQL (gql.tada)
 
-TypeScript can't type Gatsby's `graphql` tagged templates. In little-gatsby, `graphql` is also a
+TypeScript can't type Gatsby's `graphql` tagged templates. In goatly, `graphql` is also a
 function, in [gql.tada](https://gql-tada.0no.co)'s form, and TypeScript infers the result of a
 query from the query and the site's schema:
 
@@ -1210,10 +1232,10 @@ function Seo() {
   literals give `data: unknown`. Since the helper has two signatures, a typed stand-in for it
   (`const fake: CreatePagesArgs["graphql"] = async (query: string, variables?: object) => …`) needs
   types for its parameters.
-- The types come from `src/gatsby-graphql-env.d.ts`, which little-gatsby writes after extracting the
+- The types come from `src/gatsby-graphql-env.d.ts`, which goatly writes after extracting the
   queries in `build` and `develop` (and again in develop when the schema, the fragments or the queries
   change). It is generated for sites with a `tsconfig.json` once they use `graphql()` calls or the types
-  above (sites with only tags get no new file), and never over a file little-gatsby did not write.
+  above (sites with only tags get no new file), and never over a file goatly did not write.
   Commit it, so that type checks work before the first build: until it exists, documents are typed
   `any` (and the Node API helper's `data` is `unknown`). `gqlTada: false` in gatsby-config turns it
   off, `gqlTada: { typesOutputPath: "types/gatsby-graphql-env.d.ts" }` moves it (your tsconfig must
@@ -1297,7 +1319,7 @@ prebuilt decoder when it is installed), Node.js and Bun.
 ```ts
 // gatsby-config.ts
 import { logFileDataStore } from "gatsby/node"
-import { sqliteDataStore } from "little-gatsby-datastore-sqlite"
+import { sqliteDataStore } from "goatly-datastore-sqlite"
 
 export default {
   datastore: logFileDataStore({ cacheSize: 20_000 }), // the default, with options
@@ -1324,7 +1346,7 @@ export default {
   so they start in a fraction of a second.
 - An updated node gets a new record. When superseded records take more than 64 MB and a quarter of
   the file, `persist()` copies the live records into a new file.
-- The format does not depend on the runtime. (little-gatsby's cache key does: a build on Bun after
+- The format does not depend on the runtime. (goatly's cache key does: a build on Bun after
   Node.js, or on another Node.js major version, deletes the node store and starts over.)
 
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
@@ -1332,7 +1354,7 @@ Options: `dir` (directory of the data and index files, default `<cacheDir>/data/
 file, default: on with [`cacheLayout: "partitioned"`](#cachelayout-partitioned)).
 
 `new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
-throw (experimental); [`little-gatsby-devtools`](packages/little-gatsby-devtools) uses it.
+throw (experimental); [`goatly-devtools`](packages/goatly-devtools) uses it.
 
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
@@ -1366,7 +1388,7 @@ Things to know about the logfile store. All but the last apply to the SQLite sto
   where nodes are created and deleted, gets plain arrays.
 - The files are a cache. Only `persist()` changes the persisted state: a run that did not persist (a
   crash, Ctrl+C while sourcing) leaves the nodes of the last one that did. The cache is rebuilt when
-  little-gatsby's cache is invalidated and when the format version changes.
+  goatly's cache is invalidated and when the format version changes.
 
 When a store restores no nodes (before its first `persist()`, and with the SQLite store
 after a run that did not persist), the plugin caches (`cache`, `getCache`) are deleted as well: they
@@ -1376,13 +1398,13 @@ nodes again too. A run's plugin cache writes become permanent when the nodes are
 persisted its nodes (a failed build, a crash, develop stopped during a refresh) is reverted at the
 next start, so the plugin caches match the nodes that are restored. A datastore without `load()`
 (e.g. a custom in-memory store) starts empty on every run while the plugin caches are kept, so
-source plugins that keep a sync token in their cache can miss content. little-gatsby warns when such
+source plugins that keep a sync token in their cache can miss content. goatly warns when such
 a run finds the plugin caches of an earlier run. Use a store that restores its nodes or run
 `gatsby clean` before each run.
 
 ### Logging (pluggable reporter)
 
-All output of little-gatsby and its plugins goes through Gatsby's `reporter` API. Its output is
+All output of goatly and its plugins goes through Gatsby's `reporter` API. Its output is
 pluggable: every call becomes a log entry (`level`, `text`, structured `error` details) or an
 activity event (start/update/end with status, progress and elapsed time) for one or more transports.
 
@@ -1408,7 +1430,7 @@ export default {
 - A transport is an object with `log(entry)` and optionally `activityStart/activityUpdate/activityEnd`
   and `flush()`, which runs before the process exits.
 - You can also set transports with `build({ reporter })` / `develop({ reporter })`, with
-  `LITTLE_GATSBY_REPORTER=./my-reporter.mjs` (a module whose default export is the transport(s)), or
+  `GOATLY_REPORTER=./my-reporter.mjs` (a module whose default export is the transport(s)), or
   with `reporter.setTransports()`. These take precedence over gatsby-config, which only takes effect
   after the config is loaded.
 - Query and render worker threads forward their output to the main thread's transports.
@@ -1439,17 +1461,17 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 - `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
   the bundle. An exported query only runs in a page component. Gatsby warns about every other file
-  that exports one; little-gatsby only warns when the site imports such a file (e.g. a component
+  that exports one; goatly only warns when the site imports such a file (e.g. a component
   that exports `query` where `useStaticQuery` was meant). Templates that no page uses (e.g. for a
   content type without entries in the CMS) are listed only with `--verbose`.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
-- Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
+- Packages: [`packages/goatly`](packages/goatly) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
-  [`little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite),
-  [`little-gatsby-wasm`](packages/little-gatsby-wasm) (`lg-data.wasm`, the Rust side of the page
+  [`goatly-datastore-sqlite`](packages/goatly-datastore-sqlite),
+  [`goatly-wasm`](packages/goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
   queries, and its loader),
-  [`little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the renderer),
-  [`little-gatsby-devtools`](packages/little-gatsby-devtools) (a Vite DevTools panel that shows
+  [`goatly-redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`goatly-devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
@@ -1459,7 +1481,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 
 ```bash
 pnpm install
-pnpm build          # build the packages (tsdown; lg-data.wasm with Rust, see below)
+pnpm build          # build the packages (tsdown; goatly-data.wasm with Rust, see below)
 pnpm test           # vitest (unit + e2e build of examples/blog)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
@@ -1467,9 +1489,9 @@ pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
 
-`pnpm build` compiles `lg-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
+`pnpm build` compiles `goatly-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
 are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
-every page query in JS (CI requires them). The published `little-gatsby-wasm` package contains the
+every page query in JS (CI requires them). The published `goatly-wasm` package contains the
 compiled module.
 
 ## License

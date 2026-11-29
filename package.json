@@ -1,10 +1,10 @@
 {
-  "name": "little-gatsby-monorepo",
+  "name": "goatly-monorepo",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "pnpm -r --filter \"./packages/*\" build",
-    "dev": "pnpm --filter little-gatsby dev",
+    "dev": "pnpm --filter goatly dev",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "oxlint",

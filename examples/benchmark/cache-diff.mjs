@@ -133,13 +133,13 @@ function editPost(dir, n, kind, posts) {
   return `${kind} post-${index}`
 }
 
-const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "little-gatsby.js")
+const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "goatly.js")
 
 function build(dir, layout) {
   const start = performance.now()
   const result = spawnSync(process.execPath, [gatsbyBin, "build"], {
     cwd: dir,
-    env: { ...process.env, LITTLE_GATSBY_CACHE_LAYOUT: layout },
+    env: { ...process.env, GOATLY_CACHE_LAYOUT: layout },
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   })

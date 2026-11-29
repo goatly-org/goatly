@@ -1,0 +1,41 @@
+{
+  "name": "goatly-datastore-sqlite",
+  "version": "0.1.0",
+  "description": "Disk-backed, lazy node datastore for goatly – bounded memory for sites with 100k+ pages (built-in SQLite, Node.js and Bun)",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "types"
+  ],
+  "type": "module",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "dependencies": {
+    "msgpackr": "^2.1.4"
+  },
+  "devDependencies": {
+    "goatly": "workspace:*",
+    "tsdown": "^0.23.7"
+  },
+  "peerDependencies": {
+    "goatly": "*"
+  },
+  "peerDependenciesMeta": {
+    "goatly": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}

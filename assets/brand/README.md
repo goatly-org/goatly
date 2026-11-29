@@ -1,6 +1,6 @@
 # goatly brand assets
 
-The logo of goatly (the new name of little-gatsby): a goat in a yellow builder's hard hat.
+The logo of goatly (formerly little-gatsby): a goat in a yellow builder's hard hat.
 
 ```
 assets/brand/

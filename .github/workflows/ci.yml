@@ -29,28 +29,28 @@ jobs:
           npm install --global playwright@1.63.0
           npx playwright install --with-deps chromium
           echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
-      # lg-data.wasm (packages/little-gatsby-wasm) is compiled by `pnpm build`: in CI it fails
+      # goatly-data.wasm (packages/goatly-wasm) is compiled by `pnpm build`: in CI it fails
       # without Rust and the wasm32-wasip1-threads target
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/little-gatsby-wasm/crate
+          workspaces: packages/goatly-wasm/crate
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm fmt:check
       - run: pnpm test
 
-  # the Rust side of the page queries (packages/little-gatsby-wasm/crate): formatting and its
+  # the Rust side of the page queries (packages/goatly-wasm/crate): formatting and its
   # native parity tests (the JS parity and e2e tests run with the WASM module in the jobs above)
   rust:
-    name: Rust (lg-data)
+    name: Rust (goatly-data)
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/little-gatsby-wasm/crate
+        working-directory: packages/goatly-wasm/crate
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -58,7 +58,7 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/little-gatsby-wasm/crate
+          workspaces: packages/goatly-wasm/crate
       - run: cargo fmt --check
       - run: cargo test --locked
 
@@ -74,73 +74,73 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
-      # lg-data.wasm (packages/little-gatsby-wasm) is compiled by `pnpm build`: in CI it fails
+      # goatly-data.wasm (packages/goatly-wasm) is compiled by `pnpm build`: in CI it fails
       # without Rust and the wasm32-wasip1-threads target
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: packages/little-gatsby-wasm/crate
+          workspaces: packages/goatly-wasm/crate
       - run: pnpm build
       - name: Build the example site with Bun
         working-directory: examples/blog
-        run: bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+        run: bun --bun ../../packages/goatly/bin/goatly.js build
       - name: Build the gatsby-plugin-manifest fixture with Bun
-        working-directory: packages/little-gatsby/test/fixtures/manifest
-        run: bun --bun ../../../bin/little-gatsby.js build
+        working-directory: packages/goatly/test/fixtures/manifest
+        run: bun --bun ../../../bin/goatly.js build
       - name: Build the React 18 fixture with Bun
-        working-directory: packages/little-gatsby/test/fixtures/react18
-        run: bun --bun ../../../bin/little-gatsby.js build
+        working-directory: packages/goatly/test/fixtures/react18
+        run: bun --bun ../../../bin/goatly.js build
       - name: Build the benchmark site with Bun and the logfile / sqlite datastores
         working-directory: examples/benchmark
         run: |
           node generate.mjs 600
           for ds in logfile sqlite; do
             rm -rf .cache public
-            DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
-            DATASTORE=$ds bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build
+            DATASTORE=$ds bun --bun ../../packages/goatly/bin/goatly.js build
+            DATASTORE=$ds bun --bun ../../packages/goatly/bin/goatly.js build
           done
       # two query workers (on any runner) whose heap guard drops their caches: Bun has no heap
       # limit per thread, they measure their heaps against budgets
       - name: Build the benchmark site with Bun and small worker heap budgets
         working-directory: examples/benchmark
         env:
-          LITTLE_GATSBY_WORKER_HEAP_MB: "16"
-          LITTLE_GATSBY_RENDER_WORKERS: "2"
-          LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1"
+          GOATLY_WORKER_HEAP_MB: "16"
+          GOATLY_RENDER_WORKERS: "2"
+          GOATLY_PARALLEL_QUERY_THRESHOLD: "1"
         run: |
           rm -rf .cache public
-          bun --bun ../../packages/little-gatsby/bin/little-gatsby.js build --verbose | tee build.log
-          grep -q "query workers: 2, heap budget 16 MB (LITTLE_GATSBY_WORKER_HEAP_MB)" build.log
+          bun --bun ../../packages/goatly/bin/goatly.js build --verbose | tee build.log
+          grep -q "query workers: 2, heap budget 16 MB (GOATLY_WORKER_HEAP_MB)" build.log
           grep -q "dropped its caches" build.log
-      # page queries in lg-data.wasm (query workers and the main thread) with Bun
+      # page queries in goatly-data.wasm (query workers and the main thread) with Bun
       - name: WASM page queries with Bun
-        run: pnpm vitest run packages/little-gatsby/test/wasm-data.e2e.test.ts -t Bun
+        run: pnpm vitest run packages/goatly/test/wasm-data.e2e.test.ts -t Bun
       - name: info with Bun
-        run: pnpm vitest run packages/little-gatsby/test/info.test.ts -t Bun
+        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
       - name: Renderer test with Bun
-        run: pnpm vitest run packages/little-gatsby/test/renderer.e2e.test.ts
+        run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts
       - name: Build the Redact fixture with Bun
-        working-directory: packages/little-gatsby-redact/test/fixtures/redact
-        run: bun --bun ../../../../little-gatsby/bin/little-gatsby.js build
+        working-directory: packages/goatly-redact/test/fixtures/redact
+        run: bun --bun ../../../../goatly/bin/goatly.js build
       # the Bun cases of the Redact tests (Bun's loader, build.module for React specifiers, develop)
       - name: Redact tests with Bun
         run: >-
           pnpm vitest run
-          packages/little-gatsby-redact/test/redact-patches.test.ts
-          packages/little-gatsby-redact/test/redact-class-components.e2e.test.ts
-          packages/little-gatsby-redact/test/redact-document-metadata.e2e.test.ts
+          packages/goatly-redact/test/redact-patches.test.ts
+          packages/goatly-redact/test/redact-class-components.e2e.test.ts
+          packages/goatly-redact/test/redact-document-metadata.e2e.test.ts
           -t Bun
       # the Bun cases of the devtools: the panel in develop, the CLI and serve (on a site directory)
       - name: DevTools tests with Bun
         run: >-
           pnpm vitest run
-          packages/little-gatsby-devtools/test/panel.e2e.test.ts
-          packages/little-gatsby-devtools/test/offline-cli.test.ts
-          packages/little-gatsby-devtools/test/offline-serve.e2e.test.ts
+          packages/goatly-devtools/test/panel.e2e.test.ts
+          packages/goatly-devtools/test/offline-cli.test.ts
+          packages/goatly-devtools/test/offline-serve.e2e.test.ts
           -t Bun
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
-        run: pnpm vitest run packages/little-gatsby/test/core-utils-lmdb.test.ts -t "on bun"
+        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun"

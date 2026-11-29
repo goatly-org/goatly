@@ -1,0 +1,12 @@
+{
+  "name": "devtools-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vitejs/devtools": "0.8.3",
+    "gatsby": "workspace:goatly@*",
+    "goatly-devtools": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

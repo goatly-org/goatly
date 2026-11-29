@@ -1,0 +1,18 @@
+{
+  "name": "redact-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "dependencies": {
+    "@tanstack/redact": "0.3.1",
+    "gatsby": "workspace:goatly@*",
+    "goatly-redact": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "~22.18.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0"
+  }
+}

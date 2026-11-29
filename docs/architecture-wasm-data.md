@@ -1,7 +1,7 @@
 # Architecture: page queries in WebAssembly
 
-The page queries of a build run in `lg-data.wasm`, a Rust crate compiled to WebAssembly (package
-[`little-gatsby-wasm`](../packages/little-gatsby-wasm)), in the query workers and in the main
+The page queries of a build run in `goatly-data.wasm`, a Rust crate compiled to WebAssembly (package
+[`goatly-wasm`](../packages/goatly-wasm)), in the query workers and in the main
 thread. The JS query engine (graphql-js and the compiled plans of `query/execute.ts`) stays as the
 fallback for everything WASM does not run. This page records the decisions behind that design, in
 the form of architecture decision records: the context, what was decided, and the alternatives
@@ -55,17 +55,17 @@ logfile store ── image (types, record addresses, structures, files: [{ base,
           │                                           attachData(): same memory, own stack + TLS
           ▼                                                     │
 createDataHost(): one shared WebAssembly.Memory                 ▼
-  lgd_init → ingest (pread + msgpackr decode in Rust)    runBatch([{ planId, vars } × 64])
+  goatly_init → ingest (pread + msgpackr decode in Rust)    runBatch([{ planId, vars } × 64])
   → register plans → finish (indexes) → seal  ─────────►   ──► per page: data JSON, n, c
                                                          (fallback pages run in JS)
 ```
 
-- `packages/little-gatsby/src/node/wasm-data/lower.ts` lowers each page query to the plan IR, or
+- `packages/goatly/src/node/wasm-data/lower.ts` lowers each page query to the plan IR, or
   says why it can't (the query then runs in JS).
 - The logfile datastore describes its nodes as records in its files – the data file, or the
   segment files of the partitioned cache layout (`persistedImage()` for the query workers,
   `liveImage()` for the main thread).
-- `createDataHost` (little-gatsby-wasm) instantiates the module on a new shared memory; the store is
+- `createDataHost` (goatly-wasm) instantiates the module on a new shared memory; the store is
   built from the data file in Rust, with only the fields the plans read, and sealed.
 - Every thread that runs page queries hands a batch of pages (plan id and variables as JSON) to
   `runBatch` and gets each page's `data` JSON and its dependency lists back, or a fallback.
@@ -94,7 +94,7 @@ complete in Rust for every query it accepts; nothing can be left to JS halfway t
 
 ### 2. Plans lowered in JS from the GraphQL documents
 
-**Decision.** little-gatsby lowers a validated GraphQL document to a small plan IR in JS
+**Decision.** goatly lowers a validated GraphQL document to a small plan IR in JS
 (`lower.ts`): it collects fields as the executor does (`collectFields` of `query/execute.ts`, so
 the response key order and fragment merging are the executor's), and classifies each field by its
 resolver. Its own resolvers are tagged (`schema/resolver-kinds.ts`: `findOne`, `findMany`, `@link`,
@@ -105,7 +105,7 @@ whole query unsupported. Rust gets JSON: selections, ops (`leaf`, `date`, `objec
 **Alternatives.**
 
 - _A GraphQL engine in Rust_ (parsing, validation, schema). It would have to reproduce graphql-js'
-  validation and coercion, little-gatsby's schema building (inference, `@dontInfer`, extensions,
+  validation and coercion, goatly's schema building (inference, `@dontInfer`, extensions,
   `createTypes`, interfaces) and plugin resolvers it can't run anyway. The schema lives in JS and
   plugins change it; a second implementation would drift. Rejected.
 - _Executing the JS plans of `query/execute.ts` with a WASM node store_: see decision 1.
@@ -117,7 +117,7 @@ and an executor rule. Lowering is per query text, once per build (cheap).
 
 **Decision.** The store is built from the logfile datastore's own data file: JS passes each type's
 record addresses (in the type's insertion order) and msgpackr's shared record structures; Rust reads
-the file with positional reads (an `lg_pread` import, one file descriptor per file for all threads;
+the file with positional reads (an `goatly_pread` import, one file descriptor per file for all threads;
 the partitioned layout's segment files: decision 14), decodes
 the msgpackr records itself (`NODE_CODEC`, structured clone extension) and keeps the projected
 fields in its own compact encoding. Long strings (e.g. `body`) stay on disk as cold fields and are
@@ -138,7 +138,7 @@ datastore has an image; with another datastore (SQLite, in-memory) page queries 
 ### 4. One shared, sealed memory for all threads
 
 **Decision.** The main thread creates one shared `WebAssembly.Memory` (`wasm32-wasip1-threads`,
-up to 4 GiB), builds the store there and seals it: after `lgd_seal` nothing writes to it. Each
+up to 4 GiB), builds the store there and seals it: after `goatly_seal` nothing writes to it. Each
 query worker instantiates the same module on that memory with a stack and a TLS block of its own
 (allocated by the main thread) and only reads the store. A thread's private memory is its input
 buffer and output arena.
@@ -202,11 +202,11 @@ different byte (key order, number formatting, string escaping) re-renders pages 
 missing dependency leaves a page stale after its data changed. Builds mix the two paths – a page
 can be queried in WASM in one build and in JS in the next – so both must agree.
 
-**How it is checked.** The crate's tests run against fixtures written by little-gatsby
+**How it is checked.** The crate's tests run against fixtures written by goatly
 (`test/wasm-data-parity.test.ts` writes them: msgpackr values, and a site with every page's
 expected result from `runGraphQL`); the parity test runs the same pages through the module in the
 main thread and in two worker threads; the e2e test builds a site with edge cases with WASM, with
-`LITTLE_GATSBY_WASM_DATA=0` and in strict verify mode, in query workers and in the main thread, and
+`GOATLY_WASM_DATA=0` and in strict verify mode, in query workers and in the main thread, and
 compares the output and the recorded query state.
 
 ### 7. The main thread reads the live store, nothing is persisted for it
@@ -238,11 +238,11 @@ An incremental build pays the store once; a build with nothing to query builds n
 
 ### 8. An off switch and a verify mode, as debugging aids
 
-**Decision.** `LITTLE_GATSBY_WASM_DATA=0` (or `false`, `off`) runs every page query in JS.
-`LITTLE_GATSBY_WASM_DATA=verify` runs every page WASM answers in both, uses the JS result, counts
+**Decision.** `GOATLY_WASM_DATA=0` (or `false`, `off`) runs every page query in JS.
+`GOATLY_WASM_DATA=verify` runs every page WASM answers in both, uses the JS result, counts
 the differences in the build's `wasm-data:` line and writes the first 50 to
-`.cache/wasm-data-mismatch.jsonl`; with `LITTLE_GATSBY_WASM_DATA_STRICT=1` a difference fails the
-build. `LITTLE_GATSBY_WASM_DATA_FILE` loads another `lg-data.wasm`. Any other value (or none) is
+`.cache/wasm-data-mismatch.jsonl`; with `GOATLY_WASM_DATA_STRICT=1` a difference fails the
+build. `GOATLY_WASM_DATA_FILE` loads another `goatly-data.wasm`. Any other value (or none) is
 the default. With `--verbose` the build logs why each query runs in JS, the store's size and build
 time, and per run the pages answered in WASM and the fallbacks by reason.
 
@@ -251,26 +251,26 @@ time, and per run the pages answered in WASM and the fallbacks by reason.
 
 ### 9. A package of its own
 
-**Decision.** `packages/little-gatsby-wasm` holds what knows the ABI: the crate, its build script,
-the compiled `dist/lg-data.wasm`, and the loader (`src/runtime.ts`: instantiating on the shared
+**Decision.** `packages/goatly-wasm` holds what knows the ABI: the crate, its build script,
+the compiled `dist/goatly-data.wasm`, and the loader (`src/runtime.ts`: instantiating on the shared
 memory, the host's ingest/seal API, a stack and TLS block per worker, attaching a worker, encoding
 and decoding batches, freeing a gone worker's buffers) with the plan IR's types. It is shipped as
 built JavaScript with hand-written types (`types/index.d.ts`, checked against the source by
-`test/types.ts`), like the other packages, and does not depend on little-gatsby. little-gatsby
+`test/types.ts`), like the other packages, and does not depend on goatly. goatly
 depends on it (`workspace:*`) and keeps what depends on its internals: the lowering (GraphQL
 schema and documents), the datastore images, the integration in the main thread and the worker
 runner, and the build wiring (`src/node/wasm-data/`, `build/index.ts`, `build/query-worker(s).ts`).
 
-**Alternatives.** _Everything in little-gatsby_ (as prototyped: a TypeScript port of the loader
-in little-gatsby next to a JS copy in the spike package). Two implementations of the same ABI, and
+**Alternatives.** _Everything in goatly_ (as prototyped: a TypeScript port of the loader
+in goatly next to a JS copy in the spike package). Two implementations of the same ABI, and
 the Rust build inside the core package. Rejected; there is one runtime implementation now.
 
-**Consequences.** little-gatsby imports the package lazily (`import("little-gatsby-wasm")`): when
+**Consequences.** goatly imports the package lazily (`import("goatly-wasm")`): when
 the package or its module can't be loaded, builds warn once and run in JS.
 
 ### 10. The crate lives in the package
 
-**Decision.** The crate is `packages/little-gatsby-wasm/crate` (its own `Cargo.toml` and
+**Decision.** The crate is `packages/goatly-wasm/crate` (its own `Cargo.toml` and
 `Cargo.lock`, no cargo workspace at the root).
 
 **Why.** The package is the unit that builds, tests and ships it: its `build` script compiles the
@@ -281,7 +281,7 @@ created inside the package.
 
 ### 11. Built in CI and at publish, not committed
 
-**Decision.** `dist/lg-data.wasm` is gitignored. The package's `build` script (part of the root
+**Decision.** `dist/goatly-data.wasm` is gitignored. The package's `build` script (part of the root
 `pnpm build`) compiles it with `cargo build --release --target wasm32-wasip1-threads` and the
 target features and link flags of a module on an imported shared memory. CI installs Rust and the
 target (`dtolnay/rust-toolchain`, cached with `Swatinem/rust-cache`) in every job that runs
@@ -289,7 +289,7 @@ target (`dtolnay/rust-toolchain`, cached with `Swatinem/rust-cache`) in every jo
 so the published package works without Rust; `prepack` fails without the module.
 
 **Locally**, without Rust, `pnpm build` warns and skips the module, and builds run every page query
-in JS with one warning. In CI (`CI=true`, or `LITTLE_GATSBY_WASM_REQUIRED=1`) a missing toolchain
+in JS with one warning. In CI (`CI=true`, or `GOATLY_WASM_REQUIRED=1`) a missing toolchain
 fails the build, and the WASM e2e test fails instead of being skipped when the module is missing,
 so CI always proves the WASM path.
 
@@ -307,14 +307,14 @@ guarantees it matches the source. Rejected.
   sets a "stopped" bit before it terminates a worker. A worker refuses to start a call once that
   bit is set; a worker that is in a call is terminated when the call returns (the main thread
   polls without blocking, and does not terminate it on a timer). A worker that has exited is not
-  waited for. Exports that a worker calls outside the gate never allocate (`lgd_thread_bytes`). A
+  waited for. Exports that a worker calls outside the gate never allocate (`goatly_thread_bytes`). A
   worker that still dies in a call stops the WASM side for the rest of the run (the pages run in
   JS); workers still in a call are then terminated at once, since nothing uses that memory any
   more.
 - A worker's input buffer and output arena live in the shared memory and are reached through its
   TLS block. After each batch, buffers that grew past 8 MiB are trimmed to it. A worker frees them
   when it finishes (`detach()`); when it exits or is terminated without that, the main thread frees
-  them (`lgd_thread_slot` gives the slot's offset in a TLS block, `lgd_release_thread_at` frees the
+  them (`goatly_thread_slot` gives the slot's offset in a TLS block, `goatly_release_thread_at` frees the
   buffers of a gone thread), together with its stack and TLS block. A replacement worker gets new
   ones.
 
@@ -342,14 +342,14 @@ bases again (`rebase()`: every address changes, no file does).
 store's values when the image is taken – next to the addresses, unchanged. `createDataHost` opens
 one read-only descriptor per segment right away (synchronously after taking the image, so no
 `persist()` comes between) and keeps them until `close()`; workers get the descriptor table in
-their `workerData` (descriptors are valid in every thread of the process). `lg_pread` maps the
+their `workerData` (descriptors are valid in every thread of the process). `goatly_pread` maps the
 virtual offset to its segment in JS (a binary search, with a last-hit cache per instance), reads at
 `pos - base` and clamps the read to the segment's end. The crate's `pread` stops after a short
 read, so a read-ahead window never spans two files, even when the next segment starts right at
 the end of this one. A single data file is the same table with one entry at base 0.
 
 **Why the mapping is in JS, not a segment table in Rust.** The crate already gets every byte
-through one import; mapping there keeps the ABI as it was (`lg_pread(ptr, len, pos)`, positions
+through one import; mapping there keeps the ABI as it was (`goatly_pread(ptr, len, pos)`, positions
 are record addresses as before) and the Rust store unaware of files: ingest and cold reads work on
 virtual offsets either way. A table in Rust would need a new export to load it, an import with a
 file index, and a second place that knows the layout of the logfile store. The cost of the JS side
@@ -384,7 +384,7 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 
 ## Known limits
 
-- Only little-gatsby's own resolvers: a query with a field resolved by a plugin or `createResolvers`
+- Only goatly's own resolvers: a query with a field resolved by a plugin or `createResolvers`
   runs in JS, as do `SitePage` queries and the features listed in decision 5. The Markdown
   benchmark site (`frontmatter` sorts and filters, remark's `html` resolver) runs in JS entirely.
 - Only the logfile datastore has an image (both cache layouts).
@@ -403,13 +403,13 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 
 ## Where the code is
 
-| Path                                                       | What                                                          |
-| ---------------------------------------------------------- | ------------------------------------------------------------- |
-| `packages/little-gatsby-wasm/crate/`                       | the Rust crate (`README.md`: the ABI, the plan IR, semantics) |
-| `packages/little-gatsby-wasm/src/`                         | the loader and the plan IR's types                            |
-| `packages/little-gatsby/src/node/wasm-data/lower.ts`       | GraphQL documents → plan IR                                   |
-| `packages/little-gatsby/src/node/wasm-data/host.ts`        | modes, module loading, the main thread and the workers' store |
-| `packages/little-gatsby/src/node/wasm-data/worker.ts`      | a query worker's runner                                       |
-| `packages/little-gatsby/src/node/schema/resolver-kinds.ts` | little-gatsby's resolvers, tagged for the lowering            |
-| `packages/little-gatsby/src/node/datastore/logfile/`       | `persistedImage()` and `liveImage()` (with the segment table) |
-| `packages/little-gatsby/test/wasm-data*.test.ts`           | parity and e2e tests                                          |
+| Path                                                | What                                                          |
+| --------------------------------------------------- | ------------------------------------------------------------- |
+| `packages/goatly-wasm/crate/`                       | the Rust crate (`README.md`: the ABI, the plan IR, semantics) |
+| `packages/goatly-wasm/src/`                         | the loader and the plan IR's types                            |
+| `packages/goatly/src/node/wasm-data/lower.ts`       | GraphQL documents → plan IR                                   |
+| `packages/goatly/src/node/wasm-data/host.ts`        | modes, module loading, the main thread and the workers' store |
+| `packages/goatly/src/node/wasm-data/worker.ts`      | a query worker's runner                                       |
+| `packages/goatly/src/node/schema/resolver-kinds.ts` | goatly's resolvers, tagged for the lowering                   |
+| `packages/goatly/src/node/datastore/logfile/`       | `persistedImage()` and `liveImage()` (with the segment table) |
+| `packages/goatly/test/wasm-data*.test.ts`           | parity and e2e tests                                          |

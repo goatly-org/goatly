@@ -15,7 +15,7 @@
 //   --pages        about this many pages: posts, list pages (20 posts each), 20 tag pages, 200
 //                  author and 30 category pages
 //   --engine-only  without the JSON.stringify and hash of the results
-//   --dist         the little-gatsby build to measure (default: ../../packages/little-gatsby/dist)
+//   --dist         the goatly build to measure (default: ../../packages/goatly/dist)
 //   --runs         query runs (each in a new process), the median is printed
 //
 // The nodes are written once to a logfile store in the temp directory (--dir; --fresh writes them
@@ -37,12 +37,12 @@ const option = (name, fallback) => {
   return i === -1 ? fallback : args[i + 1]
 }
 const DIST = path.resolve(
-  option("--dist", path.join(import.meta.dirname, "../../packages/little-gatsby/dist")),
+  option("--dist", path.join(import.meta.dirname, "../../packages/goatly/dist")),
 )
 const mod = (file) => import(pathToFileURL(path.join(DIST, "node", file)).href)
 const pagesWanted = Number(option("--pages", 10000))
 const phase = option("--phase", "driver")
-const dir = option("--dir", path.join(os.tmpdir(), `lg-qbench-api-${pagesWanted}`))
+const dir = option("--dir", path.join(os.tmpdir(), `goatly-qbench-api-${pagesWanted}`))
 const gc = () => (isBun ? Bun.gc(true) : globalThis.gc?.())
 
 const AUTHORS = 200
