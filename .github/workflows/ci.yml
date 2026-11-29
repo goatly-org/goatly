@@ -29,19 +29,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the lowest versions in engines (22.22.3, 24.11.1) and the newest 22.x and 24.x
-        node: ["22.22.3", 22, "24.11.1", 24]
+        # the lowest versions in engines (22.22.3, 24.11.1), the newest 22.x and 24.x, and the
+        # newest 26.x (the current LTS, covered by engines' >=25.1.0)
+        node: ["22.22.3", 22, "24.11.1", 24, 26]
+        # the browser tests run on one leg, named by this flag rather than by a Node version, so
+        # removing a version from the list cannot drop them unnoticed (they are skipped, not
+        # failed, without Playwright). Keep it on the newest LTS.
+        include:
+          - node: 26
+            browser: true
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
+          # resolve 22, 24 and 26 to the newest release, not to the runner's cached one
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # browser tests (scripts, client navigation) are skipped when Playwright is not installed
       - name: Install Playwright
-        if: matrix.node == 22
+        if: matrix.browser
         run: |
           npm install --global playwright@1.63.0
           npx playwright install --with-deps chromium
