@@ -6,21 +6,23 @@ name: Publish
 # npmjs.com.
 #
 # Run it from the Actions tab on the default branch once a version bump is merged ("Releases" in
-# CONTRIBUTING.md). It publishes every package whose version (package.json) isn't on npm yet,
-# @goatly/wasm before goatly (scripts/npm-publish.mjs):
+# CONTRIBUTING.md). It stages every package whose version (package.json) isn't on npm yet
+# (scripts/npm-publish.mjs); a maintainer then approves the staged versions on npmjs.com with 2FA,
+# @goatly/wasm before goatly, which publishes them:
 #   ci       the CI workflow on this commit (pushes to the default branch don't run it)
 #   pack     builds the packages (goatly-data.wasm too) and packs them, without the OIDC permission
-#   publish  npm publish of those tarballs, with the OIDC permission: it installs, builds and runs
-#            nothing else, so no dependency's code runs where the OIDC token can be requested
-#   tag      a git tag <name>@<version> on this commit for each version it published
+#   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
+#            runs nothing else, so no dependency's code runs where the OIDC token can be requested
+#   tag      a git tag <name>@<version> on this commit for each version it staged
 #
-# If it fails partway, re-run the failed jobs: they skip what is already on npm and tag it too.
+# If it fails partway, re-run the failed jobs: they skip what is on npm (a version staged by the
+# first attempt fails again with "already staged": approve it).
 
 on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Build and pack, but don't publish or tag
+        description: Build and pack, but don't stage or tag
         type: boolean
         default: false
 
@@ -72,7 +74,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish to npm
+    name: Stage on npm
     needs: pack
     runs-on: ubuntu-latest
     permissions:
@@ -80,12 +82,12 @@ jobs:
       # the OIDC token npm exchanges for a short-lived publish token (and signs provenance with)
       id-token: write
     outputs:
-      published: ${{ steps.publish.outputs.published }}
+      released: ${{ steps.publish.outputs.released }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Node 24 ships npm 11 (trusted publishing needs npm 11.5.1 or later: the script checks)
+      # Node 24 ships npm 11 (staged publishing needs npm 11.15.0 or later: the script checks)
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -101,9 +103,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
 
   tag:
-    name: Tag the published versions
+    name: Tag the staged versions
     needs: publish
-    if: needs.publish.outputs.published != ''
+    # (also when staging some failed: tags what was staged)
+    if: ${{ !cancelled() && needs.publish.outputs.released != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,11 +114,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Tag and push
         env:
-          PUBLISHED: ${{ needs.publish.outputs.published }}
+          RELEASED: ${{ needs.publish.outputs.released }}
         # (skips tags that exist: a re-run)
         run: |
           refs=()
-          for tag in $PUBLISHED; do
+          for tag in $RELEASED; do
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
               echo "$tag: already tagged"
               continue

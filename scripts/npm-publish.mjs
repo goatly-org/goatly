@@ -8,15 +8,16 @@
 //
 // `pack` packs each package whose version (package.json) isn't on npm yet into <dir>, with
 // <dir>/release.json listing them in dependency order (@goatly/wasm before goatly). `publish` runs
-// npm publish of those tarballs in that order, in a job that installs, builds and runs nothing
-// else: nothing but npm runs where the OIDC token can be requested. It stops at the first failure
-// and, in GitHub Actions, writes `published` (name@version ...) to the step's outputs.
+// npm stage publish of those tarballs (npm 11.15.0 or later), in a job that installs, builds and
+// runs nothing else: nothing but npm runs where the OIDC token can be requested. A maintainer then
+// approves the staged versions with 2FA, which publishes them. In GitHub Actions, `publish` writes
+// `released` (name@version ... staged or on npm) to the step's outputs, also after a failure.
 //
 // npm only adds a trusted publisher to a package that already exists, so a new package's first
 // version can't come from the workflow. `bootstrap` publishes 0.0.0-bootstrap (dist-tag
 // "bootstrap") of each package that isn't on npm yet with your npm login, then makes the package
-// trust publish.yml (`npm trust github`: npm 11.15.0 or later, 2FA enabled on the npm account).
-// The Publish workflow has to publish through it within 2 days, or npm expires it.
+// trust publish.yml for npm stage publish (`npm trust github`: npm 11.15.0 or later, 2FA enabled on
+// the npm account). The Publish workflow has to stage through it within 2 days, or npm expires it.
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -162,47 +163,59 @@ async function pack() {
   )
 }
 
+// npm stage publish of the release's tarballs: npm keeps each version out of public access until a
+// maintainer approves it with 2FA. Staging isn't public, so a failure doesn't stop the others
+// (approval has the order: @goatly/wasm before goatly).
 async function publish() {
   if (!dirArg) usage()
-  requireNpm("11.5.1", "Trusted publishing")
+  requireNpm("11.15.0", "Staged publishing")
   const dir = path.resolve(dirArg)
   const release = JSON.parse(fs.readFileSync(path.join(dir, "release.json"), "utf8"))
-  // what of this release is on npm: published now, or by an earlier attempt of the job (re-run
-  // after a failure), so that the tag job tags it all
-  const published = []
+  const staged = []
+  // what is on npm already (approved after an earlier attempt of the job)
+  const onNpm = []
+  const failed = []
   for (const { name, version, tarball, tag } of release) {
+    const id = `${name}@${version}`
     if ((await publishedVersions(name))?.includes(version)) {
-      console.log(`${name}@${version}: already on npm`)
-      published.push(`${name}@${version}`)
+      console.log(`${id}: already on npm`)
+      onNpm.push(id)
       continue
     }
-    console.log(`\n${name}@${version}: publishing (dist-tag ${tag})`)
+    console.log(`\n${id}: staging (dist-tag ${tag})`)
     // latest is npm's default tag: given explicitly, npm would also move it back to a lower version
     const tagArgs = tag === "latest" ? [] : ["--tag", tag]
-    const publishArgs = ["publish", path.join(dir, tarball), "--ignore-scripts", ...tagArgs]
-    if (!npm([...publishArgs, ...(dryRun ? ["--dry-run"] : [])])) {
-      console.error(
-        `\nCould not publish ${name}@${version}, so nothing after it was published. Check that ` +
-          `${name} on npmjs.com trusts ${repository}, workflow ${workflow}, with npm publish ` +
-          "allowed (Settings, Trusted publishing). Right after a partial run, npm may need a " +
-          "few minutes to list what it published before a re-run skips it.",
-      )
-      process.exit(1)
-    }
-    published.push(`${name}@${version}`)
+    const stageArgs = ["stage", "publish", path.join(dir, tarball), "--ignore-scripts", ...tagArgs]
+    if (npm([...stageArgs, ...(dryRun ? ["--dry-run"] : [])])) staged.push(id)
+    else failed.push(id)
   }
-  const title = dryRun ? "Would publish (dry run)" : "On npm"
-  console.log(`\n${title}: ${published.join(", ") || "nothing"}`)
-  if (process.env.GITHUB_OUTPUT && !dryRun) {
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `published=${published.join(" ")}\n`)
-  }
+
+  const list = (ids) => ids.map((id) => `- \`${id}\``).join("\n")
+  const summary = [
+    staged.length > 0 &&
+      `### ${dryRun ? "Would stage (dry run)" : "Staged"}\n\n${list(staged)}\n\n` +
+        (dryRun
+          ? ""
+          : "Approve them on npmjs.com (Staged Packages, in your account) or with " +
+            "`npm stage list` and `npm stage approve <id>`: @goatly/wasm before goatly, or " +
+            "together. Until then they aren't public.\n"),
+    onNpm.length > 0 && `### Already on npm\n\n${list(onNpm)}\n`,
+    failed.length > 0 &&
+      `### Failed\n\n${list(failed)}\n\n` +
+        `Check that each trusts ${repository}, workflow ${workflow}, with npm stage publish ` +
+        "allowed (npmjs.com, the package's Settings, Trusted publishing). When npm answers that " +
+        "the version is staged already, an earlier attempt staged it: approve or reject it.\n",
+    release.length === 0 && "Nothing to publish: every package's version is on npm\n",
+  ].filter(Boolean)
+  console.log(`\n${summary.join("\n")}`)
   if (process.env.GITHUB_STEP_SUMMARY) {
-    const lines = published.map((p) => `- \`${p}\``)
-    fs.appendFileSync(
-      process.env.GITHUB_STEP_SUMMARY,
-      `### ${title}\n\n${lines.join("\n") || "Nothing"}\n`,
-    )
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary.join("\n")}\n`)
   }
+  // for the tag job, also after a failure: what of this release is staged or on npm
+  if (process.env.GITHUB_OUTPUT && !dryRun) {
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `released=${[...staged, ...onNpm].join(" ")}\n`)
+  }
+  if (failed.length > 0) process.exit(1)
 }
 
 // npm publish of an empty placeholder package (package.json, README.md and LICENSE) from a
@@ -246,7 +259,8 @@ const trustArgs = (name) => [
   workflow,
   "--repo",
   repository,
-  "--allow-publish",
+  // stage only: every version waits for a maintainer's approval (2FA)
+  "--allow-stage-publish",
   "--yes",
 ]
 

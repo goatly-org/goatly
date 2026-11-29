@@ -55,14 +55,20 @@ trusted publishing); the first release is `0.1.1`.
    that version), so the two move together. goatly's version is also in `GOATLY_VERSION`
    (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
 2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
-   "dry run" box builds and packs without publishing). It runs CI on that commit, builds the
-   packages with Rust (the published `@goatly/wasm` ships `dist/goatly-data.wasm`, so people who
-   install goatly need no Rust), publishes every package whose version isn't on npm yet, in
-   dependency order, and tags each one `<name>@<version>` (e.g. `@goatly/wasm@0.1.1`).
-   Prereleases (`1.0.0-beta.1`) get the dist-tag `next` instead of `latest`.
+   "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages
+   with Rust (the published `@goatly/wasm` ships `dist/goatly-data.wasm`, so people who install
+   goatly need no Rust), stages every package whose version isn't on npm yet
+   ([staged publishing](https://docs.npmjs.com/staged-publishing): not public yet), and tags each
+   one `<name>@<version>` (e.g. `@goatly/wasm@0.1.1`). Prereleases (`1.0.0-beta.1`) get the
+   dist-tag `next` instead of `latest`.
+3. Approve the staged versions with 2FA, which publishes them: on npmjs.com (Staged Packages, in
+   your account; several at once in a batch), or with `npm stage list` and
+   `npm stage approve <id>`. Approve `@goatly/wasm` before `goatly`, or both together:
+   `goatly` depends on its exact version. To drop a staged version, reject it
+   (`npm stage reject <id>`) and delete its tag (`git push --delete origin <name>@<version>`).
 
-If a run fails partway, re-run its failed jobs: they skip what is already on npm (npm can take a
-few minutes to list a version it just published) and tag it too.
+If a run fails partway, re-run its failed jobs: they skip what is on npm, and a version the first
+attempt staged fails again with "already staged" (approve it).
 
 ### Setting up a new package
 
@@ -77,7 +83,7 @@ node scripts/npm-publish.mjs bootstrap
 ```
 
 For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
-makes the package trust `publish.yml` (`npm trust github`, which asks for 2FA: npm offers to skip it
+makes the package trust `publish.yml` for `npm stage publish` only (`npm trust github`, which asks for 2FA: npm offers to skip it
 for 5 minutes). Then release it **within 2 days** (npm expires a trusted publisher that hasn't
 published by then), and on npmjs.com set its Publishing access to "Require two-factor
 authentication and disallow tokens".
