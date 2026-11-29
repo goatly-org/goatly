@@ -52,9 +52,10 @@ import { partitionHash } from "./utils/partition-hash"
  * there, or at the next check of a value served from memory.)
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
- * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
- * value comes back with the same types and fields in every thread and run, before and after it was
- * written, and changing an object after `set()` changes nothing. Values read recently stay decoded
+ * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped), and
+ * stores those of 1 KB or more zstd-compressed (`compressValue`). A value comes back with the same
+ * types and fields in every thread and run, before and after it was written, and changing an
+ * object after `set()` changes nothing. Values read recently stay decoded
  * and are shared by the thread's readers (like nodes from `getNode()`, they must not be changed).
  */
 
@@ -1590,15 +1591,19 @@ const codec = createSelfContainedNodeCodec()
 const decoder = createSelfContainedNodeDecoder(codec)
 
 /**
- * Value compression (`LITTLE_GATSBY_CACHE_COMPRESSION`: `zstd`, or `off`, the default): values of
- * at least `COMPRESS_MIN_BYTES` encoded bytes are stored zstd-compressed (level 1), when that saves
- * at least an eighth. A compressed value is `COMPRESSED_TAG` followed by the zstd frame: 0xC1 is
- * the one byte MessagePack never uses, so no encoded value starts with it. Values written without
- * compression stay readable, and a version without compression reads a compressed value as a miss
- * (msgpackr rejects 0xC1).
+ * Values are stored zstd-compressed (level 1) when they have at least `COMPRESS_MIN_BYTES` encoded
+ * bytes and compressing saves at least an eighth; smaller values, and values that don't compress
+ * (e.g. images), are stored as they are. A compressed value is `COMPRESSED_TAG` followed by the
+ * zstd frame: 0xC1 is the one byte MessagePack never uses, so no encoded value starts with it.
+ * Values of earlier versions (all stored uncompressed) stay readable, and an earlier version reads
+ * a compressed value as a miss (msgpackr rejects 0xC1).
+ *
+ * remark's ASTs (gatsby-transformer-remark) take a third of the space or less, so a smaller `.cache`
+ * is written, kept and transferred (CI caches, image layers), at about 2–6% of a build's time on
+ * Node, less on Bun. Values below 1 KB would save little: the fixed cost of a call dominates there.
  */
 const COMPRESSED_TAG = 0xc1
-const COMPRESS_MIN_BYTES = Number(process.env.LITTLE_GATSBY_CACHE_COMPRESS_MIN_BYTES ?? 1024)
+const COMPRESS_MIN_BYTES = 1024
 
 type Zstd = {
   compress(bytes: Uint8Array): Uint8Array
@@ -1621,17 +1626,10 @@ function createZstd(): Zstd {
 }
 
 let zstd: Zstd | undefined
-/** the compression of new values (reads decompress compressed values either way) */
-let compressValues = process.env.LITTLE_GATSBY_CACHE_COMPRESSION === "zstd"
 
-/** for tests and benchmarks: whether `set()` compresses values from now on */
-export function setCacheCompression(on: boolean) {
-  compressValues = on
-}
-
-/** `bytes` as stored: compressed when that is on and saves at least an eighth */
+/** `bytes` as stored: compressed when that saves at least an eighth */
 function compressValue(bytes: Buffer): Buffer {
-  if (!compressValues || bytes.length < COMPRESS_MIN_BYTES) return bytes
+  if (bytes.length < COMPRESS_MIN_BYTES) return bytes
   const frame = (zstd ??= createZstd()).compress(bytes)
   if (frame.length + 1 > bytes.length - (bytes.length >> 3)) return bytes
   const stored = Buffer.allocUnsafe(frame.length + 1)

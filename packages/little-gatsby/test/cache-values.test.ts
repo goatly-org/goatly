@@ -9,7 +9,6 @@ import {
   getCache,
   persistCaches,
   releaseCaches,
-  setCacheCompression,
   setCacheRoot,
 } from "../src/node/cache"
 import { reporter } from "../src/node/reporter"
@@ -327,7 +326,6 @@ describe("plugin cache value compression", () => {
     setCacheRoot(dir)
   })
   afterEach(() => {
-    setCacheCompression(false)
     closeCaches()
     fs.rmSync(dir, { recursive: true, force: true })
   })
@@ -362,7 +360,6 @@ describe("plugin cache value compression", () => {
   })
 
   it("stores large values compressed and small ones as they are, and reads both back", async () => {
-    setCacheCompression(true)
     const cache = getCache("plugin")
     await cache.set("large", ast(100))
     await cache.set("small", { n: 1 })
@@ -376,21 +373,28 @@ describe("plugin cache value compression", () => {
     expect(await getCache("plugin").get("small")).toEqual({ n: 1 })
   })
 
-  it("reads values written without compression, and compressed ones once it is off", async () => {
-    await getCache("plugin").set("before", ast(100))
-    expect(stored().before[0]).not.toBe(0xc1)
-    nextRun()
-    setCacheCompression(true)
-    await getCache("plugin").set("after", ast(50))
+  it("reads values an earlier version wrote uncompressed", async () => {
+    // (the database of an earlier version: every value encoded, none compressed)
+    await getCache("plugin").set("small", { n: 1 })
+    closeCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)").run(
+      "plugin",
+      "before",
+      Buffer.from(encodeReused(createSelfContainedNodeCodec(), ast(100))),
+    )
+    db.close()
+    setCacheRoot(dir)
     expect(await getCache("plugin").get("before")).toEqual(ast(100))
+    // (rewritten compressed)
+    await getCache("plugin").set("before", ast(100))
+    expect(stored().before[0]).toBe(0xc1)
     nextRun()
-    setCacheCompression(false)
-    expect(await getCache("plugin").get("after")).toEqual(ast(50))
     expect(await getCache("plugin").get("before")).toEqual(ast(100))
   })
 
   it("keeps a value that does not compress as it is", async () => {
-    setCacheCompression(true)
     const random = crypto.getRandomValues(new Uint8Array(8192))
     await getCache("plugin").set("random", random)
     expect(stored().random[0]).not.toBe(0xc1)
@@ -399,7 +403,6 @@ describe("plugin cache value compression", () => {
   })
 
   it("reads a damaged compressed value as a miss", async () => {
-    setCacheCompression(true)
     await getCache("plugin").set("large", ast(100))
     const value = stored().large
     closeCaches()

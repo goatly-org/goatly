@@ -454,7 +454,9 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   `=verify` runs both and compares them (debugging aids, see
   [the architecture notes](../../docs/architecture-wasm-data.md)).
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime).
+  LMDB cache, but built into the runtime). Values of 1 KB or more are stored zstd-compressed (the
+  runtime's own zstd, level 1) when that saves at least an eighth: remark's ASTs take about a third
+  of the space, at 2–6% of a build's time on Node and within noise on Bun.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose

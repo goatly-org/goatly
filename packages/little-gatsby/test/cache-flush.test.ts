@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -51,11 +52,12 @@ describe("plugin cache writes", () => {
     const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
     const stored = () => db.prepare("SELECT count(*) AS n FROM cache").get().n
     try {
-      // (no timer runs between the awaits: only the size of the buffered values writes them)
-      await a.set("1", Buffer.alloc(12 * 2 ** 20, 1))
-      await a.set("2", Buffer.alloc(12 * 2 ** 20, 2))
+      // (no timer runs between the awaits: only the size of the buffered values writes them;
+      // random bytes, which are stored uncompressed)
+      await a.set("1", randomBytes(12 * 2 ** 20))
+      await a.set("2", randomBytes(12 * 2 ** 20))
       expect(stored()).toBe(0)
-      await a.set("3", Buffer.alloc(12 * 2 ** 20, 3))
+      await a.set("3", randomBytes(12 * 2 ** 20))
       expect(stored()).toBe(3)
     } finally {
       db.close()
