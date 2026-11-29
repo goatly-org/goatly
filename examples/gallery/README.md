@@ -1,0 +1,22 @@
+# Gallery example
+
+A goatly site with Gatsby's image plugins, installed from npm and unchanged:
+
+| Plugin                     | Used for                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `gatsby-source-filesystem` | `File` nodes for `content/photos`                                                   |
+| `gatsby-transformer-sharp` | `childImageSharp { gatsbyImageData(...) }` on image files                           |
+| `gatsby-plugin-sharp`      | resizing and AVIF/WebP/JPEG output (jobs), blurred and dominant color placeholders  |
+| `gatsby-plugin-image`      | `GatsbyImage` (data from page queries) and `StaticImage` (processed from its props) |
+
+- `src/pages/index.tsx`: a grid of `GatsbyImage`s from a typed `graphql()` query and a `StaticImage`
+- `src/pages/photos/{File.name}.tsx`: a page per photo (File System Route API), full width
+- `src/pages/about.js`: a `StaticImage` in a `.js` file, with `transformOptions`
+
+```bash
+pnpm install   # sharp is overridden to ^0.35.6 in pnpm-workspace.yaml (the plugins ask for ^0.32.6)
+pnpm build     # or: pnpm develop
+pnpm serve
+```
+
+The photos in `content/photos` and `src/images/icon.png` are generated placeholder images.

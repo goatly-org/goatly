@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import fs from "node:fs"
 import { stripVTControlCharacters } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
@@ -17,9 +16,11 @@ import {
   coreBin,
   devtoolsFixtureCopy,
   newPage,
+  pipeStdio,
   stopProcess,
   waitForDevelop,
   type PanelClient,
+  removeSite,
 } from "./e2e-helpers"
 import { hasBun } from "./offline-cli-helpers"
 
@@ -58,7 +59,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
       runtime === "Bun"
         ? ["bun", ["--bun", coreBin, "develop", "-p", String(port)]]
         : [process.execPath, [coreBin, "develop", "-p", String(port)]]
-    child = spawn(command, args, { cwd: site, stdio: "pipe", env })
+    child = spawn(command, args, { cwd: site, stdio: pipeStdio, env })
     output = ""
     // (without colors: they are on in CI, and the checks below match line starts)
     const collect = (d: unknown) => (output += stripVTControlCharacters(String(d)))
@@ -104,7 +105,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
   })
   afterAll(async () => {
     await stop()
-    fs.rmSync(site, { recursive: true, force: true })
+    removeSite(site)
   })
 
   it("serves DevTools, the panel and its connection descriptor", async () => {
@@ -297,9 +298,12 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     expect(after.nodes).toBe(before.nodes)
     const counts = (summary: Summary) => summary.types.map(({ type, count }) => [type, count])
     expect(counts(after)).toEqual(counts(before))
-    // it loaded the persisted index and went on with the same data file, not truncated; the nodes
+    // it loaded the persisted index and went on with the same segments, not truncated; the nodes
     // sourced again were unchanged
-    expect(after.logfile).toMatchObject({ dataId: before.logfile!.dataId, pendingWrites: 0 })
+    expect(after.logfile!.pendingWrites).toBe(0)
+    expect(after.logfile!.segments.map((s) => s.id)).toEqual(
+      expect.arrayContaining(before.logfile!.segments.map((s) => s.id)),
+    )
     expect(after.logfile!.snapshotId).not.toBeNull()
     expect(after.logfile!.fileEnd).toBeGreaterThanOrEqual(before.logfile!.fileEnd)
     expect(after.logfile!.changed).toBeLessThan(10)

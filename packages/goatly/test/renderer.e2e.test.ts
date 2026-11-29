@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
-import { esmOnly } from "../src/node/compat/module-hooks"
+import { bunPathFilter, esmOnly } from "../src/node/compat/module-hooks"
+import { removeSite } from "./e2e-helpers"
 
 /**
  * The `renderer` option of gatsby-config: a site with a renderer of its own that wraps the
@@ -226,7 +227,7 @@ describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => 
     dir = createSite()
     log = build(runtime, dir)
   })
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+  afterAll(() => removeSite(dir))
 
   it("renders in worker threads", () => {
     expect(log).toMatch(/2 workers/)
@@ -345,6 +346,21 @@ describe("Bun load filter", () => {
   })
 })
 
+describe("Bun load filter on Windows", () => {
+  it("matches native (backslashed) paths where the filter is written for slashes", () => {
+    const filter = esmOnly(/^D:\/site\/(a\.mjs|[^/]+\/b\.js)$/i)
+    const win = bunPathFilter(filter, "win32")
+    expect(win.test("D:\\site\\a.mjs")).toBe(true)
+    expect(win.test("d:/site/a.mjs")).toBe(true)
+    expect(win.test("D:\\site\\x\\b.js")).toBe(true)
+    // ([^/] keeps excluding both separators)
+    expect(win.test("D:\\site\\x\\y\\b.js")).toBe(false)
+    expect(win.test("D:\\site\\a.cjs")).toBe(false)
+    expect(win.test("D:\\other\\a.mjs")).toBe(false)
+    expect(bunPathFilter(filter, "linux")).toBe(filter)
+  })
+})
+
 describe("Node load filter", () => {
   it("transforms every matching module, also with a stateful (g) filter", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-load-filter-"))
@@ -367,7 +383,7 @@ await import(${JSON.stringify(pathToFileURL(path.join(dir, "main.mjs")).href)})
       })
       expect(out.trim()).toBe("transformed transformed transformed")
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
+      removeSite(dir)
     }
   })
 })

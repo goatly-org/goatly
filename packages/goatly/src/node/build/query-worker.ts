@@ -4,9 +4,9 @@ import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
-import type { CacheLayout } from "../cache-layout"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
+import type { JobInput, JobPlugin } from "../actions/jobs"
 
 export interface QueryWorkerData {
   __goatlyQueryWorker: true
@@ -25,8 +25,6 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
-  /** the main thread's cache layout */
-  cacheLayout?: CacheLayout
   /**
    * The heap budget (MB) of this worker, which its heap guard and the buffer's parking measure
    * against: on Bun, which has no heap limit per thread, and on Node when its share of the free
@@ -113,9 +111,17 @@ export type ToWorker =
   | { type: "flush"; id: number; paths: string[] }
   | { type: "finish"; id: number }
 
+/** main → worker: the reply to a forwarded job (handled at once, not after the message in progress) */
+export type JobReply =
+  | { type: "job-done"; jobId: number; result: unknown }
+  /** `reported`: by the main thread (a job that ran and failed), else the worker's rejection is */
+  | { type: "job-failed"; jobId: number; message: string; stack?: string; reported: boolean }
+
 /** messages worker → main */
 export type FromWorker =
   | { type: "ready" }
+  /** a job a resolver created (createJobV2): the main thread runs it and replies */
+  | { type: "job"; jobId: number; job: JobInput; plugin: JobPlugin | null }
   | { type: "error"; error: string }
   | {
       type: "batch"
@@ -172,6 +178,42 @@ async function main(data: QueryWorkerData) {
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
+    const { forwardJobs } = await import("../actions/jobs")
+    // jobs run in the main thread (deduplicated across workers, one concurrency limit for all): a
+    // batch doesn't wait for them, and they keep running when this worker stops, while the build
+    // waits for them before it records the queries as done (see build/index.ts)
+    const jobs = new Map<
+      number,
+      { promise: Promise<unknown>; resolve: (r: unknown) => void; reject: (e: Error) => void }
+    >()
+    let jobIds = 0
+    forwardJobs((job, plugin) => {
+      const jobId = jobIds++
+      let resolve!: (r: unknown) => void, reject!: (e: Error) => void
+      const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)))
+      jobs.set(jobId, { promise, resolve, reject })
+      try {
+        port.postMessage({ type: "job", jobId, job, plugin } satisfies FromWorker)
+      } catch (e) {
+        // (e.g. args that can't be cloned)
+        jobs.delete(jobId)
+        return Promise.reject(e)
+      }
+      return promise
+    })
+    // replies at once, not queued behind the message in progress: its resolvers may await them
+    port.on("message", (msg: ToWorker | JobReply) => {
+      if (msg.type !== "job-done" && msg.type !== "job-failed") return
+      const waiting = jobs.get(msg.jobId)
+      if (!waiting) return
+      jobs.delete(msg.jobId)
+      if (msg.type === "job-done") return waiting.resolve(msg.result)
+      // a failure the main thread reported doesn't fail the worker too when its resolver didn't
+      // await the job (like gatsby-plugin-sharp's); any other (e.g. a result that can't be sent
+      // back) is the resolver's to handle – unhandled, it fails the worker, as without workers
+      if (msg.reported) waiting.promise.catch(() => {})
+      waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
+    })
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
@@ -195,7 +237,6 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
-      cacheLayout: data.cacheLayout,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
@@ -606,7 +647,9 @@ async function main(data: QueryWorkerData) {
 
     // messages are processed strictly in order (a render config arriving mid-batch waits for it)
     let queue: Promise<void> = Promise.resolve()
-    port.on("message", (msg: ToWorker) => {
+    port.on("message", (msg: ToWorker | JobReply) => {
+      // (the replies to forwarded jobs: handled above)
+      if (msg.type === "job-done" || msg.type === "job-failed") return
       queue = queue.then(() =>
         handle(msg).catch((e) => {
           const error = {

@@ -12,13 +12,11 @@ peerDependencyRules:
     - gatsby
 
 # Dependency install scripts. lmdb and msgpackr-extract only compile from source when none of their
-# prebuilt platform packages (optional dependencies) matches, so they don't run. sharp 0.32 (pinned
-# by gatsby-plugin-sharp, used by examples/gallery) downloads its prebuilt libvips in its install
-# script. pnpm 11 fails the install on dependencies with install scripts that are not listed here.
+# prebuilt platform packages (optional dependencies) matches, so they don't run. pnpm 11 fails the
+# install on dependencies with install scripts that are not listed here.
 allowBuilds:
   lmdb: false
   msgpackr-extract: false
-  sharp: true
 
 # Install native bindings for this machine only: without `libc`, pnpm installs both the glibc and
 # the musl builds on Linux.
@@ -34,8 +32,13 @@ minimumReleaseAge: 1440
 # gatsby-source-filesystem still ask for ^16 and call its old API, so they are patched to use
 # file-type 21's `fileTypeFromFile` and `fileTypeFromBuffer` (ESM, which the CommonJS files `require` as
 # "file-type/node": Bun does not resolve the package root's `module-sync` condition).
+#
+# sharp < 0.35.6 bundles a libvips (and libheif, librsvg) with security advisories (Dependabot).
+# gatsby-plugin-sharp, gatsby-sharp and gatsby-transformer-sharp still ask for ^0.32.6; sharp 0.33+
+# keeps the API they use and installs libvips from prebuilt optional packages, with no install script.
 overrides:
   file-type: ^21.3.1
+  sharp: ^0.35.6
 
 patchedDependencies:
   gatsby-core-utils@4.16.0: patches/gatsby-core-utils@4.16.0.patch

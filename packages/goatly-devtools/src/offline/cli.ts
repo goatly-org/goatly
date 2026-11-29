@@ -188,18 +188,13 @@ function formatStats(summary: OfflineSummary): string {
   const lf = summary.logfile
   if (lf) {
     out += fields([
-      // (segmented: the bytes of the segment files, their unpersisted tails as garbage)
-      [
-        lf.segmented ? "segment files" : "persisted",
-        `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`,
-      ],
+      // (the bytes of the segment files, their unpersisted tails as garbage)
+      ["segment files", `${bytes(lf.fileEnd)} (${num(lf.fileEnd)} bytes)`],
       ["live", bytes(lf.liveBytes)],
       ["garbage", `${bytes(lf.garbage)} (${percent(lf.garbageShare)})`],
       ["log entries", num(lf.logEntries)],
       ["structures", `${num(lf.structures)} of ${num(lf.maxStructures)}`],
-      lf.segmented
-        ? ["segments", `${num(lf.segments.length)} (the "partitioned" cache layout)`]
-        : ["data id", dash(lf.dataId)],
+      ["segments", num(lf.segments.length)],
       ["snapshot id", dash(lf.snapshotId)],
     ])
     if (lf.files.length) {
@@ -217,7 +212,7 @@ const recordText = (record: RecordInfo | null) =>
   record?.offset == null
     ? "–"
     : `offset ${num(record.offset)}, ${num(record.size ?? 0)} bytes` +
-      // (a segmented store's offsets are virtual: the file and the offset in it)
+      // (offsets are virtual: the segment file and the offset in it)
       (record.file?.startsWith("segment-")
         ? ` (${record.file} at ${num(record.fileOffset ?? 0)})`
         : "")
@@ -678,6 +673,13 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
       handlers.set(signal, handler)
       process.on(signal, handler)
     }
+  // Windows can't deliver signals to another process (kill() terminates it there): a parent with
+  // an IPC channel can send { type: "goatly:signal", signal: "SIGINT" } instead
+  const onMessage = (message: unknown) => {
+    const { type, signal } = (message ?? {}) as { type?: unknown; signal?: unknown }
+    if (type === "goatly:signal" && typeof signal === "string") handlers.get(signal)?.()
+  }
+  if (cli.signals && process.send) process.on("message", onMessage)
   try {
     return await command.run(ctx)
   } catch (error) {
@@ -697,5 +699,6 @@ export async function main(argv: string[], io: Partial<CliIo> = {}): Promise<num
     return EXIT.PROBLEM
   } finally {
     for (const [signal, handler] of handlers) process.off(signal, handler)
+    process.off("message", onMessage)
   }
 }

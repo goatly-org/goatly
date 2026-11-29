@@ -1,9 +1,9 @@
 //! Positional reads of the store's records: the `env.goatly_pread` import in WASM, a table of std
 //! files natively (tests).
 //!
-//! Positions are virtual offsets (the records' addresses / 65536). The host maps them to its files:
-//! one data file, or the segment files of a partitioned store, each holding [base, base + length)
-//! at `offset - base` (runtime.ts, `makePread`). A read never crosses a file: it is short at the end
+//! Positions are virtual offsets (the records' addresses / 65536). The host maps them to its files,
+//! the logfile store's segment files, each holding [base, base + length) at `offset - base`
+//! (runtime.ts, `makePread`). A read never crosses a file: it is short at the end
 //! of the file that holds `pos` (also when the next one starts right there), and reads fully
 //! otherwise. Records never cross a file either, so a short read only ever cuts read-ahead.
 
@@ -61,7 +61,10 @@ pub fn pread_once(buf: &mut [u8], pos: u64) -> Result<usize, ()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         // (what the host does: the segment that holds pos, clamped to its end, read fully)
+        #[cfg(unix)]
         use std::os::unix::fs::FileExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileExt;
         let table = NATIVE.lock().unwrap();
         let Some((base, length, file)) = table
             .iter()
@@ -74,9 +77,14 @@ pub fn pread_once(buf: &mut [u8], pos: u64) -> Result<usize, ()> {
         let n = (buf.len() as u64).min(length - (pos - base)) as usize;
         let mut done = 0;
         while done < n {
-            let k = file
-                .read_at(&mut buf[done..n], pos - base + done as u64)
-                .map_err(|_| ())?;
+            let at = pos - base + done as u64;
+            // (Windows has no pread: seek_read moves the file's cursor, which nothing else uses –
+            // the table is behind the lock)
+            #[cfg(unix)]
+            let k = file.read_at(&mut buf[done..n], at);
+            #[cfg(windows)]
+            let k = file.seek_read(&mut buf[done..n], at);
+            let k = k.map_err(|_| ())?;
             if k == 0 {
                 break;
             }
@@ -142,6 +150,8 @@ mod tests {
         set_native_file(&a).unwrap();
         assert_eq!(read(8, 10), "89");
         assert_eq!(read(10, 10), "");
+        // (closes the files first: Windows may refuse to delete open ones)
+        set_native_segments(&[]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

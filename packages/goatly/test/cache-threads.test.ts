@@ -4,7 +4,14 @@ import os from "node:os"
 import path from "node:path"
 import { Worker } from "node:worker_threads"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { closeCaches, getCache, persistCaches, setCacheRoot } from "../src/node/cache"
+import {
+  closeCaches,
+  getCache,
+  getCacheRun,
+  persistCaches,
+  setCacheRoot,
+  startCacheRun,
+} from "../src/node/cache"
 import { createSelfContainedNodeCodec } from "../src/node/datastore/codec"
 
 const require = createRequire(import.meta.url)
@@ -17,26 +24,33 @@ describe("plugin cache between threads", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cache-threads-"))
     setCacheRoot(dir)
+    startCacheRun()
   })
   afterEach(() => {
     closeCaches()
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  /** another connection to caches.sqlite commits the writes (a value of undefined: deleted) */
+  /** the file of the run (written by every thread of the build) */
+  const runFile = () => path.join(dir, "caches-lsm", `run-${getCacheRun()}.sqlite`)
+
+  /**
+   * another connection to the run's file commits the writes, like a query worker's flush (a value
+   * of undefined: deleted)
+   */
   const commit = (writes: [name: string, key: string, value: unknown][]) => {
     const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    const db = new DatabaseSync(runFile())
     db.exec("BEGIN IMMEDIATE")
     for (const [name, key, value] of writes) {
       if (value === undefined)
-        db.prepare("DELETE FROM cache WHERE name = ? AND key = ?").run(name, key)
+        db.prepare(
+          "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, NULL, 1)",
+        ).run(name, key)
       else
-        db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)").run(
-          name,
-          key,
-          encode(value),
-        )
+        db.prepare(
+          "INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)",
+        ).run(name, key, encode(value))
     }
     db.exec("COMMIT")
     db.close()
@@ -52,13 +66,13 @@ describe("plugin cache between threads", () => {
         const { DatabaseSync } = require("node:sqlite")
         const db = new DatabaseSync(workerData.file)
         db.exec("PRAGMA busy_timeout = 60000")
-        db.prepare("INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)")
+        db.prepare("INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)")
           .run(workerData.name, workerData.key, workerData.value)
         db.close()
         `,
         {
           eval: true,
-          workerData: { file: path.join(dir, "caches.sqlite"), name, key, value: encode(value) },
+          workerData: { file: runFile(), name, key, value: encode(value) },
         },
       )
       worker.on("error", reject)
@@ -128,16 +142,16 @@ describe("plugin cache between threads", () => {
     expect(await a.get("key")).toBe(third)
   })
 
-  it("does not keep the values read before the database was closed", async () => {
+  it("does not keep the values read before the plugin cache was closed", async () => {
     // (e.g. a cache a plugin got in onPreInit, before bootstrap deletes the caches)
     const a = getCache("plugin-a")
     await a.set("key", "old")
     persistCaches()
     expect(await a.get("key")).toBe("old")
     closeCaches()
-    for (const file of ["caches.sqlite", "caches.sqlite-wal", "caches.sqlite-shm"])
-      fs.rmSync(path.join(dir, file), { force: true })
+    fs.rmSync(path.join(dir, "caches-lsm"), { recursive: true, force: true })
     setCacheRoot(dir)
+    startCacheRun()
     expect(await a.get("key")).toBeUndefined()
   })
 })

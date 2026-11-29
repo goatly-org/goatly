@@ -28,7 +28,7 @@ import {
 } from "./offline-helpers"
 
 // The goatly-devtools commands over a store saved on disk (with an unpersisted tail, a torn
-// index-log tail and leftover files): their human output, their --json output, exit codes, and
+// index log file and leftover files): their human output, their --json output, exit codes, and
 // inputs that are never changed (checked after every case).
 
 const { root, fresh } = scratch("cli")
@@ -78,8 +78,8 @@ describe("stats", () => {
     expect(result.stdout).toMatch(/unpersisted\s+[\d,]+ bytes past the persisted length/)
     expect(result.stdout).toMatch(/nodes\s+301\n/)
     expect(result.stdout).toMatch(/types\s+3\n/)
-    expect(result.stdout).toMatch(new RegExp(`data-${site.dataId}\\s+\\S+ \\S+\\s+data`))
-    expect(result.stdout).toMatch(/data-old-deadbeef\s+\S+ B\s+stale-data/)
+    expect(result.stdout).toMatch(new RegExp(`${site.segment}\\s+\\S+ \\S+\\s+segment\n`))
+    expect(result.stdout).toMatch(/segment-old-deadbeef\s+\S+ B\s+stale-segment/)
     expect(result.stdout).toMatch(/index\.123\.tmp\s+\S+ B\s+temp/)
     expect(result.stdout).toMatch(/\S\n$/)
   })
@@ -89,7 +89,7 @@ describe("stats", () => {
     expect(summary).toMatchObject({
       store: "logfile",
       nodes: 301,
-      logfile: { dir: site.dir, dataId: site.dataId },
+      logfile: { dir: site.dir },
     })
     // (a live store's fields: nothing is pending offline)
     for (const live of ["pendingWrites", "changed", "dirty", "cache"])
@@ -102,24 +102,29 @@ describe("stats", () => {
       writerVersion: "9.8.7",
       buildPersisted: true,
       unpersistedBytes: expect.any(Number),
-      notes: [],
+      // (the leftover segment, the torn index log file)
+      notes: [
+        expect.stringMatching(/^1 segment file\(s\) .* the index does not list are not read/),
+        expect.stringMatching(/^1 index log file\(s\) of the snapshot are not read/),
+      ],
       openedAt: expect.any(Number),
     })
     const source = summary.source as Extract<Summary["source"], { mode: "offline" }>
-    const data = fs.statSync(path.join(site.dir, `data-${site.dataId}`)).size
+    const segment = summary.logfile!.segments[0]!
     expect(source.unpersistedBytes).toBeGreaterThan(0)
-    expect(summary.logfile!.fileEnd).toBe(data - source.unpersistedBytes!)
+    expect(source.unpersistedBytes).toBe(segment.size - segment.length)
+    // (the bytes of the listed segment file, its unpersisted tail included)
+    expect(summary.logfile!.fileEnd).toBe(fs.statSync(path.join(site.dir, site.segment)).size)
   })
 })
 
-describe("a segmented store (the partitioned cache layout)", () => {
+describe("a smaller store", () => {
   let seg: Awaited<ReturnType<typeof makeSite>>
   beforeAll(async () => {
-    seg = await makeSite(path.join(root, "segmented"), {
+    seg = await makeSite(path.join(root, "small"), {
       nodes: 120,
       unpersisted: 10,
       tornLog: true,
-      segmented: true,
     })
     watch(seg.site)
   })
@@ -130,8 +135,7 @@ describe("a segmented store (the partitioned cache layout)", () => {
     expect(result.stdout).toMatch(/unpersisted\s+[\d,]+ bytes past the persisted length/)
     expect(result.stdout).toMatch(/nodes\s+121\n/)
     expect(result.stdout).toMatch(/segment files\s+\S+ \S+ \([\d,]+ bytes\)/)
-    expect(result.stdout).toMatch(/segments\s+1 \(the "partitioned" cache layout\)/)
-    expect(result.stdout).not.toMatch(/data id/)
+    expect(result.stdout).toMatch(/segments\s+1\n/)
     expect(result.stdout).toMatch(/segment-\S+\s+\S+ \S+\s+segment\n/)
     expect(result.stdout).toMatch(/index-log-000001-\S+\s+\S+ \S+\s+index-log\n/)
   })
@@ -224,7 +228,7 @@ describe("get", () => {
     expect(result.stdout).toMatch(/^digest\s+digest-n51 \(index and contentDigest agree\)$/m)
     expect(result.stdout).toMatch(/^parent\s+n50 \(B\)$/m)
     expect(result.stdout).toMatch(/^children\s+0$/m)
-    expect(result.stdout).toMatch(/^record\s+offset [\d,]+, \d+ bytes$/m)
+    expect(result.stdout).toMatch(/^record\s+offset [\d,]+, \d+ bytes \(segment-\S+ at [\d,]+\)$/m)
     const value = JSON.parse(result.stdout.slice(result.stdout.indexOf("\n{")))
     expect(value).toMatchObject({ id: "n51", i: 51, body: "x", parent: "n50" })
     expect(result.stdout).toContain('\n  "i": 51,\n')
@@ -243,7 +247,7 @@ describe("get", () => {
       childrenTotal: 0,
       record: {
         offset: expect.any(Number),
-        file: `data-${site.dataId}`,
+        file: site.segment,
         fileOffset: expect.any(Number),
         size: expect.any(Number),
         typeIndex: expect.any(Number),
@@ -311,11 +315,11 @@ describe("records that cannot be read", () => {
     const short = reader.inspect().record("n150")!
     const huge = reader.inspect().record("n160")!
     reader.close()
-    const file = path.join(made.dir, `data-${made.dataId}`)
+    const file = path.join(made.dir, made.segment)
     const data = fs.readFileSync(file)
     // (a value cut short; a record past the end of the file)
-    data.writeUInt32LE(short.header!.dataLength - 7, short.offset!)
-    data.writeUInt32LE(0x7fffffff, huge.offset!)
+    data.writeUInt32LE(short.header!.dataLength - 7, short.fileOffset!)
+    data.writeUInt32LE(0x7fffffff, huge.fileOffset!)
     fs.writeFileSync(file, data)
     watch(made.dir)
 

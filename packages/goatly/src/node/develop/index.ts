@@ -68,6 +68,37 @@ export interface DevServer {
   close(): Promise<void>
 }
 
+/**
+ * Vite's dev-server URL of an absolute file outside the root: `/@fs/` + the path with forward
+ * slashes (`/@fs/home/x/a.js`; on Windows `/@fs/D:/x/a.js`, where `/@fs${path}` would give
+ * `/@fsD:/x/a.js`, which Vite can't load).
+ */
+function fsUrl(file: string): string {
+  return `/@fs/${slash(file).replace(/^\//, "")}`
+}
+
+const isWindows = process.platform === "win32"
+/** Windows paths are case-insensitive (NTFS), and their spelling can differ between sources */
+const comparablePath = (p: string) => (isWindows ? p.toLowerCase() : p)
+
+/**
+ * The slashed spellings of a directory that paths of Vite's watcher can start with, comparable
+ * with {@link comparablePath}: as given, and its real paths – Vite watches its root realpath'd,
+ * which on Windows is fs.realpathSync.native, expanding 8.3 short names (C:/Users/RUNNER~1, e.g. in
+ * %TEMP%, becomes C:/Users/runneradmin), or fs.realpathSync, keeping them.
+ */
+function watchedDirForms(dir: string): string[] {
+  const forms = new Set([slash(dir)])
+  for (const real of [fs.realpathSync, fs.realpathSync.native]) {
+    try {
+      forms.add(slash(real(dir)))
+    } catch {
+      // not there (yet)
+    }
+  }
+  return [...forms].map(comparablePath)
+}
+
 function findPageForPath(rawPath: string): Page | undefined {
   const { pages } = store.getState()
   let pathname = rawPath
@@ -272,7 +303,7 @@ export async function develop(options: DevelopOptions) {
     const toUrl = (file: string) =>
       slash(file).startsWith(`${slash(directory)}/`)
         ? `/${slash(path.relative(directory, file))}`
-        : `/@fs${slash(file)}`
+        : fsUrl(file)
     // page component + gatsby-ssr files: SSR module graph
     for (const file of [componentPath.split("?")[0]!, ssrEntry]) {
       for (const mod of vite.environments.ssr.moduleGraph.getModulesByFile(slash(file)) ?? [])
@@ -309,7 +340,7 @@ export async function develop(options: DevelopOptions) {
     status = 200,
   ): Promise<{ status: number; html: string }> {
     const pageData = await getPageData(page)
-    const clientScript = `/@fs${slash(clientEntry)}`
+    const clientScript = fsUrl(clientEntry)
     let html: string
     if (devSSR) {
       try {
@@ -427,8 +458,25 @@ export async function develop(options: DevelopOptions) {
   })
   await apiRunnerNode("onCreateDevServer", { app, store, graphql: graphqlForApis })
   if (typeof config.developMiddleware === "function") config.developMiddleware(app)
+  const servePublicFiles = publicFiles(store.getState().program.publicDir)
+  // public/static (processed images, copied files) before Vite, whose publicDir static/ makes it
+  // warn about every /static/… URL ("Files in the public directory are served at the root path").
+  // A file of the site's own static/static/ is Vite's to serve (public/ may hold an older copy of
+  // it from a build)
+  const siteStatic = path.join(directory, "static")
+  app.use((req: any, res: any, next: any) => {
+    const url: string = req.url ?? ""
+    if (!url.startsWith("/static/")) return next()
+    let pathname = url.split("?")[0]!
+    try {
+      pathname = decodeURIComponent(pathname)
+    } catch {}
+    const own = path.join(siteStatic, pathname)
+    if (own.startsWith(`${siteStatic}${path.sep}`) && fs.existsSync(own)) return next()
+    servePublicFiles(req, res, next)
+  })
   app.use(vite.middlewares)
-  app.use(publicFiles(store.getState().program.publicDir))
+  app.use(servePublicFiles)
   app.use(async (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
     const accept = String(req.headers.accept ?? "")
@@ -624,27 +672,36 @@ export async function develop(options: DevelopOptions) {
   const pageDirs = store
     .getState()
     .flattenedPlugins.filter((p) => p.name === "gatsby-plugin-page-creator")
-    .map((p) => slash(p.resolve))
+    .flatMap((p) => watchedDirForms(p.resolve))
   const pageExtensions = new Set(pageFileExtensions())
   let fileTimer: NodeJS.Timeout | undefined
   const pendingFiles = new Set<string>()
   let pageFilesChanged = false
-  const restartFiles = ["gatsby-config", "gatsby-node"].map((b) => slash(path.join(directory, b)))
+  const directoryForms = watchedDirForms(directory)
+  const restartFiles = directoryForms.flatMap((d) =>
+    ["gatsby-config", "gatsby-node"].map((b) => `${d}/${comparablePath(b)}`),
+  )
   // the GraphQL types goatly writes itself (after query extraction)
   const envFile = graphqlEnvFile(directory, store.getState().config.gqlTada)
-  const generatedFile = envFile && slash(envFile)
+  const generatedFiles = envFile
+    ? watchedDirForms(path.dirname(envFile)).map(
+        (d) => `${d}/${comparablePath(path.basename(envFile))}`,
+      )
+    : []
   vite.watcher.on("all", (event, file) => {
     const f = slash(file)
     if (f.includes("/node_modules/") || f.includes("/.cache/") || f.includes("/public/")) return
-    if (f === generatedFile) return
-    if (restartFiles.some((r) => f.startsWith(`${r}.`))) {
+    // (the watcher's spelling of the path, e.g. without 8.3 short names on Windows)
+    const key = comparablePath(f)
+    if (generatedFiles.includes(key)) return
+    if (restartFiles.some((r) => key.startsWith(`${r}.`))) {
       reporter.warn(`${path.basename(f)} changed – restart "goatly develop" to apply the change.`)
       return
     }
     // page files of any page extension, e.g. .mdx from resolvableExtensions
     const pageFile =
       (event === "add" || event === "unlink") &&
-      pageDirs.some((d) => f.startsWith(`${d}/`)) &&
+      pageDirs.some((d) => key.startsWith(`${d}/`)) &&
       pageExtensions.has(path.extname(f))
     if (!pageFile && !/\.(m|c)?[jt]sx?$/.test(f)) return
     if (pageFile) pageFilesChanged = true

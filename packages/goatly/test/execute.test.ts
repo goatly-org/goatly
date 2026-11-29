@@ -340,6 +340,36 @@ describe("query executor", () => {
     expect([...deps.nodes]).toEqual(["p2"])
   })
 
+  it("gives resolvers the query's variables in their context (a page query's page), like Gatsby", async () => {
+    // e.g. gatsby-transformer-sharp names the page's component (context.componentPath) in warnings
+    actionsFor("exec-site", "createSchemaCustomization").createTypes(
+      buildObjectType({
+        name: "ContextProbe",
+        interfaces: ["Node"],
+        fields: {
+          component: {
+            type: "String",
+            resolve: (_s: unknown, _a: unknown, c: any) => c.componentPath,
+          },
+          slug: { type: "String", resolve: (_s: unknown, _a: unknown, c: any) => c.slug },
+          path: { type: "String", resolve: (_s: unknown, _a: unknown, c: any) => c.path },
+        },
+      }),
+    )
+    await actionsFor("exec-site").createNode(node("ContextProbe", "cp1", {}))
+    await buildSchema()
+    const page = { path: "/x/", componentPath: "/site/src/templates/x.js", context: { slug: "s" } }
+    const result = await runGraphQL(
+      `{ contextProbe { component slug path } }`,
+      { ...page, ...page.context },
+      page.path,
+      new QueryDependencies(),
+    )
+    expect(result).toEqual({
+      data: { contextProbe: { component: "/site/src/templates/x.js", slug: "s", path: "/x/" } },
+    })
+  })
+
   it("resolves lists of more than 1,000 nodes (read node by node) like graphql-js", async () => {
     const { createNode } = actionsFor("exec-site")
     for (let i = 0; i < 1100; i++)

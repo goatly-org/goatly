@@ -454,7 +454,8 @@ describe("e2e: controlled fields with Redact", () => {
       env: { ...process.env, GOATLY_SILENT: "1" },
     })
   })
-  afterAll(() => fs.rmSync(site, { recursive: true, force: true }))
+  // (Windows: files the stopped processes had open may be released a moment later)
+  afterAll(() => fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
 
   it("server-renders the controlled values", () => {
     const html = fs.readFileSync(path.join(site, "public/controlled/index.html"), "utf8")

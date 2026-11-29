@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * `gatsby develop` with goatly installed in node_modules, as sites get it from npm. The
@@ -68,7 +68,7 @@ describe.skipIf(!chromium)("e2e: develop with goatly installed in node_modules",
   })
   afterAll(async () => {
     await stopProcess(child)
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeSite(dir)
   })
 
   it("hydrates the page", async () => {

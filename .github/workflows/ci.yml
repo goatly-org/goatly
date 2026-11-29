@@ -6,6 +6,21 @@ on:
   pull_request:
 
 jobs:
+  # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm fmt:check
+
   test:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
@@ -39,8 +54,41 @@ jobs:
           workspaces: packages/goatly-wasm/crate
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm fmt:check
+      - run: pnpm test
+
+  # the same build and tests on Windows and macOS (one Node version each): file sharing and
+  # deletion of open datastore files, positional reads from worker threads, paths, the WASM build
+  os:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    steps:
+      # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
+      # this is a redundant safety net in case an attribute is ever missed.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/goatly-wasm/crate
+      - run: pnpm build
+      # the crate's native tests (its positional reads differ per platform: see src/io.rs), before
+      # the vitest suite so a failure there still shows the crate result
+      - run: cargo test --locked
+        working-directory: packages/goatly-wasm/crate
       - run: pnpm test
 
   # the Rust side of the page queries (packages/goatly-wasm/crate): formatting and its
@@ -63,8 +111,20 @@ jobs:
       - run: cargo test --locked
 
   bun:
-    name: Bun
-    runs-on: ubuntu-latest
+    name: Bun (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          # Bun on Windows: its own fs layer (a libuv fork), JavaScriptCore's shared WASM
+          # memory and threads for the page queries, worker_threads
+          - { name: Windows, os: windows-latest }
+    # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -86,6 +146,15 @@ jobs:
       - name: Build the example site with Bun
         working-directory: examples/blog
         run: bun --bun ../../packages/goatly/bin/goatly.js build
+      - name: Build the gallery example (gatsby-plugin-image, sharp) with Bun
+        working-directory: examples/gallery
+        run: |
+          bun --bun ../../packages/goatly/bin/goatly.js build
+          # every image the pages reference was written, and every StaticImage got its data
+          ! grep -rq "No data found for image" public --include=*.html
+          for url in $(grep -oh '/static/[^" ,&)<]*' public/index.html public/about/index.html public/photos/*/index.html | sort -u); do
+            test -s "public$url" || { echo "missing: $url"; exit 1; }
+          done
       - name: Build the gatsby-plugin-manifest fixture with Bun
         working-directory: packages/goatly/test/fixtures/manifest
         run: bun --bun ../../../bin/goatly.js build

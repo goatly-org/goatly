@@ -5,6 +5,7 @@ import path from "node:path"
 import { afterAll, expect } from "vitest"
 import { LogFileDataStore } from "../../goatly/src/node/datastore/logfile"
 import type { Node } from "../../goatly/src/node/types"
+import { removeSite } from "../../goatly/test/e2e-helpers"
 
 // Helpers of the offline tests: stores written by core's writer and snapshots of their files.
 
@@ -14,7 +15,7 @@ import type { Node } from "../../goatly/src/node/types"
  */
 export function scratch(name: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `goatly-devtools-test-${name}-`))
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeSite(root))
   let n = 0
   return { root, fresh: (base: string) => path.join(root, `${base}-${++n}`) }
 }
@@ -38,27 +39,22 @@ export function testNode(
 export interface MakeStoreOptions {
   /** persisted nodes `n0`…, of types A and B (default 300) */
   nodes?: number
-  /** then a persisted index-log frame: updates of n0…n9 and a node `late` of type C (default true) */
+  /** then a persisted index log file: updates of n0…n9 and a node `late` of type C (default true) */
   logFrame?: boolean
-  /** then nodes `u0`… written to the data file and not persisted */
+  /** then nodes `u0`… written to a tail of the segment and not persisted */
   unpersisted?: number
-  /** bytes of an incompletely written frame appended to index-log */
+  /** a next index log file that is not complete */
   tornLog?: boolean
-  /** leftover files of a crashed compaction / snapshot (data-old-deadbeef, index.123.tmp) */
+  /** leftover files of a crashed run / snapshot (segment-old-deadbeef, index.123.tmp) */
   leftovers?: boolean
-  /**
-   * segment files (the "partitioned" cache layout): `unpersisted` nodes go to a tail of the last
-   * segment, `tornLog` is a next index log file that is not complete
-   */
-  segmented?: boolean
 }
 
 export interface MadeStore {
   dir: string
   /** ids of the persisted state */
   ids: string[]
-  /** "" when segmented */
-  dataId: string
+  /** the segment file (`segment-<id>`) that holds the nodes (one run: one segment) */
+  segment: string
 }
 
 /** a logfile store written by core's writer (main thread) */
@@ -69,9 +65,8 @@ export async function makeStore(dir: string, options: MakeStoreOptions = {}): Pr
     unpersisted = 0,
     tornLog = false,
     leftovers = false,
-    segmented = false,
   } = options
-  const ds = new LogFileDataStore({ dir, segmented })
+  const ds = new LogFileDataStore({ dir })
   await ds.load()
   const ids: string[] = []
   for (let i = 0; i < nodes; i++) {
@@ -90,19 +85,18 @@ export async function makeStore(dir: string, options: MakeStoreOptions = {}): Pr
   }
   for (let i = 0; i < unpersisted; i++) ds.setNode(testNode(`u${i}`, "U", { fresh: i }))
   await ds.ready()
-  const { dataId, snapshotId } = ds.inspect()
+  const { segments, snapshotId } = ds.inspect()
   ds.close()
-  if (tornLog && segmented) {
+  if (tornLog) {
     const seq = fs.readdirSync(dir).filter((f) => f.endsWith(`-${snapshotId}`)).length + 1
     const name = `index-log-${String(seq).padStart(6, "0")}-${snapshotId}`
     fs.writeFileSync(path.join(dir, name), Buffer.from("GOATLYSEGD\x01"))
-  } else if (tornLog)
-    fs.appendFileSync(path.join(dir, "index-log"), Buffer.from([0xff, 0, 0, 0, 1, 2, 3]))
+  }
   if (leftovers) {
-    fs.writeFileSync(path.join(dir, "data-old-deadbeef"), "zz")
+    fs.writeFileSync(path.join(dir, "segment-old-deadbeef"), "zz")
     fs.writeFileSync(path.join(dir, "index.123.tmp"), "tmp")
   }
-  return { dir, ids, dataId: dataId ?? "" }
+  return { dir, ids, segment: `segment-${segments[0]!.id}` }
 }
 
 /** a site with a store in .cache/data/logfile, the cache's version files and plugin-cache junk */
@@ -121,7 +115,9 @@ export async function makeSite(
   fs.mkdirSync(path.join(cache, "caches", "plugin-x"), { recursive: true })
   fs.writeFileSync(path.join(cache, "caches", "plugin-x", "blob.json"), "{}".repeat(1000))
   fs.writeFileSync(path.join(cache, "caches", "plugin-x", "data.bin"), "junk")
-  fs.writeFileSync(path.join(cache, "caches.sqlite"), "SQLite format 3\0")
+  fs.mkdirSync(path.join(cache, "caches-lsm"))
+  fs.writeFileSync(path.join(cache, "caches-lsm", "meta.sqlite"), "SQLite format 3\0")
+  fs.writeFileSync(path.join(cache, "caches-lsm", "run-1.sqlite"), "SQLite format 3\0")
   return { ...made, site: root, cache }
 }
 

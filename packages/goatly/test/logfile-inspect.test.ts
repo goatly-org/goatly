@@ -39,8 +39,8 @@ describe("LogFileDataStore.inspect()", () => {
     let view = ds.inspect()
     expect(view.dir).toBe(path.resolve(dir))
     expect(view.readonly).toBe(false)
-    expect(view.formatVersion).toBe(3)
-    expect(view.dataId).toBeNull()
+    expect(view.formatVersion).toBe(1)
+    expect(view.segments).toEqual([])
     expect(view.pendingWrites).toBe(2)
     expect(view.fileEnd).toBe(0)
     expect(view.cache).toEqual({ size: 0, max: 5 })
@@ -59,12 +59,12 @@ describe("LogFileDataStore.inspect()", () => {
     await ds.ready()
     view = ds.inspect()
     expect(view.pendingWrites).toBe(0)
-    expect(view.dataId).toMatch(/^[a-z0-9]+-[0-9a-f]{8}$/)
+    expect(view.segments).toHaveLength(1)
     expect(view.types).toEqual(["Post", "Author"])
     const a = view.record("a")!
     const b = view.record("b")!
     expect(a).toMatchObject({ offset: 0, typeIndex: 0, pending: false, fileOffset: 0 })
-    expect(a.file).toBe(`data-${ds.inspect().dataId}`)
+    expect(a.file).toBe(`segment-${view.segments[0]!.id}`)
     expect(a.header).toMatchObject({ typeIndex: 0, idLength: 1, parentLength: 0, digestLength: 3 })
     expect(a.size).toBe(20 + 1 + 3 + a.header!.dataLength)
     expect(b).toMatchObject({ offset: a.size, typeIndex: 1, pending: false })
@@ -111,7 +111,6 @@ describe("LogFileDataStore.inspect()", () => {
     expect(await again.load()).toBe(true)
     const reloaded = again.inspect()
     expect(reloaded).toMatchObject({
-      dataId: view.dataId,
       snapshotId: view.snapshotId,
       fileEnd: view.fileEnd,
       garbage: view.garbage,

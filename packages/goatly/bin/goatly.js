@@ -34,11 +34,16 @@ function heapLimitMb() {
 
 const limit = heapLimitMb()
 if (limit) {
+  // Windows can't deliver signals to another process (kill() terminates it there): the child gets
+  // an IPC channel to send them as messages (see src/cli/index.ts), and when this process ends
+  // without stopping it (terminated), the channel closes and develop stops like on SIGTERM. A
+  // parent of this process with an IPC channel gets its messages forwarded on every platform.
+  const ipc = process.platform === "win32" || Boolean(process.send)
   const child = spawn(
     process.execPath,
     [`--max-old-space-size=${limit}`, ...process.execArgv, ...process.argv.slice(1)],
     {
-      stdio: "inherit",
+      stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
       env: {
         ...process.env,
         GOATLY_RESPAWNED: "1",
@@ -48,10 +53,19 @@ if (limit) {
   )
   // Ctrl+C reaches the whole process group (the child included): just wait for the child
   process.on("SIGINT", () => {})
-  for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal))
+  const forward = (signal) =>
+    process.platform === "win32"
+      ? child.connected && child.send({ type: "goatly:signal", signal }, () => {})
+      : child.kill(signal)
+  for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => forward(signal))
+  if (process.send) {
+    process.on("message", (message) => child.connected && child.send(message, () => {}))
+    process.on("disconnect", () => child.connected && child.disconnect())
+  }
   child.on("exit", (code, signal) => {
-    // V8 aborts the whole process when one allocation doesn't fit into a heap (no recovery possible)
-    if (signal === "SIGABRT")
+    // V8 aborts the whole process when one allocation doesn't fit into a heap (no recovery possible).
+    // Windows has no signals: Node's abort there exits with code 134 (as abort() is reported on POSIX)
+    if (signal === "SIGABRT" || (process.platform === "win32" && code === 134))
       console.error(
         '\nThe build was aborted. If the output above says "JavaScript heap out of memory", a thread' +
           " ran out of memory: GOATLY_HEAP_LIMIT=<MB> raises the heap limit of the main" +

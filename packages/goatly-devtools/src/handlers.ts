@@ -137,7 +137,7 @@ export function stampOf(store: DataStore, inspection: LogFileInspection | undefi
   return {
     version: inspection?.version ?? null,
     nodes: store.countNodes(),
-    dataId: inspection?.dataId ?? null,
+    snapshotId: inspection?.snapshotId ?? null,
   }
 }
 
@@ -169,15 +169,12 @@ function summary(store: InspectableStore, source: SourceInfo) {
   if (inspection)
     result.logfile = {
       dir: inspection.dir,
-      // (an older goatly: one data file)
-      segmented: inspection.segmented === true,
-      dataId: inspection.dataId,
       snapshotId: inspection.snapshotId,
       fileEnd: inspection.fileEnd,
       garbage: inspection.garbage,
       liveBytes: inspection.fileEnd - inspection.garbage,
       garbageShare: inspection.fileEnd ? inspection.garbage / inspection.fileEnd : 0,
-      segments: inspection.segments ?? [],
+      segments: inspection.segments,
       pendingWrites: inspection.pendingWrites,
       changed: inspection.changed,
       dirty: inspection.dirty,
@@ -186,9 +183,8 @@ function summary(store: InspectableStore, source: SourceInfo) {
       maxStructures: MAX_STRUCTURES,
       cache: { size: inspection.cache.size, max: inspection.cache.max },
       files: listStoreFiles(inspection.dir, {
-        dataId: inspection.dataId,
         snapshotId: inspection.snapshotId,
-        segments: inspection.segments?.map((s) => s.id) ?? [],
+        segments: inspection.segments.map((s) => s.id),
         logFiles: inspection.logFiles,
       }),
     }
@@ -197,11 +193,10 @@ function summary(store: InspectableStore, source: SourceInfo) {
 
 /** what the store's index refers to (null: unknown, e.g. before the store is opened) */
 export interface StoreRefs {
-  dataId: string | null
   snapshotId: string | null
   /** ids of the segments the index lists */
   segments: readonly string[]
-  /** segmented: the index log files of the snapshot the store read or wrote (later ones: stale) */
+  /** the index log files of the snapshot the store read or wrote (later ones: stale) */
   logFiles?: number
 }
 
@@ -227,16 +222,13 @@ export function listStoreFiles(dir: string, refs: StoreRefs | null): FileRow[] {
   return rows
 }
 
-/** a log file of a segmented store's snapshot: `index-log-<seq>-<snapshot id>` */
+/** a log file of the store's snapshot: `index-log-<seq>-<snapshot id>` */
 const SEGMENT_LOG = /^index-log-(\d+)-(.+)$/
 
 function fileRole(name: string, refs: StoreRefs | null): FileRow["role"] {
-  if (name.startsWith("data-"))
-    return refs?.dataId != null && name === `data-${refs.dataId}` ? "data" : "stale-data"
   if (name.startsWith("segment-"))
     return refs?.segments.includes(name.slice("segment-".length)) ? "segment" : "stale-segment"
   if (name === "index") return "index"
-  if (name === "index-log") return "index-log"
   if (name.startsWith("index") && name.endsWith(".tmp")) return "temp"
   const log = SEGMENT_LOG.exec(name)
   // (a log file after one that is missing or unreadable is not read: stale too)

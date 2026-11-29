@@ -88,8 +88,8 @@ goatly-devtools stats artifact
 
 - **Read-only:** the store is opened with `new LogFileDataStore({ dir, readonly: true })`, and the
   CLI writes nothing.
-- **The persisted state:** the tools show what the last persist left; a longer data file is
-  reported, not read.
+- **The persisted state:** the tools show what the last persist left; bytes a segment holds
+  past it are reported, not read.
 - **Logfile stores only:** a SQLite store exits 2. goatly is loaded from next to the CLI,
   else from the site's or the current directory's installation (also when installed as `gatsby`);
   `--core <dir>` loads the version that wrote the store. Without a goatly next to the CLI,

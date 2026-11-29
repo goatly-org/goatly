@@ -20,7 +20,7 @@ import { createViteConfig } from "../vite/config"
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
-import { AssetResolver, readManifest } from "./assets"
+import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
 import { createDirectoryMaker, outputDirs } from "./output-dirs"
 import {
   createInProcessPool,
@@ -30,16 +30,9 @@ import {
   type RenderPool,
 } from "./worker-pool"
 import type { RendererOptions, RenderTask } from "./render-worker"
-import { waitUntilAllJobsComplete } from "../actions/jobs"
+import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import {
-  commitCacheRun,
-  finishCaches,
-  getCacheLayout,
-  getCacheRun,
-  openPluginCache,
-  releaseCaches,
-} from "../cache"
+import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
 import {
   createAdaptivePool,
   createQueryWorkers,
@@ -81,7 +74,12 @@ import {
   resetWasmMismatches,
   type WasmPageResult,
 } from "../wasm-data/host"
-import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
+import {
+  pipelinedRenderStart,
+  pipelineParts,
+  SegmentClock,
+  type BuildSegment,
+} from "./timing-breakdown"
 import {
   materializedChanges,
   readSitePageNodes,
@@ -106,7 +104,10 @@ export interface BuildResult {
   skipped: number
   parallelQueries: boolean
   timings: Record<string, number>
-  /** wall-clock ms of the predefined build segments (they add up to `timings.total`) */
+  /**
+   * wall-clock ms of the predefined build segments: they cover `timings.total`, and add up to it
+   * except for HTML rendering alongside the page queries in the query workers (both count it)
+   */
   breakdown: Record<BuildSegment, number>
 }
 
@@ -288,7 +289,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
       ),
     )
-    const buildHash = hashString(JSON.stringify(manifest))
+    const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
     const ssrHash = hashString(
       fs.readFileSync(ssrBundle, "utf8") +
@@ -473,8 +474,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // not describe the output, a failed build would leave newer files behind that the next build
   // trusted. (With every path this build may write: a later successful build cleans up after it.)
   // Marked when output is about to change, not up front: a build that writes no page leaves the
-  // state as it is (in the single layout marking rewrites the whole file, hundreds of MB for large
-  // sites), and can keep it as it is in the end (see `keepState` below).
+  // state as it is, and can keep it as it is in the end (see `keepState` below).
   let htmlPending = false
   const markHtmlPending = () => {
     if (htmlPending) return
@@ -608,7 +608,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           )
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
-        // (the host's data file and shared memory are closed also when starting the workers fails)
+        // (the host's segment files and shared memory are closed also when starting the workers fails)
         try {
           const queryWorkers: QueryWorkers = (started = createQueryWorkers(
             count,
@@ -622,7 +622,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               sitePageNodes: withSitePages,
               // (the current run: a second pass logs under the run its persist started)
               cacheRun: getCacheRun(),
-              cacheLayout: getCacheLayout(),
             },
             {
               heap: workerPlan.heap,
@@ -730,15 +729,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         }),
       )
       timings.queriesAndRender = performance.now() - tWork
-      // the pipelined step on the critical path: worker start-up, queries, waiting for
-      // the bundles once all queries ran, then the rest of the rendering
+      // the pipelined step: worker start-up, queries, waiting for the bundles once all queries
+      // ran, and the rendering, which began as soon as the bundles existed (alongside the queries)
       const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
       const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
       // (with persisting the data for the workers)
       segments.until("queryWorkers", toLocal(workerTimings.ready))
       segments.until("pageQueries", toLocal(queriesDone))
       if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
-      segments.until("render")
+      const renderStart = pipelinedRenderStart(workerTimings)
+      segments.until("render", undefined, renderStart && toLocal(renderStart))
       timings.queryWorkers = workerTimings.ready - start
       timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
       timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
@@ -982,16 +982,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   }
   /**
    * Whether the saved state still describes this build but for node digests no page depends on, so
-   * it is kept instead of written again (in the single layout hundreds of MB of JSON for large
-   * sites): no query ran, no page was rendered or removed, the pages, schema and renderer are the
+   * it is kept instead of written again: no query ran, no page was rendered or removed, the pages, schema and renderer are the
    * same, and the nodes are the restored ones the saved digests vouch for. Nodes still change in
    * such a build – SiteBuildMetadata's buildTime with every run, a source plugin's sync state –
-   * their digests are recorded with `writeNodeChanges` (a small patch in the single layout): the
+   * their digests are recorded with `writeNodeChanges` (the partitions they are in): the
    * next build reads exactly the state it would have read, a node changing back to a digest saved
    * before is not mistaken for unchanged.
    */
   const keepState = () => {
-    if (htmlPending || buildState.otherLayoutHtml()) return false
+    if (htmlPending) return false
     if (!previous || !previousQueries?.generation || !current.changed) return false
     if (dirty.length || queriesRecorded || previousQueries.schemaHash !== schemaHash) return false
     if (rendered || skipped !== pages.length || previous.ssrHash !== setup.ssrHash) return false
@@ -1013,6 +1012,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       )
     )
   }
+  // like Gatsby: the jobs of the page queries (e.g. gatsby-plugin-sharp's images) are done before
+  // onPostBuild, whose plugins read public/ (service worker precache lists, compression), and
+  // before the state records the queries as done (a build stopped meanwhile would leave images
+  // that no later build creates: the queries that create their jobs wouldn't run again)
+  if (hasPendingJobs()) {
+    const jobs = reporter.activityTimer("Waiting for jobs to finish")
+    jobs.start()
+    await waitUntilAllJobsComplete()
+    jobs.end()
+  }
+
   const stateKept = keepState()
   if (stateKept) reporter.verbose("build state unchanged but for node digests – not written again")
   else buildState.writeHtml(nextState)

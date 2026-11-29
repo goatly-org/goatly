@@ -25,7 +25,7 @@ const OFFLINE: SourceInfo = {
 
 function summary(source: SourceInfo): Summary {
   return {
-    stamp: { version: 3, nodes: 2, dataId: "abc" },
+    stamp: { version: 3, nodes: 2, snapshotId: "s1" },
     store: "logfile",
     inspectable: true,
     nodes: 2,
@@ -33,14 +33,12 @@ function summary(source: SourceInfo): Summary {
     types: [{ type: "Thing", count: 2, typeIndex: 0 }],
     logfile: {
       dir: "/store",
-      segmented: false,
-      dataId: "abc",
       snapshotId: "s1",
       fileEnd: 2048,
       garbage: 0,
       liveBytes: 2048,
       garbageShare: 0,
-      segments: [],
+      segments: [{ id: "s-1", base: 0, length: 2000, size: 2048, live: 2048, current: false }],
       pendingWrites: 0,
       changed: 0,
       dirty: true,
@@ -48,7 +46,7 @@ function summary(source: SourceInfo): Summary {
       structures: 1,
       maxStructures: 8160,
       cache: { size: 0, max: 1000 },
-      files: [{ name: "data-abc", size: 2048, role: "data" }],
+      files: [{ name: "segment-s-1", size: 2048, role: "segment" }],
     },
     canListNodes: true,
     source,
@@ -84,12 +82,11 @@ describe("overview", () => {
     expect(html).not.toContain("Offline:")
     for (const label of ["Pending writes", "Changed since persist", "Dirty", "Cache"])
       expect(html).toContain(`>${label}<`)
-    expect(html).toContain("<span>Written <strong")
-    expect(html).not.toContain("Persisted")
+    expect(html).toContain("<span>Total <strong")
     expect(html).toContain("this panel shows the live store")
   })
 
-  test("offline: the note, Persisted, no develop-only fields", () => {
+  test("offline: the note, no develop-only fields", () => {
     const html = overview(summary(OFFLINE))
     expect(html).toContain("<strong>Offline:</strong>")
     expect(html).toContain("/sites/blog/.cache</code>, opened read-only, as last saved")
@@ -97,8 +94,7 @@ describe("overview", () => {
     expect(html).toContain(">1.2.3<")
     for (const label of ["Pending writes", "Changed since persist", "Dirty", "Cache"])
       expect(html).not.toContain(`>${label}<`)
-    expect(html).toContain("<span>Persisted <strong")
-    expect(html).not.toContain("Written")
+    expect(html).toContain("<span>Total <strong")
     expect(html).toContain(">Log entries<")
     expect(html).not.toContain("live store")
   })
@@ -120,22 +116,17 @@ describe("overview", () => {
     expect(html).toContain("a &lt;note&gt;")
   })
 
-  test("a segmented store: segment files, no data id", () => {
+  test("the segment files", () => {
     const data = summary(OFFLINE)
     const segment = { id: "s-1", base: 0, length: 2000, size: 2048, live: 1900, current: false }
     data.logfile = {
       ...data.logfile!,
-      segmented: true,
-      dataId: null,
       segments: [segment, { ...segment, id: "s-2", base: 2048 }],
-      files: [{ name: "segment-s-1", size: 2048, role: "segment" }],
     }
     const html = overview(data)
     expect(html).toContain(">Segment files<")
-    expect(html).not.toContain(">Data file<")
     expect(html).toContain("<span>Total <strong")
     expect(html).toContain(">Segments<")
-    expect(html).not.toContain(">Data id<")
     expect(html).toContain(">segment<")
   })
 })

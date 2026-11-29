@@ -24,7 +24,10 @@ pnpm fmt            # oxfmt (CI runs pnpm fmt:check)
 Browser tests (scripts, client navigation) are skipped when Playwright is not installed.
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`
-and `pnpm test` pass, as CI runs all of them.
+and `pnpm test` pass, as CI runs all of them. CI also runs `pnpm build` and `pnpm test` on Windows
+and macOS (Node 24): code that touches files should not assume Linux semantics (paths, line endings,
+deleting or renaming files another handle holds open – see `src/node/utils/fs-retry.ts` in
+`packages/goatly`).
 
 ## Publishing
 

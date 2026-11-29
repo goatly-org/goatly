@@ -36,15 +36,13 @@ export interface OfflineStore {
 }
 
 const DEFAULT_CACHE_SIZE = 2_000
-/** the index's magic: one data file, or segment files (the "partitioned" cache layout) */
-const INDEX_MAGIC = "GOATLYLOG"
-const SEGMENTED_INDEX_MAGIC = "GOATLYSEG"
+/** the index's magic */
+const INDEX_MAGIC = "GOATLYSEG"
 
 type Core = {
   LogFileDataStore: new (options: {
     dir: string
     readonly: true
-    segmented?: boolean
     cacheSize?: number
   }) => LogFileDataStore
   version: string | null
@@ -168,11 +166,11 @@ function readWriterVersion(cacheRoot: string | null): string | null {
 }
 
 /**
- * the mode and the format version in the index's header (null: not a logfile store index). Both
- * magics have the same length; an index log's magic is one character longer, and the version after
- * an index's magic starts with a byte that is not its last character.
+ * the format version in the index's header (null: not a logfile store index). An index log's magic
+ * is one character longer, and the version after an index's magic starts with a byte that is not
+ * its last character.
  */
-function indexFormat(dir: string): { segmented: boolean; version: number } | null {
+function indexFormat(dir: string): number | null {
   let head: Buffer
   try {
     head = readHead(path.join(dir, "index"), INDEX_MAGIC.length + 4)
@@ -181,33 +179,20 @@ function indexFormat(dir: string): { segmented: boolean; version: number } | nul
   }
   if (head.length !== INDEX_MAGIC.length + 4) return null
   const magic = head.toString("latin1", 0, INDEX_MAGIC.length)
-  if (magic !== INDEX_MAGIC && magic !== SEGMENTED_INDEX_MAGIC) return null
+  if (magic !== INDEX_MAGIC) return null
   if (head[INDEX_MAGIC.length] === "D".charCodeAt(0)) return null
-  return {
-    segmented: magic === SEGMENTED_INDEX_MAGIC,
-    version: head.readUInt32LE(INDEX_MAGIC.length),
-  }
+  return head.readUInt32LE(INDEX_MAGIC.length)
 }
 
-/** bytes of the data file past the persisted length (segmented: of each segment; null: unknown) */
-function unpersistedBytes(dir: string, store: LogFileDataStore): number | null {
-  const inspection = store.inspect()
-  if (inspection.segmented === true)
-    return inspection.segments.reduce((n, s) => n + Math.max(0, s.size - s.length), 0)
-  try {
-    const size = fs.statSync(path.join(dir, `data-${inspection.dataId}`)).size
-    return Math.max(0, size - inspection.fileEnd)
-  } catch {
-    return null
-  }
+/** bytes of the segments past the persisted lengths */
+function unpersistedBytes(store: LogFileDataStore): number {
+  return store.inspect().segments.reduce((n, s) => n + Math.max(0, s.size - s.length), 0)
 }
 
-/** segmented: notes on files the persisted index does not use */
-function segmentedNotes(dir: string, store: LogFileDataStore): string[] {
+/** notes on files the persisted index does not use */
+function unusedFileNotes(dir: string, store: LogFileDataStore): string[] {
   const inspection = store.inspect()
-  if (inspection.segmented !== true) return []
   const files = listStoreFiles(dir, {
-    dataId: null,
     snapshotId: inspection.snapshotId,
     segments: inspection.segments.map((s) => s.id),
     logFiles: inspection.logFiles,
@@ -237,25 +222,23 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
   const { hit, notes } = pickStore(resolveStoreInput(abs))
   const writerVersion = readWriterVersion(hit.cacheRoot)
   const files = listStoreFiles(hit.dir, null)
-  const isData = (name: string) => name.startsWith("data-") || name.startsWith("segment-")
+  const isSegment = (name: string) => name.startsWith("segment-")
   if (!files.some((f) => f.name === "index"))
     throw new OpenError(
       "NOT_A_STORE",
-      files.some((f) => isData(f.name))
+      files.some((f) => isSegment(f.name))
         ? `${hit.dir}: no index file: the store was never persisted (a first run that did not finish)`
         : `${hit.dir}: no index file`,
     )
-  const format = indexFormat(hit.dir)
-  if (format === null)
+  const version = indexFormat(hit.dir)
+  if (version === null)
     throw new OpenError("NOT_A_STORE", `${hit.dir}: the index file is not a logfile store index`)
-  const { segmented, version } = format
 
   const core = await loadCore(options.core, [hit.dir])
   const { LogFileDataStore } = core
   const store = new LogFileDataStore({
     dir: hit.dir,
     readonly: true,
-    segmented,
     cacheSize: options.cacheSize ?? DEFAULT_CACHE_SIZE,
   })
   try {
@@ -265,14 +248,6 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
       throw new OpenError(
         "NO_CORE",
         `goatly ${core.version ?? "(unknown version)"} cannot open a store read-only: install a goatly with the inspection API (LogFileDataStore readonly)`,
-      )
-    // (an older goatly ignores the option: it would read the store as one data file)
-    if (segmented && inspection.segmented !== true)
-      throw new OpenError(
-        "FORMAT",
-        `a segmented store (the "partitioned" cache layout); this goatly (${core.version ?? "unknown version"}) reads only stores in one data file: inspect it with the goatly version that wrote it` +
-          (writerVersion ? ` (writer: ${writerVersion})` : "") +
-          " (--core <dir>)",
       )
     if (version !== inspection.formatVersion)
       throw new OpenError(
@@ -293,11 +268,10 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     }
     // (restored without nodes: an empty store, the snapshot is known)
     if (!restored && store.inspect().snapshotId === null) {
-      const data = files.filter((f) => isData(f.name))
-      const what = segmented ? "segment files" : "data file"
+      const segments = files.filter((f) => isSegment(f.name))
       throw new OpenError(
         "NOT_A_STORE",
-        `${hit.dir}: the store could not be restored: a corrupt index, or its ${what} missing or short (truncated, or copied while a run was compacting it); ${segmented ? "segment" : "data"} files: ${data.map((f) => `${f.name} (${f.size} bytes)`).join(", ") || "none"}`,
+        `${hit.dir}: the store could not be restored: a corrupt index, or its segment files missing or short (truncated, or copied while a run was compacting it); segment files: ${segments.map((f) => `${f.name} (${f.size} bytes)`).join(", ") || "none"}`,
       )
     }
   } catch (error) {
@@ -316,8 +290,8 @@ export async function openOffline(input: string, options: OpenOptions = {}): Pro
     buildPersisted: hit.cacheRoot
       ? fs.existsSync(path.join(hit.cacheRoot, "data", "nodes-generation"))
       : null,
-    unpersistedBytes: unpersistedBytes(hit.dir, store),
-    notes: [...notes, ...segmentedNotes(hit.dir, store)],
+    unpersistedBytes: unpersistedBytes(store),
+    notes: [...notes, ...unusedFileNotes(hit.dir, store)],
     openedAt: Date.now(),
   }
   let closed = false

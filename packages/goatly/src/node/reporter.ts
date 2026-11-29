@@ -45,6 +45,11 @@ export interface ActivityPart {
   /** progress parts: done / total (with the rate per second) */
   current?: number
   total?: number
+  /**
+   * seconds after the parent's start when the part began (default: when the previous part ended),
+   * for parts that overlap another one
+   */
+  offset?: number
 }
 
 class Span {
@@ -522,14 +527,18 @@ class Reporter {
   /**
    * Reports the parts of an ended activity whose times were measured elsewhere, e.g. the phases of
    * a pipelined step in worker threads. Each part is an activity end event with `parentId`, its
-   * `share` of the parent's time and `lastPart` set (the console transport prints the parts as a
-   * tree below their parent).
+   * `share` of the parent's time, its `span` on the parent's timeline and `lastPart` set (the
+   * console transport prints the parts as a tree below their parent, each with its bar).
    */
   activityParts(parent: ActivityTracker, parts: ActivityPart[]) {
     const activity = this.activities.get(parent)
     const parentId = activity?.id
     const parentElapsed = activity?.elapsed() ?? 0
+    // (where the previous part ended, in seconds since the parent's start)
+    let previousEnd = 0
     parts.forEach((part, i) => {
+      const start = part.offset ?? previousEnd
+      previousEnd = start + part.elapsed
       const progress = part.current !== undefined || part.total !== undefined
       this.writeActivityEnd({
         id: this.nextActivityId(),
@@ -540,7 +549,15 @@ class Reporter {
         elapsed: part.elapsed,
         outcome: "success",
         ...(parentId ? { parentId } : {}),
-        ...(parentElapsed > 0 ? { share: Math.min(1, part.elapsed / parentElapsed) } : {}),
+        ...(parentElapsed > 0
+          ? {
+              share: Math.min(1, part.elapsed / parentElapsed),
+              span: [
+                Math.min(1, start / parentElapsed),
+                Math.min(1, previousEnd / parentElapsed),
+              ] as [number, number],
+            }
+          : {}),
         ...(i === parts.length - 1 ? { lastPart: true } : {}),
       })
     })

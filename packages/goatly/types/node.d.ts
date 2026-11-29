@@ -61,7 +61,7 @@ export declare function serve(options: {
 }): Promise<unknown>
 
 export interface LogFileDataStoreOptions {
-  /** directory of the data and index files (default: `<cacheDir>/data/logfile`) */
+  /** directory of the segment and index files (default: `<cacheDir>/data/logfile`) */
   dir?: string
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
@@ -71,17 +71,13 @@ export interface LogFileDataStoreOptions {
    * gigabytes per thread
    */
   cacheBytes?: number
-  /**
-   * Writes each persist's records to a new immutable segment file and index changes to new files,
-   * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files
-   * of earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
-   */
-  segmented?: boolean
 }
 /**
- * The default datastore: nodes are msgpack-encoded and appended to a file in `.cache`, read back with
- * positional reads (through the OS page cache, outside the process's memory), with a compact index per
- * thread. Query workers read the same file.
+ * The default datastore: nodes are msgpack-encoded and appended to segment files in `.cache`, read
+ * back with positional reads (through the OS page cache, outside the process's memory), with a
+ * compact index per thread. Query workers read the same files. Each run writes new segment files
+ * and index log files; files of earlier builds are never modified, so a layer diff of `.cache`
+ * holds only what changed.
  */
 export declare class LogFileDataStore implements DataStore {
   constructor(
@@ -89,7 +85,7 @@ export declare class LogFileDataStore implements DataStore {
       cacheDir?: string
       /**
        * Open the store without changing its files (inspection tools): load() restores the persisted
-       * state without truncating a torn index-log tail or unpersisted data, writes throw, persist()
+       * state without removing unread index log files or unlisted segments, writes throw, persist()
        * and close() write nothing, and a missing directory is not created. Query workers are always
        * read-only. Experimental (not covered by semver).
        */
@@ -127,7 +123,7 @@ export declare class LogFileDataStore implements DataStore {
    */
   inspect(): LogFileInspection
 }
-/** A record header in the logfile store's data file (see `LogFileDataStore.inspect()`) */
+/** A record header in the logfile store's segment files (see `LogFileDataStore.inspect()`) */
 export interface LogFileRecordHeader {
   dataLength: number
   typeIndex: number
@@ -138,25 +134,25 @@ export interface LogFileRecordHeader {
 /** see `LogFileDataStore.inspect()` */
 export interface LogFileRecordInfo {
   /**
-   * offset of the node's latest record (segmented: in the virtual address space of the segments);
-   * null: not written yet (pending)
+   * offset of the node's latest record (in the virtual address space of the segments); null: not
+   * written yet (pending)
    */
   offset: number | null
   /** index into `types` of the record (or of the pending write) */
   typeIndex: number | null
   /**
-   * the file that holds the record (`data-<id>`, or `segment-<id>` when segmented) and where in it;
-   * null: not written, or outside the files the index lists
+   * the file that holds the record (`segment-<id>`) and where in it; null: not written, or outside
+   * the files the index lists
    */
   file: string | null
   fileOffset: number | null
   /** record size in bytes, header included; null: not written, or not readable */
   size: number | null
   header: LogFileRecordHeader | null
-  /** a newer version of the node waits in memory (not in the data file yet) */
+  /** a newer version of the node waits in memory (not in a segment yet) */
   pending: boolean
 }
-/** see `LogFileDataStore.inspect()`: a segment file of a segmented store */
+/** see `LogFileDataStore.inspect()`: a segment file */
 export interface LogFileSegmentInfo {
   /** the file is `segment-<id>` */
   id: string
@@ -175,8 +171,6 @@ export interface LogFileSegmentInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
-  /** records in segment files (the `"partitioned"` cache layout) instead of one data file */
-  segmented: boolean
   /** the on-disk format version this store reads (an index of another version is not restored) */
   formatVersion: number
   /**
@@ -184,33 +178,28 @@ export interface LogFileInspection {
    * new record structures); not when reads fill or use the node cache
    */
   version: number
-  /** the data file (`data-<dataId>`; null when segmented) and the persisted index snapshot */
-  dataId: string | null
+  /** the persisted index snapshot */
   snapshotId: string | null
-  /**
-   * bytes written to the data file (including records the persisted index does not cover yet);
-   * read-only: the persisted length (the data file can be longer). Segmented: the bytes of the
-   * segment files
-   */
+  /** bytes of the segment files */
   fileEnd: number
   /**
-   * bytes of superseded and deleted records in the data file (segmented: in the segments, and the
-   * bytes of segments past what the index covers)
+   * bytes of superseded and deleted records in the segments, and the bytes of segments past what
+   * the index covers
    */
   garbage: number
-  /** segmented: the segments by base (empty otherwise) */
+  /** the segments by base */
   segments: LogFileSegmentInfo[]
-  /** writes buffered in memory, not in the data file yet */
+  /** writes buffered in memory, not in a segment yet */
   pendingWrites: number
   /** ids set or deleted since the last persist() */
   changed: number
   /** changed since the last persist() or load() */
   dirty: boolean
-  /** entries in the index log (segmented: in its files) after the last snapshot */
+  /** entries in the index log files after the last snapshot */
   logEntries: number
   /**
-   * segmented: the index log files of the snapshot that were replayed or written
-   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read); 0 otherwise
+   * the index log files of the snapshot that were replayed or written
+   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read)
    */
   logFiles: number
   /** msgpackr shared record structures */
@@ -243,7 +232,7 @@ export interface GoatlyVitePluginApi {
 /** The logfile datastore (the default) with options: `datastore: logFileDataStore({ cacheSize })` */
 export declare function logFileDataStore(
   options?: LogFileDataStoreOptions,
-): (ctx: { cacheDir: string; cacheLayout?: "single" | "partitioned" }) => LogFileDataStore
+): (ctx: { cacheDir: string }) => LogFileDataStore
 export declare function createContentDigest(input: string | object): string
 export declare function createNodeId(id: string, namespace?: string): string
 /** Identity helper for typed gatsby-config files */

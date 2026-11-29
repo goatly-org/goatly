@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
   importModule,
@@ -10,7 +11,7 @@ import {
 import { loadConfigFile, normalizeConfig } from "../src/node/config"
 
 function tmp() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "goatly-loader-"))
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-loader-")))
 }
 
 describe("module loader (TypeScript / ESM / CommonJS)", () => {
@@ -37,7 +38,7 @@ describe("module loader (TypeScript / ESM / CommonJS)", () => {
     const mod = normalizeModuleExports(await importModule(path.join(dir, "gatsby-node.ts")))
     expect(mod.onPreInit()).toBe("a")
     expect(mod.dir).toBe(dir)
-    expect(mod.url).toBe(`file://${path.join(dir, "gatsby-node.ts")}`)
+    expect(mod.url).toBe(pathToFileURL(path.join(dir, "gatsby-node.ts")).href)
     expect(fs.readdirSync(dir).some((f) => f.includes(".goatly-"))).toBe(false)
   })
 

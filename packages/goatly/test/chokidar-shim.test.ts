@@ -45,6 +45,12 @@ write("dist/out.js")
 fs.mkdirSync(path.join(root, "empty"))
 fs.symlinkSync(path.join(root, "nested"), path.join(root, "linked"))
 
+// chokidar 3 uses fsevents on macOS, and its fsevents scan never emits "ready" with
+// persistent: false when the tree contains a symlink (it counts two ready calls per followed link
+// but only makes one; the second comes from the persistent watcher). Compare with chokidar's
+// fs.watch / readdir scan instead, which is what it uses on Linux and Windows.
+const NODE_FS = { useFsEvents: false }
+
 type Event = [string, string]
 function collect(watcher: any): Promise<Event[]> {
   const events: Event[] = []
@@ -61,7 +67,9 @@ function collect(watcher: any): Promise<Event[]> {
 
 describe("chokidar replacement for builds", () => {
   it("emits the same initial scan as chokidar 3", async () => {
-    const expected = await collect(chokidar.watch(root, { ignored: IGNORED, persistent: false }))
+    const expected = await collect(
+      chokidar.watch(root, { ignored: IGNORED, persistent: false, ...NODE_FS }),
+    )
     const actual = await collect(watch(root, { ignored: IGNORED }))
     expect(actual).toEqual(expected)
     expect(actual.map((e) => path.relative(root, e[1]))).toContain(path.join("linked", "b.md"))
@@ -75,7 +83,7 @@ describe("chokidar replacement for builds", () => {
       { ignoreInitial: true, persistent: false },
     ]) {
       const input = options.cwd ? "." : root
-      const expected = await collect(chokidar.watch(input, options))
+      const expected = await collect(chokidar.watch(input, { ...options, ...NODE_FS }))
       const actual = await collect(watch(input, options))
       expect(actual).toEqual(expected)
     }

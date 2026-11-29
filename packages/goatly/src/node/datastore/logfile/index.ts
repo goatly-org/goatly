@@ -6,8 +6,8 @@ import { Packr } from "msgpackr"
 import type { Node } from "../../types"
 import { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } from "../codec"
 import type { DataStore } from "../types"
-import type { CacheLayout } from "../../cache-layout"
 import { NodeCache } from "./cache"
+import { rename, retrySync } from "../../utils/fs-retry"
 import {
   dataStart,
   dataStartAt,
@@ -24,24 +24,23 @@ import {
 /**
  * The default node datastore: log-structured.
  *
- * Nodes are msgpack-encoded (msgpackr with shared record structures) and appended to a data file.
+ * Nodes are msgpack-encoded (msgpackr with shared record structures) and appended to segment files.
  * Reads are positional reads (`pread`) of single records (or of small windows of them, for runs of
  * records read one after another), so the node data lives in the OS page cache: shared by all
  * threads and processes, not part of any process's memory, and dropped by the kernel when memory
  * is needed. Every thread keeps a compact index (id → position and type) and the recently used
- * nodes decoded. Query workers read the same file.
+ * nodes decoded. Query workers read the same files.
  *
- * Segmented (`segmented: true`, the `"partitioned"` cache layout): the data lives in segment files
- * instead of one data file. A run appends only to segments it creates (a new one every 64 MiB);
- * segments of earlier runs are opened read-only and never written again, and are deleted (not
- * rewritten) when compacted.
+ * A run appends only to segments it creates (a new one every 64 MiB); segments of earlier runs are
+ * opened read-only and never written again, and are deleted (not rewritten) when compacted. Files
+ * of earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
  * Addresses keep pointing into one virtual address space: each segment covers [base, base + length)
  * of it, and its records are at `offset - base` of its file. The index lists the segments, and
  * each persist() writes its index changes to a new index log file instead of appending to one.
  */
 
 export interface LogFileDataStoreOptions {
-  /** directory of the data and index files (default: `<cacheDir>/data/logfile`) */
+  /** directory of the segment and index files (default: `<cacheDir>/data/logfile`) */
   dir?: string
   /** decoded nodes kept in memory per thread (default: 10,000; 2,000 in query workers) */
   cacheSize?: number
@@ -51,21 +50,15 @@ export interface LogFileDataStoreOptions {
    * gigabytes per thread
    */
   cacheBytes?: number
-  /**
-   * Writes each persist's records to a new immutable segment file and index changes to new files
-   * instead of appending to one data file (default: on with `cacheLayout: "partitioned"`). Files of
-   * earlier builds are never modified, so a layer diff of `.cache` holds only what changed.
-   */
-  segmented?: boolean
 }
 
 /** a msgpackr record structure (the keys of an object shape) */
 type Structure = {}
 
-/** format version of the files (another version is not restored) */
-const FORMAT_VERSION = 3
-const MAGIC = "GOATLYLOG"
-const LOG_MAGIC = "GOATLYLOGD"
+/** format version of the index snapshot and the index log files (another one is not restored) */
+const FORMAT_VERSION = 1
+const MAGIC = "GOATLYSEG"
+const LOG_MAGIC = "GOATLYSEGD"
 /** persist() rewrites the index snapshot when the index log holds this many entries … */
 const LOG_MIN_ENTRIES = 10_000
 /** … and this share of the nodes (otherwise it appends the changes to the log) */
@@ -75,14 +68,7 @@ const FLUSH_EVERY = 1000
 const TYPE_SLOTS = 65536
 /** address of a node that has not been written yet */
 const PENDING = -1
-/** compact when superseded records take this many bytes and a quarter of the file */
-const COMPACT_MIN_BYTES = 64 * 1024 * 1024
-const COMPACT_SHARE = 0.25
-/** segmented: the index snapshot and the index log files (another mode's files are not restored) */
-const SEG_FORMAT_VERSION = 1
-const SEG_MAGIC = "GOATLYSEG"
-const SEG_LOG_MAGIC = "GOATLYSEGD"
-/** segmented: compact a segment when superseded records (or an unpersisted tail) take this share … */
+/** compact a segment when superseded records (or an unpersisted tail) take this share … */
 const SEGMENT_GARBAGE_SHARE = 0.5
 /**
  * … and merge the smallest segments when more than this many are below the size cap (one per
@@ -90,20 +76,20 @@ const SEGMENT_GARBAGE_SHARE = 0.5
  */
 const MAX_SEGMENTS = 64
 /**
- * segmented: a segment is closed for writes once it holds this many bytes, and a persist() copies
+ * a segment is closed for writes once it holds this many bytes, and a persist() copies
  * at most twice this many live bytes when it compacts: the files a build creates are bounded by
  * what it writes, not by the size of the store
  */
 const SEGMENT_MAX = 64 * 1024 * 1024
 /**
- * segmented: virtual offsets only grow (a new segment starts after the others); past this the
+ * virtual offsets only grow (a new segment starts after the others); past this the
  * bases are packed again, which changes no file (offset × TYPE_SLOTS has to stay below 2^53)
  */
 const REBASE_AT = 2 ** 36
 const SEGMENT_LOG = /^index-log-(\d+)-(.+)$/
 /** first read of a record (most nodes fit: one read) */
 const READ_AHEAD = 8192
-/** scans read the file in windows of this size (records of a scan are mostly in file order) */
+/** scans read the files in windows of this size (records of a scan are mostly in file order) */
 const SCAN_WINDOW = 256 * 1024
 /**
  * A read of a record (a cache miss) that starts at most READ_GAP bytes after the end of a recent
@@ -122,13 +108,9 @@ const READ_RUNS = 8
 /** the index file: what every thread needs */
 interface IndexMain {
   version: number
-  /** index log frames belong to the snapshot with this id */
+  /** index log files belong to the snapshot with this id */
   snapshotId: string
-  dataId: string
-  /** bytes of the data file that belong to this index */
-  length: number
-  /** bytes of live records (the rest is garbage) */
-  liveBytes: number
+  segments: SegmentRef[]
   types: string[]
   structures: Structure[]
   maxCounter: number
@@ -144,7 +126,7 @@ interface IndexWriter {
   owners?: Int32Array
   ownerNames?: string[]
 }
-/** segmented: a segment as the index lists it */
+/** a segment as the index lists it */
 interface SegmentRef {
   id: string
   /** the segment's first virtual offset */
@@ -158,10 +140,6 @@ interface SegmentRef {
 interface Segment extends SegmentRef {
   fd: number
   size: number
-}
-/** segmented: the index file (the data file fields are replaced by the segments) */
-interface SegmentedIndexMain extends Omit<IndexMain, "dataId" | "length" | "liveBytes"> {
-  segments: SegmentRef[]
 }
 /** an index log entry: delete, update in place, or (re)append at the end of the insertion order */
 const enum Op {
@@ -178,18 +156,13 @@ type LogEntry = [
   /** (not known: null; missing in entries of older logs) */
   owner?: string | null,
 ]
-/** a frame of the index log: the changes of one persist() (and the state after it) */
+/** an index log file: the changes of one persist() (and the state after it) */
 interface LogFrame {
-  length: number
-  liveBytes: number
+  segments: SegmentRef[]
   maxCounter: number
   types: string[]
   structures: Structure[]
   entries: LogEntry[]
-}
-/** segmented: an index log file (one per persist()) */
-interface SegmentLogFrame extends Omit<LogFrame, "length" | "liveBytes"> {
-  segments: SegmentRef[]
 }
 
 const parentOf = (node: Node) => (typeof node.parent === "string" && node.parent) || null
@@ -204,8 +177,6 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isSize = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
 const hasMeta = (v: Record<string, unknown>) =>
   typeof v.maxCounter === "number" && Array.isArray(v.types) && Array.isArray(v.structures)
-/** single mode: the data file's length and live bytes */
-const hasFile = (v: Record<string, unknown>) => isSize(v.length) && typeof v.liveBytes === "number"
 const hasSegments = (v: Record<string, unknown>) =>
   Array.isArray(v.segments) &&
   v.segments.every(
@@ -226,15 +197,11 @@ const hasEntries = (v: Record<string, unknown>) =>
   Array.isArray(v.entries) &&
   v.entries.every((e) => Array.isArray(e) && typeof e[1] === "string" && typeof e[2] === "number")
 const isIndexMain = (v: unknown): v is IndexMain =>
-  isObject(v) && hasMeta(v) && hasFile(v) && hasNodes(v) && typeof v.dataId === "string"
-const isSegmentedIndexMain = (v: unknown): v is SegmentedIndexMain =>
   isObject(v) && hasMeta(v) && hasSegments(v) && hasNodes(v)
 const isLogFrame = (v: unknown): v is LogFrame =>
-  isObject(v) && hasMeta(v) && hasFile(v) && hasEntries(v)
-const isSegmentLogFrame = (v: unknown): v is SegmentLogFrame =>
   isObject(v) && hasMeta(v) && hasSegments(v) && hasEntries(v)
 /**
- * A write that is not in the data file yet: the node as it was encoded when it was set (changing
+ * A write that is not in a segment yet: the node as it was encoded when it was set (changing
  * the object passed to `setNode()` afterwards does not change it, as in every datastore).
  */
 interface PendingWrite {
@@ -264,25 +231,25 @@ interface ReadWindow {
 /** see `LogFileDataStore.inspect()` */
 export interface LogFileRecordInfo {
   /**
-   * offset of the node's latest record (segmented: in the virtual address space of the segments);
-   * null: not written yet (pending)
+   * offset of the node's latest record (in the virtual address space of the segments); null: not
+   * written yet (pending)
    */
   offset: number | null
   /** index into `types` of the record (or of the pending write) */
   typeIndex: number | null
   /**
-   * the file that holds the record (`data-<id>`, or `segment-<id>` when segmented) and where in it;
-   * null: not written, or outside the files the index lists
+   * the file that holds the record (`segment-<id>`) and where in it; null: not written, or outside
+   * the files the index lists
    */
   file: string | null
   fileOffset: number | null
   /** record size in bytes, header included; null: not written, or not readable */
   size: number | null
   header: Header | null
-  /** a newer version of the node waits in memory (not in the data file yet) */
+  /** a newer version of the node waits in memory (not in a segment yet) */
   pending: boolean
 }
-/** see `LogFileDataStore.inspect()`: a segment file of a segmented store */
+/** see `LogFileDataStore.inspect()`: a segment file */
 export interface LogFileSegmentInfo {
   /** the file is `segment-<id>` */
   id: string
@@ -301,8 +268,6 @@ export interface LogFileSegmentInfo {
 export interface LogFileInspection {
   dir: string
   readonly: boolean
-  /** records in segment files (the `"partitioned"` cache layout) instead of one data file */
-  segmented: boolean
   /** the on-disk format version this store reads (an index of another version is not restored) */
   formatVersion: number
   /**
@@ -310,33 +275,28 @@ export interface LogFileInspection {
    * new record structures); not when reads fill or use the node cache
    */
   version: number
-  /** the data file (`data-<dataId>`; null when segmented) and the persisted index snapshot */
-  dataId: string | null
+  /** the persisted index snapshot */
   snapshotId: string | null
-  /**
-   * bytes written to the data file (including records the persisted index does not cover yet);
-   * read-only: the persisted length (the data file can be longer). Segmented: the bytes of the
-   * segment files
-   */
+  /** bytes of the segment files */
   fileEnd: number
   /**
-   * bytes of superseded and deleted records in the data file (segmented: in the segments, and the
-   * bytes of segments past what the index covers)
+   * bytes of superseded and deleted records in the segments, and the bytes of segments past what
+   * the index covers
    */
   garbage: number
-  /** segmented: the segments by base (empty otherwise) */
+  /** the segments by base */
   segments: LogFileSegmentInfo[]
-  /** writes buffered in memory, not in the data file yet */
+  /** writes buffered in memory, not in a segment yet */
   pendingWrites: number
   /** ids set or deleted since the last persist() */
   changed: number
   /** changed since the last persist() or load() */
   dirty: boolean
-  /** entries in the index log (segmented: in its files) after the last snapshot */
+  /** entries in the index log files after the last snapshot */
   logEntries: number
   /**
-   * segmented: the index log files of the snapshot that were replayed or written
-   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read); 0 otherwise
+   * the index log files of the snapshot that were replayed or written
+   * (`index-log-000001-<snapshotId>` up to this number; later ones are not read)
    */
   logFiles: number
   /** msgpackr shared record structures */
@@ -354,21 +314,6 @@ export interface LogFileInspection {
    * `getNodeForUpdate()` (what the next flush encodes): read only, do not modify.
    */
   value(id: string): Node | undefined
-}
-/** the file starts with these bytes */
-function logHeaderIs(file: string, header: Buffer) {
-  let fd: number
-  try {
-    fd = fs.openSync(file, "r")
-  } catch {
-    return false
-  }
-  try {
-    const head = Buffer.alloc(header.length)
-    return fs.readSync(fd, head, 0, head.length, 0) === head.length && head.equals(header)
-  } finally {
-    fs.closeSync(fd)
-  }
 }
 const u32 = (n: number) => {
   const b = Buffer.alloc(4)
@@ -389,11 +334,14 @@ const headEnd = (raw: Buffer, magic: string, version: number) =>
   raw.readUInt32LE(magic.length) === version
     ? magic.length + 4
     : -1
-/** written to a temporary file and renamed: the file is complete or missing */
+/**
+ * written to a temporary file and renamed: the file is complete or missing (the rename is retried
+ * on Windows while a reader holds the old file open)
+ */
 async function writeAtomic(file: string, data: Buffer) {
   const tmp = `${file}.${process.pid}.tmp`
   await fs.promises.writeFile(tmp, data)
-  await fs.promises.rename(tmp, file)
+  await rename(tmp, file)
 }
 function writeAt(fd: number, buffer: Buffer, length: number, position: number) {
   for (let done = 0; done < length;)
@@ -405,7 +353,7 @@ const segmentRef = ({ id, base, length, live }: Segment): SegmentRef => ({ id, b
 
 /**
  * A file of a store image: it holds the virtual offsets [base, base + length) of the records'
- * addresses, at `offset - base` in the file (the data file: one at base 0)
+ * addresses, at `offset - base` in the file
  */
 export interface StoreImageSegment {
   base: number
@@ -419,8 +367,7 @@ export interface StoreImage {
   structures: unknown[]
   /**
    * the files the addresses point into, by base (they do not overlap; a record never crosses
-   * one): the data file, or the segments (segmented) as they are when the image is taken –
-   * their bases and lengths go with these addresses (a later rebase() or compaction changes the
+   * one): the segments as they are when the image is taken – their bases and lengths go with these addresses (a later rebase() or compaction changes the
    * store's, not the image's)
    */
   segments: StoreImageSegment[]
@@ -428,7 +375,7 @@ export interface StoreImage {
 
 export class LogFileDataStore implements DataStore {
   readonly name = "logfile"
-  /** query workers read the data file instead of loading a copy of all nodes */
+  /** query workers read the segment files instead of loading a copy of all nodes */
   readonly sharedAcrossThreads = true
   /** nodes are decoded on demand: object identity is not stable, mutated nodes have to be set again */
   readonly lazy = true
@@ -459,25 +406,20 @@ export class LogFileDataStore implements DataStore {
    * nodes, and the next persist() writes a snapshot with them
    */
   private ownersIncomplete = false
-  /** node writes not encoded yet (the file has the previous version, if any) */
+  /** node writes not encoded yet (the files have the previous version, if any) */
   private readonly pending = new Map<string, PendingWrite>()
   /** the encoded nodes of the pending writes (cleared with them) */
   private readonly pendingBytes = new PendingBytes()
   private structures: Structure[] = []
   private codec: Packr
   private maxCounter = 0
-  /** bytes of superseded and deleted records */
-  private garbage = 0
-  /** the data file: id, descriptor, bytes written, bytes the persisted index covers */
-  private dataId: string | undefined
-  private dataFd: number | undefined
+  /** the end of the bytes written to the current segment (a virtual offset) */
   private fileEnd = 0
-  private readonly segmented: boolean
-  /** segmented: the segments by base, the one this run appends to, the last one a read used */
+  /** the segments by base, the one this run appends to, the last one a read used */
   private segments: Segment[] = []
   private current: Segment | undefined
   private lastSegment: Segment | undefined
-  /** segmented: index log files written for the snapshot */
+  /** index log files written for the snapshot */
   private logSeq = 0
   /** (fields: tests lower them) */
   private rebaseAt = REBASE_AT
@@ -493,7 +435,7 @@ export class LogFileDataStore implements DataStore {
   /** counts changes of the store's state (see inspect()) */
   private version = 0
   private readBuffer = Buffer.allocUnsafe(64 * 1024)
-  /** bytes of the data file around the last record a scan read: [windowStart, windowEnd) */
+  /** bytes of a segment around the last record a scan read: [windowStart, windowEnd) */
   private window = Buffer.allocUnsafe(SCAN_WINDOW)
   private windowStart = 0
   private windowEnd = 0
@@ -512,7 +454,6 @@ export class LogFileDataStore implements DataStore {
     // (query workers are always read-only; the main thread when asked: inspection tools)
     this.readonly = options.readonly === true || !isMainThread
     this.withDigests = isMainThread
-    this.segmented = options.segmented ?? false
     // (query workers read most nodes once per page: a small cache is enough there)
     this.cache = new NodeCache(
       Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)),
@@ -537,26 +478,13 @@ export class LogFileDataStore implements DataStore {
     })
   }
 
-  /** the file appended to (segmented: the current segment's) */
-  private get fd() {
-    return this.segmented ? this.current?.fd : this.dataFd
-  }
-  /** where `fd` starts in the virtual address space (0: the data file) */
-  private get fileBase() {
-    return this.current?.base ?? 0
-  }
-
-  private dataFile(id: string) {
-    return path.join(this.dir, `data-${id}`)
-  }
-
   // ---- records -----------------------------------------------------------------------------------
 
   private segmentFile(id: string) {
     return path.join(this.dir, `segment-${id}`)
   }
 
-  /** segmented: the segment that holds the virtual offset */
+  /** the segment that holds the virtual offset */
   private segmentAt(offset: number): Segment {
     const last = this.lastSegment
     if (last && offset >= last.base && offset < last.base + last.length) return last
@@ -576,39 +504,25 @@ export class LogFileDataStore implements DataStore {
 
   /** end of the bytes readable at `offset` (records never cross a segment) */
   private endAt(offset: number): number {
-    if (!this.segmented) return this.fileEnd
     const segment = this.segmentAt(offset)
     return segment.base + segment.length
   }
 
-  /**
-   * reads into `buffer` (from `into` on) from the file that holds `position` (a virtual offset when
-   * segmented)
-   */
+  /** reads into `buffer` (from `into` on) from the segment that holds the virtual offset `position` */
   private readInto(buffer: Buffer, position: number, length: number, into = 0) {
-    let fd = this.dataFd!
-    let at = position
-    let segment: Segment | undefined
-    if (this.segmented) {
-      segment = this.segmentAt(position)
-      fd = segment.fd
-      at -= segment.base
-    }
+    const segment = this.segmentAt(position)
+    const at = position - segment.base
     for (let done = 0; done < length;) {
-      const n = fs.readSync(fd, buffer, into + done, length - done, at + done)
+      const n = fs.readSync(segment.fd, buffer, into + done, length - done, at + done)
       if (n <= 0)
-        throw new Error(
-          `The logfile datastore could not read ${segment ? this.segmentFile(segment.id) : this.dataFile(this.dataId!)}`,
-        )
+        throw new Error(`The logfile datastore could not read ${this.segmentFile(segment.id)}`)
       done += n
     }
   }
 
   /** the file that holds `position` */
   private fileAt(position: number) {
-    return this.segmented
-      ? this.segmentFile(this.segmentAt(position).id)
-      : this.dataFile(this.dataId!)
+    return this.segmentFile(this.segmentAt(position).id)
   }
 
   /**
@@ -795,11 +709,9 @@ export class LogFileDataStore implements DataStore {
     return recordSize(readHeader(this.readAt(offsetOf(address), HEADER_BYTES)))
   }
 
-  /** a record is superseded or deleted: garbage of the data file / of its segment */
+  /** a record is superseded or deleted: garbage of its segment */
   private supersede(address: number) {
-    const size = this.sizeAt(address)
-    if (this.segmented) this.segmentAt(offsetOf(address)).live -= size
-    else this.garbage += size
+    this.segmentAt(offsetOf(address)).live -= this.sizeAt(address)
   }
 
   private typeIndex(type: string): number {
@@ -823,42 +735,41 @@ export class LogFileDataStore implements DataStore {
     return ids
   }
 
-  /** creates a new data file when there is none to append to */
+  /**
+   * creates this run's segment when there is none to append to: a new file after the others in the
+   * virtual address space (the files of earlier runs are not written again)
+   */
   private openForAppend() {
-    if (this.fd !== undefined) return
+    if (this.current) return
     fs.mkdirSync(this.dir, { recursive: true })
-    if (this.segmented) {
-      // this run's segment: a new file after the others in the virtual address space (the files of
-      // earlier runs are not written again)
-      const id = newId()
-      const base = this.segmentsEnd()
-      const fd = fs.openSync(this.segmentFile(id), "wx+")
-      this.current = { id, base, length: 0, live: 0, fd, size: 0 }
-      this.segments.push(this.current)
-      this.fileEnd = base
-      return
-    }
-    this.dataId = newId()
-    this.dataFd = fs.openSync(this.dataFile(this.dataId), "w+")
-    this.fileEnd = 0
+    const id = newId()
+    const base = this.segmentsEnd()
+    const fd = fs.openSync(this.segmentFile(id), "wx+")
+    this.current = { id, base, length: 0, live: 0, fd, size: 0 }
+    this.segments.push(this.current)
+    this.fileEnd = base
   }
 
-  /** segmented: the end of the virtual address space */
+  /** the end of the virtual address space */
   private segmentsEnd() {
     return this.segments.reduce((end, s) => Math.max(end, s.base + s.length), 0)
   }
 
-  /** appends the first `used` bytes of the write buffer to `fd`; returns their (virtual) offset */
+  /**
+   * appends the first `used` bytes of the write buffer to the current segment; returns their
+   * (virtual) offset
+   */
   private appendWriteBuffer(used: number): number {
     this.openForAppend()
+    const segment = this.current!
     const start = this.fileEnd
-    writeAt(this.fd!, this.writeBuffer, used, start - this.fileBase)
+    writeAt(segment.fd, this.writeBuffer, used, start - segment.base)
     this.fileEnd += used
-    if (this.segmented) {
-      this.growCurrent(used)
-      // (full: the next append starts a new segment; this one stays open for reads)
-      if (this.current!.length >= this.segmentMax) this.current = undefined
-    }
+    segment.length += used
+    segment.size = segment.length
+    segment.live += used
+    // (full: the next append starts a new segment; this one stays open for reads)
+    if (segment.length >= this.segmentMax) this.current = undefined
     return start
   }
 
@@ -868,15 +779,7 @@ export class LogFileDataStore implements DataStore {
       this.writeBuffer = Buffer.allocUnsafe(1024 * 1024)
   }
 
-  /** segmented: bytes appended to the current segment */
-  private growCurrent(used: number) {
-    const segment = this.current!
-    segment.length += used
-    segment.size = segment.length
-    segment.live += used
-  }
-
-  /** encodes buffered writes and appends them to the data file (a write buffer at a time) */
+  /** encodes buffered writes and appends them to the current segment (a write buffer at a time) */
   private flush() {
     if (!this.pending.size || this.readonly) return
     this.version++
@@ -930,7 +833,7 @@ export class LogFileDataStore implements DataStore {
    * Copies the live records at the offsets `select` picks to `append` (which writes the first
    * `used` bytes of the write buffer and returns their offset) and points their addresses at the
    * copies. In insertion order: scans read the copies in file order. The moves are updates in
-   * place for the index log (compact() writes a snapshot anyway).
+   * place for the index log.
    */
   private copyRecords(select: (offset: number) => boolean, append: (used: number) => number) {
     let used = 0
@@ -964,30 +867,8 @@ export class LogFileDataStore implements DataStore {
     this.trimWriteBuffer()
   }
 
-  /** copies the live records into a new data file */
-  private compact() {
-    this.version++
-    const dataId = newId()
-    const out = fs.openSync(this.dataFile(dataId), "w+")
-    let written = 0
-    // (reads come from the old file)
-    this.copyRecords(
-      () => true,
-      (used) => {
-        writeAt(out, this.writeBuffer, used, written)
-        written += used
-        return written - used
-      },
-    )
-    fs.closeSync(this.dataFd!)
-    this.dataId = dataId
-    this.dataFd = out
-    this.fileEnd = written
-    this.garbage = 0
-  }
-
   /**
-   * Segmented: copies the live records of segments that are mostly garbage into the current
+   * Copies the live records of segments that are mostly garbage into the current
    * segment, and of the smallest segments when there are many, and drops those segments (their
    * files are deleted once the index no longer lists them). At most `2 × segmentMax` live bytes per
    * call, the most garbage first: the rest waits for later persists.
@@ -1028,7 +909,7 @@ export class LogFileDataStore implements DataStore {
   }
 
   /**
-   * Segmented: packs the segments' bases again (virtual offsets only grow). Records stay where
+   * Packs the segments' bases again (virtual offsets only grow). Records stay where
    * they are in their files: only addresses change, so the index gets a new snapshot.
    */
   private rebase() {
@@ -1360,10 +1241,8 @@ export class LogFileDataStore implements DataStore {
     this.types = []
     this.typeIndexes.clear()
     this.codec = this.createCodec([])
-    this.garbage = 0
     this.maxCounter = 0
     this.closeFile()
-    this.dataId = undefined
     this.snapshotId = undefined
     this.logEntries = 0
     this.logSeq = 0
@@ -1375,8 +1254,6 @@ export class LogFileDataStore implements DataStore {
 
   private closeFile() {
     for (const s of this.segments) fs.closeSync(s.fd)
-    if (this.dataFd !== undefined) fs.closeSync(this.dataFd)
-    this.dataFd = undefined
     this.fileEnd = 0
     this.segments = []
     this.current = undefined
@@ -1390,7 +1267,7 @@ export class LogFileDataStore implements DataStore {
    * files that hold them – the nodes as they were persisted (what query workers load). Undefined
    * when they changed since (`dirty`).
    *
-   * Segmented: the segments with their bases and lengths now. A later persist() may delete
+   * The segments with their bases and lengths now. A later persist() may delete
    * segment files (compaction, removeUnlisted()) or change the bases (rebase()): a reader opens the
    * files right away and keeps them open (an open file stays readable after it is deleted on
    * Linux and macOS) and maps offsets with the image's own bases.
@@ -1402,9 +1279,9 @@ export class LogFileDataStore implements DataStore {
 
   /**
    * The same for the main thread: the nodes as they are now. Buffered writes are written to the
-   * data file first; nothing needs to be persisted (the records are read from the data file by
-   * their addresses, which only persist() compacts – a build persists after its queries ran).
-   * Segmented: the current segment's length as it is after the flush (later appends to it are
+   * current segment first; nothing needs to be persisted (the records are read from the segments
+   * by their addresses, which only persist() compacts – a build persists after its queries ran).
+   * The current segment's length as it is after the flush (later appends to it are
    * not part of the image).
    */
   liveImage(): StoreImage | undefined {
@@ -1414,19 +1291,11 @@ export class LogFileDataStore implements DataStore {
   }
 
   private image(): StoreImage | undefined {
-    let segments: StoreImageSegment[]
-    if (this.segmented)
-      // (copies: the bases and lengths of now. Empty segments hold no record)
-      segments = this.segments
-        .filter((s) => s.length > 0)
-        .map((s) => ({
-          base: s.base,
-          length: s.length,
-          path: this.segmentFile(s.id),
-        }))
-        .sort((a, b) => a.base - b.base)
-    else if (this.dataId === undefined) return undefined
-    else segments = [{ base: 0, length: this.fileEnd, path: this.dataFile(this.dataId) }]
+    // (copies: the bases and lengths of now. Empty segments hold no record)
+    const segments: StoreImageSegment[] = this.segments
+      .filter((s) => s.length > 0)
+      .map((s) => ({ base: s.base, length: s.length, path: this.segmentFile(s.id) }))
+      .sort((a, b) => a.base - b.base)
     const types: StoreImage["types"] = []
     for (const [name, ids] of this.byType) {
       const index = this.typeIndexes.get(name)
@@ -1443,54 +1312,18 @@ export class LogFileDataStore implements DataStore {
     return { types, structures: [...this.structures], segments }
   }
 
-  /** restores the nodes of the last persist(). Returns true when nodes were restored. */
+  /**
+   * Restores the nodes of the last persist(). Returns true when nodes were restored. The segments
+   * are opened read-only and not truncated (bytes of a run that wrote and did not persist stay in
+   * its segment, after what the index covers, or in a segment the index does not list, which the
+   * next persist() deletes).
+   */
   async load(): Promise<boolean> {
     this.clear()
-    if (this.segmented) return this.loadSegmented()
-    const index = this.readIndex(MAGIC, FORMAT_VERSION, isIndexMain)
+    const index = this.readIndex()
     if (!index) return false
     const { main, writer } = index
-    const { frames, end } = this.readLog(main.snapshotId)
-    // (bytes of a frame that was not completely written: later frames are appended after the last
-    // complete one)
-    if (!this.readonly && end !== undefined) {
-      const logFile = path.join(this.dir, "index-log")
-      if (fs.statSync(logFile).size > end) fs.truncateSync(logFile, end)
-    }
-    const last = frames.at(-1)
-    const length = last ? last.length : main.length
-    let fd: number
-    try {
-      fd = fs.openSync(this.dataFile(main.dataId), this.readonly ? "r" : "r+")
-    } catch {
-      return false
-    }
-    if (fs.fstatSync(fd).size < length) {
-      fs.closeSync(fd)
-      return false
-    }
-    // (bytes of a run that wrote and did not persist)
-    if (!this.readonly) fs.ftruncateSync(fd, length)
-    this.dataFd = fd
-    this.dataId = main.dataId
-    this.snapshotId = main.snapshotId
-    this.fileEnd = length
-    const meta = last ?? main
-    this.garbage = length - meta.liveBytes
-    this.restore(meta, main, writer, frames)
-    return this.addresses.size > 0
-  }
-
-  /**
-   * Segmented: the segments are opened read-only and not truncated (bytes of a run that wrote and
-   * did not persist stay in its segment, after what the index covers, or in a segment the index
-   * does not list, which the next persist() deletes).
-   */
-  private loadSegmented(): boolean {
-    const index = this.readIndex(SEG_MAGIC, SEG_FORMAT_VERSION, isSegmentedIndexMain)
-    if (!index) return false
-    const { main, writer } = index
-    const { frames, seq } = this.readSegmentLog(main.snapshotId)
+    const { frames, seq } = this.readLog(main.snapshotId)
     const last = frames.at(-1)
     const segments: Segment[] = []
     const fail = () => {
@@ -1576,24 +1409,21 @@ export class LogFileDataStore implements DataStore {
   }
 
   /** the index file: MAGIC, version, the main section, the writer section (each length-prefixed) */
-  private readIndex<M>(
-    magic: string,
-    version: number,
-    isMain: (v: unknown) => v is M,
-  ): { main: M; writer?: IndexWriter } | undefined {
+  private readIndex(): { main: IndexMain; writer?: IndexWriter } | undefined {
     let raw: Buffer
     try {
-      raw = fs.readFileSync(path.join(this.dir, "index"))
+      // (retried on Windows: the writer's rename can hold the name for a moment)
+      raw = retrySync(() => fs.readFileSync(path.join(this.dir, "index")))
     } catch {
       return undefined
     }
     try {
-      let at = headEnd(raw, magic, version)
+      let at = headEnd(raw, MAGIC, FORMAT_VERSION)
       if (at < 0) return undefined
       const codec = indexCodec()
       const mainLength = raw.readUInt32LE(at)
       const main: unknown = codec.unpack(raw.subarray(at + 4, at + 4 + mainLength))
-      if (!isMain(main)) return undefined
+      if (!isIndexMain(main)) return undefined
       at += 4 + mainLength
       if (!this.withDigests) return { main }
       const writerLength = raw.readUInt32LE(at)
@@ -1610,48 +1440,11 @@ export class LogFileDataStore implements DataStore {
   }
 
   /**
-   * The index log: LOG_MAGIC, version, the snapshot id, then length-prefixed frames. Frames of
-   * another snapshot are ignored, and so is a frame that was not completely written (or does not
-   * decode to a frame: the log ends before it).
-   */
-  private readLog(snapshotId: string): { frames: LogFrame[]; end?: number } {
-    let raw: Buffer
-    try {
-      raw = fs.readFileSync(path.join(this.dir, "index-log"))
-    } catch {
-      return { frames: [] }
-    }
-    const frames: LogFrame[] = []
-    let at = headEnd(raw, LOG_MAGIC, FORMAT_VERSION)
-    if (at < 0 || at + 4 > raw.length) return { frames }
-    const idLength = raw.readUInt32LE(at)
-    at += 4
-    if (raw.toString("utf8", at, at + idLength) !== snapshotId) return { frames }
-    at += idLength
-    // `end`: after the last complete frame
-    const codec = indexCodec()
-    while (at + 4 <= raw.length) {
-      const length = raw.readUInt32LE(at)
-      if (at + 4 + length > raw.length) break
-      let frame: unknown
-      try {
-        frame = codec.unpack(raw.subarray(at + 4, at + 4 + length))
-      } catch {
-        break
-      }
-      if (!isLogFrame(frame)) break
-      frames.push(frame)
-      at += 4 + length
-    }
-    return { frames, end: at }
-  }
-
-  /**
-   * Segmented: the index log files of the snapshot (`index-log-<seq>-<snapshot id>`), replayed in
+   * The index log files of the snapshot (`index-log-<seq>-<snapshot id>`), replayed in
    * order up to the first one that is missing or incomplete. Each is written to a temporary file
    * and renamed, so an incomplete one only comes from a crash of the machine.
    */
-  private readSegmentLog(snapshotId: string): { frames: SegmentLogFrame[]; seq: number } {
+  private readLog(snapshotId: string): { frames: LogFrame[]; seq: number } {
     const files = new Map<number, string>()
     try {
       for (const name of fs.readdirSync(this.dir)) {
@@ -1659,15 +1452,15 @@ export class LogFileDataStore implements DataStore {
         if (match?.[2] === snapshotId) files.set(Number(match[1]), name)
       }
     } catch {}
-    const frames: SegmentLogFrame[] = []
+    const frames: LogFrame[] = []
     const codec = indexCodec()
     for (let seq = 1; files.has(seq); seq++) {
       try {
         const raw = fs.readFileSync(path.join(this.dir, files.get(seq)!))
-        const at = headEnd(raw, SEG_LOG_MAGIC, SEG_FORMAT_VERSION)
+        const at = headEnd(raw, LOG_MAGIC, FORMAT_VERSION)
         if (at < 0 || raw.readUInt32LE(at) !== raw.length - at - 4) break
         const frame: unknown = codec.unpack(raw.subarray(at + 4))
-        if (!isSegmentLogFrame(frame)) break
+        if (!isLogFrame(frame)) break
         frames.push(frame)
       } catch {
         break
@@ -1683,34 +1476,23 @@ export class LogFileDataStore implements DataStore {
 
   /**
    * Makes the written nodes the persisted state, so query workers started from now on and the next
-   * build see them: appends the changes since the last persist() to the index log (the records are
-   * on disk already), or writes a new index snapshot when the log got long. Compacts the data file
-   * first when superseded records take too much of it.
-   *
-   * Segmented: the changes go to a new index log file, compaction copies the live records of single
-   * segments into the current one (logged as updates), and nothing is written when nothing changed.
+   * build see them: writes the changes since the last persist() to a new index log file (the
+   * records are on disk already), or a new index snapshot when the log got long. Compaction first
+   * copies the live records of single segments into the current one (logged as updates). Nothing
+   * is written when nothing changed.
    */
   async persist(): Promise<void> {
     if (this.readonly) return
     this.flush()
-    if (!this.dirty && (this.segmented ? this.snapshotId !== undefined : this.dataId)) return
+    if (!this.dirty && this.snapshotId !== undefined) return
     let snapshot = this.snapshotId === undefined
-    if (this.segmented) {
-      // (single mode creates it in openForAppend(): also a store without records gets an index)
-      fs.mkdirSync(this.dir, { recursive: true })
-      this.compactSegments()
-      if (this.segmentsEnd() > this.rebaseAt) {
-        // (every address changed)
-        this.rebase()
-        snapshot = true
-      }
-    } else {
-      this.openForAppend()
-      if (this.garbage > COMPACT_MIN_BYTES && this.garbage > this.fileEnd * COMPACT_SHARE) {
-        // (every record moved)
-        this.compact()
-        snapshot = true
-      }
+    // (also a store without records gets an index)
+    fs.mkdirSync(this.dir, { recursive: true })
+    this.compactSegments()
+    if (this.segmentsEnd() > this.rebaseAt) {
+      // (every address changed)
+      this.rebase()
+      snapshot = true
     }
     if (
       this.logEntries + this.changed.size >
@@ -1718,13 +1500,9 @@ export class LogFileDataStore implements DataStore {
       this.ownersIncomplete
     )
       snapshot = true
-    // (the snapshot or log frame is taken before the writers' first await: writes made while it is
+    // (the snapshot or log file is taken before the writers' first await: writes made while it is
     // written are marked for the next persist())
-    const writing = snapshot
-      ? this.writeSnapshot()
-      : this.segmented
-        ? this.writeSegmentLog()
-        : this.appendLog()
+    const writing = snapshot ? this.writeSnapshot() : this.writeLog()
     if (snapshot) this.ownersIncomplete = false
     this.changed = new Set()
     this.appended = new Set()
@@ -1739,22 +1517,13 @@ export class LogFileDataStore implements DataStore {
       throw e
     }
     this.version++
-    if (this.segmented) return this.removeUnlisted()
-    // data files of earlier runs or compactions, temporary files of runs that did not finish
-    for (const name of await fs.promises.readdir(this.dir))
-      if (
-        (name.startsWith("data-") && name !== `data-${this.dataId}`) ||
-        (name.startsWith("index.") && name.endsWith(".tmp"))
-      )
-        await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
-    // (the directory changed too: a reader keyed on the version lists the files again)
-    this.version++
+    return this.removeUnlisted()
   }
 
   /**
-   * Segmented: removes the segments the index does not list (compacted, or of a run that did not
-   * persist), index log files of other snapshots, temporary files and the files of a store that was
-   * not segmented. Deleting a file is all a layer diff records of it.
+   * Removes the segments the index does not list (compacted, or of a run that did not persist),
+   * index log files of other snapshots and temporary files. Deleting a file is all a layer diff
+   * records of it.
    */
   private async removeUnlisted() {
     const listed = new Set(this.segments.map((s) => `segment-${s.id}`))
@@ -1764,8 +1533,6 @@ export class LogFileDataStore implements DataStore {
         name.startsWith("segment-")
           ? !listed.has(name)
           : (log && log[2] !== this.snapshotId) ||
-            name.startsWith("data-") ||
-            name === "index-log" ||
             (name.startsWith("index") && name.endsWith(".tmp"))
       )
         await fs.promises.rm(path.join(this.dir, name), { force: true }).catch(() => {})
@@ -1774,7 +1541,7 @@ export class LogFileDataStore implements DataStore {
     this.version++
   }
 
-  /** what every snapshot and log frame holds besides the nodes */
+  /** what every snapshot and log file holds besides the nodes */
   private frameMeta(): Pick<LogFrame, "maxCounter" | "types" | "structures"> {
     return {
       maxCounter: this.maxCounter,
@@ -1783,7 +1550,7 @@ export class LogFileDataStore implements DataStore {
     }
   }
 
-  /** (segmented: the index log files of the earlier snapshot are removed after it is written) */
+  /** (the index log files of the earlier snapshot are removed after it is written) */
   private async writeSnapshot() {
     const ids = [...this.addresses.keys()]
     const snapshotId = newId()
@@ -1803,42 +1570,28 @@ export class LogFileDataStore implements DataStore {
       }),
       ownerNames,
     }
-    if (this.segmented) {
-      const main: SegmentedIndexMain = {
-        version: SEG_FORMAT_VERSION,
-        snapshotId,
-        segments: this.segments.map(segmentRef),
-        ...body,
-      }
-      // (the log continues from 1 for the new snapshot: taken before the first await, like the rest)
-      this.logSeq = 0
-      await this.writeIndex(SEG_MAGIC, SEG_FORMAT_VERSION, main, writer)
-    } else {
-      const main: IndexMain = {
-        version: FORMAT_VERSION,
-        snapshotId,
-        dataId: this.dataId!,
-        length: this.fileEnd,
-        liveBytes: this.fileEnd - this.garbage,
-        ...body,
-      }
-      await this.writeIndex(MAGIC, FORMAT_VERSION, main, writer)
-      // (a log of an earlier snapshot is ignored anyway: removed to keep the directory small)
-      await fs.promises.rm(path.join(this.dir, "index-log"), { force: true })
+    const main: IndexMain = {
+      version: FORMAT_VERSION,
+      snapshotId,
+      segments: this.segments.map(segmentRef),
+      ...body,
     }
+    // (the log continues from 1 for the new snapshot: taken before the first await, like the rest)
+    this.logSeq = 0
+    await this.writeIndex(main, writer)
     this.snapshotId = snapshotId
     this.logEntries = 0
   }
 
   /** the index file */
-  private async writeIndex(magic: string, version: number, main: object, writer: IndexWriter) {
+  private async writeIndex(main: IndexMain, writer: IndexWriter) {
     const codec = indexCodec()
     const mainBytes = Buffer.from(codec.pack(main))
     const writerBytes = Buffer.from(codec.pack(writer))
     await writeAtomic(
       path.join(this.dir, "index"),
       Buffer.concat([
-        fileHead(magic, version, mainBytes.length),
+        fileHead(MAGIC, FORMAT_VERSION, mainBytes.length),
         mainBytes,
         u32(writerBytes.length),
         writerBytes,
@@ -1868,12 +1621,12 @@ export class LogFileDataStore implements DataStore {
   }
 
   /**
-   * Segmented: the changes of this persist() as a new index log file (written to a temporary file
+   * The changes of this persist() as a new index log file (written to a temporary file
    * and renamed: a file is complete or missing). Earlier log files are not touched.
    */
-  private async writeSegmentLog() {
+  private async writeLog() {
     const entries = this.logEntriesSince()
-    const frame: SegmentLogFrame = {
+    const frame: LogFrame = {
       segments: this.segments.map(segmentRef),
       ...this.frameMeta(),
       entries,
@@ -1884,28 +1637,8 @@ export class LogFileDataStore implements DataStore {
     const file = path.join(this.dir, `index-log-${String(seq).padStart(6, "0")}-${this.snapshotId}`)
     await writeAtomic(
       file,
-      Buffer.concat([fileHead(SEG_LOG_MAGIC, SEG_FORMAT_VERSION, bytes.length), bytes]),
+      Buffer.concat([fileHead(LOG_MAGIC, FORMAT_VERSION, bytes.length), bytes]),
     )
-    this.logEntries += entries.length
-  }
-
-  private async appendLog() {
-    const entries = this.logEntriesSince()
-    const frame: LogFrame = {
-      length: this.fileEnd,
-      liveBytes: this.fileEnd - this.garbage,
-      ...this.frameMeta(),
-      entries,
-    }
-    const bytes = Buffer.from(indexCodec().pack(frame))
-    const logFile = path.join(this.dir, "index-log")
-    const id = Buffer.from(this.snapshotId!, "utf8")
-    const header = Buffer.concat([fileHead(LOG_MAGIC, FORMAT_VERSION, id.length), id])
-    // append only to the log of this snapshot (a log that could not be removed belongs to another
-    // one: its frames would be ignored)
-    if (logHeaderIs(logFile, header))
-      await fs.promises.appendFile(logFile, Buffer.concat([u32(bytes.length), bytes]))
-    else await fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes]))
     this.logEntries += entries.length
   }
 
@@ -1926,19 +1659,17 @@ export class LogFileDataStore implements DataStore {
     return {
       dir: this.dir,
       readonly: this.readonly,
-      segmented: this.segmented,
-      formatVersion: this.segmented ? SEG_FORMAT_VERSION : FORMAT_VERSION,
+      formatVersion: FORMAT_VERSION,
       version: this.version,
-      dataId: this.dataId ?? null,
       snapshotId: this.snapshotId ?? null,
-      fileEnd: this.segmented ? segments.reduce((n, s) => n + s.size, 0) : this.fileEnd,
-      garbage: this.segmented ? segments.reduce((n, s) => n + s.size - s.live, 0) : this.garbage,
+      fileEnd: segments.reduce((n, s) => n + s.size, 0),
+      garbage: segments.reduce((n, s) => n + s.size - s.live, 0),
       segments,
       pendingWrites: this.pending.size,
       changed: this.changed.size,
       dirty: this.dirty,
       logEntries: this.logEntries,
-      logFiles: this.segmented ? this.logSeq : 0,
+      logFiles: this.logSeq,
       structures: this.structures.length,
       types: this.types.slice(),
       cache: { size: this.cache.size, max: this.cache.max },
@@ -1961,11 +1692,6 @@ export class LogFileDataStore implements DataStore {
     return this.cache.peek(id) ?? this.decode(address)
   }
 
-  /** a file with records is open (segmented: a segment) */
-  private get readable() {
-    return this.segmented ? this.segments.length > 0 : this.dataFd !== undefined
-  }
-
   private recordInfo(id: string): LogFileRecordInfo | undefined {
     const address = this.addresses.get(id)
     if (address === undefined) return undefined
@@ -1981,36 +1707,23 @@ export class LogFileDataStore implements DataStore {
         pending: true,
       }
     const offset = offsetOf(address)
+    const segment = this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
     let header: Header | null = null
     // (an address outside the files the index lists: no header)
-    if (this.readable && this.headerFits(offset))
+    if (segment && offset + HEADER_BYTES <= segment.base + segment.length)
       header = { ...readHeader(this.readAt(offset, HEADER_BYTES)) }
-    const segment = this.segmented
-      ? this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
-      : undefined
-    const file = this.segmented
-      ? segment && `segment-${segment.id}`
-      : this.dataId !== undefined && `data-${this.dataId}`
     return {
       offset,
       typeIndex: address % TYPE_SLOTS,
-      file: file || null,
-      fileOffset: file ? offset - (segment?.base ?? 0) : null,
+      file: segment ? `segment-${segment.id}` : null,
+      fileOffset: segment ? offset - segment.base : null,
       size: header ? recordSize(header) : null,
       header,
       pending: pending !== undefined,
     }
   }
 
-  /** a record header at `offset` is in the bytes of one file (without throwing) */
-  private headerFits(offset: number) {
-    if (offset < 0) return false
-    if (!this.segmented) return offset + HEADER_BYTES <= this.fileEnd
-    const s = this.segments.find((s) => offset >= s.base && offset < s.base + s.length)
-    return s !== undefined && offset + HEADER_BYTES <= s.base + s.length
-  }
-
-  /** flushes buffered writes and closes the data file */
+  /** flushes buffered writes and closes the segment files */
   close(): void {
     if (!this.readonly) this.flush()
     this.closeFile()
@@ -2026,6 +1739,5 @@ export class LogFileDataStore implements DataStore {
  * ```
  */
 export function logFileDataStore(options: LogFileDataStoreOptions = {}) {
-  return ({ cacheDir, cacheLayout }: { cacheDir: string; cacheLayout?: CacheLayout }) =>
-    new LogFileDataStore({ segmented: cacheLayout === "partitioned", ...options, cacheDir })
+  return ({ cacheDir }: { cacheDir: string }) => new LogFileDataStore({ ...options, cacheDir })
 }

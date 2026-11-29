@@ -1,0 +1,25 @@
+# Normalize all text files to LF in the index and in the working tree on every
+# platform (Windows included). Fixtures, snapshots and content hashes compare
+# bytes, so a CRLF checkout would break them.
+* text=auto eol=lf
+
+# Binary assets and fixtures: never touch line endings, no textual diff/merge.
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.webp   binary
+*.avif   binary
+*.ico    binary
+*.woff   binary
+*.woff2  binary
+*.ttf    binary
+*.otf    binary
+*.eot    binary
+*.wasm   binary
+*.sqlite binary
+*.db     binary
+*.bin    binary
+*.zip    binary
+*.gz     binary
+*.pdf    binary

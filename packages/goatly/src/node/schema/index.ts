@@ -3,6 +3,7 @@ import path from "node:path"
 import {
   GraphQLInterfaceType,
   GraphQLObjectType,
+  GraphQLScalarType,
   isIntrospectionType,
   isNamedType,
   isSpecifiedScalarType,
@@ -70,9 +71,22 @@ export function getSchemaComposer() {
   return currentComposer
 }
 
+/**
+ * Gatsby 5's built-in scalar for gatsby-plugin-image data. Plugins (gatsby-plugin-image,
+ * gatsby-transformer-sharp, Contentful, …) declare `gatsbyImageData: GatsbyImageData!` when gatsby
+ * has the `graphql-typegen` feature (and JSON! otherwise): it is a JSON value under another name.
+ */
+const GraphQLGatsbyImageData = new GraphQLScalarType({
+  name: "GatsbyImageData",
+  serialize: GraphQLJSON.serialize,
+  parseValue: GraphQLJSON.parseValue,
+  parseLiteral: GraphQLJSON.parseLiteral,
+})
+
 function addBuiltInTypes(sc: SchemaComposer<any>) {
   sc.add(GraphQLDate)
   sc.add(GraphQLJSON)
+  sc.add(GraphQLGatsbyImageData)
   sc.createObjectTC({
     name: "Internal",
     fields: {

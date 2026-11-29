@@ -186,7 +186,10 @@ describe("gatsby-core-utils' get-lmdb", () => {
       const child = spawnSync(runtime === "node" ? process.execPath : "bun", [script, dbPath], {
         encoding: "utf8",
       })
-      expect(child.signal, child.stderr).toBe("SIGKILL")
+      // (Windows has no signals: process.kill(pid, "SIGKILL") terminates the process, Node's with
+      // status 1)
+      if (process.platform === "win32") expect(child.status ?? 0, child.stderr).not.toBe(0)
+      else expect(child.signal, child.stderr).toBe("SIGKILL")
       const root = getLmdb().open({ path: dbPath })
       const files = root.openDB({ name: "remote-file" })
       expect(files.get("https://x/0.png")).toBeUndefined()

@@ -5,6 +5,18 @@ import pc from "picocolors"
 import { reporter } from "../node/reporter"
 import { runtimeName } from "../node/utils/runtime"
 
+/**
+ * The signal a parent process sends over its IPC channel (`{ type: "goatly:signal",
+ * signal: "SIGTERM" }`), for platforms that can't deliver signals to another process (Windows).
+ */
+function ipcSignal(message: unknown): NodeJS.Signals | undefined {
+  if (!message || typeof message !== "object") return undefined
+  const { type, signal } = message as { type?: unknown; signal?: unknown }
+  return type === "goatly:signal" && typeof signal === "string"
+    ? (signal as NodeJS.Signals)
+    : undefined
+}
+
 const HELP = `
 ${pc.bold("goatly")} – Gatsby compatible static site generator (Vite + Rolldown + React 18/19)
 
@@ -22,8 +34,6 @@ Options:
   -H, --host <host>  Host (develop/serve)          [default: localhost]
   -p, --port <port>  Port (develop: 8000, serve: 9000)
       --prefix-paths Build/serve with the configured pathPrefix
-      --docker       Build with a .cache laid out for Docker layer caching
-                     (the "partitioned" cache layout, see README)
       --verbose      Verbose logging
       --json         Print "info" as JSON
   -o, --open         Open the site in the browser (develop/serve)
@@ -41,7 +51,6 @@ const OPTIONS = {
   version: { type: "boolean", short: "v" },
   json: { type: "boolean" },
   https: { type: "boolean", short: "S" },
-  docker: { type: "boolean" },
 } as const
 
 const COMMANDS = ["develop", "build", "serve", "clean", "info"]
@@ -51,22 +60,6 @@ export function unknownOptions(values: Record<string, unknown>): string[] {
   return Object.keys(values)
     .filter((name) => !(name in OPTIONS))
     .map((name) => (name.length === 1 ? `-${name}` : `--${name}`))
-}
-
-/**
- * `build --docker`: the "partitioned" cache layout, through the variable that already takes
- * precedence over gatsby-config (query worker threads see it too). Returns a warning for another
- * command, which ignores the option.
- */
-export function applyDockerOption(
-  command: string,
-  values: Record<string, unknown>,
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  if (!values.docker) return undefined
-  if (command !== "build") return `--docker only applies to "build". It will be ignored.`
-  env.GOATLY_CACHE_LAYOUT = "partitioned"
-  return undefined
 }
 
 /** the closest command to a mistyped one (at most 2 edits away), for "did you mean" hints */
@@ -141,10 +134,10 @@ export async function run(argv: string[]) {
     )
     process.exit(1)
   }
+  // as gatsby-cli: plugins read it (e.g. gatsby-plugin-sharp processes images lazily in develop)
+  process.env.gatsby_executing_command = command
   for (const option of unknownOptions(values))
     reporter.warn(`Unknown option ${option}. It will be ignored.`)
-  const dockerWarning = applyDockerOption(command, values)
-  if (dockerWarning) reporter.warn(dockerWarning)
   const directory = process.cwd()
   const verbose = !!values.verbose
   if (verbose) reporter.setVerbose(true)
@@ -175,12 +168,23 @@ export async function run(argv: string[]) {
         // away). Installed before starting, and the server is known from right before the ready
         // message: a signal sent on that message must not meet Node's default handler, which
         // would end the process without persisting. While starting, a signal exits as before.
+        // Windows can't deliver signals to another process (child.kill() terminates it there):
+        // a parent with an IPC channel can send { type: "goatly:signal", signal } instead,
+        // and the parent going away (its channel closes) stops develop like SIGTERM.
         let server: { close(): Promise<void> } | undefined
         let closing = false
+        const onMessage = (message: unknown) => {
+          const signal = ipcSignal(message)
+          if (signal === "SIGINT" || signal === "SIGTERM") shutdown(signal)
+        }
+        // (not a second signal: closing already is enough)
+        const onDisconnect = () => closing || shutdown("SIGTERM")
         const shutdown = (signal: NodeJS.Signals) => {
           if (!server) {
             process.off("SIGINT", shutdown)
             process.off("SIGTERM", shutdown)
+            process.off("message", onMessage)
+            process.off("disconnect", onDisconnect)
             process.kill(process.pid, signal)
             return
           }
@@ -198,6 +202,10 @@ export async function run(argv: string[]) {
         }
         process.on("SIGINT", shutdown)
         process.on("SIGTERM", shutdown)
+        if (process.send) {
+          process.on("message", onMessage)
+          process.on("disconnect", onDisconnect)
+        }
         await develop({
           directory,
           host: (values.host as string) ?? "localhost",

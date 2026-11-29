@@ -4,8 +4,7 @@ The Rust side of goatly's page queries, compiled to WebAssembly (`dist/goatly-da
 [`goatly-wasm`](..) package). Why it is built this way:
 [docs/architecture-wasm-data.md](../../../docs/architecture-wasm-data.md).
 
-The main thread builds a node store from the logfile datastore's data file (or its segment files)
-and seals it in one
+The main thread builds a node store from the logfile datastore's segment files and seals it in one
 shared `WebAssembly.Memory`. The store holds only the fields the registered plans read. Long strings
 such as `body` stay on disk and are read again for each page. Every thread that runs page queries
 (the main thread, each query worker) runs on that memory. It hands over a batch of pages (plan id
@@ -84,8 +83,8 @@ Imports:
 - `env.memory`: shared, with at most 65536 pages.
 - `env.goatly_pread(ptr: i32, len: i32, pos: f64) -> i32`: reads up to `len` bytes at the virtual
   offset `pos` (a record address / 65536): the bytes read, 0 when no file holds `pos`, or -1. The
-  host maps `pos` to the file that holds it (one data file at base 0, or the segment files of a
-  partitioned store, each holding `[base, base + length)` at `pos - base`), reads fully up to `len`
+  host maps `pos` to the segment file that holds it (each holding `[base, base + length)` at
+  `pos - base`), reads fully up to `len`
   but never past that file's end: a read is short exactly there. The crate does not continue after
   a short read (`io::pread`), so a read-ahead window never spans two files; records never cross
   one. `../src/runtime.ts` (`makePread`) does it with one read-only fd per file, opened by the host

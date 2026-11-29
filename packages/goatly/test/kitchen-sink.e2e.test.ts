@@ -2,7 +2,20 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  newPage,
+  pipeStdio,
+  sendSignal,
+  stopProcess,
+  waitForOutput,
+  removeSite,
+} from "./e2e-helpers"
+import {
+  readPartitionedHtmlState,
+  readPartitionedQueryState,
+  writePartitionedHtmlState,
+} from "../src/node/build/partitioned-state"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
@@ -12,12 +25,12 @@ const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8"
 async function developSession(port: number, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
     cwd: site,
-    stdio: "pipe",
+    stdio: pipeStdio,
     env: { ...process.env, ...env },
   })
   const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
   await waitForOutput(child, "/___graphql", "dev server")
-  child.kill("SIGTERM")
+  sendSignal(child, "SIGTERM")
   return exited
 }
 
@@ -134,45 +147,6 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(fs.existsSync(path.join(site, ".cache/data/inference-state.v8"))).toBe(true)
   })
 
-  it("leaves the build state files as they are when nothing changed", () => {
-    const files = [".cache/html-state.json", ".cache/data/query-state.json"].map((f) =>
-      path.join(site, f),
-    )
-    const snapshot = () =>
-      files.map((f) => ({ mtimeMs: fs.statSync(f).mtimeMs, text: fs.readFileSync(f, "utf8") }))
-    const old = 946684800
-    for (const f of files) fs.utimesSync(f, old, old)
-    const before = snapshot()
-    const out = buildSite({ GOATLY_VERBOSE: "1" })
-    expect(queriesRun(out)).toBe(0)
-    expect(htmlUnchanged(out)).toBe(6)
-    expect(out).toContain("build state unchanged")
-    expect(snapshot()).toEqual(before)
-    // (the digest of SiteBuildMetadata, created by every run, in the patch next to the state)
-    const patchFile = path.join(site, ".cache/data/query-state-patch.json")
-    expect(Object.keys(JSON.parse(fs.readFileSync(patchFile, "utf8")).nodes)).toEqual([
-      "SiteBuildMetadata",
-    ])
-    // the next build still trusts the saved node digests (with only SiteBuildMetadata changed:
-    // not all nodes compared), so it keeps the state again
-    const again = buildSite({ GOATLY_VERBOSE: "1" })
-    expect(queriesRun(again)).toBe(0)
-    expect(htmlUnchanged(again)).toBe(6)
-    expect(again).toContain("build state unchanged")
-    expect(snapshot()).toEqual(before)
-    // a changed node: the state is written
-    const changed = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5", GOATLY_VERBOSE: "1" })
-    expect(queriesRun(changed)).toBe(2)
-    expect(changed).not.toContain("build state unchanged")
-    const after = snapshot()
-    for (const [i, file] of after.entries()) {
-      expect(file.mtimeMs).not.toBe(before[i]!.mtimeMs)
-      expect(file.text).not.toBe(before[i]!.text)
-    }
-    expect(fs.existsSync(patchFile)).toBe(false)
-    expect(queriesRun(buildSite())).toBe(2)
-  })
-
   it("re-runs only the queries depending on changed nodes", () => {
     const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "5" })
     // the product-2 page (depends on its node) and the index (depends on all Product nodes)
@@ -233,17 +207,13 @@ describe("e2e: kitchen sink incremental builds", () => {
       force: true,
     })
     // a stale record for the about page: the failing build has to render it
-    const stateFile = path.join(site, ".cache/html-state.json")
-    const before = JSON.parse(fs.readFileSync(stateFile, "utf8"))
+    const stateDir = path.join(site, ".cache/html-state")
+    const before = readPartitionedHtmlState(stateDir)!
     expect(before.pages["/about"]).toBeDefined()
-    fs.writeFileSync(
-      stateFile,
-      JSON.stringify({ ...before, pages: { ...before.pages, "/about": "x" } }),
-    )
+    writePartitionedHtmlState(stateDir, { ...before, pages: { ...before.pages, "/about": "x" } })
     // the failing build writes pages before it fails
     expect(() => buildSite({ KS_FAIL_ABOUT: "1", KS_PRODUCT_2_PRICE_BUMP: "3" })).toThrow()
-    const state = JSON.parse(fs.readFileSync(stateFile, "utf8"))
-    expect(state.ssrHash).toBe("")
+    expect(readPartitionedHtmlState(stateDir)!.ssrHash).toBe("")
     // back to the previous input: every page is rendered again, the changed query runs again
     const out = buildSite()
     expect(htmlUnchanged(out)).toBe(0)
@@ -263,11 +233,8 @@ describe("e2e: kitchen sink incremental builds", () => {
       GOATLY_RENDER_WORKERS: "2",
     }
     // (a stale record again: deleting about/index.html would not make it render)
-    const current = JSON.parse(fs.readFileSync(stateFile, "utf8"))
-    fs.writeFileSync(
-      stateFile,
-      JSON.stringify({ ...current, pages: { ...current.pages, "/about": "x" } }),
-    )
+    const current = readPartitionedHtmlState(stateDir)!
+    writePartitionedHtmlState(stateDir, { ...current, pages: { ...current.pages, "/about": "x" } })
     let failedOut: string | undefined
     try {
       buildSite({ ...parallel, KS_FAIL_ABOUT: "1", KS_PRODUCT_2_PRICE_BUMP: "3" })
@@ -276,8 +243,7 @@ describe("e2e: kitchen sink incremental builds", () => {
       failedOut = `${stdout}${stderr}`
     }
     expect(failedOut).toContain("run page queries and build static HTML")
-    const failed = JSON.parse(fs.readFileSync(path.join(site, ".cache/html-state.json"), "utf8"))
-    expect(failed.ssrHash).toBe("")
+    expect(readPartitionedHtmlState(stateDir)!.ssrHash).toBe("")
     expect(htmlUnchanged(buildSite())).toBe(0)
   })
 
@@ -290,28 +256,42 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(out).toContain("run page queries and build static HTML")
     expect(queriesRun(out)).toBe(2)
     expect(htmlUnchanged(out)).toBe(4)
-    // the pipelined step's timing breakdown, below its line: parts one after another
+    // the pipelined step's timing breakdown, below its line: each part with its bar on the step's
+    // timeline (HTML rendering can overlap the queries)
     // eslint-disable-next-line no-control-regex -- ANSI color codes
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "")
-    expect(plain).toMatch(/^ {8}├─ persist data for the query workers - [\d.]+s \(\d+%\)$/m)
-    expect(plain).toMatch(/^ {8}[├└]─ start query workers - [\d.]+s \(\d+%\) - 2 workers$/m)
+    const bar = "[█-]{20} "
     expect(plain).toMatch(
-      /^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries, (?:[\d.]+\/s, )?workers busy [\d.]+s in total$/m,
+      new RegExp(`^ {8}├─ ${bar}persist data for the query workers - [\\d.]+s \\(\\d+%\\)$`, "m"),
     )
     expect(plain).toMatch(
-      /^ {8}└─ build static HTML for pages - [\d.]+s \(\d+%\) - 2 pages, (?:[\d.]+\/s, )?4 unchanged.*, workers busy [\d.]+s in total$/m,
+      new RegExp(`^ {8}[├└]─ ${bar}start query workers - [\\d.]+s \\(\\d+%\\) - 2 workers$`, "m"),
     )
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total$`,
+        "m",
+      ),
+    )
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total$`,
+        "m",
+      ),
+    )
+    // no part takes longer than the step
     const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(plain)![1])
-    const parts = [...plain.matchAll(/^ {8}[├└]─ [^-\n]* - ([\d.]+)s/gm)].map((m) => Number(m[1]))
-    expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(step, 1)
+    const parts = [...plain.matchAll(/^ {8}[├└]─ [█-]+ [^-\n]* - ([\d.]+)s/gm)].map((m) =>
+      Number(m[1]),
+    )
+    expect(parts.length).toBeGreaterThanOrEqual(4)
+    for (const part of parts) expect(part).toBeLessThanOrEqual(step + 0.01)
     expect(read("index.html")).toContain("$27")
     const again = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })
     // no queries: the parallel path is not even used
     expect(queriesRun(again)).toBe(0)
     expect(htmlUnchanged(again)).toBe(6)
-    const state = JSON.parse(
-      fs.readFileSync(path.join(site, ".cache/data/query-state.json"), "utf8"),
-    )
+    const state = readPartitionedQueryState(path.join(site, ".cache/data/query-state"))!
     expect(state.pages["/"].c).toEqual(["Product"])
     expect(state.pages["/products/product-2"].n).toHaveLength(1)
   })
@@ -556,7 +536,7 @@ describe("e2e: kitchen sink in develop", () => {
   beforeAll(async () => {
     child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
       cwd: site,
-      stdio: "pipe",
+      stdio: pipeStdio,
     })
     await waitForOutput(child, "/___graphql", "dev server")
   })
@@ -605,7 +585,7 @@ describe("e2e: kitchen sink in develop", () => {
       const html = await (await get("/about", "text/html")).text()
       expect(html).toContain('<p id="greeting">hi from cjs</p>')
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
+      removeSite(dir)
       fs.rmSync(path.join(site, "public/page-data/develop-test"), { recursive: true, force: true })
     }
   })

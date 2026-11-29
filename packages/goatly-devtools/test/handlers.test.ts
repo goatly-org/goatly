@@ -61,7 +61,7 @@ describe("handlers over the logfile store", () => {
     const s = h.summary()
     const inspection = ds.inspect()
     expect(s).toMatchObject({
-      stamp: { version: inspection.version, nodes: 255, dataId: inspection.dataId },
+      stamp: { version: inspection.version, nodes: 255, snapshotId: inspection.snapshotId },
       store: "logfile",
       inspectable: true,
       nodes: 255,
@@ -93,16 +93,16 @@ describe("handlers over the logfile store", () => {
     })
     expect(logfile.fileEnd).toBeGreaterThan(0)
     expect(logfile.files).toEqual([
-      { name: `data-${inspection.dataId}`, size: inspection.fileEnd, role: "data" },
+      { name: `segment-${inspection.segments[0]!.id}`, size: inspection.fileEnd, role: "segment" },
     ])
-    expect(logfile).toMatchObject({ segmented: false, segments: [] })
+    expect(logfile.segments).toEqual(inspection.segments)
     expect(JSON.parse(JSON.stringify(s))).toStrictEqual(s)
     ds.close()
   })
 
-  it("summarizes a segmented store and reads its records", async () => {
+  it("summarizes a persisted store and reads its records", async () => {
     const dir = tmpDir()
-    const ds = new LogFileDataStore({ dir, segmented: true })
+    const ds = new LogFileDataStore({ dir })
     await ds.load()
     for (let i = 0; i < 30; i++) ds.setNode(node(`n${i}`, "T", { i }))
     await ds.persist()
@@ -113,8 +113,6 @@ describe("handlers over the logfile store", () => {
     const logfile = h.summary().logfile!
     const inspection = ds.inspect()
     expect(logfile).toMatchObject({
-      segmented: true,
-      dataId: null,
       snapshotId: inspection.snapshotId,
       fileEnd: inspection.fileEnd,
       garbage: inspection.garbage,
@@ -138,22 +136,6 @@ describe("handlers over the logfile store", () => {
 
   it("names the roles of the store's files", () => {
     const dir = tmpDir()
-    fs.mkdirSync(path.join(dir, "sub"), { recursive: true })
-    for (const name of ["data-a", "data-b", "index", "index-log", "index.123.tmp", "x"])
-      fs.writeFileSync(path.join(dir, name), "12")
-    expect(listStoreFiles(dir, { dataId: "a", snapshotId: "s", segments: [] })).toEqual([
-      { name: "data-a", size: 2, role: "data" },
-      { name: "data-b", size: 2, role: "stale-data" },
-      { name: "index", size: 2, role: "index" },
-      { name: "index-log", size: 2, role: "index-log" },
-      { name: "index.123.tmp", size: 2, role: "temp" },
-      { name: "x", size: 2, role: "other" },
-    ])
-    expect(listStoreFiles(path.join(dir, "nope"), null)).toEqual([])
-  })
-
-  it("names the roles of a segmented store's files", () => {
-    const dir = tmpDir()
     fs.mkdirSync(dir, { recursive: true })
     for (const name of [
       "segment-a",
@@ -163,21 +145,25 @@ describe("handlers over the logfile store", () => {
       "index-log-000003-s",
       "index-log-000001-old",
       "index-log-000002-s.123.tmp",
+      "index.123.tmp",
       "data-x",
     ])
       fs.writeFileSync(path.join(dir, name), "12")
-    const refs = { dataId: null, snapshotId: "s", segments: ["a"], logFiles: 2 }
+    fs.mkdirSync(path.join(dir, "sub"))
+    const refs = { snapshotId: "s", segments: ["a"], logFiles: 2 }
     expect(listStoreFiles(dir, refs)).toEqual([
-      { name: "data-x", size: 2, role: "stale-data" },
+      { name: "data-x", size: 2, role: "other" },
       { name: "index", size: 2, role: "index" },
       { name: "index-log-000001-old", size: 2, role: "stale-index-log" },
       { name: "index-log-000001-s", size: 2, role: "index-log" },
       { name: "index-log-000002-s.123.tmp", size: 2, role: "temp" },
       // (after a log file that is missing: not read)
       { name: "index-log-000003-s", size: 2, role: "stale-index-log" },
+      { name: "index.123.tmp", size: 2, role: "temp" },
       { name: "segment-a", size: 2, role: "segment" },
       { name: "segment-b", size: 2, role: "stale-segment" },
     ])
+    expect(listStoreFiles(path.join(dir, "nope"), null)).toEqual([])
   })
 
   it("pages through nodes of a type and of the store", async () => {
@@ -351,7 +337,7 @@ describe("handlers over the logfile store", () => {
     expect(result.stamp).toEqual({
       version: ds.inspect().version,
       nodes: 255,
-      dataId: ds.inspect().dataId,
+      snapshotId: ds.inspect().snapshotId,
     })
     expect(h.value({ id: "nope", path: [] })).toBeNull()
     for (const bad of [
@@ -639,7 +625,7 @@ describe("handlers over other stores", () => {
     const h = handlers(ds)
     const s = h.summary()
     expect(s).toMatchObject({
-      stamp: { version: null, nodes: 3, dataId: null },
+      stamp: { version: null, nodes: 3, snapshotId: null },
       store: "sqlite",
       inspectable: false,
       nodes: 3,

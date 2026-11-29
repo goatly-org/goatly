@@ -5,7 +5,7 @@
 //!   id in the id table – also nodes of types no plan reads (ids only, for dependencies);
 //! - a type with a projection has a row per node: an array of its projected fields' values in the
 //!   store encoding (`val.rs`), in chunked arenas; a *cold* field (long strings, e.g. `body`) is
-//!   only a marker there and is read again from the data file per page.
+//!   only a marker there and is read again from the segment files per page.
 
 use crate::ids::Ids;
 use crate::msgpackr::{DecodeError, Decoder, ShapeSink, Shapes, Structures, Top};

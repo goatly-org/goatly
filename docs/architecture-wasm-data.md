@@ -14,7 +14,7 @@ that were considered.
 - [Decisions](#decisions)
   1. [One crossing per batch of pages](#1-one-crossing-per-batch-of-pages)
   2. [Plans lowered in JS from the GraphQL documents](#2-plans-lowered-in-js-from-the-graphql-documents)
-  3. [The store is ingested from the logfile data file in Rust](#3-the-store-is-ingested-from-the-logfile-data-file-in-rust)
+  3. [The store is ingested from the logfile segment files in Rust](#3-the-store-is-ingested-from-the-logfile-segment-files-in-rust)
   4. [One shared, sealed memory for all threads](#4-one-shared-sealed-memory-for-all-threads)
   5. [WASM by default, JS as the fallback per query and per page](#5-wasm-by-default-js-as-the-fallback-per-query-and-per-page)
   6. [Exact parity with the JS path](#6-exact-parity-with-the-js-path)
@@ -25,7 +25,7 @@ that were considered.
   11. [Built in CI and at publish, not committed](#11-built-in-ci-and-at-publish-not-committed)
   12. [Worker lifecycle: call gates and freed thread buffers](#12-worker-lifecycle-call-gates-and-freed-thread-buffers)
   13. [Bun](#13-bun)
-  14. [The partitioned layout: segments mapped in JS](#14-the-partitioned-layout-segments-mapped-in-js)
+  14. [Segments mapped in JS](#14-segments-mapped-in-js)
 - [Measured effect](#measured-effect)
 - [Known limits](#known-limits)
 - [Where the code is](#where-the-code-is)
@@ -62,11 +62,10 @@ createDataHost(): one shared WebAssembly.Memory                 ▼
 
 - `packages/goatly/src/node/wasm-data/lower.ts` lowers each page query to the plan IR, or
   says why it can't (the query then runs in JS).
-- The logfile datastore describes its nodes as records in its files – the data file, or the
-  segment files of the partitioned cache layout (`persistedImage()` for the query workers,
-  `liveImage()` for the main thread).
+- The logfile datastore describes its nodes as records in its segment files (`persistedImage()`
+  for the query workers, `liveImage()` for the main thread).
 - `createDataHost` (goatly-wasm) instantiates the module on a new shared memory; the store is
-  built from the data file in Rust, with only the fields the plans read, and sealed.
+  built from the segment files in Rust, with only the fields the plans read, and sealed.
 - Every thread that runs page queries hands a batch of pages (plan id and variables as JSON) to
   `runBatch` and gets each page's `data` JSON and its dependency lists back, or a fallback.
 
@@ -113,12 +112,12 @@ whole query unsupported. Rust gets JSON: selections, ops (`leaf`, `date`, `objec
 **Consequences.** The IR covers only what lowering accepts; adding a feature means a lowering rule
 and an executor rule. Lowering is per query text, once per build (cheap).
 
-### 3. The store is ingested from the logfile data file in Rust
+### 3. The store is ingested from the logfile segment files in Rust
 
-**Decision.** The store is built from the logfile datastore's own data file: JS passes each type's
-record addresses (in the type's insertion order) and msgpackr's shared record structures; Rust reads
-the file with positional reads (an `goatly_pread` import, one file descriptor per file for all threads;
-the partitioned layout's segment files: decision 14), decodes
+**Decision.** The store is built from the logfile datastore's own segment files: JS passes each
+type's record addresses (in the type's insertion order) and msgpackr's shared record structures;
+Rust reads the files with positional reads (an `goatly_pread` import, one file descriptor per file for
+all threads, see decision 14), decodes
 the msgpackr records itself (`NODE_CODEC`, structured clone extension) and keeps the projected
 fields in its own compact encoding. Long strings (e.g. `body`) stay on disk as cold fields and are
 read again for the pages that select them.
@@ -128,7 +127,7 @@ read again for the pages that select them.
 - _Serializing JS node objects into WASM._ The main thread would have to decode every node into V8
   first (the memory this is meant to save) and encode it again. Rejected.
 - _A store format of its own, persisted with the build._ More files and another invalidation
-  problem, while ingesting the data file is cheap. Left for later (see [Known limits](#known-limits)).
+  problem, while ingesting the segment files is cheap. Left for later (see [Known limits](#known-limits)).
 
 **Consequences.** The decoder must reproduce what msgpackr decodes (covered by the `values.json`
 fixtures of the crate's tests); values WASM can't render exactly (Maps, Sets, BigInts, cycles,
@@ -145,7 +144,7 @@ buffer and output arena.
 
 **Alternatives.**
 
-- _A store per worker_ (each worker ingests the data file into its own memory). Simpler – no
+- _A store per worker_ (each worker ingests the segment files into its own memory). Simpler – no
   shared memory, no threads in WASM – but it multiplies the store by the number of workers, which
   is the cost this design removes from the V8 heaps.
 - _A shared store that is updated during the build_: needs locking on every read. The build's
@@ -214,11 +213,11 @@ compares the output and the recorded query state.
 **Decision.** Query workers load the nodes as they were persisted, so their store is built from
 `persistedImage()` right after the build persists the nodes for them (it refuses when nodes changed
 since). The main thread runs its queries against the nodes as they are now: `liveImage()` writes the
-datastore's buffered writes to the data file (as any read would) and describes the records where
-they are. Records in the logfile store are append-only and only `persist()` compacts the file,
-which a build does after its page queries; the host keeps its own file descriptor, so even a
-compaction later in the build doesn't affect it. (Partitioned: the image holds the current
-segment's length after the flush; later appends to it are not part of the image.)
+datastore's buffered writes to the current segment (as any read would) and describes the records
+where they are. Records in the logfile store are append-only and only `persist()` compacts
+segments, which a build does after its page queries; the host keeps its own file descriptors, so
+even a compaction later in the build doesn't affect it. (The image holds the current segment's
+length after the flush; later appends to it are not part of the image.)
 
 **Alternatives.** _Persisting before the main thread's queries_, as for the workers. Correct too,
 but it moves the end-of-build persist earlier, makes a second one necessary when nodes change
@@ -329,10 +328,10 @@ thread, with no difference in strict verify mode, and the Bun CI job runs the WA
 (`-t Bun`). If a runtime has no shared WebAssembly memory, the build logs it (verbose) and runs the
 page queries in JS.
 
-### 14. The partitioned layout: segments mapped in JS
+### 14. Segments mapped in JS
 
-**Context.** In the `"partitioned"` cache layout (`segmented: true`) the logfile datastore keeps
-its records in immutable segment files instead of one data file. Addresses point into one virtual
+**Context.** The logfile datastore keeps its records in immutable segment files (`.cache` is laid
+out for image layers, see the README's "Incremental builds in Docker"). Addresses point into one virtual
 address space: a segment holds `[base, base + length)` of it, its records are at `offset - base`
 of its file, and a record never crosses a segment. A `persist()` may compact segments (copy their
 live records into the current one and delete their files, `removeUnlisted()`) and, rarely, pack the
@@ -346,7 +345,7 @@ their `workerData` (descriptors are valid in every thread of the process). `goat
 virtual offset to its segment in JS (a binary search, with a last-hit cache per instance), reads at
 `pos - base` and clamps the read to the segment's end. The crate's `pread` stops after a short
 read, so a read-ahead window never spans two files, even when the next segment starts right at
-the end of this one. A single data file is the same table with one entry at base 0.
+the end of this one.
 
 **Why the mapping is in JS, not a segment table in Rust.** The crate already gets every byte
 through one import; mapping there keeps the ABI as it was (`goatly_pread(ptr, len, pos)`, positions
@@ -362,9 +361,19 @@ read hits the segment of the read before), against reads of up to 8 MiB.
   workers closes its host before the next `persist()` – the deferred SitePage pages' second run
   persists first and takes a new image; the main thread's host is closed before the end-of-build
   persist), but nothing depends on that: the descriptor keeps a deleted file readable on Linux and
-  macOS (the tests delete the files right after creating the host). On Windows, Node opens files
-  with `FILE_SHARE_DELETE`, so the delete should succeed and the handle keep reading; this is not
-  verified there (no Windows CI).
+  macOS (the tests delete the files right after creating the host). On Windows, libuv opens files
+  with `FILE_SHARE_DELETE` and, since libuv 1.49 (Node 22.22 / 24.11, both supported minimums),
+  unlinks with POSIX delete semantics where the file system has them (NTFS on Windows 10 1809+ and
+  Windows 11): the name goes at once and the open handle keeps reading, as on Linux. On FAT/exFAT,
+  and possibly ReFS and network shares, the delete falls back to delete-on-close: the handle keeps
+  reading, but the name stays "delete pending" until the last reader closes it, and creating a file
+  of that name fails with `EPERM` meanwhile. The cleanup tolerates that (a segment it cannot remove
+  is left and removed by a later `persist()`; new segments get new names). CI runs the tests on
+  Windows (NTFS) and macOS too.
+- Positional reads (`fs.readSync` with a position) on one descriptor shared by the main thread and
+  the workers are correct on every platform; on Windows they are serialized per handle (a
+  synchronous handle has one file position, so the I/O manager runs its reads one at a time), so
+  parallel workers reading the same segment may wait for each other there.
 - `rebase()` changes the store's bases, not an image's: the image has the bases its addresses
   were computed with. A rebase only happens inside `persist()`, which also makes a new image
   necessary for the workers anyway.
@@ -388,8 +397,8 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
   runs in JS, as do `SitePage` queries and the features listed in decision 5. The Markdown
   benchmark site (`frontmatter` sorts and filters, remark's `html` resolver) runs in JS entirely.
 - Only the logfile datastore has an image (both cache layouts).
-- The store is rebuilt for every build (and for a second run of query workers), from the data file
-  or the segments;
+- The store is rebuilt for every build (and for a second run of query workers), from the segment
+  files;
   it is not persisted or updated incrementally.
 - Develop runs its page queries in JS (one page at a time, on request).
 - A sealed store is never freed inside its memory; each build creates a new memory, which goes away
@@ -397,6 +406,14 @@ went from 1.37–1.40 GB to 0.81–0.83 GB; after editing one post at 400k from 
 - Thread buffers are freed when a worker finishes or exits; while a worker runs they are bounded by
   the 8 MiB trim per buffer.
 - The memory is at most 4 GiB (wasm32).
+- Windows: see decision 14 for deleted-but-open segments (like Linux on NTFS with Windows 10
+  1809+/11; "delete pending" names on FAT/exFAT and possibly ReFS/network shares) and for positional
+  reads, which are serialized per shared handle (correct, possibly slower with many workers).
+  Renames and removals that Windows fails while another handle (a reader, antivirus, the search
+  indexer) holds the file are retried for about 1.5 s (`utils/fs-retry.ts`). The memory governor
+  sees only `os.freemem()` there: no pressure signal (PSI, macOS's pressure level), no commit
+  charge, no job-object limit, so it reacts to memory running out but not to the system slowing
+  down for it.
 - A thread's stack in the shared memory has no guard page, so the decoder refuses node values
   nested deeper than 1000 levels: such a node makes the store build fail, and that build's page
   queries run in JS (with a warning).

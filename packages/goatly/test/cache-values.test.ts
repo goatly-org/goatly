@@ -6,10 +6,13 @@ import v8 from "node:v8"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   closeCaches,
+  commitCacheRun,
   getCache,
+  getCacheRun,
   persistCaches,
   releaseCaches,
   setCacheRoot,
+  startCacheRun,
 } from "../src/node/cache"
 import { reporter } from "../src/node/reporter"
 import {
@@ -41,10 +44,11 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
   let dir: string
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cache-values-"))
-    // (a directory can't be opened as a database: the entries are kept in memory)
-    if (backend === "memory") fs.mkdirSync(path.join(dir, "caches.sqlite"))
+    // (a file where the plugin cache's directory goes: the entries are kept in memory)
+    if (backend === "memory") fs.writeFileSync(path.join(dir, "caches-lsm"), "")
     vi.spyOn(reporter, "warn").mockImplementation(() => {})
     setCacheRoot(dir)
+    startCacheRun()
   })
   afterEach(() => {
     closeCaches()
@@ -59,10 +63,12 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     releaseCaches()
   }
   // (the memory backend keeps nothing between runs: there, the next reads come from its entries)
-  const nextRun = () => {
+  const nextRun = async () => {
     if (backend === "memory") return releaseCaches()
+    await commitCacheRun()
     closeCaches()
     setCacheRoot(dir)
+    startCacheRun()
   }
 
   it("changing an object after set() does not change what get() returns", async () => {
@@ -82,7 +88,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     expect(await a.get("key")).toEqual(expected)
     fromBackend()
     expect(await a.get("key")).toEqual(expected)
-    nextRun()
+    await nextRun()
     expect(await getCache("plugin-a").get("key")).toEqual(expected)
     // a set() replaces the decoded value
     await getCache("plugin-a").set("key", value)
@@ -107,7 +113,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     check(await a.get("key"))
     fromBackend()
     check(await a.get("key"))
-    nextRun()
+    await nextRun()
     check(await getCache("plugin-a").get("key"))
     expect(new URL((await getCache("plugin-a").get("key")).url).searchParams.get("b")).toBe("1")
   })
@@ -147,7 +153,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     check(await a.get("key"))
     fromBackend()
     check(await a.get("key"))
-    nextRun()
+    await nextRun()
     const read = await getCache("plugin-a").get("key")
     check(read)
     // (not a view of a shared buffer)
@@ -175,7 +181,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     expect(read).toEqual(ast)
     // (references within a value are kept)
     expect(read.shared).toBe(read.children[3])
-    nextRun()
+    await nextRun()
     expect(await getCache("plugin-a").get("ast")).toEqual(ast)
   })
 
@@ -212,7 +218,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     await check(a)
     fromBackend()
     await check(a)
-    nextRun()
+    await nextRun()
     await check(getCache("plugin-a"))
   })
 
@@ -232,7 +238,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     await check(a)
     fromBackend()
     await check(a)
-    nextRun()
+    await nextRun()
     await check(getCache("plugin-a"))
   })
 
@@ -257,7 +263,7 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
     expect(await a.get("key")).toBe("old")
     fromBackend()
     expect(await a.get("key")).toBe("old")
-    nextRun()
+    await nextRun()
     const next = getCache("plugin-a")
     expect(await next.get("key")).toBe("old")
     expect(await next.get("before")).toBe(1)
@@ -265,10 +271,12 @@ describe.each(["SQLite", "memory"])("plugin cache values (%s backend)", (backend
   })
 })
 
-describe("plugin cache database version", () => {
+describe("plugin cache manifest version", () => {
   let dir: string
+  let lsm: string
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cache-version-"))
+    lsm = path.join(dir, "caches-lsm")
     setCacheRoot(dir)
   })
   afterEach(() => {
@@ -276,47 +284,185 @@ describe("plugin cache database version", () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  const open = (options = {}) => {
+  const open = (file: string, options = {}) => {
     const { DatabaseSync } = require("node:sqlite")
-    return new DatabaseSync(path.join(dir, "caches.sqlite"), options)
+    return new DatabaseSync(path.join(lsm, file), options)
   }
 
-  // 0: the database of an earlier goatly, with v8 values; 1: without the undo log; 99: a
-  // later version
-  it.each([0, 1, 99])(
-    "empties a database of user_version %i (tables or values in another format)",
+  // 0: no version set; 99: a later version
+  it.each([0, 99])(
+    "empties a manifest of user_version %i: the run files it lists are not read",
     async (version) => {
-      const db = open()
-      db.exec(
-        "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
+      fs.mkdirSync(lsm)
+      // (run 1: the id the emptied manifest gives the next run)
+      const run = open("run-1.sqlite")
+      run.exec(
+        "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, tombstone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, key))",
       )
-      const insert = db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
+      run.exec("CREATE TABLE cache_resets (name TEXT PRIMARY KEY)")
+      const insert = run.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
       insert.run("plugin-a", "key", v8.serialize({ html: "<p>old</p>" }))
       insert.run("plugin-b", "key", v8.serialize("b"))
-      db.exec(`PRAGMA user_version = ${version}`)
-      db.close()
+      run.close()
+      const meta = open("meta.sqlite")
+      meta.exec("CREATE TABLE cache_runs (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+      meta.exec(
+        "CREATE TABLE files (run INTEGER PRIMARY KEY, file TEXT NOT NULL, bytes INTEGER, committed INTEGER NOT NULL)",
+      )
+      meta.exec("INSERT INTO cache_runs (id) VALUES (1)")
+      meta.exec("INSERT INTO files (run, file, bytes, committed) VALUES (1, 'run-1.sqlite', 0, 1)")
+      meta.exec(`PRAGMA user_version = ${version}`)
+      meta.close()
 
+      startCacheRun()
       const a = getCache("plugin-a")
       expect(await a.get("key")).toBeUndefined()
       expect(await getCache("plugin-b").get("key")).toBeUndefined()
       await a.set("new", { html: "<p>new</p>" })
+      await commitCacheRun()
       closeCaches()
 
-      const raw = open()
-      expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(2)
-      const keys = raw.prepare("SELECT key FROM cache").all()
-      expect(keys.map((row: { key: string }) => row.key)).toEqual(["new"])
-      // (with the current version, a value that can't be decoded is a miss)
-      raw
-        .prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
-        .run("plugin-a", "truncated", v8.serialize("x".repeat(100)).subarray(0, 50))
+      const raw = open("meta.sqlite", { readOnly: true })
+      expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(1)
       raw.close()
+      // (the new run 1 got a new file, without the stale rows of the one the old manifest listed)
+      const reused = open("run-1.sqlite", { readOnly: true })
+      expect(
+        reused.prepare("SELECT count(*) AS n FROM cache WHERE name = 'plugin-b'").get().n,
+      ).toBe(0)
+      reused.close()
       // the current version is kept
       setCacheRoot(dir)
+      startCacheRun()
       expect(await getCache("plugin-a").get("new")).toEqual({ html: "<p>new</p>" })
-      expect(await getCache("plugin-a").get("truncated")).toBeUndefined()
+      expect(await getCache("plugin-a").get("key")).toBeUndefined()
     },
   )
+
+  it("a value that can't be decoded is a miss", async () => {
+    startCacheRun()
+    await getCache("plugin-a").set("new", 1)
+    persistCaches()
+    const runs = fs.readdirSync(lsm).filter((f) => f.startsWith("run-"))
+    const raw = open(runs[0]!)
+    raw
+      .prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)")
+      .run("plugin-a", "truncated", v8.serialize("x".repeat(100)).subarray(0, 50))
+    raw.close()
+    await commitCacheRun()
+    closeCaches()
+    setCacheRoot(dir)
+    startCacheRun()
+    expect(await getCache("plugin-a").get("new")).toBe(1)
+    expect(await getCache("plugin-a").get("truncated")).toBeUndefined()
+  })
+})
+
+describe("plugin cache value compression", () => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cache-compression-"))
+    setCacheRoot(dir)
+    startCacheRun()
+  })
+  afterEach(() => {
+    closeCaches()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** the file of the current run (the run files are in caches-lsm) */
+  const runFile = (run = getCacheRun()) => path.join(dir, "caches-lsm", `run-${run}.sqlite`)
+  /** the current run's stored values */
+  const stored = () => {
+    persistCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(runFile(), { readOnly: true })
+    const rows = db.prepare("SELECT key, value FROM cache").all() as {
+      key: string
+      value: Uint8Array
+    }[]
+    db.close()
+    return Object.fromEntries(rows.map((row) => [row.key, Buffer.from(row.value)]))
+  }
+  /** commits the run and starts the next one in a new connection; returns the committed run */
+  const nextRun = async () => {
+    const run = getCacheRun()
+    await commitCacheRun()
+    closeCaches()
+    setCacheRoot(dir)
+    startCacheRun()
+    return run
+  }
+  // an AST-like value of a few KB that compresses well
+  const ast = (n: number) => ({
+    type: "root",
+    children: Array.from({ length: n }, (_, i) => ({
+      type: "paragraph",
+      children: [{ type: "text", value: `paragraph ${i} of a post` }],
+      position: { start: { line: i, column: 1 }, end: { line: i, column: 30 } },
+    })),
+    date: new Date(0),
+    bytes: Buffer.from("abc"),
+  })
+
+  it("stores large values compressed and small ones as they are, and reads both back", async () => {
+    const cache = getCache("plugin")
+    await cache.set("large", ast(100))
+    await cache.set("small", { n: 1 })
+    const rows = stored()
+    expect(rows.large[0]).toBe(0xc1)
+    expect(rows.small[0]).not.toBe(0xc1)
+    const encoded = encodeReused(createSelfContainedNodeCodec(), ast(100)).length
+    expect(rows.large.length).toBeLessThan(encoded / 2)
+    await nextRun()
+    expect(await getCache("plugin").get("large")).toEqual(ast(100))
+    expect(await getCache("plugin").get("small")).toEqual({ n: 1 })
+  })
+
+  it("reads values an earlier version wrote uncompressed", async () => {
+    // (a run file of an earlier version: every value encoded, none compressed)
+    await getCache("plugin").set("small", { n: 1 })
+    const committed = await nextRun()
+    closeCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(runFile(committed))
+    db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)").run(
+      "plugin",
+      "before",
+      Buffer.from(encodeReused(createSelfContainedNodeCodec(), ast(100))),
+    )
+    db.close()
+    setCacheRoot(dir)
+    startCacheRun()
+    expect(await getCache("plugin").get("before")).toEqual(ast(100))
+    // (rewritten compressed)
+    await getCache("plugin").set("before", ast(100))
+    expect(stored().before[0]).toBe(0xc1)
+    await nextRun()
+    expect(await getCache("plugin").get("before")).toEqual(ast(100))
+  })
+
+  it("keeps a value that does not compress as it is", async () => {
+    const random = crypto.getRandomValues(new Uint8Array(8192))
+    await getCache("plugin").set("random", random)
+    expect(stored().random[0]).not.toBe(0xc1)
+    await nextRun()
+    expect(await getCache("plugin").get("random")).toEqual(random)
+  })
+
+  it("reads a damaged compressed value as a miss", async () => {
+    await getCache("plugin").set("large", ast(100))
+    const value = stored().large
+    const committed = await nextRun()
+    closeCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(runFile(committed))
+    db.prepare("UPDATE cache SET value = ? WHERE key = 'large'").run(value.subarray(0, 40))
+    db.close()
+    setCacheRoot(dir)
+    startCacheRun()
+    expect(await getCache("plugin").get("large")).toBeUndefined()
+  })
 })
 
 describe("the plugin cache's decoder on Bun (msgpackr's no-eval build)", () => {

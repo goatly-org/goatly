@@ -9,6 +9,7 @@ import {
   applyTrailingSlashOption,
   generateComponentChunkName,
   segmentLength,
+  segmentLengthUnit,
   slash,
   tooLongSegmentsInPath,
   truncatePath,
@@ -480,10 +481,9 @@ export function createPage(
   const tooLong = tooLongSegmentsInPath(pagePath)
   if (tooLong.length > 0) {
     const truncated = truncatePath(pagePath)
-    const unit = process.platform === "darwin" ? "characters" : "bytes"
     const lengths = tooLong.map(segmentLength).join(", ")
     reporter.warn(
-      `Page path too long for a file name (${tooLong.length === 1 ? "segment" : "segments"} of ${lengths} ${unit}, max. 255): "${pagePath}" is shortened to "${truncated}"`,
+      `Page path too long for a file name (${tooLong.length === 1 ? "segment" : "segments"} of ${lengths} ${segmentLengthUnit}, max. 255): "${pagePath}" is shortened to "${truncated}"`,
     )
     pagePath = truncated
   }

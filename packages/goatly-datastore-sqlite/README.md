@@ -39,11 +39,11 @@ At 200k posts (about 600k nodes, in an earlier run with older code) the benchmar
 546 s cold and 64 s warm (one run each), with 3.4 GB peak memory. With 100k posts on Node its
 cold and warm builds were 3–5% slower than the logfile store's on average (within the spread
 between rounds) and its build with one post edited 22% slower (19–24% per round), with 17–32% more
-peak PSS (see "Large sites" in the main README).
+peak PSS (see [Choosing a node datastore](../../docs/datastores.md)).
 
 The built-in logfile store does the same with nodes in an append-only file read through the page
 cache, with builds as fast or faster (with 100k posts, 18% less time with one post edited) and no
-database. The stores are compared in the [root README](../../README.md#large-sites-100k-pages).
+database. The stores are compared in [Choosing a node datastore](../../docs/datastores.md).
 
 ## Things to know
 

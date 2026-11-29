@@ -14,6 +14,7 @@ import {
   stopProcess,
   useRedactScript,
   waitForOutput,
+  removeSite,
 } from "./e2e-helpers"
 
 /**
@@ -104,7 +105,7 @@ console.log(JSON.stringify(out))
 `
   let out: Record<string, string>
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-redact-metadata-"))
-  afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  afterAll(() => removeSite(tmp))
   beforeAll(() => {
     const script = path.join(tmp, "render.mjs")
     fs.writeFileSync(script, SCRIPT)
@@ -500,7 +501,7 @@ describe("e2e: document metadata with Redact", () => {
     })
   })
   afterAll(() => {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) removeSite(dir)
   })
 
   it("puts the metadata of components into <head> in the static HTML", () => {
@@ -1058,11 +1059,13 @@ export default { renderer: redact() }
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
       fs.writeFileSync(path.join(dir, file), content)
     }
-    const install = spawnSync(
-      "npm",
-      ["install", "--no-audit", "--no-fund", "--legacy-peer-deps", "--prefer-offline"],
-      { cwd: dir, encoding: "utf8", timeout: 180_000 },
-    )
+    const npmArgs = ["install", "--no-audit", "--no-fund", "--legacy-peer-deps", "--prefer-offline"]
+    const npmOptions = { cwd: dir, encoding: "utf8", timeout: 180_000 } as const
+    // on Windows npm is npm.cmd, which Node only runs through a shell (the arguments are plain words)
+    const install =
+      process.platform === "win32"
+        ? spawnSync(`npm ${npmArgs.join(" ")}`, { ...npmOptions, shell: true })
+        : spawnSync("npm", npmArgs, npmOptions)
     if (install.status !== 0) {
       const output = `${install.stdout}${install.stderr}${install.error ?? ""}`
       // only without the network (npm's cache did not have the packages either)
@@ -1073,8 +1076,9 @@ export default { renderer: redact() }
       throw new Error(`npm install failed:\n${output}`)
     }
     // the workspace packages (after npm install, which would remove them)
-    fs.symlinkSync(coreDir, path.join(dir, "node_modules/gatsby"), "dir")
-    fs.symlinkSync(pkgDir, path.join(dir, "node_modules/goatly-redact"), "dir")
+    // (junctions on Windows, which need no symlink privilege; the type is ignored elsewhere)
+    fs.symlinkSync(coreDir, path.join(dir, "node_modules/gatsby"), "junction")
+    fs.symlinkSync(pkgDir, path.join(dir, "node_modules/goatly-redact"), "junction")
     installed = true
     execFileSync(process.execPath, [bin, "build"], {
       cwd: dir,
@@ -1092,7 +1096,7 @@ export default { renderer: redact() }
   afterAll(async () => {
     await browser?.close()
     await stopProcess(server)
-    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) removeSite(dir)
   })
 
   it("puts Helmet's tags into <head> in the static HTML", (ctx) => {

@@ -4,6 +4,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
+import { removeSite } from "./e2e-helpers"
 
 /**
  * The WASM data side of the page queries (src/node/wasm-data, the default): a site like
@@ -94,7 +95,7 @@ export const sourceNodes = ({ actions, createNodeId, createContentDigest }) => {
 `
 
 const sites: string[] = []
-function createSite(cacheLayout?: "partitioned"): string {
+function createSite(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-wasm-data-"))
   sites.push(dir)
   fs.symlinkSync(
@@ -109,13 +110,13 @@ function createSite(cacheLayout?: "partitioned"): string {
   )
   fs.writeFileSync(
     path.join(dir, "gatsby-config.mjs"),
-    `export default { siteMetadata: { title: "Benchmark", siteUrl: "https://example.com" }${cacheLayout ? `, cacheLayout: ${JSON.stringify(cacheLayout)}` : ""} }\n`,
+    `export default { siteMetadata: { title: "Benchmark", siteUrl: "https://example.com" } }\n`,
   )
   fs.writeFileSync(path.join(dir, "gatsby-node.mjs"), gatsbyNode)
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeSite(dir)
 })
 
 function cleanEnv(): NodeJS.ProcessEnv {
@@ -187,13 +188,8 @@ function expectSameOutput(a: string, b: string) {
 
 /** the r/n/c of every page in the query state (what the next build classifies pages by) */
 function queryState(dir: string) {
-  // (the partitioned layout: a directory of partition files)
-  const partitioned = path.join(dir, ".cache/data/query-state")
-  const state = (
-    fs.existsSync(partitioned)
-      ? readPartitionedQueryState(partitioned)
-      : JSON.parse(fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"))
-  ) as { pages: Record<string, { r: string; n: string[]; c: string[] }> }
+  const state = readPartitionedQueryState(path.join(dir, ".cache/data/query-state"))
+  if (!state) throw new Error(`${dir}: no readable query state in .cache/data/query-state`)
   return Object.fromEntries(
     Object.entries(state.pages).map(([page, { r, n, c }]) => [page, { r, n, c }]),
   )
@@ -289,18 +285,16 @@ describe.skipIf(!fs.existsSync(wasmFile))("the WASM data side", () => {
     expectSameOutput(wasm, js)
   }, 600_000)
 
-  // the partitioned cache layout: the nodes are in segment files (a new one per run, compacted
-  // ones deleted by persist()); the host reads them through descriptors opened with the image
-  it("reads the segment files of the partitioned layout, also after a persist() compacted them", () => {
-    const js = createSite("partitioned")
-    const wasm = createSite("partitioned")
+  // the nodes are in segment files (a new one per run, compacted ones deleted by persist()); the
+  // host reads them through descriptors opened with the image
+  it("reads the segment files, also after a persist() compacted them", () => {
+    const js = createSite()
+    const wasm = createSite()
     const segmentFiles = (dir: string) =>
       fs.readdirSync(path.join(dir, ".cache/data/logfile")).filter((f) => f.startsWith("segment-"))
     const segmentsRead = (out: string, where: string) =>
       Number(
-        new RegExp(`wasm-data: reading (\\d+) (?:segment files|file) \\([^)]*${where}\\)`).exec(
-          out,
-        )?.[1],
+        new RegExp(`wasm-data: reading (\\d+) segment files? \\([^)]*${where}\\)`).exec(out)?.[1],
       )
     const jsOut = build(js, { GOATLY_WASM_DATA: "0" }, { clean: true })
     expect(jsOut).not.toMatch(/pages in WASM/)

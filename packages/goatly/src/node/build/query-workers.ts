@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import fs from "node:fs"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
+import { createJobV2, isReportedJobError } from "../actions/jobs"
 import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
@@ -26,6 +27,7 @@ import {
 } from "../utils/memory"
 import type {
   FromWorker,
+  JobReply,
   QueryError,
   QueryRecord,
   QueryWorkerData,
@@ -387,6 +389,43 @@ export function createQueryWorkers(
     return s.worker.terminate()
   }
 
+  /**
+   * Runs a job a worker created (like Gatsby's worker-messaging): with the main thread's jobs –
+   * deduplicated across workers, one concurrency limit – and the build waits for it before it
+   * records the queries as done, also when the worker is gone by then (the job keeps running)
+   */
+  const runJob = (slot: Slot, msg: Extract<FromWorker, { type: "job" }>) => {
+    const answer = (reply: JobReply) => {
+      if (slot.dead) return
+      try {
+        slot.worker.postMessage(reply)
+      } catch (e) {
+        // (e.g. a result that can't be cloned)
+        if (reply.type === "job-done") answer(failed(e))
+      }
+    }
+    const failed = (e: unknown): JobReply => ({
+      type: "job-failed",
+      jobId: msg.jobId,
+      message: e instanceof Error ? e.message : String(e),
+      stack: e instanceof Error ? e.stack : undefined,
+      reported: isReportedJobError(e),
+    })
+    let run: Promise<unknown>
+    // (synchronously: the job is pending before the worker's next message is handled – its reply
+    // to the batch that created the job)
+    try {
+      run = createJobV2(msg.job, msg.plugin)
+    } catch (e) {
+      run = Promise.reject(e)
+    }
+    // (the worker surfaces a failure createJobV2 didn't report: see JobReply)
+    run.then(
+      (result) => answer({ type: "job-done", jobId: msg.jobId, result }),
+      (e) => answer(failed(e)),
+    )
+  }
+
   /** `startBudgetMb`: its budget in the adaptive pool */
   function spawn(id: number, rung: number, startBudgetMb?: number): Slot {
     const limitMb = workerLimitMb(heap, rung)
@@ -436,6 +475,8 @@ export function createQueryWorkers(
     // (before die(): a replacement must not get the shared memory a worker left in a call)
     if (wasm) worker.on("exit", () => options.wasm!.exited(wasm))
     worker.on("message", (msg: FromWorker) => {
+      // (also a dead worker's: the job runs – its pages run again elsewhere and share it)
+      if (msg.type === "job") return runJob(slot, msg)
       if (slot.dead) return
       if (msg.type === "ready") {
         slot.ready = true

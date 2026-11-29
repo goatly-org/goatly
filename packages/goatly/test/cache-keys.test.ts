@@ -5,26 +5,50 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   closeCaches,
+  commitCacheRun,
   getCache,
   persistCaches,
   releaseCaches,
   setCacheRoot,
+  startCacheRun,
 } from "../src/node/cache"
 
 const require = createRequire(import.meta.url)
 
-/** the rows of caches.sqlite, read with a connection of its own */
+/**
+ * The entries of the plugin cache's run files, read with connections of their own: of the files
+ * the manifest lists, newest first (a tombstone hides the entry in older files).
+ */
 function readRows(dir: string): Array<{ name: string; key: unknown; type: string }> {
   const { DatabaseSync } = require("node:sqlite")
-  const db = new DatabaseSync(path.join(dir, "caches.sqlite"), { readOnly: true })
-  try {
-    return db
-      .prepare("SELECT name, key, typeof(key) AS type FROM cache ORDER BY name, key")
-      .all()
-      .map((row: any) => ({ ...row }))
-  } finally {
-    db.close()
+  const lsm = path.join(dir, "caches-lsm")
+  const query = <T>(file: string, sql: string): T[] => {
+    const db = new DatabaseSync(path.join(lsm, file), { readOnly: true })
+    try {
+      return db
+        .prepare(sql)
+        .all()
+        .map((row: any) => ({ ...row }))
+    } finally {
+      db.close()
+    }
   }
+  const files = query<{ file: string }>("meta.sqlite", "SELECT file FROM files ORDER BY run DESC")
+  const seen = new Map<string, { name: string; key: unknown; type: string } | null>()
+  for (const { file } of files) {
+    if (!fs.existsSync(path.join(lsm, file))) continue
+    for (const row of query<{ name: string; key: unknown; type: string; tombstone: number }>(
+      file,
+      "SELECT name, key, typeof(key) AS type, tombstone FROM cache",
+    )) {
+      const id = `${row.name}\0${String(row.key)}`
+      if (!seen.has(id))
+        seen.set(id, row.tombstone ? null : { name: row.name, key: row.key, type: row.type })
+    }
+  }
+  return [...seen.values()]
+    .filter((row) => row !== null)
+    .sort((a, b) => `${a.name}\0${a.key}`.localeCompare(`${b.name}\0${b.key}`))
 }
 
 describe("plugin cache keys", () => {
@@ -32,11 +56,20 @@ describe("plugin cache keys", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cache-keys-"))
     setCacheRoot(dir)
+    startCacheRun()
   })
   afterEach(() => {
     closeCaches()
     fs.rmSync(dir, { recursive: true, force: true })
   })
+
+  /** commits the run and closes the caches: the next run (or a query worker) */
+  const nextRun = async () => {
+    await commitCacheRun()
+    closeCaches()
+    setCacheRoot(dir)
+    startCacheRun()
+  }
 
   it("a number is the same key as its string form, also after a reopen", async () => {
     const a = getCache("plugin-a")
@@ -61,8 +94,7 @@ describe("plugin cache keys", () => {
       { name: "plugin-a", key: "42", type: "text" },
     ])
     // the next run (or a query worker)
-    closeCaches()
-    setCacheRoot(dir)
+    await nextRun()
     const next = getCache("plugin-a")
     expect(await next.get(1)).toBe("str")
     expect(await next.get("1")).toBe("str")
@@ -72,8 +104,7 @@ describe("plugin cache keys", () => {
     await next.del("1.5")
     expect(await next.get("42")).toBeUndefined()
     expect(await next.get(1.5)).toBeUndefined()
-    closeCaches()
-    setCacheRoot(dir)
+    await nextRun()
     expect(await getCache("plugin-a").get("42")).toBeUndefined()
     expect(await getCache("plugin-a").get(1.5)).toBeUndefined()
     expect(await getCache("plugin-a").get(1)).toBe("str")
@@ -131,9 +162,7 @@ describe("plugin cache keys", () => {
     expect(await b.get("undefined")).toBeUndefined()
     expect(await b.get("null")).toBeUndefined()
     expect(await b.get("key")).toBe("kept")
-    persistCaches()
-    closeCaches()
-    setCacheRoot(dir)
+    await nextRun()
     const next = getCache("plugin-a")
     expect(await next.get("before")).toBe(1)
     expect(await next.get("after")).toEqual({ html: "<p>2</p>" })

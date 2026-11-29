@@ -49,6 +49,11 @@ export interface ActivityInfo {
   share?: number
   /** parts: the last part of the parent */
   lastPart?: boolean
+  /**
+   * parts: when the part ran, as fractions (0–1) of the parent's time: [start, end]. Parts can
+   * overlap (e.g. HTML rendering while the page queries still run).
+   */
+  span?: [number, number]
 }
 
 export interface LogEntry {
@@ -73,6 +78,12 @@ export interface TimingSegment {
   label: string
   /** milliseconds */
   ms: number
+  /**
+   * when the segment ran: [start, end] in ms since the start of the timeline (a segment can run
+   * more than once). Segments that ran at the same time overlap. Without spans, the segments
+   * follow one another.
+   */
+  spans?: Array<[number, number]>
 }
 
 export interface ReporterTransport {
@@ -126,6 +137,8 @@ const LABELS: Record<LogLevel, (c: Colors) => string> = {
 /** Human readable output as printed by default (Gatsby style). */
 export function consoleTransport(options: ConsoleTransportOptions = {}): ReporterTransport {
   const colors: Colors = options.colors === undefined ? pc : pc.createColors(options.colors)
+  /** the parts of an activity printed so far, by the parent's id (until its last part) */
+  const pendingParts = new Map<string, LogEntry[]>()
   return {
     log(entry) {
       const silent = options.silent ?? !!process.env.GOATLY_SILENT
@@ -137,10 +150,27 @@ export function consoleTransport(options: ConsoleTransportOptions = {}): Reporte
       let text = entry.text
       if (entry.level === "error" && entry.error?.stack)
         text += `\n\n${colors.gray(entry.error.stack.split("\n").slice(1, 12).join("\n"))}`
-      // parts of an activity: below the parent's text, without a label
+      // parts of an activity: below the parent's text, without a label, each with its bar on the
+      // parent's timeline (laid out together once the last part is there)
       if (entry.activity?.parentId) {
-        const branch = colors.gray(entry.activity.lastPart ? PART_LAST : PART_BRANCH)
-        return void out.write(`${PART_INDENT}${branch}${text}\n`)
+        const parentId = entry.activity.parentId
+        const parts = pendingParts.get(parentId) ?? []
+        parts.push(entry)
+        if (!entry.activity.lastPart) return void pendingParts.set(parentId, parts)
+        pendingParts.delete(parentId)
+        const withSpans = parts.filter((p) => p.activity!.span)
+        const bars = layoutBars(
+          withSpans.map((p) => [p.activity!.span!]),
+          PART_BAR_WIDTH,
+        )
+        let lines = ""
+        for (const part of parts) {
+          const i = withSpans.indexOf(part)
+          const branch = colors.gray(part.activity!.lastPart ? PART_LAST : PART_BRANCH)
+          const bar = i >= 0 ? `${drawBar(bars[i]!, PART_BAR_WIDTH, colors, "cyan")} ` : ""
+          lines += `${PART_INDENT}${branch}${bar}${part.text}\n`
+        }
+        return void out.write(lines)
       }
       if (entry.breakdown)
         text = formatTimingBreakdown(entry.breakdown.segments, {
@@ -170,6 +200,61 @@ const SEGMENT_COLORS: Array<keyof Colors> = [
 ]
 const BAR = "█"
 const TRACK = "-"
+/** characters of the timeline of an activity's parts */
+const PART_BAR_WIDTH = 20
+
+/** cells [from, to) of one bar */
+export type BarCells = [number, number]
+
+/**
+ * Lays out bars on a timeline of `width` cells. Each row has one or more spans ([start, end] as
+ * fractions of the timeline, 0–1). A span with time gets at least one cell, and two spans share
+ * cells only if they overlap in time: one that starts when (or after) another ended is drawn
+ * after it, also when rounding would put them in the same cell.
+ */
+export function layoutBars(rows: Array<Array<[number, number]>>, width: number): BarCells[][] {
+  const clamp = (x: number) => Math.min(1, Math.max(0, x))
+  const spans = rows.flatMap((row, r) =>
+    row.map(([s, e]) => {
+      const start = clamp(s)
+      const end = Math.max(start, clamp(e))
+      return { r, start, end, from: Math.round(start * width), to: Math.round(end * width) }
+    }),
+  )
+  // (`b` runs after `a`: it starts once `a` ended, up to rounding errors of the fractions)
+  const after = (b: (typeof spans)[number], a: (typeof spans)[number]) =>
+    a !== b && a.end > a.start && b.start >= a.end - 1e-9
+  const order = [...spans].sort((a, b) => a.start - b.start || a.end - b.end)
+  // forward: at least a cell each, behind the spans that ended before
+  for (const span of order) {
+    for (const a of order) if (after(span, a)) span.from = Math.max(span.from, a.to)
+    span.to = Math.max(span.to, span.from + (span.end > span.start ? 1 : 0))
+  }
+  // backward: within the timeline, before the spans that start after
+  for (const span of order.toReversed()) {
+    let limit = width
+    for (const b of order) if (after(b, span)) limit = Math.min(limit, b.from)
+    span.to = Math.min(span.to, limit)
+    span.from = Math.max(0, Math.min(span.from, span.to - (span.end > span.start ? 1 : 0)))
+  }
+  return rows.map((_, r) => spans.filter((s) => s.r === r).map((s): BarCells => [s.from, s.to]))
+}
+
+/** a row of a timeline: `-----██████---------` (the bars' cells in `color`) */
+function drawBar(bars: BarCells[], width: number, colors: Colors, color: keyof Colors): string {
+  const filled = Array.from({ length: width }, () => false)
+  for (const [from, to] of bars) for (let c = from; c < to; c++) filled[c] = true
+  const paint = colors[color] as (s: string) => string
+  let out = ""
+  for (let c = 0; c < width;) {
+    let n = c
+    while (n < width && filled[n] === filled[c]) n++
+    const run = (filled[c] ? BAR : TRACK).repeat(n - c)
+    out += filled[c] ? paint(run) : colors.gray(run)
+    c = n
+  }
+  return out
+}
 
 export interface TimingBreakdownFormatOptions {
   /** characters of the timeline (default: 40) */
@@ -182,8 +267,8 @@ export interface TimingBreakdownFormatOptions {
 
 /**
  * The breakdown of a line's time as a Gantt chart: one row per segment (as a tree below the line,
- * like the parts of an activity) with its time, its share and its bar on a timeline. The segments
- * follow one another, each bar starts where the previous one ended:
+ * like the parts of an activity) with its time, its share and its bars on a timeline. Without
+ * `spans`, the segments follow one another, each bar starts where the previous one ended:
  *
  * ```
  * Done building 120 pages in 4.21s
@@ -193,7 +278,8 @@ export interface TimingBreakdownFormatOptions {
  *         └─ save caches and state  0.050s  <1%  ---------------------------------------█
  * ```
  *
- * A segment with time gets at least one cell; segments without time are dimmed.
+ * With `spans`, segments that ran at the same time overlap (their shares then add up to more than
+ * 100%). A segment with time gets at least one cell; segments without time are dimmed.
  */
 export function formatTimingBreakdown(
   segments: TimingSegment[],
@@ -202,7 +288,16 @@ export function formatTimingBreakdown(
   const colors: Colors =
     typeof options.colors === "object" ? options.colors : pc.createColors(!!options.colors)
   const width = Math.max(1, options.width ?? 40)
-  const total = segments.reduce((sum, s) => sum + Math.max(0, s.ms), 0)
+  // when each segment ran (ms since the start): as given, or one after another
+  let elapsed = 0
+  const timed = segments.some((s) => s.spans)
+  const spans = segments.map((s): Array<[number, number]> => {
+    if (timed) return (s.spans ?? []).filter(([a, b]) => b > a)
+    const ms = Math.max(0, s.ms)
+    elapsed += ms
+    return ms > 0 ? [[elapsed - ms, elapsed]] : []
+  })
+  const total = Math.max(0, ...spans.flat().map(([, end]) => end))
   const labelWidth = Math.max(...segments.map((s) => s.label.length), 0)
   const times = segments.map((s) => `${(s.ms / 1000).toFixed(3)}s`)
   const timeWidth = Math.max(...times.map((t) => t.length), 0)
@@ -212,24 +307,17 @@ export function formatTimingBreakdown(
     return percent > 0 && percent < 0.5 ? "<1%" : `${Math.round(percent)}%`
   })
   const shareWidth = Math.max(...shares.map((s) => s.length), 0)
-  const cell = (ms: number) => (total > 0 ? Math.round((ms / total) * width) : 0)
-  let elapsed = 0
+  const bars = layoutBars(
+    spans.map((row) =>
+      total > 0 ? row.map(([a, b]): [number, number] => [a / total, b / total]) : [],
+    ),
+    width,
+  )
   const rows = segments.map((s, i) => {
-    const ms = Math.max(0, s.ms)
-    let from = cell(elapsed)
-    let to = cell(elapsed + ms)
-    elapsed += ms
-    if (ms > 0 && to === from) {
-      // too short for a cell of its own: still visible
-      if (to < width) to++
-      else from--
-    }
-    const color = colors[SEGMENT_COLORS[i % SEGMENT_COLORS.length]!] as (s: string) => string
-    const track = (n: number) => (n > 0 ? colors.gray(TRACK.repeat(n)) : "")
-    const timeline = `${track(from)}${color(BAR.repeat(to - from))}${track(width - to)}`
+    const timeline = drawBar(bars[i]!, width, colors, SEGMENT_COLORS[i % SEGMENT_COLORS.length]!)
     const text = `${s.label.padEnd(labelWidth)}  ${times[i]!.padStart(timeWidth)}  ${shares[i]!.padStart(shareWidth)}`
     const branch = colors.gray(i === segments.length - 1 ? PART_LAST : PART_BRANCH)
-    return `${branch}${ms > 0 ? text : colors.dim(text)}  ${timeline}`
+    return `${branch}${s.ms > 0 ? text : colors.dim(text)}  ${timeline}`
   })
   return [options.title ?? "timing breakdown", ...rows].join(`\n${PART_INDENT}`)
 }

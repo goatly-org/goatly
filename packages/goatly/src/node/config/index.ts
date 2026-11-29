@@ -6,7 +6,6 @@ import type { NormalizedConfig } from "../types"
 import { reporter } from "../reporter"
 import { validateRendererConfig } from "../renderer"
 import { normalizeNotFoundPagesOption } from "./not-found-pages"
-import { resolveCacheLayout, validateCacheLayout } from "../cache-layout"
 import { unknownReactCompilerKeys, validateReactCompilerConfig } from "../vite/react-compiler"
 
 export async function loadConfigFile(
@@ -72,7 +71,6 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "gatsbyModuleAlias",
     "gqlTada",
     "notFoundPages",
-    "cacheLayout",
     "reactCompiler",
     "prefetch",
   ])
@@ -93,8 +91,6 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     reporter.warn(
       `Unknown key "${key}" in the reactCompiler option of gatsby-config. It will be ignored.`,
     )
-  const cacheLayoutProblems = validateCacheLayout(raw.cacheLayout)
-  if (cacheLayoutProblems.length) reporter.panic(cacheLayoutProblems.join("\n"))
   if (raw.plugins !== undefined && !Array.isArray(raw.plugins)) {
     reporter.panic(`"plugins" in gatsby-config must be an array`)
   }
@@ -166,8 +162,6 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     mapping: raw.mapping ?? {},
     headers: raw.headers ?? [],
     notFoundPages: raw.notFoundPages == null ? undefined : notFound.scopes,
-    // (the effective layout: GOATLY_CACHE_LAYOUT takes precedence)
-    cacheLayout: resolveCacheLayout(raw.cacheLayout),
   }
 }
 

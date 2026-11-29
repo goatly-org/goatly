@@ -59,9 +59,10 @@ describe("resolveStoreInput", () => {
     expect(hit.mtimeMs).toBeGreaterThanOrEqual(index)
   })
 
-  it("finds the store of its index, index-log and data files", () => {
+  it("finds the store of its index, index log and segment files", () => {
     const expected = [logfile(site.dir, path.join(site.site, ".cache"))]
-    for (const name of ["index", "index-log", `data-${site.dataId}`])
+    const log = fs.readdirSync(site.dir).find((f) => f.startsWith("index-log-"))!
+    for (const name of ["index", log, site.segment])
       expect(resolveStoreInput(path.join(site.dir, name)), name).toEqual(expected)
   })
 
@@ -71,14 +72,14 @@ describe("resolveStoreInput", () => {
     expect(resolveStoreInput(path.join(made.dir, "index"))).toEqual([logfile(made.dir, null)])
   })
 
-  it("finds a store that was never persisted (data files and an index log, no index)", () => {
+  it("finds a store that was never persisted (segment files and an index log, no index)", () => {
     const dir = fresh("never")
     fs.mkdirSync(dir)
-    fs.writeFileSync(path.join(dir, "data-abc-12345678"), "x")
-    fs.writeFileSync(path.join(dir, "index-log"), "GOATLYLOGD")
+    fs.writeFileSync(path.join(dir, "segment-abc-12345678"), "x")
+    fs.writeFileSync(path.join(dir, "index-log-000001-abc-12345678"), "GOATLYSEGD")
     expect(resolveStoreInput(dir)).toEqual([logfile(dir, null)])
-    // (data files alone, or an index that is not one, are not a store)
-    fs.rmSync(path.join(dir, "index-log"))
+    // (segment files alone, or an index that is not one, are not a store)
+    fs.rmSync(path.join(dir, "index-log-000001-abc-12345678"))
     fs.writeFileSync(path.join(dir, "index"), "not an index")
     expect(openError(() => resolveStoreInput(dir)).code).toBe("NOT_A_STORE")
   })
@@ -110,10 +111,10 @@ describe("resolveStoreInput", () => {
     }
   })
 
-  it("tells a data file by its name first, whatever its first bytes", () => {
+  it("tells a segment file by its name first, whatever its first bytes", () => {
     const dir = fresh("data-magic")
     fs.cpSync(site.dir, dir, { recursive: true })
-    const data = path.join(dir, `data-${site.dataId}`)
+    const data = path.join(dir, site.segment)
     // (a first record's length of 35615 starts with gzip's magic)
     const bytes = fs.readFileSync(data)
     bytes.set([0x1f, 0x8b, 0, 0])
@@ -159,10 +160,12 @@ describe("resolveStoreInput", () => {
     expect(openError(() => pickStore(resolveStoreInput(other))).code).toBe("SQLITE")
   })
 
-  it("refuses the plugin cache (caches.sqlite)", () => {
-    const error = openError(() => resolveStoreInput(path.join(site.cache, "caches.sqlite")))
-    expect(error.code).toBe("NOT_A_STORE")
-    expect(error.message).toMatch(/plugin cache \(caches\.sqlite\), not the node store/)
+  it("refuses the plugin cache (caches-lsm)", () => {
+    for (const file of ["meta.sqlite", "run-1.sqlite"]) {
+      const error = openError(() => resolveStoreInput(path.join(site.cache, "caches-lsm", file)))
+      expect(error.code).toBe("NOT_A_STORE")
+      expect(error.message).toMatch(/plugin cache \(caches-lsm\), not the node store/)
+    }
   })
 
   it("says when a .cache holds no node store", () => {

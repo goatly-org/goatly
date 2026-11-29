@@ -3,7 +3,13 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
-export { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+export {
+  chromium,
+  newPage,
+  stopProcess,
+  waitForOutput,
+  removeSite,
+} from "../../goatly/test/e2e-helpers"
 
 /** this package */
 export const pkgDir = path.resolve(import.meta.dirname, "..")

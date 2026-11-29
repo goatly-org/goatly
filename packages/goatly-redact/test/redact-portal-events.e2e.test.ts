@@ -13,6 +13,7 @@ import {
   stopProcess,
   useRedactScript,
   waitForOutput,
+  removeSite,
 } from "./e2e-helpers"
 import { patchRedactFile } from "../src/redact-patches"
 import { patches } from "../src/redact-patches/portal-events"
@@ -568,7 +569,7 @@ console.log(JSON.stringify({ patched, createPortal: typeof createPortal, createR
         createRoot: "function",
       })
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
+      removeSite(tmp)
     }
   })
 })
@@ -589,7 +590,7 @@ describe("e2e: events in portals with Redact (goatly's patch)", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   it("server-renders the page without the portals (like React)", () => {

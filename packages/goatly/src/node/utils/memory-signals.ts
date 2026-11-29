@@ -465,7 +465,8 @@ function createSampler(options: MemorySamplerOptions, poll: boolean): MemorySamp
  * A sampler of the memory this process may still use (see MemorySample). Linux: the cgroup levels
  * are found once, their files read on every sample – the lowest of MemAvailable and each level's
  * headroom (limit − usage, page cache counted as free). macOS: `vm_stat` every second in the
- * background (close() stops it). Elsewhere: os.freemem(). GOATLY_TEST_MEMORY (tests, every
+ * background (close() stops it). Elsewhere (Windows): os.freemem() only – no pressure, commit
+ * charge or job-object limit is read there. GOATLY_TEST_MEMORY (tests, every
  * OS): a capacity by pages queried, see parseTestMemory.
  */
 export function createMemorySampler(options: MemorySamplerOptions = {}): MemorySampler {

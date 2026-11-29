@@ -1,5 +1,5 @@
 /**
- * A node record in the data file (little endian):
+ * A node record in a segment file (little endian):
  *
  * | offset | size | content                                  |
  * | -----: | ---- | ---------------------------------------- |

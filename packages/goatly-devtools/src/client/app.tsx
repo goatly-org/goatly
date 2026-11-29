@@ -279,7 +279,7 @@ function Main({
         {liveState && !offline && (
           <span
             className="muted wide-only"
-            title={`version ${liveState.stamp.version ?? "–"}, data ${liveState.stamp.dataId ?? "–"}`}
+            title={`version ${liveState.stamp.version ?? "–"}, snapshot ${liveState.stamp.snapshotId ?? "–"}`}
           >
             changed {time(liveState.changedAt)}
           </span>

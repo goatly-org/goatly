@@ -13,7 +13,7 @@ import {
   isGatsbyPackage,
   packageManagerFromUserAgent,
 } from "../src/node/info"
-import { applyDockerOption, suggestCommand, unknownOptions } from "../src/cli/index"
+import { suggestCommand, unknownOptions } from "../src/cli/index"
 
 const dirs: string[] = []
 function tempSite(files: Record<string, string>) {
@@ -131,19 +131,6 @@ describe("cli diagnostics", () => {
     expect(suggestCommand("devlop")).toBe("develop")
     expect(suggestCommand("Serve")).toBe("serve")
     expect(suggestCommand("deploy-to-mars")).toBeUndefined()
-  })
-
-  it("build --docker uses the partitioned cache layout, other commands ignore it", () => {
-    const env: NodeJS.ProcessEnv = { GOATLY_CACHE_LAYOUT: "single" }
-    expect(applyDockerOption("build", { docker: true }, env)).toBeUndefined()
-    expect(env.GOATLY_CACHE_LAYOUT).toBe("partitioned")
-    const other: NodeJS.ProcessEnv = {}
-    expect(applyDockerOption("develop", { docker: true }, other)).toMatch(/only applies to "build"/)
-    expect(other.GOATLY_CACHE_LAYOUT).toBeUndefined()
-    const none: NodeJS.ProcessEnv = {}
-    expect(applyDockerOption("build", {}, none)).toBeUndefined()
-    expect(none).toEqual({})
-    expect(unknownOptions({ docker: true })).toEqual([])
   })
 
   it("lists undeclared options", () => {

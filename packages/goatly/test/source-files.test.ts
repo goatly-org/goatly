@@ -59,12 +59,25 @@ describe("nodeModulesPluginDirs", () => {
       fs.symlinkSync(store, path.join(tmp, "node_modules/gatsby-plugin-a"), "dir")
       fs.symlinkSync(store, path.join(tmp, "plugins/local-link"), "dir")
       freshState([
-        { name: "a", resolve: slash(path.join(tmp, "node_modules/gatsby-plugin-a")) },
-        { name: "local-link", resolve: slash(path.join(tmp, "plugins/local-link")) },
+        {
+          name: "a",
+          resolve: slash(path.join(tmp, "node_modules/gatsby-plugin-a")),
+        },
+        {
+          name: "local-link",
+          resolve: slash(path.join(tmp, "plugins/local-link")),
+        },
         { name: "site", resolve: slash(tmp) },
         { name: "internal", resolve: "internal-data-bridge" },
       ])
-      expect(nodeModulesPluginDirs()).toEqual([slash(store), slash(store)])
+      // (Windows: also the native real path, which expands 8.3 short names like RUNNER~1 in %TEMP%)
+      const forms = [
+        ...new Set([
+          slash(store),
+          ...(process.platform === "win32" ? [slash(fs.realpathSync.native(store))] : []),
+        ]),
+      ]
+      expect(nodeModulesPluginDirs()).toEqual([...forms, ...forms])
       // develop renders them through Vite and doesn't pre-bundle them
       expect(nodeModulesPluginNames()).toEqual(["a", "local-link"])
     } finally {

@@ -15,7 +15,7 @@ const transformerRemark = path.dirname(
 )
 
 function site() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-plugin-options-"))
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-plugin-options-")))
   const write = (file: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     fs.writeFileSync(path.join(dir, file), content)

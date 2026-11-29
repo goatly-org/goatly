@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput } from "./e2e-helpers"
+import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * `graphql()` documents (gql.tada's form) in a TypeScript site: compiled away in develop and build,
@@ -106,7 +106,7 @@ describe("e2e: graphql() documents and their generated types", () => {
   })
   afterAll(async () => {
     await stopProcess(child)
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeSite(dir)
   })
 
   it("compiles graphql() page and static queries in develop", async () => {
@@ -140,7 +140,8 @@ describe("e2e: graphql() documents and their generated types", () => {
   })
 
   it("type checks the site with them", () => {
-    const tsrs = path.resolve(pkgDir, "../../node_modules/.bin/tsrs")
+    // the package's bin script, run with node (on Windows node_modules/.bin only has .cmd/.ps1 shims)
+    const tsrs = path.resolve(pkgDir, "../../node_modules/tsrs/bin/tsrs")
     fs.writeFileSync(
       path.join(dir, "src/check.ts"),
       `import { graphql, useStaticQuery, type ResultOf } from "gatsby"
@@ -152,7 +153,11 @@ const wrong: string = ({} as ResultOf<typeof query>).allBook.nodes[0]!.pages!
 `,
     )
     try {
-      execFileSync(tsrs, ["--noEmit", "-p", "."], { cwd: dir, encoding: "utf8", stdio: "pipe" })
+      execFileSync(process.execPath, [tsrs, "--noEmit", "-p", "."], {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: "pipe",
+      })
     } catch (e: any) {
       throw new Error(`type errors:\n${e.stdout}${e.stderr}`, { cause: e })
     }

@@ -1,7 +1,7 @@
 //! goatly-data: the data side of goatly's page queries in WASM (see README.md and
 //! docs/architecture-wasm-data.md in the repository).
 //!
-//! The main thread builds a node store from the logfile datastore's data file (a projection of
+//! The main thread builds a node store from the logfile datastore's segment files (a projection of
 //! the fields the registered plans read; long strings stay on disk), builds the indexes the plans
 //! use and seals it in one shared memory. Every thread that runs page queries (the main thread, the
 //! query workers) attaches to that memory and runs a

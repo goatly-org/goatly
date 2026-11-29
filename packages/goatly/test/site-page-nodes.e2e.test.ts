@@ -4,7 +4,9 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput } from "./e2e-helpers"
+import { pipeStdio, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { slash } from "../src/node/utils/paths"
+import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
 /**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
@@ -125,7 +127,7 @@ function createSite(extra: Record<string, string> = {}): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeSite(dir)
 })
 
 /** env of the test run without settings that would change the build path */
@@ -187,7 +189,7 @@ function readTree(root: string): Record<string, string> {
   for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue
     const file = path.join(entry.parentPath, entry.name)
-    files[path.relative(root, file)] = fs.readFileSync(file, "utf8")
+    files[slash(path.relative(root, file))] = fs.readFileSync(file, "utf8")
   }
   return files
 }
@@ -305,9 +307,7 @@ describe("SitePage nodes in builds", () => {
     expect(lazy.map((b) => b.queries)).toEqual([PAGES, 0, 0, 0])
     // the nodes created after the node digests were taken (onPostBuild) are added to them: the
     // next build trusts them (it doesn't compare every node)
-    const state = JSON.parse(
-      fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"),
-    )
+    const state = readPartitionedQueryState(path.join(dir, ".cache/data/query-state"))!
     expect(state.generation).toEqual(expect.any(String))
     expect(state.nodes["SitePage /p1/"]).toBeDefined()
     expect(fs.readFileSync(path.join(dir, ".cache/data/nodes-generation"), "utf8")).toBe(
@@ -334,7 +334,7 @@ async function develop(dir: string, env: Record<string, string> = {}) {
   const port = await freePort()
   const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
     cwd: dir,
-    stdio: "pipe",
+    stdio: pipeStdio,
     env: { ...cleanEnv(), GOATLY_VERBOSE: "1", ...env },
   })
   let out = ""

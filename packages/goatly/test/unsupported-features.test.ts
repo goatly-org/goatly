@@ -9,6 +9,7 @@ import { compileFiles } from "../src/node/query/compile"
 import { buildSchema } from "../src/node/schema"
 import { reporter } from "../src/node/reporter"
 import { store } from "../src/node/redux"
+import { slash } from "../src/node/utils/paths"
 
 function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "goatly-unsupported-"))
@@ -206,7 +207,7 @@ describe("unsupported Gatsby features", () => {
     // the theme's plugins run before the theme
     expect(names.indexOf("helper")).toBeLessThan(names.indexOf("@scope/gatsby-theme-x"))
     expect(plugins.find((p) => p.name === "helper")!.resolve).toBe(
-      fs.realpathSync(path.join(dir, theme, "node_modules/helper")),
+      slash(fs.realpathSync(path.join(dir, theme, "node_modules/helper"))),
     )
     expect(plugins.find((p) => p.name === "@scope/gatsby-theme-x")!.isTheme).toBe(true)
     expect(siteMetadata).toEqual({ title: "site", lang: "de" })
@@ -350,7 +351,7 @@ module.exports = { plugins: [{ resolve: "gatsby-plugin-page-creator", options: {
       { resolve: "shared-plugin", parentDir: path.join(dir, "shared") },
     ])
     expect(shared.find((p) => p.name === "shared-plugin")!.resolve).toBe(
-      fs.realpathSync(path.join(dir, "shared/node_modules/shared-plugin")),
+      slash(fs.realpathSync(path.join(dir, "shared/node_modules/shared-plugin"))),
     )
   })
 

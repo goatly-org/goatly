@@ -4,7 +4,8 @@ import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
+import { createSelfContainedNodeCodec } from "../src/node/datastore/codec"
+import { removeSite } from "./e2e-helpers"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -109,6 +110,29 @@ const buildSite = (site: string, run: string, env: Record<string, string> = {}) 
     encoding: "utf8",
     env: { ...process.env, GOATLY_SILENT: "1", CACHE_PROBE_RUN: run, ...env },
   })
+/**
+ * The values of a key in the run files of runs that did not commit (the next start discards them:
+ * other processes never read them)
+ */
+const uncommittedValues = async (site: string, name: string, key: string) => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const lsm = path.join(site, ".cache/caches-lsm")
+  const meta = new DatabaseSync(path.join(lsm, "meta.sqlite"), { readOnly: true })
+  const files = meta.prepare("SELECT file FROM files WHERE committed = 0").all()
+  meta.close()
+  const codec = createSelfContainedNodeCodec()
+  return files.flatMap(({ file }: any) => {
+    const db = new DatabaseSync(path.join(lsm, file), { readOnly: true })
+    try {
+      return db
+        .prepare("SELECT value FROM cache WHERE name = ? AND key = ? AND tombstone = 0")
+        .all(name, key)
+        .map((row: any) => codec.unpack(Buffer.from(row.value as Uint8Array)))
+    } finally {
+      db.close()
+    }
+  })
+}
 const readTrace = (site: string, run: string) =>
   fs
     .readFileSync(path.join(site, "trace.jsonl"), "utf8")
@@ -127,7 +151,7 @@ describe("e2e: plugin cache lifecycle", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   const build = (run: string, env: Record<string, string> = {}) => buildSite(site, run, env)
@@ -158,10 +182,8 @@ describe("e2e: plugin cache lifecycle", () => {
     // persisted
     expect(() => build("3", { CACHE_PROBE_ITEMS: "1,2,3", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("3", "createPages").items).toEqual([1, 2, 3])
-    // (cache.ts committed since = 3 after 2 s, before the build failed)
-    setCacheRoot(path.join(site, ".cache"))
-    expect(await getCache("cache-probe").get("since")).toBe(3)
-    closeCaches()
+    // (cache.ts wrote since = 3 into the run's file after 2 s, before the build failed)
+    expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([3])
     // nothing to restore: the source plugin must not resume from since = 3
     build("4", { CACHE_PROBE_ITEMS: "1,2,3" })
     expect(entry("4", "onPluginInit").token).toBeUndefined()
@@ -185,10 +207,8 @@ describe("e2e: plugin cache lifecycle", () => {
     // fails before its nodes are persisted
     expect(() => build("8", { CACHE_PROBE_ITEMS: "1,2,3,4,5", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("8", "createPages").items).toEqual([1, 2, 3, 4, 5])
-    // (the write-behind committed since = 5 before the build failed)
-    setCacheRoot(path.join(site, ".cache"))
-    expect(await getCache("cache-probe").get("since")).toBe(5)
-    closeCaches()
+    // (the write-behind wrote since = 5 into the run's file before the build failed)
+    expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([5])
     // the nodes of build 7 are restored: the source plugin must resume from since = 3
     build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
     expect(entry("9", "createPages").items).toEqual([1, 2, 3, 4, 5])
@@ -224,8 +244,11 @@ describe("e2e: plugin cache that cannot be opened", () => {
   let site: string
   beforeAll(() => {
     site = createSite({
-      // (BREAK_PLUGIN_CACHE: caches.sqlite becomes a directory after the main thread opened it,
-      // when it persists the nodes for the query workers)
+      // (BREAK_PLUGIN_CACHE: after the main thread opened the plugin cache's manifest, when it
+      // persists the nodes for the query workers, the manifest is changed so that a new connection
+      // cannot open it: of another version, and its migration fails on a view named like a table it
+      // drops. The file stays in place: it is open, and on Windows a file another handle has open
+      // without FILE_SHARE_DELETE can't be removed)
       "gatsby-config.mjs": `
 import fs from "node:fs"
 import path from "node:path"
@@ -239,10 +262,18 @@ export default {
     const persist = store.persist.bind(store)
     store.persist = async () => {
       await persist()
-      const file = path.join(options.cacheDir, "caches.sqlite")
+      const file = path.join(options.cacheDir, "caches-lsm", "meta.sqlite")
       if (!isMainThread || !process.env.BREAK_PLUGIN_CACHE || !fs.statSync(file).isFile()) return
-      fs.rmSync(file)
-      fs.mkdirSync(file)
+      const { DatabaseSync } = await import("node:sqlite")
+      const db = new DatabaseSync(file)
+      try {
+        db.exec("PRAGMA busy_timeout = 10000")
+        db.exec("ALTER TABLE files RENAME TO files_old")
+        db.exec("CREATE VIEW files AS SELECT * FROM files_old")
+        db.exec("PRAGMA user_version = 999")
+      } finally {
+        db.close()
+      }
     }
     return store
   },
@@ -259,7 +290,7 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   const build = (env: Record<string, string> = {}) => {
@@ -272,8 +303,8 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
   }
   /** the page queries run again (the nodes are restored: the plugin caches are kept) */
   const forgetQueries = () => {
-    for (const file of ["data/query-state.json", "html-state.json"])
-      fs.rmSync(path.join(site, ".cache", file), { force: true })
+    for (const dir of ["data/query-state", "html-state"])
+      fs.rmSync(path.join(site, ".cache", dir), { recursive: true, force: true })
   }
   const queryWorkers = {
     GOATLY_PARALLEL_QUERY_THRESHOLD: "1",
@@ -289,9 +320,9 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
 
   it("runs the page queries in the main thread when its entries are kept in memory", () => {
     expect(build({ GOATLY_PARALLEL_QUERIES: "false" }).status).toBe(0)
-    const file = path.join(site, ".cache/caches.sqlite")
-    for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true })
-    fs.mkdirSync(file)
+    const file = path.join(site, ".cache/caches-lsm/meta.sqlite")
+    fs.rmSync(path.dirname(file), { recursive: true, force: true })
+    fs.mkdirSync(file, { recursive: true })
     forgetQueries()
     const { status, output } = build({ ...queryWorkers, GOATLY_VERBOSE: "1" })
     expect(status, output).toBe(0)
@@ -302,7 +333,7 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
   })
 
   it("fails the build when a query worker cannot open the plugin cache", () => {
-    fs.rmSync(path.join(site, ".cache/caches.sqlite"), { recursive: true, force: true })
+    fs.rmSync(path.join(site, ".cache/caches-lsm"), { recursive: true, force: true })
     forgetQueries()
     const { status, output } = build({ ...queryWorkers, BREAK_PLUGIN_CACHE: "1" })
     expect(status, output).not.toBe(0)
@@ -363,7 +394,7 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   const build = (run: string, env: Record<string, string> = {}) => {
@@ -427,7 +458,7 @@ describe("e2e: plugin cache without public/", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   const entry = (run: string, api: string) => readTrace(site, run).find((e) => e.api === api)
@@ -510,7 +541,7 @@ describe("e2e: datastore without load()", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeSite(site)
   })
 
   /** output lines of a build (not silent); `strip`: the logfile store's methods to remove */

@@ -2,6 +2,7 @@ import fs from "node:fs"
 import { SourceMap } from "node:module"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { spawnSync } from "node:child_process"
 import { createServer } from "vite"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -14,7 +15,7 @@ import {
 } from "../src/redact-patches"
 import { redactFiles } from "../src/specifiers"
 import { redactVitePlugins } from "../src/vite"
-import { fixture, pkgDir, useRedactScript } from "./e2e-helpers"
+import { fixture, pkgDir, useRedactScript, removeSite } from "./e2e-helpers"
 
 const redactEntry = redactFiles(fixture).get("@tanstack/redact")!
 const redactRoot = path.resolve(redactEntry, "../../..")
@@ -22,7 +23,7 @@ const hasBun = spawnSync("bun", ["--version"]).status === 0
 const patchedFiles = [...new Set(REDACT_PATCHES.map((p) => p.file))]
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-redact-patches-"))
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+afterAll(() => removeSite(tmp))
 
 /**
  * renders with Redact through `react`/`react-dom/server`, after loading the Redact renderer for the
@@ -41,7 +42,7 @@ console.log(renderToString(h("main", null,
   h("p", { style: { "--n": 1, "--e": "" } }),
   h("script", { dangerouslySetInnerHTML: { __html: 'a="<!--"' } }),
 )))
-const { attributeValue } = await import(${JSON.stringify(path.join(root, "dist/core/attributes.js"))})
+const { attributeValue } = await import(${JSON.stringify(pathToFileURL(path.join(root, "dist/core/attributes.js")).href)})
 console.log("browser object data: " + attributeValue("data", "javascript:alert(1)", "data"))
 `
 
@@ -278,9 +279,9 @@ describe("goatly-redact's patches of Redact", () => {
     expect(redactPackageFile("C:\\x\\node_modules\\@tanstack\\redact\\dist\\core\\a.js")).toBe(
       "dist/core/a.js",
     )
-    expect(redactPackageFile("file:///x/node_modules/@tanstack/redact/dist/dom/dom.js")).toBe(
-      "dist/dom/dom.js",
-    )
+    // (a file URL of a real path: on Windows one has a drive letter, file:///C:/x/...)
+    const fileUrl = pathToFileURL(path.resolve("/x/node_modules/@tanstack/redact/dist/dom/dom.js"))
+    expect(redactPackageFile(fileUrl.href)).toBe("dist/dom/dom.js")
     expect(redactPackageFile("/x/node_modules/@tanstack/redact-other/dist/a.js")).toBeUndefined()
     expect(patchRedactFile("/x/node_modules/@tanstack/redact/dist/react/hooks.js", "x")).toBe(
       undefined,
@@ -451,7 +452,10 @@ describe("goatly-redact's patches of Redact", () => {
     })
     try {
       const reconcile = path.join(redactRoot, "dist/dom/reconcile.js")
-      const result = await server.environments.client.transformRequest(`/@fs${reconcile}`)
+      const result = await server.environments.client.transformRequest(
+        // `/@fs/` + the path with forward slashes (on Windows `D:/...`, not `/@fsD:\\...`)
+        `/@fs/${reconcile.replaceAll("\\", "/").replace(/^\//, "")}`,
+      )
       expect(result!.code).toContain("function goatlyTreeOrder")
       const map = new SourceMap({ ...(result!.map as any), version: 3 })
       const line = result!.code

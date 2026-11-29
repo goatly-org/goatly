@@ -4,7 +4,6 @@ import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { outputDirs } from "../src/node/build/output-dirs"
 import { writePageFile } from "../src/node/build/page-files"
-import { openBuildState } from "../src/node/build/state"
 import {
   generateHtmlPath,
   generatePageDataPath,
@@ -84,11 +83,14 @@ describe("writePageFile", () => {
 describe("output paths", () => {
   it("of pages with segments too long for a file name can be written once truncated", () => {
     const dir = caseDir()
-    const long = "ä".repeat(150) // (300 bytes)
+    // too long on every file system: 300 UTF-16 code units (macOS, Windows), 600 bytes (others)
+    const long = "ä".repeat(300)
     const pagePath = `/posts/${long}/x/`
     expect(tooLongSegmentsInPath(pagePath)).toEqual([long])
     expect(() => writePageFile(generatePageDataPath(dir, pagePath), "{}", false)).toThrow(
-      /ENAMETOOLONG/,
+      // (Windows reports a too-long name as ERROR_FILENAME_EXCED_RANGE, which libuv maps to
+      // ENAMETOOLONG, or as ERROR_INVALID_NAME / ERROR_PATH_NOT_FOUND, mapped to ENOENT)
+      process.platform === "win32" ? /ENAMETOOLONG|ENOENT|EINVAL/ : /ENAMETOOLONG/,
     )
     const truncated = truncatePath(pagePath)
     expect(truncated).toMatch(/^\/posts\/ä{50}[0-9a-f]{32}\/x\/$/)
@@ -162,37 +164,6 @@ describe("output paths", () => {
           pagePath,
           pageDataPathJoin(dir, pagePath),
         ])
-      }
-  })
-})
-
-describe("the pending HTML state (single layout)", () => {
-  it("lists the previous pages and the new paths, and matches no page", () => {
-    const dir = caseDir()
-    fs.mkdirSync(dir, { recursive: true })
-    const state = openBuildState(dir, "single")
-    state.markHtmlPending(null, ["/a/", "/b/"])
-    expect(state.readHtml()).toEqual({ ssrHash: "", pages: { "/a/": "", "/b/": "" } })
-    state.writeHtml({ ssrHash: "s", pages: { "/a/": "da", '/"q"/': "dq" } })
-    const previous = state.readHtml()!
-    state.markHtmlPending(previous, ["/a/", '/"q"/', "/c/"])
-    const pending = state.readHtml()!
-    expect(pending.ssrHash).toBe("")
-    expect(Object.keys(pending.pages).sort()).toEqual(['/"q"/', "/a/", "/c/"])
-    expect(pending.pages["/c/"]).toBe("")
-    // (no new paths; and a previous state without pages)
-    state.markHtmlPending(previous, ["/a/"])
-    expect(state.readHtml()).toEqual({ ssrHash: "", pages: previous.pages })
-    state.markHtmlPending({ ssrHash: "s", pages: {} }, ["/x/"])
-    expect(state.readHtml()).toEqual({ ssrHash: "", pages: { "/x/": "" } })
-    // (a state file that was read, but whose pages are no map)
-    for (const pages of [[], true, null, "/a/"])
-      for (const paths of [[], ["/x/"]]) {
-        state.markHtmlPending({ ssrHash: "s", pages } as never, paths)
-        expect(state.readHtml()).toEqual({
-          ssrHash: "",
-          pages: Object.fromEntries(paths.map((p) => [p, ""])),
-        })
       }
   })
 })

@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { createRequire } from "node:module"
 import { isMainThread } from "node:worker_threads"
 import {
@@ -12,49 +13,42 @@ import { reporter } from "./reporter"
 import { isBun } from "./utils/runtime"
 import { compatEnv } from "./utils/env"
 import { isSerializable, sanitize } from "./utils/serializable"
-import {
-  getCacheLayout as getEffectiveLayout,
-  PARTITIONED_PLUGIN_CACHE_DIR,
-  setEffectiveCacheLayout,
-  TMP_PREFIX,
-  type CacheLayout,
-} from "./cache-layout"
+import { PLUGIN_CACHE_DIR, TMP_PREFIX } from "./cache-layout"
 import { partitionHash } from "./utils/partition-hash"
+import { renameSync } from "./utils/fs-retry"
 
 /**
  * Gatsby compatible plugin cache (`cache.get/set/del`, `cache.directory`).
  *
- * Storage backend: the runtime's built-in SQLite (`node:sqlite` / `bun:sqlite`) – similar to
- * Gatsby's LMDB cache it is shared by the main process and all query workers, reads are lazy
- * (per key) and writes are incremental (batched transactions). When the database cannot be opened,
- * the entries are kept in memory instead (with a warning): correct within the thread, but neither
+ * Storage backend: the runtime's built-in SQLite (`node:sqlite` / `bun:sqlite`), in `caches-lsm/`
+ * (`RunFilesBackend`): each run writes the entries it sets or deletes into a SQLite file of its
+ * own, earlier runs' files are only read, and the small manifest `meta.sqlite` lists them. Made for
+ * caches kept as image layers or synced file by file, where a file that changes is copied whole.
+ * Similar to Gatsby's LMDB cache it is shared by the main process and all query workers, reads are
+ * lazy (per key) and writes are incremental (batched transactions). When it cannot be opened, the
+ * entries are kept in memory instead (with a warning): correct within the thread, but neither
  * persisted nor shared with the other threads – the page queries then run in the main thread, and
  * a query worker that cannot open it fails to start.
  *
  * Between threads and processes: a thread sees the writes of the others once they are committed
- * (all its decoded values are dropped whenever another connection has committed: `PRAGMA
- * data_version`). Writes are buffered for up to 2 s (or until `persistCaches`) before they are
- * committed: until then, only the thread that wrote them sees them. So a read-modify-write of one
- * key by several query workers at the same time still loses updates (write-behind, no locking):
- * only reads after another thread's commit see its writes, e.g. the main thread's after the query
- * workers finished.
+ * (its decoded values are dropped when another connection has committed; another process's commits
+ * are seen within a second, or at the next check of a value served from memory). Writes are
+ * buffered for up to 2 s (or until `persistCaches`) before they are written: until then, only the
+ * thread that wrote them sees them. So a read-modify-write of one key by several query workers at
+ * the same time still loses updates (write-behind, no locking): only reads after another thread's
+ * commit see its writes, e.g. the main thread's after the query workers finished.
  *
- * The writes of a run become permanent together with its nodes: they go straight into the cache,
- * and the state of a key before the run's first write of it is logged (`cache_undo`) until the
- * nodes persisted after the write are on disk (`commitCacheRun`: what is written while they are
- * being written is logged under the next run id). The next run reverts what was never committed
- * (`startCacheRun`), so a source plugin's sync token can't get ahead of the nodes the next run
- * restores. Query workers log their writes under the main thread's run.
- *
- * With `cacheLayout: "partitioned"` each run writes a SQLite file of its own in `caches-lsm/`, and
- * earlier runs' files are only read (`RunFilesBackend`): the same semantics, made for caches kept
- * as image layers or synced file by file. (Another process's commits are seen within a second
- * there, or at the next check of a value served from memory.)
+ * The writes of a run become permanent together with its nodes: the run's file is committed in
+ * the manifest once the nodes persisted after the writes are on disk (`commitCacheRun`: what is
+ * written while they are being written goes into the next run's file). The next run deletes the
+ * files that were never committed (`startCacheRun`), so a source plugin's sync token can't get
+ * ahead of the nodes the next run restores. Query workers write into the main thread's run file.
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
- * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped). A
- * value comes back with the same types and fields in every thread and run, before and after it was
- * written, and changing an object after `set()` changes nothing. Values read recently stay decoded
+ * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped); those
+ * of 1 KB or more are written zstd-compressed (`compressValue`). A value comes back with the same
+ * types and fields in every thread and run, before and after it was written, and changing an
+ * object after `set()` changes nothing. Values read recently stay decoded
  * and are shared by the thread's readers (like nodes from `getNode()`, they must not be changed).
  */
 
@@ -154,34 +148,9 @@ interface CacheBackend {
   commitRun(run: number): void
 }
 
-/**
- * The version of the database's tables and of the values in them (`PRAGMA user_version`): a
- * database of another version is emptied when it is opened. 0: values encoded with v8.serialize,
- * 1: no undo log.
- */
-const SCHEMA_VERSION = 2
-
-/**
- * The earliest log record of each key: its state before the first write that was not committed.
- * (A new record gets a larger rowid than all others: rowids are in the order of the writes.)
- */
-const FIRST_RECORDS = "SELECT min(rowid) FROM cache_undo GROUP BY name, key"
-
-// the key's state before the run's first write of it (OR IGNORE keeps the record of the first
-// write; checking for a record first, or reading the key with a left join, makes first writes
-// slower)
-const LOG_SQL = `INSERT OR IGNORE INTO cache_undo (run, name, key, existed, value) VALUES (?1, ?2, ?3,
-       EXISTS (SELECT 1 FROM cache WHERE name = ?2 AND key = ?3),
-       (SELECT value FROM cache WHERE name = ?2 AND key = ?3))`
-const LOG_ALL_SQL =
-  "INSERT OR IGNORE INTO cache_undo (run, name, key, existed, value) SELECT ?, name, key, 1, value FROM cache WHERE name = ?"
-const GET_SQL = "SELECT value FROM cache WHERE name = ? AND key = ?"
-const SET_SQL = "INSERT OR REPLACE INTO cache (name, key, value) VALUES (?, ?, ?)"
-const DEL_SQL = "DELETE FROM cache WHERE name = ? AND key = ?"
 const RESET_SQL = "DELETE FROM cache WHERE name = ?"
-const DROP_RUN_SQL = "DELETE FROM cache_undo WHERE run = ?"
 
-/** the value of a `GET_SQL` row */
+/** the value of a row of a run file's `cache` table */
 function rowValue(row: any): Buffer | undefined {
   if (!row || row.value == null) return undefined
   const value = row.value as Uint8Array
@@ -190,25 +159,69 @@ function rowValue(row: any): Buffer | undefined {
 }
 
 /**
- * Reverts what the runs that did not commit wrote (in the caller's transaction), returns the number
- * of entries reverted. Each key gets the state of its earliest record: as if the records were
- * applied newest first. (Newest first by rowid, not by run: the records of two runs at the same
- * time interleave.)
+ * Values are stored zstd-compressed (level 1) when they have at least `COMPRESS_MIN_BYTES` encoded
+ * bytes and compressing saves at least an eighth; smaller values, and values that don't compress
+ * (e.g. images), are stored as they are. A compressed value is `COMPRESSED_TAG` followed by the
+ * zstd frame: 0xC1 is the one byte MessagePack never uses, so no encoded value starts with it.
+ * Values of earlier versions (all stored uncompressed) stay readable, and an earlier version reads
+ * a compressed value as a miss (msgpackr decodes the 0xC1 byte as a placeholder, then rejects the
+ * frame after it as trailing bytes).
+ *
+ * remark's ASTs (gatsby-transformer-remark) take half the space or less (a third for long posts),
+ * so a smaller `.cache` is written, kept and transferred (CI caches, image layers), at about 7% of
+ * a cold build's time on Node with 100k posts, within noise on Bun. Values below 1 KB would save
+ * little: the fixed cost of a call dominates there.
  */
-function revertUncommitted(db: SqliteDb): number {
-  const reverted = Number(db.prepare(`SELECT count(*) AS n FROM (${FIRST_RECORDS})`).get().n)
-  if (reverted) {
-    db.exec(
-      `DELETE FROM cache WHERE (name, key) IN (SELECT name, key FROM cache_undo
-       WHERE existed = 0 AND rowid IN (${FIRST_RECORDS}))`,
-    )
-    db.exec(
-      `INSERT OR REPLACE INTO cache (name, key, value) SELECT name, key, value FROM cache_undo
-       WHERE existed = 1 AND rowid IN (${FIRST_RECORDS})`,
-    )
-    db.exec("DELETE FROM cache_undo")
+const COMPRESSED_TAG = 0xc1
+const COMPRESS_MIN_BYTES = 1024
+
+type Zstd = {
+  compress(bytes: Uint8Array): Uint8Array
+  decompress(bytes: Uint8Array): Uint8Array
+}
+
+/** Bun's own zstd functions are faster than its node:zlib ones (no stream object per call) */
+function createZstd(): Zstd {
+  const bun = (globalThis as any).Bun
+  if (typeof bun?.zstdCompressSync === "function")
+    return {
+      compress: (bytes) => bun.zstdCompressSync(bytes, { level: 1 }),
+      decompress: (bytes) => bun.zstdDecompressSync(bytes),
+    }
+  const options = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }
+  return {
+    compress: (bytes) => zlib.zstdCompressSync(bytes, options),
+    decompress: (bytes) => zlib.zstdDecompressSync(bytes),
   }
-  return reverted
+}
+
+let zstd: Zstd | undefined
+
+/** `bytes` as stored: compressed when that saves at least an eighth */
+function compressValue(bytes: Buffer): Buffer {
+  if (bytes.length < COMPRESS_MIN_BYTES) return bytes
+  const frame = (zstd ??= createZstd()).compress(bytes)
+  if (frame.length + 1 > bytes.length - (bytes.length >> 3)) return bytes
+  const stored = Buffer.allocUnsafe(frame.length + 1)
+  stored[0] = COMPRESSED_TAG
+  stored.set(frame, 1)
+  return stored
+}
+
+/** `compressValue`, or `bytes` as they are when compressing fails (flushes never throw) */
+function compressValueOrNot(bytes: Buffer): Buffer {
+  try {
+    return compressValue(bytes)
+  } catch {
+    return bytes
+  }
+}
+
+/** the encoded value of stored bytes */
+function decompressValue(bytes: Buffer): Buffer {
+  if (bytes[0] !== COMPRESSED_TAG) return bytes
+  const raw = (zstd ??= createZstd()).decompress(bytes.subarray(1))
+  return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
 }
 
 /** a buffered write (`value`: a view of the pending bytes, null: deleted) */
@@ -219,40 +232,26 @@ interface PendingWrite {
 }
 
 interface WriteStatements {
-  /** logs a key's state before the write (with a run) */
-  log?: Statement
   set: Statement
   del: Statement
 }
 
 /**
- * Writes `rows` in one transaction, each logged under `run` first. Nothing throws (flushes also
+ * Writes `rows` in one transaction. Nothing throws (flushes also
  * run in a timer), and an entry SQLite cannot store (e.g. a constraint or trigger rejects the row)
  * does not discard the other writes of the batch.
  */
-function writeRows(
-  db: SqliteDb,
-  stmts: WriteStatements,
-  rows: PendingWrite[],
-  run: number | undefined,
-  /** runs first in the transaction (its failure does not stop the writes) */
-  before?: () => void,
-) {
+function writeRows(db: SqliteDb, stmts: WriteStatements, rows: PendingWrite[]) {
   try {
     db.exec("BEGIN IMMEDIATE")
   } catch (e) {
     warnWriteFailure(e)
     return
   }
-  try {
-    before?.()
-  } catch {}
   let failures = 0
   let first: { name: string; key: string; error: unknown } | undefined
   for (const r of rows) {
     try {
-      // (logged first: a write whose previous state could not be logged is not made)
-      if (run !== undefined) stmts.log?.run(run, r.name, r.key)
       if (r.value) stmts.set.run(r.name, r.key, r.value)
       else stmts.del.run(r.name, r.key)
     } catch (error) {
@@ -368,6 +367,16 @@ abstract class BufferedBackend implements CacheBackend {
     this.schedule()
   }
 
+  /** drops the buffered writes (a process killed before they were written) */
+  protected discardPending() {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = undefined
+    }
+    this.pending.clear()
+    this.bytes?.clear()
+  }
+
   flush() {
     if (this.timer) {
       clearTimeout(this.timer)
@@ -376,103 +385,12 @@ abstract class BufferedBackend implements CacheBackend {
     if (this.pending.size === 0) return
     const rows = [...this.pending.values()]
     this.pending.clear()
+    // (compressed here, not in set(): reads of buffered writes – a plugin reading back what it just
+    // wrote, like remark's ASTs – get the encoded bytes without decompressing them)
+    for (const row of rows) if (row.value) row.value = compressValueOrNot(row.value)
     this.writeBatch(rows)
     // (the rows' views of the pending bytes are not used any more: SQLite copied them)
     this.bytes?.clear()
-  }
-}
-
-class SqliteBackend extends BufferedBackend {
-  run: number | undefined
-  private getStmt: Statement
-  private dropRunStmt: Statement
-  private writeStmts: WriteStatements
-  private resetStmt: Statement
-  private dataVersionStmt: Statement
-  private logAllStmt: Statement
-  /**
-   * `PRAGMA data_version` when it was last read. It changes when another connection commits, not
-   * with this connection's own commits.
-   */
-  private dataVersion: number
-
-  /** `db`: opened with `openWritable(file, "WAL")` */
-  constructor(private db: SqliteDb) {
-    super(db, 500)
-    this.getStmt = db.prepare(GET_SQL)
-    this.dropRunStmt = db.prepare(DROP_RUN_SQL)
-    this.writeStmts = {
-      log: db.prepare(LOG_SQL),
-      set: db.prepare(SET_SQL),
-      del: db.prepare(DEL_SQL),
-    }
-    this.resetStmt = db.prepare(RESET_SQL)
-    this.dataVersionStmt = db.prepare("PRAGMA data_version")
-    this.dataVersion = readVersion(this.dataVersionStmt)
-    this.logAllStmt = db.prepare(LOG_ALL_SQL)
-  }
-
-  startRun(): number {
-    // (buffered writes are logged under the run they belong to)
-    this.flush()
-    let reverted = 0
-    let run: number | undefined
-    // Every run that did not commit is reverted, also one of another process that is still
-    // running (e.g. a build started next to develop): its uncommitted writes go back to older
-    // values, which only makes a plugin fetch or transform again (no locking between processes).
-    transaction(this.db, () => {
-      reverted = revertUncommitted(this.db)
-      run = this.newRun()
-    })
-    this.run = run
-    return reverted
-  }
-
-  commitRun(run: number) {
-    try {
-      this.dropRunStmt.run(run)
-    } catch (e) {
-      // (the next start reverts the run's writes, as after a run that did not persist its nodes)
-      warnWriteFailure(e)
-    }
-  }
-
-  // (one database: every commit of another connection counts)
-  othersCommitted(): boolean {
-    let version: number
-    try {
-      version = readVersion(this.dataVersionStmt)
-    } catch {
-      // (e.g. an I/O error: as if something changed, the reads that follow report it)
-      return true
-    }
-    if (version === this.dataVersion) return false
-    this.dataVersion = version
-    return true
-  }
-
-  protected read(name: string, key: string): Buffer | undefined {
-    return rowValue(this.getStmt.get(name, key))
-  }
-
-  reset(name: string) {
-    this.flush()
-    const run = this.run
-    if (run === undefined) this.resetStmt.run(name)
-    else
-      transaction(this.db, () => {
-        this.logAllStmt.run(run, name)
-        this.resetStmt.run(name)
-      })
-  }
-
-  protected writeBatch(rows: PendingWrite[]) {
-    writeRows(this.db, this.writeStmts, rows, this.run)
-  }
-
-  close() {
-    this.flush()
-    this.db.close()
   }
 }
 
@@ -482,62 +400,38 @@ function userVersion(db: SqliteDb): number {
 
 const readVersion = (stmt: Statement) => Number(stmt.get().data_version)
 
-const TABLES = {
-  // a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a
-  // WITHOUT ROWID table they would sit in the primary key's b-tree, so the key comparisons of a
-  // lookup read whole records including their overflow pages (misses take 3-4 times as long),
-  // and depending on the value size the file needs up to 2.3 times the space (1.4 times for
-  // remark ASTs)
-  cache:
-    "CREATE TABLE cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, PRIMARY KEY (name, key))",
+/** the tables of `meta.sqlite` */
+const MANIFEST_TABLES = [
   // the runs of all processes (AUTOINCREMENT: a later run gets a larger id, ids are not reused)
-  cache_runs: "CREATE TABLE cache_runs (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-  // the undo log: the state of each key before a run's first write of it (existed = 0: no entry),
-  // until the run is committed
-  cache_undo:
-    "CREATE TABLE cache_undo (run INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, existed INTEGER NOT NULL, value BLOB, PRIMARY KEY (run, name, key))",
-  // the partitioned layout's run files (meta.sqlite): `file` holds the entries of run `run` (a
-  // merged file: also of older runs), `bytes` its size once committed
-  files:
-    "CREATE TABLE files (run INTEGER PRIMARY KEY, file TEXT NOT NULL, bytes INTEGER, committed INTEGER NOT NULL)",
-}
-
-type Table = keyof typeof TABLES
+  "CREATE TABLE cache_runs (id INTEGER PRIMARY KEY AUTOINCREMENT)",
+  // the run files: `file` holds the entries of run `run` (a merged file: also of older runs),
+  // `bytes` its size once committed
+  "CREATE TABLE files (run INTEGER PRIMARY KEY, file TEXT NOT NULL, bytes INTEGER, committed INTEGER NOT NULL)",
+]
 
 /**
- * Creates the tables of a new database, or empties a database of another version (e.g. v8 values:
- * msgpackr can't decode them, so every read would be a miss, and their rows would stay). In one
- * transaction: a thread that opens the database at the same time waits, then finds the current
- * version. `tables`: those of the file (`meta.sqlite` has no entries).
+ * Opens `meta.sqlite` for writing, closed when it can't be set up (its statements fail e.g. for a
+ * file that is not a database: opening it succeeds). A manifest of another version is emptied (its
+ * run files are not listed any more), in one transaction: a thread that opens it at the same time
+ * waits, then finds the current version. Rollback journal: no `-wal`/`-shm` files next to it.
  */
-function migrate(db: SqliteDb, tables: Table[], version: number) {
-  transaction(db, () => {
-    if (userVersion(db) === version) return
-    for (const table of Object.keys(TABLES)) db.exec(`DROP TABLE IF EXISTS ${table}`)
-    for (const table of tables) db.exec(TABLES[table])
-    db.exec(`PRAGMA user_version = ${version}`)
-  })
-}
-
-/**
- * a connection for writing, closed when it can't be set up (its statements fail e.g. for a file
- * that is not a database: opening it succeeds). `journalMode`: WAL for the single database, DELETE
- * for the partitioned layout's `meta.sqlite` (no `-wal`/`-shm` files next to it).
- */
-function openWritable(
-  file: string,
-  journalMode: "WAL" | "DELETE",
-  tables: Table[] = ["cache", "cache_runs", "cache_undo"],
-  version = SCHEMA_VERSION,
-): SqliteDb {
+function openManifest(file: string): SqliteDb {
   const db = openSqlite(file)
   try {
     db.exec("PRAGMA busy_timeout = 60000")
-    // (before journal_mode: switching a new database to WAL is a write transaction, which
-    // fsyncs 4 times with the default synchronous = FULL)
     db.exec("PRAGMA synchronous = OFF")
-    db.exec(`PRAGMA journal_mode = ${journalMode}`)
-    if (userVersion(db) !== version) migrate(db, tables, version)
+    db.exec("PRAGMA journal_mode = DELETE")
+    if (userVersion(db) !== MANIFEST_VERSION)
+      transaction(db, () => {
+        if (userVersion(db) === MANIFEST_VERSION) return
+        for (const table of ["cache_runs", "files"]) db.exec(`DROP TABLE IF EXISTS ${table}`)
+        for (const sql of MANIFEST_TABLES) db.exec(sql)
+        db.exec(`PRAGMA user_version = ${MANIFEST_VERSION}`)
+        // (the run ids start again: a run must not write into a file an earlier manifest listed)
+        const dir = path.dirname(file)
+        for (const name of fs.readdirSync(dir))
+          if (RUN_FILE.test(name)) removeRunFile(path.join(dir, name))
+      })
     return db
   } catch (e) {
     try {
@@ -636,16 +530,16 @@ class MemoryBackend implements CacheBackend {
 }
 
 /**
- * The partitioned layout (`cacheLayout: "partitioned"`): a build only creates files, and only the
- * small manifest `caches-lsm/meta.sqlite` is rewritten. Made for caches that travel as image layers
- * or are synced file by file, where a file that changes is copied whole:
+ * The plugin cache's files: a build only creates files, and only the small manifest
+ * `caches-lsm/meta.sqlite` is rewritten. Made for caches that travel as image layers or are synced
+ * file by file, where a file that changes is copied whole:
  *
  * - each run writes its entries into a SQLite file of its own, `run-<run>.sqlite`, created when the
  *   run starts (the threads have it open) and removed again by the commit or close when nothing
  *   was written. Its row in `files` is inserted before the file exists, with `committed = 0`: a
  *   commit sets it to 1, so all of the run's
  *   writes, also those of query workers, become permanent at once. A start deletes the files of
- *   the runs that did not commit (also another live process's run, as with the single database).
+ *   the runs that did not commit (also another live process's run: no locking between processes).
  * - files of committed runs are never written again, only read, newest first: a run's entry wins
  *   over older ones, a tombstone is a deleted entry, and a `reset()` (`cache_resets`) hides the
  *   cache's entries in older files. A file other than the oldest is only probed when a hash of the
@@ -677,7 +571,10 @@ const STALE_MS = 10 * 60_000
 /** the page cache of a merge (KiB): the index of the entries is built in random order */
 const MERGE_CACHE_KIB = 64 * 1024
 
-// a rowid table, as the single database's (see `TABLES.cache`). `tombstone` 1: deleted in the run
+// a rowid table (not WITHOUT ROWID): values are often several KB (e.g. remark ASTs). In a WITHOUT
+// ROWID table they would sit in the primary key's b-tree, so the key comparisons of a lookup read
+// whole records including their overflow pages (misses take 3-4 times as long), and depending on
+// the value size the file needs up to 2.3 times the space. `tombstone` 1: deleted in the run
 const RUN_TABLES = [
   "CREATE TABLE IF NOT EXISTS cache (name TEXT NOT NULL, key TEXT NOT NULL, value BLOB, tombstone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, key))",
   "CREATE TABLE IF NOT EXISTS cache_resets (name TEXT PRIMARY KEY)",
@@ -698,12 +595,22 @@ export function setRelistInterval(ms = 1000) {
   RELIST_MS = ms
 }
 
-/** removes a run file and what SQLite may have left next to it (fails silently: Windows, EBUSY) */
+/**
+ * removes a run file and what SQLite may have left next to it. On Windows a file another
+ * connection (also of another process) has open can't be removed: it is marked as old instead
+ * (its modification time), so the next start removes it once it is closed (`removeUnlisted`). The
+ * callers unlisted the file before, or never listed it.
+ */
 function removeRunFile(file: string) {
   for (const suffix of ["", "-journal", "-wal", "-shm"])
     try {
       fs.rmSync(file + suffix, { force: true })
-    } catch {}
+    } catch {
+      try {
+        // (also possible while the file is open: only its attributes are written)
+        if (fs.existsSync(file + suffix)) fs.utimesSync(file + suffix, 0, 0)
+      } catch {}
+    }
 }
 
 /** the entries a run file holds (0 when it can't be read) */
@@ -843,7 +750,7 @@ class OpenRun {
   /** writes in one transaction (never throws) */
   write(rows: PendingWrite[]) {
     this.wrote = true
-    writeRows(this.db!, this.writes!, rows, undefined)
+    writeRows(this.db!, this.writes!, rows)
   }
 
   reset(name: string) {
@@ -985,7 +892,7 @@ class RunFile {
 let warnedLostFile = false
 let warnedDiscardedRun = false
 
-/** the partitioned layout's backend (see above), one per thread and cache root */
+/** the plugin cache's backend (see above), one per thread and cache root */
 class RunFilesBackend extends BufferedBackend {
   /** this thread's runs that are not committed, the one written to first */
   private open: OpenRun[] = []
@@ -1138,7 +1045,7 @@ class RunFilesBackend extends BufferedBackend {
     let run = 0
     let discarded: string[] = []
     // every run that did not commit is discarded, also one of another process that is still
-    // running (as with the single database: its writes are lost, no locking between processes)
+    // running (its writes are lost: no locking between processes)
     transaction(this.meta, () => {
       discarded = this.stmts.uncommitted.all().map((row: any) => row.file as string)
       this.stmts.deleteUncommitted.run()
@@ -1159,7 +1066,10 @@ class RunFilesBackend extends BufferedBackend {
     return reverted
   }
 
-  /** removes old run files the manifest doesn't list, and merge outputs a process left */
+  /**
+   * removes old run files the manifest doesn't list, and merge outputs a process left (also the
+   * files a removal found open, see `removeRunFile`)
+   */
   private removeUnlisted() {
     let names: string[]
     let listed: Set<string>
@@ -1223,6 +1133,12 @@ class RunFilesBackend extends BufferedBackend {
       warnWriteFailure(e)
       return
     }
+    // (closed first: Windows can't remove a file that is open)
+    this.open = this.open.filter((r) => {
+      if (!runs.includes(r.run)) return true
+      r.close()
+      return false
+    })
     for (const file of discarded) removeRunFile(file)
     if (discarded.length && !warnedDiscardedRun) {
       warnedDiscardedRun = true
@@ -1230,11 +1146,6 @@ class RunFilesBackend extends BufferedBackend {
         "The plugin cache entries of this run were discarded by another process that started meanwhile",
       )
     }
-    this.open = this.open.filter((r) => {
-      if (!runs.includes(r.run)) return true
-      r.close()
-      return false
-    })
     this.load()
   }
 
@@ -1449,7 +1360,7 @@ class RunFilesBackend extends BufferedBackend {
         db.close()
       }
       // (a new name: no file is ever overwritten, readers of the inputs keep reading them)
-      fs.renameSync(tmp, out)
+      renameSync(tmp, out)
     } catch (e) {
       removeRunFile(tmp)
       if (compatEnv("GOATLY_VERBOSE")) console.warn("could not merge plugin cache files", e)
@@ -1506,12 +1417,23 @@ class RunFilesBackend extends BufferedBackend {
     this.files = []
     this.meta.close()
   }
+
+  /** (tests) a process killed: closes the connections, writes and removes nothing */
+  abandon() {
+    this.discardPending()
+    for (const r of this.open) r.close()
+    this.open = []
+    for (const file of this.byName.values()) file.close()
+    this.byName.clear()
+    this.files = []
+    this.meta.close()
+  }
 }
 
 /** the runs of a closed `RunFilesBackend` (by directory), for the next one in the thread */
 const keptRuns = new Map<string, number[]>()
 
-/** merges the partitioned plugin cache's run files in size tiers (main thread, after a commit) */
+/** merges the plugin cache's run files in size tiers (main thread, after a commit) */
 export function mergeCacheRuns() {
   const backend = backends.get(cacheRoot)
   if (isMainThread && backend instanceof RunFilesBackend) backend.merge()
@@ -1544,24 +1466,15 @@ function openBackend(rootDir: string): CacheBackend {
   let db: SqliteDb | undefined
   try {
     fs.mkdirSync(rootDir, { recursive: true })
-    if (getEffectiveLayout() === "partitioned") {
-      const dir = path.join(rootDir, PARTITIONED_PLUGIN_CACHE_DIR)
-      fs.mkdirSync(dir, { recursive: true })
-      db = openWritable(
-        path.join(dir, "meta.sqlite"),
-        "DELETE",
-        ["cache_runs", "files"],
-        MANIFEST_VERSION,
-      )
-      return new RunFilesBackend(dir, db)
-    }
-    db = openWritable(path.join(rootDir, "caches.sqlite"), "WAL")
-    return new SqliteBackend(db)
+    const dir = path.join(rootDir, PLUGIN_CACHE_DIR)
+    fs.mkdirSync(dir, { recursive: true })
+    db = openManifest(path.join(dir, "meta.sqlite"))
+    return new RunFilesBackend(dir, db)
   } catch (e) {
     try {
       db?.close()
     } catch {}
-    // (caches.sqlite / caches-lsm is left as it is)
+    // (caches-lsm is left as it is)
     const error = String((e as Error)?.message ?? e)
     warnOpenFailure(error)
     return new MemoryBackend(error)
@@ -1696,17 +1609,20 @@ export class GatsbyCache {
       this.remember(key, hit.value, hit.bytes)
       return hit.value as T
     }
-    const bytes = backend.get(this.name, key)
-    if (!bytes) return undefined
+    const stored = backend.get(this.name, key)
+    if (!stored) return undefined
     let value: unknown
+    let bytes: Buffer
     try {
+      bytes = decompressValue(stored)
       value = decoder.unpack(bytes)
     } catch {
-      // not a value of this codec: a miss
+      // not a value of this codec (or a damaged frame): a miss
       return undefined
     }
     if (value !== undefined) {
       this.dropOutdated()
+      // (the LRU counts the encoded size, also of a value stored compressed)
       this.remember(key, value, bytes.length)
     }
     return value as T | undefined
@@ -1751,19 +1667,6 @@ export class GatsbyCache {
 const caches = new Map<string, GatsbyCache>()
 let cacheRoot = path.join(process.cwd(), ".cache")
 
-/**
- * Sets the layout in effect (`getCacheLayout()` in cache-layout.ts), also of the plugin cache:
- * backends opened with another layout are closed. Call `setCacheRoot` after it to drop the caches'
- * decoded values.
- */
-export function setCacheLayout(layout: CacheLayout) {
-  if (layout === getEffectiveLayout()) return
-  closeCaches()
-  setEffectiveCacheLayout(layout)
-}
-
-export { getEffectiveLayout as getCacheLayout }
-
 export function setCacheRoot(dir: string) {
   cacheRoot = dir
   caches.clear()
@@ -1789,34 +1692,38 @@ export function openPluginCache(): { shared: boolean; error?: string } {
     : { shared: true }
 }
 
+/** called by `persistCaches` before it writes, e.g. to set a value kept in memory until then */
+const persistHooks = new Set<() => void>()
+
+/** `fn` runs at the start of every `persistCaches` (of this thread) */
+export function onPersistCaches(fn: () => void) {
+  persistHooks.add(fn)
+}
+
 export function persistCaches() {
-  // (opens the database of the caches in use: the main thread creates it before the query workers
-  // start – threads that switch a new file to WAL at the same time fail with "database is locked")
+  for (const fn of persistHooks) fn()
+  // (opens the manifest of the caches in use: the main thread creates it before the query workers
+  // start)
   if (caches.size) getBackend(cacheRoot)
   for (const backend of backends.values()) backend.flush()
 }
 
 let warnedRunFailure = false
 
-/** the entries of unfinished runs could not be reverted: warns once per thread */
+/** the run could not be started: warns once per thread */
 function warnRunFailure(e: unknown) {
   if (warnedRunFailure) return
   warnedRunFailure = true
-  const message = (e as Error)?.message ?? e
-  if (getEffectiveLayout() === "partitioned")
-    // (the files of runs that did not commit are never read)
-    return reporter.warn(
-      `The plugin cache could not start its run: ${message}. It is started at the first write.`,
-    )
+  // (the files of runs that did not commit are never read)
   reporter.warn(
-    `The plugin cache could not revert the entries written after the last run that saved its nodes: ${(e as Error)?.message ?? e}. Source plugins may miss content for this run (until \`gatsby clean\`).`,
+    `The plugin cache could not start its run: ${(e as Error)?.message ?? e}. It is started at the first write.`,
   )
 }
 
 /**
  * Starts the run of the plugin caches in the current cache root (main thread, before plugins use
- * them): reverts what was written and never committed, then logs this run's writes until
- * `commitCacheRun`. Returns the number of entries reverted (the caller reports them).
+ * them): discards what was written and never committed, then collects this run's writes until
+ * `commitCacheRun`. Returns the number of entries discarded (the caller reports them).
  */
 export function startCacheRun(): number {
   const backend = getBackend(cacheRoot)
@@ -1824,9 +1731,8 @@ export function startCacheRun(): number {
   try {
     reverted = backend.startRun()
   } catch (e) {
-    // (e.g. another process held the lock for longer than the busy timeout: the single layout's
-    // writes are permanent once written then, the partitioned layout starts the run at the first
-    // write)
+    // (e.g. another process held the lock for longer than the busy timeout: the run is started
+    // at the first write)
     backend.run = undefined
     warnRunFailure(e)
     return 0
@@ -1874,18 +1780,29 @@ export function releaseCaches() {
 }
 
 /**
- * The end of a build, of develop or of a query worker: the partitioned layout writes the buffered
- * entries and closes its files, so they are complete and no connection holds them when `.cache` is
- * copied into an image layer (reopened if something reads later). The single layout keeps its
- * connection, as it always did.
+ * The end of a build, of develop or of a query worker: writes the buffered entries and closes the
+ * files, so they are complete and no connection holds them when `.cache` is copied into an image
+ * layer (reopened if something reads later).
  */
 export function finishCaches() {
-  if (getEffectiveLayout() === "partitioned") closeCaches()
+  closeCaches()
 }
 
 export function closeCaches() {
   for (const backend of backends.values()) backend.close()
   backends.clear()
   // (a new connection can't tell what other connections committed in the meantime)
+  lruGeneration++
+}
+
+/**
+ * @internal (tests) the process is killed: its connections are closed (as the OS closes a killed
+ * process's files), without writing or removing anything
+ */
+export function abandonCaches() {
+  for (const backend of backends.values())
+    if (backend instanceof RunFilesBackend) backend.abandon()
+    else backend.close()
+  backends.clear()
   lruGeneration++
 }

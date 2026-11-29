@@ -52,13 +52,19 @@ describe("plugin cache runs", () => {
     return other
   }
 
+  /** the manifest (run ids, run files) */
   const raw = () => {
     const { DatabaseSync } = require("node:sqlite")
-    return new DatabaseSync(path.join(dir, "caches.sqlite"))
+    const db = new DatabaseSync(path.join(dir, "caches-lsm", "meta.sqlite"))
+    db.exec("PRAGMA busy_timeout = 60000")
+    return db
   }
-  const undoRecords = () => {
+  /** the runs that did not commit, but for the current one */
+  const uncommitted = () => {
     const db = raw()
-    const { n } = db.prepare("SELECT count(*) AS n FROM cache_undo").get()
+    const { n } = db
+      .prepare("SELECT count(*) AS n FROM files WHERE committed = 0 AND run != ?")
+      .get(cache.getCacheRun() ?? -1)
     db.close()
     return n
   }
@@ -99,7 +105,7 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-a", "added")).toBeUndefined()
     expect(await get("plugin-b", "added")).toBeUndefined()
     expect(await get("plugin-a", "kept")).toEqual({ n: 1 })
-    expect(undoRecords()).toBe(0)
+    expect(uncommitted()).toBe(0)
     // (reverted once: the next start finds nothing to revert)
     next()
     expect(cache.startCacheRun()).toBe(0)
@@ -112,7 +118,7 @@ describe("plugin cache runs", () => {
     // (still buffered: the commit writes it)
     await a.set("before", 1)
     await cache.commitCacheRun()
-    expect(undoRecords()).toBe(0)
+    expect(uncommitted()).toBe(0)
     // e.g. what the query workers write after build/index.ts committed, before the final commit
     await a.set("before", 2)
     await a.set("after", 1)
@@ -158,7 +164,7 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-a", "key")).toBe("before")
     expect(await get("plugin-a", "new")).toBe("before")
     expect(await get("plugin-a", "during")).toBeUndefined()
-    expect(undoRecords()).toBe(0)
+    expect(uncommitted()).toBe(0)
   })
 
   it("a persist() that fails commits nothing: the next start reverts both runs", async () => {
@@ -178,8 +184,9 @@ describe("plugin cache runs", () => {
     await expect(failing).rejects.toThrow("disk full")
     next()
 
-    // (each key gets the state before the earlier of the two runs)
-    expect(cache.startCacheRun()).toBe(3)
+    // (each key gets the state before the earlier of the two runs; the entries of both runs'
+    // files are discarded)
+    expect(cache.startCacheRun()).toBe(5)
     expect(await get("plugin-a", "key")).toBe("committed")
     expect(await get("plugin-a", "new")).toBeUndefined()
     expect(await get("plugin-a", "during")).toBeUndefined()
@@ -201,7 +208,8 @@ describe("plugin cache runs", () => {
     })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not start a new run: locked"))
     expect(cache.getCacheRun()).toBe(run)
-    expect(undoRecords()).toBe(1)
+    // (the run is still not committed)
+    expect(db.prepare("SELECT committed FROM files WHERE run = ?").get(run).committed).toBe(0)
     db.exec("DROP TRIGGER fail")
     db.close()
     await a.set("after", 1)
@@ -265,9 +273,13 @@ describe("plugin cache runs", () => {
     await cache.getCache("plugin-a").set("new", "run 2")
     next()
     // a second run that has not committed either (as when a run starts next to a live one;
-    // allocated by hand here)
+    // allocated and listed by hand here)
     const db = raw()
     const run3 = db.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id").get().id
+    db.prepare("INSERT INTO files (run, file, committed) VALUES (?, ?, 0)").run(
+      run3,
+      `run-${run3}.sqlite`,
+    )
     db.close()
     expect(run3).toBeGreaterThan(run2)
     cache.setCacheRun(run3)
@@ -277,8 +289,8 @@ describe("plugin cache runs", () => {
     await cache.getCache("plugin-a").set("newer", "run 3")
     next()
 
-    expect(cache.startCacheRun()).toBe(3)
-    // (run 3's records hold what run 2 wrote: applied last, they would bring it back)
+    // (the entries of both runs' files)
+    expect(cache.startCacheRun()).toBe(5)
     expect(await get("plugin-a", "key")).toBe("committed")
     expect(await get("plugin-a", "new")).toBeUndefined()
     expect(await get("plugin-a", "newer")).toBeUndefined()
@@ -371,10 +383,10 @@ describe("plugin cache runs", () => {
     expect(await get("plugin-a", "worker")).toBe(2)
   })
 
-  it("without a database (entries kept in memory), runs are not logged", async () => {
+  it("without a plugin cache on disk (entries kept in memory), there are no runs", async () => {
     vi.spyOn(reporter, "warn").mockImplementation(() => {})
     exit()
-    fs.mkdirSync(path.join(dir, "caches.sqlite"))
+    fs.writeFileSync(path.join(dir, "caches-lsm"), "")
     cache.setCacheRoot(dir)
     expect(cache.startCacheRun()).toBe(0)
     expect(cache.getCacheRun()).toBeUndefined()
