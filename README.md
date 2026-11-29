@@ -755,12 +755,13 @@ peerDependencyRules:
   allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
 ```
 
-Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` there: the sharp
-0.32 they pin downloads its libvips in its install script (with `false` or pnpm 10's default the
-build fails with `Something went wrong installing the "sharp" module`).
-
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
-about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default). Yarn 4 needs the version in the alias:
+about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
+
+Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` in `allowBuilds`
+(pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
+libvips in its install script. When the script doesn't run, the build fails with `Something went
+wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
 `yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)

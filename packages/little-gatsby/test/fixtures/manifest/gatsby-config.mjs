@@ -8,7 +8,8 @@ const common = {
   background_color: "#ffffff",
   theme_color: "#663399",
   display: "standalone",
-  icon: "src/images/icon.png",
+  // (the test changes the icon in a copy)
+  icon: process.env.MANIFEST_ICON ?? "src/images/icon.png",
 }
 
 const options =
