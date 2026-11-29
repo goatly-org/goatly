@@ -98,8 +98,20 @@ jobs:
       - run: cargo test --locked
 
   bun:
-    name: Bun
-    runs-on: ubuntu-latest
+    name: Bun (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          # Bun on Windows: its own fs layer (a libuv fork), JavaScriptCore's shared WASM
+          # memory and threads for the page queries, worker_threads
+          - { name: Windows, os: windows-latest }
+    # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
