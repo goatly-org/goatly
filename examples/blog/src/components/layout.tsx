@@ -41,7 +41,7 @@ export default function Layout({
         </label>
       </header>
       <main data-pathname={location.pathname}>{children}</main>
-      <footer className={styles.footer}>Built with little-gatsby</footer>
+      <footer className={styles.footer}>Built with goatly</footer>
     </div>
   )
 }

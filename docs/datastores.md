@@ -1,14 +1,14 @@
 # Choosing a node datastore
 
-little-gatsby keeps nodes in a pluggable datastore: the **logfile store** (the default,
+goatly keeps nodes in a pluggable datastore: the **logfile store** (the default,
 `logFileDataStore()` from `gatsby/node`) or the
-[SQLite store](../packages/little-gatsby-datastore-sqlite) (`sqliteDataStore()`), set with the
+[SQLite store](../packages/goatly-datastore-sqlite) (`sqliteDataStore()`), set with the
 `datastore` option ([Node datastore](../README.md#node-datastore)). The default fits most sites; this
 page compares them.
 
 ## How the stores differ
 
-|                   | logfile (default)                                         | [SQLite](../packages/little-gatsby-datastore-sqlite)          |
+|                   | logfile (default)                                         | [SQLite](../packages/goatly-datastore-sqlite)                 |
 | ----------------- | --------------------------------------------------------- | ------------------------------------------------------------- |
 | Nodes live in     | append-only segment files, read through the OS page cache | a SQLite file                                                 |
 | Query workers     | load the index, read the same files                       | read the same file                                            |
@@ -38,7 +38,7 @@ operation varied by up to 70%, so differences under about a third are within noi
 | Memory added by 3 workers (RSS)  | 0.50 GB |  1.6 GB |
 
 Both stores encode nodes with the same msgpackr codec with shared record structures, which decodes 2–4× faster than `v8.deserialize` and does not depend on
-the runtime. (The cache does: little-gatsby's cache key includes the runtime and its major
+the runtime. (The cache does: goatly's cache key includes the runtime and its major
 version, so a build on Bun after Node.js, or on another Node.js major version, deletes the node
 store and the plugin cache.) logfile keeps recently used nodes decoded in a two-generation cache,
 SQLite in an LRU cache.
@@ -46,7 +46,7 @@ SQLite in an LRU cache.
 ## In Docker builds
 
 The logfile store writes new segment files and index logs per build, so a build's image layer or
-file-level sync carries about what changed. The [SQLite datastore](../packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
+file-level sync carries about what changed. The [SQLite datastore](../packages/goatly-datastore-sqlite) keeps its nodes in one database file
 that changes on every build (591 MB per layer with 100k posts): use the default logfile store when
 `.cache` travels as layers or is synced. More in
 [Incremental builds in Docker](docker.md).

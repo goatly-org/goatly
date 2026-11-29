@@ -8,7 +8,7 @@
     "**/dist/**",
     "**/public/**",
     "**/.cache/**",
-    "packages/little-gatsby/types/vendor/**",
+    "packages/goatly/types/vendor/**",
     "pnpm-lock.yaml",
     "examples/benchmark/content/**",
     "examples/benchmark-api/data/**",

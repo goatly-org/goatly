@@ -1,0 +1,6 @@
+{
+  "name": "gatsby",
+  "version": "5.16.1",
+  "description": "goatly compatibility shim – reports a Gatsby 5 compatible version to plugins",
+  "main": "../dist/compat/gatsby-node-entry.js"
+}

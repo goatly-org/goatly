@@ -1,6 +1,6 @@
 # Experiments: datastore engines
 
-Besides the logfile and [SQLite](../packages/little-gatsby-datastore-sqlite) stores, these engines
+Besides the logfile and [SQLite](../packages/goatly-datastore-sqlite) stores, these engines
 were built or measured as node datastores and not kept. A store has to read synchronously (resolvers
 and `getNode()` are synchronous), be shared by the query workers of one process, and run on Node.js
 and Bun. The current stores are compared in
@@ -17,7 +17,7 @@ and Bun. The current stores are compared in
 | DuckDB               | not packaged: about 1 ms per point lookup                                                |
 
 **LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
-datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
+datastore package (`goatly-datastore-lmdb`) and was removed: it was not faster than the
 logfile store and needs a native module. In an earlier run of the [100k-post builds](benchmarks.md#large-sites-100k-pages) it was 1–8% slower than
 logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
 rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its

@@ -1,6 +1,6 @@
 # Gallery example
 
-A little-gatsby site with Gatsby's image plugins, installed from npm and unchanged:
+A goatly site with Gatsby's image plugins, installed from npm and unchanged:
 
 | Plugin                     | Used for                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------- |

@@ -1,6 +1,6 @@
 # DevTools: the Datastore panel and the offline CLI
 
-[`little-gatsby-devtools`](../packages/little-gatsby-devtools) shows what is in little-gatsby's
+[`goatly-devtools`](../packages/goatly-devtools) shows what is in goatly's
 node datastore, the store that `createNode` writes to and GraphQL reads from:
 
 - **Live**, as a "Datastore" panel in [Vite DevTools](https://github.com/vitejs/devtools) while
@@ -28,7 +28,7 @@ Both only read the store and never change it. The views below are from the repo'
 ## Set up the panel
 
 ```bash
-pnpm add -D little-gatsby-devtools @vitejs/devtools
+pnpm add -D goatly-devtools @vitejs/devtools
 ```
 
 ```ts
@@ -43,7 +43,7 @@ const config: GatsbyConfig = {
             (await import("@vitejs/devtools")).DevTools({
               builtinDevTools: { integrations: false, terminals: false },
             }),
-            (await import("little-gatsby-devtools")).datastoreInspector(),
+            (await import("goatly-devtools")).datastoreInspector(),
           ],
         }
       : {},
@@ -54,8 +54,8 @@ export default config
 
 The imports are inside the function, so builds and query workers never load DevTools. Start
 `gatsby develop`, open the site, and open **Datastore** in the DevTools dock (or go to
-`/__devtools/`). The panel also works on its own at `/__lg-datastore/`, with links you can share,
-e.g. `/__lg-datastore/#/nodes?type=MarkdownRemark`.
+`/__devtools/`). The panel also works on its own at `/__goatly-datastore/`, with links you can share,
+e.g. `/__goatly-datastore/#/nodes?type=MarkdownRemark`.
 
 The first time a browser connects, DevTools asks for a one-time code that develop prints in the
 terminal:
@@ -135,7 +135,7 @@ unzip cache-artifact.zip -d staging   # e.g. a GitHub Actions artifact
 ### The panel
 
 ```bash
-npx little-gatsby-devtools serve staging
+npx goatly-devtools serve staging
 ```
 
 It opens the same panel on `localhost:9871` in offline mode: the store as it was last saved,
@@ -161,7 +161,7 @@ build that did not finish.
 Every command takes `--json`, and `<command> --help` lists its flags. For the blog:
 
 ```text
-$ little-gatsby-devtools types staging
+$ goatly-devtools types staging
 TYPE               COUNT  INDEX
 Directory          4      3
 File               3      4
@@ -170,14 +170,14 @@ Site               1      2
 SiteBuildMetadata  1      1
 SitePlugin         7      0
 
-$ little-gatsby-devtools nodes staging --type MarkdownRemark
+$ goatly-devtools nodes staging --type MarkdownRemark
 ID                                    TYPE            PARENT                                DIGEST        OFFSET  SIZE
 ea6d66ff-558c-5e14-98f1-99a861c2e360  MarkdownRemark  ff637d7a-3e23-5cce-8f12-48ad4007b726  9d33545555d9  8,188   671
 60ee378c-0a34-5e73-b44a-4cadf3c4e0ad  MarkdownRemark  8da4178c-3bca-5d86-a65a-67ccdb2c2a65  287bf2ae24b2  8,859   569
 d0074dcb-f8a4-544f-891e-74d50b93aa89  MarkdownRemark  9b9b1ea8-27ce-537c-9889-7fbbf5dda9ea  c86ed839c559  9,428   788
 rows 1–3 of 3
 
-$ little-gatsby-devtools get staging ea6d66ff-558c-5e14-98f1-99a861c2e360 --path frontmatter
+$ goatly-devtools get staging ea6d66ff-558c-5e14-98f1-99a861c2e360 --path frontmatter
 id        ea6d66ff-558c-5e14-98f1-99a861c2e360
 type      MarkdownRemark
 owner     gatsby-transformer-remark
@@ -201,21 +201,21 @@ path      ["frontmatter"]
 `export` pairs well with `jq`:
 
 ```bash
-little-gatsby-devtools export staging --type MarkdownRemark | jq -r .frontmatter.title
+goatly-devtools export staging --type MarkdownRemark | jq -r .frontmatter.title
 ```
 
 Exit codes: `0` ok, `1` a missing id or path or a node that cannot be read, `2` the input could not
 be opened (including an archive), `64` a usage error.
 
-The CLI reads the store with the little-gatsby version that wrote it: the one installed next to the
+The CLI reads the store with the goatly version that wrote it: the one installed next to the
 CLI, else the site's own (also when it is installed as `gatsby`), or `--core <dir>`. The site's
 own is looked up from the input and the folders above it, and its code runs: for an input you
-don't trust, pass `--core <dir>` or install little-gatsby next to the CLI. It reads logfile stores
+don't trust, pass `--core <dir>` or install goatly next to the CLI. It reads logfile stores
 only; a SQLite store (`nodes.sqlite`) opens in any SQLite tool.
 
 ## How it stays read-only
 
-- **In develop**, the panel reads the running store in memory, through little-gatsby's Vite plugin.
+- **In develop**, the panel reads the running store in memory, through goatly's Vite plugin.
   It never opens the store's files, and reading never flushes, fills the cache or writes. A second
   store opened on the same files would truncate what develop has not saved yet.
 - **Offline**, the store is opened with `new LogFileDataStore({ dir, readonly: true })`, which

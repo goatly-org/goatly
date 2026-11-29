@@ -1,6 +1,6 @@
 # Architecture: the `.cache` layout
 
-little-gatsby lays `.cache` out for caches that travel between builds as container image layers or
+goatly lays `.cache` out for caches that travel between builds as container image layers or
 are synced file by file: an incremental build writes what changed into new files and rewrites only
 small manifests. Files of earlier builds are only read, and deleted when they are merged or
 compacted. How to carry `.cache` between builds is in [Incremental builds in Docker](docker.md).

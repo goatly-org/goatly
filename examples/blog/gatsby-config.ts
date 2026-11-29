@@ -3,8 +3,8 @@ import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
   siteMetadata: {
-    title: "little-gatsby blog",
-    description: "An example site built with little-gatsby",
+    title: "goatly blog",
+    description: "An example site built with goatly",
     siteUrl: "https://example.com",
     author: { name: "Ada Lovelace" },
   },

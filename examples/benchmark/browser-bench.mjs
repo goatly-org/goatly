@@ -56,7 +56,7 @@ const waitForMark = (page, name) =>
 async function firstLoad(path) {
   const { context, page, cdp, errors } = await freshPage()
   await page.goto(baseUrl + path, { waitUntil: "load" })
-  await waitForMark(page, "lg:initial-render")
+  await waitForMark(page, "goatly:initial-render")
   const metrics = Object.fromEntries(
     (await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]),
   )
@@ -67,7 +67,7 @@ async function firstLoad(path) {
       .filter((r) => r.name.endsWith(".js"))
       .reduce((sum, r) => sum + r.decodedBodySize, 0)
     return {
-      initialRender: performance.getEntriesByName("lg:initial-render")[0].startTime,
+      initialRender: performance.getEntriesByName("goatly:initial-render")[0].startTime,
       domContentLoaded: nav.domContentLoadedEventEnd,
       load: nav.loadEventEnd,
       jsBytes: js,
@@ -81,17 +81,17 @@ async function firstLoad(path) {
 async function navigation(path) {
   const { context, page, errors } = await freshPage()
   await page.goto(baseUrl + path, { waitUntil: "networkidle" })
-  await waitForMark(page, "lg:initial-render")
+  await waitForMark(page, "goatly:initial-render")
   const link = page.locator('a[href^="/posts/"]').first()
   await link.hover() // like a user: Gatsby prefetches the page on hover
   await page.waitForLoadState("networkidle")
-  await page.evaluate(() => performance.mark("lg:click"))
+  await page.evaluate(() => performance.mark("goatly:click"))
   await link.click()
-  await waitForMark(page, "lg:route-update")
+  await waitForMark(page, "goatly:route-update")
   const ms = await page.evaluate(
     () =>
-      performance.getEntriesByName("lg:route-update").at(-1).startTime -
-      performance.getEntriesByName("lg:click")[0].startTime,
+      performance.getEntriesByName("goatly:route-update").at(-1).startTime -
+      performance.getEntriesByName("goatly:click")[0].startTime,
   )
   await context.close()
   if (errors.length) throw new Error(`errors navigating from ${path}: ${errors.join("; ")}`)

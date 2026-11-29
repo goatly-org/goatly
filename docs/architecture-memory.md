@@ -43,7 +43,7 @@ flowchart LR
 ## Node
 
 - The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
-  memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
+  memory. `GOATLY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
 - Query workers follow the memory that is free now, also while other processes on the machine take
   or give back memory during the build (an adaptive pool, on Node and Bun). Every 250 ms the main
   thread samples the free memory and adjusts, cheapest first:
@@ -58,7 +58,7 @@ flowchart LR
   - when the system slows down for memory (Linux: tasks stalled for it 20% of the time, PSI; macOS:
     memory pressure critical), one worker retires every 5 s;
   - when memory stayed free for 2 s, nothing pushes back and enough pages are left, one more worker
-    starts, up to the configured number (`renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`, or the
+    starts, up to the configured number (`renderWorkers`, `GOATLY_RENDER_WORKERS`, or the
     cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min).
 
@@ -75,7 +75,7 @@ flowchart LR
   JS count stop before they get pages, and the need is the JS one again – also when the WASM data
   side is given up during the run. It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
-  `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
+  `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
   compresses or swaps out idle memory, other programs drop caches). So while the build could use
   more memory – one more worker doesn't fit, or the workers' heaps fill their budgets – and nothing
@@ -89,12 +89,12 @@ flowchart LR
   HTML the build writes) counted as free; on macOS like Activity Monitor (its memory pressure level
   every second, too). Only other processes change what the build may use – its own growth doesn't.
   `--verbose` logs every change.
-  `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
+  `GOATLY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
   HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
-  as they were at the start, and `renderWorkers` / `LITTLE_GATSBY_RENDER_WORKERS` don't apply.
+  as they were at the start, and `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
 
   The 50k-post [large profile](benchmarks.md#bigger-pages-the-large-profile) with 5 workers in a 6 GB cgroup, while another process took
-  3.5 GB at 1 GB/s for 25 s: the fixed pool (`LITTLE_GATSBY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
+  3.5 GB at 1 GB/s for 25 s: the fixed pool (`GOATLY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
   build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
   of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given
   back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same
@@ -104,16 +104,16 @@ flowchart LR
   them and the main thread as their heap limit, never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
   limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
-  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
+  `NODE_OPTIONS` or the node arguments, or `GOATLY_HEAP_LIMIT=<MB>`) applies to every worker
   too, as in plain Node.
-  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
+  `GOATLY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
 - Together these limits can be far more than the free memory (5 workers × 4 GB, or × the 6 GB of a
   `--max-old-space-size=6144`, on a machine with 10 GB free). They are fixed when a worker starts and
-  stay its ceiling; the query workers' budgets stay below them (90%; `LITTLE_GATSBY_WORKER_HEAP_MB`
+  stay its ceiling; the query workers' budgets stay below them (90%; `GOATLY_WORKER_HEAP_MB`
   caps them, too). With a fixed pool a worker's budget is its share of the free memory at the start.
   In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post large profile with
   3.2 GB of peak memory; without budgets the build ran out of memory at 4.8 GB.
-- Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
+- Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
 - Until the bundles are built, query workers only run page queries (pages whose query result is
@@ -134,7 +134,7 @@ flowchart LR
   would keep all of it (1.5–6 KB per node and view set instead of a few dozen bytes).
 - Slim nodes leave out every top-level field of 2 KB or more (long strings, and rich text or
   lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
-  MB; `LITTLE_GATSBY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
+  MB; `GOATLY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
   of its view sets and indexes.
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
@@ -145,9 +145,9 @@ flowchart LR
   thread builds the rest.
 - One allocation that doesn't fit (e.g. a huge string) aborts the whole process instead ("FATAL
   ERROR … JavaScript heap out of memory"): raise the limit of the thread that ran out
-  (`LITTLE_GATSBY_HEAP_LIMIT` for the main thread, `LITTLE_GATSBY_WORKER_HEAP_MB` for workers), or
+  (`GOATLY_HEAP_LIMIT` for the main thread, `GOATLY_WORKER_HEAP_MB` for workers), or
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
-  `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
+  `GOATLY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
 ## Bun
 
@@ -156,30 +156,30 @@ worker threads):
 
 - Worker threads get budgets instead: a query worker measures its heap against its budget, so it
   waits for the bundles and drops its caches at the same shares of it as on Node. The adaptive pool
-  sets them as on Node, up to `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`
+  sets them as on Node, up to `GOATLY_WORKER_HEAP_MB=<MB>` or `GOATLY_HEAP_LIMIT=<MB>`
   (else up to 4 GB); a fixed pool's budget is one of those or an equal share of the free memory.
   V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
   no worker runs out of memory on its own: the adaptive pool stops workers before the system has no
   memory left; when it runs out anyway, the kernel kills the whole build (or another process).
   Fewer worker threads (`renderWorkers`) need less memory.
-- A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
+- A small budget lowers the peak memory: with `GOATLY_WORKER_HEAP_MB=150` the 20k-post
   benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
   variation between runs); with 256 MB, 3% less memory.
 - JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
   collection, about 3× on machines with 16 GiB of memory or more). Limiting it costs more time than
   it saves memory: with `BUN_JSC_smallHeapGrowthFactor=1.5` (read when Bun starts) the benchmark
-  built 11% slower with 3–8% less peak memory. `LITTLE_GATSBY_HEAP_GROWING_PERCENT` is for Node.
+  built 11% slower with 3–8% less peak memory. `GOATLY_HEAP_GROWING_PERCENT` is for Node.
 
 ## Settings
 
-| Setting                                                | What it changes                                                                  |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `LITTLE_GATSBY_HEAP_LIMIT=<MB>` (`off`)                | the main thread's heap limit (and the workers', as in plain Node)                |
-| `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                             |
-| `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                          |
-| `LITTLE_GATSBY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                           |
-| `renderWorkers`, `LITTLE_GATSBY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: cores − 1); `1`: main thread |
-| `LITTLE_GATSBY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                     |
-| `LITTLE_GATSBY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                 |
-| `cacheBytes` (logfile and SQLite stores)               | the encoded size of the decoded nodes each thread keeps                          |
-| `--verbose`                                            | logs every change the adaptive pool makes                                        |
+| Setting                                         | What it changes                                                                  |
+| ----------------------------------------------- | -------------------------------------------------------------------------------- |
+| `GOATLY_HEAP_LIMIT=<MB>` (`off`)                | the main thread's heap limit (and the workers', as in plain Node)                |
+| `GOATLY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                             |
+| `GOATLY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                          |
+| `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                           |
+| `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: cores − 1); `1`: main thread |
+| `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                     |
+| `GOATLY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                 |
+| `cacheBytes` (logfile and SQLite stores)        | the encoded size of the decoded nodes each thread keeps                          |
+| `--verbose`                                     | logs every change the adaptive pool makes                                        |

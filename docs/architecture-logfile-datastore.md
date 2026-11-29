@@ -1,6 +1,6 @@
 # Architecture: the logfile datastore
 
-The default node datastore, `logFileDataStore()` in `little-gatsby/node`, appends nodes to segment
+The default node datastore, `logFileDataStore()` in `goatly/node`, appends nodes to segment
 files in `.cache/data/logfile` and reads them back on demand, so they sit in the operating system's
 page cache instead of the build's memory. How to choose and configure a store is in
 [Node datastore](../README.md#node-datastore) and [Choosing a node datastore](datastores.md).
@@ -48,5 +48,5 @@ flowchart LR
 - An updated node gets a new record. Compaction copies the live records of segments that are more
   than half garbage into the current one and deletes them, and merges the smallest segments when
   there are more than 64, copying at most 128 MB per build.
-- The format does not depend on the runtime. (little-gatsby's cache key does: a build on Bun after
+- The format does not depend on the runtime. (goatly's cache key does: a build on Bun after
   Node.js, or on another Node.js major version, deletes the node store and starts over.)

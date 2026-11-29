@@ -10,7 +10,7 @@
     "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
-    "gatsby": "workspace:little-gatsby@*",
+    "gatsby": "workspace:goatly@*",
     "gatsby-plugin-image": "^3.16.0",
     "gatsby-plugin-sharp": "^5.16.0",
     "gatsby-source-filesystem": "^5.16.0",

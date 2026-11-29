@@ -19,12 +19,12 @@ Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-tra
 makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](../examples/benchmark).
 All builds use identical site files and content on 4-core / 15 GB Linux machines: Gatsby 5.16.1
-(React 18) on Node 22.23, and little-gatsby (React 19) with its default logfile datastore on Node
-22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). little-gatsby's numbers are the median of 3 runs
+(React 18) on Node 22.23, and goatly (React 19) with its default logfile datastore on Node
+22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). goatly's numbers are the median of 3 runs
 with `.cache` and `public` on a tmpfs, measured later than Gatsby's on another machine of the same
 type, so small differences between the columns are within noise:
 
-| 21,022 pages                                       | Gatsby 5.16.1 |    little-gatsby on Node |     little-gatsby on Bun |
+| 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
 | **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
 | **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
@@ -42,37 +42,37 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
 
 - **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
   fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,092 MB for little-gatsby on Node,
+  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,092 MB for goatly on Node,
   which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
 - Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
   (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
   page's HTML, because the other results did not change.
-- The template edit makes little-gatsby re-render all pages from their existing page-data, with no queries.
+- The template edit makes goatly re-render all pages from their existing page-data, with no queries.
   Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
-  HTML); little-gatsby is still faster.
+  HTML); goatly is still faster.
 
 Where the time goes (cold build):
 
-| Phase                         |                     Gatsby |                      little-gatsby on Node | little-gatsby on Bun |
-| ----------------------------- | -------------------------: | -----------------------------------------: | -------------------: |
-| Source & transform nodes      |                     19.1 s |                                      7.2 s |                4.5 s |
-| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |                0.8 s |
-| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              49.5 s (3 workers, pipelined) |               37.2 s |
+| Phase                         |                     Gatsby |                             goatly on Node | goatly on Bun |
+| ----------------------------- | -------------------------: | -----------------------------------------: | ------------: |
+| Source & transform nodes      |                     19.1 s |                                      7.2 s |         4.5 s |
+| JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |         0.8 s |
+| Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              49.5 s (3 workers, pipelined) |        37.2 s |
 
 Notes:
 
 - All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
   With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
   one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
-  sourcing after 15 minutes with 125 TB of reserved virtual memory). little-gatsby replaces that module
+  sourcing after 15 minutes with 125 TB of reserved virtual memory). goatly replaces that module
   with native `node:crypto` (identical digests) and builds the default config cold in about 54 s.
 - Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
-  little-gatsby's query engine plus graphql-js account for about 3%.
+  goatly's query engine plus graphql-js account for about 3%.
 - Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
   `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
   of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The little-gatsby numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
+  The goatly numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
   (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
   columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
   on a quiet machine.
@@ -119,15 +119,15 @@ The stores compared by their store operations and in Docker builds:
 
 Memory at these sizes: the CLI raises the main thread's V8 heap limit to 75% of the machine's
 memory, and query workers follow the memory that is free now (an adaptive pool that changes their
-budgets and their number while the build runs; `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number).
-How the heap limits, budgets, caches and retries work on Node and Bun, and the `LITTLE_GATSBY_*`
+budgets and their number while the build runs; `GOATLY_WORKERS=<n>` starts a fixed number).
+How the heap limits, budgets, caches and retries work on Node and Bun, and the `GOATLY_*`
 settings that change them: [Architecture: memory and the worker pool](architecture-memory.md).
 
-Other limits that large sites hit, and what little-gatsby does about them:
+Other limits that large sites hit, and what goatly does about them:
 
 - **inotify watches** (`ENOSPC`): `gatsby-source-filesystem` starts a chokidar watcher even in
   `gatsby build`. During builds plugins get a chokidar that only lists files
-  (`LITTLE_GATSBY_BUILD_FILE_WATCHERS=true` restores real watchers).
+  (`GOATLY_BUILD_FILE_WATCHERS=true` restores real watchers).
 - **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
   `gatsby-transformer-remark` opening all of them at once.
 - **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
@@ -135,10 +135,10 @@ Other limits that large sites hit, and what little-gatsby does about them:
   unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
   answer from their digest indexes), and stale nodes are found through the store's indexes.
 - Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 node measure.mjs -- node ../../packages/little-gatsby/bin/little-gatsby.js build`
+  `FAST_HASH=1 node measure.mjs -- node ../../packages/goatly/bin/goatly.js build`
   (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
   once with its SitePage nodes in the store (`node generate.mjs 2000 &&
-  LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build`) and run
+  GOATLY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build`) and run
   `node datastores.mjs [--posts N]`.
 
 Writing the pages took more than half of the query workers' time in cold builds of the API site
@@ -160,7 +160,7 @@ renders the same HTML. The site sources in one of two ways:
   nodes are kept with `enableStatefulSourceNodes`.
 
 Both sites measured one after the other with the default logfile store, median of 3 runs, on the
-machine of little-gatsby's numbers above (the Markdown columns are the same runs):
+machine of goatly's numbers above (the Markdown columns are the same runs):
 
 | 21,022 pages                         | Markdown, Node | API full, Node | API delta, Node | Markdown, Bun | API full, Bun | API delta, Bun |
 | ------------------------------------ | -------------: | -------------: | --------------: | ------------: | ------------: | -------------: |
@@ -272,4 +272,4 @@ The results and the recorded dependencies of all queries are the same (the bench
 digest of them). In a build, the query workers render the pages of each batch right after
 querying it, so the "run page queries" step also contains rendering; its line shows the workers'
 query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
---pages 50000` (and `bun …`; `--dist <dir>` measures another build of little-gatsby).
+--pages 50000` (and `bun …`; `--dist <dir>` measures another build of goatly).

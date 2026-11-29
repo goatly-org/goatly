@@ -51,7 +51,7 @@ if ((profileOption || sectionsOption) && !posts)
 
 const here = import.meta.dirname
 const markdownDir = path.join(here, "../benchmark")
-const bin = path.join(here, "../../packages/little-gatsby/bin/little-gatsby.js")
+const bin = path.join(here, "../../packages/goatly/bin/goatly.js")
 const measure = path.join(markdownDir, "measure.mjs")
 const logDir = path.join(here, "bench-logs")
 const dataDir = path.join(here, "data")
@@ -415,7 +415,7 @@ const out = []
 out.push(
   `${fmt(count)} posts (${meta.profile} profile` +
     (meta.sections ? `, ${meta.sections} extra sections` : "") +
-    `), ${pages === undefined ? "" : `${fmt(pages)} pages, `}little-gatsby on ${runtimeName}` +
+    `), ${pages === undefined ? "" : `${fmt(pages)} pages, `}goatly on ${runtimeName}` +
     (datastore ? `, ${datastore} datastore` : "") +
     (usesApi ? `, API ${mb(apiBytes)} of JSON` : "") +
     (latency ? `, ${latency} ms API latency` : "") +

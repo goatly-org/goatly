@@ -22,19 +22,17 @@ const here = import.meta.dirname
 const gc = () => (isBun ? Bun.gc(true) : globalThis.gc?.())
 const mb = (n) => Math.round(n / 1048576)
 
-// the built-in stores' own modules: importing `gatsby/node` would load all of little-gatsby's Node
+// the built-in stores' own modules: importing `gatsby/node` would load all of goatly's Node
 // core and count it towards the stores' heap and worker start
 const core = (file) =>
-  import(
-    pathToFileURL(path.join(here, "../../packages/little-gatsby/dist/node/datastore", file)).href
-  )
+  import(pathToFileURL(path.join(here, "../../packages/goatly/dist/node/datastore", file)).href)
 
 async function createStore(name, cacheDir) {
   switch (name) {
     case "logfile":
       return new (await core("logfile/index.js")).LogFileDataStore({ cacheDir })
     case "sqlite":
-      return new (await import("little-gatsby-datastore-sqlite")).SqliteDataStore({ cacheDir })
+      return new (await import("goatly-datastore-sqlite")).SqliteDataStore({ cacheDir })
   }
   throw new Error(`unknown datastore ${name}`)
 }

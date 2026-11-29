@@ -1,6 +1,6 @@
 # Incremental builds in Docker
 
-little-gatsby lays out `.cache` for caches that travel between builds as container image layers or
+goatly lays out `.cache` for caches that travel between builds as container image layers or
 are synced file by file: an incremental build writes what changed into new files and rewrites only
 small manifests. Files of earlier builds are only read, and deleted when they are merged or
 compacted. overlayfs copies a file into the new layer when it is opened for writing, even if nothing
@@ -22,10 +22,10 @@ How `.cache` gets to the next build decides what is transferred:
 
 With cache mounts, mount `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
 --mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`). Like
-Gatsby, little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches):
+Gatsby, goatly discards a `.cache` without `public` (it deletes the nodes and plugin caches):
 plugins skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing
 images and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
-mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
+mount's directory always exists, so goatly treats an empty `public` like a missing one:
 adding or pruning the `public` mount discards the `.cache` (one cold build).
 
 ## Registry caches and stacked images
@@ -67,6 +67,6 @@ longer (75 s → 84 s at 400k), with the same peak memory and a 13% smaller `.ca
 
 How `.cache` is laid out, file by file: [Architecture: the `.cache` layout](architecture-cache-layout.md).
 
-The [SQLite datastore](../packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
+The [SQLite datastore](../packages/goatly-datastore-sqlite) keeps its nodes in one database file
 that changes on every build (591 MB per layer with 100k posts): use the default logfile store when
 `.cache` travels as layers or is synced.

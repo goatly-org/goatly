@@ -1,4 +1,4 @@
-// Generates N markdown posts into ./content (same content for little-gatsby and Gatsby comparisons).
+// Generates N markdown posts into ./content (same content for goatly and Gatsby comparisons).
 //
 //   node generate.mjs [count] [--sections n]   n extra sections per post (bigger pages, see posts.mjs)
 import fs from "node:fs"

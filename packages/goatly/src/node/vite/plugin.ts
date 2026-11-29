@@ -1,0 +1,388 @@
+import fs from "node:fs"
+import path from "node:path"
+import { transformWithOxc, type Plugin, type Rolldown, type ViteDevServer } from "vite"
+import { store } from "../redux"
+import { resolveApiFile } from "../loader/import-module"
+import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
+import { rankRoutes, pick } from "../../runtime/router/utils"
+import { slash } from "../utils/paths"
+import {
+  type CjsExports,
+  transformCjsImportsInEsm,
+  transformCommonJsApiFile,
+  transformGraphQLTags,
+  transformHtmlBodyJsx,
+  transformRequireInEsm,
+} from "./transforms"
+import { runtimeDir } from "./paths"
+import { getRenderer } from "../renderer"
+import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
+import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
+import { getDataStore } from "../datastore"
+import { warnIfPageQueryIsIgnored } from "../query/compile"
+import type { DataStore } from "../datastore/types"
+import type { ReactCompilerTransform } from "./react-compiler"
+
+export const VIRTUAL = {
+  asyncRequires: "virtual:goatly/async-requires",
+  browserPlugins: "virtual:goatly/browser-plugins",
+  ssrPlugins: "virtual:goatly/ssr-plugins",
+  html: "virtual:goatly/html",
+  matchPaths: "virtual:goatly/match-paths",
+  notFoundPages: "virtual:goatly/not-found-pages",
+  redirects: "virtual:goatly/redirects",
+  runtimeConfig: "virtual:goatly/runtime-config",
+  staticQueryPrefix: "virtual:goatly/static-query/",
+  renderer: "virtual:goatly/renderer",
+  rendererServer: "virtual:goatly/renderer-server",
+  rendererClient: "virtual:goatly/renderer-client",
+} as const
+
+export interface GoatlyPluginContext {
+  command: "build" | "develop"
+  jsxRuntime?: "automatic" | "classic"
+  jsxImportSource?: string
+  buildHash: string
+  devSSR: boolean
+  /** returns the result of a static query by hash */
+  getStaticQueryResult(hash: string): unknown
+  /** React Compiler (the `reactCompiler` option or babel-plugin-react-compiler), when it is on */
+  reactCompiler?: ReactCompilerTransform
+  /** modules that are never compiled with React Compiler (pre-compiled runtimes) */
+  precompiledDirs?: RegExp[]
+}
+
+function serializeOptions(options: unknown): string {
+  return JSON.stringify(options ?? {}, (key, value) => {
+    if (typeof value === "function") return undefined
+    if (value instanceof RegExp) return value.toString()
+    if (
+      value &&
+      typeof value === "object" &&
+      "module" in value &&
+      "resolve" in value &&
+      "pluginOptions" in value
+    ) {
+      const { module: _m, gatsbyNodeModule: _g, ...rest } = value as any
+      return rest
+    }
+    return value
+  })
+}
+
+export function getPageComponents(): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const component of store.getState().components.values())
+    map.set(component.componentChunkName, component.componentPath)
+  return map
+}
+
+/**
+ * Ranked match paths, plus static pages that would otherwise be shadowed by a matchPath. (Not those
+ * of sections' 404 pages: unknown URLs of a section get its 404 page anyway, with status 404.)
+ */
+export function computeMatchPaths(): Array<{ path: string; matchPath: string }> {
+  const pages = [...store.getState().pages.values()]
+  const notFound = notFoundPagePaths()
+  const withMatch = pages.filter((p) => p.matchPath && !notFound.has(p.path))
+  if (withMatch.length === 0) return []
+  const routes = withMatch.map((p) => ({ path: p.matchPath!, page: p.path }))
+  const shadowed = pages
+    .filter((p) => !p.matchPath && pick(routes, p.path))
+    .map((p) => ({ path: p.path.replace(/\/$/, "") || "/", page: p.path }))
+  return rankRoutes([...shadowed, ...routes]).map((r) => ({ path: r.page, matchPath: r.path }))
+}
+
+function pluginEntries(kind: "browser" | "ssr") {
+  return store
+    .getState()
+    .flattenedPlugins.map((p) => ({
+      plugin: p,
+      file: kind === "browser" ? p.gatsbyBrowserPath : p.gatsbySSRPath,
+    }))
+    .filter((e) => !!e.file)
+}
+
+/** (roughly) whether a .js file contains JSX */
+const JSX_RE = /<\/?[A-Za-z]|<>/
+
+/**
+ * For Vite's dependency scanner (`optimizeDeps.rolldownOptions.plugins`): compiles JSX in the `.js`
+ * files that the goatly plugin compiles too (site sources, themes, npm plugins). Otherwise the
+ * scan fails on them, Vite skips pre-bundling and reloads the page once it found the dependencies.
+ */
+export function scanJsxInJsPlugin(
+  jsx: Pick<GoatlyPluginContext, "jsxRuntime" | "jsxImportSource">,
+): Rolldown.Plugin {
+  const pluginDirs = nodeModulesPluginDirs()
+  return {
+    name: "goatly:scan-jsx-in-js",
+    transform: {
+      filter: { id: /\.(m|c)?js$/ },
+      async handler(code, id) {
+        const file = slash(id)
+        if (!isSourceFile(file, pluginDirs) || !JSX_RE.test(code)) return null
+        try {
+          const out = await transformWithOxc(code, file, {
+            lang: "jsx",
+            jsx: {
+              runtime: jsx.jsxRuntime === "classic" ? "classic" : "automatic",
+              importSource: jsx.jsxImportSource,
+            },
+          } as any)
+          return { code: out.code }
+        } catch {
+          return null // not JSX after all (e.g. `a <b` in plain JavaScript)
+        }
+      },
+    },
+  }
+}
+
+/**
+ * `api` of the `goatly` Vite plugin: for other Vite plugins of the same server (e.g. a
+ * devtools panel), which reach the running instance this way without resolving the package (sites
+ * install it as `gatsby`).
+ */
+export interface GoatlyVitePluginApi {
+  /** increases when a member is added */
+  apiVersion: 1
+  /** the datastore of this process (the configured one once bootstrap ran) */
+  getDataStore(): DataStore
+}
+
+/** per resolved file: what the dev server converts it to, when it is a CommonJS module */
+const cjsExportsCache = new Map<string, CjsExports | null>()
+
+/** `exports.__esModule = true` / `Object.defineProperty(exports, "__esModule", …)` (Babel, tsc) */
+const ES_MODULE_FLAG_RE =
+  /\b(?:module\.)?exports\.__esModule\s*=|\bObject\.defineProperty\(\s*(?:module\.)?exports\s*,\s*["']__esModule["']/
+
+/**
+ * The CommonJS module that `spec` (imported by `importer`) resolves to, when the dev server serves
+ * it converted to ESM: its static export names and whether it was compiled from ESM. `null` for ES
+ * modules, pre-bundled dependencies (Vite's own interop applies to them), virtual modules and
+ * specifiers that don't resolve.
+ */
+async function cjsExportsOf(
+  plugin: Rolldown.PluginContext,
+  spec: string,
+  importer: string,
+): Promise<CjsExports | null> {
+  const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
+  if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
+  const file = resolved.id.split("?")[0]!
+  if (!/\.(c?js)$/.test(file) || file.includes("/.vite/") || file.includes("/.cache/vite/"))
+    return null
+  let exports = cjsExportsCache.get(file)
+  if (exports === undefined) {
+    let code: string | undefined
+    try {
+      code = fs.readFileSync(file, "utf8")
+    } catch {}
+    exports =
+      code !== undefined && isCommonJsSource(code)
+        ? {
+            names: getStaticExports(file, code).filter(
+              (n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== "default" && n !== "__esModule",
+            ),
+            esModule: ES_MODULE_FLAG_RE.test(code),
+          }
+        : null
+    cjsExportsCache.set(file, exports)
+  }
+  return exports
+}
+
+export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
+  const program = () => store.getState().program
+  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
+  const pluginDirs = nodeModulesPluginDirs()
+  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
+  const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
+
+  let isServe = false
+  return {
+    name: "goatly",
+    enforce: "pre",
+    api: { apiVersion: 1, getDataStore } satisfies GoatlyVitePluginApi,
+    configResolved(config) {
+      isServe = config.command === "serve"
+    },
+    resolveId(id) {
+      // the renderer's runtime modules are real files (see node/renderer.ts)
+      if (id === VIRTUAL.renderer) return slash(getRenderer().runtime.shared)
+      if (id === VIRTUAL.rendererServer) return slash(getRenderer().runtime.server)
+      if (id === VIRTUAL.rendererClient) return slash(getRenderer().runtime.client)
+      if (id.startsWith("virtual:goatly/")) return `\0${id}`
+      return null
+    },
+    load(id) {
+      if (!id.startsWith("\0virtual:goatly/")) return null
+      const name = id.slice(1)
+      const state = store.getState()
+      if (name === VIRTUAL.asyncRequires) {
+        const entries = [...getPageComponents()].map(
+          ([chunk, file]) => `  ${JSON.stringify(chunk)}: () => import(${JSON.stringify(file)}),`,
+        )
+        return `export const components = {\n${entries.join("\n")}\n}\n`
+      }
+      if (name === VIRTUAL.browserPlugins || name === VIRTUAL.ssrPlugins) {
+        const entries = pluginEntries(name === VIRTUAL.browserPlugins ? "browser" : "ssr")
+        const imports = entries.map(
+          (e, i) => `import * as p${i} from ${JSON.stringify(slash(e.file!))};`,
+        )
+        const list = entries.map(
+          (e, i) =>
+            `  { name: ${JSON.stringify(e.plugin.name)}, plugin: p${i}, options: ${serializeOptions(e.plugin.pluginOptions)} },`,
+        )
+        return `${imports.join("\n")}\nexport default [\n${list.join("\n")}\n]\n`
+      }
+      if (name === VIRTUAL.html) {
+        const custom = resolveApiFile(path.join(program().directory, "src"), "html")
+        const file = custom ?? path.join(runtimeDir, "default-html.js")
+        return `export { default } from ${JSON.stringify(slash(file))}\n`
+      }
+      if (name === VIRTUAL.matchPaths)
+        return `export default ${JSON.stringify(computeMatchPaths())}\n`
+      if (name === VIRTUAL.notFoundPages)
+        return `export default ${JSON.stringify(runtimeNotFoundPages())}\n`
+      if (name === VIRTUAL.redirects) {
+        return `export default ${JSON.stringify(state.redirects.filter((r) => r.redirectInBrowser))}\n`
+      }
+      if (name === VIRTUAL.runtimeConfig) {
+        return `export default ${JSON.stringify({ buildHash: ctx.buildHash, dev: ctx.command === "develop", devSSR: ctx.devSSR })}\n`
+      }
+      if (name.startsWith(VIRTUAL.staticQueryPrefix)) {
+        const hash = name.slice(VIRTUAL.staticQueryPrefix.length)
+        const data = ctx.getStaticQueryResult(hash)
+        return `export default { hash: ${JSON.stringify(hash)}, data: ${JSON.stringify(data ?? null)} }\n`
+      }
+      return null
+    },
+    transform: {
+      filter: { id: /\.(m|c)?[jt]sx?(\?.*)?$/ },
+      async handler(code, id) {
+        if (id.startsWith("\0")) return null
+        const file = id.split("?")[0]!
+        let result: { code: string; map?: any } | null = null
+        // CommonJS modules served unbundled (the site's own files, e.g. gatsby-browser/gatsby-ssr or a
+        // helper they require, npm plugins' files, and CommonJS dependencies imported by path) are
+        // converted to ESM. (production builds: Rolldown handles CommonJS natively)
+        if (
+          isServe &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/") &&
+          isCommonJsSource(code)
+        ) {
+          const converted = transformCommonJsApiFile(code, file)
+          if (converted != null) {
+            code = converted
+            result = { code }
+          }
+        } else if (
+          isServe &&
+          (isUserFile(file) || apiFilePattern.test(file)) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/")
+        ) {
+          // ES modules of the site that also call `require()` (webpack accepted that); not
+          // dependencies, whose `require()` calls are often optional and guarded
+          const r = transformRequireInEsm(code, id)
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        if (
+          isServe &&
+          result === null &&
+          file.includes("/node_modules/") &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/")
+        ) {
+          // ES modules of packages served unbundled (plugins, and what they import) that import a
+          // CommonJS module the dev server converts (see above)
+          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
+          // plugins' browser entries: they resolve into its deps cache, and its interop applies)
+          const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        if (code.includes("graphql")) {
+          const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
+          if (r) {
+            // (only modules something imports get here: not the templates no page uses)
+            if (r.exportsPageQuery && isUserFile(file)) warnIfPageQueryIsIgnored(file)
+            code = r.code
+            result = { code: r.code, map: r.map }
+          }
+        }
+        if (
+          isUserFile(file) &&
+          !/\/src\/html\.[jt]sx?$/.test(file) &&
+          (code.includes("<html") || code.includes("<body"))
+        ) {
+          const r = transformHtmlBodyJsx(code, id, headTagsModule)
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
+        if (
+          ctx.reactCompiler &&
+          isUserFile(file) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/") &&
+          !ctx.precompiledDirs?.some((re) => re.test(file))
+        ) {
+          const isServer = (this as any).environment?.config?.consumer === "server"
+          let r: ReturnType<ReactCompilerTransform>
+          try {
+            r = ctx.reactCompiler(code, file, isServer)
+          } catch (e) {
+            this.error(e as Error)
+          }
+          if (r) {
+            code = r.code
+            result = r
+          }
+        }
+        // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
+        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && JSX_RE.test(code)) {
+          const isClient = (this as any).environment?.config?.consumer !== "server"
+          const out = await transformWithOxc(code, file, {
+            lang: "jsx",
+            sourcemap: true,
+            jsx: {
+              runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
+              importSource: ctx.jsxImportSource,
+              development: isServe,
+              refresh: isServe && isClient ? {} : undefined,
+            },
+          } as any)
+          result = { code: out.code, map: out.map }
+        }
+        return result
+      },
+    },
+  }
+}
+
+/** Re-sends a static query module to the browser after its data changed (develop). */
+export async function invalidateVirtualModule(server: ViteDevServer, name: string) {
+  for (const env of Object.values(server.environments)) {
+    const mod = env.moduleGraph.getModuleById(`\0${name}`)
+    if (mod) {
+      env.moduleGraph.invalidateModule(mod)
+      if (env.name === "client") await env.reloadModule(mod)
+    }
+  }
+}
+
+export function fileExists(p: string) {
+  return fs.existsSync(p)
+}

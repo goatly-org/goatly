@@ -45,7 +45,7 @@ flowchart TD
 - `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
   their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
   the bundle. An exported query only runs in a page component. Gatsby warns about every other file
-  that exports one; little-gatsby only warns when the site imports such a file (e.g. a component
+  that exports one; goatly only warns when the site imports such a file (e.g. a component
   that exports `query` where `useStaticQuery` was meant). Templates that no page uses (e.g. for a
   content type without entries in the CMS) are listed only with `--verbose`.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
@@ -103,7 +103,7 @@ flowchart TD
   keeps the caches of every other type.
 - **Compiled query execution** instead of graphql-js' `execute`: a query document is compiled once
   into a plan. The fields of a selection set are collected once, not for every node of a list, the
-  arguments of little-gatsby's own resolvers are computed once per query, fields without a resolver
+  arguments of goatly's own resolvers are computed once per query, fields without a resolver
   are read without a resolve info, and `@link` by id, `@dateformat` and `x(id: { eq })` answer
   without promises (the executor calls synchronous variants of them; the schema keeps Gatsby's
   async resolvers for plugins). Page query results are plain objects: graphql-js' prototype-less
@@ -111,14 +111,14 @@ flowchart TD
   calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
   which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
   with variables).
-- **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
-  [`little-gatsby-wasm`](../packages/little-gatsby-wasm)), in the query workers and in the main thread. The main
+- **Page queries in WebAssembly**: the page queries of a build run in `goatly-data.wasm` (Rust, in
+  [`goatly-wasm`](../packages/goatly-wasm)), in the query workers and in the main thread. The main
   thread builds a sealed store of the fields the queries read, from the logfile datastore's
   segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
   can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
   datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
-  and took 161–163 s instead of 184–189 s. `LITTLE_GATSBY_WASM_DATA=0` runs every page query in JS,
+  and took 161–163 s instead of 184–189 s. `GOATLY_WASM_DATA=0` runs every page query in JS,
   `=verify` runs both and compares them (debugging aids, see
   [the architecture notes](architecture-wasm-data.md)).
 - `@dateformat` compiles English format strings once (dayjs' tokens, including its

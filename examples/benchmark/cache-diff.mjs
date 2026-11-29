@@ -127,7 +127,7 @@ function editPost(dir, n, kind, posts) {
   return `${kind} post-${index}`
 }
 
-const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "little-gatsby.js")
+const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "goatly.js")
 
 function build(dir) {
   const start = performance.now()

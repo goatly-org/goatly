@@ -1,16 +1,16 @@
 # Contributing
 
-Thanks for contributing to little-gatsby!
+Thanks for contributing to goatly!
 
 ## Development setup
 
 Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
-For the WebAssembly side of the page queries ([`little-gatsby-wasm`](packages/little-gatsby-wasm)):
+For the WebAssembly side of the page queries ([`goatly-wasm`](packages/goatly-wasm)):
 Rust (stable, [rustup](https://rustup.rs)) and its `wasm32-wasip1-threads` target
-(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `lg-data.wasm` with a
+(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `goatly-data.wasm` with a
 warning and builds run every page query in JS; CI builds and tests it (`cargo fmt --check` and
-`cargo test` in `packages/little-gatsby-wasm/crate`).
+`cargo test` in `packages/goatly-wasm/crate`).
 
 ```bash
 pnpm install
@@ -27,25 +27,25 @@ Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm l
 and `pnpm test` pass, as CI runs all of them. CI also runs `pnpm build` and `pnpm test` on Windows
 and macOS (Node 24): code that touches files should not assume Linux semantics (paths, line endings,
 deleting or renaming files another handle holds open – see `src/node/utils/fs-retry.ts` in
-`packages/little-gatsby`).
+`packages/goatly`).
 
 ## Publishing
 
-`little-gatsby` depends on `little-gatsby-wasm` (`workspace:*`, which `pnpm publish` turns into
+`goatly` depends on `goatly-wasm` (`workspace:*`, which `pnpm publish` turns into
 the exact version), so the two are published together, at matching versions:
 
 ```bash
-LITTLE_GATSBY_WASM_REQUIRED=1 pnpm build   # fails instead of skipping lg-data.wasm without Rust
-pnpm -r publish                            # little-gatsby-wasm before little-gatsby
+GOATLY_WASM_REQUIRED=1 pnpm build  # fails instead of skipping goatly-data.wasm without Rust
+pnpm -r publish                    # goatly-wasm before goatly
 ```
 
 - Publish from a machine or CI job with Rust and the `wasm32-wasip1-threads` target (see
-  [Development setup](#development-setup)): the published `little-gatsby-wasm` ships the compiled
-  `dist/lg-data.wasm`, so people who install little-gatsby need no Rust. `prepack` refuses to pack
-  `little-gatsby-wasm` without it.
-- Don't publish `little-gatsby` alone with a version of `little-gatsby-wasm` that isn't on the
-  registry: its install would fail. If `little-gatsby-wasm` is installed but can't be loaded,
-  little-gatsby warns once and runs every page query in JS.
+  [Development setup](#development-setup)): the published `goatly-wasm` ships the compiled
+  `dist/goatly-data.wasm`, so people who install goatly need no Rust. `prepack` refuses to pack
+  `goatly-wasm` without it.
+- Don't publish `goatly` alone with a version of `goatly-wasm` that isn't on the
+  registry: its install would fail. If `goatly-wasm` is installed but can't be loaded,
+  goatly warns once and runs every page query in JS.
 
 ## Commit messages and pull request titles
 

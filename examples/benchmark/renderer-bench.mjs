@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The server renderers alone, without little-gatsby: React 19 (react-dom/server) and TanStack Redact
+// The server renderers alone, without goatly: React 19 (react-dom/server) and TanStack Redact
 // (@tanstack/redact/server) render the same table of N elements with renderToPipeableStream, the way
-// little-gatsby renders pages. Both are resolved from a site directory (default: this site, which
+// goatly renders pages. Both are resolved from a site directory (default: this site, which
 // has react, react-dom and @tanstack/redact).
 //
 //   NODE_ENV=production node renderer-bench.mjs [site-dir]

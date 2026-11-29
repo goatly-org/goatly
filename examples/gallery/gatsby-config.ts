@@ -2,7 +2,7 @@ import path from "node:path"
 import type { GatsbyConfig } from "gatsby"
 
 const config: GatsbyConfig = {
-  siteMetadata: { title: "little-gatsby gallery", siteUrl: "https://example.com" },
+  siteMetadata: { title: "goatly gallery", siteUrl: "https://example.com" },
   plugins: [
     {
       resolve: "gatsby-source-filesystem",
