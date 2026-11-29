@@ -307,7 +307,8 @@ the index log gets long), with no required native dependency and the lowest peak
 cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
 archive), each store's single data file changes on every build, so (almost) the whole store is
 transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
+(`.cache/caches.sqlite`, about 1.9 GB with 100k posts before its values were compressed, about
+half of that since) is the larger part of `.cache`. Like Gatsby,
 little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
 skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
 and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
@@ -454,7 +455,11 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   `=verify` runs both and compares them (debugging aids, see
   [the architecture notes](../../docs/architecture-wasm-data.md)).
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime).
+  LMDB cache, but built into the runtime). Values of 1 KB or more are stored zstd-compressed (the
+  runtime's own zstd, level 1) when that saves at least an eighth. With gatsby-transformer-remark
+  and 100k posts the plugin cache takes half the space (1.2 GB → 0.6 GB; long posts: a third),
+  and a cold build on Node about 7% longer (compressing every AST, 4 cores), within noise on Bun.
+  Sites whose plugins cache little (most CMS source plugins) store and pay about nothing.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose
