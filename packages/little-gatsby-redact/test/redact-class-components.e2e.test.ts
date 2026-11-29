@@ -31,7 +31,7 @@ const DEVELOP_PORT = 8812
 const hasBun = spawnSync("bun", ["--version"]).status === 0
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-redact-class-"))
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 /** server rendering through the renderer's Node hooks (dev SSR, Node code), like React's Fizz */
 const SERVER_SCRIPT = `
@@ -865,7 +865,7 @@ describe("e2e: Redact class components in a site", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
   it("server-renders after componentWillMount (build)", () => {

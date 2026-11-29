@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
+import { removeDir } from "./e2e-helpers"
 
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
 const fixture = path.resolve(import.meta.dirname, "fixtures/react18")
@@ -37,7 +38,7 @@ const build = (dir: string) =>
 
 const sites: string[] = []
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeDir(dir)
 })
 
 describe("e2e: render errors", () => {

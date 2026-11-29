@@ -923,6 +923,11 @@ are ignored with a warning.
     generate the same class names.
   - `babel-plugin-react-compiler`, in the site's `.babelrc`/`babel.config.*` or from `setBabelPlugin`:
     turns on React Compiler with its options (see [React Compiler](#react-compiler)).
+  - `babel-plugin-parse-static-images` (from `gatsby-plugin-image`): a Vite transform gives each
+    `<StaticImage>` the image data that the plugin's `preprocessSource` generated (with the plugin's
+    own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
+    files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
+    changed `StaticImage` or a changed source image gets its new images on the next hot update.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -942,6 +947,11 @@ are ignored with a warning.
   (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
+- **`GatsbyImageData`** is a built-in scalar (JSON values), as in Gatsby 5: plugins declare
+  `gatsbyImageData: GatsbyImageData!` (gatsby-plugin-image, gatsby-transformer-sharp, CMS source
+  plugins).
+- **`/static/` URLs in develop** (files plugins write to `public/static`, e.g. processed images) are
+  served before Vite, without its warning about its `publicDir` (the site's `static/`).
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
   the site and their gatsby-browser files share one copy), so their CommonJS modules are converted to
   ESM, and the ES modules that import them get what webpack gives: `module.exports`' properties for
@@ -950,6 +960,16 @@ are ignored with a warning.
   gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
+- **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are
+  finished before `onPostBuild`, like Gatsby. Query workers send theirs to the main thread, like
+  Gatsby's worker messaging: it runs them, deduplicated across workers and with one concurrency limit,
+  and replies with the result. Like in Gatsby's main process, a `gatsby-worker` function shares the
+  main thread's event loop: one that computes synchronously (rather than in native code, like sharp)
+  runs one at a time. `process.env.gatsby_executing_command` is set as gatsby-cli sets it, so
+  gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are kept
+  between builds (see API compatibility).
+- **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
+  (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -976,8 +996,8 @@ are ignored with a warning.
   `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
 - A render error inside a `<Suspense>` boundary fails the page, as in Gatsby (React would ship the
   fallback instead).
-- Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
-  transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
+- Plugins that depend on webpack/Babel internals other than the ones under
+  [Compatibility shims](#compatibility-shims).
 - `graphqlTypegen`: Gatsby's `Queries.*` types are not generated (a warning points to typed `graphql()`
   queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
   UI from a CDN.
@@ -1477,6 +1497,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
+  [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
+  `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
   [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
 
 ## Development
@@ -1484,7 +1506,7 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 ```bash
 pnpm install
 pnpm build          # build the packages (tsdown; lg-data.wasm with Rust, see below)
-pnpm test           # vitest (unit + e2e build of examples/blog)
+pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt

@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
+import { removeDir } from "./e2e-helpers"
 
 /**
  * The adaptive pool of query workers: their number and budgets follow the free memory. The memory
@@ -69,7 +70,7 @@ function createSite(): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeDir(dir)
 })
 
 function cleanEnv(): NodeJS.ProcessEnv {
@@ -123,7 +124,27 @@ function build(dir: string, env: Record<string, string>, { clean = true } = {}) 
     queried,
     counts,
     zones: rows.map((r) => r[10]),
+    trace: describeTrace(rows, queried.length),
   }
+}
+
+/**
+ * The governor's trace for a failure message: the samples around each change of the capacity
+ * (where the simulated memory drops or frees up) and the last ones, so that a run where the
+ * governor didn't react (e.g. on a slow CI machine) shows what it saw.
+ */
+function describeTrace(rows: string[][], queried: number): string {
+  const header = "t, avail, own, capacity, limit, fall rate, reserve, pool, need, workers, zone"
+  const keep = new Set<number>()
+  rows.forEach((row, i) => {
+    if (i === 0 || row[3] !== rows[i - 1]![3])
+      for (let j = Math.max(0, i - 2); j <= Math.min(rows.length - 1, i + 4); j++) keep.add(j)
+  })
+  for (let j = Math.max(0, rows.length - 3); j < rows.length; j++) keep.add(j)
+  const lines = [...keep]
+    .sort((a, b) => a - b)
+    .map((i) => `#${i}: ${rows[i]!.slice(0, 11).join(", ")}`)
+  return `${rows.length} samples, ${queried} queries run\n${header}\n${lines.join("\n")}`
 }
 
 function expectAllPages(dir: string) {
@@ -163,7 +184,7 @@ describe("adaptive query workers", () => {
     const r = build(dir, { LITTLE_GATSBY_TEST_MEMORY: `0:64000,150:${own + 1900}` })
     expect(r.code, r.out).toBe(0)
     expect(Math.min(...r.counts.slice(5))).toBeLessThan(3)
-    expect(r.zones).toContain("red")
+    expect(r.zones, r.trace).toContain("red")
     expect(r.out).not.toMatch(/ran out of memory/)
     // every page, those of stopped workers again: no page fails for memory others took
     expect(new Set(r.queried).size).toBe(PAGES)

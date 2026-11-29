@@ -23,7 +23,8 @@ const build = (dir: string, env: Record<string, string> = {}) =>
 
 const sites: string[] = []
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites)
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 describe("e2e: render errors", () => {
