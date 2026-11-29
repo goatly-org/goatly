@@ -1,4 +1,4 @@
-import { createElement, forwardRef, type ReactNode } from "react"
+import { forwardRef, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -28,11 +28,9 @@ const location = (pathname: string) => ({
 
 function render(element: ReactNode, pathname = "/blog/") {
   return renderToString(
-    createElement(
-      LocationContext.Provider,
-      { value: { location: location(pathname), navigate: async () => {} } },
-      element,
-    ),
+    <LocationContext.Provider value={{ location: location(pathname), navigate: async () => {} }}>
+      {element}
+    </LocationContext.Provider>,
   )
 }
 
@@ -52,7 +50,11 @@ function capture() {
   const calls: any[] = []
   const Component = forwardRef<HTMLAnchorElement, any>(function Capture(props, _ref) {
     calls.push(props)
-    return createElement("a", { href: props.href, className: props.className }, props.children)
+    return (
+      <a href={props.href} className={props.className}>
+        {props.children}
+      </a>
+    )
   })
   return { Component, calls }
 }
@@ -71,16 +73,24 @@ afterEach(() => {
 
 describe("Link", () => {
   it("renders an <a> with the rewritten href and active props (as before)", () => {
-    const html = render(createElement(Link, { to: "/blog", activeClassName: "on" }, "Blog"))
-    expect(html).toBe('<a aria-current="page" class="on" href="/blog/">Blog</a>')
-    expect(render(createElement(Link, { to: "/about", activeClassName: "on" }, "About"))).toBe(
-      '<a href="/about/">About</a>',
+    const html = render(
+      <Link to="/blog" activeClassName="on">
+        Blog
+      </Link>,
     )
+    expect(html).toBe('<a aria-current="page" class="on" href="/blog/">Blog</a>')
+    expect(
+      render(
+        <Link to="/about" activeClassName="on">
+          About
+        </Link>,
+      ),
+    ).toBe('<a href="/about/">About</a>')
   })
 
   it("renders `as` with the link's props and navigates on click", () => {
     const { Component, calls } = capture()
-    render(createElement(Link, { to: "/about", as: Component, state: { a: 1 }, title: "y" }))
+    render(<Link to="/about" as={Component} state={{ a: 1 }} title="y" />)
     const props = calls[0]
     expect(props).toMatchObject({ href: "/about/", title: "y" })
     expect(props.to).toBeUndefined()
@@ -96,7 +106,7 @@ describe("Link", () => {
     vi.useFakeTimers()
     try {
       const { Component, calls } = capture()
-      render(createElement(Link, { to: "/about", as: Component }))
+      render(<Link to="/about" as={Component} />)
       calls[0].onMouseEnter({})
       calls[0].onMouseLeave({})
       vi.advanceTimersByTime(HOVER_DELAY_MS)
@@ -111,8 +121,8 @@ describe("Link", () => {
 
   it("leaves modified clicks and links with a target to the browser", () => {
     const { Component, calls } = capture()
-    render(createElement(Link, { to: "/about", as: Component }))
-    render(createElement(Link, { to: "/about", as: Component, target: "_blank" }))
+    render(<Link to="/about" as={Component} />)
+    render(<Link to="/about" as={Component} target="_blank" />)
     calls[0].onClick(click({ metaKey: true }))
     calls[1].onClick(click())
     expect(win.___navigate).not.toHaveBeenCalled()
@@ -120,7 +130,7 @@ describe("Link", () => {
 
   it("prefetch={false} does not load the page on hover", () => {
     const { Component, calls } = capture()
-    render(createElement(Link, { to: "/about", as: Component, prefetch: false }))
+    render(<Link to="/about" as={Component} prefetch={false} />)
     calls[0].onFocus({})
     calls[0].onPointerDown({})
     expect(win.___loader.hovering).not.toHaveBeenCalled()
@@ -130,7 +140,7 @@ describe("Link", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { Component, calls } = capture()
     const onClick = vi.fn()
-    render(createElement(Link, { to: "https://example.com", as: Component, onClick }))
+    render(<Link to="https://example.com" as={Component} onClick={onClick} />)
     const e = click()
     calls[0].onClick(e)
     expect(onClick).toHaveBeenCalled()
@@ -143,13 +153,15 @@ describe("Link", () => {
 describe("LinkProvider", () => {
   it("sets defaults that the links' own props override", () => {
     const html = render(
-      createElement(
-        LinkProvider,
-        { activeClassName: "active", partiallyActive: true },
-        createElement(Link, { to: "/" }, "Home"),
-        createElement(Link, { to: "/", partiallyActive: false }, "Exact"),
-        createElement(Link, { to: "/blog", activeClassName: "mine" }, "Blog"),
-      ),
+      <LinkProvider activeClassName="active" partiallyActive>
+        <Link to="/">Home</Link>
+        <Link to="/" partiallyActive={false}>
+          Exact
+        </Link>
+        <Link to="/blog" activeClassName="mine">
+          Blog
+        </Link>
+      </LinkProvider>,
     )
     expect(html).toBe(
       '<a class="active" href="/">Home</a><a href="/">Exact</a>' +
@@ -161,10 +173,12 @@ describe("LinkProvider", () => {
     const seen: any[] = []
     const MyLink = forwardRef<HTMLAnchorElement, GatsbyLinkProps>(function MyLink(props, ref) {
       seen.push(props)
-      return createElement(Link, { ...props, ref, className: "fancy" })
+      return <Link {...props} ref={ref} className="fancy" />
     })
     const html = render(
-      createElement(LinkProvider, { component: MyLink }, createElement(Link, { to: "/x" }, "X")),
+      <LinkProvider component={MyLink}>
+        <Link to="/x">X</Link>
+      </LinkProvider>,
     )
     expect(html).toBe('<a class="fancy" href="/x/">X</a>')
     expect(seen).toHaveLength(1)
@@ -178,11 +192,11 @@ describe("LinkProvider", () => {
       return null
     }
     render(
-      createElement(
-        LinkProvider,
-        { prefetch: "intent", activeClassName: "a" },
-        createElement(LinkProvider, { activeClassName: "b" }, createElement(Probe)),
-      ),
+      <LinkProvider prefetch="intent" activeClassName="a">
+        <LinkProvider activeClassName="b">
+          <Probe />
+        </LinkProvider>
+      </LinkProvider>,
     )
     expect(config).toEqual({ prefetch: "intent", activeClassName: "b" })
   })
@@ -193,9 +207,9 @@ describe("useLink", () => {
     let result: any
     function NavItem({ to }: { to: string }) {
       result = useLink({ to: `../${to}`, partiallyActive: true })
-      return createElement("button", { onClick: result.linkProps.onClick }, to)
+      return <button onClick={result.linkProps.onClick}>{to}</button>
     }
-    render(createElement(NavItem, { to: "about" }), "/blog/post/")
+    render(<NavItem to="about" />, "/blog/post/")
     expect(result).toMatchObject({
       href: "/blog/about/",
       isCurrent: false,
@@ -203,7 +217,7 @@ describe("useLink", () => {
       isActive: false,
       isExternal: false,
     })
-    render(createElement(NavItem, { to: "post" }), "/blog/post/")
+    render(<NavItem to="post" />, "/blog/post/")
     expect(result).toMatchObject({ href: "/blog/post/", isCurrent: true, isActive: true })
     expect(result.linkProps["aria-current"]).toBe("page")
     // a click on the current page replaces the history entry
@@ -220,7 +234,11 @@ describe("useLink", () => {
       result = useLink({ to: "/a" })
       return null
     }
-    render(createElement(LinkProvider, { prefetch: false }, createElement(Probe)))
+    render(
+      <LinkProvider prefetch={false}>
+        <Probe />
+      </LinkProvider>,
+    )
     result.linkProps.onFocus({})
     expect(win.___loader.hovering).not.toHaveBeenCalled()
   })
@@ -232,10 +250,14 @@ describe("useLink", () => {
       result = useLink({ to: "/a" })
       return null
     }
-    render(createElement(Probe))
+    render(<Probe />)
     result.linkProps.onFocus({})
     expect(win.___loader.hovering).not.toHaveBeenCalled()
-    render(createElement(LinkProvider, { prefetch: "intent" }, createElement(Probe)))
+    render(
+      <LinkProvider prefetch="intent">
+        <Probe />
+      </LinkProvider>,
+    )
     result.linkProps.onFocus({})
     expect(win.___loader.hovering).toHaveBeenCalledWith("/a/")
   })
