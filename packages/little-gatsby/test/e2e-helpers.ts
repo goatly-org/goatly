@@ -72,11 +72,15 @@ export async function newPage(browser: any, options: { warnings?: boolean } = {}
 }
 
 /**
- * Removes a test site. On Windows a directory can't be removed while the handles of a process
- * that just exited (a build, develop or serve) are still being released, or while something else
- * (antivirus, the search indexer) briefly holds a file: rmSync retries EPERM, EBUSY and ENOTEMPTY
- * then (about 5 s at most).
+ * Removes a test site. On Windows, a failure to remove it is ignored: a directory can't be removed
+ * there while the handles of a process that just exited (a build, develop or serve) are still being
+ * released, or while antivirus or the indexer briefly holds a file, and a temp directory left on
+ * the machine doesn't change a test's result. Elsewhere a failure fails the test.
  */
-export function removeDir(dir: string) {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+export function removeSite(dir: string) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch (e) {
+    if (process.platform !== "win32") throw e
+  }
 }

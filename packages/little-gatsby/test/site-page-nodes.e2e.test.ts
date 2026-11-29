@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { pipeStdio, removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import { pipeStdio, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 import { slash } from "../src/node/utils/paths"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
@@ -127,7 +127,7 @@ function createSite(extra: Record<string, string> = {}): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) removeDir(dir)
+  for (const dir of sites) removeSite(dir)
 })
 
 /** env of the test run without settings that would change the build path */

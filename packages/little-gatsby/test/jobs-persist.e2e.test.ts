@@ -4,7 +4,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
-import { removeDir } from "./e2e-helpers"
+import { removeSite } from "./e2e-helpers"
 
 /**
  * Completed jobs (createJobV2) over several builds of a site whose page queries create a job each
@@ -102,7 +102,7 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }
       )
   })
   afterAll(() => {
-    if (site) removeDir(site)
+    if (site) removeSite(site)
   })
 
   const build = (env: Record<string, string> = {}) => {

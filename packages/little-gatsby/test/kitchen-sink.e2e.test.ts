@@ -6,10 +6,10 @@ import {
   chromium,
   newPage,
   pipeStdio,
-  removeDir,
   sendSignal,
   stopProcess,
   waitForOutput,
+  removeSite,
 } from "./e2e-helpers"
 import {
   readPartitionedHtmlState,
@@ -585,7 +585,7 @@ describe("e2e: kitchen sink in develop", () => {
       const html = await (await get("/about", "text/html")).text()
       expect(html).toContain('<p id="greeting">hi from cjs</p>')
     } finally {
-      removeDir(dir)
+      removeSite(dir)
       fs.rmSync(path.join(site, "public/page-data/develop-test"), { recursive: true, force: true })
     }
   })
