@@ -4,7 +4,8 @@ The Rust side of little-gatsby's page queries, compiled to WebAssembly (`dist/lg
 [`little-gatsby-wasm`](..) package). Why it is built this way:
 [docs/architecture-wasm-data.md](../../../docs/architecture-wasm-data.md).
 
-The main thread builds a node store from the logfile datastore's data file and seals it in one
+The main thread builds a node store from the logfile datastore's data file (or its segment files)
+and seals it in one
 shared `WebAssembly.Memory`. The store holds only the fields the registered plans read. Long strings
 such as `body` stay on disk and are read again for each page. Every thread that runs page queries
 (the main thread, each query worker) runs on that memory. It hands over a batch of pages (plan id
@@ -45,7 +46,7 @@ the WASI `fd_write` stub, then traps. JS sees the trap as a `RuntimeError: unrea
 | `src/exec.rs`               | Page execution: variables, resolution, leaf serialization, JSON, dependencies                                                                                                               |
 | `src/date.rs`               | `parseCanonical`, the compiled English `@dateformat` getters, `toISOString`                                                                                                                 |
 | `src/json.rs`               | `JSON.stringify` string escaping, `Number#toString`, UTF-16 string order                                                                                                                    |
-| `src/io.rs`                 | `pread`: the `env.lg_pread` import in WASM, a std file natively                                                                                                                             |
+| `src/io.rs`                 | `pread`: the `env.lg_pread` import in WASM, a table of std files natively; stops at a short read (a segment's end)                                                                          |
 | `tests/fixtures.rs`         | Parity tests against `tests/fixtures/` (written by JS)                                                                                                                                      |
 | `../src/runtime.ts`         | The JS side of the ABI: instantiation on the shared memory, the host (ingest, seal), attaching a worker, `runBatch`                                                                         |
 | `../src/plan.ts`            | The plan IR's types and `projectionOf`                                                                                                                                                      |
@@ -81,9 +82,14 @@ The module also exports `__stack_pointer`, `__wasm_init_tls`, `__tls_base`, `__t
 Imports:
 
 - `env.memory`: shared, with at most 65536 pages.
-- `env.lg_pread(ptr: i32, len: i32, pos: f64) -> i32`: the bytes read, or -1. Implement it as
-  `fs.readSync(fd, new Uint8Array(memory.buffer, ptr, len), 0, len, pos)` on a read-only fd of the
-  data file. One fd works for every thread.
+- `env.lg_pread(ptr: i32, len: i32, pos: f64) -> i32`: reads up to `len` bytes at the virtual
+  offset `pos` (a record address / 65536): the bytes read, 0 when no file holds `pos`, or -1. The
+  host maps `pos` to the file that holds it (one data file at base 0, or the segment files of a
+  partitioned store, each holding `[base, base + length)` at `pos - base`), reads fully up to `len`
+  but never past that file's end: a read is short exactly there. The crate does not continue after
+  a short read (`io::pread`), so a read-ahead window never spans two files; records never cross
+  one. `../src/runtime.ts` (`makePread`) does it with one read-only fd per file, opened by the host
+  and shared by every thread.
 - The `wasi_snapshot_preview1` functions `fd_write`, `clock_time_get`, `random_get`, `environ_get`,
   `environ_sizes_get`, `proc_exit` and `sched_yield`. `../src/runtime.ts` has a stub for all of them.
 

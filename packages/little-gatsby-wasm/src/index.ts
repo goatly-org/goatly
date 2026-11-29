@@ -7,7 +7,9 @@ export {
   REASONS,
   attachData,
   createDataHost,
+  segmentIndexOf,
   loadDataModule,
+  makePread,
   wasmFile,
   wasmSupported,
   type AttachedData,
@@ -17,7 +19,9 @@ export {
   type BuildStats,
   type CallGate,
   type DataHost,
+  type DataSegment,
   type DataWorkerData,
+  type OpenSegment,
   type StoreType,
 } from "./runtime"
 export {

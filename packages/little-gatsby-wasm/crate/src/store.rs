@@ -114,7 +114,8 @@ impl Store {
         p
     }
 
-    /// reads a cold field of a node again from its record: the value in the store encoding
+    /// reads a cold field of a node again from its record: the value in the store encoding (the
+    /// whole record is in one segment: a short read is an error)
     pub fn read_cold(&self, ty: usize, pos: u32, k: u16) -> Result<Vec<u8>, String> {
         let t = &self.types[ty];
         let (off, len) = t.recs[pos as usize];
@@ -174,7 +175,9 @@ fn record_type(h: &[u8]) -> u32 {
     u32::from_le_bytes(h[4..8].try_into().unwrap())
 }
 
-/// A read window over the data file (one reusable buffer).
+/// A read window over the data file (one reusable buffer). It holds bytes of one file: a fill is
+/// short at the end of the segment that holds `off` (io.rs), and a record past it – in the next
+/// segment – refills at its own offset (records never cross a segment).
 struct Window {
     buf: Vec<u8>,
     start: u64,
@@ -195,7 +198,8 @@ impl Window {
             read_ms: 0.0,
         }
     }
-    /// reads `need.max(span)` bytes at `off` (span: what the next records of the run need)
+    /// reads `need.max(span)` bytes at `off` (span: what the next records of the run need), or
+    /// what the segment has from `off` on
     fn fill(&mut self, off: u64, need: usize, span: usize) -> Result<(), String> {
         let n = need.max(span.min(self.size));
         if self.buf.len() < n {
