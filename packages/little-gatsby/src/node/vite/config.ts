@@ -5,7 +5,6 @@ import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
-import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
@@ -13,7 +12,13 @@ import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
 import { getRenderer } from "../renderer"
 import { SSR_BUILD_DIR } from "../cache-layout"
-import { nodeModulesPluginNames, nonSourceNodeModulesRe } from "./source-files"
+import {
+  isSourceFile,
+  nodeModulesPluginDirs,
+  nodeModulesPluginNames,
+  nonSourceNodeModulesRe,
+} from "./source-files"
+import { runPreprocessSource } from "../query/compile"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -105,8 +110,44 @@ async function runWebpackCompat(
   return { alias, define }
 }
 
+/**
+ * gatsby-plugin-image's StaticImage gets its image data from the plugin's Babel plugin
+ * (`babel-plugin-parse-static-images`, registered via setBabelPlugin), which little-gatsby doesn't
+ * run: the little-gatsby-plugin-image add-on stands in for it. Without the add-on, every
+ * StaticImage would render nothing.
+ */
+export function staticImageWarning(): string | undefined {
+  const { babelrc, flattenedPlugins } = store.getState()
+  const stages: Record<string, { plugins?: any[] }> = babelrc.stages
+  const registered = Object.values(stages).some((stage) =>
+    (stage?.plugins ?? []).some(
+      (p) => typeof p?.name === "string" && /babel-plugin-parse-static-images/.test(p.name),
+    ),
+  )
+  if (!registered || flattenedPlugins.some((p) => p.name === "little-gatsby-plugin-image"))
+    return undefined
+  return `gatsby-plugin-image's StaticImage needs the little-gatsby-plugin-image plugin: install it and add "little-gatsby-plugin-image" to the plugins in gatsby-config (GatsbyImage works without it).`
+}
+
+let staticImageWarned = false
+function warnIfStaticImageUnsupported() {
+  const warning = staticImageWarning()
+  if (!warning || staticImageWarned) return
+  staticImageWarned = true
+  reporter.warn(warning)
+}
+
 async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
-  const results = await apiRunnerNode("onCreateViteConfig", { stage, getConfig: () => base })
+  const pluginDirs = nodeModulesPluginDirs()
+  const results = await apiRunnerNode("onCreateViteConfig", {
+    stage,
+    getConfig: () => base,
+    // for transforms that stand in for a plugin's Babel plugin (e.g. little-gatsby-plugin-image):
+    // the files Gatsby runs the site's Babel config on, and the plugins' preprocessSource of a file
+    // (once per contents, shared with query extraction)
+    isSourceFile: (file: string) => isSourceFile(file, pluginDirs),
+    preprocessSource: (file: string, contents: string) => runPreprocessSource(file, contents),
+  })
   let merged = base
   for (const r of results)
     if (r && typeof r === "object") merged = mergeConfig(merged, r as InlineConfig)
@@ -147,7 +188,7 @@ export async function createViteConfig({
   const webpackCompat = await runWebpackCompat(stage)
   await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
-  const staticImageBabel = findStaticImageBabelPlugin(stage)
+  warnIfStaticImageUnsupported()
 
   const renderer = getRenderer()
   const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
@@ -217,8 +258,6 @@ export async function createViteConfig({
       },
     } as any,
     plugins: [
-      // before the little-gatsby plugin, which compiles the JSX of .js files
-      ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       littleGatsbyVitePlugin({
         ...ctx,
         jsxRuntime: config.jsxRuntime,

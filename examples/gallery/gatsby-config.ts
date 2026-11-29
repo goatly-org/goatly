@@ -9,6 +9,8 @@ const config: GatsbyConfig = {
       options: { name: "photos", path: path.join(import.meta.dirname, "content", "photos") },
     },
     "gatsby-plugin-image",
+    // StaticImage on little-gatsby (stands in for gatsby-plugin-image's Babel transform)
+    "little-gatsby-plugin-image",
     "gatsby-plugin-sharp",
     "gatsby-transformer-sharp",
   ],

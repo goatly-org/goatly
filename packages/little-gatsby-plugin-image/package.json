@@ -1,0 +1,40 @@
+{
+  "name": "little-gatsby-plugin-image",
+  "version": "0.1.0",
+  "description": "StaticImage of gatsby-plugin-image on little-gatsby: stands in for the plugin's Babel transform",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "gatsby-node.js"
+  ],
+  "type": "module",
+  "exports": {
+    "./gatsby-node": "./gatsby-node.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "dependencies": {
+    "magic-string": "^1.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "~22.18.0",
+    "little-gatsby": "workspace:*",
+    "tsdown": "^0.23.7",
+    "vite": "^8.3.8"
+  },
+  "peerDependencies": {
+    "gatsby-plugin-image": "^3.0.0",
+    "little-gatsby": "*"
+  },
+  "peerDependenciesMeta": {
+    "little-gatsby": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}
