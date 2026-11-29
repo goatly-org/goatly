@@ -10,13 +10,13 @@ them. Why, and what it does not cover: [docs/architecture-wasm-data.md](../../do
 
 ## Contents
 
-| Path                     | What                                                                                                                                                        |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crate/`                 | The Rust crate `lg-data` (store, msgpackr decoder, plan executor, JSON); its ABI is in `crate/README.md`                                                    |
-| `src/runtime.ts`         | Instantiation on the shared memory, the host (ingest, seal, a stack and TLS block per worker), `attachData` for a worker thread, `runBatch` (in any thread) |
-| `src/plan.ts`            | The plan IR's types and `projectionOf` (which fields each type's plans read)                                                                                |
-| `scripts/build-wasm.mjs` | Compiles the crate for `wasm32-wasip1-threads` to `dist/lg-data.wasm`                                                                                       |
-| `types/index.d.ts`       | The types of the package                                                                                                                                    |
+| Path                     | What                                                                                                                                                                                                           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crate/`                 | The Rust crate `lg-data` (store, msgpackr decoder, plan executor, JSON); its ABI is in `crate/README.md`                                                                                                       |
+| `src/runtime.ts`         | Instantiation on the shared memory, the host (the segment table and its descriptors, ingest, seal, a stack and TLS block per worker), `attachData` for a worker thread, `runBatch` (in any thread), `lg_pread` |
+| `src/plan.ts`            | The plan IR's types and `projectionOf` (which fields each type's plans read)                                                                                                                                   |
+| `scripts/build-wasm.mjs` | Compiles the crate for `wasm32-wasip1-threads` to `dist/lg-data.wasm`                                                                                                                                          |
+| `types/index.d.ts`       | The types of the package                                                                                                                                                                                       |
 
 It does not depend on little-gatsby. little-gatsby lowers its GraphQL documents to plans
 (`src/node/wasm-data/lower.ts` there), reads the logfile datastore's image and runs the pages.
@@ -26,8 +26,9 @@ It does not depend on little-gatsby. little-gatsby lowers its GraphQL documents 
 ```ts
 import { attachData, createDataHost, loadDataModule } from "little-gatsby-wasm"
 
-// main thread: one shared memory, the store built from the logfile datastore's data file
-const host = createDataHost({ module: loadDataModule()!, dataPath })
+// main thread: one shared memory, the store built from the logfile datastore's files: each holds
+// the record offsets [base, base + length), sorted by base (one data file: { base: 0, ... })
+const host = createDataHost({ module: loadDataModule()!, segments: [{ base, length, path }] })
 const { planIds } = host.build({ types, structures, plans })
 host.runBatch([{ planId: planIds[0], vars: JSON.stringify({ id }) }]) // → [{ status, data, n, c }]
 
@@ -36,6 +37,17 @@ const data = attachData(host.workerData()) // (sent to the worker as workerData)
 data.runBatch(pages)
 data.detach() // before it exits; the main thread then calls host.releaseWorker(wd)
 ```
+
+`createDataHost` opens every file read-only right away and keeps it open until `host.close()`;
+workers read through the same descriptors (`workerData()` carries them). A file deleted after the
+host was created (a compaction of the partitioned datastore) is still read through its descriptor
+on Linux and macOS. On Windows that depends on the share mode the file was opened with (libuv opens
+files with `FILE_SHARE_DELETE`, so a delete should succeed and the open handle keep reading, but this
+is not tested there). `dataPath` instead of `segments` reads one file at its offsets, unbounded.
+A read never crosses a segment: `lg_pread` is short at a segment's end, and the crate stops there.
+When `createDataHost` throws (a missing file, a module that does not match the loader, a refused
+memory reservation), it has closed the descriptors it opened. Addresses from the module are taken
+as unsigned 32-bit numbers, so buffers at 2 GiB and above of the 4 GiB memory work too.
 
 A result with `status: 0` carries the bytes `JSON.stringify` writes for the query's `data` and the
 page's dependencies as little-gatsby records them. A page with `status: 1` (a fallback, `reason`

@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
+import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
 /**
  * The WASM data side of the page queries (src/node/wasm-data, the default): a site like
@@ -71,7 +72,7 @@ export const sourceNodes = ({ actions, createNodeId, createContentDigest }) => {
     const categories = [...new Set([i % 8, (i * 3 + 1) % 8])].map(categoryId)
     if (i % 37 === 4) categories.push(categoryId(42))
     const related = [1, 2, 3].map((o) => postId((i + o) % ${POSTS}))
-    const edited = process.env.EDIT_POST && Number(process.env.EDIT_POST) === i
+    const edited = (process.env.EDIT_POST && Number(process.env.EDIT_POST) === i) || process.env.EDIT_ALL === "1"
     make("Post", postId(i), {
       postId: i,
       slug: "post-" + i,
@@ -94,7 +95,7 @@ export const sourceNodes = ({ actions, createNodeId, createContentDigest }) => {
 `
 
 const sites: string[] = []
-function createSite(): string {
+function createSite(cacheLayout?: "partitioned"): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-wasm-data-"))
   sites.push(dir)
   fs.symlinkSync(
@@ -109,7 +110,7 @@ function createSite(): string {
   )
   fs.writeFileSync(
     path.join(dir, "gatsby-config.mjs"),
-    `export default { siteMetadata: { title: "Benchmark", siteUrl: "https://example.com" } }\n`,
+    `export default { siteMetadata: { title: "Benchmark", siteUrl: "https://example.com" }${cacheLayout ? `, cacheLayout: ${JSON.stringify(cacheLayout)}` : ""} }\n`,
   )
   fs.writeFileSync(path.join(dir, "gatsby-node.mjs"), gatsbyNode)
   return dir
@@ -187,8 +188,12 @@ function expectSameOutput(a: string, b: string) {
 
 /** the r/n/c of every page in the query state (what the next build classifies pages by) */
 function queryState(dir: string) {
-  const state = JSON.parse(
-    fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"),
+  // (the partitioned layout: a directory of partition files)
+  const partitioned = path.join(dir, ".cache/data/query-state")
+  const state = (
+    fs.existsSync(partitioned)
+      ? readPartitionedQueryState(partitioned)
+      : JSON.parse(fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"))
   ) as { pages: Record<string, { r: string; n: string[]; c: string[] }> }
   return Object.fromEntries(
     Object.entries(state.pages).map(([page, { r, n, c }]) => [page, { r, n, c }]),
@@ -284,6 +289,81 @@ describe.skipIf(!fs.existsSync(wasmFile))("the WASM data side", () => {
     expect(missing).not.toMatch(/pages in WASM/)
     expectSameOutput(wasm, js)
   }, 600_000)
+
+  // the partitioned cache layout: the nodes are in segment files (a new one per run, compacted
+  // ones deleted by persist()); the host reads them through descriptors opened with the image
+  it("reads the segment files of the partitioned layout, also after a persist() compacted them", () => {
+    const js = createSite("partitioned")
+    const wasm = createSite("partitioned")
+    const segmentFiles = (dir: string) =>
+      fs.readdirSync(path.join(dir, ".cache/data/logfile")).filter((f) => f.startsWith("segment-"))
+    const segmentsRead = (out: string, where: string) =>
+      Number(
+        new RegExp(`wasm-data: reading (\\d+) (?:segment files|file) \\([^)]*${where}\\)`).exec(
+          out,
+        )?.[1],
+      )
+    const jsOut = build(js, { LITTLE_GATSBY_WASM_DATA: "0" }, { clean: true })
+    expect(jsOut).not.toMatch(/pages in WASM/)
+    expect(segmentFiles(js).length).toBeGreaterThan(0)
+
+    const strict = { LITTLE_GATSBY_WASM_DATA: "verify", LITTLE_GATSBY_WASM_DATA_STRICT: "1" }
+    const verify = build(wasm, strict, { clean: true })
+    expect(verify).toMatch(/wasm-data: \d+ pages in WASM \(query workers.*, 0 mismatches/)
+    expect(verify).not.toMatch(/datastore has no image/)
+    expectSameOutput(wasm, js)
+
+    // cold, the default: query workers, then the main thread
+    const cold = build(wasm, {}, { clean: true })
+    expect(segmentsRead(cold, "query workers"), cold).toBeGreaterThan(0)
+    expect(wasmLine(cold, "query workers")!.ok).toBeGreaterThan(ALL_QUERIED)
+    expect(wasmLine(cold, "query workers")!.fallbacks).toBe(FALLBACKS)
+    expect(cold).not.toContain("trapped")
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+    const coldMain = build(wasm, {}, { clean: true, workers: false })
+    expect(wasmLine(coldMain, "main thread")!.ok).toBeGreaterThan(ALL_QUERIED)
+    expect(wasmLine(coldMain, "main thread")!.fallbacks).toBe(FALLBACKS)
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+
+    // an edit adds a segment: the dirty pages in query workers (two segments), then another edit
+    // in the main thread (three: the last one written by this build, not persisted yet)
+    build(js, { LITTLE_GATSBY_WASM_DATA: "0", EDIT_POST: "7" })
+    const before = segmentFiles(wasm)
+    const edit = build(wasm, { ...strict, EDIT_POST: "7" })
+    expect(segmentFiles(wasm).length).toBeGreaterThan(before.length)
+    expect(segmentsRead(edit, "query workers"), edit).toBeGreaterThan(1)
+    expect(edit).toMatch(/wasm-data: [1-9]\d* pages in WASM \(query workers.*, 0 mismatches/)
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+    build(js, { LITTLE_GATSBY_WASM_DATA: "0", EDIT_POST: "8" }, { workers: false })
+    const editMain = build(wasm, { EDIT_POST: "8" }, { workers: false })
+    expect(segmentsRead(editMain, "main thread"), editMain).toBeGreaterThan(1)
+    expect(wasmLine(editMain, "main thread")?.ok, editMain).toBeGreaterThan(0)
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+
+    // every post changed: most of the earlier segments' bytes are superseded, the persist() before
+    // the query workers compacts them and deletes their files
+    build(js, { LITTLE_GATSBY_WASM_DATA: "0", EDIT_ALL: "1" })
+    const earlier = segmentFiles(wasm)
+    const all = build(wasm, { ...strict, EDIT_ALL: "1" })
+    expect(earlier.filter((f) => !segmentFiles(wasm).includes(f)).length).toBeGreaterThan(0)
+    expect(all).toMatch(/wasm-data: \d+ pages in WASM \(query workers.*, 0 mismatches/)
+    expect(wasmLine(all, "query workers")!.ok).toBeGreaterThan(ALL_QUERIED)
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+    const again = build(wasm, { EDIT_ALL: "1" }, { clean: false })
+    expect(again).not.toMatch(/pages in WASM|store of/)
+
+    // the main thread after such a compaction (a clean public/: every page queried there again)
+    build(js, { LITTLE_GATSBY_WASM_DATA: "0" }, { workers: false })
+    const back = build(wasm, strict, { workers: false })
+    expect(back).toMatch(/wasm-data: \d+ pages in WASM \(main thread.*, 0 mismatches/)
+    expectSameOutput(wasm, js)
+    expect(queryState(wasm)).toEqual(queryState(js))
+  }, 900_000)
 
   // (Bun: shared WebAssembly memory, Atomics and worker threads as in Node)
   it.runIf(bunInstalled)(

@@ -403,11 +403,27 @@ const offsetOf = (address: number) => Math.floor(address / TYPE_SLOTS)
 const newId = () => `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
 const segmentRef = ({ id, base, length, live }: Segment): SegmentRef => ({ id, base, length, live })
 
-/** the nodes of a store as records in its data file (see `persistedImage`) */
+/**
+ * A file of a store image: it holds the virtual offsets [base, base + length) of the records'
+ * addresses, at `offset - base` in the file (the data file: one at base 0)
+ */
+export interface StoreImageSegment {
+  base: number
+  length: number
+  path: string
+}
+
+/** the nodes of a store as records in its files (see `persistedImage`) */
 export interface StoreImage {
   types: Array<{ name: string; index: number; addresses: Float64Array }>
   structures: unknown[]
-  dataPath: string
+  /**
+   * the files the addresses point into, by base (they do not overlap; a record never crosses
+   * one): the data file, or the segments (segmented) as they are when the image is taken –
+   * their bases and lengths go with these addresses (a later rebase() or compaction changes the
+   * store's, not the image's)
+   */
+  segments: StoreImageSegment[]
 }
 
 export class LogFileDataStore implements DataStore {
@@ -1371,8 +1387,13 @@ export class LogFileDataStore implements DataStore {
   /**
    * What the WASM data side (`wasm-data/host.ts`) ingests for query workers: every type with its
    * index and its nodes' record addresses in insertion order, the shared record structures and the
-   * data file – the nodes as they were persisted (what query workers load). Undefined when they
-   * changed since (`dirty`), or the store can't be read from one file (segmented).
+   * files that hold them – the nodes as they were persisted (what query workers load). Undefined
+   * when they changed since (`dirty`).
+   *
+   * Segmented: the segments with their bases and lengths now. A later persist() may delete
+   * segment files (compaction, removeUnlisted()) or change the bases (rebase()): a reader opens the
+   * files right away and keeps them open (an open file stays readable after it is deleted on
+   * Linux and macOS) and maps offsets with the image's own bases.
    */
   persistedImage(): StoreImage | undefined {
     if (this.pending.size || this.dirty) return undefined
@@ -1383,6 +1404,8 @@ export class LogFileDataStore implements DataStore {
    * The same for the main thread: the nodes as they are now. Buffered writes are written to the
    * data file first; nothing needs to be persisted (the records are read from the data file by
    * their addresses, which only persist() compacts – a build persists after its queries ran).
+   * Segmented: the current segment's length as it is after the flush (later appends to it are
+   * not part of the image).
    */
   liveImage(): StoreImage | undefined {
     this.flush()
@@ -1391,7 +1414,19 @@ export class LogFileDataStore implements DataStore {
   }
 
   private image(): StoreImage | undefined {
-    if (this.segmented || this.dataId === undefined) return undefined
+    let segments: StoreImageSegment[]
+    if (this.segmented)
+      // (copies: the bases and lengths of now. Empty segments hold no record)
+      segments = this.segments
+        .filter((s) => s.length > 0)
+        .map((s) => ({
+          base: s.base,
+          length: s.length,
+          path: this.segmentFile(s.id),
+        }))
+        .sort((a, b) => a.base - b.base)
+    else if (this.dataId === undefined) return undefined
+    else segments = [{ base: 0, length: this.fileEnd, path: this.dataFile(this.dataId) }]
     const types: StoreImage["types"] = []
     for (const [name, ids] of this.byType) {
       const index = this.typeIndexes.get(name)
@@ -1405,7 +1440,7 @@ export class LogFileDataStore implements DataStore {
       }
       types.push({ name, index, addresses })
     }
-    return { types, structures: [...this.structures], dataPath: this.dataFile(this.dataId) }
+    return { types, structures: [...this.structures], segments }
   }
 
   /** restores the nodes of the last persist(). Returns true when nodes were restored. */

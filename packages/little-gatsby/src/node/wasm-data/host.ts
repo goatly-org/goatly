@@ -4,9 +4,10 @@
  * and in JS where it can't run them.
  *
  * Per build (or per run of query workers): the page queries are lowered to plans (lower.ts); the
- * node store is built in one shared WebAssembly memory from the logfile datastore's data file and
- * sealed; pages then run in batches, one call per batch, which returns each page's `data` JSON and
- * dependencies (byte for byte what the JS path writes). The JS path stays for everything else:
+ * node store is built in one shared WebAssembly memory from the logfile datastore's files (its
+ * data file, or the segment files of the partitioned layout) and sealed; pages then run in
+ * batches, one call per batch, which returns each page's `data` JSON and dependencies (byte for
+ * byte what the JS path writes). The JS path stays for everything else:
  * queries the lowering does not support (custom resolvers, SitePage, …), pages WASM answers with
  * a fallback, datastores without a store image, runtimes without shared WebAssembly memory, or a
  * missing module (a warning).
@@ -22,6 +23,7 @@ import type {
   BatchPage,
   BatchResult,
   DataHost,
+  DataSegment,
   DataWorkerData,
   PlanIR,
   StoreType,
@@ -164,17 +166,35 @@ function logReasons(reasons: readonly string[], components: Record<string, numbe
 
 // ---- the store -----------------------------------------------------------------------------------
 
-/** a datastore's description of its nodes in its data file (LogFileDataStore) */
+/**
+ * a datastore's description of its nodes in its files (LogFileDataStore): the data file, or the
+ * segments of the partitioned layout, each with the virtual offsets it holds
+ */
 interface StoreImage {
   types: StoreType[]
   structures: unknown[]
-  dataPath: string
+  segments: DataSegment[]
 }
 interface ImageSource {
   /** the nodes as they were persisted (what query workers load) */
   persistedImage?(): StoreImage | undefined
   /** the nodes as they are now (writes flushed to the data file) */
   liveImage?(): StoreImage | undefined
+}
+
+/** the host for an image: its files opened now (undefined: a warning, the queries run in JS) */
+function openHost(lib: Lib, module: WebAssembly.Module, image: StoreImage, where: string) {
+  try {
+    const host = lib.createDataHost({ module, segments: image.segments })
+    const bytes = image.segments.reduce((sum, s) => sum + s.length, 0)
+    reporter.verbose(
+      `wasm-data: reading ${image.segments.length === 1 ? "1 file" : `${image.segments.length} segment files`} (${(bytes / 1048576).toFixed(0)} MB, ${where})`,
+    )
+    return host
+  } catch (e) {
+    reporter.warn(`Page queries run in JS: lg-data.wasm failed: ${(e as Error)?.message ?? e}`)
+    return undefined
+  }
 }
 
 /** builds and seals the store: the plan ids (-1: rejected), false when none was accepted */
@@ -325,16 +345,12 @@ export async function prepareMainThreadWasm(
     store = null
     const image = source.liveImage!()
     if (!image) {
-      reporter.verbose("wasm-data: not used: the datastore has no image of its nodes (partitioned)")
+      reporter.verbose("wasm-data: not used: the datastore has no image of its nodes")
       return store
     }
-    let host: DataHost
-    try {
-      host = lib.createDataHost({ module, dataPath: image.dataPath })
-    } catch (e) {
-      reporter.warn(`Page queries run in JS: lg-data.wasm failed: ${(e as Error)?.message ?? e}`)
-      return store
-    }
+    // (its files opened right away: a persist() may delete segments while it is used)
+    const host = openHost(lib, module, image, "main thread")
+    if (!host) return store
     const planIds = buildStore(host, image, plans, components, "main thread")
     if (planIds) store = { host, planIds }
     else host.close()
@@ -438,7 +454,7 @@ export interface WorkerWasm {
   workerExited(options: WasmWorkerOptions): void
   /** builds and seals the store (synchronous: call it right after spawning the workers) */
   build(): void
-  /** the run's line in the log, and verify mode's verdict; closes the data file */
+  /** the run's line in the log, and verify mode's verdict; closes the store's files */
   finish(): void
   close(): void
 }
@@ -454,16 +470,13 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
   const { mode, plans, mismatchFile, lib, module, source } = prepared
   const image = source.persistedImage!()
   if (!image) {
-    reporter.verbose("wasm-data: not used: the datastore's nodes are partitioned or not persisted")
+    reporter.verbose("wasm-data: not used: the datastore's nodes are not persisted")
     return undefined
   }
-  let host: DataHost
-  try {
-    host = lib.createDataHost({ module, dataPath: image.dataPath })
-  } catch (e) {
-    reporter.warn(`Page queries run in JS: lg-data.wasm failed: ${(e as Error)?.message ?? e}`)
-    return undefined
-  }
+  // (its files opened right away, before an await: a later persist() – the deferred pages' pass –
+  // may delete segments of this image while these workers still read them)
+  const host = openHost(lib, module, image, "query workers")
+  if (!host) return undefined
   const stateBuffer = new SharedArrayBuffer((WasmState.PLANS + input.queryTexts.length) * 4)
   const state = new Int32Array(stateBuffer)
   for (let i = 0; i < input.queryTexts.length; i++) state[WasmState.PLANS + i] = -1
