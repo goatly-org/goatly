@@ -856,6 +856,15 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
+output directory and input file contents resolves with its earlier result without running again
+(e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
+directory still exists. Inputs are compared by content, so a file that was only touched is not
+processed again (a job with an input that is not a readable file, e.g. a directory, is not kept).
+The records live in the plugin cache, in both cache layouts: they are deleted with it (changed
+plugins, config or gatsby-node, `gatsby clean`), and at the next start, those whose inputs or output
+directory are gone are dropped, as are those superseded by the same job with other args (e.g.
+another image size) in a later build.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
@@ -1420,10 +1429,25 @@ export default {
   often (at least once a minute):
   `info run page queries and build static HTML - running for 10s - 5300/8422 62% - 3 workers, 5300/8422 queries`
 - With parallel query running, page queries and HTML rendering are one pipelined step. Below its line
-  the build prints a breakdown: worker start-up, page queries and HTML. Each part shows its
-  wall-clock time and the busy time summed over all workers (`worker time`), how long rendering
-  overlapped the queries, or how long it waited for the bundles. Transports receive these parts as
-  activity end events with `parentId` set to the step's activity.
+  the build prints its parts as a timeline: worker start-up, page queries, waiting for the bundles
+  (if the queries finished first) and HTML. HTML rendering starts as soon as the bundles exist,
+  usually while queries still run, so its bar overlaps the queries' bar:
+
+  ```
+  success run page queries and build static HTML - 602.000s - 8422/8422 14/s - 3 workers, 8422 queries
+          ├─ █------------------- persist data for the query workers - 0.400s (0%)
+          ├─ -█------------------ start query workers - 1.600s (0%) - 3 workers
+          ├─ --██████████████████ run page queries - 598.000s (99%) - 8422 queries, 14/s, workers busy 1650.000s in total
+          └─ -------█████████████ build static HTML for pages - 402.000s (67%) - 8422 pages, 21/s, 400.000s alongside the queries, 2.000s after them, workers busy 310.000s in total
+  ```
+
+  Each part shows its wall-clock time and the busy time summed over all workers. Only parts that
+  ran at the same time overlap: parts that ran one after another never share a cell of the
+  timeline, however short they are. The timing breakdown at the end of the build draws its
+  segments the same way, so there too "build static HTML" overlaps "run page queries" (its log
+  entry has the segments in `breakdown.segments`, each with `spans`: when it ran). Transports
+  receive the parts as activity end events with `parentId` set to the step's activity, `share`
+  (their fraction of its time) and `span` (`[start, end]` as fractions of its time).
 
 ## How it works
 

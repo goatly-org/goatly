@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import { afterAll, describe, expect, it, vi } from "vitest"
@@ -674,7 +675,7 @@ describe("LogFileDataStore, segmented (the partitioned cache layout)", () => {
         parentPort.postMessage(read())
         parentPort.once("message", () => parentPort.postMessage(read()))
       }).catch((e) => parentPort.postMessage({ error: e.stack }))`,
-      { eval: true, workerData: { dir, entry } },
+      { eval: true, workerData: { dir, entry: pathToFileURL(entry).href } },
     )
     const next = () =>
       new Promise<any>((resolve, reject) => {

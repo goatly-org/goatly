@@ -222,12 +222,14 @@ function registerBunRendererPlugin(hooks: RendererNodeHooks) {
     name: "little-gatsby:renderer",
     setup(build: any) {
       if (newFilter)
-        build.onLoad({ filter: esmOnly(load!.filter) }, (args: { path: string }) => {
+        // (Bun tests the filter against the native path: on Windows that has backslashes, while
+        // the filter is written for the slashed path Node's hook tests – see bunPathFilter)
+        build.onLoad({ filter: bunPathFilter(esmOnly(load!.filter)) }, (args: { path: string }) => {
           const code = fs.readFileSync(args.path, "utf8")
           // (registered for an earlier renderer's filter too: transform only what the current one matches)
           const current = rendererHooks?.load
           const transformed =
-            current && currentBunFilter?.test(args.path)
+            current && currentBunFilter?.test(slash(args.path))
               ? (current.transform(args.path, code) ?? code)
               : code
           if (looksLikeCommonJs(args.path, transformed))
@@ -265,6 +267,37 @@ export function esmOnly(filter: RegExp): RegExp {
     `^(?!.*\\.c[jt]s$)[\\s\\S]*?(?:${filter.source})`,
     filter.flags.replace(/[gy]/g, ""),
   )
+}
+
+/**
+ * Bun: the filter it registers `onLoad` with. Bun matches it against the native path, so on
+ * Windows every `/` the filter matches also matches `\\` (a superset: the callback tests the
+ * original filter against the slashed path, as on Node). Elsewhere the filter itself.
+ */
+export function bunPathFilter(
+  filter: RegExp,
+  platform: NodeJS.Platform = process.platform,
+): RegExp {
+  if (platform !== "win32") return filter
+  const src = filter.source
+  let out = ""
+  let inClass = false
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!
+    if (c === "\\") {
+      const pair = src.slice(i, i + 2)
+      i++
+      // (an escaped slash: a slash or a backslash)
+      if (pair === "\\/") out += inClass ? "\\/\\\\" : "[\\/\\\\]"
+      else out += pair
+    } else if (c === "/") out += inClass ? "/\\\\" : "[\\/\\\\]"
+    else {
+      if (c === "[" && !inClass) inClass = true
+      else if (c === "]" && inClass) inClass = false
+      out += c
+    }
+  }
+  return new RegExp(out, filter.flags)
 }
 
 function bunLoader(file: string): "tsx" | "ts" | "jsx" | "js" {

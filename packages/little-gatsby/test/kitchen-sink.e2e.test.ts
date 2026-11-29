@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, pipeStdio, sendSignal, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
@@ -12,12 +12,12 @@ const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8"
 async function developSession(port: number, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
     cwd: site,
-    stdio: "pipe",
+    stdio: pipeStdio,
     env: { ...process.env, ...env },
   })
   const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
   await waitForOutput(child, "/___graphql", "dev server")
-  child.kill("SIGTERM")
+  sendSignal(child, "SIGTERM")
   return exited
 }
 
@@ -290,20 +290,36 @@ describe("e2e: kitchen sink incremental builds", () => {
     expect(out).toContain("run page queries and build static HTML")
     expect(queriesRun(out)).toBe(2)
     expect(htmlUnchanged(out)).toBe(4)
-    // the pipelined step's timing breakdown, below its line: parts one after another
+    // the pipelined step's timing breakdown, below its line: each part with its bar on the step's
+    // timeline (HTML rendering can overlap the queries)
     // eslint-disable-next-line no-control-regex -- ANSI color codes
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "")
-    expect(plain).toMatch(/^ {8}├─ persist data for the query workers - [\d.]+s \(\d+%\)$/m)
-    expect(plain).toMatch(/^ {8}[├└]─ start query workers - [\d.]+s \(\d+%\) - 2 workers$/m)
+    const bar = "[█-]{20} "
     expect(plain).toMatch(
-      /^ {8}[├└]─ run page queries - [\d.]+s \(\d+%\) - 2 queries, (?:[\d.]+\/s, )?workers busy [\d.]+s in total$/m,
+      new RegExp(`^ {8}├─ ${bar}persist data for the query workers - [\\d.]+s \\(\\d+%\\)$`, "m"),
     )
     expect(plain).toMatch(
-      /^ {8}└─ build static HTML for pages - [\d.]+s \(\d+%\) - 2 pages, (?:[\d.]+\/s, )?4 unchanged.*, workers busy [\d.]+s in total$/m,
+      new RegExp(`^ {8}[├└]─ ${bar}start query workers - [\\d.]+s \\(\\d+%\\) - 2 workers$`, "m"),
     )
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total$`,
+        "m",
+      ),
+    )
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total$`,
+        "m",
+      ),
+    )
+    // no part takes longer than the step
     const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(plain)![1])
-    const parts = [...plain.matchAll(/^ {8}[├└]─ [^-\n]* - ([\d.]+)s/gm)].map((m) => Number(m[1]))
-    expect(parts.reduce((a, b) => a + b, 0)).toBeCloseTo(step, 1)
+    const parts = [...plain.matchAll(/^ {8}[├└]─ [█-]+ [^-\n]* - ([\d.]+)s/gm)].map((m) =>
+      Number(m[1]),
+    )
+    expect(parts.length).toBeGreaterThanOrEqual(4)
+    for (const part of parts) expect(part).toBeLessThanOrEqual(step + 0.01)
     expect(read("index.html")).toContain("$27")
     const again = buildSite({ ...parallel, KS_PRODUCT_2_PRICE_BUMP: "7" })
     // no queries: the parallel path is not even used
@@ -556,7 +572,7 @@ describe("e2e: kitchen sink in develop", () => {
   beforeAll(async () => {
     child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
       cwd: site,
-      stdio: "pipe",
+      stdio: pipeStdio,
     })
     await waitForOutput(child, "/___graphql", "dev server")
   })

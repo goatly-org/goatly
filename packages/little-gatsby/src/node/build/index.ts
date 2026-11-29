@@ -20,7 +20,7 @@ import { createViteConfig } from "../vite/config"
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
-import { AssetResolver, readManifest } from "./assets"
+import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
 import { createDirectoryMaker, outputDirs } from "./output-dirs"
 import {
   createInProcessPool,
@@ -81,7 +81,12 @@ import {
   resetWasmMismatches,
   type WasmPageResult,
 } from "../wasm-data/host"
-import { pipelineParts, SegmentClock, type BuildSegment } from "./timing-breakdown"
+import {
+  pipelinedRenderStart,
+  pipelineParts,
+  SegmentClock,
+  type BuildSegment,
+} from "./timing-breakdown"
 import {
   materializedChanges,
   readSitePageNodes,
@@ -106,7 +111,10 @@ export interface BuildResult {
   skipped: number
   parallelQueries: boolean
   timings: Record<string, number>
-  /** wall-clock ms of the predefined build segments (they add up to `timings.total`) */
+  /**
+   * wall-clock ms of the predefined build segments: they cover `timings.total`, and add up to it
+   * except for HTML rendering alongside the page queries in the query workers (both count it)
+   */
   breakdown: Record<BuildSegment, number>
 }
 
@@ -288,7 +296,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
       ),
     )
-    const buildHash = hashString(JSON.stringify(manifest))
+    const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
     const ssrHash = hashString(
       fs.readFileSync(ssrBundle, "utf8") +
@@ -730,15 +738,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         }),
       )
       timings.queriesAndRender = performance.now() - tWork
-      // the pipelined step on the critical path: worker start-up, queries, waiting for
-      // the bundles once all queries ran, then the rest of the rendering
+      // the pipelined step: worker start-up, queries, waiting for the bundles once all queries
+      // ran, and the rendering, which began as soon as the bundles existed (alongside the queries)
       const toLocal = (epochMs: number) => epochMs - performance.timeOrigin
       const queriesDone = Math.max(workerTimings.ready, workerTimings.query.end)
       // (with persisting the data for the workers)
       segments.until("queryWorkers", toLocal(workerTimings.ready))
       segments.until("pageQueries", toLocal(queriesDone))
       if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
-      segments.until("render")
+      const renderStart = pipelinedRenderStart(workerTimings)
+      segments.until("render", undefined, renderStart && toLocal(renderStart))
       timings.queryWorkers = workerTimings.ready - start
       timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
       timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)

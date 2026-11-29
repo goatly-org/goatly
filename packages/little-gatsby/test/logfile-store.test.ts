@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { Packr } from "msgpackr"
 import { afterAll, describe, expect, it, vi } from "vitest"
@@ -70,7 +71,7 @@ async function inWorker(code: string, data: Record<string, unknown>) {
       const loaded = await ds.load()
       ${code}
     }).catch((e) => parentPort.postMessage({ error: e.stack }))`,
-    { eval: true, workerData: { ...data, entry } },
+    { eval: true, workerData: { ...data, entry: pathToFileURL(entry).href } },
   )
   try {
     const result = await new Promise<any>((resolve, reject) => {

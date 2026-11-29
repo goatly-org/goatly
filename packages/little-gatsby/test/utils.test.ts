@@ -393,8 +393,11 @@ describe("Gatsby compatible utilities", () => {
   })
 
   it("generates paths and chunk names", () => {
-    expect(generateHtmlPath("/public", "/blog/post/")).toBe("/public/blog/post/index.html")
-    expect(generateHtmlPath("/public", "/404.html")).toBe("/public/404.html")
+    // path.join off POSIX, like Gatsby
+    expect(generateHtmlPath("/public", "/blog/post/")).toBe(
+      path.join("/public/blog/post/index.html"),
+    )
+    expect(generateHtmlPath("/public", "/404.html")).toBe(path.join("/public/404.html"))
     expect(generateComponentChunkName("/site/src/pages/index.tsx", "/site")).toBe(
       "component---src-pages-index-tsx",
     )

@@ -8,6 +8,7 @@ import { createStoredNodeCodec, encodeReused, PendingBytes, sharedStructures } f
 import type { DataStore } from "../types"
 import type { CacheLayout } from "../../cache-layout"
 import { NodeCache } from "./cache"
+import { isTransientFsError, rename, retryAsync, retrySync } from "../../utils/fs-retry"
 import {
   dataStart,
   dataStartAt,
@@ -389,11 +390,14 @@ const headEnd = (raw: Buffer, magic: string, version: number) =>
   raw.readUInt32LE(magic.length) === version
     ? magic.length + 4
     : -1
-/** written to a temporary file and renamed: the file is complete or missing */
+/**
+ * written to a temporary file and renamed: the file is complete or missing (the rename is retried
+ * on Windows while a reader holds the old file open)
+ */
 async function writeAtomic(file: string, data: Buffer) {
   const tmp = `${file}.${process.pid}.tmp`
   await fs.promises.writeFile(tmp, data)
-  await fs.promises.rename(tmp, file)
+  await rename(tmp, file)
 }
 function writeAt(fd: number, buffer: Buffer, length: number, position: number) {
   for (let done = 0; done < length;)
@@ -1583,7 +1587,8 @@ export class LogFileDataStore implements DataStore {
   ): { main: M; writer?: IndexWriter } | undefined {
     let raw: Buffer
     try {
-      raw = fs.readFileSync(path.join(this.dir, "index"))
+      // (retried on Windows: the writer's rename can hold the name for a moment)
+      raw = retrySync(() => fs.readFileSync(path.join(this.dir, "index")))
     } catch {
       return undefined
     }
@@ -1617,7 +1622,7 @@ export class LogFileDataStore implements DataStore {
   private readLog(snapshotId: string): { frames: LogFrame[]; end?: number } {
     let raw: Buffer
     try {
-      raw = fs.readFileSync(path.join(this.dir, "index-log"))
+      raw = retrySync(() => fs.readFileSync(path.join(this.dir, "index-log")))
     } catch {
       return { frames: [] }
     }
@@ -1823,8 +1828,13 @@ export class LogFileDataStore implements DataStore {
         ...body,
       }
       await this.writeIndex(MAGIC, FORMAT_VERSION, main, writer)
-      // (a log of an earlier snapshot is ignored anyway: removed to keep the directory small)
-      await fs.promises.rm(path.join(this.dir, "index-log"), { force: true })
+      // (a log of an earlier snapshot is ignored anyway: removed to keep the directory small. A log
+      // that cannot be removed (Windows: held open) is left, appendLog() replaces it)
+      await retryAsync(() =>
+        fs.promises.rm(path.join(this.dir, "index-log"), { force: true }),
+      ).catch((e) => {
+        if (process.platform !== "win32" || !isTransientFsError(e)) throw e
+      })
     }
     this.snapshotId = snapshotId
     this.logEntries = 0
@@ -1905,7 +1915,12 @@ export class LogFileDataStore implements DataStore {
     // one: its frames would be ignored)
     if (logHeaderIs(logFile, header))
       await fs.promises.appendFile(logFile, Buffer.concat([u32(bytes.length), bytes]))
-    else await fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes]))
+    // (retried on Windows: a removed log stays "delete pending" while a reader holds it open, on file
+    // systems without POSIX delete semantics)
+    else
+      await retryAsync(() =>
+        fs.promises.writeFile(logFile, Buffer.concat([header, u32(bytes.length), bytes])),
+      )
     this.logEntries += entries.length
   }
 

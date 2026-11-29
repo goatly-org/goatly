@@ -286,7 +286,10 @@ async function build(site, scenario, runIndex) {
   let step
   // eslint-disable-next-line no-control-regex
   for (const line of output.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
-    const part = step && /^ {8}(\S.*?) - ([\d.]+)s(?: - (.*))?$/.exec(line.trimEnd())
+    // ("        ├─ ----██████---------- run page queries - 1.234s (40%) - 21252 queries, …")
+    const part =
+      step &&
+      /^ {8}[├└]─ (?:[█-]+ )?(.+?) - ([\d.]+)s(?: \(\d+%\))?(?: - (.*))?$/.exec(line.trimEnd())
     if (part) {
       phases[`${step} › ${part[1]}`] = { seconds: Number(part[2]), detail: part[3] }
       continue

@@ -4,13 +4,32 @@ import { slash } from "../utils/paths"
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-function realDir(dir: string): string {
+const isWindows = process.platform === "win32"
+
+/**
+ * The slashed real path(s) of a directory, as they can appear in Vite's module ids. On Windows,
+ * fs.realpathSync keeps 8.3 short names (C:/Users/RUNNER~1, e.g. in %TEMP%) while
+ * fs.realpathSync.native expands them (C:/Users/runneradmin), and Vite resolves with either (the JS
+ * one until `net use` has answered, then the native one), so both forms are returned there.
+ */
+function realDirs(dir: string): string[] {
+  let real: string
   try {
-    return slash(fs.realpathSync(dir))
+    real = slash(fs.realpathSync(dir))
   } catch {
-    return dir // e.g. built-in plugins without a directory
+    return [dir] // e.g. built-in plugins without a directory
+  }
+  if (!isWindows) return [real]
+  try {
+    const native = slash(fs.realpathSync.native(dir))
+    return native === real ? [real] : [real, native]
+  } catch {
+    return [real]
   }
 }
+
+/** Windows paths are case-insensitive (NTFS), and their spelling can differ between sources */
+const comparable = (p: string) => (isWindows ? p.toLowerCase() : p)
 
 /**
  * Directories of the site's plugins that are installed in node_modules: slashed real paths, like the
@@ -22,7 +41,7 @@ export function nodeModulesPluginDirs(): string[] {
     .getState()
     .flattenedPlugins.map((p) => p.resolve)
     .filter((dir): dir is string => typeof dir === "string")
-    .map(realDir)
+    .flatMap(realDirs)
     .filter((dir) => dir.includes("/node_modules/"))
 }
 
@@ -47,7 +66,10 @@ export function nodeModulesPlugins(): { name: string; dir: string }[] {
 export function nodeModulesPluginNames(): string[] {
   const names = new Set<string>()
   for (const plugin of store.getState().flattenedPlugins)
-    if (typeof plugin.resolve === "string" && realDir(plugin.resolve).includes("/node_modules/"))
+    if (
+      typeof plugin.resolve === "string" &&
+      realDirs(plugin.resolve).some((dir) => dir.includes("/node_modules/"))
+    )
       names.add(plugin.name)
   return [...names]
 }
@@ -59,13 +81,14 @@ export function nodeModulesPluginNames(): string[] {
  * `gatsby-browser.ts`/`gatsby-ssr.tsx`), but not the plugins' own dependencies.
  */
 export function isSourceFile(file: string, pluginDirs = nodeModulesPluginDirs()): boolean {
+  file = comparable(file)
   if (!file.includes("/node_modules/")) return true
   // a gatsby theme's own files (not its dependencies)
   if (file.slice(file.lastIndexOf("/node_modules/")).startsWith("/node_modules/gatsby-theme-"))
     return true
-  return pluginDirs.some(
-    (dir) => file.startsWith(`${dir}/`) && !file.slice(dir.length).includes("/node_modules/"),
-  )
+  return pluginDirs
+    .map(comparable)
+    .some((dir) => file.startsWith(`${dir}/`) && !file.slice(dir.length).includes("/node_modules/"))
 }
 
 /**
@@ -77,5 +100,8 @@ export function nonSourceNodeModulesRe(pluginDirs = nodeModulesPluginDirs()): Re
     ? `(?!(?:${pluginDirs.map(escapeRe).join("|")})/(?!(?:.*/)?node_modules/))`
     : ""
   // the last node_modules segment decides (a theme's files, but not its dependencies)
-  return new RegExp(`^${plugins}.*/node_modules/(?!gatsby-theme-|.*/node_modules/)`)
+  return new RegExp(
+    `^${plugins}.*/node_modules/(?!gatsby-theme-|.*/node_modules/)`,
+    isWindows ? "i" : "",
+  )
 }
