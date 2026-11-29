@@ -52,8 +52,8 @@ import { partitionHash } from "./utils/partition-hash"
  * there, or at the next check of a value served from memory.)
  *
  * Values are stored like node values: `set()` encodes them right away with the node stores'
- * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped), and
- * stores those of 1 KB or more zstd-compressed (`compressValue`). A value comes back with the same
+ * msgpackr codec, after createNode's sanitizing (functions, symbols and cycles are dropped); those
+ * of 1 KB or more are written zstd-compressed (`compressValue`). A value comes back with the same
  * types and fields in every thread and run, before and after it was written, and changing an
  * object after `set()` changes nothing. Values read recently stay decoded
  * and are shared by the thread's readers (like nodes from `getNode()`, they must not be changed).
@@ -210,6 +210,61 @@ function revertUncommitted(db: SqliteDb): number {
     db.exec("DELETE FROM cache_undo")
   }
   return reverted
+}
+
+/**
+ * Values are stored zstd-compressed (level 1) when they have at least `COMPRESS_MIN_BYTES` encoded
+ * bytes and compressing saves at least an eighth; smaller values, and values that don't compress
+ * (e.g. images), are stored as they are. A compressed value is `COMPRESSED_TAG` followed by the
+ * zstd frame: 0xC1 is the one byte MessagePack never uses, so no encoded value starts with it.
+ * Values of earlier versions (all stored uncompressed) stay readable, and an earlier version reads
+ * a compressed value as a miss (msgpackr rejects 0xC1).
+ *
+ * remark's ASTs (gatsby-transformer-remark) take a third of the space or less, so a smaller `.cache`
+ * is written, kept and transferred (CI caches, image layers), at about 2–6% of a build's time on
+ * Node, less on Bun. Values below 1 KB would save little: the fixed cost of a call dominates there.
+ */
+const COMPRESSED_TAG = 0xc1
+const COMPRESS_MIN_BYTES = 1024
+
+type Zstd = {
+  compress(bytes: Uint8Array): Uint8Array
+  decompress(bytes: Uint8Array): Uint8Array
+}
+
+/** Bun's own zstd functions are faster than its node:zlib ones (no stream object per call) */
+function createZstd(): Zstd {
+  const bun = (globalThis as any).Bun
+  if (typeof bun?.zstdCompressSync === "function")
+    return {
+      compress: (bytes) => bun.zstdCompressSync(bytes, { level: 1 }),
+      decompress: (bytes) => bun.zstdDecompressSync(bytes),
+    }
+  const options = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }
+  return {
+    compress: (bytes) => zlib.zstdCompressSync(bytes, options),
+    decompress: (bytes) => zlib.zstdDecompressSync(bytes),
+  }
+}
+
+let zstd: Zstd | undefined
+
+/** `bytes` as stored: compressed when that saves at least an eighth */
+function compressValue(bytes: Buffer): Buffer {
+  if (bytes.length < COMPRESS_MIN_BYTES) return bytes
+  const frame = (zstd ??= createZstd()).compress(bytes)
+  if (frame.length + 1 > bytes.length - (bytes.length >> 3)) return bytes
+  const stored = Buffer.allocUnsafe(frame.length + 1)
+  stored[0] = COMPRESSED_TAG
+  stored.set(frame, 1)
+  return stored
+}
+
+/** the encoded value of stored bytes */
+function decompressValue(bytes: Buffer): Buffer {
+  if (bytes[0] !== COMPRESSED_TAG) return bytes
+  const raw = (zstd ??= createZstd()).decompress(bytes.subarray(1))
+  return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
 }
 
 /** a buffered write (`value`: a view of the pending bytes, null: deleted) */
@@ -377,6 +432,9 @@ abstract class BufferedBackend implements CacheBackend {
     if (this.pending.size === 0) return
     const rows = [...this.pending.values()]
     this.pending.clear()
+    // (compressed here, not in set(): reads of buffered writes – a plugin reading back what it just
+    // wrote, like remark's ASTs – get the encoded bytes without decompressing them)
+    for (const row of rows) if (row.value) row.value = compressValue(row.value)
     this.writeBatch(rows)
     // (the rows' views of the pending bytes are not used any more: SQLite copied them)
     this.bytes?.clear()
@@ -1591,61 +1649,6 @@ const codec = createSelfContainedNodeCodec()
 const decoder = createSelfContainedNodeDecoder(codec)
 
 /**
- * Values are stored zstd-compressed (level 1) when they have at least `COMPRESS_MIN_BYTES` encoded
- * bytes and compressing saves at least an eighth; smaller values, and values that don't compress
- * (e.g. images), are stored as they are. A compressed value is `COMPRESSED_TAG` followed by the
- * zstd frame: 0xC1 is the one byte MessagePack never uses, so no encoded value starts with it.
- * Values of earlier versions (all stored uncompressed) stay readable, and an earlier version reads
- * a compressed value as a miss (msgpackr rejects 0xC1).
- *
- * remark's ASTs (gatsby-transformer-remark) take a third of the space or less, so a smaller `.cache`
- * is written, kept and transferred (CI caches, image layers), at about 2–6% of a build's time on
- * Node, less on Bun. Values below 1 KB would save little: the fixed cost of a call dominates there.
- */
-const COMPRESSED_TAG = 0xc1
-const COMPRESS_MIN_BYTES = 1024
-
-type Zstd = {
-  compress(bytes: Uint8Array): Uint8Array
-  decompress(bytes: Uint8Array): Uint8Array
-}
-
-/** Bun's own zstd functions are faster than its node:zlib ones (no stream object per call) */
-function createZstd(): Zstd {
-  const bun = (globalThis as any).Bun
-  if (typeof bun?.zstdCompressSync === "function")
-    return {
-      compress: (bytes) => bun.zstdCompressSync(bytes, { level: 1 }),
-      decompress: (bytes) => bun.zstdDecompressSync(bytes),
-    }
-  const options = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }
-  return {
-    compress: (bytes) => zlib.zstdCompressSync(bytes, options),
-    decompress: (bytes) => zlib.zstdDecompressSync(bytes),
-  }
-}
-
-let zstd: Zstd | undefined
-
-/** `bytes` as stored: compressed when that saves at least an eighth */
-function compressValue(bytes: Buffer): Buffer {
-  if (bytes.length < COMPRESS_MIN_BYTES) return bytes
-  const frame = (zstd ??= createZstd()).compress(bytes)
-  if (frame.length + 1 > bytes.length - (bytes.length >> 3)) return bytes
-  const stored = Buffer.allocUnsafe(frame.length + 1)
-  stored[0] = COMPRESSED_TAG
-  stored.set(frame, 1)
-  return stored
-}
-
-/** the encoded value of stored bytes */
-function decompressValue(bytes: Buffer): Buffer {
-  if (bytes[0] !== COMPRESSED_TAG) return bytes
-  const raw = (zstd ??= createZstd()).decompress(bytes.subarray(1))
-  return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
-}
-
-/**
  * Incremented when the decoded values of all caches of the thread may be outdated (another
  * connection committed, the database was closed): a cache whose LRU was filled in an older
  * generation drops it at its next get.
@@ -1785,7 +1788,7 @@ export class GatsbyCache {
       )
     }
     // (copied by the backend before anything else can encode; the next get decodes that copy)
-    this.backend.set(this.name, key, compressValue(bytes))
+    this.backend.set(this.name, key, bytes)
     this.forget(key)
     return value
   }
