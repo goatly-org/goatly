@@ -7,6 +7,8 @@ Guides that go deeper than the package READMEs.
 
 Guides:
 
+- [Migrating to Astro, page by page](astro.md): run the site inside Astro with
+  [`@goatly/astro`](../packages/goatly-astro) and move pages, data and components one at a time.
 - [Benchmarks](benchmarks.md): the Markdown site at 20k and 100k+ posts, the same posts from an API,
   bigger pages that reference each other, and the page queries alone.
 - [Choosing a node datastore](datastores.md): the logfile and SQLite stores compared, by build
