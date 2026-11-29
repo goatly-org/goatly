@@ -29,10 +29,20 @@ export interface RenderPageInput {
   inlinePageData?: boolean
   buildHash?: string
   generator?: string
+  /**
+   * develop: the document gets this string where the page's markup (the `body` prop of html.js)
+   * goes, and the markup is returned on its own as `body`. The dev server passes the document
+   * through Vite's `transformIndexHtml` and puts the markup back afterwards, so that Vite's
+   * rewriting of asset URLs, `srcset`s, inline styles and inline module scripts doesn't change the
+   * markup React hydrates.
+   */
+  bodyPlaceholder?: string
 }
 
 export interface RenderPageOutput {
   html: string
+  /** the page's markup, when `bodyPlaceholder` stands in for it in `html` */
+  body?: string
   staticQueryHashes: string[]
 }
 
@@ -296,7 +306,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       bodyAttributes,
       preBodyComponents: withKeys(preBodyComponents, "pre"),
       postBodyComponents: withKeys(postBodyComponents, "post"),
-      body,
+      body: input.bodyPlaceholder ?? body,
       path: pagePath,
     }),
   )
@@ -310,7 +320,11 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   if (head.rest) out = insert(out, restPlaceholder, head.rest)
   // (a renderer may write the doctype itself when it renders <html>)
   const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
-  return { html, staticQueryHashes: [...ssr.staticQueryUsage].sort() }
+  return {
+    html,
+    ...(input.bodyPlaceholder !== undefined && { body }),
+    staticQueryHashes: [...ssr.staticQueryUsage].sort(),
+  }
 }
 
 export { components, runner as ssrApiRunner }
