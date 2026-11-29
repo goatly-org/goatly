@@ -8,6 +8,7 @@ import {
   closeCaches,
   commitCacheRun,
   getCache,
+  getCacheRun,
   persistCaches,
   releaseCaches,
   setCacheRoot,
@@ -362,18 +363,20 @@ describe("plugin cache value compression", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-compression-"))
     setCacheRoot(dir)
+    startCacheRun()
   })
   afterEach(() => {
     closeCaches()
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  /** the file of the current run (the run files are in caches-lsm) */
+  const runFile = (run = getCacheRun()) => path.join(dir, "caches-lsm", `run-${run}.sqlite`)
+  /** the current run's stored values */
   const stored = () => {
     persistCaches()
     const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(path.join(dir, "caches.sqlite"), {
-      readOnly: true,
-    })
+    const db = new DatabaseSync(runFile(), { readOnly: true })
     const rows = db.prepare("SELECT key, value FROM cache").all() as {
       key: string
       value: Uint8Array
@@ -381,9 +384,14 @@ describe("plugin cache value compression", () => {
     db.close()
     return Object.fromEntries(rows.map((row) => [row.key, Buffer.from(row.value)]))
   }
-  const nextRun = () => {
+  /** commits the run and starts the next one in a new connection; returns the committed run */
+  const nextRun = async () => {
+    const run = getCacheRun()
+    await commitCacheRun()
     closeCaches()
     setCacheRoot(dir)
+    startCacheRun()
+    return run
   }
   // an AST-like value of a few KB that compresses well
   const ast = (n: number) => ({
@@ -406,17 +414,18 @@ describe("plugin cache value compression", () => {
     expect(rows.small[0]).not.toBe(0xc1)
     const encoded = encodeReused(createSelfContainedNodeCodec(), ast(100)).length
     expect(rows.large.length).toBeLessThan(encoded / 2)
-    nextRun()
+    await nextRun()
     expect(await getCache("plugin").get("large")).toEqual(ast(100))
     expect(await getCache("plugin").get("small")).toEqual({ n: 1 })
   })
 
   it("reads values an earlier version wrote uncompressed", async () => {
-    // (the database of an earlier version: every value encoded, none compressed)
+    // (a run file of an earlier version: every value encoded, none compressed)
     await getCache("plugin").set("small", { n: 1 })
+    const committed = await nextRun()
     closeCaches()
     const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    const db = new DatabaseSync(runFile(committed))
     db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)").run(
       "plugin",
       "before",
@@ -424,11 +433,12 @@ describe("plugin cache value compression", () => {
     )
     db.close()
     setCacheRoot(dir)
+    startCacheRun()
     expect(await getCache("plugin").get("before")).toEqual(ast(100))
     // (rewritten compressed)
     await getCache("plugin").set("before", ast(100))
     expect(stored().before[0]).toBe(0xc1)
-    nextRun()
+    await nextRun()
     expect(await getCache("plugin").get("before")).toEqual(ast(100))
   })
 
@@ -436,19 +446,21 @@ describe("plugin cache value compression", () => {
     const random = crypto.getRandomValues(new Uint8Array(8192))
     await getCache("plugin").set("random", random)
     expect(stored().random[0]).not.toBe(0xc1)
-    nextRun()
+    await nextRun()
     expect(await getCache("plugin").get("random")).toEqual(random)
   })
 
   it("reads a damaged compressed value as a miss", async () => {
     await getCache("plugin").set("large", ast(100))
     const value = stored().large
+    const committed = await nextRun()
     closeCaches()
     const { DatabaseSync } = require("node:sqlite")
-    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    const db = new DatabaseSync(runFile(committed))
     db.prepare("UPDATE cache SET value = ? WHERE key = 'large'").run(value.subarray(0, 40))
     db.close()
     setCacheRoot(dir)
+    startCacheRun()
     expect(await getCache("plugin").get("large")).toBeUndefined()
   })
 })

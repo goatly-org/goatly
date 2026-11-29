@@ -459,13 +459,16 @@ build runs in an overlayfs mount stacked on the earlier builds, with
 [`cache-diff.mjs`](examples/benchmark/cache-diff.mjs) `--overlay`). A body edit appends to a post, a
 title edit also changes the list and tag pages that show it:
 
-| Per build, `.cache` layer                  | 3,000 posts | 20,000 posts |
-| ------------------------------------------ | ----------: | -----------: |
-| Nothing changed                            |     0.03 MB |      0.07 MB |
-| One post's body edited (mean)              |     0.14 MB |      0.31 MB |
-| One post's title edited (mean)             |     0.17 MB |      0.42 MB |
-| Stack after a cold build and 11 / 7 builds |       49 MB |       320 MB |
-| `.cache` after the last build              |     47.9 MB |       318 MB |
+| Per build, `.cache` layer                      | 3,000 posts | 20,000 posts | 100,000 posts |
+| ---------------------------------------------- | ----------: | -----------: | ------------: |
+| Nothing changed                                |     0.03 MB |      0.07 MB |       0.24 MB |
+| One post's body edited (mean)                  |     0.14 MB |      0.31 MB |       0.98 MB |
+| One post's title edited (mean)                 |     0.17 MB |      0.42 MB |       1.23 MB |
+| Stack after a cold build and 11 / 7 / 5 builds |       49 MB |       320 MB |       1.57 GB |
+| `.cache` after the last build                  |     47.9 MB |       318 MB |       1.57 GB |
+
+(Measured before plugin cache values were compressed: the plugin cache was 1.06 GB of the 1.57 GB
+at 100k posts, compression takes it to about half.)
 
 A file-level sync transfers the same. `node cache-diff.mjs [--posts N] [--edits N] [--edit
 post,title,tag,date] [--overlay]` in `examples/benchmark` measures them (`--overlay`: Linux, as
