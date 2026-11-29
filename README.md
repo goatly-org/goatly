@@ -935,9 +935,9 @@ are ignored with a warning.
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
   the site and their gatsby-browser files share one copy) and doesn't discover what files in
-  node_modules import. So the CommonJS packages that a plugin's browser code imports (its
-  gatsby-browser file and its package entry, following relative imports, not gatsby-node) are
-  pre-bundled as nested `optimizeDeps.include` entries (`"gatsby-plugin-image > prop-types"`), with
+  node_modules import. So the CommonJS packages that a plugin's browser entry imports (its
+  `browser` field, `exports` browser condition or `module` field, following relative imports; not
+  `main`, which is Node code in source and transformer plugins) are pre-bundled as nested `optimizeDeps.include` entries (`"gatsby-plugin-image > prop-types"`), with
   Vite's interop. The plugins' own CommonJS files are converted to ESM by little-gatsby, and the ES
   modules that import them get what webpack gives: `module.exports`' properties for `import * as ns`
   and for named imports the converter can't see, and `exports.default` for the default import of a
