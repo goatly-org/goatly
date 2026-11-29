@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import fs from "node:fs"
 import { stripVTControlCharacters } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
