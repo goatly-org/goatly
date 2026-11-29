@@ -40,6 +40,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                                                                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                                                 |
 | `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                                                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                                       |
 | `<Link>` prefetching            | Visible links (page-data, JS/CSS) and the whole page on `mouseenter`, right away; nothing on keyboard focus or touch; turned off only by a plugin (`disableCorePrefetching`) | The same by default, plus focus and press (touch screens), and hover after 50 ms. **`prefetch: "viewport" \| "intent" \| false`** in gatsby-config and as a `<Link>` prop; the page-data request of a page whose last link scrolls out of view is cancelled |
+| `<Link>` customization          | Only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed                                                                     | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>` (see [Customizing `Link`](#customizing-link))                                                                                  |
 | GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                                                  |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                                                 |
 
@@ -881,7 +882,8 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
-`PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
+`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
+`LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
@@ -1017,6 +1019,78 @@ prefetch: "intent", // "viewport" (default), "intent" or false
 
 `prefetchPathname()` and the `onPrefetchPathname`, `onPostPrefetchPathname` and
 `disableCorePrefetching` Browser APIs work as in Gatsby with every option.
+
+### Customizing `Link`
+
+`<Link>` works like Gatsby's. On top of that it can be adjusted at three levels, from a single link
+to every link of the site (also the links of plugins and themes, which a wrapper component can't
+reach):
+
+**A single link: `as` and `prefetch`.** `as` renders another element or component than `<a>`. It
+gets `href`, `onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`, `aria-current` and `className`/`style` with the
+active ones, and the other props of the `<Link>` (typed by the component's props):
+
+```tsx
+import { Link } from "gatsby"
+import { Button } from "@mui/material"
+
+;<Link to="/pricing/" as={Button} variant="contained" prefetch="intent">
+  Pricing
+</Link>
+```
+
+`prefetch` overrides the site's option for this link (see [Link prefetching](#link-prefetching)).
+For `"viewport"` the component has to forward its `ref` to the DOM element.
+
+**Your own link component: `useLink()`.** The hook has all of `<Link>`'s behavior without its
+markup: path prefix, `trailingSlash`, relative paths, active state, prefetching and client-side
+navigation (plain left clicks without a `target`). Spread `linkProps` on anything that renders an
+`<a>`, and use the state for whatever the design needs (no `getProps` that overrides
+`activeClassName`):
+
+```tsx
+import { useLink } from "gatsby"
+
+function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
+  const { linkProps, isActive } = useLink({ to, partiallyActive: true })
+  return (
+    <a {...linkProps} className={isActive ? "nav-item nav-item--active" : "nav-item"}>
+      {isActive && <Indicator />}
+      {children}
+    </a>
+  )
+}
+```
+
+It takes `to`, `state`, `replace`, `partiallyActive`, `prefetch`, `target` and the handlers to chain
+(`onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`), and a `ref` to merge as the second argument. It returns
+`href`, `isCurrent`, `isPartiallyCurrent`, `isActive`, `isExternal`, `location` and `linkProps`.
+
+**Every link: `<LinkProvider>`.** Defaults for `prefetch`, `activeClassName`, `activeStyle` and
+`partiallyActive`, or a `component` that renders every `<Link>` below it. A `<Link>` that this
+component renders is the built-in one, so it can wrap it, e.g. to add a locale prefix:
+
+```tsx
+// gatsby-browser.tsx and gatsby-ssr.tsx
+import { forwardRef } from "react"
+import { Link, LinkProvider, type GatsbyLinkProps, type GatsbyBrowser } from "gatsby"
+
+const LocalizedLink = forwardRef<HTMLAnchorElement, GatsbyLinkProps>((props, ref) => {
+  const locale = useLocale()
+  const to = props.to.startsWith("/") ? `/${locale}${props.to}` : props.to
+  return <Link {...props} to={to} ref={ref} />
+})
+
+export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => (
+  <LinkProvider component={LocalizedLink} activeClassName="active" prefetch="intent">
+    {element}
+  </LinkProvider>
+)
+```
+
+A provider's `prefetch` overrides gatsby-config's `prefetch` for the links below it. Providers can be nested (the inner one overrides the values it sets), e.g. `prefetch={false}` for a
+long list of links. A link's own props win over the provider's defaults. `useLinkConfig()` returns
+the merged configuration. `navigate()` is not affected by `LinkProvider`.
 
 ### React Compiler
 

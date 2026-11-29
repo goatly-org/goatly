@@ -79,6 +79,15 @@ export type AvailableFeatures =
   | "stateful-source-nodes"
   | "adapters"
 
+/**
+ * little-gatsby: when a link prefetches its page:
+ * - `"viewport"` / `true` (default, like Gatsby): once the link is visible, and on intent (hover,
+ *   focus, touch)
+ * - `"intent"`: only on intent
+ * - `false`: never
+ */
+export type LinkPrefetch = boolean | "viewport" | "intent"
+
 export interface GatsbyLinkProps<TState = any> extends Omit<
   React.AnchorHTMLAttributes<HTMLAnchorElement>,
   "href" | "ref"
@@ -97,13 +106,8 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   state?: TState
   /** The URL you want to link to */
   to: string
-  /**
-   * little-gatsby: when the linked page is prefetched (default: gatsby-config `prefetch`)
-   * - `"viewport"` / `true`: once the link is visible, and on intent (hover, focus, touch)
-   * - `"intent"`: only on intent
-   * - `false`: never
-   */
-  prefetch?: boolean | "viewport" | "intent"
+  /** little-gatsby: when the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
+  prefetch?: LinkPrefetch
   getProps?: (props: {
     isCurrent: boolean
     isPartiallyCurrent: boolean
@@ -112,10 +116,114 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   }) => object | undefined | null
   children?: React.ReactNode
 }
+
+/** Props of `<Link as={Component}>`: the Link's props plus those of `Component` */
+export type LinkProps<
+  TState = any,
+  TAs extends React.ElementType = "a",
+> = GatsbyLinkProps<TState> & {
+  /**
+   * little-gatsby: the element or component to render instead of `<a>`. It gets `href`, `onClick`,
+   * `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`, `aria-current`, `className`/`style` (with the active ones) and the
+   * other props, and should forward its `ref` to the DOM element for `"viewport"` prefetching.
+   */
+  as?: TAs
+  ref?: React.Ref<React.ComponentRef<TAs>>
+} & Omit<React.ComponentPropsWithoutRef<TAs>, keyof GatsbyLinkProps<TState> | "as" | "href">
+
 /** Gatsby's `<Link>`: client-side navigation with prefetching */
-export const Link: <TState = any>(
-  props: GatsbyLinkProps<TState> & React.RefAttributes<HTMLAnchorElement>,
+export const Link: <TState = any, TAs extends React.ElementType = "a">(
+  props: LinkProps<TState, TAs>,
 ) => React.ReactElement | null
+
+/** little-gatsby: what a link knows about its target and the current location */
+export interface LinkState {
+  /** The final `href` (path prefix and `trailingSlash` applied, relative paths resolved) */
+  href: string
+  /** The link points to the current page */
+  isCurrent: boolean
+  /** The current page's path starts with the link's path */
+  isPartiallyCurrent: boolean
+  /** `isCurrent`, or `isPartiallyCurrent` with `partiallyActive` */
+  isActive: boolean
+  /** `to` has a scheme (`https:`, `mailto:`, …): a plain link, no client-side navigation */
+  isExternal: boolean
+  location: WindowLocation
+}
+
+export interface UseLinkOptions<TState = any> {
+  to: string
+  state?: TState
+  replace?: boolean
+  partiallyActive?: boolean
+  prefetch?: LinkPrefetch
+  /** Links with a `target` are left to the browser */
+  target?: string
+  onClick?: (event: React.MouseEvent<any>) => void
+  onMouseEnter?: (event: React.MouseEvent<any>) => void
+  onMouseLeave?: (event: React.MouseEvent<any>) => void
+  onFocus?: (event: React.FocusEvent<any>) => void
+  onPointerDown?: (event: React.PointerEvent<any>) => void
+}
+
+/** Props to spread on the element that renders the link (an `<a>` or a component that renders one) */
+export interface LinkElementProps {
+  href: string
+  ref: (element: HTMLElement | null) => void
+  onClick: (event: React.MouseEvent<any>) => void
+  onMouseEnter: (event: React.MouseEvent<any>) => void
+  onMouseLeave: (event: React.MouseEvent<any>) => void
+  onFocus: (event: React.FocusEvent<any>) => void
+  onPointerDown: (event: React.PointerEvent<any>) => void
+  "aria-current"?: "page"
+}
+
+export interface UseLinkResult extends LinkState {
+  linkProps: LinkElementProps
+}
+
+/**
+ * little-gatsby: the behavior of `<Link>` without its markup (path prefix, `trailingSlash`,
+ * relative paths, active state, prefetching, client-side navigation). Spread `linkProps` on any
+ * element or component that renders an `<a>`; `ref` (merged into `linkProps.ref`) is optional.
+ *
+ * @example
+ * function NavButton({ to, children }) {
+ *   const { linkProps, isActive } = useLink({ to })
+ *   return <Button component="a" {...linkProps} variant={isActive ? "contained" : "text"}>{children}</Button>
+ * }
+ */
+export function useLink<TState = any>(
+  options: UseLinkOptions<TState>,
+  ref?: React.Ref<any>,
+): UseLinkResult
+
+export interface LinkConfig {
+  /**
+   * Renders every `<Link>` below the provider instead of the built-in one, also those of plugins
+   * and themes. It gets the `<Link>`'s props and its `ref`. A `<Link>` it renders itself is the
+   * built-in one, so it can wrap it: `forwardRef((props, ref) => <Link {...props} ref={ref} />)`.
+   */
+  component?: React.ComponentType<any>
+  /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
+  prefetch?: LinkPrefetch
+  /** Default `activeClassName` of the links */
+  activeClassName?: string
+  /** Default `activeStyle` of the links */
+  activeStyle?: object
+  /** Default `partiallyActive` of the links */
+  partiallyActive?: boolean
+}
+
+/**
+ * little-gatsby: configures the `<Link>`s and `useLink`s below it, with defaults for their props or
+ * a `component` that replaces them. Nested providers override the values they set. Return it from
+ * `wrapRootElement` to configure every link of the site.
+ */
+export function LinkProvider(props: LinkConfig & { children?: React.ReactNode }): React.ReactElement
+/** little-gatsby: the merged configuration of the closest `LinkProvider`s (`{}` without one) */
+export function useLinkConfig(): LinkConfig
+
 /** Programmatic navigation (Gatsby `navigate`) */
 export function navigate(to: string, options?: NavigateOptions<{}>): void
 export function navigate(to: number): void
