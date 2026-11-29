@@ -14,7 +14,7 @@ A little-gatsby site with Gatsby's image plugins, installed from npm and unchang
 - `src/pages/about.js`: a `StaticImage` in a `.js` file, with `transformOptions`
 
 ```bash
-pnpm install   # sharp 0.32 (pinned by gatsby-plugin-sharp) downloads its libvips in its install script
+pnpm install   # sharp is overridden to ^0.35.6 in pnpm-workspace.yaml (the plugins ask for ^0.32.6)
 pnpm build     # or: pnpm develop
 pnpm serve
 ```
