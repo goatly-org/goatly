@@ -137,6 +137,72 @@ describe("page loader: prefetching", () => {
     expect(requests).toEqual(["/page-data/a/page-data.json"])
   })
 
+  it("keeps prefetching a page while another link to it is visible", async () => {
+    const { loader, requests, runBatches } = await setup()
+    const nav = loader.enqueue("/a")
+    const footer = loader.enqueue("/a/")
+    nav.abort()
+    nav.abort()
+    await runBatches()
+    expect(requests).toEqual(["/page-data/a/page-data.json"])
+    footer.abort()
+  })
+
+  it("cancels the page-data request when the last link is hidden, and prefetches it again later", async () => {
+    const { loader, requests, apis, runBatches, PREFETCH_DELAY_MS } = await setup()
+    const signals: AbortSignal[] = []
+    const fetchMock = globalThis.fetch as any
+    const respond = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation((url: string, init: RequestInit) => {
+      signals.push(init.signal!)
+      // a slow response, until aborted
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(respond(url)), 1000)
+        init.signal!.addEventListener("abort", () => {
+          clearTimeout(timer)
+          reject(init.signal!.reason)
+        })
+      })
+    })
+    const link = loader.enqueue("/a")
+    await vi.advanceTimersByTimeAsync(PREFETCH_DELAY_MS + 1)
+    expect(requests).toEqual([])
+    expect(signals).toHaveLength(1)
+    link.abort()
+    expect(signals[0]!.aborted).toBe(true)
+    await runBatches()
+    expect(apis).not.toContain("onPostPrefetchPathname /a")
+
+    // visible again: prefetched again, and kept
+    fetchMock.mockImplementation((url: string) => respond(url))
+    loader.enqueue("/a")
+    await runBatches()
+    expect(requests).toEqual(["/page-data/a/page-data.json"])
+    expect(apis).toContain("onPostPrefetchPathname /a")
+  })
+
+  it("does not cancel a prefetch the page is loaded from meanwhile (hovered), or prefetchPathname's", async () => {
+    const { loader, PREFETCH_DELAY_MS, runBatches } = await setup()
+    const fetchMock = globalThis.fetch as any
+    const respond = fetchMock.getMockImplementation()
+    const signals: AbortSignal[] = []
+    fetchMock.mockImplementation((url: string, init: RequestInit) => {
+      signals.push(init.signal!)
+      return new Promise((resolve) => setTimeout(() => resolve(respond(url)), 1000))
+    })
+    const hovered = loader.enqueue("/a")
+    loader.prefetch("/b")
+    const pinned = loader.enqueue("/b")
+    await vi.advanceTimersByTimeAsync(PREFETCH_DELAY_MS + 1)
+    loader.hovering("/a")
+    hovered.abort()
+    pinned.abort()
+    expect(signals.map((s) => s.aborted)).toEqual([false, false])
+    await runBatches()
+    expect(loader.loadPageSync("/a")?.page.path).toBe("/a")
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it("production: prefetches the component's JS and CSS with <link rel=prefetch>", async () => {
     const { loader, links, component, runBatches } = await setup({ production: true })
     loader.enqueue("/a")
@@ -519,5 +585,22 @@ describe("page loader: 404 pages of site sections (notFoundPages)", () => {
     expect(isNotFoundPagePath("/de/404.html")).toBe(false)
     expect(isNotFoundPageForUrl("/404.html", "/de/x")).toBe(true)
     expect(isNotFoundPageForUrl("/de/404.html", "/de/x")).toBe(false)
+  })
+})
+
+describe("gatsby-config prefetch", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("defaults to viewport and accepts viewport, intent, true and false", async () => {
+    const { normalizeConfig } = await import("../src/node/config")
+    const { reporter } = await import("../src/node/reporter")
+    vi.spyOn(reporter, "panic").mockImplementation(((message: string) => {
+      throw new Error(message)
+    }) as any)
+    expect(normalizeConfig({}).prefetch).toBe("viewport")
+    expect(normalizeConfig({ prefetch: true }).prefetch).toBe("viewport")
+    expect(normalizeConfig({ prefetch: "intent" }).prefetch).toBe("intent")
+    expect(normalizeConfig({ prefetch: false }).prefetch).toBe(false)
+    expect(() => normalizeConfig({ prefetch: "hover" })).toThrow(/"prefetch" in gatsby-config/)
   })
 })

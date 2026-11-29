@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" class="goatly-anim goatly-idle" role="img" aria-labelledby="goatly-idle-title">
+<title id="goatly-idle-title">goatly: idle</title>
+<defs>
+<clipPath id="goatly-idle-clip"><rect width="200" height="200" rx="46"/></clipPath>
+<style>
+.goatly-idle .head{transform-origin:146px 64px}
+.goatly-idle .hat{transform-origin:159px 39px}
+.goatly-idle .ear{transform-origin:149px 48px}
+.goatly-idle .eye{transform-origin:162px 45px}
+.goatly-idle .tail{transform-origin:101px 59px}
+.goatly-idle .body{transform-origin:122px 80px}
+.goatly-idle .goat{transform-origin:122px 92px}
+.goatly-idle .shadow{transform-origin:100px 171px}
+.goatly-idle .leg1{transform-origin:103.5px 72px}
+.goatly-idle .leg2{transform-origin:114.5px 72px}
+.goatly-idle .leg3{transform-origin:135.5px 72px}
+.goatly-idle .leg4{transform-origin:144.5px 72px}
+.goatly-idle .body{animation:goatly-breathe 4.5s ease-in-out infinite}
+.goatly-idle .eye{animation:goatly-blink 5.3s infinite}
+.goatly-idle .ear{animation:goatly-earflick 7.7s infinite}
+.goatly-idle .tail{animation:goatly-tailflick 6.4s infinite}
+.goatly-idle .head{animation:goatly-look 11s ease-in-out infinite}
+@keyframes goatly-breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.015,1.045)}}
+@keyframes goatly-blink{0%,92%{transform:scale(1,1)}94%{transform:scale(1,.1)}96%,100%{transform:scale(1,1)}}
+@keyframes goatly-earflick{0%,84%{transform:rotate(0deg)}87%{transform:rotate(-16deg)}90%{transform:rotate(5deg)}93%,100%{transform:rotate(0deg)}}
+@keyframes goatly-tailflick{0%,80%{transform:rotate(0deg)}83%{transform:rotate(-22deg)}86%{transform:rotate(6deg)}89%{transform:rotate(-14deg)}92%,100%{transform:rotate(0deg)}}
+@keyframes goatly-look{0%,30%{transform:rotate(0deg)}40%,60%{transform:rotate(-4deg)}70%,100%{transform:rotate(0deg)}}
+@media (prefers-reduced-motion: reduce){.goatly-idle *{animation:none !important}}
+</style>
+</defs>
+<rect width="200" height="200" rx="46" fill="#1E2227"/>
+<g clip-path="url(#goatly-idle-clip)">
+<ellipse class="shadow" cx="100" cy="171" rx="61" ry="6" fill="#2E333A"/>
+<g transform="translate(-128,10.6) scale(1.708)">
+<g class="goat">
+<path class="tail" d="M99 61 L89 50 L103 57 Z" fill="#F3EDE2"/>
+<rect class="leg leg1" x="100" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg2" x="111" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg3" x="132" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg4" x="141" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="body" x="96" y="56" width="52" height="24" rx="12" fill="#F3EDE2"/>
+<g class="head">
+<path class="horn" d="M152 36 C146 22 136 16 124 20" stroke="#C9B79C" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path class="face" d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z" fill="#F3EDE2"/>
+<path class="beard" d="M169 55 L167 67 L162 55 Z" fill="#F3EDE2"/>
+<path class="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3"/>
+<circle class="eye" cx="162" cy="45" r="2.4" fill="#1E2227"/>
+<g class="hat">
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</svg>

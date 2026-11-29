@@ -27,6 +27,16 @@ export function defaultWorkerCount(configured?: number): number {
   return Math.max(1, Math.min(cpus - 1, 16))
 }
 
+/** LITTLE_GATSBY_WORKERS=<n>: a fixed number of workers instead of the adaptive pool */
+export function fixedWorkerCount(): number | undefined {
+  const raw = process.env.LITTLE_GATSBY_WORKERS
+  if (raw === undefined || raw.trim() === "") return undefined
+  const n = Number(raw)
+  if (Number.isInteger(n) && n > 0) return n
+  reporter.warn(`LITTLE_GATSBY_WORKERS=${raw} is not a positive whole number – ignored`)
+  return undefined
+}
+
 /** Renders in-process (small sites – avoids worker start-up cost). */
 export async function createInProcessPool(options: RendererOptions): Promise<RenderPool> {
   const renderer = await createRenderer(options)

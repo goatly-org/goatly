@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="512" height="512" role="img" aria-labelledby="t">
+<title id="t">goatly</title>
+<rect width="200" height="200" rx="46" fill="#1E2227"/>
+<ellipse cx="100" cy="171" rx="61" ry="6" fill="#2E333A"/>
+<g transform="translate(-128,10.6) scale(1.708)">
+<g fill="#F3EDE2"><path d="M99 61 L89 50 L103 57 Z"/><rect x="100" y="70" width="7" height="22" rx="3.5"/><rect x="111" y="70" width="7" height="22" rx="3.5"/><rect x="132" y="70" width="7" height="22" rx="3.5"/><rect x="141" y="70" width="7" height="22" rx="3.5"/><rect x="96" y="56" width="52" height="24" rx="12"/></g>
+<path d="M152 36 C146 22 136 16 124 20" stroke="#C9B79C" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z" fill="#F3EDE2"/>
+<path d="M169 55 L167 67 L162 55 Z" fill="#F3EDE2"/>
+<path d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3"/>
+<circle cx="162" cy="45" r="2.4" fill="#1E2227"/>
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</g>
+</svg>
