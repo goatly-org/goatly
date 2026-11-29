@@ -29,6 +29,7 @@ export function getDefines(stage: ViteStage): Record<string, string> {
     __BASE_PATH__: JSON.stringify(basePath),
     __ASSET_PREFIX__: JSON.stringify(assetPrefix),
     __TRAILING_SLASH__: JSON.stringify(config.trailingSlash),
+    __PREFETCH__: JSON.stringify(config.prefetch ?? "viewport"),
     "process.env.BUILD_STAGE": JSON.stringify(stage),
     "process.env.GATSBY_SLICES": JSON.stringify(false),
     // Libraries like @apollo/client 3.x read a global `__DEV__` that they set up in a

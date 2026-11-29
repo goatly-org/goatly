@@ -13,6 +13,19 @@ export default function About() {
       <Link to="/scripts" id="to-scripts">
         Scripts
       </Link>
+      {/* (prefetch tests) */}
+      <Link to="/products/product-2" id="to-hover" prefetch="intent">
+        Product 2
+      </Link>
+      <Link to="/" id="to-focus" prefetch="intent">
+        Home
+      </Link>
+      <Link to="/products/product-1" id="to-press" prefetch="intent">
+        Product 1
+      </Link>
+      <Link to="/products/product-3" id="to-never" prefetch={false}>
+        Product 3
+      </Link>
       {/* tall enough to scroll (scroll restoration tests) */}
       <div style={{ height: 3000 }} />
       <p id="about-bottom">Bottom</p>

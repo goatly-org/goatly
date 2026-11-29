@@ -222,6 +222,8 @@ export interface NormalizedConfig extends Omit<
   pathPrefix: string
   assetPrefix: string
   trailingSlash: "always" | "never" | "ignore"
+  /** when `<Link>` prefetches pages (default: "viewport") */
+  prefetch?: "viewport" | "intent" | false
   polyfill: boolean
   jsxRuntime: "automatic" | "classic"
   jsxImportSource?: string

@@ -27,3 +27,20 @@ export const out = [PropTypes.string, PropTypes.a, PropTypes.default.b, def.b, a
     expect(await transformCjsImportsInEsm(types, "/n/node_modules/x/index.ts", statics)).toBeNull()
   })
 })
+
+describe("default imports of converted transpiled ES modules (__esModule)", () => {
+  // e.g. gatsby-plugin-manifest's ESM gatsby-browser.js imports its Babel-compiled
+  // get-manifest-pathname.js with `import getManifestForPathname from "./get-manifest-pathname"`
+  const esModule = dataUrl(
+    `const exports = { __esModule: true, default: () => "fn", named: 1 }; export default exports;`,
+  )
+  const statics2 = async (spec: string) => (spec === esModule ? ["named"] : null)
+  it("gives exports.default, like webpack and Rolldown", async () => {
+    const code = `import fn from "${esModule}"
+import * as ns from "${esModule}"
+export const out = [fn(), ns.default(), ns.named]`
+    const result = (await transformCjsImportsInEsm(code, "/n/node_modules/x/index.js", statics2))!
+    const mod = await import(dataUrl(result.code))
+    expect(mod.out).toEqual(["fn", "fn", 1])
+  })
+})

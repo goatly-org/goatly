@@ -97,6 +97,13 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   state?: TState
   /** The URL you want to link to */
   to: string
+  /**
+   * little-gatsby: when the linked page is prefetched (default: gatsby-config `prefetch`)
+   * - `"viewport"` / `true`: once the link is visible, and on intent (hover, focus, touch)
+   * - `"intent"`: only on intent
+   * - `false`: never
+   */
+  prefetch?: boolean | "viewport" | "intent"
   getProps?: (props: {
     isCurrent: boolean
     isPartiallyCurrent: boolean
@@ -588,6 +595,16 @@ export interface GatsbyConfig {
    * @example notFoundPages: { "/de": "/de/404/", "/de-at": "/de/404/", "/fr": "/fr/introuvable/" }
    */
   notFoundPages?: ReadonlyArray<string> | Readonly<Record<string, string>>
+  /**
+   * little-gatsby: when `<Link>` prefetches the pages it links to; a Link's `prefetch` prop overrides it.
+   * - `"viewport"` (default, like Gatsby): the page-data and JS/CSS of linked pages once a link is
+   *   visible (a few pages at a time, when the browser is idle), and the whole page on intent
+   * - `"intent"`: only on intent: hovering a link (50 ms), focusing or touching it
+   * - `false`: never (`prefetchPathname()` still prefetches)
+   *
+   * Nothing is prefetched for visitors with Save-Data or a 2G connection.
+   */
+  prefetch?: boolean | "viewport" | "intent"
   /**
    * little-gatsby: React Compiler, run with Oxc's Rust port instead of Babel (experimental; install
    * the `oxc-transform-react` package, and `react-compiler-runtime` for React 17/18). `true` compiles
