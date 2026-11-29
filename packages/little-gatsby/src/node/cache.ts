@@ -218,11 +218,13 @@ function revertUncommitted(db: SqliteDb): number {
  * (e.g. images), are stored as they are. A compressed value is `COMPRESSED_TAG` followed by the
  * zstd frame: 0xC1 is the one byte MessagePack never uses, so no encoded value starts with it.
  * Values of earlier versions (all stored uncompressed) stay readable, and an earlier version reads
- * a compressed value as a miss (msgpackr rejects 0xC1).
+ * a compressed value as a miss (msgpackr decodes the 0xC1 byte as a placeholder, then rejects the
+ * frame after it as trailing bytes).
  *
- * remark's ASTs (gatsby-transformer-remark) take a third of the space or less, so a smaller `.cache`
- * is written, kept and transferred (CI caches, image layers), at about 2–6% of a build's time on
- * Node, less on Bun. Values below 1 KB would save little: the fixed cost of a call dominates there.
+ * remark's ASTs (gatsby-transformer-remark) take half the space or less (a third for long posts),
+ * so a smaller `.cache` is written, kept and transferred (CI caches, image layers), at about 7% of
+ * a cold build's time on Node with 100k posts, within noise on Bun. Values below 1 KB would save
+ * little: the fixed cost of a call dominates there.
  */
 const COMPRESSED_TAG = 0xc1
 const COMPRESS_MIN_BYTES = 1024
@@ -258,6 +260,15 @@ function compressValue(bytes: Buffer): Buffer {
   stored[0] = COMPRESSED_TAG
   stored.set(frame, 1)
   return stored
+}
+
+/** `compressValue`, or `bytes` as they are when compressing fails (flushes never throw) */
+function compressValueOrNot(bytes: Buffer): Buffer {
+  try {
+    return compressValue(bytes)
+  } catch {
+    return bytes
+  }
 }
 
 /** the encoded value of stored bytes */
@@ -434,7 +445,7 @@ abstract class BufferedBackend implements CacheBackend {
     this.pending.clear()
     // (compressed here, not in set(): reads of buffered writes – a plugin reading back what it just
     // wrote, like remark's ASTs – get the encoded bytes without decompressing them)
-    for (const row of rows) if (row.value) row.value = compressValue(row.value)
+    for (const row of rows) if (row.value) row.value = compressValueOrNot(row.value)
     this.writeBatch(rows)
     // (the rows' views of the pending bytes are not used any more: SQLite copied them)
     this.bytes?.clear()
