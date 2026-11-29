@@ -92,7 +92,7 @@ describe("e2e: Redact", () => {
   it("renders with Redact on the server and in the browser bundle, without React", () => {
     // the site has no React: every `react` import is Redact
     const pkg = JSON.parse(fs.readFileSync(path.join(site, "package.json"), "utf8"))
-    expect(Object.keys(pkg.dependencies)).toEqual(["@tanstack/redact", "gatsby", "goatly-redact"])
+    expect(Object.keys(pkg.dependencies)).toEqual(["@goatly/redact", "@tanstack/redact", "gatsby"])
     for (const name of ["react", "react-dom"])
       expect(fs.existsSync(path.join(site, "node_modules", name)), name).toBe(false)
     expect(read("index.html")).toContain(`<p id="react-version-ssr">${expected}</p>`)
@@ -177,7 +177,7 @@ describe("e2e: Redact", () => {
     // no empty attributes from Link's active props
     expect(read("index.html")).not.toMatch(/ (style|class)=""/)
     // a <link> rendered at the start of the page goes into <head>, like React 19 hoists it
-    // (goatly-redact's patch; the page markup starts after it)
+    // (@goatly/redact's patch; the page markup starts after it)
     expect(split(read("index.html")).head).toContain(
       '<link rel="preconnect" href="https://fonts.example.com"/>',
     )
@@ -233,7 +233,7 @@ describe("e2e: Redact", () => {
     expect(html).not.toContain("$RC")
   })
 
-  it("writes what React writes where Redact 0.3 differs (goatly-redact's patches)", () => {
+  it("writes what React writes where Redact 0.3 differs (@goatly/redact's patches)", () => {
     const html = read("redact-fixes/index.html")
     // javascript: URLs are blocked
     expect(html).toContain(
@@ -601,7 +601,7 @@ describe("e2e: Redact", () => {
       expect(unicode.toString("utf8")).toMatch(UNICODE_TAIL)
     })
 
-    it("server-renders with goatly-redact's patches of Redact (Node's module hooks)", async () => {
+    it("server-renders with @goatly/redact's patches of Redact (Node's module hooks)", async () => {
       const html = await (await fetch(`${base}/redact-fixes/`)).text()
       expect(html).toContain("React has blocked a javascript: URL")
       expect(html).toContain('stop-color="rgb(255, 0, 0)"')

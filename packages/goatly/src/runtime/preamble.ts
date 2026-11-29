@@ -1,5 +1,5 @@
 /**
- * Renderers that hoist (react-dom 19; TanStack Redact with goatly-redact) write what they
+ * Renderers that hoist (react-dom 19; TanStack Redact with @goatly/redact) write what they
  * hoist at the very start of the output when rendering a non-document root: the `<title>`, `<meta>`
  * and `<link>` elements of components, stylesheets and styles with a precedence, async scripts and
  * resource hints (`preload()`, `preinit()`, …). Split them off so they can be put in `<head>`, where

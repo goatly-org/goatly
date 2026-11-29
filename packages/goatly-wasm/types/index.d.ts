@@ -1,4 +1,4 @@
-// The types of goatly-wasm (src/index.ts; test/types.ts checks that they match).
+// The types of @goatly/wasm (src/index.ts; test/types.ts checks that they match).
 
 // ---- the plan IR (crate/README.md, "The plan IR") ----------------------------------------------
 

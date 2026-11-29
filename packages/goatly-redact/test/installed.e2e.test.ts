@@ -14,7 +14,7 @@ import {
 } from "./e2e-helpers"
 
 /**
- * A site with goatly (as `gatsby`) and goatly-redact installed in node_modules, as
+ * A site with goatly (as `gatsby`) and @goatly/redact installed in node_modules, as
  * sites get them from npm (like goatly's develop-installed.e2e). The fixture links both from
  * the workspace instead (their real paths are outside node_modules), and Vite treats files in
  * node_modules differently: its dependency scan does not look into packages, and imports from files
@@ -29,7 +29,7 @@ const REACT_PRODUCTION = "Minified React error #"
 const REDACT = "@tanstack/redact.ReactSharedInternals"
 
 /**
- * A site whose node_modules/gatsby and node_modules/goatly-redact are copies of the built
+ * A site whose node_modules/gatsby and node_modules/@goatly/redact are copies of the built
  * packages (not links), with @tanstack/redact and no react/react-dom.
  */
 function createSite(): string {
@@ -48,7 +48,7 @@ function createSite(): string {
     )
   }
   install(coreDir, "gatsby", ["bin", "dist", "types", "package.json"])
-  install(pkgDir, "goatly-redact", ["dist", "types", "package.json"])
+  install(pkgDir, "@goatly/redact", ["dist", "types", "package.json"])
   fs.mkdirSync(path.join(modules, "@tanstack"))
   fs.symlinkSync(
     fs.realpathSync(path.join(pkgDir, "node_modules/@tanstack/redact")),
@@ -61,7 +61,7 @@ function createSite(): string {
       private: true,
       type: "module",
     }),
-    "gatsby-config.mjs": `import { redact } from "goatly-redact"
+    "gatsby-config.mjs": `import { redact } from "@goatly/redact"
 
 export default { renderer: redact() }
 `,
@@ -89,7 +89,7 @@ afterAll(() => {
   removeSite(dir)
 })
 
-describe("e2e: build with goatly-redact installed in node_modules", () => {
+describe("e2e: build with @goatly/redact installed in node_modules", () => {
   it("renders with Redact, without React in the browser bundle", () => {
     execFileSync(process.execPath, [bin, "build"], { cwd: dir, stdio: "pipe", encoding: "utf8" })
     const html = fs.readFileSync(path.join(dir, "public/index.html"), "utf8")
@@ -104,7 +104,7 @@ describe("e2e: build with goatly-redact installed in node_modules", () => {
   })
 })
 
-describe.skipIf(!chromium)("e2e: develop with goatly-redact installed in node_modules", () => {
+describe.skipIf(!chromium)("e2e: develop with @goatly/redact installed in node_modules", () => {
   let child: ChildProcess | undefined
   beforeAll(async () => {
     child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {

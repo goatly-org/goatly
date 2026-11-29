@@ -38,6 +38,12 @@ importers:
 
   examples/benchmark:
     dependencies:
+      '@goatly/datastore-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/goatly-datastore-sqlite
+      '@goatly/redact':
+        specifier: workspace:*
+        version: link:../../packages/goatly-redact
       '@tanstack/redact':
         specifier: 0.3.1
         version: 0.3.1(vite@8.3.8)
@@ -50,12 +56,6 @@ importers:
       gatsby-transformer-remark:
         specifier: ^6.16.0
         version: 6.16.0(gatsby@packages+goatly)
-      goatly-datastore-sqlite:
-        specifier: workspace:*
-        version: link:../../packages/goatly-datastore-sqlite
-      goatly-redact:
-        specifier: workspace:*
-        version: link:../../packages/goatly-redact
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -65,12 +65,12 @@ importers:
 
   examples/benchmark-api:
     dependencies:
+      '@goatly/datastore-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/goatly-datastore-sqlite
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
-      goatly-datastore-sqlite:
-        specifier: workspace:*
-        version: link:../../packages/goatly-datastore-sqlite
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -145,6 +145,9 @@ importers:
 
   packages/goatly:
     dependencies:
+      '@goatly/wasm':
+        specifier: workspace:*
+        version: link:../goatly-wasm
       '@sindresorhus/slugify':
         specifier: ^1.1.2
         version: 1.1.2
@@ -154,9 +157,6 @@ importers:
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
-      goatly-wasm:
-        specifier: workspace:*
-        version: link:../goatly-wasm
       graphql:
         specifier: ^16.15.0
         version: 16.15.0
@@ -286,15 +286,15 @@ importers:
 
   packages/goatly-devtools/test/fixtures/devtools:
     dependencies:
+      '@goatly/devtools':
+        specifier: workspace:*
+        version: link:../../..
       '@vitejs/devtools':
         specifier: 0.8.3
         version: 0.8.3(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(vite@8.3.8)
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
-      goatly-devtools:
-        specifier: workspace:*
-        version: link:../../..
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -332,15 +332,15 @@ importers:
 
   packages/goatly-redact/test/fixtures/redact:
     dependencies:
+      '@goatly/redact':
+        specifier: workspace:*
+        version: link:../../..
       '@tanstack/redact':
         specifier: 0.3.1
         version: 0.3.1(vite@8.3.8)
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
-      goatly-redact:
-        specifier: workspace:*
-        version: link:../../..
     devDependencies:
       '@types/node':
         specifier: ~22.18.0
@@ -360,12 +360,12 @@ importers:
 
   packages/goatly/test/fixtures/kitchen-sink:
     dependencies:
+      '@goatly/datastore-sqlite':
+        specifier: workspace:*
+        version: link:../../../../goatly-datastore-sqlite
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../..
-      goatly-datastore-sqlite:
-        specifier: workspace:*
-        version: link:../../../../goatly-datastore-sqlite
       react:
         specifier: ^19.3.1
         version: 19.3.1

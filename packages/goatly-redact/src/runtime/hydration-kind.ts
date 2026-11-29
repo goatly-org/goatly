@@ -1,5 +1,5 @@
 /**
- * Hydration mismatches where Redact, with goatly-redact's hydration patch, keeps the
+ * Hydration mismatches where Redact, with @goatly/redact's hydration patch, keeps the
  * server's DOM (like React 19) are warnings in the develop hydration report; everything else is an
  * error (see redact-patches/hydration.ts, which writes this message).
  */

@@ -6,7 +6,7 @@ import { registerRedactEntry, type Warn } from "./redact-patches"
 /**
  * React specifiers and the `@tanstack/redact` entry points that replace them. The same table as
  * Redact's own Vite plugin (`@tanstack/redact/vite`), which goatly uses for the browser
- * bundle. The server side (SSR bundle, dev SSR and Node) is mapped by goatly-redact, see
+ * bundle. The server side (SSR bundle, dev SSR and Node) is mapped by @goatly/redact, see
  * `redactVitePlugins` (vite.ts) and the renderer's Node hooks (renderer.ts).
  */
 export const REDACT_SPECIFIERS: Readonly<Record<string, string>> = {
@@ -40,7 +40,7 @@ export const REDACT_SPECIFIERS: Readonly<Record<string, string>> = {
 export const REDACT_ENTRIES = [...new Set(Object.values(REDACT_SPECIFIERS))]
 
 export const REDACT_INSTALL_HINT =
-  "The renderer goatly-redact renders with TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)"
+  "The renderer @goatly/redact renders with TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)"
 
 const packageRequire = createRequire(import.meta.url)
 const resolvedByRoot = new Map<string, Map<string, string>>()

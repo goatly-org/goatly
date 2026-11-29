@@ -14,7 +14,7 @@ export default {
               // entry is already frozen in the docks shared state: develop exits with DTK0014)
               builtinDevTools: { integrations: false, terminals: false, messages: false },
             }),
-            (await import("goatly-devtools")).datastoreInspector(),
+            (await import("@goatly/devtools")).datastoreInspector(),
           ],
         }
       : {},

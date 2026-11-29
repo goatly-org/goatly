@@ -6,7 +6,7 @@ packages:
   - examples/*
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
-# "gatsby" is goatly 0.1.0.
+# "gatsby" is goatly 0.1.1.
 #
 # @vitejs/plugin-react only loads its optional peer oxc-transform-react for `react({ compiler: true })`,
 # which goatly doesn't use: goatly runs React Compiler itself (src/node/vite/react-compiler.ts) and

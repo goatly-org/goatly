@@ -1,4 +1,4 @@
-import { sqliteDataStore } from "goatly-datastore-sqlite"
+import { sqliteDataStore } from "@goatly/datastore-sqlite"
 
 export default {
   siteMetadata: { title: "Kitchen sink" },

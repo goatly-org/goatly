@@ -26,4 +26,4 @@ export class OpenError extends Error {
 }
 
 export const SQLITE_MESSAGE =
-  "this is a SQLite node store (goatly-datastore-sqlite): the offline tools read logfile stores only; open it with any SQLite tool (e.g. sqlite3 nodes.sqlite)"
+  "this is a SQLite node store (@goatly/datastore-sqlite): the offline tools read logfile stores only; open it with any SQLite tool (e.g. sqlite3 nodes.sqlite)"

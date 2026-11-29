@@ -756,7 +756,7 @@ function decodeStructures(value: string | undefined): Structures {
  * The datastore factory for gatsby-config:
  *
  * ```ts
- * import { sqliteDataStore } from "goatly-datastore-sqlite"
+ * import { sqliteDataStore } from "@goatly/datastore-sqlite"
  * export default { datastore: sqliteDataStore() }
  * ```
  */

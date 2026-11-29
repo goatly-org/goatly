@@ -1,7 +1,13 @@
 {
-  "name": "goatly-redact",
-  "version": "0.1.0",
+  "name": "@goatly/redact",
+  "version": "0.1.1",
   "description": "Render a goatly site with TanStack Redact instead of react-dom: smaller browser bundles and faster hydration (opt-in, experimental)",
+  "keywords": [
+    "goatly",
+    "goatly-renderer",
+    "goatly-runtime",
+    "tanstack-redact"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -21,6 +27,9 @@
     },
     "./renderer": "./dist/renderer.js",
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",

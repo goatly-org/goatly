@@ -99,7 +99,7 @@ const patchAll = (root: string) =>
 const isApplied = (out: Record<string, string>, patch: (typeof REDACT_PATCHES)[number]) =>
   patch.edits.every(([, to]) => out[patch.file]!.includes(to))
 
-describe("goatly-redact's patches of Redact", () => {
+describe("@goatly/redact's patches of Redact", () => {
   it("all apply to the installed Redact", () => {
     withWarnings((warn) => {
       for (const file of patchedFiles) {
@@ -125,7 +125,7 @@ describe("goatly-redact's patches of Redact", () => {
       expect(out).toContain("goatlySanitizeURL") // another patch of the file still applies
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toMatch(
-        /TanStack Redact 0\.3\.\d+: goatly-redact could not apply its fix "<!-- in inline scripts/,
+        /TanStack Redact 0\.3\.\d+: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
       )
     })
   })
@@ -159,7 +159,7 @@ describe("goatly-redact's patches of Redact", () => {
           expect(warn).toHaveBeenCalledTimes(1)
           const message = String(warn.mock.calls[0]![0])
           expect(message).toMatch(
-            /^TanStack Redact 0\.3\.\d+: goatly-redact could not apply its fix /,
+            /^TanStack Redact 0\.3\.\d+: @goatly\/redact could not apply its fix /,
           )
           expect(message).toContain(`"${broken.name}" (${broken.file} has changed)`)
           expect(message).toContain(`Its fixes "${group}" only work together`)
@@ -186,7 +186,7 @@ describe("goatly-redact's patches of Redact", () => {
       patchRedactFile(abs, code)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toMatch(
-        /^TanStack Redact 0\.3\.99: goatly-redact could not apply its fix "<!-- in inline scripts/,
+        /^TanStack Redact 0\.3\.99: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
       )
     })
   })
@@ -357,7 +357,7 @@ describe("goatly-redact's patches of Redact", () => {
       registerRedactEntry(file)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toContain(
-        `TanStack Redact at ${path.dirname(file)}: goatly-redact does not recognise the files of this package (${file}, …)`,
+        `TanStack Redact at ${path.dirname(file)}: @goatly/redact does not recognise the files of this package (${file}, …)`,
       )
     })
   })
@@ -385,7 +385,7 @@ describe("goatly-redact's patches of Redact", () => {
       expect(new Set([...files.values()].map((f) => path.dirname(f))).size).toBeGreaterThan(1)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toContain(
-        `TanStack Redact at ${real}: goatly-redact does not recognise the files of this package (${path.join(real, "dist")}`,
+        `TanStack Redact at ${real}: @goatly/redact does not recognise the files of this package (${path.join(real, "dist")}`,
       )
     })
   })

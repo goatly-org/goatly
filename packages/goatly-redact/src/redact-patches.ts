@@ -368,7 +368,7 @@ export function registerRedactEntry(file: string, warn: Warn = console.warn): vo
   warnOnce(
     warn,
     `entry\0${pathKey(pkg)}`,
-    `TanStack Redact at ${pkg}: goatly-redact does not recognise the files of this package (${file}, …), so its fixes of Redact are not applied there and those differences to React are back.`,
+    `TanStack Redact at ${pkg}: @goatly/redact does not recognise the files of this package (${file}, …), so its fixes of Redact are not applied there and those differences to React are back.`,
   )
 }
 
@@ -453,14 +453,14 @@ function applicablePatches(root: string, warn: Warn): Set<RedactPatch> {
       warnOnce(
         warn,
         `${key}\0${patch.name}`,
-        `TanStack Redact ${version}: goatly-redact could not apply its fix ${failure(patch)}, so that difference to React is back.`,
+        `TanStack Redact ${version}: @goatly/redact could not apply its fix ${failure(patch)}, so that difference to React is back.`,
       )
   for (const [group, failed] of off) {
     const others = REDACT_PATCHES.filter((p) => p.group === group && !failed.includes(p))
     warnOnce(
       warn,
       `${key}\0group\0${group}`,
-      `TanStack Redact ${version}: goatly-redact could not apply its ${failed.length > 1 ? "fixes" : "fix"} ${failed.map(failure).join(", ")}. Its fixes "${group}" only work together, so their server and browser halves are turned off together${others.length ? ` (also ${others.map((p) => `"${p.name}"`).join(", ")})` : ""}, and that difference to React is back.`,
+      `TanStack Redact ${version}: @goatly/redact could not apply its ${failed.length > 1 ? "fixes" : "fix"} ${failed.map(failure).join(", ")}. Its fixes "${group}" only work together, so their server and browser halves are turned off together${others.length ? ` (also ${others.map((p) => `"${p.name}"`).join(", ")})` : ""}, and that difference to React is back.`,
     )
   }
   applicableByRoot.set(key, applicable)
@@ -471,7 +471,7 @@ function applicablePatches(root: string, warn: Warn): Set<RedactPatch> {
 export const SOURCE_MAP_COMMENT = /\n\/\/# sourceMappingURL=\S+\s*$/
 
 /**
- * Redact's file with goatly-redact's patches applied, and the edits made (in that order), or
+ * Redact's file with @goatly/redact's patches applied, and the edits made (in that order), or
  * undefined when no patch is for this file (`id`: its path or URL).
  */
 export function applyRedactPatches(
@@ -496,14 +496,14 @@ export function applyRedactPatches(
       warnOnce(
         warn,
         `${pathKey(match.root)}\0${patch.name}`,
-        `TanStack Redact ${redactVersion(match.root)}: goatly-redact could not apply its fix "${patch.name}" (${match.file} has changed), so that difference to React is back.`,
+        `TanStack Redact ${redactVersion(match.root)}: @goatly/redact could not apply its fix "${patch.name}" (${match.file} has changed), so that difference to React is back.`,
       )
   }
   return { code: out.replace(SOURCE_MAP_COMMENT, "\n"), edits }
 }
 
 /**
- * Redact's file with goatly-redact's patches applied, or undefined when no patch is for this
+ * Redact's file with @goatly/redact's patches applied, or undefined when no patch is for this
  * file (`id`: its path or URL). `warn` reports a fix that cannot be applied (once).
  */
 export function patchRedactFile(
