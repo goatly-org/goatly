@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { validateRendererConfig } from "../src/node/renderer"
-import { esmOnly } from "../src/node/compat/module-hooks"
+import { bunPathFilter, esmOnly } from "../src/node/compat/module-hooks"
 
 /**
  * The `renderer` option of gatsby-config: a site with a renderer of its own that wraps the
@@ -342,6 +342,21 @@ describe("Bun load filter", () => {
     const anchored = esmOnly(/^\/site\/marked\/a\.js$/i)
     expect(anchored.test("/SITE/marked/a.js")).toBe(true)
     expect(anchored.test("/x/site/marked/a.js")).toBe(false)
+  })
+})
+
+describe("Bun load filter on Windows", () => {
+  it("matches native (backslashed) paths where the filter is written for slashes", () => {
+    const filter = esmOnly(/^D:\/site\/(a\.mjs|[^/]+\/b\.js)$/i)
+    const win = bunPathFilter(filter, "win32")
+    expect(win.test("D:\\site\\a.mjs")).toBe(true)
+    expect(win.test("d:/site/a.mjs")).toBe(true)
+    expect(win.test("D:\\site\\x\\b.js")).toBe(true)
+    // ([^/] keeps excluding both separators)
+    expect(win.test("D:\\site\\x\\y\\b.js")).toBe(false)
+    expect(win.test("D:\\site\\a.cjs")).toBe(false)
+    expect(win.test("D:\\other\\a.mjs")).toBe(false)
+    expect(bunPathFilter(filter, "linux")).toBe(filter)
   })
 })
 
