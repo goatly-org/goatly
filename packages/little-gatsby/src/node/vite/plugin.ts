@@ -7,6 +7,7 @@ import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
 import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import {
+  type CjsExports,
   transformCjsImportsInEsm,
   transformCommonJsApiFile,
   transformGraphQLTags,
@@ -150,39 +151,47 @@ export interface LittleGatsbyVitePluginApi {
   getDataStore(): DataStore
 }
 
-/** per resolved file: its static export names if the dev server converts it from CommonJS */
-const cjsExportsCache = new Map<string, string[] | null>()
+/** per resolved file: what the dev server converts it to, when it is a CommonJS module */
+const cjsExportsCache = new Map<string, CjsExports | null>()
+
+/** `exports.__esModule = true` / `Object.defineProperty(exports, "__esModule", …)` (Babel, tsc) */
+const ES_MODULE_FLAG_RE =
+  /\b(?:module\.)?exports\.__esModule\s*=|\bObject\.defineProperty\(\s*(?:module\.)?exports\s*,\s*["']__esModule["']/
 
 /**
- * The static export names of the CommonJS module that `spec` (imported by `importer`) resolves to
- * when the dev server serves it converted to ESM; `null` for ES modules, pre-bundled dependencies
- * (Vite's own interop applies to them), virtual modules and specifiers that don't resolve.
+ * The CommonJS module that `spec` (imported by `importer`) resolves to, when the dev server serves
+ * it converted to ESM: its static export names and whether it was compiled from ESM. `null` for ES
+ * modules, pre-bundled dependencies (Vite's own interop applies to them), virtual modules and
+ * specifiers that don't resolve.
  */
 async function cjsExportsOf(
   plugin: Rolldown.PluginContext,
   spec: string,
   importer: string,
-): Promise<string[] | null> {
+): Promise<CjsExports | null> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
   const file = resolved.id.split("?")[0]!
   if (!/\.(c?js)$/.test(file) || file.includes("/.vite/") || file.includes("/.cache/vite/"))
     return null
-  let names = cjsExportsCache.get(file)
-  if (names === undefined) {
+  let exports = cjsExportsCache.get(file)
+  if (exports === undefined) {
     let code: string | undefined
     try {
       code = fs.readFileSync(file, "utf8")
     } catch {}
-    names =
+    exports =
       code !== undefined && isCommonJsSource(code)
-        ? getStaticExports(file, code).filter(
-            (n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== "default" && n !== "__esModule",
-          )
+        ? {
+            names: getStaticExports(file, code).filter(
+              (n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== "default" && n !== "__esModule",
+            ),
+            esModule: ES_MODULE_FLAG_RE.test(code),
+          }
         : null
-    cjsExportsCache.set(file, names)
+    cjsExportsCache.set(file, exports)
   }
-  return names
+  return exports
 }
 
 export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {

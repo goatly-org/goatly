@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -12,7 +13,6 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/manifest")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
-const icon = path.join(site, "src/images/icon.png")
 const PORT = 9381
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
@@ -45,14 +45,17 @@ function clean() {
 const SIZES = [48, 72, 96, 144, 192, 256, 384, 512]
 
 describe("e2e: gatsby-plugin-manifest", () => {
-  const originalIcon = fs.readFileSync(icon)
-  afterAll(() => fs.writeFileSync(icon, originalIcon))
-
   describe("build", () => {
+    // a copy of the icon, which a test changes
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-manifest-"))
+    const icon = path.join(tmp, "icon.png")
+    const env = { MANIFEST_ICON: icon }
     beforeAll(() => {
+      fs.copyFileSync(path.join(site, "src/images/icon.png"), icon)
       clean()
-      build()
+      build([], env)
     })
+    afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
     it("writes the manifest and the icons it generates from the source icon", () => {
       const m = manifest()
@@ -112,7 +115,7 @@ describe("e2e: gatsby-plugin-manifest", () => {
       const before = manifest().icons[0].src
       // another valid PNG: the 192px icon the build wrote
       fs.copyFileSync(path.join(site, "public/icons/icon-192x192.png"), icon)
-      const output = build()
+      const output = build([], env)
       expect(output).not.toContain("deleting the cache")
       const after = manifest().icons[0].src
       expect(after).not.toBe(before)
