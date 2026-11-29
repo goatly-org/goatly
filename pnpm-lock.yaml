@@ -154,6 +154,9 @@ importers:
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
+      goatly-wasm:
+        specifier: workspace:*
+        version: link:../goatly-wasm
       graphql:
         specifier: ^16.15.0
         version: 16.15.0
@@ -163,9 +166,6 @@ importers:
       joi:
         specifier: ^18.3.1
         version: 18.3.2
-      goatly-wasm:
-        specifier: workspace:*
-        version: link:../goatly-wasm
       magic-string:
         specifier: ^1.4.5
         version: 1.4.5
