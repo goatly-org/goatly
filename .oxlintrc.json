@@ -35,6 +35,7 @@
     "**/dist/**",
     "**/public/**",
     "**/.cache/**",
+    "**/.astro/**",
     "packages/goatly/types/vendor/**",
     "**/node_modules/**",
     "examples/benchmark/content/**",

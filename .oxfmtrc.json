@@ -8,6 +8,7 @@
     "**/dist/**",
     "**/public/**",
     "**/.cache/**",
+    "**/.astro/**",
     "packages/goatly/types/vendor/**",
     "pnpm-lock.yaml",
     "examples/benchmark/content/**",
