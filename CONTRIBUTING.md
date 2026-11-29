@@ -33,57 +33,60 @@ deleting or renaming files another handle holds open – see `src/node/utils/fs-
 
 The packages are published from GitHub Actions with
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): the
-[Publish workflow](.github/workflows/publish.yml) (run it from the Actions tab, on the default
-branch) gets a short-lived npm token through OIDC, so no npm token is stored anywhere. Each package
-on npmjs.com trusts `goatly-org/goatly` and the workflow file `publish.yml` (Settings, Trusted
-publishing): keep that file name, and keep `repository` in the packages' `package.json` (npm checks
-it against the repository the provenance names once this repository is public).
+[Publish workflow](.github/workflows/publish.yml) gets a short-lived npm token through OIDC, so no
+npm token is stored anywhere, and npm adds provenance to every version. Each package on npmjs.com
+trusts `goatly-org/goatly` and the workflow file `publish.yml` (Settings, Trusted publishing), and
+its Publishing access is "Require two-factor authentication and disallow tokens". Keep that file
+name, and keep `repository` in the packages' `package.json` (npm checks it against the repository
+the provenance names).
 
 `goatly` is the only unscoped package; the others are in the `@goatly` scope, the
 [npm organization goatly](https://www.npmjs.com/org/goatly), where only its members can publish.
 Scoped packages are private unless published with public access, so each of them has
 `"publishConfig": { "access": "public" }`.
 
-For now the workflow only publishes `0.1.0` of each package in `packages/`: an empty placeholder
-([`scripts/npm-reserve.mjs`](scripts/npm-reserve.mjs)) that reserves the name `goatly` and sets up
-trusted publishing for the `@goatly/*` packages. The first release is `0.1.1` (npm never takes a
-version twice).
+The `0.1.0` of each package on npm is an empty placeholder (it reserved the name `goatly` and set up
+trusted publishing); the first release is `0.1.1`.
+
+### Releases
+
+1. In a pull request, set the new `version` in the `package.json` of each package to release.
+   `goatly` depends on `@goatly/wasm` at its exact version (`workspace:*`, which packing turns into
+   that version), so the two move together. goatly's version is also in `GOATLY_VERSION`
+   (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
+2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
+   "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages
+   with Rust (the published `@goatly/wasm` ships `dist/goatly-data.wasm`, so people who install
+   goatly need no Rust), stages every package whose version isn't on npm yet
+   ([staged publishing](https://docs.npmjs.com/staged-publishing): not public yet), and tags each
+   one `<name>@<version>` (e.g. `@goatly/wasm@0.1.1`). Prereleases (`1.0.0-beta.1`) get the
+   dist-tag `next` instead of `latest`.
+3. Approve the staged versions with 2FA, which publishes them: on npmjs.com (Staged Packages, in
+   your account; several at once in a batch), or with `npm stage list` and
+   `npm stage approve <id>`. Approve `@goatly/wasm` before `goatly`, or both together:
+   `goatly` depends on its exact version. To drop a staged version, reject it
+   (`npm stage reject <id>`) and delete its tag (`git push --delete origin <name>@<version>`).
+
+If a run fails partway, re-run its failed jobs: they skip what is on npm, and a version the first
+attempt staged fails again with "already staged" (approve it).
 
 ### Setting up a new package
 
 npm only adds a trusted publisher to a package that is already on npm, so a new package's first
-version comes from a maintainer's machine. With npm 11.15.0 or later, logged in (`npm login`) to an
-npm account with two-factor authentication that can publish in the npm organization goatly:
+version comes from a maintainer's machine, shortly before its first release. With npm 11.15.0 or
+later, logged in (`npm login`) to an npm account with two-factor authentication that can publish in
+the npm organization goatly:
 
 ```bash
-node scripts/npm-reserve.mjs bootstrap --dry-run  # what it would do
-node scripts/npm-reserve.mjs bootstrap
+node scripts/npm-publish.mjs bootstrap --dry-run  # what it would do
+node scripts/npm-publish.mjs bootstrap
 ```
 
 For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
-makes the package trust `publish.yml` (`npm trust github`, which asks for 2FA: npm offers to skip it
-for 5 minutes). Then, **within 2 days** (npm expires a trusted publisher that hasn't published by
-then), run the Publish workflow: it publishes `0.1.0` of each package through trusted publishing,
-which validates the trusted publisher. After that, on npmjs.com, set each package's Publishing access
-to "Require two-factor authentication and disallow tokens".
-
-### Releases
-
-`goatly` depends on `@goatly/wasm` (`workspace:*`, which `pnpm publish` turns into
-the exact version), so the two are published together, at matching versions:
-
-```bash
-GOATLY_WASM_REQUIRED=1 pnpm build  # fails instead of skipping goatly-data.wasm without Rust
-pnpm -r publish                    # @goatly/wasm before goatly
-```
-
-- Publish from a machine or CI job with Rust and the `wasm32-wasip1-threads` target (see
-  [Development setup](#development-setup)): the published `@goatly/wasm` ships the compiled
-  `dist/goatly-data.wasm`, so people who install goatly need no Rust. `prepack` refuses to pack
-  `@goatly/wasm` without it.
-- Don't publish `goatly` alone with a version of `@goatly/wasm` that isn't on the
-  registry: its install would fail. If `@goatly/wasm` is installed but can't be loaded,
-  goatly warns once and runs every page query in JS.
+makes the package trust `publish.yml` for `npm stage publish` only (`npm trust github`, which asks for 2FA: npm offers to skip it
+for 5 minutes). Then release it **within 2 days** (npm expires a trusted publisher that hasn't
+published by then), and on npmjs.com set its Publishing access to "Require two-factor
+authentication and disallow tokens".
 
 ## Commit messages and pull request titles
 
