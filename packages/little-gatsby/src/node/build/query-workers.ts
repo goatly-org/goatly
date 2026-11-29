@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import fs from "node:fs"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
+import { addJobIndexEntries } from "../actions/job-store"
 import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
@@ -436,6 +437,9 @@ export function createQueryWorkers(
     // (before die(): a replacement must not get the shared memory a worker left in a call)
     if (wasm) worker.on("exit", () => options.wasm!.exited(wasm))
     worker.on("message", (msg: FromWorker) => {
+      // (also from a worker that is given up on: its records were written)
+      if ((msg.type === "batch" || msg.type === "finished") && msg.jobs)
+        addJobIndexEntries(msg.jobs)
       if (slot.dead) return
       if (msg.type === "ready") {
         slot.ready = true
