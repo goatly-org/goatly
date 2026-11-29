@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { createRequire } from "node:module"
 import { isMainThread } from "node:worker_threads"
 import {
@@ -1589,6 +1590,64 @@ const codec = createSelfContainedNodeCodec()
 const decoder = createSelfContainedNodeDecoder(codec)
 
 /**
+ * Value compression (`LITTLE_GATSBY_CACHE_COMPRESSION`: `zstd`, or `off`, the default): values of
+ * at least `COMPRESS_MIN_BYTES` encoded bytes are stored zstd-compressed (level 1), when that saves
+ * at least an eighth. A compressed value is `COMPRESSED_TAG` followed by the zstd frame: 0xC1 is
+ * the one byte MessagePack never uses, so no encoded value starts with it. Values written without
+ * compression stay readable, and a version without compression reads a compressed value as a miss
+ * (msgpackr rejects 0xC1).
+ */
+const COMPRESSED_TAG = 0xc1
+const COMPRESS_MIN_BYTES = Number(process.env.LITTLE_GATSBY_CACHE_COMPRESS_MIN_BYTES ?? 1024)
+
+type Zstd = {
+  compress(bytes: Uint8Array): Uint8Array
+  decompress(bytes: Uint8Array): Uint8Array
+}
+
+/** Bun's own zstd functions are faster than its node:zlib ones (no stream object per call) */
+function createZstd(): Zstd {
+  const bun = (globalThis as any).Bun
+  if (typeof bun?.zstdCompressSync === "function")
+    return {
+      compress: (bytes) => bun.zstdCompressSync(bytes, { level: 1 }),
+      decompress: (bytes) => bun.zstdDecompressSync(bytes),
+    }
+  const options = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }
+  return {
+    compress: (bytes) => zlib.zstdCompressSync(bytes, options),
+    decompress: (bytes) => zlib.zstdDecompressSync(bytes),
+  }
+}
+
+let zstd: Zstd | undefined
+/** the compression of new values (reads decompress compressed values either way) */
+let compressValues = process.env.LITTLE_GATSBY_CACHE_COMPRESSION === "zstd"
+
+/** for tests and benchmarks: whether `set()` compresses values from now on */
+export function setCacheCompression(on: boolean) {
+  compressValues = on
+}
+
+/** `bytes` as stored: compressed when that is on and saves at least an eighth */
+function compressValue(bytes: Buffer): Buffer {
+  if (!compressValues || bytes.length < COMPRESS_MIN_BYTES) return bytes
+  const frame = (zstd ??= createZstd()).compress(bytes)
+  if (frame.length + 1 > bytes.length - (bytes.length >> 3)) return bytes
+  const stored = Buffer.allocUnsafe(frame.length + 1)
+  stored[0] = COMPRESSED_TAG
+  stored.set(frame, 1)
+  return stored
+}
+
+/** the encoded value of stored bytes */
+function decompressValue(bytes: Buffer): Buffer {
+  if (bytes[0] !== COMPRESSED_TAG) return bytes
+  const raw = (zstd ??= createZstd()).decompress(bytes.subarray(1))
+  return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+}
+
+/**
  * Incremented when the decoded values of all caches of the thread may be outdated (another
  * connection committed, the database was closed): a cache whose LRU was filled in an older
  * generation drops it at its next get.
@@ -1695,17 +1754,20 @@ export class GatsbyCache {
       this.remember(key, hit.value, hit.bytes)
       return hit.value as T
     }
-    const bytes = backend.get(this.name, key)
-    if (!bytes) return undefined
+    const stored = backend.get(this.name, key)
+    if (!stored) return undefined
     let value: unknown
+    let bytes: Buffer
     try {
+      bytes = decompressValue(stored)
       value = decoder.unpack(bytes)
     } catch {
-      // not a value of this codec: a miss
+      // not a value of this codec (or a damaged frame): a miss
       return undefined
     }
     if (value !== undefined) {
       this.dropOutdated()
+      // (the LRU counts the encoded size, also of a value stored compressed)
       this.remember(key, value, bytes.length)
     }
     return value as T | undefined
@@ -1725,7 +1787,7 @@ export class GatsbyCache {
       )
     }
     // (copied by the backend before anything else can encode; the next get decodes that copy)
-    this.backend.set(this.name, key, bytes)
+    this.backend.set(this.name, key, compressValue(bytes))
     this.forget(key)
     return value
   }
