@@ -142,7 +142,7 @@ store existed (older code, on the same machine type: compare within this table):
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
 In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
-of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches.sqlite`)
+of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches-lsm`)
 9% (7% in a 20k-post profile). The stores keep nodes out of memory and pay with CPU when a query
 reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes.
 
@@ -288,31 +288,89 @@ Other limits that large sites hit, and what little-gatsby does about them:
 
 ### Incremental builds in Docker (buildx)
 
-What an incremental build reads and rewrites of the node datastore, with the 305k nodes of a
-100k-post build of the benchmark site and one changed node: the store is written once, then loaded
-in a new process, one node is changed and the store is persisted. "Changed files" is the size of
-the files that changed, which is what a new image layer (overlayfs copy-up) carries.
+little-gatsby lays out `.cache` for caches that travel between builds as container image layers or
+are synced file by file: an incremental build writes what changed into new files and rewrites only
+small manifests. Files of earlier builds are only read, and deleted when they are merged or
+compacted. overlayfs copies a file into the new layer when it is opened for writing, even if nothing
+is written to it, so a few large files that every build touches would put the whole `.cache` into
+every layer.
 
-| Datastore         | On disk | Read at load | Written per incremental build | Changed files (layer diff) |
-| ----------------- | ------: | -----------: | ----------------------------: | -------------------------: |
-| logfile (default) |  510 MB |        25 MB |                        < 1 MB |                     485 MB |
-| SQLite            |  591 MB |       321 MB |                        < 1 MB |                     591 MB |
+How `.cache` gets to the next build decides what is transferred:
 
-With BuildKit cache mounts for `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
---mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`) on a
-builder that keeps them, the default logfile store fits best: an incremental build loads only its
-25 MB index (then reads the records it needs) and usually writes only the changed records and an
-index log entry (all live records and a new index when it compacts the file, and a new index when
-the index log gets long), with no required native dependency and the lowest peak PSS. When the
-cache travels with the layers (`--cache-to type=registry|gha`, or a cache mount exported as an
-archive), each store's single data file changes on every build, so (almost) the whole store is
-transferred: 485 MB with the logfile store and 591 MB with SQLite. Either way, the plugin cache
-(`.cache/caches.sqlite`, about 1.9 GB with 100k posts) is the larger part of `.cache`. Like Gatsby,
-little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins
-skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing images
-and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
+| How `.cache` travels                                                                                                               | What is transferred                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| BuildKit cache mounts (`.cache` and `public`) on a builder that keeps them                                                         | nothing: the files stay on the builder                      |
+| File-level sync: rsync, rclone, `aws s3 sync`, restic, borg                                                                        | about what the build changed                                |
+| Each build stacked on the previous image (`FROM <previous image>`, then `RUN gatsby build`)                                        | each build's layer holds about what it changed              |
+| `COPY --from=<previous image> /app/.cache`, a cache mount exported as an archive, `actions/cache`, `--cache-to type=registry\|gha` | all of `.cache`: a copy, an archive or a layer of all of it |
+
+With cache mounts, mount `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
+--mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`). Like
+Gatsby, little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches):
+plugins skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing
+images and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
 mount's directory always exists, so little-gatsby treats an empty `public` like a missing one:
 adding or pruning the `public` mount discards the `.cache` (one cold build).
+
+BuildKit's registry and GitHub Actions caches (`--cache-to type=registry|gha`) reuse a layer only when
+its inputs did not change, and the sources of a site do, so the layer of `gatsby build` is built
+again each time, without the cache: they don't carry `.cache` to the next build.
+
+Stacked images keep every file a build replaced in the layers below it: the image grows by each
+build's layer and Docker allows about 125 layers. Squash it from time to time, e.g. every 50
+builds or when the image gets twice as large as `.cache` and `public` (`du -sb .cache public`): build
+from the base image again and copy `.cache` and `public` of the last image in one `COPY --from`.
+
+What incremental builds of the benchmark site change in `.cache`, measured as image layers (each
+build runs in an overlayfs mount stacked on the earlier builds, with
+[`cache-diff.mjs`](../../examples/benchmark/cache-diff.mjs) `--overlay`). A body edit appends to a post, a
+title edit also changes the list and tag pages that show it:
+
+| Per build, `.cache` layer                  | 3,000 posts | 20,000 posts |
+| ------------------------------------------ | ----------: | -----------: |
+| Nothing changed                            |     0.03 MB |      0.07 MB |
+| One post's body edited (mean)              |     0.14 MB |      0.31 MB |
+| One post's title edited (mean)             |     0.17 MB |      0.42 MB |
+| Stack after a cold build and 11 / 7 builds |       49 MB |       320 MB |
+| `.cache` after the last build              |     47.9 MB |       318 MB |
+
+A file-level sync transfers the same. `node cache-diff.mjs [--posts N] [--edits N] [--edit
+post,title,tag,date] [--overlay]` in `examples/benchmark` measures them (`--overlay`: Linux, as
+root). With a `.cache` of one data file for the nodes and one SQLite database for the plugin cache,
+every layer held the whole `.cache` (57 MB at 3,000 posts, 348 MB at 20,000), at about the same
+build times. At 100k and 400k posts, cold builds took 4–12% longer than with those single files
+(sourcing reads remark's cache entries from several files) and builds with nothing changed 12–19%
+longer (75 s → 84 s at 400k), with the same peak memory and a 13% smaller `.cache`.
+
+How `.cache` is laid out:
+
+- **Node datastore** (the default logfile store): a run appends its records to segment files of its
+  own (`.cache/data/logfile/segment-*`, at most 64 MB each). Segments of earlier runs are only read,
+  never written or truncated. Each `persist()` writes its index changes to a new `index-log-*` file,
+  and the index snapshot is rewritten only when the log gets long. Compaction copies the live
+  records of segments that are more than half garbage into the current one and deletes them, and
+  merges the smallest segments when there are more than 64, copying at most 128 MB per build.
+- **Plugin cache**: each build writes the entries it sets or deletes (and the caches it resets) into
+  a new SQLite file (`.cache/caches-lsm/run-*.sqlite`), and `meta.sqlite` lists the files. A read
+  looks into the newest file that may have the key (each thread keeps a compact hash filter per
+  file). Uncommitted files are deleted by the next start: a run's writes become permanent together
+  with its nodes, and query workers see each other's writes. Files are merged in size tiers at the
+  end of a build (when there are more than 12, or a file is at least a quarter of the next older
+  one's size), so a build sometimes rewrites a few small files and, rarely (once the plugin cache
+  grew by about a quarter), the whole plugin cache. A listed file that is missing or damaged (e.g.
+  a sync that stopped halfway) turns its entries and those of older files into misses, with a
+  warning: plugins then do that work again.
+- **Build state**: the incremental build state (`.cache/data/query-state/`, `.cache/html-state/`) is
+  split into partition files of about 256 KB (at least 64 per map). A partition file is named after
+  its content and written only when the content changed; a small `head.json` is written last and
+  lists them. A build that stops before its head is written leaves the previous state intact.
+
+The other small state files and the files of the SSR bundle (`.cache/page-ssr`, built next to it and
+then moved in) are only written when their content changed.
+
+The [SQLite datastore](../little-gatsby-datastore-sqlite) keeps its nodes in one database file
+that changes on every build (591 MB per layer with 100k posts): use the default logfile store when
+`.cache` travels as layers or is synced.
 
 ### Data from an API
 
@@ -445,8 +503,8 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   keeps the caches of every other type.
 - **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
   [`little-gatsby-wasm`](../little-gatsby-wasm)), in the query workers and in the main thread. The main
-  thread builds a sealed store of the fields the queries read, from the logfile datastore's data
-  file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
+  thread builds a sealed store of the fields the queries read, from the logfile datastore's
+  segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
   can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
   datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB

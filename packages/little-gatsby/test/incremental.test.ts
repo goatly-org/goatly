@@ -23,13 +23,15 @@ import {
   nodeDigest,
   pageQueryHash,
   readCachedResult,
-  readQueryState,
   serializeDependencies,
-  writeQueryState,
   type NodeChanges,
   type NodeStates,
   type QueryState,
 } from "../src/node/build/incremental"
+import {
+  readPartitionedQueryState,
+  writePartitionedQueryState,
+} from "../src/node/build/partitioned-state"
 import { createRenderer } from "../src/node/build/render-worker"
 import { generateHtmlPath, generatePageDataPath } from "../src/node/utils/paths"
 import type { Node, Page } from "../src/node/types"
@@ -858,12 +860,12 @@ describe("incremental node states", () => {
   })
 
   it("reads node ids like __proto__ and constructor from the saved state", async () => {
-    const file = path.join(publicDir, "query-state.json")
+    const dir = path.join(publicDir, "query-state")
     const saved = createQueryState("schema", Object.create(null), 2)
     saved.nodes["__proto__"] = ["d1", "A"]
     saved.nodes["toString"] = ["d1", "B"]
-    await writeQueryState(file, saved)
-    const previous = readQueryState(file)!
+    writePartitionedQueryState(dir, saved)
+    const previous = readPartitionedQueryState(dir)!
     expect(Object.keys(previous.nodes).sort()).toEqual(["__proto__", "toString"])
     expect(previous.nodeCount).toBe(2)
     const changes = new Map<string, [string, string] | null>([
