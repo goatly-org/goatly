@@ -413,149 +413,6 @@ gatsby clean                            # delete .cache and public
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
-## API compatibility
-
-**Node APIs** (`gatsby-node`): `onPluginInit`, `onPreInit`, `onPreBootstrap`, `sourceNodes`,
-`onCreateNode` (+ `shouldOnCreateNode`), `createSchemaCustomization`, `setFieldsOnGraphQLNodeType`,
-`createResolvers`, `createPages`, `createPagesStatefully`, `onCreatePage`, `onPreExtractQueries`,
-`onPostBootstrap`, `onPreBuild`, `onPostBuild`, `onCreateDevServer` (Express compatible `app`),
-`resolvableExtensions`, `preprocessSource`, `pluginOptionsSchema` (Joi, incl. `subPlugins()`),
-`onCreateWebpackConfig`, `onCreateBabelConfig` (compatibility shims, see below), plus the new
-`onCreateViteConfig`. Callback-style APIs (three parameters) are supported.
-
-**API helpers** (first argument): `actions`, `store`, `emitter`, `reporter`, `cache`, `getCache`,
-`getNode`, `getNodes`, `getNodesByType`, `getNodeAndSavePathDependency`, `loadNodeContent`,
-`createNodeId` (same UUIDs as Gatsby), `createContentDigest` (same digests), `pathPrefix`, `basePath`,
-`schema.build*Type`, `tracing`, `parentSpan`, `traceId`, `graphql` (where Gatsby provides it).
-Plugin cache keys are strings or numbers (`1` and `"1"` are the same key); other keys make
-`cache.get`/`set`/`del` reject with a `TypeError`. Plugin cache values are stored like node values
-("Every store gives a node the same values" under [Node datastore](#node-datastore)): `cache.set`
-encodes the value right away, so changing the object afterwards changes nothing, and a value that
-can't be encoded makes `cache.set` reject. Don't change an object that `cache.get` returns either:
-the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache stores JSON, so a
-`Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
-`cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
-run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
-[Node datastore](#node-datastore)).
-
-**Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
-`createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
-`addThirdPartySchema`, `printTypeDefinitions`, `createResolverContext`, `createJobV2` (runs
-`gatsby-worker` jobs), `setPluginStatus`, `setRequestHeaders`, `enableStatefulSourceNodes`,
-`setWebpackConfig`/`replaceWebpackConfig`, `setBabel*`. These follow Gatsby's semantics and
-restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, cascading
-`onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
-The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
-Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
-Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
-output directory and input file contents resolves with its earlier result without running again
-(e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
-directory still exists. Inputs are compared by content, so a file that was only touched is not
-processed again (a job with an input that is not a readable file, e.g. a directory, is not kept).
-The records live in the plugin cache, in both cache layouts: they are deleted with it (changed
-plugins, config or gatsby-node, `gatsby clean`), and at the next start, those whose inputs or output
-directory are gone are dropped, as are those superseded by the same job with other args (e.g.
-another image size) in a later build.
-
-**GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
-`mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
-`@nodeInterface`, `@link`/`@dateformat`/`@fileByRelativePath`/`@proxy` and custom field extensions,
-`x(...)` / `allX(filter, sort, skip, limit)` with all operators (`eq ne in nin regex glob gt gte lt lte
-elemMatch`), Gatsby 5 nested `sort`, `distinct`/`group`/`min`/`max`/`sum`, `pageInfo`, Node interfaces,
-third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `getNodesByIds`, …),
-`info.originalResolver` and fragments.
-
-**SitePage nodes** (`allSitePage`, `sitePage`) are created once something reads them: a page or static
-query that selects them, a query or `nodeModel` read of them in a plugin (e.g. gatsby-plugin-sitemap in
-`onPostBuild`), `getNode("SitePage …")`, `getNodesByType("SitePage")`, `getNodes()` or a node action on
-one of them. Until then `createPage` creates none: sites that never read them save a content digest and
-a datastore write per page (a touch on warm builds). The first read creates the nodes of all pages
-created so far, in page order, before it is answered, and a build after one that read them creates them
-from the start. Query workers can't create them: pages whose queries read them there (e.g. through a
-resolver calling `nodeModel.findAll({ type: "SitePage" })`) are built again once the main thread created
-them, in query workers when there are many. As before, `onCreateNode` is not called for SitePage nodes.
-For a plugin that reads them in a way little-gatsby doesn't notice (e.g. `emitter` events of SitePage
-nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
-
-**SSR APIs** (`gatsby-ssr`): `onRenderBody`, `onPreRenderHTML`, `replaceRenderer`, `wrapRootElement`,
-`wrapPageElement`, and custom `src/html.js`.
-
-**Browser APIs** (`gatsby-browser`): `onClientEntry`, `onInitialClientRender`, `onPreRouteUpdate`,
-`onRouteUpdate`, `onRouteUpdateDelayed`, `shouldUpdateScroll`, `wrapRootElement`, `wrapPageElement`,
-`replaceHydrateFunction`, `onPrefetchPathname`, `onPostPrefetchPathname`, `disableCorePrefetching`,
-`registerServiceWorker` + `onServiceWorker*`.
-
-**`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
-`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
-`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
-`LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
-`GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
-`gatsby/reporter` and `@reach/router` are available too.)
-
-**Pages**: `src/pages`, `[param]`/`[...]` client-only routes, `{Type.field}` collection
-routes with `gatsbyPath`, `/404.html` and 404 pages of site sections (`notFoundPages`), `trailingSlash`,
-`pathPrefix`/`assetPrefix` with `--prefix-paths`, `matchPath`, browser redirects, and themes: a theme's
-gatsby-config adds its `plugins` (resolved from the theme) and `siteMetadata` (the site's values win,
-other options log a warning), and its `src/pages` are built.
-
-**gatsby-config**: `siteMetadata`, `plugins`, `pathPrefix`, `assetPrefix`, `trailingSlash`, `mapping`,
-`jsxRuntime`/`jsxImportSource`, and in develop `proxy` (through Vite's `server.proxy`) and
-`developMiddleware`. `flags` and `polyfill` have no effect. `headers`, `adapter` and `graphqlTypegen`
-are ignored with a warning.
-
-### Compatibility shims
-
-- **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
-  definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
-  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
-  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
-  component ids always on so dev SSR and the browser generate the same class names.
-- **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
-  server. `require("./global.css")` works.
-- **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
-  site's transforms, like Gatsby compiles the packages that use gatsby).
-- **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
-  not only in the browser console – including React 18's attribute warnings (e.g. `className did not
-  match`), which React does not repair: the DOM keeps the server value.
-- **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
-  as document singletons (and React 18 can't render them inside a `Head` either).
-- **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
-  (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
-  the browser it renders into a detached element and is synced into `<head>` in the same commit as the
-  page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
-- **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
-- **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
-  and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
-  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
-
-### Not supported (yet)
-
-- Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
-  move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
-- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
-- Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
-  The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
-  and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
-  imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
-  the copy.
-- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
-  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
-  `sw.js` and `registerServiceWorker`.
-- Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
-  browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
-- Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
-  `<Slice allowEmpty>` renders nothing. Render the slice component directly: pass its `sliceContext`
-  as props, and turn its `export const query` into `useStaticQuery` or part of the page query.
-  `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
-- A render error inside a `<Suspense>` boundary fails the page, as in Gatsby (React would ship the
-  fallback instead).
-- Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
-  transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
-- `graphqlTypegen`: Gatsby's `Queries.*` types are not generated (a warning points to typed `graphql()`
-  queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
-  UI from a CDN.
-
 ## little-gatsby specific configuration
 
 ```ts
@@ -949,20 +806,172 @@ export default {
           └─ -------█████████████ build static HTML for pages - 402.000s (67%) - 8422 pages, 21/s, 400.000s alongside the queries, 2.000s after them, workers busy 310.000s in total
   ```
 
-  Each part shows its wall-clock time and the busy time summed over all workers. Only parts that
-  ran at the same time overlap: parts that ran one after another never share a cell of the
-  timeline, however short they are. The timing breakdown at the end of the build draws its
-  segments the same way, so there too "build static HTML" overlaps "run page queries" (its log
-  entry has the segments in `breakdown.segments`, each with `spans`: when it ran). Transports
-  receive the parts as activity end events with `parentId` set to the step's activity, `share`
-  (their fraction of its time) and `span` (`[start, end]` as fractions of its time).
+## API compatibility
+
+**Node APIs** (`gatsby-node`): `onPluginInit`, `onPreInit`, `onPreBootstrap`, `sourceNodes`,
+`onCreateNode` (+ `shouldOnCreateNode`), `createSchemaCustomization`, `setFieldsOnGraphQLNodeType`,
+`createResolvers`, `createPages`, `createPagesStatefully`, `onCreatePage`, `onPreExtractQueries`,
+`onPostBootstrap`, `onPreBuild`, `onPostBuild`, `onCreateDevServer` (Express compatible `app`),
+`resolvableExtensions`, `preprocessSource`, `pluginOptionsSchema` (Joi, incl. `subPlugins()`),
+`onCreateWebpackConfig`, `onCreateBabelConfig` (compatibility shims, see below), plus the new
+`onCreateViteConfig`. Callback-style APIs (three parameters) are supported.
+
+**API helpers** (first argument): `actions`, `store`, `emitter`, `reporter`, `cache`, `getCache`,
+`getNode`, `getNodes`, `getNodesByType`, `getNodeAndSavePathDependency`, `loadNodeContent`,
+`createNodeId` (same UUIDs as Gatsby), `createContentDigest` (same digests), `pathPrefix`, `basePath`,
+`schema.build*Type`, `tracing`, `parentSpan`, `traceId`, `graphql` (where Gatsby provides it).
+Plugin cache keys are strings or numbers (`1` and `"1"` are the same key); other keys make
+`cache.get`/`set`/`del` reject with a `TypeError`. Plugin cache values are stored like node values
+("Every store gives a node the same values" under [Node datastore](#node-datastore)): `cache.set`
+encodes the value right away, so changing the object afterwards changes nothing, and a value that
+can't be encoded makes `cache.set` reject. Don't change an object that `cache.get` returns either:
+the reads of a thread share it, like nodes from `getNode()`. (Gatsby's cache stores JSON, so a
+`Date` comes back as a string there and a `Map` as `{}`.) What a run writes with
+`cache.set`/`del`/`reset` becomes permanent together with its nodes: the next start reverts what a
+run wrote after it last persisted its nodes (files in `cache.directory` are not reverted; see
+[Node datastore](#node-datastore)).
+
+**Actions**: `createNode`, `deleteNode`, `touchNode`, `createNodeField`, `createParentChildLink`,
+`createPage`, `deletePage`, `createRedirect`, `createTypes`, `createFieldExtension`,
+`addThirdPartySchema`, `printTypeDefinitions`, `createResolverContext`, `createJobV2` (runs
+`gatsby-worker` jobs), `setPluginStatus`, `setRequestHeaders`, `enableStatefulSourceNodes`,
+`setWebpackConfig`/`replaceWebpackConfig`, `setBabel*`. These follow Gatsby's semantics and
+restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, cascading
+`onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
+The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
+Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
+output directory and input file contents resolves with its earlier result without running again
+(e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
+directory still exists. Inputs are compared by content, so a file that was only touched is not
+processed again (a job with an input that is not a readable file, e.g. a directory, is not kept).
+The records live in the plugin cache, in both cache layouts: they are deleted with it (changed
+plugins, config or gatsby-node, `gatsby clean`), and at the next start, those whose inputs or output
+directory are gone are dropped, as are those superseded by the same job with other args (e.g.
+another image size) in a later build.
+
+**GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
+`mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
+`@nodeInterface`, `@link`/`@dateformat`/`@fileByRelativePath`/`@proxy` and custom field extensions,
+`x(...)` / `allX(filter, sort, skip, limit)` with all operators (`eq ne in nin regex glob gt gte lt lte
+elemMatch`), Gatsby 5 nested `sort`, `distinct`/`group`/`min`/`max`/`sum`, `pageInfo`, Node interfaces,
+third-party schemas, `context.nodeModel` (`findAll`, `findOne`, `getNodeById`, `getNodesByIds`, …),
+`info.originalResolver` and fragments.
+
+**SitePage nodes** (`allSitePage`, `sitePage`) are created once something reads them: a page or static
+query that selects them, a query or `nodeModel` read of them in a plugin (e.g. gatsby-plugin-sitemap in
+`onPostBuild`), `getNode("SitePage …")`, `getNodesByType("SitePage")`, `getNodes()` or a node action on
+one of them. Until then `createPage` creates none: sites that never read them save a content digest and
+a datastore write per page (a touch on warm builds). The first read creates the nodes of all pages
+created so far, in page order, before it is answered, and a build after one that read them creates them
+from the start. Query workers can't create them: pages whose queries read them there (e.g. through a
+resolver calling `nodeModel.findAll({ type: "SitePage" })`) are built again once the main thread created
+them, in query workers when there are many. As before, `onCreateNode` is not called for SitePage nodes.
+For a plugin that reads them in a way little-gatsby doesn't notice (e.g. `emitter` events of SitePage
+nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page, as before.
+
+**SSR APIs** (`gatsby-ssr`): `onRenderBody`, `onPreRenderHTML`, `replaceRenderer`, `wrapRootElement`,
+`wrapPageElement`, and custom `src/html.js`.
+
+**Browser APIs** (`gatsby-browser`): `onClientEntry`, `onInitialClientRender`, `onPreRouteUpdate`,
+`onRouteUpdate`, `onRouteUpdateDelayed`, `shouldUpdateScroll`, `wrapRootElement`, `wrapPageElement`,
+`replaceHydrateFunction`, `onPrefetchPathname`, `onPostPrefetchPathname`, `disableCorePrefetching`,
+`registerServiceWorker` + `onServiceWorker*`.
+
+**`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
+`useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
+`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
+`LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
+`GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
+`gatsby/reporter` and `@reach/router` are available too.)
+
+**Pages**: `src/pages`, `[param]`/`[...]` client-only routes, `{Type.field}` collection
+routes with `gatsbyPath`, `/404.html` and 404 pages of site sections (`notFoundPages`), `trailingSlash`,
+`pathPrefix`/`assetPrefix` with `--prefix-paths`, `matchPath`, browser redirects, and themes: a theme's
+gatsby-config adds its `plugins` (resolved from the theme) and `siteMetadata` (the site's values win,
+other options log a warning), and its `src/pages` are built.
+
+**gatsby-config**: `siteMetadata`, `plugins`, `pathPrefix`, `assetPrefix`, `trailingSlash`, `mapping`,
+`jsxRuntime`/`jsxImportSource`, and in develop `proxy` (through Vite's `server.proxy`) and
+`developMiddleware`. `flags` and `polyfill` have no effect. `headers`, `adapter` and `graphqlTypegen`
+are ignored with a warning.
+
+### Compatibility shims
+
+- **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
+  definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
+  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
+- **Babel APIs** are accepted and have no effect, except `babel-plugin-styled-components` (e.g. from
+  `gatsby-plugin-styled-components`): its options drive Oxc's styled-components transform, with stable
+  component ids always on so dev SSR and the browser generate the same class names.
+- **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
+  server. `require("./global.css")` works.
+- **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
+  site's transforms, like Gatsby compiles the packages that use gatsby).
+- **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
+  not only in the browser console – including React 18's attribute warnings (e.g. `className did not
+  match`), which React does not repair: the DOM keeps the server value.
+- **`<html>`/`<body>` inside `Head`** compile to `HtmlAttributes`/`BodyAttributes`, because React 19 treats them
+  as document singletons (and React 18 can't render them inside a `Head` either).
+- **`Head` on React 18** works like Gatsby 5: on the server the `Head` export is rendered on its own
+  (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
+  the browser it renders into a detached element and is synced into `<head>` in the same commit as the
+  page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
+- **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
+- **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
+  and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
+  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
+
+### Not supported
+
+- Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
+  move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
+  The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
+  and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
+  imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
+  the copy.
+- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
+  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
+  `sw.js` and `registerServiceWorker`.
+- Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
+  browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
+- Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
+  `<Slice allowEmpty>` renders nothing. Render the slice component directly: pass its `sliceContext`
+  as props, and turn its `export const query` into `useStaticQuery` or part of the page query.
+  `page-data.json` keeps an empty `slicesMap` (Gatsby's format).
+- A render error inside a `<Suspense>` boundary fails the page, as in Gatsby (React would ship the
+  fallback instead).
+- Plugins that depend on webpack/Babel internals, e.g. `gatsby-plugin-image`'s `StaticImage` Babel
+  transform. `GatsbyImage` with `gatsby-transformer-sharp` data is untested.
+- `graphqlTypegen`: Gatsby's `Queries.*` types are not generated (a warning points to typed `graphql()`
+  queries, see [Typed GraphQL](#typed-graphql-gqltada), and to GraphQL Code Generator). GraphiQL loads its
+  UI from a CDN.
 
 ## How it works
 
-[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md) shows the lifecycle of
-bootstrap, build and develop, how page queries, bundles and HTML overlap in one step, and what an
-incremental build runs again. More in [`docs/`](../../docs/README.md).
+```
+bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPreInit → cache/datastore → onPluginInit
+         → onPreBootstrap → createSchemaCustomization → sourceNodes (+ cascading onCreateNode) → stale node GC
+         → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
+         → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap
+build:     onPreBuild → static queries → dirty page queries (node dependencies of the last build)
+         → ┬ Vite client + SSR builds (Rolldown)
+           └ page queries (main thread, or worker threads with their own data layer)
+         → HTML + page-data of changed pages (rendered by the same workers) → onPostBuild
+develop:   Vite dev server (middleware mode) + module runner for SSR, page-data on demand,
+           data changes → schema/pages/queries refresh → HMR event → page updates in place
+```
 
+[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md) draws this as diagrams
+and explains how page queries, bundles and HTML overlap in one step and what an incremental build
+runs again. More in [`docs/`](../../docs/README.md).
+
+- `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
+  their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
+  the bundle.
+- The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
