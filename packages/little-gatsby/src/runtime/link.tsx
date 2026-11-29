@@ -1,6 +1,5 @@
 import {
   createContext,
-  createElement,
   forwardRef,
   useCallback,
   useContext,
@@ -430,7 +429,7 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
       `External link ${to} was detected in a Link component. Use the Link component only for internal links. See: https://gatsby.dev/internal-links`,
     )
   }
-  if (link.isExternal) return createElement(Component, { ...rest, ...link.linkProps })
+  if (link.isExternal) return <Component {...rest} {...link.linkProps} />
 
   const { href, isCurrent, isPartiallyCurrent, isActive, location } = link
   const extra = getProps
@@ -443,21 +442,16 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
         }
       : null
   const { "aria-current": ariaCurrent, ...handlers } = link.linkProps
-  return createElement(Component, {
-    "aria-current": ariaCurrent,
-    ...rest,
-    ...extra,
-    ...handlers,
-  })
+  return <Component aria-current={ariaCurrent} {...rest} {...extra} {...handlers} />
 }
 
 export const Link = forwardRef<HTMLAnchorElement, GatsbyLinkProps>(function Link(props, ref) {
-  const { component } = useContext(LinkConfigContext)
+  const { component: Override } = useContext(LinkConfigContext)
   const rendering = useContext(RenderingOverrideContext)
-  if (component && component !== rendering) {
+  if (Override && Override !== rendering) {
     return (
-      <RenderingOverrideContext.Provider value={component}>
-        {createElement(component, { ...props, ref })}
+      <RenderingOverrideContext.Provider value={Override}>
+        <Override {...props} ref={ref} />
       </RenderingOverrideContext.Provider>
     )
   }
