@@ -161,7 +161,7 @@ export async function createViteConfig({
     // core's runtime modules, e.g. for a renderer's runtime modules: whatever name the site
     // installed goatly under (and from packages that cannot resolve it themselves)
     {
-      find: /^(?:little-)?gatsby\/runtime\/(.+?)(?:\.js)?$/,
+      find: /^(?:goatly|gatsby)\/runtime\/(.+?)(?:\.js)?$/,
       replacement: `${slash(runtimeDir)}/$1.js`,
     },
     ...webpackAliases(webpackCompat.alias, rendererConfig.ownedSpecifiers, renderer.name),

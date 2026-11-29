@@ -18,7 +18,7 @@ export default defineConfig({
     neverBundle: [
       /^node:/,
       /^bun:/,
-      /^(little-)?gatsby(\/.*)?$/,
+      /^(goatly|gatsby)(\/.*)?$/,
       /^vite$/,
       /^@vitejs\//,
       /^devframe/,

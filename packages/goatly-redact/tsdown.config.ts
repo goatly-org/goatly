@@ -16,7 +16,7 @@ export default defineConfig({
   deps: {
     neverBundle: [
       /^virtual:/,
-      /^(little-)?gatsby(\/.*)?$/,
+      /^(goatly|gatsby)(\/.*)?$/,
       /^node:/,
       /^react(-dom)?(\/.*)?$/,
       /^@tanstack\/redact(\/.*)?$/,
