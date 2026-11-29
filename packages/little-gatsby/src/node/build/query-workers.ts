@@ -19,6 +19,7 @@ import {
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
+  WASM_QUERY_WORKER_MB,
   workerBudgetMb,
   workerLimitMb,
   type WorkerHeap,
@@ -140,6 +141,11 @@ export interface AdaptivePool {
 
 export interface QueryWorkers {
   size: number
+  /**
+   * Stops the workers beyond the first `count` (the newest), before `run`: they hold nothing yet
+   * (e.g. the page queries that were to run in WASM run in JS after all, where fewer fit)
+   */
+  trim(count: number): void
   /**
    * Runs the page queries (work stealing in batches) and renders the pages in the same workers.
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built) – up to a share
@@ -311,12 +317,26 @@ export function createAdaptivePool(
     timeScale,
     traceFile: env.LITTLE_GATSBY_GOVERNOR_TRACE || undefined,
   }
+  let inWasm = false
   return {
     pool,
     initialCount,
     /** the count to start a later run with (the memory free now) */
-    countNow: () =>
-      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
+    countNow: (bundlesReady = true) =>
+      Math.max(
+        1,
+        Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), bundlesReady)),
+      ),
+    /**
+     * the next run's page queries run in WASM (or not): what a worker needs to start with, and
+     * whether it follows the workers' reports (see memory-governor.ts); true when it changed
+     */
+    queriesInWasm(wasm: boolean) {
+      if (wasm === inWasm) return false
+      inWasm = wasm
+      governor.setNeed(wasm ? WASM_QUERY_WORKER_MB : plan.perWorkerMb, wasm)
+      return true
+    },
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
     close: () => sampler.close(),
   }
@@ -478,6 +498,14 @@ export function createQueryWorkers(
   return {
     get size() {
       return live().filter((s) => !s.retiring).length
+    },
+    trim(count) {
+      if (hooks) return
+      for (const s of live().slice(Math.max(1, count))) {
+        s.dead = true
+        void stop(s)
+        settleStarting(s)
+      }
     },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
@@ -748,16 +776,17 @@ export function createQueryWorkers(
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
           // (with its private WASM memory: the WASM data side's buffers)
-          const heapMb = s.ctl
-            ? Atomics.load(s.ctl, WorkerControl.HEAP) + Atomics.load(s.ctl, WorkerControl.WASM)
-            : 0
+          const wasmMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.WASM) : 0
+          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) + wasmMb : 0
+          // (its heap after its last heap check, with its WASM memory too)
+          const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
           const unit = s.unit
           return {
             id: s.id,
             starting: !s.ready,
             retiring: !!s.retiring,
             heapMb,
-            liveMb: (s.ctl && Atomics.load(s.ctl, WorkerControl.LIVE)) || heapMb,
+            liveMb: checkedMb ? checkedMb + wasmMb : heapMb,
             bufferedMb: s.bufferedBytes / MB,
             budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
             capMb: adaptive!.capMb(s.limitMb),

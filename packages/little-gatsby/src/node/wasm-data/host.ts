@@ -452,6 +452,13 @@ export interface WorkerWasm {
   stopWorker(options: WasmWorkerOptions): Promise<void> | undefined
   /** a worker exited: frees what it had in the shared memory, unless it was in a call */
   workerExited(options: WasmWorkerOptions): void
+  /**
+   * whether the query of a component (none: nothing to query) runs in WASM, outside verify mode
+   * (which runs it in JS, too): by the lowering, once built by the store's plans
+   */
+  covers(componentPath: string): boolean
+  /** `fn` runs when the data side is given up during the run (the page queries run in JS then) */
+  onGiveUp(fn: () => void): void
   /** builds and seals the store (synchronous: call it right after spawning the workers) */
   build(): void
   /** the run's line in the log, and verify mode's verdict; closes the store's files */
@@ -486,6 +493,7 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
   let nextGate = 0
   /** a worker exited (or was terminated) in a call: its allocator lock may be held for good */
   let poisoned = false
+  let givenUp: (() => void) | undefined
   /** the gates of the workers that exited (nothing to wait for) */
   const exited = new Set<number>()
   const poison = (why: string) => {
@@ -494,6 +502,7 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
     // (workers check it before each call: no new calls; the main thread makes none either)
     Atomics.store(state, WasmState.STATUS, 2)
     reporter.warn(`The WASM data side is not used any more – the page queries run in JS: ${why}`)
+    givenUp?.()
   }
   const close = () => {
     if (closed) return
@@ -540,6 +549,20 @@ export async function prepareWorkerWasm(input: PrepareInput): Promise<WorkerWasm
       // (its buffers, stack and TLS block: a replacement gets new ones. Not once a thread may have
       // died holding the allocator's lock)
       else if (!poisoned) host.releaseWorker(options.data)
+    },
+    covers(componentPath) {
+      const index = input.componentQueries[componentPath]
+      if (index === undefined) return true
+      const status = Atomics.load(state, WasmState.STATUS)
+      return (
+        mode !== "verify" &&
+        !poisoned &&
+        !!plans.irs[index] &&
+        (status === 0 || (status === 1 && state[WasmState.PLANS + index]! >= 0))
+      )
+    },
+    onGiveUp(fn) {
+      givenUp = fn
     },
     build() {
       const planIds = buildStore(host, image, plans, input.componentQueries, "query workers")
