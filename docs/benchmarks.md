@@ -2,8 +2,8 @@
 
 The benchmarks behind the numbers in the [README](../README.md#performance): the Markdown site of
 [`examples/benchmark`](../examples/benchmark) at 20k and 100k+ posts, the same posts sourced from an
-API ([`examples/benchmark-api`](../examples/benchmark-api)), and the page queries alone. Which
-datastore fits a site is in [Choosing a node datastore](datastores.md).
+API ([`examples/benchmark-api`](../examples/benchmark-api)), the page queries alone, and the size
+of an install. Which datastore fits a site is in [Choosing a node datastore](datastores.md).
 
 ## Contents
 
@@ -12,6 +12,7 @@ datastore fits a site is in [Choosing a node datastore](datastores.md).
 - [Data from an API](#data-from-an-api)
   - [Bigger pages: the large profile](#bigger-pages-the-large-profile)
 - [Page queries](#page-queries)
+- [Install size](#install-size)
 
 ## The Markdown site
 
@@ -273,3 +274,42 @@ digest of them). In a build, the query workers render the pages of each batch ri
 querying it, so the "run page queries" step also contains rendering; its line shows the workers'
 query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
 --pages 50000` (and `bun …`; `--dist <dir>` measures another build of goatly).
+
+## Install size
+
+The chart in the [README](../README.md): a fresh `npm install` into an empty project (`npm init -y`)
+on 29 November 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.1.1.
+goatly 0.1.1 is not on npm yet: it and `@goatly/wasm` were built and packed from this repository
+(`pnpm build`, then `pnpm pack` in `packages/goatly-wasm` and `packages/goatly`). Both installs
+include `react@18` and `react-dom@18`:
+
+|                                            |                                                       Gatsby 5.16.1 |       goatly 0.1.1 |
+| ------------------------------------------ | ------------------------------------------------------------------: | -----------------: |
+| Packages installed                         |                                                               1,345 |     51 (26× fewer) |
+| Files in `node_modules`                    |                                                              59,628 |              1,893 |
+| Size of `node_modules` (sum of file sizes) |                                                              443 MB | 53 MB (8× smaller) |
+| Disk usage of `node_modules` (`du`)        |                                                              663 MB |              59 MB |
+| `npm audit`                                | 46 vulnerabilities (27 high, 13 moderate, 6 low) from 24 advisories |                  0 |
+
+- Native binaries are installed for the platform only, so the sizes differ a little on macOS and
+  Windows. The largest parts: Gatsby's 31 `@parcel` packages (189 MB, 158 MB of them
+  `@parcel/transformer-js`), TypeScript's native binary (28 MB), sharp (18 MB), `gatsby` itself
+  (14 MB) and Babel (13 MB); goatly's Rolldown binary (22 MB), lightningcss (10 MB) and react-dom
+  (4.5 MB).
+- Gatsby's vulnerable packages include lodash, path-to-regexp, serialize-javascript, sharp,
+  webpack-dev-middleware and the GraphQL Code Generator and graphql-tools packages. Advisories are
+  published over time, so `npm audit` reports change without a new install.
+- Reproduce:
+
+  ```bash
+  npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
+  ```
+
+  and, with goatly's two tarballs (or `goatly` from npm once 0.1.1 is published):
+
+  ```bash
+  npm init -y && npm install ./goatly-wasm-0.1.1.tgz ./goatly-0.1.1.tgz react@18 react-dom@18 && npm audit
+  ```
+
+  The package count is npm's `added … packages`, the sizes are `du -sb --apparent-size node_modules`
+  and `du -sB1 node_modules`.
