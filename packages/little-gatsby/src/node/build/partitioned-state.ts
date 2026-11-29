@@ -5,7 +5,7 @@ import { partitionHash } from "../utils/partition-hash"
 import { hashString, QUERY_STATE_VERSION, type QueryState } from "./incremental"
 
 /**
- * The build state in the `"partitioned"` cache layout (see `cache-layout.ts`): a directory with a
+ * The build state (see `cache-layout.ts`): a directory with a
  * small head file and the large maps split by a hash of their keys into partition files. A build
  * that changes a few entries writes a few partitions, not the whole map: when `.cache` travels as
  * image layers, overlayfs copies every modified file into the new layer as a whole.

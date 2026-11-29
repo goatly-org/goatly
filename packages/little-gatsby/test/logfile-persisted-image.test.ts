@@ -109,10 +109,10 @@ const closeAll = (fds: Map<string, number>) => {
   for (const fd of fds.values()) fs.closeSync(fd)
 }
 
-describe("the images of a segmented store", () => {
-  /** a segmented store whose segments are closed at `cap` bytes */
+describe("the images of a store with several segments", () => {
+  /** a store whose segments are closed at `cap` bytes */
   const capped = (dir: string, cap: number) => {
-    const ds = new LogFileDataStore({ dir, segmented: true })
+    const ds = new LogFileDataStore({ dir })
     ;(ds as any).segmentMax = cap
     return ds
   }

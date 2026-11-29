@@ -30,7 +30,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                                                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                                                    |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs`                                                                 | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop`                      |
 | Runtime                         | Node.js (Bun only by running Node)                                                                                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                           |
-| Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                                          |
+| Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default append-only segment files read through the OS page cache; memory and SQLite stores                                                                                                                                    |
 | Plugin cache                    | LMDB                                                                                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                                                  |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                                         |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches                                                                      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                                      |
@@ -148,13 +148,13 @@ reads every node of a type (e.g. `createPages` listing every post), because they
 
 How the stores differ ([Node datastore](#node-datastore) shows how to choose one):
 
-|                   | logfile (default)                                       | [SQLite](../little-gatsby-datastore-sqlite)                   |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
-| Query workers     | load the index, read the same file                      | read the same file                                            |
-| Warm build start  | reads the index                                         | reads the index columns of every row (321 MB with 100k posts) |
-| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
-| Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
+|                   | logfile (default)                                         | [SQLite](../little-gatsby-datastore-sqlite)                   |
+| ----------------- | --------------------------------------------------------- | ------------------------------------------------------------- |
+| Nodes live in     | append-only segment files, read through the OS page cache | a SQLite file                                                 |
+| Query workers     | load the index, read the same files                       | read the same file                                            |
+| Warm build start  | reads the index                                           | reads the index columns of every row (321 MB with 100k posts) |
+| Heap per thread   | an index of about 0.3 KB per node                         | an index of about 0.3 KB per node                             |
+| Native dependency | none required (msgpackr's prebuilt decoder is optional)   | – (built-in SQLite)                                           |
 
 Memory at these sizes:
 
@@ -1038,18 +1038,21 @@ export default {
 - Every thread keeps a compact index, about 0.3 KB per node: record position and type, parent ids,
   and the ids of each type in insertion order. The writing thread also keeps content digests, so
   warm builds find unchanged nodes without reading them.
+- Records go to segment files (`segment-*`, at most 64 MB each); a run appends only to segments it
+  creates, so the files of earlier runs are only read (see "Incremental builds in Docker").
 - `persist()` (before query workers start, at the end of a build, and when develop stops) writes
-  little node data unless it compacts the file (below): the last buffered batch (fewer than 1,000
-  nodes), the other records are on disk already. It appends the index entries that changed to an
-  index log (under 0.5 MB with one node changed out of 300k) and rewrites the index snapshot only
-  when the log gets long or after a compaction. Query workers load the index and read the same file,
-  so they start in a fraction of a second.
-- An updated node gets a new record. When superseded records take more than 64 MB and a quarter of
-  the file, `persist()` copies the live records into a new file.
+  little node data unless it compacts segments (below): the last buffered batch (fewer than 1,000
+  nodes), the other records are on disk already. It writes the index entries that changed to a new
+  `index-log-*` file (under 0.5 MB with one node changed out of 300k) and rewrites the index
+  snapshot only when the log gets long or after a compaction. Query workers load the index and read
+  the same files, so they start in a fraction of a second.
+- An updated node gets a new record. Compaction copies the live records of segments that are more
+  than half garbage into the current one and deletes them, and merges the smallest segments when
+  there are more than 64, copying at most 128 MB per build.
 - The format does not depend on the runtime. (little-gatsby's cache key does: a build on Bun after
   Node.js, or on another Node.js major version, deletes the node store and starts over.)
 
-Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
+Options: `dir` (directory of the segment and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
 
 `new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes

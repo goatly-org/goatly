@@ -323,7 +323,6 @@ describe("plugin cache manifest version", () => {
 
       const raw = open("meta.sqlite", { readOnly: true })
       expect(raw.prepare("PRAGMA user_version").get().user_version).toBe(1)
-      const files = raw.prepare("SELECT file FROM files").all()
       raw.close()
       // (the new run 1 got a new file, without the stale rows of the one the old manifest listed)
       const reused = open("run-1.sqlite", { readOnly: true })

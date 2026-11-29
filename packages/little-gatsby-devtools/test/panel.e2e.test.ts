@@ -298,9 +298,12 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
     expect(after.nodes).toBe(before.nodes)
     const counts = (summary: Summary) => summary.types.map(({ type, count }) => [type, count])
     expect(counts(after)).toEqual(counts(before))
-    // it loaded the persisted index and went on with the same data file, not truncated; the nodes
+    // it loaded the persisted index and went on with the same segments, not truncated; the nodes
     // sourced again were unchanged
-    expect(after.logfile).toMatchObject({ dataId: before.logfile!.dataId, pendingWrites: 0 })
+    expect(after.logfile!.pendingWrites).toBe(0)
+    expect(after.logfile!.segments.map((s) => s.id)).toEqual(
+      expect.arrayContaining(before.logfile!.segments.map((s) => s.id)),
+    )
     expect(after.logfile!.snapshotId).not.toBeNull()
     expect(after.logfile!.fileEnd).toBeGreaterThanOrEqual(before.logfile!.fileEnd)
     expect(after.logfile!.changed).toBeLessThan(10)

@@ -151,7 +151,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     expect(functions.get(RPC.node)!.handler({ id: "a" })).toMatchObject({ id: "a", type: "T" })
     expect(getDataStore.mock.calls.length).toBe(calls + 3)
     expect(states.get(STATE_KEY)!.value).toMatchObject({
-      stamp: { version: ds.inspect().version, nodes: 1, dataId: null },
+      stamp: { version: ds.inspect().version, nodes: 1, snapshotId: ds.inspect().snapshotId },
     })
     close(plugin)
     ds.close()
@@ -242,7 +242,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     await frame.setup(ctx as any)
     const state = states.get(STATE_KEY)!
     const mutations = state.mutations
-    expect(state.value.stamp).toEqual({ version: null, nodes: 1, dataId: null })
+    expect(state.value.stamp).toEqual({ version: null, nodes: 1, snapshotId: null })
     count = 2
     vi.advanceTimersByTime(500)
     expect(state.mutations).toBe(mutations + 1)

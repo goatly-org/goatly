@@ -608,7 +608,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           )
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
-        // (the host's data file and shared memory are closed also when starting the workers fails)
+        // (the host's segment files and shared memory are closed also when starting the workers fails)
         try {
           const queryWorkers: QueryWorkers = (started = createQueryWorkers(
             count,

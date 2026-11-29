@@ -634,25 +634,10 @@ export interface GatsbyConfig {
   // ---- little-gatsby extensions -------------------------------------------------------------
 
   /**
-   * Pluggable node storage. Default: the logfile store (nodes in an append-only file in `.cache`, read
-   * through the OS page cache); see also the SQLite datastore package.
+   * Pluggable node storage. Default: the logfile store (nodes in append-only segment files in
+   * `.cache`, read through the OS page cache); see also the SQLite datastore package.
    */
-  datastore?:
-    | DataStore
-    | ((ctx: {
-        cacheDir: string
-        /** the `cacheLayout` in effect (a store can lay out its files to match) */
-        cacheLayout: "single" | "partitioned"
-      }) => DataStore | Promise<DataStore>)
-  /**
-   * little-gatsby: how `.cache` is laid out on disk. `"single"` (default): few large files.
-   * `"partitioned"`: an incremental build creates new files and rewrites only small files whose
-   * content changed (immutable datastore segments, plugin cache partitions, partitioned build
-   * state), so a cache that travels as Docker image layers (BuildKit `--cache-to type=registry|gha`,
-   * `COPY --from=<previous image>`) carries little more than what changed. The environment
-   * variable `LITTLE_GATSBY_CACHE_LAYOUT` takes precedence. Changing it starts with an empty cache.
-   */
-  cacheLayout?: "single" | "partitioned"
+  datastore?: DataStore | ((ctx: { cacheDir: string }) => DataStore | Promise<DataStore>)
   /**
    * little-gatsby: where reporter output goes (default: the console), e.g.
    * `reporter: loggerTransport(winstonLogger)` – see `gatsby/reporter`

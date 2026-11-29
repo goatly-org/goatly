@@ -104,14 +104,14 @@ interface Fingerprint {
 }
 
 /**
- * Identifies the store's state in O(1): the logfile store's change counter (and data file),
+ * Identifies the store's state in O(1): the logfile store's change counter (and index snapshot),
  * otherwise the node count and the highest node counter
  */
 function fingerprint(store: InspectableStore): Fingerprint {
   const inspection = store.inspect?.()
   const stamp = stampOf(store, inspection)
   const key = inspection
-    ? `${inspection.version}:${inspection.dataId}`
+    ? `${inspection.version}:${inspection.snapshotId}`
     : `${stamp.nodes}:${store.getMaxNodeCounter?.() ?? ""}`
   return { store, key, stamp }
 }

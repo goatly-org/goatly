@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
 import { pipeStdio, stopProcess, waitForOutput } from "./e2e-helpers"
 import { slash } from "../src/node/utils/paths"
+import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
 /**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
@@ -306,9 +307,7 @@ describe("SitePage nodes in builds", () => {
     expect(lazy.map((b) => b.queries)).toEqual([PAGES, 0, 0, 0])
     // the nodes created after the node digests were taken (onPostBuild) are added to them: the
     // next build trusts them (it doesn't compare every node)
-    const state = JSON.parse(
-      fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"),
-    )
+    const state = readPartitionedQueryState(path.join(dir, ".cache/data/query-state"))!
     expect(state.generation).toEqual(expect.any(String))
     expect(state.nodes["SitePage /p1/"]).toBeDefined()
     expect(fs.readFileSync(path.join(dir, ".cache/data/nodes-generation"), "utf8")).toBe(
