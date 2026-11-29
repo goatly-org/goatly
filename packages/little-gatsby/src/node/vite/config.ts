@@ -182,8 +182,8 @@ export async function createViteConfig({
     ? await createReactCompilerTransform(reactCompilerOptions, directory)
     : undefined
 
-  // develop: the CommonJS dependencies of the plugins' browser code are pre-bundled (plugin-deps.ts)
-  const pluginDeps = isBuild ? undefined : pluginCommonJsDeps(nodeModulesPlugins())
+  // develop: the CommonJS dependencies of the plugins' browser entries are pre-bundled (plugin-deps.ts)
+  const pluginDeps = isBuild ? undefined : pluginCommonJsDeps(nodeModulesPlugins(), directory)
 
   const reactPlugin = react({
     jsxRuntime: config.jsxRuntime,
@@ -226,7 +226,6 @@ export async function createViteConfig({
         reactCompiler,
         // little-gatsby's own runtime and the renderer's are never compiled again
         precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
-        pluginDeps,
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
@@ -245,7 +244,7 @@ export async function createViteConfig({
         ...nodeModulesPluginNames(),
       ],
       entries: [],
-      include: pluginDeps?.include,
+      include: pluginDeps,
     },
     server: {
       middlewareMode: true,

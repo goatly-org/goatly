@@ -6,60 +6,66 @@ import { parseSync, walk } from "../utils/parser"
 import { slash } from "../utils/paths"
 
 /**
- * The CommonJS packages that the browser code of plugins installed from npm imports, as entries
+ * The CommonJS packages that the browser entries of plugins installed from npm import, as entries
  * for Vite's `optimizeDeps.include` (`"gatsby-plugin-image > prop-types"`).
  *
  * The dev server doesn't pre-bundle plugin packages (gatsby-browser files import their modules by
  * path, and a pre-bundled copy would duplicate them, e.g. React contexts), and Vite doesn't
- * discover what files in node_modules import. So their dependencies would be served unbundled, and
+ * discover what files in node_modules import. So the dependencies of what the site imports from a
+ * plugin package (e.g. `GatsbyImage` from gatsby-plugin-image) would be served unbundled, and
  * CommonJS ones converted by little-gatsby. Pre-bundled, Rolldown converts them, and Vite gives
  * the plugins' imports of them its own CommonJS interop, as for the site's dependencies.
  *
- * The browser code is the plugin's gatsby-browser file and the entry of its package (what the site
- * imports, with the `browser` field), and what they import from the package by relative path: not
- * gatsby-node or other Node code, whose dependencies (sharp, fs-extra, …) never reach the browser.
+ * Only a package's browser entry counts (its `browser` field, a `browser` condition in `exports`,
+ * or its `module` field), with what it imports from the package by relative path: not `main`,
+ * which is Node code in source, transformer and remark plugins. gatsby-browser files are left out:
+ * they are entries of Vite's dependency scan already. And only plugins that resolve from the site
+ * (`root`) to the same directory: Vite resolves the first part of a nested entry from there (a
+ * theme's plugins under pnpm don't).
  */
-export function pluginCommonJsDeps(plugins: { name: string; dir: string }[]): PluginDeps {
+export function pluginCommonJsDeps(
+  plugins: { name: string; dir: string }[],
+  root: string,
+): string[] {
   const include: string[] = []
-  const byDir = new Map<string, Set<string>>()
   const skip = new Set(["gatsby", "little-gatsby", ...plugins.map((p) => p.name)])
   for (const { name, dir } of plugins) {
     const pkg = readJson(path.join(dir, "package.json"))
-    if (!pkg) continue
-    const entries = [
-      ...["js", "mjs", "cjs", "jsx", "ts", "tsx"].map((ext) =>
-        path.join(dir, `gatsby-browser.${ext}`),
-      ),
-      packageEntry(dir, pkg),
-    ].filter((f): f is string => !!f && isFile(f))
-    const specs = new Set<string>()
-    for (const spec of bareImports(dir, pkg, entries)) {
-      if (skip.has(packageName(spec)) || !isCommonJsPackage(dir, spec)) continue
-      specs.add(spec)
-      include.push(`${name} > ${spec}`)
-    }
-    if (specs.size) byDir.set(slash(dir), specs)
+    if (!pkg || !resolvesFromRoot(root, name, dir)) continue
+    const entry = browserEntry(dir, pkg)
+    if (!entry) continue
+    for (const spec of bareImports(dir, pkg, [entry]))
+      if (!skip.has(packageName(spec)) && isCommonJsPackage(dir, spec))
+        include.push(`${name} > ${spec}`)
   }
-  return { include, byDir }
+  return include
 }
 
-export interface PluginDeps {
-  /** `optimizeDeps.include` entries */
-  include: string[]
-  /** per plugin directory (slashed): the specifiers its browser code imports that are pre-bundled */
-  byDir: Map<string, Set<string>>
+/** Whether the package `name` resolves from `root` (as Vite resolves it) to `dir`. */
+function resolvesFromRoot(root: string, name: string, dir: string): boolean {
+  for (let d = root; ; d = path.dirname(d)) {
+    const candidate = path.join(d, "node_modules", name)
+    if (fs.existsSync(path.join(candidate, "package.json"))) {
+      try {
+        return slash(fs.realpathSync(candidate)) === slash(fs.realpathSync(dir))
+      } catch {
+        return false
+      }
+    }
+    if (path.dirname(d) === d) return false
+  }
 }
 
-/** Whether `spec`, imported by `importer` (a file of a plugin package), is a pre-bundled dependency. */
-export function isPrebundledPluginDep(deps: PluginDeps, importer: string, spec: string): boolean {
-  for (const [dir, specs] of deps.byDir)
-    if (
-      importer.startsWith(`${dir}/`) &&
-      !importer.slice(dir.length).includes("/node_modules/") &&
-      specs.has(spec)
-    )
-      return true
-  return false
+/** The package's entry for the browser, when it has one apart from `main`. */
+function browserEntry(dir: string, pkg: any): string | undefined {
+  const exp = pkg.exports
+  const forBrowser =
+    pkg.browser !== undefined ||
+    typeof pkg.module === "string" ||
+    (exp !== undefined && JSON.stringify(exp).includes('"browser"'))
+  if (!forBrowser) return undefined
+  const entry = packageEntry(dir, pkg)
+  return entry && isFile(entry) ? entry : undefined
 }
 
 const JS_RE = /\.(m?[jt]sx?|cjs|cts)$/

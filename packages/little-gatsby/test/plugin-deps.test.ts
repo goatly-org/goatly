@@ -2,8 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import { isPrebundledPluginDep, pluginCommonJsDeps } from "../src/node/vite/plugin-deps"
-import { slash } from "../src/node/utils/paths"
+import { pluginCommonJsDeps } from "../src/node/vite/plugin-deps"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lg-plugin-deps-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -61,31 +60,43 @@ write({
   "node_modules/react-dom/server.browser.js": cjs("server.browser"),
   "node_modules/node-only/package.json": pkg({ name: "node-only" }),
   "node_modules/node-only/index.js": cjs("node-only"),
+  // a source plugin: `main` is Node code (its dependencies must not be bundled for the browser)
+  "node_modules/gatsby-source-y/package.json": pkg({ name: "gatsby-source-y", main: "index.js" }),
+  "node_modules/gatsby-source-y/index.js": `module.exports = require("node-only")\n`,
+  // a theme's plugin that the site doesn't resolve (pnpm): Vite couldn't resolve its entries
+  "node_modules/gatsby-theme-z/node_modules/gatsby-plugin-z/package.json": pkg({
+    name: "gatsby-plugin-z",
+    module: "index.js",
+  }),
+  "node_modules/gatsby-theme-z/node_modules/gatsby-plugin-z/index.js": `import c from "camel-cjs"\nexport default c\n`,
 })
 
-describe("the CommonJS dependencies of plugins' browser code (pre-bundled in develop)", () => {
-  const dir = path.join(root, "node_modules/gatsby-plugin-x")
-  const deps = pluginCommonJsDeps([{ name: "gatsby-plugin-x", dir }])
-
-  it("follows the browser entry, its relative imports and gatsby-browser, not Node code", () => {
-    expect(deps.include.sort()).toEqual(
-      [
-        "gatsby-plugin-x > camel-cjs",
-        "gatsby-plugin-x > cjs-helper",
-        "gatsby-plugin-x > prop-types",
-        "gatsby-plugin-x > react",
-        "gatsby-plugin-x > react-dom/server",
-      ].sort(),
-    )
+describe("the CommonJS dependencies of plugins' browser entries (pre-bundled in develop)", () => {
+  const plugin = (name: string, dir = `node_modules/${name}`) => ({
+    name,
+    dir: path.join(root, dir),
   })
 
-  it("tells which imports of the plugin's files are pre-bundled", () => {
-    const chunk = `${slash(dir)}/dist/chunk.js`
-    expect(isPrebundledPluginDep(deps, chunk, "prop-types")).toBe(true)
-    expect(isPrebundledPluginDep(deps, chunk, "esm-dep")).toBe(false)
-    expect(isPrebundledPluginDep(deps, chunk, "./lazy.js")).toBe(false)
-    // a dependency's own files are not the plugin's
-    const nested = `${slash(dir)}/node_modules/prop-types/index.js`
-    expect(isPrebundledPluginDep(deps, nested, "prop-types")).toBe(false)
+  it("follows the browser entry and its relative imports", () => {
+    expect(pluginCommonJsDeps([plugin("gatsby-plugin-x")], root).sort()).toEqual([
+      "gatsby-plugin-x > camel-cjs",
+      "gatsby-plugin-x > prop-types",
+      "gatsby-plugin-x > react",
+      "gatsby-plugin-x > react-dom/server",
+    ])
+  })
+
+  it("leaves out gatsby-browser files (scanned by Vite), `main` entries and plugins the site doesn't resolve", () => {
+    const deps = pluginCommonJsDeps(
+      [
+        plugin("gatsby-source-y"),
+        plugin("gatsby-plugin-z", "node_modules/gatsby-theme-z/node_modules/gatsby-plugin-z"),
+      ],
+      root,
+    )
+    expect(deps).toEqual([])
+    expect(pluginCommonJsDeps([plugin("gatsby-plugin-x")], root)).not.toContain(
+      "gatsby-plugin-x > cjs-helper",
+    )
   })
 })

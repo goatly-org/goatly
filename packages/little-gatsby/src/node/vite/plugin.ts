@@ -17,7 +17,6 @@ import {
 import { runtimeDir } from "./paths"
 import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
-import { isPrebundledPluginDep, type PluginDeps } from "./plugin-deps"
 import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
 import { getDataStore } from "../datastore"
 import { warnIfPageQueryIsIgnored } from "../query/compile"
@@ -51,8 +50,6 @@ export interface LittleGatsbyPluginContext {
   reactCompiler?: ReactCompilerTransform
   /** modules that are never compiled with React Compiler (pre-compiled runtimes) */
   precompiledDirs?: RegExp[]
-  /** develop: the plugins' CommonJS dependencies that are pre-bundled for the browser */
-  pluginDeps?: PluginDeps
 }
 
 function serializeOptions(options: unknown): string {
@@ -306,13 +303,9 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         ) {
           // ES modules of packages served unbundled (plugins, and what they import) that import a
           // CommonJS module the dev server converts (see above)
-          // (in the browser, the plugins' CommonJS dependencies are pre-bundled: Vite's interop)
-          const client = this.environment?.name === "client"
-          const r = await transformCjsImportsInEsm(code, id, (spec) =>
-            client && ctx.pluginDeps && isPrebundledPluginDep(ctx.pluginDeps, file, spec)
-              ? Promise.resolve(null)
-              : cjsExportsOf(this, spec, id),
-          )
+          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
+          // plugins' browser entries: they resolve into its deps cache, and its interop applies)
+          const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
           if (r) {
             code = r.code
             result = r
