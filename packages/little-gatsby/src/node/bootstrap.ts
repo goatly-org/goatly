@@ -109,7 +109,7 @@ const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-
 const inferenceStateFile = (cacheDir: string) => path.join(cacheDir, "data", "inference-state.v8")
 const INFERENCE_STATE_VERSION = 1
 
-function computeCacheKey(directory: string): string {
+function computeCacheKey(directory: string, pluginKeys: string[]): string {
   const { flattenedPlugins, config } = store.getState()
   const files: string[] = []
   for (const base of ["gatsby-config", "gatsby-node"]) {
@@ -139,7 +139,7 @@ function computeCacheKey(directory: string): string {
   return createContentDigest({
     version: LITTLE_GATSBY_VERSION,
     runtime: runtimeName.split(".")[0],
-    plugins: flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`),
+    plugins: pluginKeys,
     trailingSlash: config.trailingSlash,
     files,
   })
@@ -477,12 +477,17 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     // (also when nothing was detected: the plugin cache opened above)
     deleteCaches(cacheDir, layoutSwitched ? ["data"] : [])
   }
+  // the options as gatsby-config sets them: not what onPreInit adds (e.g. gatsby-plugin-manifest's
+  // digest of the icon file, which would delete the whole cache whenever the icon changes)
+  const pluginKeys = store
+    .getState()
+    .flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`)
   await apiRunnerNode("onPreInit", {})
 
   // cache invalidation when plugins / config / gatsby-node changed or public/ is missing or empty
   activity = reporter.activityTimer("initialize cache")
   activity.start()
-  const cacheKey = computeCacheKey(directory)
+  const cacheKey = computeCacheKey(directory, pluginKeys)
   let previousKey: string | undefined
   try {
     previousKey = JSON.parse(fs.readFileSync(metaFile, "utf8")).cacheKey

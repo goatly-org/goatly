@@ -755,8 +755,12 @@ peerDependencyRules:
   allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
 ```
 
+Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` there: the sharp
+0.32 they pin downloads its libvips in its install script (with `false` or pnpm 10's default the
+build fails with `Something went wrong installing the "sharp" module`).
+
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
-about the peer dependency, Bun skips the install scripts. Yarn 4 needs the version in the alias:
+about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default). Yarn 4 needs the version in the alias:
 `yarn add gatsby@npm:little-gatsby@^0.1.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:little-gatsby@*"`, see [`examples/blog`](examples/blog).)
@@ -906,6 +910,14 @@ are ignored with a warning.
   (with the same wrappers and contexts as the page) into `<head>`, with `data-gatsby-head` markers; in
   the browser it renders into a detached element and is synced into `<head>` in the same commit as the
   page. Unlike React 19, scripts and styles of a `Head` export end up in `<head>` too.
+- **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
+  the site and their gatsby-browser files share one copy), so their CommonJS modules are converted to
+  ESM, and the ES modules that import them get what webpack gives: `module.exports`' properties for
+  `import * as PropTypes from "prop-types"` and for named imports the converter can't see, and
+  `exports.default` for the default import of a module compiled from ESM (`__esModule`, e.g.
+  gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
+- **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
+  plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
