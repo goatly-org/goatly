@@ -14,7 +14,7 @@ import type { Node } from "../../little-gatsby/src/node/types"
  */
 export function scratch(name: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `lg-devtools-test-${name}-`))
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   let n = 0
   return { root, fresh: (base: string) => path.join(root, `${base}-${++n}`) }
 }
