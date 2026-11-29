@@ -28,7 +28,9 @@ const path = require("node:path")
 exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
   fs.appendFileSync(args.calls, "x")
   fs.mkdirSync(outputDir, { recursive: true })
-  fs.writeFileSync(path.join(outputDir, "out.png"), fs.readFileSync(inputPaths[0].path))
+  const src = inputPaths[0].path
+  const data = fs.statSync(src).isDirectory() ? fs.readdirSync(src).join() : fs.readFileSync(src)
+  fs.writeFileSync(path.join(outputDir, "out.png"), data)
   return { width: args.width, digest: inputPaths[0].contentDigest }
 }
 `,
@@ -128,6 +130,73 @@ exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
     const results = await Promise.all([current.run(), current.run()])
     expect(results[0]).toEqual(results[1])
     expect(callCount()).toBe(1)
+  })
+
+  it("deletes the records superseded by the same job with other args", async () => {
+    await build(100)
+    await build(200)
+    current = await start()
+    // (width 100's record: width 200 was used in a later build)
+    expect(current.pruned).toBe(1)
+    await current.run(200)
+    await current.stop()
+    expect(callCount()).toBe(2)
+    await build(100)
+    expect(callCount()).toBe(3)
+  })
+
+  it("keeps neither a job whose input is a directory nor one whose input can't be read", async () => {
+    fs.rmSync(input)
+    fs.mkdirSync(input)
+    await build()
+    await build()
+    expect(callCount()).toBe(2)
+    fs.rmSync(input, { recursive: true })
+    fs.writeFileSync(input, "pixels")
+    const emfile = vi.spyOn(fs, "createReadStream").mockImplementation((() => {
+      throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })
+    }) as any)
+    try {
+      await build()
+      await build()
+    } finally {
+      emfile.mockRestore()
+    }
+    expect(callCount()).toBe(4)
+    // (no record was written with a digest of the path)
+    current = await start()
+    expect(current.pruned).toBe(0)
+    await current.run()
+    await current.stop()
+    expect(callCount()).toBe(5)
+    await build()
+    expect(callCount()).toBe(5)
+  })
+
+  it("hashes a few input files at a time", async () => {
+    const { inputFileDigest } = await import("../src/node/actions/job-store")
+    const original = fs.createReadStream
+    let open = 0
+    let most = 0
+    const spy = vi.spyOn(fs, "createReadStream").mockImplementation(((
+      ...args: Parameters<typeof original>
+    ) => {
+      most = Math.max(most, ++open)
+      return original(...args).on("close", () => open--)
+    }) as any)
+    try {
+      const files = Array.from({ length: 100 }, (_, i) => {
+        const file = path.join(dir, `f${i}.txt`)
+        fs.writeFileSync(file, `content ${i}`)
+        return file
+      })
+      const digests = await Promise.all(files.map(inputFileDigest))
+      expect(new Set(digests).size).toBe(100)
+      expect(digests.every((d) => typeof d === "string")).toBe(true)
+      expect(most).toBeLessThanOrEqual(8)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it("deletes the records of jobs whose inputs are gone", async () => {

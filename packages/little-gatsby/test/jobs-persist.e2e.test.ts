@@ -16,10 +16,21 @@ const bin = path.join(pkgDir, "bin/little-gatsby.js")
 const PLUGIN = `
 const path = require("path")
 exports.createSchemaCustomization = ({ actions }) => {
-  actions.createTypes("type Query { processed(i: Int!): String }")
+  actions.createTypes("type Query { processed(i: Int!): String, fired(i: Int!): String }")
 }
 exports.createResolvers = ({ createResolvers, actions }) => {
-  createResolvers({ Query: { processed: { resolve: async (_, { i }) => {
+  createResolvers({ Query: {
+  // (like gatsby-plugin-sharp's resolvers: the job is not awaited, the query worker waits for it)
+  fired: { resolve: (_, { i }) => {
+    actions.createJobV2({
+      name: "SLOW",
+      inputPaths: [path.join(process.cwd(), "inputs/" + i + ".txt")],
+      outputDir: path.join(process.cwd(), "public/static/slow-" + i),
+      args: { i },
+    })
+    return "fired"
+  } },
+  processed: { resolve: async (_, { i }) => {
     const outputDir = path.join(process.cwd(), "public/static/job-" + i)
     const result = await actions.createJobV2({
       name: "PROCESS",
@@ -46,6 +57,13 @@ exports.PROCESS = async ({ inputPaths, outputDir, args }) => {
   fs.mkdirSync(outputDir, { recursive: true })
   fs.writeFileSync(path.join(outputDir, "out.txt"), text)
   return { text }
+}
+exports.SLOW = async ({ inputPaths, outputDir, args }) => {
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  fs.appendFileSync(path.join(process.cwd(), "slow-calls.txt"), args.i + "\\n")
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.copyFileSync(inputPaths[0].path, path.join(outputDir, "out.txt"))
+  return {}
 }
 `
 
@@ -76,7 +94,7 @@ describe.each(["single", "partitioned"] as const)(
 export default function Page({ data }) {
   return <p>{"processed: " + data.processed}</p>
 }
-export const query = graphql\`query ($i: Int!) { processed(i: $i) }\`
+export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }\`
 `,
       )
       for (let i = 0; i < 4; i++) write(`inputs/${i}.txt`, `input${i}`)
@@ -126,6 +144,13 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) }\`
       inMainThread = list.every((line) => line.endsWith(" true"))
       return list.map((line) => Number(line.split(" ")[0])).sort()
     }
+    /** the SLOW jobs (not awaited by their resolver) that ran since the last call */
+    const slowCalls = () => {
+      const file = path.join(site, "slow-calls.txt")
+      const list = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : []
+      fs.rmSync(file, { force: true })
+      return list.map(Number).sort()
+    }
     const html = (i: number) =>
       fs
         .readFileSync(path.join(site, `public/p/${i}/index.html`), "utf8")
@@ -137,22 +162,31 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) }\`
       // (run by the query workers)
       expect(inMainThread).toBe(false)
       expect(html(2)).toBe("INPUT2")
+      // (the jobs a query did not await completed before its worker was done)
+      expect(slowCalls()).toEqual([0, 1, 2, 3])
+      expect(fs.readFileSync(path.join(site, "public/static/slow-2/out.txt"), "utf8")).toBe(
+        "input2",
+      )
       forgetQueries()
       build(queryWorkers)
       expect(calls()).toEqual([])
+      expect(slowCalls()).toEqual([])
       expect(html(2)).toBe("INPUT2")
       // (the query workers reported their records to the main thread's index: pruned when stale)
       setCacheLayout(layout)
       setCacheRoot(path.join(site, ".cache"))
-      const index = (await getCache("little-gatsby-jobs").get<string[][]>("index")) ?? []
+      const index = await getCache("little-gatsby-jobs").get<{ entries: { paths: string[] }[] }>(
+        "index",
+      )
       closeCaches()
-      expect(index.map((entry) => path.basename(entry.at(-1)!)).sort()).toEqual(
-        [0, 1, 2, 3].map((i) => i + ".txt"),
+      expect(index?.entries.map((entry) => path.basename(entry.paths.at(-1)!)).sort()).toEqual(
+        [0, 0, 1, 1, 2, 2, 3, 3].map((i) => i + ".txt"),
       )
       // the main thread reuses what the workers recorded
       forgetQueries()
       build({ LITTLE_GATSBY_PARALLEL_QUERIES: "false" })
       expect(calls()).toEqual([])
+      expect(slowCalls()).toEqual([])
     })
 
     it("runs a job again when its input changed or its output is gone", () => {
@@ -163,6 +197,7 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) }\`
       forgetQueries()
       build(queryWorkers)
       expect(calls()).toEqual([1, 3])
+      expect(slowCalls()).toEqual([1])
       expect(html(1)).toBe("CHANGED")
       expect(fs.readFileSync(path.join(site, "public/static/job-3/out.txt"), "utf8")).toBe("INPUT3")
     })
@@ -171,6 +206,7 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) }\`
       fs.appendFileSync(path.join(site, "gatsby-config.js"), "// changed\n")
       build(queryWorkers)
       expect(calls()).toEqual([0, 1, 2, 3])
+      expect(slowCalls()).toEqual([0, 1, 2, 3])
     })
   },
 )

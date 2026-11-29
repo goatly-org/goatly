@@ -574,9 +574,11 @@ Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with 
 output directory and input file contents resolves with its earlier result without running again
 (e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
 directory still exists. Inputs are compared by content, so a file that was only touched is not
-processed again. The records live in the plugin cache, in both cache layouts: they are deleted
-with it (changed plugins, config or gatsby-node, `gatsby clean`), and those whose inputs or output
-directory are gone are dropped at the next start.
+processed again (a job with an input that is not a readable file, e.g. a directory, is not kept).
+The records live in the plugin cache, in both cache layouts: they are deleted with it (changed
+plugins, config or gatsby-node, `gatsby clean`), and at the next start, those whose inputs or output
+directory are gone are dropped, as are those superseded by the same job with other args (e.g.
+another image size) in a later build.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/

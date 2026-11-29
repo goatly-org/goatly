@@ -7,8 +7,10 @@ import { createContentDigest } from "../utils/content-digest"
 import { importModule, normalizeModuleExports } from "../loader/import-module"
 import type { Job } from "../types"
 import {
+  fallbackDigest,
   indexJobRecord,
   inputFileDigest,
+  jobGroupKey,
   jobRecordKey,
   readJobRecord,
   writeJobRecord,
@@ -51,9 +53,13 @@ export function createJobV2(
   }
   const promise = (async () => {
     const paths = job.inputPaths.map((p) => path.resolve(p))
-    const inputPaths = await Promise.all(
-      paths.map(async (p) => ({ path: p, contentDigest: await inputFileDigest(p) })),
-    )
+    const hashes = await Promise.all(paths.map(inputFileDigest))
+    // (an input that can't be hashed: its job is not kept between builds)
+    const persist = hashes.every((h) => h !== undefined)
+    const inputPaths = paths.map((p, i) => ({
+      path: p,
+      contentDigest: hashes[i] ?? fallbackDigest(p),
+    }))
     const enhanced: Job = {
       id: "",
       name: job.name,
@@ -75,7 +81,7 @@ export function createJobV2(
     if (existing) return existing
     const done = store.getState().jobsV2.complete.get(enhanced.contentDigest)
     if (done && fs.existsSync(job.outputDir)) return done.result
-    const run = runJob(enhanced, paths, flattened.gatsbyWorkerPath!, plugin)
+    const run = runJob(enhanced, paths, persist, flattened.gatsbyWorkerPath!, plugin)
     inFlight.set(enhanced.contentDigest, run)
     run.finally(() => inFlight.delete(enhanced.contentDigest)).catch(() => {})
     return run
@@ -88,22 +94,23 @@ export function createJobV2(
 async function runJob(
   job: Job,
   paths: string[],
+  persist: boolean,
   workerPath: string,
   plugin?: { name: string; version?: string } | null,
 ): Promise<unknown> {
   const digest = job.contentDigest
-  const key = jobRecordKey({
+  const group = {
     name: job.name,
     inputPaths: paths,
     outputDir: job.outputDir,
-    args: job.args,
     plugin: job.plugin.name,
-  })
-  const indexEntry = [key, job.outputDir, ...paths]
+  }
+  const key = jobRecordKey({ ...group, args: job.args })
+  const indexEntry = { key, group: jobGroupKey(group), paths: [job.outputDir, ...paths] }
   const end = (result: unknown) =>
     store.dispatch({ type: "END_JOB_V2", plugin, payload: { jobContentDigest: digest, result } })
   // completed in an earlier build (or in another thread of this one)
-  const record = await readJobRecord(key)
+  const record = persist ? await readJobRecord(key) : undefined
   if (record?.digest === digest && fs.existsSync(job.outputDir)) {
     end(record.result)
     indexJobRecord(indexEntry)
@@ -128,8 +135,10 @@ async function runJob(
       args: job.args,
     })
     end(result)
-    await writeJobRecord(key, { digest, result })
-    indexJobRecord(indexEntry)
+    if (persist) {
+      await writeJobRecord(key, { digest, result })
+      indexJobRecord(indexEntry)
+    }
     return result
   } catch (e) {
     reporter.error({
