@@ -117,7 +117,8 @@ export type ToWorker =
 /** main → worker: the reply to a forwarded job (handled at once, not after the message in progress) */
 export type JobReply =
   | { type: "job-done"; jobId: number; result: unknown }
-  | { type: "job-failed"; jobId: number; message: string; stack?: string }
+  /** `reported`: by the main thread (a job that ran and failed), else the worker's rejection is */
+  | { type: "job-failed"; jobId: number; message: string; stack?: string; reported: boolean }
 
 /** messages worker → main */
 export type FromWorker =
@@ -184,11 +185,16 @@ async function main(data: QueryWorkerData) {
     // jobs run in the main thread (deduplicated across workers, one concurrency limit for all): a
     // batch doesn't wait for them, and they keep running when this worker stops, while the build
     // waits for them before it records the queries as done (see build/index.ts)
-    const jobs = new Map<number, { resolve: (r: unknown) => void; reject: (e: Error) => void }>()
+    const jobs = new Map<
+      number,
+      { promise: Promise<unknown>; resolve: (r: unknown) => void; reject: (e: Error) => void }
+    >()
     let jobIds = 0
     forwardJobs((job, plugin) => {
       const jobId = jobIds++
-      const promise = new Promise((resolve, reject) => jobs.set(jobId, { resolve, reject }))
+      let resolve!: (r: unknown) => void, reject!: (e: Error) => void
+      const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)))
+      jobs.set(jobId, { promise, resolve, reject })
       try {
         port.postMessage({ type: "job", jobId, job, plugin } satisfies FromWorker)
       } catch (e) {
@@ -196,9 +202,6 @@ async function main(data: QueryWorkerData) {
         jobs.delete(jobId)
         return Promise.reject(e)
       }
-      // (a failure is reported by the main thread: resolvers that don't await their jobs, like
-      // gatsby-plugin-sharp's, don't fail the worker with an unhandled rejection)
-      promise.catch(() => {})
       return promise
     })
     // replies at once, not queued behind the message in progress: its resolvers may await them
@@ -207,8 +210,12 @@ async function main(data: QueryWorkerData) {
       const waiting = jobs.get(msg.jobId)
       if (!waiting) return
       jobs.delete(msg.jobId)
-      if (msg.type === "job-done") waiting.resolve(msg.result)
-      else waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
+      if (msg.type === "job-done") return waiting.resolve(msg.result)
+      // a failure the main thread reported doesn't fail the worker too when its resolver didn't
+      // await the job (like gatsby-plugin-sharp's); any other (e.g. a result that can't be sent
+      // back) is the resolver's to handle – unhandled, it fails the worker, as without workers
+      if (msg.reported) waiting.promise.catch(() => {})
+      waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")

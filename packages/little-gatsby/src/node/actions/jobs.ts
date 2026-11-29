@@ -10,6 +10,8 @@ import type { Job } from "../types"
 const pending = new Set<Promise<unknown>>()
 const inFlight = new Map<string, Promise<unknown>>()
 const workerModules = new Map<string, Promise<Record<string, any>>>()
+/** the failures of jobs that ran (reported here); others – e.g. a plugin without a gatsby-worker – are not */
+const reported = new WeakSet<object>()
 let active = 0
 const queue: Array<() => void> = []
 const maxConcurrency = Math.max(1, os.availableParallelism?.() ?? os.cpus().length)
@@ -60,14 +62,16 @@ export function forwardJobs(to: typeof forward) {
  * in-process with bounded concurrency, and de-duplicated by content digest.
  */
 export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<unknown> {
-  // (the plugin by name: the main thread looks it up in its flattenedPlugins)
-  if (forward) return forward(job, plugin ? { name: plugin.name, version: plugin.version } : null)
   const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
+  // (also before forwarding: a query worker has the plugins too, and rejects at once, as without
+  // workers – a resolver that doesn't await the job fails the build with an unhandled rejection)
   if (!flattened?.gatsbyWorkerPath) {
     return Promise.reject(
       new Error(`Plugin "${plugin?.name}" called createJobV2 but has no gatsby-worker file`),
     )
   }
+  // (the plugin by name: the main thread looks it up in its flattenedPlugins)
+  if (forward) return forward(job, { name: flattened.name, version: flattened.version })
   const inputPaths = job.inputPaths.map((p) => ({
     path: path.resolve(p),
     contentDigest: fileDigest(p),
@@ -119,6 +123,7 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
         context: { sourceMessage: `Job "${job.name}" of plugin "${flattened.name}" failed` },
         error: e,
       })
+      if (e && typeof e === "object") reported.add(e)
       throw e
     } finally {
       release()
@@ -129,6 +134,11 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
   pending.add(run)
   run.finally(() => pending.delete(run)).catch(() => {})
   return run
+}
+
+/** whether createJobV2 reported this failure of a job (else whoever gets the rejection does) */
+export function isReportedJobError(e: unknown) {
+  return !!e && typeof e === "object" && reported.has(e)
 }
 
 export function hasPendingJobs() {

@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import fs from "node:fs"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
-import { createJobV2 } from "../actions/jobs"
+import { createJobV2, isReportedJobError } from "../actions/jobs"
 import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
@@ -409,6 +409,7 @@ export function createQueryWorkers(
       jobId: msg.jobId,
       message: e instanceof Error ? e.message : String(e),
       stack: e instanceof Error ? e.stack : undefined,
+      reported: isReportedJobError(e),
     })
     let run: Promise<unknown>
     // (synchronously: the job is pending before the worker's next message is handled – its reply
@@ -418,7 +419,7 @@ export function createQueryWorkers(
     } catch (e) {
       run = Promise.reject(e)
     }
-    // (a failure is reported by createJobV2)
+    // (the worker surfaces a failure createJobV2 didn't report: see JobReply)
     run.then(
       (result) => answer({ type: "job-done", jobId: msg.jobId, result }),
       (e) => answer(failed(e)),

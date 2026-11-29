@@ -88,18 +88,31 @@ export const query = graphql\`
 `,
 }
 
-function createSite(): string {
+/** `overrides`: files to replace (`null`: to leave out) */
+function createSite(overrides: Record<string, string | null> = {}): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-worker-jobs-"))
   fs.symlinkSync(
     fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
     path.join(dir, "node_modules"),
     "dir",
   )
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Object.entries({ ...files, ...overrides })) {
+    if (content === null) continue
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     fs.writeFileSync(path.join(dir, file), content)
   }
   return dir
+}
+
+function build(dir: string): string {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (key.startsWith("LITTLE_GATSBY_")) delete env[key]
+  return execFileSync(process.execPath, [bin, "build"], {
+    cwd: dir,
+    encoding: "utf8",
+    stdio: "pipe",
+    env: { ...env, LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1", LITTLE_GATSBY_WORKERS: "2" },
+  })
 }
 
 describe("e2e: jobs of query workers run in the main thread", () => {
@@ -112,14 +125,7 @@ describe("e2e: jobs of query workers run in the main thread", () => {
       .filter(Boolean)
   beforeAll(() => {
     dir = createSite()
-    const env = { ...process.env }
-    for (const key of Object.keys(env)) if (key.startsWith("LITTLE_GATSBY_")) delete env[key]
-    output = execFileSync(process.execPath, [bin, "build"], {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: "pipe",
-      env: { ...env, LITTLE_GATSBY_PARALLEL_QUERY_THRESHOLD: "1", LITTLE_GATSBY_WORKERS: "2" },
-    })
+    output = build(dir)
   }, 120_000)
   afterAll(() => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true })
@@ -148,4 +154,36 @@ describe("e2e: jobs of query workers run in the main thread", () => {
     for (let i = 1; i <= COUNT; i++) expect(done).toContain(`own-${i}`)
     expect(lines("runs.log").filter((l) => l.startsWith("own-"))).toHaveLength(COUNT)
   })
+})
+
+describe("e2e: a job of a plugin without a gatsby-worker in a query worker", () => {
+  let dir: string
+  afterAll(() => {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // (not awaited, like gatsby-plugin-sharp's jobs: the rejection fails the build, as without workers)
+  it("fails the build", () => {
+    dir = createSite({
+      "plugins/job-plugin/gatsby-worker.mjs": null,
+      "src/templates/page.jsx": `import { graphql } from "gatsby"
+export default function Page() {
+  return <main />
+}
+export const query = graphql\`
+  query Page($i: Int!) { ownJob(i: $i) }
+\`
+`,
+    })
+    let failure: { status: number; stdout: string; stderr: string } | undefined
+    try {
+      build(dir)
+    } catch (e) {
+      failure = e as typeof failure
+    }
+    expect(failure?.status).toBe(1)
+    expect(failure!.stdout + failure!.stderr).toContain(
+      'Plugin "job-plugin" called createJobV2 but has no gatsby-worker file',
+    )
+  }, 120_000)
 })

@@ -954,9 +954,11 @@ are ignored with a warning.
 - **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are
   finished before `onPostBuild`, like Gatsby. Query workers send theirs to the main thread, like
   Gatsby's worker messaging: it runs them, deduplicated across workers and with one concurrency limit,
-  and replies with the result. `process.env.gatsby_executing_command` is set as gatsby-cli sets it,
-  so gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are not kept between builds: a page query that runs again processes its
-  images again.
+  and replies with the result. Like in Gatsby's main process, a `gatsby-worker` function shares the
+  main thread's event loop: one that computes synchronously (rather than in native code, like sharp)
+  runs one at a time. `process.env.gatsby_executing_command` is set as gatsby-cli sets it, so
+  gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are not
+  kept between builds: a page query that runs again processes its images again.
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
