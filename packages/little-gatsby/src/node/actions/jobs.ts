@@ -19,6 +19,8 @@ import {
 const pending = new Set<Promise<unknown>>()
 const inFlight = new Map<string, Promise<unknown>>()
 const workerModules = new Map<string, Promise<Record<string, any>>>()
+/** the failures of jobs that ran (reported here); others – e.g. a plugin without a gatsby-worker – are not */
+const reported = new WeakSet<object>()
 let active = 0
 const queue: Array<() => void> = []
 const maxConcurrency = Math.max(1, os.availableParallelism?.() ?? os.cpus().length)
@@ -35,22 +37,44 @@ function release() {
   queue.shift()?.()
 }
 
+export interface JobInput {
+  name: string
+  inputPaths: string[]
+  outputDir: string
+  args: Record<string, unknown>
+}
+export type JobPlugin = { name: string; version?: string }
+
+/** a query worker's: runs its jobs in the main thread (see forwardJobs) */
+let forward: ((job: JobInput, plugin: JobPlugin | null) => Promise<unknown>) | undefined
+
+/**
+ * Sends the jobs of this thread to another one (a query worker's to the main thread, like Gatsby's
+ * worker-messaging): there they are de-duplicated across all workers and share one concurrency
+ * limit – which also keeps the jobs' memory (e.g. sharp's, native) out of the workers
+ */
+export function forwardJobs(to: typeof forward) {
+  forward = to
+}
+
 /**
  * Gatsby Jobs API v2. Jobs are executed by the plugin's `gatsby-worker` module,
  * in-process with bounded concurrency, and de-duplicated by content digest – also with the jobs
  * of earlier builds (see job-store.ts): a job that completed before resolves with its result
  * without running again, as long as its output directory still exists.
  */
-export function createJobV2(
-  job: { name: string; inputPaths: string[]; outputDir: string; args: Record<string, unknown> },
-  plugin?: { name: string; version?: string } | null,
-): Promise<unknown> {
+export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<unknown> {
   const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
+  // (also before forwarding: a query worker has the plugins too, and rejects at once, as without
+  // workers – a resolver that doesn't await the job fails the build with an unhandled rejection)
   if (!flattened?.gatsbyWorkerPath) {
     return Promise.reject(
       new Error(`Plugin "${plugin?.name}" called createJobV2 but has no gatsby-worker file`),
     )
   }
+  // (the plugin by name: the main thread looks it up in its flattenedPlugins, and runs the job –
+  // hashing its inputs and reusing a completed one – there)
+  if (forward) return forward(job, { name: flattened.name, version: flattened.version })
   const promise = (async () => {
     const paths = job.inputPaths.map((p) => path.resolve(p))
     const hashes = await Promise.all(paths.map(inputFileDigest))
@@ -96,7 +120,7 @@ async function runJob(
   paths: string[],
   persist: boolean,
   workerPath: string,
-  plugin?: { name: string; version?: string } | null,
+  plugin?: JobPlugin | null,
 ): Promise<unknown> {
   const digest = job.contentDigest
   const group = {
@@ -145,10 +169,20 @@ async function runJob(
       context: { sourceMessage: `Job "${job.name}" of plugin "${job.plugin.name}" failed` },
       error: e,
     })
+    if (e && typeof e === "object") reported.add(e)
     throw e
   } finally {
     release()
   }
+}
+
+/** whether createJobV2 reported this failure of a job (else whoever gets the rejection does) */
+export function isReportedJobError(e: unknown) {
+  return !!e && typeof e === "object" && reported.has(e)
+}
+
+export function hasPendingJobs() {
+  return pending.size > 0
 }
 
 export async function waitUntilAllJobsComplete() {

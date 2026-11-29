@@ -4,6 +4,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
+import { removeDir } from "./e2e-helpers"
 
 /**
  * The WASM data side of the page queries (src/node/wasm-data, the default): a site like
@@ -116,7 +117,7 @@ function createSite(): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of sites) removeDir(dir)
 })
 
 function cleanEnv(): NodeJS.ProcessEnv {

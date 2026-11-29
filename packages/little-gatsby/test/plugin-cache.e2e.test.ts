@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createSelfContainedNodeCodec } from "../src/node/datastore/codec"
+import { removeDir } from "./e2e-helpers"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -150,7 +151,7 @@ describe("e2e: plugin cache lifecycle", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeDir(site)
   })
 
   const build = (run: string, env: Record<string, string> = {}) => buildSite(site, run, env)
@@ -289,7 +290,7 @@ export const query = graphql\`query ($id: String!) { post(id: { eq: $id }) { aut
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeDir(site)
   })
 
   const build = (env: Record<string, string> = {}) => {
@@ -393,7 +394,7 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeDir(site)
   })
 
   const build = (run: string, env: Record<string, string> = {}) => {
@@ -457,7 +458,7 @@ describe("e2e: plugin cache without public/", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeDir(site)
   })
 
   const entry = (run: string, api: string) => readTrace(site, run).find((e) => e.api === api)
@@ -540,7 +541,7 @@ describe("e2e: datastore without load()", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) removeDir(site)
   })
 
   /** output lines of a build (not silent); `strip`: the logfile store's methods to remove */

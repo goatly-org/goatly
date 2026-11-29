@@ -33,7 +33,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  if (site) fs.rmSync(site, { recursive: true, force: true })
+  if (site) fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 afterEach(() => {

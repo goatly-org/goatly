@@ -357,6 +357,102 @@ describe("plugin cache manifest version", () => {
   })
 })
 
+describe("plugin cache value compression", () => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lg-cache-compression-"))
+    setCacheRoot(dir)
+  })
+  afterEach(() => {
+    closeCaches()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const stored = () => {
+    persistCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches.sqlite"), {
+      readOnly: true,
+    })
+    const rows = db.prepare("SELECT key, value FROM cache").all() as {
+      key: string
+      value: Uint8Array
+    }[]
+    db.close()
+    return Object.fromEntries(rows.map((row) => [row.key, Buffer.from(row.value)]))
+  }
+  const nextRun = () => {
+    closeCaches()
+    setCacheRoot(dir)
+  }
+  // an AST-like value of a few KB that compresses well
+  const ast = (n: number) => ({
+    type: "root",
+    children: Array.from({ length: n }, (_, i) => ({
+      type: "paragraph",
+      children: [{ type: "text", value: `paragraph ${i} of a post` }],
+      position: { start: { line: i, column: 1 }, end: { line: i, column: 30 } },
+    })),
+    date: new Date(0),
+    bytes: Buffer.from("abc"),
+  })
+
+  it("stores large values compressed and small ones as they are, and reads both back", async () => {
+    const cache = getCache("plugin")
+    await cache.set("large", ast(100))
+    await cache.set("small", { n: 1 })
+    const rows = stored()
+    expect(rows.large[0]).toBe(0xc1)
+    expect(rows.small[0]).not.toBe(0xc1)
+    const encoded = encodeReused(createSelfContainedNodeCodec(), ast(100)).length
+    expect(rows.large.length).toBeLessThan(encoded / 2)
+    nextRun()
+    expect(await getCache("plugin").get("large")).toEqual(ast(100))
+    expect(await getCache("plugin").get("small")).toEqual({ n: 1 })
+  })
+
+  it("reads values an earlier version wrote uncompressed", async () => {
+    // (the database of an earlier version: every value encoded, none compressed)
+    await getCache("plugin").set("small", { n: 1 })
+    closeCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    db.prepare("INSERT INTO cache (name, key, value) VALUES (?, ?, ?)").run(
+      "plugin",
+      "before",
+      Buffer.from(encodeReused(createSelfContainedNodeCodec(), ast(100))),
+    )
+    db.close()
+    setCacheRoot(dir)
+    expect(await getCache("plugin").get("before")).toEqual(ast(100))
+    // (rewritten compressed)
+    await getCache("plugin").set("before", ast(100))
+    expect(stored().before[0]).toBe(0xc1)
+    nextRun()
+    expect(await getCache("plugin").get("before")).toEqual(ast(100))
+  })
+
+  it("keeps a value that does not compress as it is", async () => {
+    const random = crypto.getRandomValues(new Uint8Array(8192))
+    await getCache("plugin").set("random", random)
+    expect(stored().random[0]).not.toBe(0xc1)
+    nextRun()
+    expect(await getCache("plugin").get("random")).toEqual(random)
+  })
+
+  it("reads a damaged compressed value as a miss", async () => {
+    await getCache("plugin").set("large", ast(100))
+    const value = stored().large
+    closeCaches()
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches.sqlite"))
+    db.prepare("UPDATE cache SET value = ? WHERE key = 'large'").run(value.subarray(0, 40))
+    db.close()
+    setCacheRoot(dir)
+    expect(await getCache("plugin").get("large")).toBeUndefined()
+  })
+})
+
 describe("the plugin cache's decoder on Bun (msgpackr's no-eval build)", () => {
   const codec = createSelfContainedNodeCodec()
   // (the Bun decoder, on any runtime)

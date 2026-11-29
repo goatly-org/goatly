@@ -121,6 +121,35 @@ describe("plugin cache run files", () => {
     expect(await next.getCache("plugin-b").get("7")).toBe("b7")
   })
 
+  it("stores values of 1 KB or more compressed in run files, also across a merge", async () => {
+    const big = (i: number) => ({
+      i,
+      items: Array.from({ length: 200 }, (_, j) => ({ j, t: `paragraph ${j} of entry ${i}` })),
+    })
+    await build(async (c) => {
+      for (let i = 0; i < 20; i++) await c.getCache("plugin").set(`key-${i}`, big(i))
+      // (a buffered write reads back before it is written)
+      expect(await c.getCache("plugin").get("key-3")).toEqual(big(3))
+    })
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(lsm, runFiles()[0]!), { readOnly: true })
+    const row = db.prepare("SELECT value FROM cache WHERE key = 'key-3'").get() as {
+      value: Uint8Array
+    }
+    db.close()
+    expect(row.value[0]).toBe(0xc1)
+    await build(async (c) => {
+      c.setMergePolicy({ maxFiles: 1 })
+      for (let i = 20; i < 40; i++) await c.getCache("plugin").set(`key-${i}`, big(i))
+    })
+    // (the two runs' files, merged into one; the policy was that build's module's)
+    expect(runFiles()).toEqual([expect.stringMatching(/^run-\d+-\d+\.sqlite$/)])
+    const next = await proc()
+    next.startCacheRun()
+    for (let i = 0; i < 40; i++)
+      expect(await next.getCache("plugin").get(`key-${i}`)).toEqual(big(i))
+  })
+
   it("a build that writes nothing modifies only meta.sqlite", async () => {
     await build(async (c) => {
       for (let i = 0; i < 300; i++) await c.getCache("plugin").set(`key-${i}`, value(i))

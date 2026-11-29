@@ -154,11 +154,26 @@ function collectSpreads(node: any, out: Set<string>) {
     if (node[key]) collectSpreads(node[key], out)
 }
 
+const preprocessed = new Map<string, { contents: string; results: Promise<unknown[]> }>()
+
+/**
+ * Runs `preprocessSource` for a file, once per contents in this process (like Gatsby, which only
+ * parses changed files again): query extraction and the StaticImage transform both need it.
+ */
+export function runPreprocessSource(file: string, contents: string): Promise<unknown[]> {
+  const key = slash(file)
+  const last = preprocessed.get(key)
+  if (last?.contents === contents) return last.results
+  const results = apiRunnerNode("preprocessSource", { filename: file, contents })
+  preprocessed.set(key, { contents, results })
+  return results
+}
+
 async function readSource(file: string): Promise<string | undefined> {
   try {
     let code = await fs.promises.readFile(file, "utf8")
     if (store.getState().flattenedPlugins.some((p) => p.nodeAPIs.includes("preprocessSource"))) {
-      const results = await apiRunnerNode("preprocessSource", { filename: file, contents: code })
+      const results = await runPreprocessSource(file, code)
       const processed = results.find((r) => typeof r === "string") as string | undefined
       if (processed) code = processed
     }
