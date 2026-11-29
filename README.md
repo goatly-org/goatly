@@ -27,6 +27,14 @@ npm install gatsby@npm:goatly react@19 react-dom@19   # or react@18 react-dom@18
 npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,345 packages, 443 MB, with 46 npm audit vulnerabilities; goatly 0.1.1 installs 51 packages, 53 MB, with 0 vulnerabilities." />
+</picture>
+
+Gatsby's 46 `npm audit` vulnerabilities: 27 high, 13 moderate, 6 low. How it was measured:
+[Benchmarks: install size](docs/benchmarks.md#install-size).
+
 ## What is different from Gatsby
 
 |                                 | Gatsby 5                                                                                                                                                                     | goatly                                                                                                                                                                                                                                                      |
