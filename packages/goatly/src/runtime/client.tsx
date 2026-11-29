@@ -88,6 +88,18 @@ function findRedirect(pathname: string) {
 
 let currentState: RootState | undefined
 let setRootState: ((s: RootState) => void) | undefined
+/**
+ * A state change (a navigation, a data refresh) happened before `Root` subscribed: `Root`
+ * subscribes in an effect, after hydration has committed, and plugins can navigate earlier
+ * (gatsby-plugin-catch-links' click handler from onClientEntry, `navigate` in an effect). The
+ * subscription then renders `currentState`, otherwise the URL changes and the page doesn't.
+ */
+let missedRootState = false
+
+function renderRootState(state: RootState) {
+  if (setRootState) setRootState(state)
+  else missedRootState = true
+}
 let prevLocation: HistoryLocation | null = null
 let pendingAction = "PUSH"
 let initialRenderDone = false
@@ -185,7 +197,7 @@ async function onLocationChange(location: HistoryLocation, action: string) {
   }
   prevLocation = currentState?.location ?? null
   currentState = { location, pageResources: resources }
-  setRootState?.(currentState)
+  renderRootState(currentState)
 }
 
 async function navigateImpl(to: string | number, options: NavigateOptions = {}) {
@@ -404,6 +416,9 @@ export async function startClient() {
     runner,
     subscribe(set) {
       setRootState = set
+      // (while the hydration with the rendered path is pending, its switch renders currentState)
+      if (missedRootState && !hydratingWithRenderedPath) set(currentState!)
+      missedRootState = false
       trySwitch()
       return () => {
         setRootState = undefined
@@ -459,7 +474,7 @@ export async function startClient() {
       const fresh = await loader.loadPage(loc.pathname + loc.search)
       if (fresh) {
         currentState = { location: loc, pageResources: fresh }
-        setRootState?.(currentState)
+        renderRootState(currentState)
       }
     }
     hot.on("goatly:data-update", refresh)
