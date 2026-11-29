@@ -3,8 +3,10 @@ import { createRequire } from "node:module"
 import path from "node:path"
 import { MagicString } from "magic-string"
 import type { Plugin } from "vite"
-
-const slash = (p: string) => p.replace(/\\/g, "/")
+import { runPreprocessSource } from "../query/compile"
+import { store } from "../redux"
+import { slash } from "../utils/paths"
+import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
 
 const BABEL_PLUGIN_RE = /(^|[\\/])babel-plugin-parse-static-images(\.js)?$/
 
@@ -13,10 +15,9 @@ const BABEL_PLUGIN_RE = /(^|[\\/])babel-plugin-parse-static-images(\.js)?$/
  * onCreateBabelConfig registers via `setBabelPlugin` (for every stage).
  */
 export function findStaticImageBabelPlugin(
-  state: { babelrc: { stages: Record<string, { plugins?: any[] }> } },
   stage: string,
 ): { pluginFile: string; cacheDir: string } | null {
-  const stages = state.babelrc.stages
+  const stages: Record<string, { plugins?: any[] }> = store.getState().babelrc.stages
   const candidates = [stage, ...Object.keys(stages).filter((s) => s !== stage)]
   for (const s of candidates) {
     const match = (stages[s]?.plugins ?? []).find(
@@ -47,21 +48,15 @@ function loadHelpers(pluginFile: string): Helpers {
 }
 
 /**
- * Stands in for gatsby-plugin-image's `babel-plugin-parse-static-images` (little-gatsby runs no Babel):
+ * Replaces gatsby-plugin-image's `babel-plugin-parse-static-images` (little-gatsby runs no Babel):
  * gives each `<StaticImage>` the image data that the plugin's `preprocessSource` generated during
  * query extraction, as an `__imageData` prop (imported from `.cache/caches/gatsby-plugin-image`),
  * or an `__error` prop that the component shows. Props whose value isn't known at build time are
  * reported like Gatsby does. `preprocessSource` runs for each file first (once per contents, shared
  * with query extraction): for files outside src/, and for files that changed in develop.
  */
-export function staticImagePlugin(options: {
-  pluginFile: string
-  cacheDir: string
-  /** from little-gatsby's onCreateViteConfig: the files the site's Babel config would compile */
-  isSourceFile: (file: string) => boolean
-  /** from little-gatsby's onCreateViteConfig: the plugins' preprocessSource (once per contents) */
-  preprocessSource: (file: string, contents: string) => Promise<unknown>
-}): Plugin {
+export function staticImagePlugin(options: { pluginFile: string; cacheDir: string }): Plugin {
+  const pluginDirs = nodeModulesPluginDirs()
   // gatsby-plugin-image's own files mention StaticImage too
   const ownDir = `${slash(path.dirname(path.dirname(options.pluginFile)))}/`
   let helpers: Helpers | undefined
@@ -100,13 +95,11 @@ export function staticImagePlugin(options: {
       }
     },
     transform: {
-      // before little-gatsby's own transforms, which compile the JSX of .js files
-      order: "pre",
       filter: { id: /\.(m?[jt]sx?|[mc]ts|cjs)(\?|$)/, code: "StaticImage" },
       async handler(code, id) {
         const file = id.split("?")[0]!
         if (!code.includes("gatsby-plugin-image") || file.startsWith(ownDir)) return null
-        if (!options.isSourceFile(file)) return null
+        if (!isSourceFile(file, pluginDirs)) return null
         helpers ??= loadHelpers(options.pluginFile)
         const { traverse, babelParseToAst, evaluateImageAttributes, hashOptions } = helpers
 
@@ -139,7 +132,7 @@ export function staticImagePlugin(options: {
         // extraction runs it for the files under src/, but not for the others (e.g. gatsby-browser
         // files), and in develop a file can change before extraction runs again
         const contents = await fs.promises.readFile(file, "utf8").catch(() => code)
-        await options.preprocessSource(file, contents)
+        await runPreprocessSource(file, contents)
 
         const s = new MagicString(code)
         const imports: string[] = []

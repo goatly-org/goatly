@@ -1155,20 +1155,7 @@ export interface GatsbyNode<
    * with Vite's `mergeConfig`. (`onCreateWebpackConfig` keeps working for aliases and DefinePlugin values.)
    */
   onCreateViteConfig?(
-    args: ParentSpanPluginArgs & {
-      stage: GatsbyStages
-      getConfig: () => Record<string, any>
-      /**
-       * Whether a file is compiled like the site's own sources (what Gatsby runs the site's Babel
-       * config on): files outside node_modules, gatsby themes and the files of npm plugins.
-       */
-      isSourceFile: (file: string) => boolean
-      /**
-       * Runs the plugins' `preprocessSource` for a file (once per contents, shared with query
-       * extraction), e.g. before a transform that reads what it generated.
-       */
-      preprocessSource: (file: string, contents: string) => Promise<unknown[]>
-    },
+    args: ParentSpanPluginArgs & { stage: GatsbyStages; getConfig: () => Record<string, any> },
     options: PluginOptions,
   ): Record<string, any> | void | Promise<Record<string, any> | void>
 }

@@ -917,18 +917,17 @@ are ignored with a warning.
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
-- **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of (and
-  gatsby-plugin-image's, see below):
+- **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
     generate the same class names.
   - `babel-plugin-react-compiler`, in the site's `.babelrc`/`babel.config.*` or from `setBabelPlugin`:
     turns on React Compiler with its options (see [React Compiler](#react-compiler)).
-  - `babel-plugin-parse-static-images` (from `gatsby-plugin-image`, for `StaticImage`): the
-    [`little-gatsby-plugin-image`](packages/little-gatsby-plugin-image) plugin stands in for it, in a
-    package of its own so that sites without images don't carry it. Add it next to
-    `gatsby-plugin-image` in gatsby-config; without it, a build that uses gatsby-plugin-image warns
-    and `StaticImage` renders nothing (`GatsbyImage` works either way).
+  - `babel-plugin-parse-static-images` (from `gatsby-plugin-image`): a Vite transform gives each
+    `<StaticImage>` the image data that the plugin's `preprocessSource` generated (with the plugin's
+    own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
+    files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
+    changed `StaticImage` or a changed source image gets its new images on the next hot update.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -1030,10 +1029,7 @@ export default config
 ```
 
 Plugins can extend the Vite config with the `onCreateViteConfig({ stage, getConfig })` Node API. It
-returns a partial config that gets merged. Its arguments also have `isSourceFile(file)` (the files
-Gatsby runs the site's Babel config on) and `preprocessSource(file, contents)` (the plugins'
-`preprocessSource`, once per contents), for transforms that stand in for a Babel plugin, like
-[`little-gatsby-plugin-image`](packages/little-gatsby-plugin-image).
+returns a partial config that gets merged.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
@@ -1482,8 +1478,6 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
   [`little-gatsby-wasm`](packages/little-gatsby-wasm) (`lg-data.wasm`, the Rust side of the page
   queries, and its loader),
   [`little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the renderer),
-  [`little-gatsby-plugin-image`](packages/little-gatsby-plugin-image) (`StaticImage` of
-  gatsby-plugin-image),
   [`little-gatsby-devtools`](packages/little-gatsby-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
