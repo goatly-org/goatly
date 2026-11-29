@@ -856,6 +856,15 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
+output directory and input file contents resolves with its earlier result without running again
+(e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
+directory still exists. Inputs are compared by content, so a file that was only touched is not
+processed again (a job with an input that is not a readable file, e.g. a directory, is not kept).
+The records live in the plugin cache, in both cache layouts: they are deleted with it (changed
+plugins, config or gatsby-node, `gatsby clean`), and at the next start, those whose inputs or output
+directory are gone are dropped, as are those superseded by the same job with other args (e.g.
+another image size) in a later build.
 
 **GraphQL**: Gatsby 5 schema. That covers inference (dates, `___NODE` links, unions, File links by relative path,
 `mapping`, conflict detection, `childX`/`childrenX`), `@dontInfer`/`@infer`/`@childOf`/`@mimeTypes`/
@@ -957,8 +966,8 @@ are ignored with a warning.
   and replies with the result. Like in Gatsby's main process, a `gatsby-worker` function shares the
   main thread's event loop: one that computes synchronously (rather than in native code, like sharp)
   runs one at a time. `process.env.gatsby_executing_command` is set as gatsby-cli sets it, so
-  gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are not
-  kept between builds: a page query that runs again processes its images again.
+  gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are kept
+  between builds (see API compatibility).
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).

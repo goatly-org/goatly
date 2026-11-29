@@ -1788,7 +1788,16 @@ export function openPluginCache(): { shared: boolean; error?: string } {
     : { shared: true }
 }
 
+/** called by `persistCaches` before it writes, e.g. to set a value kept in memory until then */
+const persistHooks = new Set<() => void>()
+
+/** `fn` runs at the start of every `persistCaches` (of this thread) */
+export function onPersistCaches(fn: () => void) {
+  persistHooks.add(fn)
+}
+
 export function persistCaches() {
+  for (const fn of persistHooks) fn()
   // (opens the database of the caches in use: the main thread creates it before the query workers
   // start – threads that switch a new file to WAL at the same time fail with "database is locked")
   if (caches.size) getBackend(cacheRoot)
