@@ -166,7 +166,7 @@ describe("openOffline", () => {
       fs.cpSync(site.site, dir, { recursive: true })
       const index = path.join(dir, ".cache", "data", "logfile", "index")
       const bytes = fs.readFileSync(index)
-      bytes.writeUInt32LE(2, 5)
+      bytes.writeUInt32LE(2, "GOATLYLOG".length)
       fs.writeFileSync(index, bytes)
       await expectRefused(
         dir,
@@ -315,7 +315,7 @@ describe("openOffline: a segmented store (the partitioned cache layout)", () => 
     run.close()
     // (the run's load removed the torn index log file: written again)
     const log = fs.readdirSync(made.dir).find((f) => f.startsWith("index-log-000001-"))!
-    fs.writeFileSync(path.join(made.dir, log.replace("000001", "000002")), "LGSEGD\x01")
+    fs.writeFileSync(path.join(made.dir, log.replace("000001", "000002")), "GOATLYSEGD\x01")
     const before = snapshot(made.site)
     const names = fs.readdirSync(made.dir)
     const inputs = [made.site, made.cache, made.dir, path.join(made.dir, "index")]

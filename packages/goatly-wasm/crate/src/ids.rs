@@ -1,6 +1,6 @@
 //! The node id table: every persisted node's id once, by ordinal. A canonical lowercase UUID (what
 //! createNodeId returns) is kept as 16 bytes, any other id as arena bytes. An open-addressing slot
-//! table maps an id to its ordinal. (UUID parsing as lg-node-index's `index.rs`.)
+//! table maps an id to its ordinal. (UUID parsing as goatly-node-index's `index.rs`.)
 
 pub const NONE: u32 = u32::MAX;
 /// ordinal → id reference: the high bit set means `strs[ref & !STR]`, else `uuids[ref]`

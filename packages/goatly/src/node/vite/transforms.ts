@@ -76,7 +76,7 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
         s.overwrite(
           node.name.start,
           node.name.end,
-          name === "html" ? "__LgHtmlAttributes" : "__LgBodyAttributes",
+          name === "html" ? "__GoatlyHtmlAttributes" : "__GoatlyBodyAttributes",
         )
         changed = true
       }
@@ -90,7 +90,7 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   visit(program)
   if (!changed) return null
   s.prepend(
-    `import { HtmlAttributes as __LgHtmlAttributes, BodyAttributes as __LgBodyAttributes } from ${JSON.stringify(headTagsModule)};\n`,
+    `import { HtmlAttributes as __GoatlyHtmlAttributes, BodyAttributes as __GoatlyBodyAttributes } from ${JSON.stringify(headTagsModule)};\n`,
   )
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }

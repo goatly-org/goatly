@@ -64,8 +64,8 @@ type Structure = {}
 
 /** format version of the files (another version is not restored) */
 const FORMAT_VERSION = 3
-const MAGIC = "LGLOG"
-const LOG_MAGIC = "LGLOGD"
+const MAGIC = "GOATLYLOG"
+const LOG_MAGIC = "GOATLYLOGD"
 /** persist() rewrites the index snapshot when the index log holds this many entries … */
 const LOG_MIN_ENTRIES = 10_000
 /** … and this share of the nodes (otherwise it appends the changes to the log) */
@@ -80,8 +80,8 @@ const COMPACT_MIN_BYTES = 64 * 1024 * 1024
 const COMPACT_SHARE = 0.25
 /** segmented: the index snapshot and the index log files (another mode's files are not restored) */
 const SEG_FORMAT_VERSION = 1
-const SEG_MAGIC = "LGSEG"
-const SEG_LOG_MAGIC = "LGSEGD"
+const SEG_MAGIC = "GOATLYSEG"
+const SEG_LOG_MAGIC = "GOATLYSEGD"
 /** segmented: compact a segment when superseded records (or an unpersisted tail) take this share … */
 const SEGMENT_GARBAGE_SHARE = 0.5
 /**

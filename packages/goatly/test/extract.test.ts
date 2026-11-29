@@ -185,7 +185,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(out.code).toContain(
       `<Helmet><html lang={lang} /><body className="b" /><title>t</title></Helmet>`,
     )
-    expect(out.code).toContain(`<><__LgHtmlAttributes lang="en" /><Seo lang="de" /></>`)
+    expect(out.code).toContain(`<><__GoatlyHtmlAttributes lang="en" /><Seo lang="de" /></>`)
     expect(
       transformHtmlBodyJsx(code.split("\n").slice(0, 2).join("\n"), "/a.jsx", "/rt/h.js"),
     ).toBeNull()
@@ -304,8 +304,8 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       "/a.tsx",
       "/rt/head-tags.js",
     )!
-    expect(out.code).toContain(`<__LgHtmlAttributes lang="en" />`)
-    expect(out.code).toContain(`<__LgBodyAttributes className="x"></__LgBodyAttributes>`)
+    expect(out.code).toContain(`<__GoatlyHtmlAttributes lang="en" />`)
+    expect(out.code).toContain(`<__GoatlyBodyAttributes className="x"></__GoatlyBodyAttributes>`)
     expect(out.code).toContain(`from "/rt/head-tags.js"`)
   })
 })

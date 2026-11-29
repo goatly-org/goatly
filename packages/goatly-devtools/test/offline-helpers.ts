@@ -95,7 +95,7 @@ export async function makeStore(dir: string, options: MakeStoreOptions = {}): Pr
   if (tornLog && segmented) {
     const seq = fs.readdirSync(dir).filter((f) => f.endsWith(`-${snapshotId}`)).length + 1
     const name = `index-log-${String(seq).padStart(6, "0")}-${snapshotId}`
-    fs.writeFileSync(path.join(dir, name), Buffer.from("LGSEGD\x01"))
+    fs.writeFileSync(path.join(dir, name), Buffer.from("GOATLYSEGD\x01"))
   } else if (tornLog)
     fs.appendFileSync(path.join(dir, "index-log"), Buffer.from([0xff, 0, 0, 0, 1, 2, 3]))
   if (leftovers) {

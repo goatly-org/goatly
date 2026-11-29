@@ -75,7 +75,7 @@ describe("resolveStoreInput", () => {
     const dir = fresh("never")
     fs.mkdirSync(dir)
     fs.writeFileSync(path.join(dir, "data-abc-12345678"), "x")
-    fs.writeFileSync(path.join(dir, "index-log"), "LGLOGD")
+    fs.writeFileSync(path.join(dir, "index-log"), "GOATLYLOGD")
     expect(resolveStoreInput(dir)).toEqual([logfile(dir, null)])
     // (data files alone, or an index that is not one, are not a store)
     fs.rmSync(path.join(dir, "index-log"))

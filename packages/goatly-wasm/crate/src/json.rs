@@ -1,8 +1,8 @@
 //! JSON output with `JSON.stringify`'s exact bytes, and the JS value semantics the executor needs:
 //! - `escape_str`: a string as `JSON.stringify` writes it (well-formed UTF-8 in, so no lone
 //!   surrogates: those became U+FFFD when msgpackr encoded the node);
-//! - `number_to_string`: `String(x)` / `Number#toString()` (copied from lg-columns `js.rs`);
-//! - `cmp_utf16`: JS string order (UTF-16 code units) on UTF-8 bytes (copied from lg-columns).
+//! - `number_to_string`: `String(x)` / `Number#toString()` (copied from goatly-columns `js.rs`);
+//! - `cmp_utf16`: JS string order (UTF-16 code units) on UTF-8 bytes (copied from goatly-columns).
 
 use core::cmp::Ordering;
 

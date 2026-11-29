@@ -51,11 +51,12 @@ function rewriteIndex(dir: string, change: (main: any) => unknown) {
   const file = path.join(dir, "index")
   const raw = fs.readFileSync(file)
   const codec = new Packr({ useRecords: false, moreTypes: true })
-  const end = 13 + raw.readUInt32LE(9)
-  const main = Buffer.from(codec.pack(change(codec.unpack(raw.subarray(13, end)))))
+  // (the magic, 9 bytes, the version and the main section's length)
+  const end = 17 + raw.readUInt32LE(13)
+  const main = Buffer.from(codec.pack(change(codec.unpack(raw.subarray(17, end)))))
   const length = Buffer.alloc(4)
   length.writeUInt32LE(main.length)
-  fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 9), length, main, raw.subarray(end)]))
+  fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 13), length, main, raw.subarray(end)]))
 }
 
 /** runs `code` in a worker thread with `ds` (a LogFileDataStore of the built package) */
@@ -516,7 +517,7 @@ describe("LogFileDataStore (the default datastore)", () => {
     const file = path.join(dir, "index")
     const raw = fs.readFileSync(file)
     const codec = new Packr({ useRecords: false, moreTypes: true })
-    const head = 5 + 4
+    const head = "GOATLYLOG".length + 4
     const mainLength = raw.readUInt32LE(head)
     const writerAt = head + 4 + mainLength
     const writer = codec.unpack(raw.subarray(writerAt + 4)) as any
@@ -967,8 +968,8 @@ describe("LogFileDataStore (the default datastore)", () => {
     ds.close()
     const index = path.join(dir, "index")
     const raw = fs.readFileSync(index)
-    // (after the magic "LGLOG")
-    raw.writeUInt32LE(2, 5)
+    // (after the magic "GOATLYLOG")
+    raw.writeUInt32LE(2, "GOATLYLOG".length)
     fs.writeFileSync(index, raw)
     const before = snapshot(dir)
     const ro = new LogFileDataStore({ dir, readonly: true })

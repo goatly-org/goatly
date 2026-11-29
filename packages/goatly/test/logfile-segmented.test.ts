@@ -725,11 +725,12 @@ function rewriteIndex(dir: string, change: (main: any) => unknown) {
   const file = path.join(dir, "index")
   const raw = fs.readFileSync(file)
   const codec = new Packr({ useRecords: false, moreTypes: true })
-  const end = 13 + raw.readUInt32LE(9)
-  const main = Buffer.from(codec.pack(change(codec.unpack(raw.subarray(13, end)))))
+  // (the magic, 9 bytes, the version and the main section's length)
+  const end = 17 + raw.readUInt32LE(13)
+  const main = Buffer.from(codec.pack(change(codec.unpack(raw.subarray(17, end)))))
   const length = Buffer.alloc(4)
   length.writeUInt32LE(main.length)
-  fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 9), length, main, raw.subarray(end)]))
+  fs.writeFileSync(file, Buffer.concat([raw.subarray(0, 13), length, main, raw.subarray(end)]))
 }
 
 describe("segmented logfile store: read-only opens and inspect()", () => {

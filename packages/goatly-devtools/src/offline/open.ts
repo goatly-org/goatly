@@ -37,8 +37,8 @@ export interface OfflineStore {
 
 const DEFAULT_CACHE_SIZE = 2_000
 /** the index's magic: one data file, or segment files (the "partitioned" cache layout) */
-const INDEX_MAGIC = "LGLOG"
-const SEGMENTED_INDEX_MAGIC = "LGSEG"
+const INDEX_MAGIC = "GOATLYLOG"
+const SEGMENTED_INDEX_MAGIC = "GOATLYSEG"
 
 type Core = {
   LogFileDataStore: new (options: {

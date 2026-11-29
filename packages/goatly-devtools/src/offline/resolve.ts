@@ -22,11 +22,11 @@ export type FileKind =
   | "logfile-data"
   | null
 
-const INDEX_MAGIC = "LGLOG"
-const LOG_MAGIC = "LGLOGD"
+const INDEX_MAGIC = "GOATLYLOG"
+const LOG_MAGIC = "GOATLYLOGD"
 /** a segmented store (the "partitioned" cache layout): its index and index log files */
-const SEGMENTED_INDEX_MAGIC = "LGSEG"
-const SEGMENTED_LOG_MAGIC = "LGSEGD"
+const SEGMENTED_INDEX_MAGIC = "GOATLYSEG"
+const SEGMENTED_LOG_MAGIC = "GOATLYSEGD"
 const SQLITE_MAGIC = "SQLite format 3\0"
 
 /** the first bytes of a file (fewer when it is shorter) */
@@ -122,7 +122,7 @@ function logfileHit(dir: string) {
   let head: Buffer | null = null
   if (names.includes("index") && isFile(index))
     try {
-      head = readHead(index, 6)
+      head = readHead(index, LOG_MAGIC.length)
     } catch (error) {
       throw unreadable(index, error)
     }
