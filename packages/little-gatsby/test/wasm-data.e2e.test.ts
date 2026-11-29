@@ -189,13 +189,8 @@ function expectSameOutput(a: string, b: string) {
 
 /** the r/n/c of every page in the query state (what the next build classifies pages by) */
 function queryState(dir: string) {
-  // (the partitioned layout: a directory of partition files)
-  const partitioned = path.join(dir, ".cache/data/query-state")
-  const state = (
-    fs.existsSync(partitioned)
-      ? readPartitionedQueryState(partitioned)
-      : JSON.parse(fs.readFileSync(path.join(dir, ".cache/data/query-state.json"), "utf8"))
-  ) as { pages: Record<string, { r: string; n: string[]; c: string[] }> }
+  const state = readPartitionedQueryState(path.join(dir, ".cache/data/query-state"))
+  if (!state) throw new Error(`${dir}: no readable query state in .cache/data/query-state`)
   return Object.fromEntries(
     Object.entries(state.pages).map(([page, { r, n, c }]) => [page, { r, n, c }]),
   )
