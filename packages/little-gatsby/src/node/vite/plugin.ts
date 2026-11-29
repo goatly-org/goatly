@@ -303,6 +303,8 @@ export function littleGatsbyVitePlugin(ctx: LittleGatsbyPluginContext): Plugin {
         ) {
           // ES modules of packages served unbundled (plugins, and what they import) that import a
           // CommonJS module the dev server converts (see above)
+          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
+          // plugins' browser entries: they resolve into its deps cache, and its interop applies)
           const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
           if (r) {
             code = r.code

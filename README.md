@@ -763,11 +763,15 @@ are ignored with a warning.
 - **`/static/` URLs in develop** (files plugins write to `public/static`, e.g. processed images) are
   served before Vite, without its warning about its `publicDir` (the site's `static/`).
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
-  the site and their gatsby-browser files share one copy), so their CommonJS modules are converted to
-  ESM, and the ES modules that import them get what webpack gives: `module.exports`' properties for
-  `import * as PropTypes from "prop-types"` and for named imports the converter can't see, and
-  `exports.default` for the default import of a module compiled from ESM (`__esModule`, e.g.
-  gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
+  the site and their gatsby-browser files share one copy) and doesn't discover what files in
+  node_modules import. So the CommonJS packages that a plugin's browser entry imports (its
+  `browser` field, `exports` browser condition or `module` field, following relative imports; not
+  `main`, which is Node code in source and transformer plugins) are pre-bundled as nested `optimizeDeps.include` entries (`"gatsby-plugin-image > prop-types"`), with
+  Vite's interop. The plugins' own CommonJS files are converted to ESM by little-gatsby, and the ES
+  modules that import them get what webpack gives: `module.exports`' properties for `import * as ns`
+  and for named imports the converter can't see, and `exports.default` for the default import of a
+  module compiled from ESM (`__esModule`, e.g. gatsby-plugin-manifest's gatsby-browser importing its
+  Babel-compiled helpers).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
 - **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are

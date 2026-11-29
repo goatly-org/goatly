@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import type { NodesPage, Summary } from "../src/protocol"
-import { coreBin, devtoolsFixtureCopy } from "./e2e-helpers"
+import { coreBin, devtoolsFixtureCopy, removeSite } from "./e2e-helpers"
 import { built, cli, runCli } from "./offline-cli-helpers"
 import { expectUnchanged, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
@@ -33,7 +33,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  if (site) fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  if (site) removeSite(site)
 })
 
 afterEach(() => {

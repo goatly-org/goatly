@@ -45,6 +45,18 @@ export function nodeModulesPluginDirs(): string[] {
     .filter((dir) => dir.includes("/node_modules/"))
 }
 
+/** The site's plugins installed in node_modules: package name and (real, slashed) directory. */
+export function nodeModulesPlugins(): { name: string; dir: string }[] {
+  const plugins = new Map<string, string>()
+  for (const plugin of store.getState().flattenedPlugins) {
+    if (typeof plugin.resolve !== "string") continue
+    // (the fs.realpathSync form: plugin-deps.ts compares it with the realpath of what the site resolves)
+    const dir = realDirs(plugin.resolve)[0]!
+    if (dir.includes("/node_modules/")) plugins.set(plugin.name, dir)
+  }
+  return [...plugins].map(([name, dir]) => ({ name, dir }))
+}
+
 /**
  * Package names of the site's plugins installed in node_modules (by real path, as above). The dev
  * server renders them through Vite with the site's transforms instead of loading their sources with
