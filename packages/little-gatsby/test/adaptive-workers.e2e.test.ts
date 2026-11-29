@@ -188,13 +188,14 @@ describe("adaptive query workers", () => {
     expectAllPages(dir)
   })
 
-  it("can be turned off: a fixed number of workers", () => {
+  it("LITTLE_GATSBY_WORKERS sets a fixed number of workers instead", () => {
     const r = build(dir, {
       LITTLE_GATSBY_TEST_MEMORY: `0:64000,150:${own + 1900}`,
-      LITTLE_GATSBY_ADAPTIVE_WORKERS: "false",
+      LITTLE_GATSBY_WORKERS: "2",
     })
     expect(r.code, r.out).toBe(0)
     expect(r.out).not.toMatch(/follow the free memory/)
+    expect(r.out).toMatch(/query workers: 2,/)
     expect(r.counts).toHaveLength(0)
     expect(r.queried).toHaveLength(PAGES)
   })

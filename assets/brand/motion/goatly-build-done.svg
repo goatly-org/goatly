@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" class="goatly-anim goatly-build-done" role="img" aria-labelledby="goatly-build-done-title">
+<title id="goatly-build-done-title">goatly: build done</title>
+<defs>
+<clipPath id="goatly-build-done-clip"><rect width="200" height="200" rx="46"/></clipPath>
+<style>
+.goatly-build-done .head{transform-origin:146px 64px}
+.goatly-build-done .hat{transform-origin:159px 39px}
+.goatly-build-done .ear{transform-origin:149px 48px}
+.goatly-build-done .eye{transform-origin:162px 45px}
+.goatly-build-done .tail{transform-origin:101px 59px}
+.goatly-build-done .body{transform-origin:122px 80px}
+.goatly-build-done .goat{transform-origin:122px 92px}
+.goatly-build-done .shadow{transform-origin:100px 171px}
+.goatly-build-done .leg1{transform-origin:103.5px 72px}
+.goatly-build-done .leg2{transform-origin:114.5px 72px}
+.goatly-build-done .leg3{transform-origin:135.5px 72px}
+.goatly-build-done .leg4{transform-origin:144.5px 72px}
+.goatly-build-done .goat{animation:goatly-party-goat 1.6s;animation-fill-mode:both;animation-iteration-count:1}
+.goatly-build-done .hat{animation:goatly-party-hat 1.6s;animation-fill-mode:both;animation-iteration-count:1}
+.goatly-build-done .shadow{animation:goatly-party-shadow 1.6s;animation-fill-mode:both;animation-iteration-count:1}
+@keyframes goatly-party-goat{0%,12%{transform:translate(0px,0px) scale(1,1)}24%{transform:translate(0px,2px) scale(1.04,.94);animation-timing-function:ease-out}48%{transform:translate(0px,-22px) scale(.98,1.04);animation-timing-function:ease-in}72%{transform:translate(0px,0px) scale(1.06,.92)}84%{transform:translate(0px,-2px) scale(.98,1.03)}100%{transform:translate(0px,0px) scale(1,1)}}
+@keyframes goatly-party-hat{0%,24%{transform:translate(0px,0px) rotate(0deg);animation-timing-function:ease-out}48%{transform:translate(-4px,-30px) rotate(-200deg);animation-timing-function:ease-in}72%{transform:translate(0px,-6px) rotate(-345deg)}80%{transform:translate(0px,0px) rotate(-366deg)}90%{transform:translate(0px,0px) rotate(-357deg)}100%{transform:translate(0px,0px) rotate(-360deg)}}
+@keyframes goatly-party-shadow{0%,24%{transform:scale(1,1)}48%{transform:scale(.7,1)}72%{transform:scale(1.06,1)}100%{transform:scale(1,1)}}
+@media (prefers-reduced-motion: reduce){.goatly-build-done *{animation:none !important}}
+</style>
+</defs>
+<rect width="200" height="200" rx="46" fill="#1E2227"/>
+<g clip-path="url(#goatly-build-done-clip)">
+<ellipse class="shadow" cx="100" cy="171" rx="61" ry="6" fill="#2E333A"/>
+<g transform="translate(-128,10.6) scale(1.708)">
+<g class="goat">
+<path class="tail" d="M99 61 L89 50 L103 57 Z" fill="#F3EDE2"/>
+<rect class="leg leg1" x="100" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg2" x="111" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg3" x="132" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg4" x="141" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="body" x="96" y="56" width="52" height="24" rx="12" fill="#F3EDE2"/>
+<g class="head">
+<path class="horn" d="M152 36 C146 22 136 16 124 20" stroke="#C9B79C" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path class="face" d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z" fill="#F3EDE2"/>
+<path class="beard" d="M169 55 L167 67 L162 55 Z" fill="#F3EDE2"/>
+<path class="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3"/>
+<circle class="eye" cx="162" cy="45" r="2.4" fill="#1E2227"/>
+<g class="hat">
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</svg>

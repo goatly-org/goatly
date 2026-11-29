@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" class="goatly-anim goatly-hop-in" role="img" aria-labelledby="goatly-hop-in-title">
+<title id="goatly-hop-in-title">goatly: hop in</title>
+<defs>
+<clipPath id="goatly-hop-in-clip"><rect width="200" height="200" rx="46"/></clipPath>
+<style>
+.goatly-hop-in .head{transform-origin:146px 64px}
+.goatly-hop-in .hat{transform-origin:159px 39px}
+.goatly-hop-in .ear{transform-origin:149px 48px}
+.goatly-hop-in .eye{transform-origin:162px 45px}
+.goatly-hop-in .tail{transform-origin:101px 59px}
+.goatly-hop-in .body{transform-origin:122px 80px}
+.goatly-hop-in .goat{transform-origin:122px 92px}
+.goatly-hop-in .shadow{transform-origin:100px 171px}
+.goatly-hop-in .leg1{transform-origin:103.5px 72px}
+.goatly-hop-in .leg2{transform-origin:114.5px 72px}
+.goatly-hop-in .leg3{transform-origin:135.5px 72px}
+.goatly-hop-in .leg4{transform-origin:144.5px 72px}
+.goatly-hop-in .goat{animation:goatly-hop-goat 2.2s;animation-fill-mode:both;animation-iteration-count:1}
+.goatly-hop-in .shadow{animation:goatly-hop-shadow 2.2s;animation-fill-mode:both;animation-iteration-count:1}
+@keyframes goatly-hop-goat{0%{transform:translate(-130px,0px) scale(1,1);opacity:0;animation-timing-function:ease-out}11.1111%{opacity:1}22.2222%{transform:translate(-95px,-24px) scale(1,1);animation-timing-function:ease-in}40.7407%{transform:translate(-58px,0px) scale(1.05,.93);animation-timing-function:ease-out}59.2593%{transform:translate(-28px,-20px) scale(1,1);animation-timing-function:ease-in}77.7778%{transform:translate(0px,0px) scale(1.07,.9);animation-timing-function:ease-out}88.8889%{transform:translate(0px,-3px) scale(.97,1.04)}100%{transform:translate(0px,0px) scale(1,1);opacity:1}}
+@keyframes goatly-hop-shadow{0%{transform:translate(-222px,0px) scale(.6,1);opacity:0}11.1111%{opacity:1}22.2222%{transform:translate(-162px,0px) scale(.5,1)}40.7407%{transform:translate(-99px,0px) scale(1,1)}59.2593%{transform:translate(-48px,0px) scale(.6,1)}77.7778%{transform:translate(0px,0px) scale(1.05,1)}100%{transform:translate(0px,0px) scale(1,1);opacity:1}}
+@media (prefers-reduced-motion: reduce){.goatly-hop-in *{animation:none !important}}
+</style>
+</defs>
+<rect width="200" height="200" rx="46" fill="#1E2227"/>
+<g clip-path="url(#goatly-hop-in-clip)">
+<ellipse class="shadow" cx="100" cy="171" rx="61" ry="6" fill="#2E333A"/>
+<g transform="translate(-128,10.6) scale(1.708)">
+<g class="goat">
+<path class="tail" d="M99 61 L89 50 L103 57 Z" fill="#F3EDE2"/>
+<rect class="leg leg1" x="100" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg2" x="111" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg3" x="132" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="leg leg4" x="141" y="70" width="7" height="22" rx="3.5" fill="#F3EDE2"/>
+<rect class="body" x="96" y="56" width="52" height="24" rx="12" fill="#F3EDE2"/>
+<g class="head">
+<path class="horn" d="M152 36 C146 22 136 16 124 20" stroke="#C9B79C" stroke-width="6" stroke-linecap="round" fill="none"/>
+<path class="face" d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z" fill="#F3EDE2"/>
+<path class="beard" d="M169 55 L167 67 L162 55 Z" fill="#F3EDE2"/>
+<path class="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3"/>
+<circle class="eye" cx="162" cy="45" r="2.4" fill="#1E2227"/>
+<g class="hat">
+<path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800"/>
+<rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00"/>
+<rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800"/>
+<rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</svg>

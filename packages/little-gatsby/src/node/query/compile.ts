@@ -28,8 +28,50 @@ import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
 import { readSitePageNodes } from "../site-page-nodes"
 import { updateGraphQLEnv } from "./graphql-env"
 
-/** files warned about an exported query outside a page component (once per process) */
-const warnedNonPageQueries = new Set<string>()
+/** files with an exported query that no page uses as its component, noted once per process */
+const notedNonPageQueries = new Set<string>()
+/** files warned about: a module the bundles include, with an exported query that is ignored */
+const warnedIgnoredPageQueries = new Set<string>()
+
+/** real paths of component paths (createPage keeps the path it gets, e.g. through a symlink) */
+const realPaths = new Map<string, string>()
+function realPath(file: string): string {
+  let real = realPaths.get(file)
+  if (real === undefined) {
+    try {
+      real = slash(fs.realpathSync(file))
+    } catch {
+      real = file
+    }
+    realPaths.set(file, real)
+  }
+  return real
+}
+
+/** whether `file` (a module id of Vite: a slashed real path) is the component of a page */
+function isPageComponent(file: string): boolean {
+  const components = [...store.getState().components.keys()].map((c) => c.split("?")[0]!)
+  if (components.includes(file)) return true
+  const real = realPath(file)
+  return components.some((c) => realPath(c) === real)
+}
+
+/**
+ * Warns (once per file) when a module the bundles include exports a page query but is not a page
+ * component: the query never runs, yet the site renders the module (a page, a layout or
+ * gatsby-browser imports it), e.g. a component that exports `query` instead of calling
+ * `useStaticQuery`. Called by the Vite plugin for the modules it compiles. A template that no page
+ * uses (e.g. for a content type the site's CMS has no entries of) is not bundled, so this is not
+ * called for it; the query extraction notes it in verbose output only.
+ */
+export function warnIfPageQueryIsIgnored(file: string) {
+  file = slash(file)
+  if (warnedIgnoredPageQueries.has(file) || isPageComponent(file)) return
+  warnedIgnoredPageQueries.add(file)
+  reporter.warn(
+    `Exported queries are only executed for page components – the query in "${file}" is ignored: the site imports this file, but no page uses it as its component. Use useStaticQuery (or a fragment in the page query) in other components.`,
+  )
+}
 
 export interface StaticQueryInfo {
   id: string
@@ -299,10 +341,13 @@ export async function compileFiles(
     if (tag.kind === "page") {
       const file = slash(tag.file)
       if (!components.has(file)) {
-        if (tag.exportName && !warnedNonPageQueries.has(file)) {
-          warnedNonPageQueries.add(file)
-          reporter.warn(
-            `Exported queries are only executed for page components – the query in "${file}" is ignored. Use useStaticQuery (or a fragment in the page query) in other components.`,
+        // Not a warning: a template that no page uses (yet) is expected, e.g. when the site's CMS
+        // has no entries of its content type. Modules the bundles include are warned about by
+        // warnIfPageQueryIsIgnored, as the site renders them without their query.
+        if (tag.exportName && !notedNonPageQueries.has(file)) {
+          notedNonPageQueries.add(file)
+          reporter.verbose(
+            `No page uses "${file}" as its component: its exported query is not run.`,
           )
         }
         continue
