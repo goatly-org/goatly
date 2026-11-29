@@ -1,18 +1,26 @@
 name: Publish
 
-# Publishes to npm with trusted publishing (OIDC): there is no npm token. Each package on npm
-# trusts this workflow by its file name (publish.yml) in goatly-org/goatly, so renaming the file
-# breaks publishing until every package's trusted publisher is recreated on npmjs.com.
+# Releases the packages in packages/* to npm with trusted publishing (OIDC): there is no npm token.
+# Each package on npm trusts this workflow by its file name (publish.yml) in goatly-org/goatly, so
+# renaming the file breaks publishing until every package's trusted publisher is recreated on
+# npmjs.com.
 #
-# For now it only publishes 0.1.0 of each package in packages/*: an empty placeholder (their first
-# release is 0.1.1) that reserves the name goatly and sets up trusted publishing for the @goatly/*
-# packages (scripts/npm-reserve.mjs, and "Publishing" in CONTRIBUTING.md).
+# Run it from the Actions tab on the default branch once a version bump is merged ("Releases" in
+# CONTRIBUTING.md). It publishes every package whose version (package.json) isn't on npm yet,
+# @goatly/wasm before goatly (scripts/npm-publish.mjs):
+#   ci       the CI workflow on this commit (pushes to the default branch don't run it)
+#   pack     builds the packages (goatly-data.wasm too) and packs them, without the OIDC permission
+#   publish  npm publish of those tarballs, with the OIDC permission: it installs, builds and runs
+#            nothing else, so no dependency's code runs where the OIDC token can be requested
+#   tag      a git tag <name>@<version> on this commit for each version it published
+#
+# If it fails partway, re-run the failed jobs: they skip what is already on npm and tag it too.
 
 on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Pack the placeholders, don't publish them
+        description: Build and pack, but don't publish or tag
         type: boolean
         default: false
 
@@ -23,15 +31,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  placeholders:
-    name: Publish the placeholders (0.1.0)
+  ci:
+    name: CI
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  pack:
+    name: Build and pack
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # (no caches in a release build)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      # fails instead of skipping goatly-data.wasm
+      - run: pnpm build
+        env:
+          GOATLY_WASM_REQUIRED: "1"
+      - run: node scripts/npm-publish.mjs pack release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish to npm
+    needs: pack
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # the OIDC token npm exchanges for a short-lived publish token (and signs provenance with)
       id-token: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,6 +91,36 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - run: node scripts/npm-reserve.mjs publish $DRY_RUN
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - id: publish
+        run: node scripts/npm-publish.mjs publish release $DRY_RUN
         env:
           DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
+
+  tag:
+    name: Tag the published versions
+    needs: publish
+    if: needs.publish.outputs.published != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag and push
+        env:
+          PUBLISHED: ${{ needs.publish.outputs.published }}
+        # (skips tags that exist: a re-run)
+        run: |
+          refs=()
+          for tag in $PUBLISHED; do
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+              echo "$tag: already tagged"
+              continue
+            fi
+            git tag "$tag" "$GITHUB_SHA"
+            refs+=("refs/tags/$tag")
+          done
+          if [ ${#refs[@]} -gt 0 ]; then git push origin "${refs[@]}"; fi

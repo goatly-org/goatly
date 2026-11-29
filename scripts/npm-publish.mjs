@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+// Publishes the packages in packages/* to npm with trusted publishing (OIDC, no npm token) from
+// .github/workflows/publish.yml, and sets up new packages for it ("Publishing" in CONTRIBUTING.md).
+//
+//   node scripts/npm-publish.mjs pack <dir>                  Publish workflow, after `pnpm build`
+//   node scripts/npm-publish.mjs publish <dir> [--dry-run]   Publish workflow
+//   node scripts/npm-publish.mjs bootstrap [--dry-run]       a new package, on a maintainer's machine
+//
+// `pack` packs each package whose version (package.json) isn't on npm yet into <dir>, with
+// <dir>/release.json listing them in dependency order (@goatly/wasm before goatly). `publish` runs
+// npm publish of those tarballs in that order, in a job that installs, builds and runs nothing
+// else: nothing but npm runs where the OIDC token can be requested. It stops at the first failure
+// and, in GitHub Actions, writes `published` (name@version ...) to the step's outputs.
+//
+// npm only adds a trusted publisher to a package that already exists, so a new package's first
+// version can't come from the workflow. `bootstrap` publishes 0.0.0-bootstrap (dist-tag
+// "bootstrap") of each package that isn't on npm yet with your npm login, then makes the package
+// trust publish.yml (`npm trust github`: npm 11.15.0 or later, 2FA enabled on the npm account).
+// The Publish workflow has to publish through it within 2 days, or npm expires it.
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { spawnSync } from "node:child_process"
+
+const root = path.join(import.meta.dirname, "..")
+const registry = "https://registry.npmjs.org"
+const repository = "goatly-org/goatly"
+const workflow = "publish.yml"
+const bootstrapVersion = "0.0.0-bootstrap"
+const bootstrapTag = "bootstrap"
+// prereleases (1.0.0-beta.1) go to this dist-tag, not latest
+const prereleaseTag = "next"
+
+const [command, ...args] = process.argv.slice(2)
+const dryRun = args.includes("--dry-run")
+const dirArg = args.find((arg) => !arg.startsWith("--"))
+
+// npm and pnpm are .cmd files on Windows, which only run through a shell (no argument here has
+// spaces)
+function run(bin, cmdArgs, options = {}) {
+  return process.platform === "win32"
+    ? spawnSync([bin, ...cmdArgs].join(" "), { shell: true, stdio: "inherit", ...options })
+    : spawnSync(bin, cmdArgs, { stdio: "inherit", ...options })
+}
+const npm = (cmdArgs, options) => run("npm", cmdArgs, options).status === 0
+
+function requireNpm(min, feature) {
+  const { stdout } = run("npm", ["--version"], { stdio: "pipe", encoding: "utf8" })
+  const current = stdout?.trim() ?? ""
+  const parse = (v) => v.split("-")[0].split(".").map(Number)
+  const [a, b] = [parse(current), parse(min)]
+  const index = a.findIndex((n, i) => n !== b[i])
+  if (!current || (index !== -1 && !(a[index] > b[index]))) {
+    console.error(`${feature} needs npm ${min} or later (this is npm ${current || "?"})`)
+    process.exit(1)
+  }
+}
+
+// the public packages in packages/*, each with its directory
+function packages() {
+  const dir = path.join(root, "packages")
+  return fs
+    .readdirSync(dir)
+    .sort()
+    .flatMap((name) => {
+      const file = path.join(dir, name, "package.json")
+      if (!fs.existsSync(file)) return []
+      const manifest = JSON.parse(fs.readFileSync(file, "utf8"))
+      return manifest.private ? [] : [{ ...manifest, dir: path.dirname(file) }]
+    })
+}
+
+// the packages in an order where each comes after the workspace packages it depends on
+function inDependencyOrder(manifests) {
+  const byName = new Map(manifests.map((m) => [m.name, m]))
+  const sorted = []
+  const visiting = new Set()
+  const visit = (m) => {
+    if (sorted.includes(m)) return
+    if (visiting.has(m)) throw new Error(`dependency cycle through ${m.name}`)
+    visiting.add(m)
+    const deps = { ...m.dependencies, ...m.optionalDependencies, ...m.peerDependencies }
+    for (const dep of Object.keys(deps)) if (byName.has(dep)) visit(byName.get(dep))
+    visiting.delete(m)
+    sorted.push(m)
+  }
+  for (const m of manifests) visit(m)
+  return sorted
+}
+
+// the versions of `name` on npm, or null when it isn't on npm
+async function publishedVersions(name) {
+  const response = await fetch(`${registry}/${name.replace("/", "%2f")}`, {
+    headers: { accept: "application/vnd.npm.install-v1+json" },
+  })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`${name}: ${response.url} answered ${response.status}`)
+  return Object.keys((await response.json()).versions ?? {})
+}
+
+// what trusted publishing of a package needs in its package.json
+function checkManifest(manifest) {
+  // npm checks repository.url against the repository in the provenance (public repositories)
+  if (!manifest.repository?.url?.includes(`github.com/${repository}`)) {
+    throw new Error(`${manifest.name}: repository.url in its package.json must be ${repository}`)
+  }
+  // scoped packages are private unless published with access public
+  if (manifest.name.startsWith("@") && manifest.publishConfig?.access !== "public") {
+    throw new Error(
+      `${manifest.name}: its package.json needs "publishConfig": { "access": "public" }`,
+    )
+  }
+}
+
+const isPrerelease = (version) => version.includes("-")
+
+async function pack() {
+  if (!dirArg) usage()
+  const out = path.resolve(dirArg)
+  fs.mkdirSync(out, { recursive: true })
+  const release = []
+  const missing = []
+  for (const manifest of inDependencyOrder(packages())) {
+    const { name, version } = manifest
+    checkManifest(manifest)
+    const versions = await publishedVersions(name)
+    if (!versions) {
+      missing.push(name)
+      continue
+    }
+    if (versions.includes(version)) {
+      console.log(`${name}@${version}: already on npm`)
+      continue
+    }
+    console.log(`\n${name}@${version}: packing`)
+    // pnpm pack: runs prepack, turns workspace: versions into the packages' versions
+    const before = new Set(fs.readdirSync(out))
+    if (run("pnpm", ["pack", "--pack-destination", out], { cwd: manifest.dir }).status !== 0) {
+      process.exit(1)
+    }
+    const tarballs = fs.readdirSync(out).filter((f) => f.endsWith(".tgz") && !before.has(f))
+    if (tarballs.length !== 1) throw new Error(`${name}: expected one new tarball in ${out}`)
+    release.push({
+      name,
+      version,
+      tarball: tarballs[0],
+      tag: isPrerelease(version) ? prereleaseTag : "latest",
+    })
+  }
+  if (missing.length > 0) {
+    console.error(
+      `\nNot on npm yet: ${missing.join(", ")}. npm only adds a trusted publisher to a package ` +
+        "that exists: run `node scripts/npm-publish.mjs bootstrap` (CONTRIBUTING.md, Publishing).",
+    )
+    process.exit(1)
+  }
+  fs.writeFileSync(path.join(out, "release.json"), `${JSON.stringify(release, null, 2)}\n`)
+  console.log(
+    release.length > 0
+      ? `\nTo publish: ${release.map((p) => `${p.name}@${p.version}`).join(", ")}`
+      : "\nNothing to publish: every package's version is on npm",
+  )
+}
+
+async function publish() {
+  if (!dirArg) usage()
+  requireNpm("11.5.1", "Trusted publishing")
+  const dir = path.resolve(dirArg)
+  const release = JSON.parse(fs.readFileSync(path.join(dir, "release.json"), "utf8"))
+  // what of this release is on npm: published now, or by an earlier attempt of the job (re-run
+  // after a failure), so that the tag job tags it all
+  const published = []
+  for (const { name, version, tarball, tag } of release) {
+    if ((await publishedVersions(name))?.includes(version)) {
+      console.log(`${name}@${version}: already on npm`)
+      published.push(`${name}@${version}`)
+      continue
+    }
+    console.log(`\n${name}@${version}: publishing (dist-tag ${tag})`)
+    // latest is npm's default tag: given explicitly, npm would also move it back to a lower version
+    const tagArgs = tag === "latest" ? [] : ["--tag", tag]
+    const publishArgs = ["publish", path.join(dir, tarball), "--ignore-scripts", ...tagArgs]
+    if (!npm([...publishArgs, ...(dryRun ? ["--dry-run"] : [])])) {
+      console.error(
+        `\nCould not publish ${name}@${version}, so nothing after it was published. Check that ` +
+          `${name} on npmjs.com trusts ${repository}, workflow ${workflow}, with npm publish ` +
+          "allowed (Settings, Trusted publishing). Right after a partial run, npm may need a " +
+          "few minutes to list what it published before a re-run skips it.",
+      )
+      process.exit(1)
+    }
+    published.push(`${name}@${version}`)
+  }
+  const title = dryRun ? "Would publish (dry run)" : "On npm"
+  console.log(`\n${title}: ${published.join(", ") || "nothing"}`)
+  if (process.env.GITHUB_OUTPUT && !dryRun) {
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `published=${published.join(" ")}\n`)
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const lines = published.map((p) => `- \`${p}\``)
+    fs.appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      `### ${title}\n\n${lines.join("\n") || "Nothing"}\n`,
+    )
+  }
+}
+
+// npm publish of an empty placeholder package (package.json, README.md and LICENSE) from a
+// temporary directory
+function publishPlaceholder(manifest, placeholderVersion, publishArgs) {
+  checkManifest(manifest)
+  // npm never takes a version twice: the placeholder can't have the version of the first release
+  if (manifest.version === placeholderVersion) {
+    throw new Error(
+      `${manifest.name}: its package.json is at ${placeholderVersion}, the placeholder's version`,
+    )
+  }
+  const access = manifest.publishConfig?.access
+  const pkg = {
+    name: manifest.name,
+    version: placeholderVersion,
+    description: `Placeholder: ${manifest.name} (goatly) has no release yet`,
+    license: manifest.license,
+    repository: manifest.repository,
+    ...(access && { publishConfig: { access } }),
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-publish-"))
+  try {
+    fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`)
+    fs.writeFileSync(
+      path.join(dir, "README.md"),
+      `# ${manifest.name}\n\nThis version is an empty placeholder: it has no code. ${manifest.name} is part of goatly and has no release yet.\n`,
+    )
+    fs.copyFileSync(path.join(root, "LICENSE"), path.join(dir, "LICENSE"))
+    return npm(["publish", ...publishArgs, ...(dryRun ? ["--dry-run"] : [])], { cwd: dir })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const trustArgs = (name) => [
+  "trust",
+  "github",
+  name,
+  "--file",
+  workflow,
+  "--repo",
+  repository,
+  "--allow-publish",
+  "--yes",
+]
+
+async function bootstrap() {
+  requireNpm("11.15.0", "npm trust")
+  const untrusted = []
+  let bootstrapped = 0
+  for (const manifest of packages()) {
+    const { name } = manifest
+    if (await publishedVersions(name)) {
+      console.log(`${name}: already on npm, skipped`)
+      continue
+    }
+    bootstrapped++
+    console.log(`\n${name}: publishing ${name}@${bootstrapVersion} (dist-tag ${bootstrapTag})`)
+    if (!publishPlaceholder(manifest, bootstrapVersion, ["--tag", bootstrapTag])) process.exit(1)
+    if (dryRun) {
+      console.log(`${name}: would run npm ${trustArgs(name).join(" ")}`)
+      continue
+    }
+    console.log(`${name}: trusting ${repository} .github/workflows/${workflow}`)
+    // a moment for the new package to show up, and npm asks for 2 seconds between trust calls
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    if (!npm(trustArgs(name))) untrusted.push(name)
+  }
+  if (untrusted.length > 0) {
+    console.error(`\nAdd the trusted publisher of these packages again:`)
+    for (const name of untrusted) console.error(`  npm ${trustArgs(name).join(" ")}`)
+    process.exit(1)
+  }
+  if (bootstrapped > 0 && !dryRun) {
+    console.log(
+      "\nRelease within 2 days with the Publish workflow: npm expires a trusted publisher that " +
+        "hasn't published",
+    )
+  }
+}
+
+function usage() {
+  console.error(
+    "usage: node scripts/npm-publish.mjs pack <dir> | publish <dir> [--dry-run] | bootstrap [--dry-run]",
+  )
+  process.exit(1)
+}
+
+if (command === "pack") await pack()
+else if (command === "publish") await publish()
+else if (command === "bootstrap") await bootstrap()
+else usage()
