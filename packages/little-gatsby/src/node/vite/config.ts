@@ -5,6 +5,7 @@ import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
 import { littleGatsbyVitePlugin, VIRTUAL, type LittleGatsbyPluginContext } from "./plugin"
+import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
@@ -147,6 +148,7 @@ export async function createViteConfig({
   const webpackCompat = await runWebpackCompat(stage)
   await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
+  const staticImageBabel = findStaticImageBabelPlugin(stage)
 
   const renderer = getRenderer()
   const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
@@ -219,6 +221,8 @@ export async function createViteConfig({
       },
     } as any,
     plugins: [
+      // before the little-gatsby plugin, which compiles the JSX of .js files
+      ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       littleGatsbyVitePlugin({
         ...ctx,
         jsxRuntime: config.jsxRuntime,

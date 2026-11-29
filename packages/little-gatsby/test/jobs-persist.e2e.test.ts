@@ -160,8 +160,8 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }
     it("runs a job once, not again when the page queries run again", async () => {
       build(queryWorkers)
       expect(calls()).toEqual([0, 1, 2, 3])
-      // (run by the query workers)
-      expect(inMainThread).toBe(false)
+      // (created by the query workers' resolvers, run in the main thread: forwarded)
+      expect(inMainThread).toBe(true)
       expect(html(2)).toBe("INPUT2")
       // (the jobs a query did not await completed before its worker was done)
       expect(slowCalls()).toEqual([0, 1, 2, 3])
@@ -173,7 +173,7 @@ export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }
       expect(calls()).toEqual([])
       expect(slowCalls()).toEqual([])
       expect(html(2)).toBe("INPUT2")
-      // (the query workers reported their records to the main thread's index: pruned when stale)
+      // (the main thread's index has the records: pruned when stale)
       setCacheLayout(layout)
       setCacheRoot(path.join(site, ".cache"))
       const index = await getCache("little-gatsby-jobs").get<{ entries: { paths: string[] }[] }>(

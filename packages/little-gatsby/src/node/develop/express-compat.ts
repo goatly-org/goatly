@@ -66,8 +66,13 @@ async function sendFile(req: any, res: any, file: string, options: SendFileOptio
     segments = path.normalize(file).split(path.sep)
     full = path.resolve(file)
   }
-  if (options.dotfiles !== "allow" && segments.some((s) => s.length > 1 && s.startsWith(".")))
-    throw options.dotfiles === "deny"
+  // (without the option, `send` only ignores a file whose own name starts with a dot: a dot
+  // directory in the path, e.g. a site in ~/.projects/site, is allowed)
+  const dotted = segments.some((s) => s.length > 1 && s.startsWith("."))
+  const access =
+    options.dotfiles ?? (segments[segments.length - 1]?.startsWith(".") ? "ignore" : "allow")
+  if (dotted && access !== "allow")
+    throw access === "deny"
       ? httpError(403, "Forbidden")
       : httpError(404, `ENOENT: no such file or directory, stat '${full}'`, "ENOENT")
   let stat: fs.Stats
