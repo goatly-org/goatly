@@ -355,6 +355,10 @@ function openManifest(file: string): SqliteDb {
         for (const table of ["cache_runs", "files"]) db.exec(`DROP TABLE IF EXISTS ${table}`)
         for (const sql of MANIFEST_TABLES) db.exec(sql)
         db.exec(`PRAGMA user_version = ${MANIFEST_VERSION}`)
+        // (the run ids start again: a run must not write into a file an earlier manifest listed)
+        const dir = path.dirname(file)
+        for (const name of fs.readdirSync(dir))
+          if (RUN_FILE.test(name)) removeRunFile(path.join(dir, name))
       })
     return db
   } catch (e) {
