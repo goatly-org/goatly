@@ -1,0 +1,15 @@
+{
+  "name": "mdx-blog-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@goatly/compat-mdx": "workspace:*",
+    "@mdx-js/react": "^2.3.0",
+    "gatsby": "workspace:goatly@*",
+    "gatsby-plugin-mdx": "^5.16.0",
+    "gatsby-source-filesystem": "^5.16.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remark-gfm": "^3.0.1"
+  }
+}

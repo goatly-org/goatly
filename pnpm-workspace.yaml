@@ -3,6 +3,7 @@ packages:
   - packages/goatly/test/fixtures/*
   - packages/goatly-redact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
+  - packages/goatly-compat-mdx/test/fixtures/*
   - examples/*
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here

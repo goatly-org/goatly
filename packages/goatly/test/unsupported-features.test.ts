@@ -173,6 +173,36 @@ describe("unsupported Gatsby features", () => {
     ).rejects.toThrow(/"gatsby-plugin-offline" is not supported/)
   })
 
+  it("loads @goatly/compat-mdx in place of gatsby-plugin-mdx, also in a theme, or warns", async () => {
+    const { dir, write } = siteDir()
+    write(`node_modules/gatsby-plugin-mdx/package.json`, `{ "name": "gatsby-plugin-mdx" }`)
+    write(`node_modules/gatsby-plugin-mdx/gatsby-node.js`, `exports.onPreInit = () => {}`)
+    const theme = "node_modules/gatsby-theme-blog"
+    write(`${theme}/package.json`, `{ "name": "gatsby-theme-blog" }`)
+    write(
+      `${theme}/gatsby-config.js`,
+      `module.exports = { plugins: [{ resolve: "gatsby-plugin-mdx", options: { extensions: [".mdx", ".md"] } }] }`,
+    )
+    const names = (plugins: { name: string }[]) => plugins.map((p) => p.name)
+
+    // not installed: the original, with a warning that names the package
+    freshState()
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    expect(names(await loadSitePlugins(dir, ["gatsby-plugin-mdx"]))).toContain("gatsby-plugin-mdx")
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/"gatsby-plugin-mdx" needs "@goatly\/compat-mdx".*webpack loaders/),
+    )
+
+    // installed in the site: in its place, with the options (here from the theme's gatsby-config)
+    write(`node_modules/@goatly/compat-mdx/package.json`, `{ "name": "@goatly/compat-mdx" }`)
+    write(`node_modules/@goatly/compat-mdx/gatsby-node.js`, `exports.onPreInit = () => {}`)
+    freshState()
+    const plugins = await loadSitePlugins(dir, ["gatsby-theme-blog"])
+    expect(names(plugins)).not.toContain("gatsby-plugin-mdx")
+    const compat = plugins.find((p) => p.name === "@goatly/compat-mdx")!
+    expect(compat.pluginOptions).toMatchObject({ extensions: [".mdx", ".md"] })
+  })
+
   function siteDir() {
     const dir = tmp()
     const write = (file: string, content = "") => {
