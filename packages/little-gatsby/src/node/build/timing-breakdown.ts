@@ -8,8 +8,9 @@ const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 
 
 /**
  * The fixed segments of the build's timing breakdown (in this order). They cover the build's
- * wall-clock time without overlap: work that runs alongside another segment (bundling while the
- * page queries run) only counts where the build waits for it.
+ * wall-clock time. Only segments that really ran at the same time overlap (HTML rendering while
+ * the page queries still run in the query workers); other work that runs alongside a segment
+ * (bundling while the page queries run) only counts where the build waits for it.
  */
 export const BUILD_SEGMENTS = [
   { key: "bootstrap", label: "bootstrap" },
@@ -26,43 +27,74 @@ export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]
 
 /**
  * Splits the build's wall-clock time into the predefined segments: each `until()` attributes the
- * time since the previous checkpoint to a segment, so the segments always add up to the total.
+ * time since the previous checkpoint to a segment, so the segments cover the whole build. A
+ * segment that began earlier, alongside the previous ones, passes `from`.
  */
 export class SegmentClock {
   private last: number
-  private readonly ms = Object.fromEntries(BUILD_SEGMENTS.map((s) => [s.key, 0])) as Record<
-    BuildSegment,
-    number
-  >
+  private readonly start: number
+  /** when each segment ran, in ms since the start */
+  private readonly spans = Object.fromEntries(
+    BUILD_SEGMENTS.map((s) => [s.key, []]),
+  ) as unknown as Record<BuildSegment, Array<[number, number]>>
 
   constructor(start = performance.now()) {
-    this.last = start
+    this.start = this.last = start
   }
 
-  /** the time from the previous checkpoint to `at` (default: now) belongs to `segment` */
-  until(segment: BuildSegment, at = performance.now()) {
+  /**
+   * the time from the previous checkpoint (or from `from`, when the segment began earlier,
+   * alongside the previous segments) to `at` (default: now) belongs to `segment`
+   */
+  until(segment: BuildSegment, at = performance.now(), from?: number) {
     const end = Math.max(this.last, at)
-    this.ms[segment] += end - this.last
+    const begin = from === undefined ? this.last : Math.min(this.last, Math.max(this.start, from))
     this.last = end
+    if (end <= begin) return
+    const spans = this.spans[segment]
+    const previous = spans.at(-1)
+    const span: [number, number] = [begin - this.start, end - this.start]
+    // (contiguous with its previous span: one span)
+    if (previous && previous[1] >= span[0]) previous[1] = Math.max(previous[1], span[1])
+    else spans.push(span)
   }
 
-  /** milliseconds per segment */
+  /** milliseconds per segment (segments that ran at the same time both count that time) */
   totals(): Record<BuildSegment, number> {
-    return { ...this.ms }
+    return Object.fromEntries(
+      BUILD_SEGMENTS.map((s) => [s.key, this.spans[s.key].reduce((ms, [a, b]) => ms + b - a, 0)]),
+    ) as Record<BuildSegment, number>
   }
 
-  /** all predefined segments (also the empty ones), in order */
+  /** all predefined segments (also the empty ones), in order, with when they ran */
   segments(): TimingSegment[] {
-    return BUILD_SEGMENTS.map((s) => ({ key: s.key, label: s.label, ms: this.ms[s.key] }))
+    const totals = this.totals()
+    return BUILD_SEGMENTS.map((s) => ({
+      key: s.key,
+      label: s.label,
+      ms: totals[s.key],
+      spans: this.spans[s.key].map(([a, b]): [number, number] => [a, b]),
+    }))
   }
 }
 
 /**
- * The parts of the pipelined worker step, one after another so that they add up to the step's
- * time: persisting the data for the workers, starting them (each loads the datastore, e.g. the
- * logfile store's index), running the page queries, waiting for the bundles (when the queries were
- * done first) and rendering the rest of the pages. Rendering starts as soon as the bundles exist,
- * possibly while queries still run; that part is counted with the queries.
+ * When HTML rendering of the pipelined worker step began (ms since the epoch), or `undefined` when
+ * no page was rendered: never before the workers were ready or the bundles existed (the steps
+ * before it), so only the page queries overlap it.
+ */
+export function pipelinedRenderStart(t: QueryWorkersTimings): number | undefined {
+  if (!(t.render.end >= t.render.start)) return undefined
+  return Math.max(t.ready, t.renderJob, t.render.start)
+}
+
+/**
+ * The parts of the pipelined worker step on its timeline: persisting the data for the workers,
+ * starting them (each loads the datastore, e.g. the logfile store's index), running the page
+ * queries, waiting for the bundles (when the queries were done first) and building the HTML.
+ * The first parts follow one another; HTML rendering starts as soon as the bundles exist, often
+ * while queries still run, so its part (with its `offset`) overlaps the queries: its time is the
+ * whole time it ran, and its status says how much of it was alongside the queries.
  */
 export function pipelineParts(o: {
   /** start of the step (ms since the epoch) */
@@ -107,19 +139,24 @@ export function pipelineParts(o: {
       .filter(Boolean)
       .join(", "),
   })
+  const queriesEnd = last
   if (o.timings.renderJob > last) {
     parts.push({ text: "wait for the JavaScript bundles", elapsed: until(o.timings.renderJob) })
   }
   const rendering = render.end >= render.start
-  const early = rendering && queried ? query.end - render.start : 0
+  // (rendering from its first page to the end of the step)
+  const renderStart = Math.min(o.end, Math.max(o.start, pipelinedRenderStart(o.timings) ?? last))
+  const alongside = Math.max(0, queriesEnd - renderStart)
+  const after = Math.max(0, o.end - Math.max(renderStart, queriesEnd))
   parts.push({
     text: "build static HTML for pages",
-    elapsed: until(o.end),
+    elapsed: (o.end - renderStart) / 1000,
+    offset: (renderStart - o.start) / 1000,
     status: [
       plural(o.rendered, "page"),
       rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
-      early > 0 && `started ${seconds(early)} before the queries finished`,
+      alongside > 0 && `${seconds(alongside)} alongside the queries, ${seconds(after)} after them`,
       rendering && `workers busy ${seconds(render.ms)} in total`,
     ]
       .filter(Boolean)

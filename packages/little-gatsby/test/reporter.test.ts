@@ -13,6 +13,7 @@ import {
   formatRate,
   formatTimingBreakdown,
   jsonTransport,
+  layoutBars,
   loggerTransport,
   type ActivityInfo,
   type LogEntry,
@@ -118,13 +119,20 @@ describe("reporter transports", () => {
       transport,
       consoleTransport({ stdout: out.stream, colors: false, silent: false }),
     ])
+    // (the step takes 2 s)
+    let now = 1000
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
     const progress = reporter.createProgress("query and render", 4)
     progress.start()
     progress.tick(4)
+    now += 2000
     progress.end()
+    clock.mockRestore()
     reporter.activityParts(progress, [
-      { text: "start workers", elapsed: 1.25, status: "2 workers" },
-      { text: "run queries", elapsed: 0.5, current: 4, total: 4, status: "0.900s worker time" },
+      { text: "start workers", elapsed: 0.5, status: "2 workers" },
+      { text: "run queries", elapsed: 1, current: 4, total: 4, status: "0.900s worker time" },
+      // overlaps the queries
+      { text: "render", elapsed: 1, offset: 1 },
     ])
     const ends = events.filter((e) => e.kind === "end").map((e) => e.activity)
     const parentId = ends[0]!.id
@@ -134,10 +142,11 @@ describe("reporter transports", () => {
         text: "start workers",
         type: "spinner",
         status: "2 workers",
-        elapsed: 1.25,
+        elapsed: 0.5,
         outcome: "success",
         parentId,
-        share: expect.any(Number),
+        share: 0.25,
+        span: [0, 0.25],
       },
       {
         id: expect.any(String),
@@ -146,26 +155,36 @@ describe("reporter transports", () => {
         status: "0.900s worker time",
         current: 4,
         total: 4,
-        elapsed: 0.5,
+        elapsed: 1,
         outcome: "success",
         parentId,
-        share: expect.any(Number),
+        share: 0.5,
+        span: [0.25, 0.75],
+      },
+      {
+        id: expect.any(String),
+        text: "render",
+        type: "spinner",
+        elapsed: 1,
+        outcome: "success",
+        parentId,
+        share: 0.5,
+        span: [0.5, 1],
         lastPart: true,
       },
     ])
-    expect(new Set(ends.map((e) => e.id)).size).toBe(3)
+    expect(new Set(ends.map((e) => e.id)).size).toBe(4)
     const lines = out.text().split("\n")
-    expect(lines[0]).toMatch(/^success query and render - \d+\.\d{3}s - 4\/4/)
-    // a tree below the parent, with the share of its time
+    expect(lines[0]).toBe("success query and render - 2.000s - 4/4 2/s")
+    // a tree below the parent: each part's bar on the parent's timeline, its time and share
     expect(lines.slice(1)).toEqual([
-      expect.stringMatching(/^ {8}├─ start workers - 1\.250s \(100%\) - 2 workers$/),
-      expect.stringMatching(
-        /^ {8}└─ run queries - 0\.500s \(100%\) - 4\/4 8\/s - 0\.900s worker time$/,
-      ),
+      "        ├─ █████--------------- start workers - 0.500s (25%) - 2 workers",
+      "        ├─ -----██████████----- run queries - 1.000s (50%) - 4/4 4/s - 0.900s worker time",
+      "        └─ ----------██████████ render - 1.000s (50%)",
       "",
     ])
     expect(activityEndText({ ...ends[1]!, share: 0.25 })).toBe(
-      "start workers - 1.250s (25%) - 2 workers",
+      "start workers - 0.500s (25%) - 2 workers",
     )
   })
 
@@ -278,11 +297,78 @@ describe("timing breakdown", () => {
       ],
       { width: 4 },
     ).split("\n")
+    // (b ran after a: it gets a cell of its own, not one of a's)
     expect(tiny.slice(1)).toEqual([
-      "        ├─ a  0.999s  100%  ████",
+      "        ├─ a  0.999s  100%  ███-",
       "        └─ b  0.001s   <1%  ---█",
     ])
     expect(formatTimingBreakdown([], { width: 4 })).toBe("timing breakdown")
+  })
+
+  it("overlaps only the segments that ran at the same time", () => {
+    const overlapping = formatTimingBreakdown(
+      [
+        { key: "w", label: "workers", ms: 1000, spans: [[0, 1000]] },
+        { key: "q", label: "queries", ms: 6000, spans: [[1000, 7000]] },
+        // alongside the queries, a little longer
+        { key: "h", label: "html", ms: 4000, spans: [[4000, 8000]] },
+        // (ran twice)
+        {
+          key: "f",
+          label: "finalize",
+          ms: 2000,
+          spans: [
+            [8000, 9000],
+            [9000, 10000],
+          ],
+        },
+      ],
+      { width: 10 },
+    ).split("\n")
+    expect(overlapping.slice(1)).toEqual([
+      "        ├─ workers   1.000s  10%  █---------",
+      "        ├─ queries   6.000s  60%  -██████---",
+      "        ├─ html      4.000s  40%  ----████--",
+      "        └─ finalize  2.000s  20%  --------██",
+    ])
+    const twice = formatTimingBreakdown(
+      [
+        {
+          key: "q",
+          label: "q",
+          ms: 4000,
+          spans: [
+            [0, 2000],
+            [6000, 8000],
+          ],
+        },
+        { key: "h", label: "h", ms: 4000, spans: [[2000, 6000]] },
+      ],
+      { width: 8 },
+    ).split("\n")
+    expect(twice.slice(1)).toEqual([
+      "        ├─ q  4.000s  50%  ██----██",
+      "        └─ h  4.000s  50%  --████--",
+    ])
+  })
+
+  it("lays out bars so that only spans that overlap in time share cells", () => {
+    // short sequential spans: a cell each, one after another (not rounded into the same cell)
+    expect(layoutBars([[[0, 0.01]], [[0.01, 0.02]], [[0.02, 1]]], 10)).toEqual([
+      [[0, 1]],
+      [[1, 2]],
+      [[2, 10]],
+    ])
+    // at the end of the timeline: the earlier ones make room
+    expect(layoutBars([[[0, 0.98]], [[0.98, 0.99]], [[0.99, 1]]], 10)).toEqual([
+      [[0, 8]],
+      [[8, 9]],
+      [[9, 10]],
+    ])
+    // overlapping spans share cells, also a short one inside a long one
+    expect(layoutBars([[[0, 1]], [[0.5, 0.51]]], 10)).toEqual([[[0, 10]], [[5, 6]]])
+    // no time: no cell
+    expect(layoutBars([[[0.5, 0.5]], []], 10)).toEqual([[[5, 5]], []])
   })
 
   it("is a log entry with the segments, drawn below its line by the console transport", () => {
@@ -313,7 +399,8 @@ describe("timing breakdown", () => {
     clock.until("bundle", 160) // earlier than the last checkpoint: nothing to wait for
     clock.until("render", 200)
     clock.until("finalize", 210)
-    expect(clock.totals()).toEqual({
+    const totals = clock.totals()
+    expect(totals).toEqual({
       bootstrap: 50,
       staticQueries: 0,
       queryWorkers: 0,
@@ -323,7 +410,27 @@ describe("timing breakdown", () => {
       postBuild: 0,
       finalize: 10,
     })
+    expect(Object.values(totals).reduce((a, b) => a + b, 0)).toBe(110)
     expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
+    expect(clock.segments().find((s) => s.key === "render")!.spans).toEqual([[70, 100]])
+  })
+
+  it("lets a segment begin alongside the previous one", () => {
+    const clock = new SegmentClock(0)
+    clock.until("queryWorkers", 10)
+    clock.until("pageQueries", 70)
+    // rendering began at 40, while the queries ran
+    clock.until("render", 80, 40)
+    // (never before the start)
+    clock.until("finalize", 90, -5)
+    const spans = Object.fromEntries(clock.segments().map((s) => [s.key, s.spans]))
+    expect(spans).toMatchObject({
+      queryWorkers: [[0, 10]],
+      pageQueries: [[10, 70]],
+      render: [[40, 80]],
+      finalize: [[0, 90]],
+    })
+    expect(clock.totals().render).toBe(40)
   })
 
   it("shows a rough average speed", () => {
@@ -365,13 +472,14 @@ describe("timing breakdown", () => {
         status: "1 query, 2/s, workers busy 0.900s in total",
       },
       {
+        // the whole time it ran, overlapping the queries
         text: "build static HTML for pages",
-        elapsed: 1,
+        elapsed: 1.2,
+        offset: 0.8,
         status:
-          "5 pages, 4.5/s, 2 unchanged, started 0.200s before the queries finished, workers busy 1.500s in total",
+          "5 pages, 4.5/s, 2 unchanged, 0.200s alongside the queries, 1.000s after them, workers busy 1.500s in total",
       },
     ])
-    expect(overlapping.reduce((sum, p) => sum + p.elapsed, 0)).toBeCloseTo(2)
     // the queries finished before the bundles: the wait is a part of its own
     const waiting = pipelineParts({
       ...base,
@@ -383,13 +491,28 @@ describe("timing breakdown", () => {
         renderJob: 2400,
       },
     })
-    expect(waiting.map((p) => [p.text, p.elapsed])).toEqual([
-      ["persist data for the query workers", 0.2],
-      ["start query workers", 0.3],
-      ["run page queries", 0.5],
-      ["wait for the JavaScript bundles", 0.4],
-      ["build static HTML for pages", 0.6],
+    expect(waiting.map((p) => [p.text, p.elapsed, p.offset])).toEqual([
+      ["persist data for the query workers", 0.2, undefined],
+      ["start query workers", 0.3, undefined],
+      ["run page queries", 0.5, undefined],
+      ["wait for the JavaScript bundles", 0.4, undefined],
+      ["build static HTML for pages", 0.6, 1.4],
     ])
+    // (no overlap: nothing about it in the status)
+    expect(waiting.at(-1)!.status).not.toContain("alongside")
+    // a first page recorded a little before the bundles arrived (clocks of the threads): the
+    // HTML still begins after the wait, so that only the queries overlap it
+    const early = pipelineParts({
+      ...base,
+      timings: {
+        ready: 1500,
+        query: span(1500, 2000, 900),
+        render: span(2390, 3000, 1000),
+        handled: 2000,
+        renderJob: 2400,
+      },
+    })
+    expect(early.at(-1)).toMatchObject({ elapsed: 0.6, offset: 1.4 })
   })
 })
 
