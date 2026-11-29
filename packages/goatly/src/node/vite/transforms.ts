@@ -15,6 +15,8 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
   if (extraction.error || extraction.tags.length === 0) return null
   const s = new MagicString(code)
   const imports = new Set<string>()
+  /** the static queries the module imports the results of: their hash and text as written */
+  const staticQueries: Array<{ hash: string; text: string }> = []
   let exportsPageQuery = false
   for (const tag of extraction.tags) {
     if (tag.kind === "page" && tag.exportName) exportsPageQuery = true
@@ -23,6 +25,7 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
     if (tag.kind === "static") {
       const local = `__goatly_sq_${tag.hash}`
       imports.add(`import ${local} from ${JSON.stringify(`${opts.virtualPrefix}${tag.hash}`)};`)
+      staticQueries.push({ hash: tag.hash, text: tag.text })
       s.overwrite(tag.start, tag.end, local)
     } else {
       s.overwrite(tag.start, tag.end, JSON.stringify(tag.hash))
@@ -33,6 +36,7 @@ export function transformGraphQLTags(code: string, id: string, opts: { virtualPr
     code: s.toString(),
     map: s.generateMap({ hires: "boundary", source: file }),
     exportsPageQuery,
+    staticQueries,
   }
 }
 

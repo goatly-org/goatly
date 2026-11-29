@@ -59,6 +59,8 @@ export interface BootstrapOptions {
   verbose?: boolean
   /** Do not run createPages & query extraction (used by tests) */
   skipPages?: boolean
+  /** another server owns the URLs goatly has no page for (see `ProgramState.hosted`) */
+  hosted?: boolean
 }
 
 export interface BootstrapResult {
@@ -312,7 +314,10 @@ async function initDataStore(
 
 async function loadSiteAndPlugins(
   directory: string,
-  options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
+  options: Pick<
+    BootstrapOptions,
+    "command" | "prefixPaths" | "host" | "port" | "verbose" | "hosted"
+  >,
   dirs: { cacheDir: string; publicDir: string },
   /** query workers: the main thread's resolved renderer (`null`: the built-in one) */
   renderer?: RendererDescriptor | null,
@@ -350,6 +355,7 @@ async function loadSiteAndPlugins(
       browserslist: [],
       publicDir,
       cacheDir,
+      hosted: !!options.hosted,
     },
   })
   activity.end()

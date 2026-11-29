@@ -58,14 +58,50 @@ export interface DevelopOptions {
    * shut it down on a signal: from that message on, anyone may stop the process.
    */
   onReady?: (server: DevServer) => void
+  /**
+   * Runs inside another dev server instead of listening on a port (see `node/host.ts`): the host
+   * passes the requests it does not answer itself to `DevServer.handle`.
+   */
+  embedded?: EmbeddedOptions
+}
+
+export interface EmbeddedOptions {
+  /**
+   * Path under which goatly's Vite dev server serves its modules and HMR socket, so they don't
+   * collide with the host's own Vite dev server at `/` (default: "/__goatly/").
+   */
+  base?: string
+  /**
+   * The host's HTTP server: goatly's HMR socket is attached to it, under `base`. Without it the
+   * socket listens on a port of its own (Vite's default for a server in middleware mode).
+   */
+  server?: http.Server
 }
 
 export interface DevServer {
-  server: http.Server
+  /** the HTTP server; undefined when embedded */
+  server: http.Server | undefined
   vite: ViteDevServer
   port: number
+  /**
+   * Answers a request like the dev server does: pages, page-data, GraphiQL, the files in public/
+   * and, under its base, Vite's modules. `next` is called for what goatly has nothing for – when
+   * embedded also for URLs without a page, unless the site has a 404 page.
+   */
+  handle(req: http.IncomingMessage, res: http.ServerResponse, next?: (err?: unknown) => void): void
+  /** whether a page (or client-only route) answers the URL's path – not the 404 page */
+  hasPage(pathname: string): boolean
+  /** calls `listener` after data, pages or queries changed and the browsers were told */
+  onDataUpdate(listener: () => void): () => void
   /** stops the server and persists nodes and caches */
   close(): Promise<void>
+}
+
+/** "/__goatly/" for "__goatly", "/__goatly" or "/__goatly/" */
+export function normalizeEmbeddedBase(base = "/__goatly/"): string {
+  const trimmed = base.replace(/^\/+|\/+$/g, "")
+  if (!trimmed) throw new Error('embedded.base must not be "/": the host serves its modules there')
+  return `/${trimmed}/`
 }
 
 /**
@@ -175,6 +211,8 @@ export async function develop(options: DevelopOptions) {
   const directory = path.resolve(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
+  const embedded = options.embedded
+  const embeddedBase = embedded ? normalizeEmbeddedBase(embedded.base) : undefined
   await bootstrap({
     directory,
     command: "develop",
@@ -182,6 +220,7 @@ export async function develop(options: DevelopOptions) {
     port,
     verbose: options.verbose,
     prefixPaths: options.prefixPaths,
+    hosted: !!embedded,
   })
   const { config } = store.getState()
   const devSSR = config.devSSR !== false
@@ -242,7 +281,8 @@ export async function develop(options: DevelopOptions) {
   }
   // ---- vite ---------------------------------------------------------------------------------
   const app = createApp()
-  const httpServer = http.createServer(app)
+  // (embedded: the host's server answers, and passes requests on to `handle`)
+  const httpServer = embedded ? undefined : http.createServer(app)
   const pluginCtx = {
     command: "develop" as const,
     buildHash: "develop",
@@ -281,7 +321,11 @@ export async function develop(options: DevelopOptions) {
       ]),
     ].map(slash),
   }
-  viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
+  // embedded: Vite's modules and its HMR socket under a base of their own – the host's Vite dev
+  // server has the same URLs (/@vite/client, /@fs/…, /src/…) at "/"
+  if (embeddedBase) viteConfig.base = embeddedBase
+  const hmrServer = embedded ? embedded.server : httpServer
+  viteConfig.server = { ...viteConfig.server, hmr: hmrServer ? { server: hmrServer } : true }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
   vite.environments.client.hot.on(
@@ -475,7 +519,21 @@ export async function develop(options: DevelopOptions) {
     if (own.startsWith(`${siteStatic}${path.sep}`) && fs.existsSync(own)) return next()
     servePublicFiles(req, res, next)
   })
-  app.use(vite.middlewares)
+  if (embeddedBase) {
+    // only what is under the base: in middleware mode Vite also answers URLs outside of it, which
+    // are the host's here
+    const underBase = embeddedBase.slice(0, -1)
+    app.use((req: any, res: any, next: any) => {
+      const url: string = req.url ?? ""
+      const pathname = url.split("?")[0]!
+      if (pathname !== underBase && !pathname.startsWith(embeddedBase)) return next()
+      vite.middlewares(req, res, (err?: unknown) => {
+        // (Vite's base middleware removed the base from the URL)
+        req.url = url
+        next(err)
+      })
+    })
+  } else app.use(vite.middlewares)
   app.use(servePublicFiles)
   app.use(async (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
@@ -495,6 +553,8 @@ export async function develop(options: DevelopOptions) {
       if (!page) {
         status = 404
         page = notFoundPage(pathname)
+        // (embedded: the host's 404 page, when the site has none)
+        if (!page && embedded) return next()
         if (!page) return res.status(404).type("html").send(dev404Html(pathname))
       }
       const { html } = await renderHtml(req.url ?? pathname, page, status)
@@ -510,12 +570,21 @@ export async function develop(options: DevelopOptions) {
   let activeSourcing = 0
   let refreshTimer: NodeJS.Timeout | undefined
   let queued = false
-  const notifyClients = () =>
+  const dataUpdateListeners = new Set<() => void>()
+  const notifyClients = () => {
     vite.environments.client.hot.send({
       type: "custom",
       event: "goatly:data-update",
       data: {},
     })
+    for (const listener of dataUpdateListeners) {
+      try {
+        listener()
+      } catch (e) {
+        reporter.error(e)
+      }
+    }
+  }
 
   async function refreshQueries() {
     extraction = (async () => {
@@ -748,38 +817,48 @@ export async function develop(options: DevelopOptions) {
   })
 
   // ---- listen ----------------------------------------------------------------------------------
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        httpServer.once("error", reject)
-        httpServer.listen(port, host, () => {
-          httpServer.off("error", reject)
-          resolve()
+  if (httpServer) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          httpServer.once("error", reject)
+          httpServer.listen(port, host, () => {
+            httpServer.off("error", reject)
+            resolve()
+          })
         })
-      })
-      break
-    } catch (e: any) {
-      if (e?.code !== "EADDRINUSE") throw e
-      reporter.warn(`Port ${port} is in use, trying ${port + 1}`)
-      port++
+        break
+      } catch (e: any) {
+        if (e?.code !== "EADDRINUSE") throw e
+        reporter.warn(`Port ${port} is in use, trying ${port + 1}`)
+        port++
+      }
     }
+    store.dispatch({ type: "SET_PROGRAM", payload: { port } })
   }
-  store.dispatch({ type: "SET_PROGRAM", payload: { port } })
   const url = localUrl(host, port)
   // (null in middleware mode: Vite DevTools builds links, e.g. its auth link, from it, else from
   // Vite's default port)
-  vite.resolvedUrls = { local: [url], network: [] }
+  if (httpServer) vite.resolvedUrls = { local: [url], network: [] }
   const devServer: DevServer = {
     server: httpServer,
     vite,
     port,
+    handle: (req, res, next) => app(req, res, next),
+    hasPage: (pathname) => !!findPageForPath(pathname),
+    onDataUpdate(listener) {
+      dataUpdateListeners.add(listener)
+      return () => dataUpdateListeners.delete(listener)
+    },
     async close() {
       await ssrRunner.close()
       await vite.close()
-      const closed = new Promise((r) => httpServer.close(r))
-      // (keep-alive connections of open browser tabs would keep the server open)
-      httpServer.closeAllConnections?.()
-      await closed
+      if (httpServer) {
+        const closed = new Promise((r) => httpServer.close(r))
+        // (keep-alive connections of open browser tabs would keep the server open)
+        httpServer.closeAllConnections?.()
+        await closed
+      }
       // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
       // settled state: nodes of a refresh still running would be restored half-transformed (not
       // kept: the next start reverts the session's plugin cache writes)
@@ -793,6 +872,13 @@ export async function develop(options: DevelopOptions) {
   }
   options.onReady?.(devServer)
   const viteVersion = (await import("vite")).version
+  if (embedded) {
+    // (the host prints where the site is)
+    reporter.info(
+      `development server ready on ${runtimeName} (Vite ${viteVersion}), embedded under ${embeddedBase}`,
+    )
+    return devServer
+  }
   reporter.log("")
   reporter.success(
     `You can now view your site in the browser:\n\n  ${url}\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  ${url}___graphql\n`,

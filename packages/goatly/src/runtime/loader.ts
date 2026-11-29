@@ -33,6 +33,19 @@ export interface PageResources {
 }
 
 const isDev = process.env.NODE_ENV !== "production"
+/**
+ * goatly runs inside another server (e.g. an Astro site, see @goatly/astro): a URL without
+ * page-data may be one of its pages, so it has no page here (`loadPage` resolves to null) and
+ * navigating to it loads the document – the host answers with its page, or with the 404 page.
+ */
+const isHosted = typeof __HOSTED__ !== "undefined" && __HOSTED__
+
+/**
+ * What a host puts where the page-data of one of its own pages would be (`{ "hostPage": true }`),
+ * so that asking for it is no failed request: the page is the host's.
+ */
+const isHostPage = (pageData: unknown): boolean =>
+  isHosted && !!pageData && (pageData as { hostPage?: unknown }).hostPage === true
 let componentLoaders: Record<string, () => Promise<any>> = components
 /** the 404 pages of site sections (gatsby-config `notFoundPages`), longest prefix first */
 let notFoundEntries = notFoundPages
@@ -289,8 +302,10 @@ class PageLoader {
   async loadPageDataJson(rawPath: string, signal?: AbortSignal): Promise<LoadedPageData> {
     const pagePath = findPath(rawPath)
     const pageData = await fetchJson<PageData>(createPageDataUrl(pagePath), signal)
+    if (isHostPage(pageData)) return { pageData: null, notFound: true }
     if (pageData) return { pageData, notFound: false }
     signal?.throwIfAborted()
+    if (isHosted) return { pageData: null, notFound: true }
     return { pageData: await this.notFoundPageData(rawPath, pagePath), notFound: true }
   }
 
