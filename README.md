@@ -234,7 +234,8 @@ index log entry (all live records and a new index when it compacts the file, and
 the index log gets long), with no required native dependency and the lowest peak PSS. When the
 cache has to travel to the next build, each store's single data file changes on every build, so
 (almost) the whole store is transferred: 485 MB with the logfile store and 591 MB with SQLite, and
-the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts) on top. The
+the plugin cache (`.cache/caches.sqlite`, about 1.9 GB with 100k posts before its values were
+compressed, about half of that since) on top. The
 [`"partitioned"` layout](#cachelayout-partitioned) below avoids that where the transfer works file by
 file. Like Gatsby,
 little-gatsby discards a `.cache` without `public` (it deletes the nodes and plugin caches): plugins

@@ -128,7 +128,11 @@ flowchart TD
   `elemMatch` on linked nodes) use a value index of the materialized values, instead of testing
   every node for each page. Sorts compare precomputed keys.
 - Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime).
+  LMDB cache, but built into the runtime). Values of 1 KB or more are stored zstd-compressed (the
+  runtime's own zstd, level 1) when that saves at least an eighth. With gatsby-transformer-remark
+  and 100k posts the plugin cache takes half the space (1.2 GB → 0.6 GB; long posts: a third),
+  and a cold build on Node about 7% longer (compressing every AST, 4 cores), within noise on Bun.
+  Sites whose plugins cache little (most CMS source plugins) store and pay about nothing.
 - **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
   it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
   calls and the values resolved for filters and sorts. The next build re-runs only queries whose
