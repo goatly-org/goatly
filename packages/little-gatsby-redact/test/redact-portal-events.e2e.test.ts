@@ -568,7 +568,7 @@ console.log(JSON.stringify({ patched, createPortal: typeof createPortal, createR
         createRoot: "function",
       })
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
   })
 })
@@ -589,7 +589,7 @@ describe("e2e: events in portals with Redact (little-gatsby's patch)", () => {
     })
   })
   afterAll(() => {
-    if (site) fs.rmSync(site, { recursive: true, force: true })
+    if (site) fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
   it("server-renders the page without the portals (like React)", () => {

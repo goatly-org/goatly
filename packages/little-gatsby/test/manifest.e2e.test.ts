@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * gatsby-plugin-manifest from npm, unchanged: the files it writes in onPostBootstrap, the head tags
@@ -55,7 +55,7 @@ describe("e2e: gatsby-plugin-manifest", () => {
       clean()
       build([], env)
     })
-    afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+    afterAll(() => removeDir(tmp))
 
     it("writes the manifest and the icons it generates from the source icon", () => {
       const m = manifest()
