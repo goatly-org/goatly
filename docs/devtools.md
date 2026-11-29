@@ -64,31 +64,27 @@ terminal:
 
 ## Overview
 
-![Overview: counts, the data file, files and types](images/devtools/datastore-overview.png)
+![Overview: counts, the segment files, files and types](images/devtools/datastore-overview.png)
 
 - **Store, Nodes, Types, Max counter**: which datastore the site uses, how many nodes and types it
   holds, and the highest `internal.counter`.
-- **Data file**: the bar splits the bytes written to the store's data file into **live** records
-  (the current version of each node) and **garbage** (older versions and deleted nodes, removed
-  when the store compacts the file).
-- **Pending writes**: node versions still in memory, not yet in the data file.
+- **Segment files**: each run writes its records to new `segment-*` files and its index changes to
+  new `index-log-<seq>-<snapshot>` files, and never changes the files of earlier runs. The bar
+  splits their total size into **live** records (the current version of each node) and **garbage**
+  (superseded records, deleted nodes and bytes a run wrote without persisting, removed when the
+  store compacts segments), next to the number of **Segments**.
+- **Pending writes**: node versions still in memory, not yet in a segment file.
 - **Changed since persist**, **Dirty**: what develop would save on exit. Develop saves the store
   when it stops, so until then the files on disk show the previous run.
-- **Log entries**, **Snapshot id**, **Data id**: the saved index (a snapshot plus a log of changes)
-  and the data file it belongs to.
+- **Log entries**, **Snapshot id**: the saved index (a snapshot plus a log of changes).
 - **Structures**: msgpack record shapes shared by all nodes (at most 8,160).
 - **Cache**: decoded nodes kept in memory, as of the last refresh.
 - **Files** and **Types**: the store's files with their role and size, and every type with its
   count. A type opens its nodes.
 
-With `cacheLayout: "partitioned"` the store is segmented: each run writes its records to new
-`segment-*` files and its index changes to new `index-log-<seq>-<snapshot>` files, and never changes
-the files of earlier runs. The section is then **Segment files**: their total size split into live
-records and garbage (superseded records, and bytes a run wrote without persisting), and the number
-of **Segments** instead of the data id. The files list marks segments the index no longer lists
-(`stale-segment`, removed by the next persist). Record offsets of a segmented store are positions in
-one address space across the segments; a node's **Record** names the segment file and the offset in
-it.
+The files list marks segments the index no longer lists (`stale-segment`, removed by the next
+persist). Record offsets are positions in one address space across the segments; a node's
+**Record** names the segment file and the offset in it.
 
 For a store other than the logfile store (the SQLite store or a custom one) the panel shows the
 counts, types and nodes, without the logfile-specific fields.
@@ -99,7 +95,7 @@ counts, types and nodes, without the logfile-specific fields.
 
 Pick a type, search ids, and filter by **pending** (a newer version is still in memory) or
 **written**. Each row shows the node's parent, its content digest, and the offset and size of its
-record in the data file. Pages hold up to 500 rows.
+record in the segment files. Pages hold up to 500 rows.
 
 ## Node detail
 
@@ -108,7 +104,7 @@ record in the data file. Pages hold up to 500 rows.
 - **Identity**: type, owner (the plugin that created it), the digest in the store's index next to
   the node's own `internal.contentDigest`, and the parent. A mismatch or a missing parent is
   marked.
-- **Record**: where the node is in the data file and its header (the lengths of the id, parent,
+- **Record**: which segment file holds the node, where in it, and its header (the lengths of the id, parent,
   digest and data).
 - **Children**: each child, marked when it is missing or names another parent.
 - **Value**: the node as a tree. It expands on demand and shows `Date`, `Map`, `Set`, `BigInt`,
@@ -231,16 +227,15 @@ saved nodes, and a check that every input file is byte-identical after each CLI 
 
 ## Words used in the panel
 
-| Word          | Meaning                                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| data file     | `data-<id>` in `.cache/data/logfile`: every node version, appended one after another                               |
-| record        | one node version in the data file: a 20-byte header, the id, parent and digest, then the node encoded with msgpack |
-| garbage       | records of older versions and deleted nodes, until the store compacts the file                                     |
-| segment       | `segment-<id>`: a data file of one run in the `"partitioned"` cache layout, never changed by later runs            |
-| index         | `index` (a snapshot) plus `index-log` (changes since): where each node's current record is                         |
-| persisted     | what the index describes; develop persists when it stops, a build at its end                                       |
-| pending write | a node version still in memory                                                                                     |
-| structures    | record shapes msgpack shares between nodes                                                                         |
+| Word          | Meaning                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------- |
+| segment       | `segment-<id>` in `.cache/data/logfile`: node versions one run appended, never changed by later runs           |
+| record        | one node version in a segment: a 20-byte header, the id, parent and digest, then the node encoded with msgpack |
+| garbage       | records of older versions and deleted nodes, until the store compacts their segments                           |
+| index         | `index` (a snapshot) plus `index-log` (changes since): where each node's current record is                     |
+| persisted     | what the index describes; develop persists when it stops, a build at its end                                   |
+| pending write | a node version still in memory                                                                                 |
+| structures    | record shapes msgpack shares between nodes                                                                     |
 
 ## Things to know
 

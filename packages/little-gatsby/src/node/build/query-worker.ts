@@ -4,7 +4,6 @@ import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
-import type { CacheLayout } from "../cache-layout"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
 import type { JobInput, JobPlugin } from "../actions/jobs"
@@ -26,8 +25,6 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
-  /** the main thread's cache layout */
-  cacheLayout?: CacheLayout
   /**
    * The heap budget (MB) of this worker, which its heap guard and the buffer's parking measure
    * against: on Bun, which has no heap limit per thread, and on Node when its share of the free
@@ -240,7 +237,6 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
-      cacheLayout: data.cacheLayout,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */

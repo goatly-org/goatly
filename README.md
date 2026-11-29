@@ -30,7 +30,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | `gatsby-config` / `gatsby-node` | CommonJS; TS/ESM only via workarounds (`.mjs`, compiled TS)                                                                                                                  | **TypeScript and ESM first-class** (`.ts`, `.mts`, `.tsx`, `.mjs`, `.js`, `.cjs`), incl. enums, extensionless imports, `__dirname`/`import.meta.dirname`                                                                                                    |
 | Plugins written in TypeScript   | Plugin's `gatsby-*` files must be published as compiled JS: plugin loader only looks for `.js`/`.mjs`/`.cjs`                                                                 | **Loaded from TypeScript sources**, also from npm (`node_modules`): `gatsby-config.ts`, `gatsby-node.ts`, `gatsby-ssr.tsx`, `gatsby-browser.ts`, `gatsby-worker.ts`, `.tsx` templates and JSX in `.js` files, in `build` and `develop`                      |
 | Runtime                         | Node.js (Bun only by running Node)                                                                                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                           |
-| Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default an append-only file read through the OS page cache; memory and SQLite stores                                                                                                                                          |
+| Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default append-only segment files read through the OS page cache; memory and SQLite stores                                                                                                                                    |
 | Plugin cache                    | LMDB                                                                                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                                                  |
 | CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                                         |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches                                                                      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                                      |
@@ -147,7 +147,7 @@ aliased automatically. For Node plugins, `require("gatsby/…")` is redirected b
 
 ```
 gatsby develop  [-H host] [-p port]     # dev server with SSR + HMR, GraphiQL at /___graphql
-gatsby build    [--prefix-paths] [--docker]  # static build into public/
+gatsby build    [--prefix-paths]        # static build into public/
 gatsby serve    [-p port]               # serve public/ (client-only routes + 404 pages)
 gatsby clean                            # delete .cache and public
 gatsby info     [--json]                # environment report for bug reports
@@ -160,11 +160,6 @@ the installed versions of React, Vite, TypeScript and the site's gatsby plugins 
 `package.json`, and the `LITTLE_GATSBY_*`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*` settings. It doesn't load gatsby-config, prints the home
 directory as `~` and leaves out `GATSBY_*` variables (they often hold API keys), so the report can be
 pasted into an issue. Unknown commands get a "did you mean" hint and unknown options a warning.
-
-`gatsby build --docker` builds with [`cacheLayout: "partitioned"`](#cachelayout-partitioned), the
-`.cache` layout for caches that travel between Docker builds, like `LITTLE_GATSBY_CACHE_LAYOUT=partitioned`
-(it takes precedence over both). Use it on every build of the site: a build without it uses the
-configured layout, and switching layouts starts with an empty cache.
 
 With Bun: `bun --bun gatsby build` (gatsby-config/gatsby-node are then loaded by Bun itself).
 
@@ -188,7 +183,6 @@ const config: GatsbyConfig = {
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
   prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
-  cacheLayout: "single", // "partitioned": for caches in Docker image layers (see "Incremental builds in Docker")
   reactCompiler: true, // React Compiler without Babel (Oxc's port, experimental; see "React Compiler")
 }
 export default config
@@ -505,9 +499,8 @@ Which one fits a site, compared by build times, memory and Docker builds:
 [Choosing a node datastore](docs/datastores.md). How the logfile store works:
 [Architecture: the logfile datastore](docs/architecture-logfile-datastore.md).
 
-Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
-`cacheSize` (decoded nodes per thread), `segmented` (immutable segment files instead of one data
-file, default: on with [`cacheLayout: "partitioned"`](#cachelayout-partitioned)).
+Options: `dir` (directory of the segment and index files, default `<cacheDir>/data/logfile`),
+`cacheSize` (decoded nodes per thread).
 
 `new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
 throw (experimental); [`little-gatsby-devtools`](packages/little-gatsby-devtools) uses it.
@@ -560,29 +553,13 @@ a run finds the plugin caches of an earlier run. Use a store that restores its n
 
 ### Incremental builds in Docker (buildx)
 
-Keep both `.cache` and `public` between builds, e.g. with BuildKit cache mounts (`RUN
+little-gatsby lays out `.cache` for caches that travel between builds as container image layers or
+are synced file by file: an incremental build writes what changed into new files. Keep both
+`.cache` and `public` between builds, e.g. with BuildKit cache mounts (`RUN
 --mount=type=cache,target=/app/.cache --mount=type=cache,target=/app/public …`, copying `public` out
 of the mount in the same `RUN`). Like Gatsby, little-gatsby discards a `.cache` without `public`, and
-it treats an empty `public` like a missing one. Which layout fits how `.cache` travels to the next
-build, with measurements: [Incremental builds in Docker](docs/docker.md).
-
-#### `cacheLayout: "partitioned"`
-
-The `"partitioned"` layout lays `.cache` out for caches that travel between builds file by file: an
-incremental build writes what changed into new files and rewrites only small manifests. Files of
-earlier builds are only read, and deleted when they are merged or compacted.
-
-```ts
-// gatsby-config.ts
-export default { cacheLayout: "partitioned" } // or LITTLE_GATSBY_CACHE_LAYOUT=partitioned
-```
-
-```bash
-gatsby build --docker   # the same for one build
-```
-
-`gatsby build --docker` takes precedence over the environment variable, which takes precedence over
-the option. Changing the layout starts with an empty cache (one cold build).
+it treats an empty `public` like a missing one. What each way of carrying `.cache` to the next build
+transfers, with measurements: [Incremental builds in Docker](docs/docker.md).
 
 ### Logging (pluggable reporter)
 

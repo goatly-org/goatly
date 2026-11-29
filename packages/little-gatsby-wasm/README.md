@@ -26,8 +26,8 @@ It does not depend on little-gatsby. little-gatsby lowers its GraphQL documents 
 ```ts
 import { attachData, createDataHost, loadDataModule } from "little-gatsby-wasm"
 
-// main thread: one shared memory, the store built from the logfile datastore's files: each holds
-// the record offsets [base, base + length), sorted by base (one data file: { base: 0, ... })
+// main thread: one shared memory, the store built from the logfile datastore's segment files: each
+// holds the record offsets [base, base + length), sorted by base
 const host = createDataHost({ module: loadDataModule()!, segments: [{ base, length, path }] })
 const { planIds } = host.build({ types, structures, plans })
 host.runBatch([{ planId: planIds[0], vars: JSON.stringify({ id }) }]) // → [{ status, data, n, c }]
@@ -40,14 +40,13 @@ data.detach() // before it exits; the main thread then calls host.releaseWorker(
 
 `createDataHost` opens every file read-only right away and keeps it open until `host.close()`;
 workers read through the same descriptors (`workerData()` carries them). A file deleted after the
-host was created (a compaction of the partitioned datastore) is still read through its descriptor
+host was created (a compaction of the datastore) is still read through its descriptor
 on Linux and macOS, and on Windows: libuv opens files with `FILE_SHARE_DELETE`, so the delete
 succeeds and the open handle keeps reading. On NTFS with Windows 10 1809+ or 11 (Node 22.22 / 24.11
 delete with POSIX semantics there) the name also goes at once, as on Linux; on FAT/exFAT, and
 possibly ReFS and network shares, it stays "delete pending" until the host closes the file. Reads
 from the main thread and the workers share one descriptor per file; on Windows such positional reads
-are serialized per handle (correct, possibly slower with many workers). `dataPath` instead of
-`segments` reads one file at its offsets, unbounded.
+are serialized per handle (correct, possibly slower with many workers).
 A read never crosses a segment: `lg_pread` is short at a segment's end, and the crate stops there.
 When `createDataHost` throws (a missing file, a module that does not match the loader, a refused
 memory reservation), it has closed the descriptors it opened. Addresses from the module are taken

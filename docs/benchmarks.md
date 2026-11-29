@@ -110,7 +110,7 @@ store existed (older code, on the same machine type: compare within this table):
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
 In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
-of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches.sqlite`)
+of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches-lsm`)
 9% (7% in a 20k-post profile). The stores keep nodes out of memory and pay with CPU when a query
 reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes.
 

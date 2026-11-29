@@ -11,8 +11,8 @@ Guides:
   bigger pages that reference each other, and the page queries alone.
 - [Choosing a node datastore](datastores.md): the logfile and SQLite stores compared, by build
   times, memory, store operations and Docker builds.
-- [Incremental builds in Docker](docker.md): cache mounts, and which `.cache` layout fits how the
-  cache travels between builds.
+- [Incremental builds in Docker](docker.md): what each way of carrying `.cache` to the next build
+  transfers, cache mounts, and measurements.
 
 Architecture:
 
@@ -24,8 +24,8 @@ Architecture:
   workers, bounded caches, out-of-memory retries, Bun, and the settings.
 - [The logfile datastore](architecture-logfile-datastore.md): how the default store encodes, reads,
   indexes, persists and compacts nodes.
-- [The partitioned cache layout](architecture-cache-layout.md): what `cacheLayout: "partitioned"`
-  changes in the node datastore, the plugin cache and the build state.
+- [The `.cache` layout](architecture-cache-layout.md): how the node datastore, the plugin cache and
+  the build state are laid out so incremental builds write only what changed.
 
 Decisions:
 

@@ -22,11 +22,9 @@ export type FileKind =
   | "logfile-data"
   | null
 
-const INDEX_MAGIC = "LGLOG"
-const LOG_MAGIC = "LGLOGD"
-/** a segmented store (the "partitioned" cache layout): its index and index log files */
-const SEGMENTED_INDEX_MAGIC = "LGSEG"
-const SEGMENTED_LOG_MAGIC = "LGSEGD"
+/** the logfile store's index and index log files */
+const INDEX_MAGIC = "LGSEG"
+const LOG_MAGIC = "LGSEGD"
 const SQLITE_MAGIC = "SQLite format 3\0"
 
 /** the first bytes of a file (fewer when it is shorter) */
@@ -47,14 +45,14 @@ const startsWith = (head: Buffer, magic: string | number[]) =>
     ? head.toString("latin1", 0, magic.length) === magic
     : magic.every((b, i) => head[i] === b))
 
-/** a data or segment file's name (core's `data-<id>`, `segment-<id>`: no dots) */
-const DATA_NAME = /^(data|segment)-[0-9a-z][0-9a-z-]*$/i
-const isDataName = (name: string) => /^(data|segment)-./.test(name)
-/** a segmented store's index log file: `index-log-<seq>-<snapshot id>` */
-const isLogName = (name: string) => name === "index-log" || /^index-log-\d+-[^.]+$/.test(name)
+/** a segment file's name (core's `segment-<id>`: no dots) */
+const DATA_NAME = /^segment-[0-9a-z][0-9a-z-]*$/i
+const isDataName = (name: string) => /^segment-./.test(name)
+/** an index log file: `index-log-<seq>-<snapshot id>` */
+const isLogName = (name: string) => /^index-log-\d+-[^.]+$/.test(name)
 
 /**
- * what a file is: a data file by its name (its first bytes are a record's length: anything,
+ * what a file is: a segment file by its name (its first bytes are a record's length: anything,
  * archive magic too), then by its magic bytes, then by its name
  */
 export function sniffFile(file: string): FileKind {
@@ -65,9 +63,8 @@ export function sniffFile(file: string): FileKind {
   if (startsWith(head, "PK\x03\x04") || startsWith(head, "PK\x05\x06")) return "zip"
   if (head.toString("latin1", 257, 262) === "ustar") return "tar"
   if (startsWith(head, SQLITE_MAGIC)) return "sqlite"
-  if (startsWith(head, LOG_MAGIC) || startsWith(head, SEGMENTED_LOG_MAGIC)) return "logfile-log"
-  if (startsWith(head, INDEX_MAGIC) || startsWith(head, SEGMENTED_INDEX_MAGIC))
-    return "logfile-index"
+  if (startsWith(head, LOG_MAGIC)) return "logfile-log"
+  if (startsWith(head, INDEX_MAGIC)) return "logfile-index"
   if (/\.(tgz|gz)$/i.test(name)) return "gzip"
   if (/\.zip$/i.test(name)) return "zip"
   if (/\.tar$/i.test(name)) return "tar"
@@ -108,8 +105,7 @@ function unreadable(file: string, error: unknown): OpenError {
 }
 
 /**
- * a logfile store directory: an index file, or data (or segment) files and an index log (never
- * persisted)
+ * a logfile store directory: an index file, or segment files and an index log (never persisted)
  */
 function logfileHit(dir: string) {
   let names: string[]
@@ -126,11 +122,7 @@ function logfileHit(dir: string) {
     } catch (error) {
       throw unreadable(index, error)
     }
-  const hasIndex =
-    !!head &&
-    (startsWith(head, INDEX_MAGIC) || startsWith(head, SEGMENTED_INDEX_MAGIC)) &&
-    !startsWith(head, LOG_MAGIC) &&
-    !startsWith(head, SEGMENTED_LOG_MAGIC)
+  const hasIndex = !!head && startsWith(head, INDEX_MAGIC) && !startsWith(head, LOG_MAGIC)
   const data = names.filter((n) => isDataName(n) && isFile(path.join(dir, n)))
   const logs = names.filter((n) => isLogName(n) && isFile(path.join(dir, n)))
   if (!hasIndex && !(data.length && logs.length)) return null
@@ -194,10 +186,10 @@ function resolveFile(file: string): StoreHit[] {
         `${file}: an archive (${kind}): the offline tools read a directory or store file: unpack it first (e.g. ${UNPACK[kind]} ${JSON.stringify(path.basename(file))}) and pass the folder`,
       )
     case "sqlite":
-      if (path.basename(file) === "caches.sqlite")
+      if (path.basename(path.dirname(file)) === "caches-lsm")
         throw new OpenError(
           "NOT_A_STORE",
-          `${file}: this is little-gatsby's plugin cache (caches.sqlite), not the node store`,
+          `${file}: this is little-gatsby's plugin cache (caches-lsm), not the node store`,
         )
       return [sqliteHit(file)!]
     case "logfile-index":
@@ -214,7 +206,7 @@ function resolveFile(file: string): StoreHit[] {
   }
   throw new OpenError(
     "NOT_A_STORE",
-    `${file}: not a logfile store file (index, index-log*, data-*, segment-*), a store directory, a .cache or a site`,
+    `${file}: not a logfile store file (index, index-log-*, segment-*), a store directory, a .cache or a site`,
   )
 }
 
@@ -246,7 +238,7 @@ function findInDirectory(dir: string): StoreHit[] {
     )
   throw new OpenError(
     "NOT_A_STORE",
-    `no logfile store found: looked for an index file (or data-* or segment-* and index-log files) in ${places.join(", ")}`,
+    `no logfile store found: looked for an index file (or segment-* and index-log-* files) in ${places.join(", ")}`,
   )
 }
 

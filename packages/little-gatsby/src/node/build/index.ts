@@ -32,14 +32,7 @@ import {
 import type { RendererOptions, RenderTask } from "./render-worker"
 import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import {
-  commitCacheRun,
-  finishCaches,
-  getCacheLayout,
-  getCacheRun,
-  openPluginCache,
-  releaseCaches,
-} from "../cache"
+import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
 import {
   createAdaptivePool,
   createQueryWorkers,
@@ -481,8 +474,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // not describe the output, a failed build would leave newer files behind that the next build
   // trusted. (With every path this build may write: a later successful build cleans up after it.)
   // Marked when output is about to change, not up front: a build that writes no page leaves the
-  // state as it is (in the single layout marking rewrites the whole file, hundreds of MB for large
-  // sites), and can keep it as it is in the end (see `keepState` below).
+  // state as it is, and can keep it as it is in the end (see `keepState` below).
   let htmlPending = false
   const markHtmlPending = () => {
     if (htmlPending) return
@@ -616,7 +608,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           )
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
-        // (the host's data file and shared memory are closed also when starting the workers fails)
+        // (the host's segment files and shared memory are closed also when starting the workers fails)
         try {
           const queryWorkers: QueryWorkers = (started = createQueryWorkers(
             count,
@@ -630,7 +622,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               sitePageNodes: withSitePages,
               // (the current run: a second pass logs under the run its persist started)
               cacheRun: getCacheRun(),
-              cacheLayout: getCacheLayout(),
             },
             {
               heap: workerPlan.heap,
@@ -991,16 +982,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   }
   /**
    * Whether the saved state still describes this build but for node digests no page depends on, so
-   * it is kept instead of written again (in the single layout hundreds of MB of JSON for large
-   * sites): no query ran, no page was rendered or removed, the pages, schema and renderer are the
+   * it is kept instead of written again: no query ran, no page was rendered or removed, the pages, schema and renderer are the
    * same, and the nodes are the restored ones the saved digests vouch for. Nodes still change in
    * such a build – SiteBuildMetadata's buildTime with every run, a source plugin's sync state –
-   * their digests are recorded with `writeNodeChanges` (a small patch in the single layout): the
+   * their digests are recorded with `writeNodeChanges` (the partitions they are in): the
    * next build reads exactly the state it would have read, a node changing back to a digest saved
    * before is not mistaken for unchanged.
    */
   const keepState = () => {
-    if (htmlPending || buildState.otherLayoutHtml()) return false
+    if (htmlPending) return false
     if (!previous || !previousQueries?.generation || !current.changed) return false
     if (dirty.length || queriesRecorded || previousQueries.schemaHash !== schemaHash) return false
     if (rendered || skipped !== pages.length || previous.ssrHash !== setup.ssrHash) return false

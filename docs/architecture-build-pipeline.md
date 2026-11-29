@@ -113,8 +113,8 @@ flowchart TD
   with variables).
 - **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
   [`little-gatsby-wasm`](../packages/little-gatsby-wasm)), in the query workers and in the main thread. The main
-  thread builds a sealed store of the fields the queries read, from the logfile datastore's data
-  file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
+  thread builds a sealed store of the fields the queries read, from the logfile datastore's
+  segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
   back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
   can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
   datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
@@ -127,8 +127,8 @@ flowchart TD
 - Filters on the values of resolvers (e.g. `author: { id: { eq: $id } }` on a `@link` field, or
   `elemMatch` on linked nodes) use a value index of the materialized values, instead of testing
   every node for each page. Sorts compare precomputed keys.
-- Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime). Values of 1 KB or more are stored zstd-compressed (the
+- Plugin caches live in SQLite files (one per build, merged in size tiers) shared by the main
+  process and all workers (like Gatsby's LMDB cache, but built into the runtime). Values of 1 KB or more are stored zstd-compressed (the
   runtime's own zstd, level 1) when that saves at least an eighth. With gatsby-transformer-remark
   and 100k posts the plugin cache takes half the space (1.2 GB → 0.6 GB; long posts: a third),
   and a cold build on Node about 7% longer (compressing every AST, 4 cores), within noise on Bun.

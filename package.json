@@ -7,7 +7,7 @@
     "dev": "pnpm --filter little-gatsby dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery typecheck"

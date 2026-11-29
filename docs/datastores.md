@@ -8,13 +8,13 @@ page compares them.
 
 ## How the stores differ
 
-|                   | logfile (default)                                       | [SQLite](../packages/little-gatsby-datastore-sqlite)          |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| Nodes live in     | an append-only file, read through the OS page cache     | a SQLite file                                                 |
-| Query workers     | load the index, read the same file                      | read the same file                                            |
-| Warm build start  | reads the index                                         | reads the index columns of every row (321 MB with 100k posts) |
-| Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
-| Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
+|                   | logfile (default)                                         | [SQLite](../packages/little-gatsby-datastore-sqlite)          |
+| ----------------- | --------------------------------------------------------- | ------------------------------------------------------------- |
+| Nodes live in     | append-only segment files, read through the OS page cache | a SQLite file                                                 |
+| Query workers     | load the index, read the same files                       | read the same file                                            |
+| Warm build start  | reads the index                                           | reads the index columns of every row (321 MB with 100k posts) |
+| Heap per thread   | an index of about 0.3 KB per node                         | an index of about 0.3 KB per node                             |
+| Native dependency | none required (msgpackr's prebuilt decoder is optional)   | – (built-in SQLite)                                           |
 
 In builds of 100,000 posts ([Large sites](benchmarks.md#large-sites-100k-pages)), the logfile store
 had the lowest peak memory in every build and the fastest warm builds. SQLite peaked at 21–38% more
@@ -45,18 +45,10 @@ SQLite in an LRU cache.
 
 ## In Docker builds
 
-What an incremental build reads and rewrites of the node datastore, with the 305k nodes of a
-100k-post build of the benchmark site and one changed node: the store is written once, then loaded
-in a new process, one node is changed and the store is persisted. "Changed files" is the size of
-the files that changed, which is what a new image layer (overlayfs copy-up) carries.
-
-| Datastore         | On disk | Read at load | Written per incremental build | Changed files (layer diff) |
-| ----------------- | ------: | -----------: | ----------------------------: | -------------------------: |
-| logfile (default) |  510 MB |        25 MB |                        < 1 MB |                     485 MB |
-
-With BuildKit cache mounts the logfile store loads only its 25 MB index. In the
-[`"partitioned"` cache layout](../README.md#cachelayout-partitioned), only the logfile store writes
-new files per build: the SQLite store keeps its nodes in one database file in either layout. More in
+The logfile store writes new segment files and index logs per build, so a build's image layer or
+file-level sync carries about what changed. The [SQLite datastore](../packages/little-gatsby-datastore-sqlite) keeps its nodes in one database file
+that changes on every build (591 MB per layer with 100k posts): use the default logfile store when
+`.cache` travels as layers or is synced. More in
 [Incremental builds in Docker](docker.md).
 
 ## More

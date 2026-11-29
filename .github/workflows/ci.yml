@@ -6,6 +6,21 @@ on:
   pull_request:
 
 jobs:
+  # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm fmt:check
+
   test:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
@@ -39,8 +54,6 @@ jobs:
           workspaces: packages/little-gatsby-wasm/crate
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm fmt:check
       - run: pnpm test
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
