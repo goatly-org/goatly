@@ -2,15 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import {
-  chromium,
-  newPage,
-  pipeStdio,
-  removeDir,
-  sendSignal,
-  stopProcess,
-  waitForOutput,
-} from "./e2e-helpers"
+import { chromium, newPage, pipeStdio, sendSignal, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
 const bin = path.resolve(import.meta.dirname, "../bin/little-gatsby.js")
@@ -629,7 +621,7 @@ describe("e2e: kitchen sink in develop", () => {
       const html = await (await get("/about", "text/html")).text()
       expect(html).toContain('<p id="greeting">hi from cjs</p>')
     } finally {
-      removeDir(dir)
+      fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(path.join(site, "public/page-data/develop-test"), { recursive: true, force: true })
     }
   })

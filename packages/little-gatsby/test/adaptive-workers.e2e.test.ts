@@ -3,7 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { removeDir } from "./e2e-helpers"
 
 /**
  * The adaptive pool of query workers: their number and budgets follow the free memory. The memory
@@ -70,7 +69,7 @@ function createSite(): string {
   return dir
 }
 afterAll(() => {
-  for (const dir of sites) removeDir(dir)
+  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
 })
 
 function cleanEnv(): NodeJS.ProcessEnv {

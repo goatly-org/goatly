@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * React Compiler (Oxc's port, `oxc-transform-react`) on sites: enabled in gatsby-config, through
@@ -119,7 +119,7 @@ async function serveAndClick(dir: string, port: number) {
 }
 
 afterAll(() => {
-  for (const dir of sites) removeDir(dir)
+  for (const dir of sites) fs.rmSync(dir, { recursive: true, force: true })
 })
 
 describe("e2e: React Compiler (Oxc)", () => {

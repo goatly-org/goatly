@@ -4,7 +4,6 @@ import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, describe, expect, it } from "vitest"
-import { removeDir } from "./e2e-helpers"
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 
@@ -40,7 +39,7 @@ export const onPostBootstrap = ({ getNodesByType }) =>
 
 describe("e2e: bootstrap order", () => {
   const site = fs.mkdtempSync(path.join(os.tmpdir(), "lg-bootstrap-order-"))
-  afterAll(() => removeDir(site))
+  afterAll(() => fs.rmSync(site, { recursive: true, force: true }))
 
   it("runs createSchemaCustomization before sourceNodes, like Gatsby", () => {
     fs.writeFileSync(

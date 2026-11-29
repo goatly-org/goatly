@@ -359,7 +359,7 @@ describe("effect order with Redact (little-gatsby's patch)", () => {
       })
     })
     afterAll(() => {
-      if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      if (dir) fs.rmSync(dir, { recursive: true, force: true })
     })
 
     it("server-renders the page (effects do not run on the server)", () => {

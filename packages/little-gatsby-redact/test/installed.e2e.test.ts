@@ -78,7 +78,7 @@ beforeAll(() => {
   bin = path.join(dir, "node_modules/gatsby/bin/little-gatsby.js")
 })
 afterAll(() => {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 describe("e2e: build with little-gatsby-redact installed in node_modules", () => {

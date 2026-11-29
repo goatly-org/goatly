@@ -3,7 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeDir } from "./e2e-helpers"
 
 /**
  * Plugins keep per-page state in module scope between rendering a page and its `onRenderBody`:
@@ -82,7 +81,7 @@ describe("e2e: build renders one page at a time", () => {
       env: { ...process.env, LITTLE_GATSBY_SILENT: "1" },
     })
   })
-  afterAll(() => removeDir(dir))
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
   it("onRenderBody sees the state its own page's render left in module scope", () => {
     for (let i = 1; i <= COUNT; i++) {

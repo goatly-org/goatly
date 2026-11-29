@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import { stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * POST /__refresh in develop runs createSchemaCustomization again (on a cleared customization)
@@ -88,7 +88,7 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
   })
   afterAll(async () => {
     await stopProcess(child)
-    if (dir) removeDir(dir)
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it("applies changed type definitions, also when no node changed", async () => {

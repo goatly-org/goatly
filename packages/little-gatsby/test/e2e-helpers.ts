@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import { createRequire } from "node:module"
 import type { ChildProcess, StdioOptions } from "node:child_process"
 
@@ -69,14 +68,4 @@ export async function newPage(browser: any, options: { warnings?: boolean } = {}
   })
   page.on("pageerror", (e: Error) => errors.push(String(e)))
   return { page, errors }
-}
-
-/**
- * Removes a test site. On Windows a directory can't be removed while the handles of a process
- * that just exited (a build, develop or serve) are still being released, or while something else
- * (antivirus, the search indexer) briefly holds a file: rmSync retries EPERM, EBUSY and ENOTEMPTY
- * then (about 5 s at most).
- */
-export function removeDir(dir: string) {
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }

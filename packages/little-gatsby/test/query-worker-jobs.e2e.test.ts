@@ -3,7 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeDir } from "./e2e-helpers"
 
 /**
  * Jobs (createJobV2) that resolvers create in query workers run in the main thread, like Gatsby's
@@ -129,7 +128,7 @@ describe("e2e: jobs of query workers run in the main thread", () => {
     output = build(dir)
   }, 120_000)
   afterAll(() => {
-    if (dir) removeDir(dir)
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it("runs a job that pages in several workers create once", () => {
@@ -160,7 +159,7 @@ describe("e2e: jobs of query workers run in the main thread", () => {
 describe("e2e: a job of a plugin without a gatsby-worker in a query worker", () => {
   let dir: string
   afterAll(() => {
-    if (dir) removeDir(dir)
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   })
 
   // (not awaited, like gatsby-plugin-sharp's jobs: the rejection fails the build, as without workers)

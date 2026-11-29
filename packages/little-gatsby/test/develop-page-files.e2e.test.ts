@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeDir, stopProcess, waitForOutput } from "./e2e-helpers"
+import { stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * Page files added or removed while `gatsby develop` runs. Develop then runs createPagesStatefully
@@ -102,7 +102,7 @@ describe("e2e: develop with page files added and removed", () => {
   })
   afterAll(async () => {
     await stopProcess(child)
-    removeDir(dir)
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   const others = {

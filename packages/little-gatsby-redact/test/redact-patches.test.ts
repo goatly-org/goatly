@@ -23,7 +23,7 @@ const hasBun = spawnSync("bun", ["--version"]).status === 0
 const patchedFiles = [...new Set(REDACT_PATCHES.map((p) => p.file))]
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-redact-patches-"))
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
 /**
  * renders with Redact through `react`/`react-dom/server`, after loading the Redact renderer for the

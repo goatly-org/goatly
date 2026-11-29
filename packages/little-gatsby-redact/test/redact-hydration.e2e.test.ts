@@ -260,7 +260,7 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
       env: { ...process.env, LITTLE_GATSBY_SILENT: "1" },
     })
   })
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
   it("server-renders the server's values", () => {
     const html = read("hydration-kept/index.html")

@@ -105,7 +105,7 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
   })
   afterAll(async () => {
     await stop()
-    fs.rmSync(site, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    fs.rmSync(site, { recursive: true, force: true })
   })
 
   it("serves DevTools, the panel and its connection descriptor", async () => {
