@@ -20,7 +20,7 @@ import { patches } from "../src/redact-patches/portal-events"
 import { redactFiles } from "../src/specifiers"
 
 /**
- * Events inside createPortal content propagate through the React tree with goatly-redact's
+ * Events inside createPortal content propagate through the React tree with @goatly/redact's
  * patch of Redact (src/redact-patches/portal-events.ts), like React's synthetic events: to the
  * portal's React ancestors (capture and bubbling, stopPropagation, onFocus/onBlur, keyboard), not
  * to DOM ancestors of the container that are not React ancestors, and onMouseEnter/onMouseLeave

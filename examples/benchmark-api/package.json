@@ -11,8 +11,8 @@
     "serve": "gatsby serve"
   },
   "dependencies": {
+    "@goatly/datastore-sqlite": "workspace:*",
     "gatsby": "workspace:goatly@*",
-    "goatly-datastore-sqlite": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

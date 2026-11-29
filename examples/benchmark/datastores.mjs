@@ -32,7 +32,7 @@ async function createStore(name, cacheDir) {
     case "logfile":
       return new (await core("logfile/index.js")).LogFileDataStore({ cacheDir })
     case "sqlite":
-      return new (await import("goatly-datastore-sqlite")).SqliteDataStore({ cacheDir })
+      return new (await import("@goatly/datastore-sqlite")).SqliteDataStore({ cacheDir })
   }
   throw new Error(`unknown datastore ${name}`)
 }

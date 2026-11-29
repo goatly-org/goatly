@@ -30,7 +30,7 @@ export interface RedactRendererDescriptor {
  *
  * ```ts
  * // gatsby-config.ts
- * import { redact } from "goatly-redact"
+ * import { redact } from "@goatly/redact"
  * export default { renderer: redact() }
  * ```
  */

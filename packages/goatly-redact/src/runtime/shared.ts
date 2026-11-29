@@ -6,14 +6,14 @@ import type { HeadMode } from "goatly/node"
  * so its `<title>`/`<meta>`/`<link>` stay in its markup) into `<head>`, with `data-gatsby-head`
  * markers, and in the browser it is rendered into a detached element through a portal and synced
  * into `document.head`. `<title>`, `<meta>` and `<link>` rendered by components elsewhere go into
- * `<head>` like with React 19 (goatly-redact's patch of Redact, see
+ * `<head>` like with React 19 (@goatly/redact's patch of Redact, see
  * redact-patches/document-metadata.ts) – except inside a portal, so the Head export's elements stay
  * in its container.
  */
 export const headMode: HeadMode = "portal"
 
 /**
- * The text of a `<script>`/`<style>` as Redact's server writes it, with goatly-redact's
+ * The text of a `<script>`/`<style>` as Redact's server writes it, with @goatly/redact's
  * patch of `escapeScript` (see redact-patches.ts): `</script` and `</style` escaped (`<\/script`),
  * and `<!--` escaped (`<\!--`) only in text that also has a `<script`, where it would change how
  * the HTML parser reads the rest. goatly writes the `Head` export's script and style text in

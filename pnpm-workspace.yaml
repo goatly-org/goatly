@@ -6,7 +6,7 @@ packages:
   - examples/*
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
-# "gatsby" is goatly 0.1.0.
+# "gatsby" is goatly 0.1.1.
 peerDependencyRules:
   allowAny:
     - gatsby

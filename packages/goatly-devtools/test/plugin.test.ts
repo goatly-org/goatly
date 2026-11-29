@@ -125,7 +125,7 @@ describe("datastoreInspector (the Vite plugin)", () => {
     expect(definition).toMatchObject({
       id: ID,
       name: "Datastore",
-      packageName: "goatly-devtools",
+      packageName: "@goatly/devtools",
       capabilities: { build: false },
     })
     expect(definition.icon).toMatch(/^data:image\/svg\+xml,/)

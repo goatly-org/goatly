@@ -1,5 +1,5 @@
 /**
- * Lowers a page query to the plan IR of the WASM data side (goatly-wasm, see its crate's
+ * Lowers a page query to the plan IR of the WASM data side (@goatly/wasm, see its crate's
  * README): the fields are collected like the query executor collects them (`collectFields`), each
  * field is classified by its resolver (`resolverKinds`), and everything the WASM side does not
  * reproduce exactly makes the whole query unsupported – it then runs in JS.
@@ -50,7 +50,7 @@ import { GraphQLDate, compileFormatTokens, dateFormatLocale } from "../schema/da
 import { defaultFieldResolver } from "../schema/extensions"
 import { normalizeSort } from "../schema/query-engine"
 import { resolverKinds, type ResolverKind } from "../schema/resolver-kinds"
-import type { Arg, ConnectionSel, Filter, Op, PlanIR, Sel, Shape } from "goatly-wasm"
+import type { Arg, ConnectionSel, Filter, Op, PlanIR, Sel, Shape } from "@goatly/wasm"
 
 export type Lowered = { ir: PlanIR; vars: string[] } | { unsupported: string }
 

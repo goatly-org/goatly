@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Reserves the npm names of the packages in packages/* with an empty placeholder, 0.0.0, published
-// through npm trusted publishing (OIDC, no npm token) by .github/workflows/publish.yml.
+// Puts the packages in packages/* on npm as an empty placeholder, 0.1.0, published through npm
+// trusted publishing (OIDC, no npm token) by .github/workflows/publish.yml: that reserves the name
+// goatly, and sets up trusted publishing for the @goatly/* packages before their first release
+// (only members of the npm organization goatly can publish in the @goatly scope).
 //
 //   node scripts/npm-reserve.mjs bootstrap [--dry-run]   once, on a maintainer's machine
 //   node scripts/npm-reserve.mjs publish [--dry-run]     the Publish workflow
@@ -9,7 +11,7 @@
 // package can't come from the workflow. `bootstrap` publishes 0.0.0-bootstrap (dist-tag
 // "bootstrap") of each package that isn't on npm yet with your npm login, then makes the package
 // trust publish.yml (`npm trust github`: npm 11.15.0 or later, 2FA enabled on the npm account).
-// `publish` then publishes 0.0.0 of each package that doesn't have it. Run the workflow within 2
+// `publish` then publishes 0.1.0 of each package that doesn't have it. Run the workflow within 2
 // days of the bootstrap: npm expires a trusted publisher that hasn't published by then.
 import fs from "node:fs"
 import os from "node:os"
@@ -20,7 +22,7 @@ const root = path.join(import.meta.dirname, "..")
 const registry = "https://registry.npmjs.org"
 const repository = "goatly-org/goatly"
 const workflow = "publish.yml"
-const version = "0.0.0"
+const version = "0.1.0"
 const bootstrapVersion = "0.0.0-bootstrap"
 const bootstrapTag = "bootstrap"
 
@@ -82,21 +84,35 @@ function publishPlaceholder(manifest, placeholderVersion, args) {
   if (!manifest.repository?.url?.includes(`github.com/${repository}`)) {
     throw new Error(`${manifest.name}: repository.url in its package.json must be ${repository}`)
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-reserve-"))
+  // npm never takes a version twice: the placeholder can't have the version of the first release
+  if (manifest.version === placeholderVersion) {
+    throw new Error(
+      `${manifest.name}: its package.json is at ${placeholderVersion}, the placeholder's version`,
+    )
+  }
+  // scoped packages are private unless published with access public
+  const access = manifest.publishConfig?.access
+  if (manifest.name.startsWith("@") && access !== "public") {
+    throw new Error(
+      `${manifest.name}: its package.json needs "publishConfig": { "access": "public" }`,
+    )
+  }
   const pkg = {
     name: manifest.name,
     version: placeholderVersion,
-    description: `Placeholder that reserves the name ${manifest.name} for goatly (no code yet)`,
+    description: `Placeholder: ${manifest.name} (goatly) has no release yet`,
     license: manifest.license,
     repository: manifest.repository,
+    ...(access && { publishConfig: { access } }),
   }
-  fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`)
-  fs.writeFileSync(
-    path.join(dir, "README.md"),
-    `# ${manifest.name}\n\nThis version is an empty placeholder that reserves the name ${manifest.name} for goatly. It has no code.\n`,
-  )
-  fs.copyFileSync(path.join(root, "LICENSE"), path.join(dir, "LICENSE"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-reserve-"))
   try {
+    fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`)
+    fs.writeFileSync(
+      path.join(dir, "README.md"),
+      `# ${manifest.name}\n\nThis version is an empty placeholder: it has no code. ${manifest.name} is part of goatly and has no release yet.\n`,
+    )
+    fs.copyFileSync(path.join(root, "LICENSE"), path.join(dir, "LICENSE"))
     return npm(["publish", ...args, ...(dryRun ? ["--dry-run"] : [])], { cwd: dir })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

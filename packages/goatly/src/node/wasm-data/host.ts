@@ -1,6 +1,6 @@
 /**
  * The WASM data side of the page queries (docs/architecture-wasm-data.md): page queries run in
- * goatly-data.wasm (the package goatly-wasm) – in the query workers and in the main thread –
+ * goatly-data.wasm (the package @goatly/wasm) – in the query workers and in the main thread –
  * and in JS where it can't run them.
  *
  * Per build (or per run of query workers): the page queries are lowered to plans (lower.ts); the
@@ -27,7 +27,7 @@ import type {
   DataWorkerData,
   PlanIR,
   StoreType,
-} from "goatly-wasm"
+} from "@goatly/wasm"
 import type { GraphQLSchema } from "../gql"
 import { preparedDocument } from "../query/graphql-runner"
 import { reporter } from "../reporter"
@@ -45,7 +45,7 @@ import {
   sameResult,
 } from "./runner"
 
-type Lib = typeof import("goatly-wasm")
+type Lib = typeof import("@goatly/wasm")
 
 export type WasmDataMode = "on" | "off" | "verify"
 
@@ -70,10 +70,10 @@ function loadRuntime(env: NodeJS.ProcessEnv): Promise<Runtime> {
     runtime = (async (): Promise<Runtime> => {
       let lib: Lib
       try {
-        lib = await import("goatly-wasm")
+        lib = await import("@goatly/wasm")
       } catch (e) {
         return {
-          unavailable: `the package goatly-wasm could not be loaded (${(e as Error)?.message ?? e})`,
+          unavailable: `the package @goatly/wasm could not be loaded (${(e as Error)?.message ?? e})`,
           warn: true,
         }
       }
@@ -84,7 +84,7 @@ function loadRuntime(env: NodeJS.ProcessEnv): Promise<Runtime> {
         const module = lib.loadDataModule(file)
         if (!module)
           return {
-            unavailable: `${file} is missing (it is built with Rust: pnpm --filter goatly-wasm build)`,
+            unavailable: `${file} is missing (it is built with Rust: pnpm --filter @goatly/wasm build)`,
             warn: true,
           }
         return { lib, module }

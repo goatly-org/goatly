@@ -1,4 +1,4 @@
-# goatly-datastore-sqlite
+# @goatly/datastore-sqlite
 
 A disk-backed, lazy node datastore for [goatly](../goatly) on the runtime's built-in
 SQLite. Like the built-in logfile store (the default), it keeps nodes out of the build's memory and
@@ -6,7 +6,7 @@ reads them on demand, which matters for sites with 100k+ pages.
 
 ```ts
 // gatsby-config.ts
-import { sqliteDataStore } from "goatly-datastore-sqlite"
+import { sqliteDataStore } from "@goatly/datastore-sqlite"
 
 export default {
   datastore: sqliteDataStore(),

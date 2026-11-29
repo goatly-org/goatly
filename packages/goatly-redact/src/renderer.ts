@@ -36,7 +36,7 @@ function redactVersion(entry: string): string {
  * The renderer `redact()` names in gatsby-config: TanStack Redact instead of react-dom, on the
  * server (SSR bundle, dev SSR, the Node code that imports React) and in the browser.
  * - Vite: Redact's own plugin for the browser bundle, React specifiers resolved to Redact for the
- *   server, goatly-redact's patches of Redact (see vite.ts)
+ *   server, @goatly/redact's patches of Redact (see vite.ts)
  * - Node hooks: React specifiers resolve to Redact (on Bun as modules), and Redact's files get the
  *   patches when Node or Bun loads them (dev SSR, dependencies the SSR bundle leaves external)
  * - runtime: the `Head` export in portal mode (runtime/shared.ts), rendering with Redact's server

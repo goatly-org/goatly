@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Packr } from "msgpackr"
-import type { BatchPage, BatchResult, DataHost, PlanIR } from "goatly-wasm"
+import type { BatchPage, BatchResult, DataHost, PlanIR } from "@goatly/wasm"
 import * as actions from "../src/node/actions"
 import { serializeDependencies } from "../src/node/build/incremental"
 import { NODE_CODEC } from "../src/node/datastore/codec"
@@ -34,7 +34,7 @@ import { GATE_CALL, GATE_STOPPED, resultJsonOf } from "../src/node/wasm-data/run
  * closed makes no call).
  *
  * `GOATLY_DATA_WRITE_FIXTURES=1` writes the Rust tests' fixtures instead (crate/tests/fixtures of
- * goatly-wasm, from a site of 40 posts): values.json, msgpackr-encoded node values and what
+ * @goatly/wasm, from a site of 40 posts): values.json, msgpackr-encoded node values and what
  * msgpackr decodes them to, and site/, the store, the plans and every page's expected result.
  */
 
@@ -398,14 +398,14 @@ const fixturePlans = (): Array<{ name: string; ir: PlanIR; ok: boolean }> =>
 describe.skipIf(!ready && !process.env.CI)(
   "goatly-data.wasm parity with the JS query engine",
   () => {
-    let lib: typeof import("goatly-wasm")
+    let lib: typeof import("@goatly/wasm")
     let ds: LogFileDataStore
     const pages = pagesOf()
     const want: Expected[] = []
     const irs: Record<string, PlanIR> = {}
 
     beforeAll(async () => {
-      lib = await import("goatly-wasm")
+      lib = await import("@goatly/wasm")
       await source()
       ;({ ds } = await setup())
       if (!(await ds.load())) throw new Error("could not load the store")
@@ -727,7 +727,7 @@ async function runInWorker(host: DataHost, pages: BatchPage[], detach: boolean, 
 
 /** crate/tests/fixtures/site: the Rust site test's inputs */
 function writeSiteFixture(
-  lib: typeof import("goatly-wasm"),
+  lib: typeof import("@goatly/wasm"),
   image: NonNullable<ReturnType<LogFileDataStore["persistedImage"]>>,
   plans: PlanIR[],
   planNames: string[],

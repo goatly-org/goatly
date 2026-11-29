@@ -1,5 +1,5 @@
 /**
- * goatly-wasm: goatly-data.wasm, the Rust side of goatly's page queries, and its
+ * @goatly/wasm: goatly-data.wasm, the Rust side of goatly's page queries, and its
  * loader. See README.md.
  */
 export {

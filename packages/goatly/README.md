@@ -13,7 +13,7 @@ through Vite and hydrated.
 
 Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
 them instead, opt-in and experimental, with
-[`goatly-redact`](../goatly-redact): smaller browser bundles and faster hydration.
+[`@goatly/redact`](../goatly-redact): smaller browser bundles and faster hydration.
 
 ```bash
 # in an existing Gatsby site: install goatly under the name "gatsby"
@@ -89,7 +89,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.1.0",
+    "gatsby": "npm:goatly@^0.1.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -102,7 +102,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.1.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.1.1) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -129,7 +129,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.1.0`.
+`yarn add gatsby@npm:goatly@^0.1.1`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](../../examples/blog).)
 
@@ -179,7 +179,7 @@ const config: GatsbyConfig = {
   inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
   devSSR: true, // server-render in develop
-  renderer: undefined, // react-dom 18/19 (default); e.g. redact() from goatly-redact (experimental)
+  renderer: undefined, // react-dom 18/19 (default); e.g. redact() from @goatly/redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
   prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
@@ -193,7 +193,7 @@ returns a partial config that gets merged.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
-[`goatly-redact`](../goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
+[`@goatly/redact`](../goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
 `RendererClient`, … in `goatly/node`) is experimental and may change between versions.
 
 ### Link prefetching
@@ -486,7 +486,7 @@ prebuilt decoder when it is installed), Node.js and Bun.
 ```ts
 // gatsby-config.ts
 import { logFileDataStore } from "gatsby/node"
-import { sqliteDataStore } from "goatly-datastore-sqlite"
+import { sqliteDataStore } from "@goatly/datastore-sqlite"
 
 export default {
   datastore: logFileDataStore({ cacheSize: 20_000 }), // the default, with options
@@ -503,7 +503,7 @@ Options: `dir` (directory of the segment and index files, default `<cacheDir>/da
 `cacheSize` (decoded nodes per thread).
 
 `new LogFileDataStore({ dir, readonly: true })` opens a store without changing its files, and writes
-throw (experimental); [`goatly-devtools`](../goatly-devtools) uses it.
+throw (experimental); [`@goatly/devtools`](../goatly-devtools) uses it.
 
 **Every store gives a node the same values.** The logfile and SQLite stores take a
 node's values when it is set (`createNode`, `createNodeField`, …), with the same msgpackr codec
@@ -821,11 +821,11 @@ again. More in [`docs/`](../../docs/README.md).
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/goatly`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
-  [`goatly-datastore-sqlite`](../goatly-datastore-sqlite),
-  [`goatly-wasm`](../goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
+  [`@goatly/datastore-sqlite`](../goatly-datastore-sqlite),
+  [`@goatly/wasm`](../goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
   queries, and its loader),
-  [`goatly-redact`](../goatly-redact) (TanStack Redact as the renderer),
-  [`goatly-devtools`](../goatly-devtools) (a Vite DevTools panel that shows
+  [`@goatly/redact`](../goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](../../docs/devtools.md)),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
@@ -847,7 +847,7 @@ cd examples/blog && pnpm develop
 
 `pnpm build` compiles `goatly-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
 are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
-every page query in JS (CI requires them). The published `goatly-wasm` package contains the
+every page query in JS (CI requires them). The published `@goatly/wasm` package contains the
 compiled module.
 
 ## License
