@@ -156,61 +156,11 @@ How the stores differ ([Node datastore](#node-datastore) shows how to choose one
 | Heap per thread   | an index of about 0.3 KB per node                       | an index of about 0.3 KB per node                             |
 | Native dependency | none required (msgpackr's prebuilt decoder is optional) | – (built-in SQLite)                                           |
 
-Memory at these sizes:
-
-- The CLI raises the main thread's V8 heap limit (about 2 GB by default) to 75% of the machine's
-  memory. `LITTLE_GATSBY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
-- The number of query workers depends on the free memory: each one needs about 512 MB when its
-  page queries run in JS (a custom store that is not shared between threads: about 1.25 × the main
-  thread's heap plus 256 MB); when they run in WASM, 256 MB to start with, then what the workers
-  report once the bundles are built (1.25 × the recent peak of a worker's heap and WASM memory,
-  plus 32 MB – about 75–135 MB for 20k–100k posts; on Bun 1.7 × plus 64 MB, at least 256 MB). If the configured number doesn't fit, the build uses fewer workers and says
-  so.
-- Worker threads (query workers and render workers) get an equal share of the free memory among
-  them and the main thread as their heap limit, never less than Node's default (half the memory,
-  up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
-  limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
-  `NODE_OPTIONS` or the node arguments, or `LITTLE_GATSBY_HEAP_LIMIT=<MB>`) applies to every worker
-  too, as in plain Node.
-  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>` sets the workers' limit alone.
-- Builds limit V8's heap growth (`LITTLE_GATSBY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
-  default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
-  2 GB or more grow to about 4× its live size before collecting.
-- Until the bundles are built, query workers only run page queries (pages whose query result is
-  still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
-  quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
-  query batches are small, later ones follow the size of the results, and pages are rendered in
-  chunks of at most 64 pages or 8 million characters of page data.
-- A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
-  nodes) and collects garbage.
-- A worker that runs out of memory is replaced and the pages it held are built again, those it was
-  building in smaller batches, the third time alone. The replacement gets twice the heap limit, then
-  the main thread's, unless you set one. A page that runs out of memory alone on its third try fails
-  the build with an error that names it. When no query worker can be started any more, the main
-  thread builds the rest.
-- One allocation that doesn't fit (e.g. a huge string) aborts the whole process instead ("FATAL
-  ERROR … JavaScript heap out of memory"): raise the limit of the thread that ran out
-  (`LITTLE_GATSBY_HEAP_LIMIT` for the main thread, `LITTLE_GATSBY_WORKER_HEAP_MB` for workers), or
-  build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
-  `LITTLE_GATSBY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
-
-On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `resourceLimits` of
-worker threads):
-
-- Worker threads get budgets instead: a query worker measures its heap against its budget, so it
-  waits for the bundles and drops its caches at the same shares of it as on Node. The budget is
-  `LITTLE_GATSBY_WORKER_HEAP_MB=<MB>`, `LITTLE_GATSBY_HEAP_LIMIT=<MB>` or an equal share of the free
-  memory (without Node's default as the lower bound: the budgets fit into the free memory together).
-  V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
-  no worker runs out of memory on its own: when the system has no memory left, the whole build is
-  killed. Fewer worker threads (`renderWorkers`) need less memory.
-- A small budget lowers the peak memory: with `LITTLE_GATSBY_WORKER_HEAP_MB=150` the 20k-post
-  benchmark peaked at 1.3 GB instead of 1.6 GB (−17%) and took about 4% longer (within the
-  variation between runs); with 256 MB, 3% less memory.
-- JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
-  collection, about 3× on machines with 16 GiB of memory or more). Limiting it costs more time than
-  it saves memory: with `BUN_JSC_smallHeapGrowthFactor=1.5` (read when Bun starts) the benchmark
-  built 11% slower with 3–8% less peak memory. `LITTLE_GATSBY_HEAP_GROWING_PERCENT` is for Node.
+Memory at these sizes: the CLI raises the main thread's V8 heap limit to 75% of the machine's
+memory, and query workers follow the memory that is free now (an adaptive pool that changes their
+budgets and their number while the build runs; `LITTLE_GATSBY_WORKERS=<n>` starts a fixed number).
+How the heap limits, budgets, caches and retries work on Node and Bun, and the `LITTLE_GATSBY_*`
+settings that change them: [Architecture: memory and the worker pool](../../docs/architecture-memory.md).
 
 The store operations themselves, with 300,009 nodes of this site (Node 22.23,
 `node datastores.mjs` in `examples/benchmark`; the median of three runs: single runs of the same
@@ -234,41 +184,9 @@ SQLite in an LRU cache.
 
 **LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
 datastore package (`little-gatsby-datastore-lmdb`) and was removed: it was not faster than the
-logfile store and needs a native module. In the 100k-post builds above it was 1–8% slower than
-logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
-rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
-anonymous memory was within 5% of logfile's). Of the store operations above it was about as fast as
-logfile at writes, random reads and scans (within noise) and slower to start query workers (1.5 s),
-and its database took 701 MB on disk (logfile: 510 MB).
-
-Engines that were measured and not packaged, in an earlier run with an earlier version of the same
-harness and the same nodes (older store code: compare within this table):
-
-|                                  | RocksDB ([rocksdb-js](https://github.com/HarperFast/rocksdb-js)) | SQLite store on [Turso Database](https://github.com/tursodatabase/turso) | SQLite store on [libSQL](https://github.com/tursodatabase/libsql) |
-| -------------------------------- | ---------------------------------------------------------------: | -----------------------------------------------------------------------: | ----------------------------------------------------------------: |
-| Write all nodes + persist        |                                                            4.1 s |                                                                    143 s |                                                             5.3 s |
-| Load (warm build start)          |                                                           0.51 s |                                                                    1.1 s |                                                             1.0 s |
-| 100k random `getNode`            |                                                            1.1 s |                                                                    2.4 s |                                                             2.2 s |
-| Scan 100k `MarkdownRemark` nodes |                                                            1.1 s |                                                                    1.1 s |                                                             1.0 s |
-| 3 query workers loaded           |                                                            1.3 s |                                                                    2.0 s |                                                             2.0 s |
-| Memory added by 3 workers (RSS)  |                                                          0.46 GB |                                                                  0.84 GB |                                                            1.4 GB |
-
-- **RocksDB**: Harper's rocksdb-js is the only maintained RocksDB binding with synchronous reads
-  (the others are callback or Promise only, unmaintained, or crash on Node 22); it is slower than
-  LMDB at writes, random reads, scans and starting query workers, and about as fast to load.
-- **Turso Database** and **libSQL** as engines of the SQLite store: both write nodes more slowly
-  than the built-in `node:sqlite`, and Turso also reads random nodes more slowly (libSQL scans about
-  as fast and reads random nodes at most 14% more slowly; both load 14–27% faster and start query
-  workers slightly faster; ranges against the two `node:sqlite` variants of that run). Turso writes
-  16× slower in a plain insert test (106 µs instead of 6.6 µs per row), and its MVCC mode only helps
-  concurrent writers while making reads slower.
-- **LevelDB** (classic-level) and **fjall** read synchronously but only write asynchronously, and
-  iterate only asynchronously (classic-level) or not at all (fjall). **libmdbx**: the maintained
-  binding (mdbxmou) refuses a second open in the same process, so query workers can't share it
-  (lmdbx can, but it is abandoned since 2022 and doesn't load in Bun).
-- **DuckDB** takes about 1 ms per point lookup (LMDB: a few µs) and 1.4 GB for the nodes. As an
-  index next to a key-value store it would only speed up filtered sorts, which are part of the query
-  engine's 4–5% of build CPU time.
+logfile store and needs a native module. RocksDB, Turso Database, libSQL, LevelDB, fjall, libmdbx and
+DuckDB were measured and not packaged. The measurements and the reasons:
+[Experiments: datastore engines](../../docs/experiments-datastores.md).
 
 Other limits that large sites hit, and what little-gatsby does about them:
 
@@ -405,25 +323,9 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
   written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
   posts, and the list and category pages with one of its posts).
 - **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
-  1,021 of the small profile. Changes this profile led to (median of 5 post-edit builds with delta
-  sync, the query step: 8.0 s → about 1.1 s):
-  - the query engine merges what the resolvers of a view set read once, instead of for every query
-    that filters on a linked field (each author and category page merged the dependencies of all
-    20,000 posts);
-  - inline objects are only tracked when a resolver may look up root nodes (custom resolvers,
-    `@fileByRelativePath`, `fromNode`), instead of walking every node read;
-  - stale-node checks skip the nodes of stateful source plugins without reading them (the
-    logfile store keeps each node's owner in its index);
-  - one scan per node type: the first scan keeps slim copies of the nodes (without their
-    top-level strings of 1 KB or more, within 128 MB per thread) and every filter/sort shape and
-    value index of the type is built from them, instead of one scan of every whole node per shape
-    (four per build here). Query workers keep their own;
-  - connections return copies of the slim nodes when the query reads none of their left-out
-    fields (every selected field read as is or by `@link`/`@dateformat` of its own field), instead
-    of decoding whole posts: createPages' `id` and `slug` of every post, the 20 posts of each list
-    page. This also halves the peak memory of warm builds (about 1.1 GB → 500–600 MB).
-
-  What remains is the one scan per type (about 0.4 s) and the post pages, which read the body.
+  1,021 of the small profile. The changes this profile led to took the query step of a post edit
+  from 8.0 s to about 1.1 s and halved the peak memory of warm builds:
+  [Decisions: incremental queries on referenced content](../../docs/decisions-incremental-queries.md).
 
 - Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
@@ -435,36 +337,10 @@ logfile store, 20,000 posts, on a 4-vCPU VM (the one of the 11.4 s cold build ab
 
 ### Why it is faster
 
-- Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
-- **Parallel query running** in worker threads, which read nodes from the same datastore file. The same workers then render
-  the HTML of their pages, so query results never have to be transferred back.
-- An in-memory query engine with lazily built `eq` indexes, a result cache for list queries
-  (pagination, tags) and materialization of resolver fields only when filters or sorts need them.
-  `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
-  invalidated per node type: the page node of a `createPage` between two queries of `createPages`
-  keeps the caches of every other type.
-- **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
-  [`little-gatsby-wasm`](../little-gatsby-wasm)), in the query workers and in the main thread. The main
-  thread builds a sealed store of the fields the queries read, from the logfile datastore's data
-  file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
-  back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
-  can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
-  datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
-  and took 161–163 s instead of 184–189 s. `LITTLE_GATSBY_WASM_DATA=0` runs every page query in JS,
-  `=verify` runs both and compares them (debugging aids, see
-  [the architecture notes](../../docs/architecture-wasm-data.md)).
-- Plugin caches live in one SQLite database shared by the main process and all workers (like Gatsby's
-  LMDB cache, but built into the runtime).
-- **Incremental query running**, like Gatsby's page dependency tracking. Every page query records the nodes
-  it read and the node types it queried as a whole. That covers links, `parent`/`children`, `nodeModel`
-  calls and the values resolved for filters and sorts. The next build re-runs only queries whose
-  dependencies, query text, page context or the schema changed. A node change is detected by its
-  `contentDigest`, its `createNodeField` fields and its parent/children.
-- Incremental HTML: a page is re-rendered only if its query result, template or the bundles changed.
-  Pages with an unchanged query are rendered from their existing `page-data.json`. The build hash is
-  derived from the client manifest, so bundles are deterministic.
-- No work, no workers: when few queries are dirty they run in the main thread. Starting query workers
-  costs time and memory, so they only start when that pays off.
+Rolldown builds the bundles **while** page queries run, parallel query workers render the pages
+they queried, a compiled query engine (and **page queries in WebAssembly**) replaces graphql-js'
+`execute`, and incremental query running and incremental HTML skip what didn't change. How each of
+them works: [Architecture: the build pipeline](../../docs/architecture-build-pipeline.md#why-it-is-faster).
 
 ## Setup
 
@@ -969,27 +845,8 @@ export default {
 }
 ```
 
-- Nodes are encoded with [msgpackr](https://github.com/kriszyp/msgpackr) and shared record
-  structures when they are set (2–4× faster to decode than `v8.deserialize`) and appended in batches
-  of 1,000, with one write per batch.
-- A read is one positional read (`pread` of 8 KB, which holds most records; a 2–4 KB `pread` from
-  the page cache takes about 1 µs) of the node's record, decoded on demand; larger records take a
-  second read. The page cache is shared by all threads and processes, is not part of the build's
-  memory, and the kernel drops it when memory is needed. Recently used nodes stay decoded (a cache
-  of `cacheSize` nodes per thread, default 10,000; 2,000 in query workers).
-- Every thread keeps a compact index, about 0.3 KB per node: record position and type, parent ids,
-  and the ids of each type in insertion order. The writing thread also keeps content digests, so
-  warm builds find unchanged nodes without reading them.
-- `persist()` (before query workers start, at the end of a build, and when develop stops) writes
-  little node data unless it compacts the file (below): the last buffered batch (fewer than 1,000
-  nodes), the other records are on disk already. It appends the index entries that changed to an
-  index log (under 0.5 MB with one node changed out of 300k) and rewrites the index snapshot only
-  when the log gets long or after a compaction. Query workers load the index and read the same file,
-  so they start in a fraction of a second.
-- An updated node gets a new record. When superseded records take more than 64 MB and a quarter of
-  the file, `persist()` copies the live records into a new file.
-- The format does not depend on the runtime. (little-gatsby's cache key does: a build on Bun after
-  Node.js, or on another Node.js major version, deletes the node store and starts over.)
+How the store encodes, reads, indexes, persists and compacts nodes:
+[Architecture: the logfile datastore](../../docs/architecture-logfile-datastore.md).
 
 Options: `dir` (directory of the data and index files, default `<cacheDir>/data/logfile`),
 `cacheSize` (decoded nodes per thread).
@@ -1101,23 +958,10 @@ export default {
 
 ## How it works
 
-```
-bootstrap: config → plugins (themes, sub-plugins, Joi validation) → onPreInit → cache/datastore → onPluginInit
-         → onPreBootstrap → createSchemaCustomization → sourceNodes (+ cascading onCreateNode) → stale node GC
-         → schema (inference, extensions, setFieldsOnGraphQLNodeType, createResolvers)
-         → createPages → createPagesStatefully (+ onCreatePage) → query extraction (oxc) → onPostBootstrap
-build:     onPreBuild → static queries → dirty page queries (node dependencies of the last build)
-         → ┬ Vite client + SSR builds (Rolldown)
-           └ page queries (main thread, or worker threads with their own data layer)
-         → HTML + page-data of changed pages (rendered by the same workers) → onPostBuild
-develop:   Vite dev server (middleware mode) + module runner for SSR, page-data on demand,
-           data changes → schema/pages/queries refresh → HMR event → page updates in place
-```
+[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md) shows the lifecycle of
+bootstrap, build and develop, how page queries, bundles and HTML overlap in one step, and what an
+incremental build runs again. More in [`docs/`](../../docs/README.md).
 
-- `graphql` tags and `graphql()` calls are compiled away. Static queries become imports of virtual modules containing
-  their result, so data changes hot-reload through Vite's module graph. Page queries are removed from
-  the bundle.
-- The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
 - Packages: [`packages/little-gatsby`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](../little-gatsby-datastore-sqlite),
