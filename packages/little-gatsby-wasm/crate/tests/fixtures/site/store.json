@@ -1,0 +1,148 @@
+{
+  "config": {
+    "types": [
+      { "name": "Author", "index": 0, "fields": ["name", "slug", "avatar", "bio", "updatedAt"] },
+      { "name": "Category", "index": 1, "fields": ["name", "slug", "description"] },
+      { "name": "Misc", "index": 2, "fields": null },
+      {
+        "name": "Post",
+        "index": 3,
+        "fields": [
+          "body",
+          "readingTime",
+          "title",
+          "description",
+          "date",
+          "tags",
+          "author",
+          "categories",
+          "images",
+          "seo",
+          "related",
+          "slug",
+          "excerpt",
+          "updatedAt",
+          "postId",
+          "mixed",
+          "weird"
+        ]
+      }
+    ]
+  },
+  "structures": [
+    [
+      "authorId",
+      "slug",
+      "name",
+      "bio",
+      "avatar",
+      "updatedAt",
+      "id",
+      "parent",
+      "children",
+      "internal"
+    ],
+    ["url", "alt", "width", "height"],
+    ["type", "contentDigest", "owner", "counter"],
+    [
+      "categoryId",
+      "slug",
+      "name",
+      "description",
+      "updatedAt",
+      "id",
+      "parent",
+      "children",
+      "internal"
+    ],
+    ["n", "id", "parent", "children", "internal"],
+    [
+      "postId",
+      "slug",
+      "title",
+      "date",
+      "updatedAt",
+      "description",
+      "tags",
+      "excerpt",
+      "readingTime",
+      "body",
+      "author",
+      "categories",
+      "related",
+      "images",
+      "seo",
+      "meta",
+      "mixed",
+      "weird",
+      "id",
+      "parent",
+      "children",
+      "internal"
+    ],
+    ["title", "description", "canonical", "noindex"],
+    ["k0", "j0"],
+    ["deep"],
+    ["k1", "j1"],
+    ["k2", "j2"],
+    ["k3", "j3"],
+    ["k4", "j4"],
+    ["k5", "j5"],
+    ["k6", "j6"],
+    ["k7", "j0"],
+    ["k8", "j1"],
+    ["k9", "j2"],
+    ["k10", "j3"],
+    ["k11", "j4"],
+    ["k12", "j5"],
+    ["k13", "j6"],
+    ["k14", "j0"],
+    ["k15", "j1"],
+    ["k16", "j2"],
+    ["k17", "j3"],
+    ["k18", "j4"],
+    ["k19", "j5"],
+    ["k20", "j6"],
+    ["k21", "j0"],
+    ["k22", "j1"],
+    ["k23", "j2"],
+    ["k24", "j3"],
+    ["k25", "j4"],
+    ["k26", "j5"],
+    ["k27", "j6"],
+    ["k28", "j0"],
+    ["k29", "j1"],
+    ["k30", "j2"],
+    ["k31", "j3"],
+    ["k32", "j4"],
+    ["k33", "j5"],
+    ["k34", "j6"],
+    ["k35", "j0"],
+    ["k36", "j1"],
+    ["k37", "j2"],
+    ["k38", "j3"],
+    ["k39", "j4"]
+  ],
+  "types": [
+    {
+      "index": 0,
+      "addresses": [
+        0, 36569088, 71761920, 106561536, 144310272, 181141504, 216137728, 251723776, 290127872,
+        325517312, 362283008, 396623872
+      ]
+    },
+    { "index": 1, "addresses": [433586177, 449904641, 465567745, 481624065, 499187713, 515309569] },
+    { "index": 2, "addresses": [533004290, 540606466, 548208642, 555810818, 563412994] },
+    {
+      "index": 3,
+      "addresses": [
+        571015171, 728694787, 896991235, 1067253763, 1113128963, 1276182531, 1442316291, 1606352899,
+        1764556803, 1932066819, 2091319299, 2253914115, 2427060227, 2587230211, 2758148099,
+        2935619587, 3098607619, 3267690499, 3439919107, 3601268739, 3769106435, 3941793795,
+        4099538947, 4266393603, 4417191939, 4577296387, 4741529603, 4908974083, 5065867267,
+        5227806723, 5393154051, 5552996355, 5719588867, 5895290883, 6060113923, 6230310915,
+        6399328259, 6561595395, 6727532547, 6905724931
+      ]
+    }
+  ]
+}

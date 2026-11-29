@@ -40,6 +40,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 | Rebuilds                        | incremental queries (page dependency tracking), HTML of changed pages                                                                                                        | The same: incremental query running and incremental HTML. With nothing to do, no worker threads are started                                                                                                                                                 |
 | `<Script>`                      | `post-hydrate`, `idle`, `off-main-thread` (Partytown)                                                                                                                        | `post-hydrate` and `idle`. No Partytown: `off-main-thread` scripts run on the main thread like `idle`                                                                                                                                                       |
 | `<Link>` prefetching            | Visible links (page-data, JS/CSS) and the whole page on `mouseenter`, right away; nothing on keyboard focus or touch; turned off only by a plugin (`disableCorePrefetching`) | The same by default, plus focus and press (touch screens), and hover after 50 ms. **`prefetch: "viewport" \| "intent" \| false`** in gatsby-config and as a `<Link>` prop; the page-data request of a page whose last link scrolls out of view is cancelled |
+| `<Link>` customization          | Only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed                                                                     | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>` (see [Customizing `Link`](#customizing-link))                                                                                  |
 | GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                                                  |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                                                 |
 
@@ -176,8 +177,18 @@ Memory at these sizes:
     cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min).
 
-  The build starts as many workers as fit (each needs about 512 MB; a custom store that is not
-  shared between threads: about 1.25 × the main thread's heap plus 256 MB), at least one. It keeps
+  The build starts as many workers as fit, at least one. What a worker needs depends on where its
+  page queries run: in JS about 512 MB (a custom store that is not shared between threads: about
+  1.25 × the main thread's heap plus 256 MB), more when a worker's live heap is larger; in WASM
+  (every query of the run, the default for the logfile store) 256 MB until a worker reported for 5 s
+  after the bundles were built (until then a worker hasn't loaded its renderer; before, the higher
+  of both), then 1.25 × the recent peak of a worker's live heap and WASM memory plus 32 MB for its
+  thread and what V8 keeps beside the heap, at least 64 MB – about 75–135 MB per worker for
+  20k–100k posts (a worker measured 35–80 MB of heap there, and added about 90 MB of RSS at 100k;
+  the governor settled at 86–134 MB). On Bun (not measured) 1.7 × the peak plus 64 MB, never less
+  than 256 MB. If the store takes fewer queries than were lowered, the workers started beyond the
+  JS count stop before they get pages, and the need is the JS one again – also when the WASM data
+  side is given up during the run. It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `LITTLE_GATSBY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
@@ -690,6 +701,16 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
   calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
   which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
   with variables).
+- **Page queries in WebAssembly**: the page queries of a build run in `lg-data.wasm` (Rust, in
+  [`little-gatsby-wasm`](packages/little-gatsby-wasm)), in the query workers and in the main thread. The main
+  thread builds a sealed store of the fields the queries read, from the logfile datastore's data
+  file (its segment files in the `"partitioned"` cache layout), in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
+  back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
+  can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
+  datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
+  and took 161–163 s instead of 184–189 s. `LITTLE_GATSBY_WASM_DATA=0` runs every page query in JS,
+  `=verify` runs both and compares them (debugging aids, see
+  [the architecture notes](docs/architecture-wasm-data.md)).
 - `@dateformat` compiles English format strings once (dayjs' tokens, including its
   `localizedFormat` and `advancedFormat` ones) and formats the date's UTC fields without dayjs.
   Other locales, `fromNow`, `difference` and years outside 1000–9999 still use dayjs.
@@ -866,7 +887,8 @@ nodes), `LITTLE_GATSBY_LAZY_SITE_PAGE_NODES=false` creates them with every page,
 
 **`gatsby` exports**: `Link`, `navigate`, `withPrefix`, `withAssetPrefix`, `parsePath`, `graphql`,
 `useStaticQuery`, `StaticQuery`, `StaticQueryContext`, `Script` (`post-hydrate`, `idle`),
-`PageRenderer`, `prefetchPathname`, `useScrollRestoration`. Types: `GatsbyConfig`, `GatsbyNode`,
+`PageRenderer`, `prefetchPathname`, `useScrollRestoration`, and little-gatsby's `useLink`,
+`LinkProvider` and `useLinkConfig` (see [Customizing `Link`](#customizing-link)). Types: `GatsbyConfig`, `GatsbyNode`,
 `GatsbySSR`, `GatsbyBrowser`, `PageProps`, `HeadFC`, `HeadProps`, `ResultOf`, `VariablesOf`, … (`gatsby/graphql`,
 `gatsby/reporter` and `@reach/router` are available too.)
 
@@ -1014,6 +1036,78 @@ prefetch: "intent", // "viewport" (default), "intent" or false
 
 `prefetchPathname()` and the `onPrefetchPathname`, `onPostPrefetchPathname` and
 `disableCorePrefetching` Browser APIs work as in Gatsby with every option.
+
+### Customizing `Link`
+
+`<Link>` works like Gatsby's. On top of that it can be adjusted at three levels, from a single link
+to every link of the site (also the links of plugins and themes, which a wrapper component can't
+reach):
+
+**A single link: `as` and `prefetch`.** `as` renders another element or component than `<a>`. It
+gets `href`, `onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`, `aria-current` and `className`/`style` with the
+active ones, and the other props of the `<Link>` (typed by the component's props):
+
+```tsx
+import { Link } from "gatsby"
+import { Button } from "@mui/material"
+
+;<Link to="/pricing/" as={Button} variant="contained" prefetch="intent">
+  Pricing
+</Link>
+```
+
+`prefetch` overrides the site's option for this link (see [Link prefetching](#link-prefetching)).
+For `"viewport"` the component has to forward its `ref` to the DOM element.
+
+**Your own link component: `useLink()`.** The hook has all of `<Link>`'s behavior without its
+markup: path prefix, `trailingSlash`, relative paths, active state, prefetching and client-side
+navigation (plain left clicks without a `target`). Spread `linkProps` on anything that renders an
+`<a>`, and use the state for whatever the design needs (no `getProps` that overrides
+`activeClassName`):
+
+```tsx
+import { useLink } from "gatsby"
+
+function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
+  const { linkProps, isActive } = useLink({ to, partiallyActive: true })
+  return (
+    <a {...linkProps} className={isActive ? "nav-item nav-item--active" : "nav-item"}>
+      {isActive && <Indicator />}
+      {children}
+    </a>
+  )
+}
+```
+
+It takes `to`, `state`, `replace`, `partiallyActive`, `prefetch`, `target` and the handlers to chain
+(`onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`), and a `ref` to merge as the second argument. It returns
+`href`, `isCurrent`, `isPartiallyCurrent`, `isActive`, `isExternal`, `location` and `linkProps`.
+
+**Every link: `<LinkProvider>`.** Defaults for `prefetch`, `activeClassName`, `activeStyle` and
+`partiallyActive`, or a `component` that renders every `<Link>` below it. A `<Link>` that this
+component renders is the built-in one, so it can wrap it, e.g. to add a locale prefix:
+
+```tsx
+// gatsby-browser.tsx and gatsby-ssr.tsx
+import { forwardRef } from "react"
+import { Link, LinkProvider, type GatsbyLinkProps, type GatsbyBrowser } from "gatsby"
+
+const LocalizedLink = forwardRef<HTMLAnchorElement, GatsbyLinkProps>((props, ref) => {
+  const locale = useLocale()
+  const to = props.to.startsWith("/") ? `/${locale}${props.to}` : props.to
+  return <Link {...props} to={to} ref={ref} />
+})
+
+export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => (
+  <LinkProvider component={LocalizedLink} activeClassName="active" prefetch="intent">
+    {element}
+  </LinkProvider>
+)
+```
+
+A provider's `prefetch` overrides gatsby-config's `prefetch` for the links below it. Providers can be nested (the inner one overrides the values it sets), e.g. `prefetch={false}` for a
+long list of links. A link's own props win over the provider's defaults. `useLinkConfig()` returns
+the merged configuration. `navigate()` is not affected by `LinkProvider`.
 
 ### React Compiler
 
@@ -1356,6 +1450,8 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 - Packages: [`packages/little-gatsby`](packages/little-gatsby) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`little-gatsby-datastore-sqlite`](packages/little-gatsby-datastore-sqlite),
+  [`little-gatsby-wasm`](packages/little-gatsby-wasm) (`lg-data.wasm`, the Rust side of the page
+  queries, and its loader),
   [`little-gatsby-redact`](packages/little-gatsby-redact) (TanStack Redact as the renderer),
   [`little-gatsby-devtools`](packages/little-gatsby-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
@@ -1367,13 +1463,18 @@ develop:   Vite dev server (middleware mode) + module runner for SSR, page-data 
 
 ```bash
 pnpm install
-pnpm build          # build packages/little-gatsby (tsdown)
+pnpm build          # build the packages (tsdown; lg-data.wasm with Rust, see below)
 pnpm test           # vitest (unit + e2e build of examples/blog)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
+
+`pnpm build` compiles `lg-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
+are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
+every page query in JS (CI requires them). The published `little-gatsby-wasm` package contains the
+compiled module.
 
 ## License
 

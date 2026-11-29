@@ -1,0 +1,24 @@
+# The Rust side of little-gatsby's page queries (see README.md). A standalone crate inside the npm
+# package that ships it: `pnpm --filter little-gatsby-wasm build` compiles it to dist/lg-data.wasm
+# (wasm32-wasip1-threads, see ../scripts/build-wasm.mjs); `cargo test` runs natively.
+[package]
+name = "lg-data"
+description = "The data side of little-gatsby's page queries in WASM: a sealed node store in one shared memory, executing lowered page-query plans to result JSON."
+edition = "2021"
+version = "0.0.0"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

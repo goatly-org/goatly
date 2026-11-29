@@ -19,6 +19,7 @@ import {
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
+  WASM_QUERY_WORKER_MB,
   workerBudgetMb,
   workerLimitMb,
   type WorkerHeap,
@@ -35,6 +36,21 @@ import type {
   WorkItem,
   WorkSpan,
 } from "./query-worker"
+
+import type { WasmWorkerOptions } from "../wasm-data/host"
+
+/**
+ * The WASM data side's part in the worker lifecycle (see wasm-data/host.ts): each worker's
+ * options (undefined: it runs its queries in JS); `stop` before a worker is terminated (a promise
+ * while the worker is in a call into the shared memory, until it returns: a thread terminated
+ * there could hold the allocator's lock, which would hang every other thread); `exited` once it
+ * is gone.
+ */
+export interface WasmWorkers {
+  options(): WasmWorkerOptions | undefined
+  stop(options: WasmWorkerOptions): Promise<void> | undefined
+  exited(options: WasmWorkerOptions): void
+}
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
 const MB = 1024 * 1024
@@ -126,6 +142,11 @@ export interface AdaptivePool {
 export interface QueryWorkers {
   size: number
   /**
+   * Stops the workers beyond the first `count` (the newest), before `run`: they hold nothing yet
+   * (e.g. the page queries that were to run in WASM run in JS after all, where fewer fit)
+   */
+  trim(count: number): void
+  /**
    * Runs the page queries (work stealing in batches) and renders the pages in the same workers.
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built) – up to a share
    * of their heap, then they wait – afterwards each batch is queried, rendered and written
@@ -188,6 +209,8 @@ interface Slot {
   heapRatio: number
   /** the worker's query and render time so far (also counted when it dies later) */
   timings?: WorkerTimings
+  /** its options of the WASM data side */
+  wasm?: WasmWorkerOptions
 }
 
 interface RunHooks {
@@ -294,12 +317,26 @@ export function createAdaptivePool(
     timeScale,
     traceFile: env.LITTLE_GATSBY_GOVERNOR_TRACE || undefined,
   }
+  let inWasm = false
   return {
     pool,
     initialCount,
     /** the count to start a later run with (the memory free now) */
-    countNow: () =>
-      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
+    countNow: (bundlesReady = true) =>
+      Math.max(
+        1,
+        Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), bundlesReady)),
+      ),
+    /**
+     * the next run's page queries run in WASM (or not): what a worker needs to start with, and
+     * whether it follows the workers' reports (see memory-governor.ts); true when it changed
+     */
+    queriesInWasm(wasm: boolean) {
+      if (wasm === inWasm) return false
+      inWasm = wasm
+      governor.setNeed(wasm ? WASM_QUERY_WORKER_MB : plan.perWorkerMb, wasm)
+      return true
+    },
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
     close: () => sampler.close(),
   }
@@ -309,7 +346,13 @@ export function createAdaptivePool(
 export function createQueryWorkers(
   count: number,
   data: Omit<QueryWorkerData, "__littleGatsbyQueryWorker" | "workerId" | "heapBudgetMb">,
-  options: { heap: WorkerHeap; minFreeMb?: number; adaptive?: AdaptivePool },
+  options: {
+    heap: WorkerHeap
+    minFreeMb?: number
+    adaptive?: AdaptivePool
+    /** the WASM data side of the page queries: see WasmWorkers */
+    wasm?: WasmWorkers
+  },
 ): QueryWorkers {
   const { heap, adaptive } = options
   const top = heap.ladder.length - 1
@@ -337,6 +380,13 @@ export function createQueryWorkers(
       readyAt = lastReadyAt || clock()
   }
 
+  /** terminates a worker (with the WASM data side: once it is out of a call into it) */
+  const stop = async (s: Slot) => {
+    const out = s.wasm && options.wasm!.stop(s.wasm)
+    if (out) await out
+    return s.worker.terminate()
+  }
+
   /** `startBudgetMb`: its budget in the adaptive pool */
   function spawn(id: number, rung: number, startBudgetMb?: number): Slot {
     const limitMb = workerLimitMb(heap, rung)
@@ -351,6 +401,7 @@ export function createQueryWorkers(
       )
       Atomics.store(ctl, WorkerControl.BUDGET, budgetMb)
     }
+    const wasm = options.wasm?.options()
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
@@ -359,6 +410,7 @@ export function createQueryWorkers(
         // free memory below its limit)
         heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
         control,
+        wasmData: wasm,
         __littleGatsbyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
@@ -379,7 +431,10 @@ export function createQueryWorkers(
       buffered: [],
       bufferedBytes: 0,
       heapRatio: 0,
+      wasm,
     }
+    // (before die(): a replacement must not get the shared memory a worker left in a call)
+    if (wasm) worker.on("exit", () => options.wasm!.exited(wasm))
     worker.on("message", (msg: FromWorker) => {
       if (slot.dead) return
       if (msg.type === "ready") {
@@ -420,7 +475,7 @@ export function createQueryWorkers(
     if (slot.dead) return
     slot.dead = true
     if (closed) return
-    void slot.worker.terminate()
+    void stop(slot)
     const oom = (error as NodeJS.ErrnoException).code === OOM
     if (hooks) {
       hooks.onDeath(slot, error, oom)
@@ -443,6 +498,14 @@ export function createQueryWorkers(
   return {
     get size() {
       return live().filter((s) => !s.retiring).length
+    },
+    trim(count) {
+      if (hooks) return
+      for (const s of live().slice(Math.max(1, count))) {
+        s.dead = true
+        void stop(s)
+        settleStarting(s)
+      }
     },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
@@ -643,7 +706,7 @@ export function createQueryWorkers(
           for (const s of live()) {
             if (s.ready) continue
             s.dead = true
-            void s.worker.terminate()
+            void stop(s)
           }
           if (live().every((s) => s.finished)) done([])
         }
@@ -712,14 +775,18 @@ export function createQueryWorkers(
         }
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
-          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) : 0
+          // (with its private WASM memory: the WASM data side's buffers)
+          const wasmMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.WASM) : 0
+          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) + wasmMb : 0
+          // (its heap after its last heap check, with its WASM memory too)
+          const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
           const unit = s.unit
           return {
             id: s.id,
             starting: !s.ready,
             retiring: !!s.retiring,
             heapMb,
-            liveMb: (s.ctl && Atomics.load(s.ctl, WorkerControl.LIVE)) || heapMb,
+            liveMb: checkedMb ? checkedMb + wasmMb : heapMb,
             bufferedMb: s.bufferedBytes / MB,
             budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
             capMb: adaptive!.capMb(s.limitMb),
@@ -751,7 +818,7 @@ export function createQueryWorkers(
           const unit = s.unit
           s.unit = undefined
           s.dead = true
-          void s.worker.terminate()
+          void stop(s)
           const suspects =
             unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
           const held = s.buffered.length + suspects.length
@@ -792,7 +859,7 @@ export function createQueryWorkers(
             // (still starting: it holds nothing)
             if (!s.ready) {
               s.dead = true
-              void s.worker.terminate()
+              void stop(s)
               stats.retired++
               settleStarting(s)
             }
@@ -900,7 +967,7 @@ export function createQueryWorkers(
               if (s.retiring && remaining > 0) {
                 // (its caches are saved: it stops, the others build the rest)
                 s.dead = true
-                void s.worker.terminate()
+                void stop(s)
                 stats.retired++
                 keepOneWorking()
                 if (!live().length) return done(leftovers())
@@ -1025,7 +1092,7 @@ export function createQueryWorkers(
       closed = true
       stopTick?.()
       hooks = undefined
-      await Promise.all(slots.map((s) => s.worker.terminate()))
+      await Promise.all(slots.map(stop))
     },
   }
 }

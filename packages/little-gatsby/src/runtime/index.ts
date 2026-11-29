@@ -1,6 +1,23 @@
 // Public browser/SSR API – what `import { ... } from "gatsby"` resolves to.
-export { Link, navigate, withPrefix, withAssetPrefix, parsePath } from "./link"
-export type { GatsbyLinkProps } from "./link"
+export {
+  Link,
+  LinkProvider,
+  useLink,
+  useLinkConfig,
+  navigate,
+  withPrefix,
+  withAssetPrefix,
+  parsePath,
+} from "./link"
+export type {
+  GatsbyLinkProps,
+  LinkConfig,
+  LinkElementProps,
+  LinkPrefetch,
+  LinkState,
+  UseLinkOptions,
+  UseLinkResult,
+} from "./link"
 export { graphql, useStaticQuery, StaticQuery, StaticQueryContext } from "./static-query"
 export { Slice } from "./slice"
 export {
