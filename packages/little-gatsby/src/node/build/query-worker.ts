@@ -7,6 +7,7 @@ import type { RendererDescriptor } from "../renderer"
 import type { CacheLayout } from "../cache-layout"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
+import type { JobInput, JobPlugin } from "../actions/jobs"
 
 export interface QueryWorkerData {
   __littleGatsbyQueryWorker: true
@@ -113,9 +114,16 @@ export type ToWorker =
   | { type: "flush"; id: number; paths: string[] }
   | { type: "finish"; id: number }
 
+/** main → worker: the reply to a forwarded job (handled at once, not after the message in progress) */
+export type JobReply =
+  | { type: "job-done"; jobId: number; result: unknown }
+  | { type: "job-failed"; jobId: number; message: string; stack?: string }
+
 /** messages worker → main */
 export type FromWorker =
   | { type: "ready" }
+  /** a job a resolver created (createJobV2): the main thread runs it and replies */
+  | { type: "job"; jobId: number; job: JobInput; plugin: JobPlugin | null }
   | { type: "error"; error: string }
   | {
       type: "batch"
@@ -172,7 +180,36 @@ async function main(data: QueryWorkerData) {
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
-    const { waitUntilAllJobsComplete } = await import("../actions/jobs")
+    const { forwardJobs } = await import("../actions/jobs")
+    // jobs run in the main thread (deduplicated across workers, one concurrency limit for all): a
+    // batch doesn't wait for them, and they keep running when this worker stops, while the build
+    // waits for them before it records the queries as done (see build/index.ts)
+    const jobs = new Map<number, { resolve: (r: unknown) => void; reject: (e: Error) => void }>()
+    let jobIds = 0
+    forwardJobs((job, plugin) => {
+      const jobId = jobIds++
+      const promise = new Promise((resolve, reject) => jobs.set(jobId, { resolve, reject }))
+      try {
+        port.postMessage({ type: "job", jobId, job, plugin } satisfies FromWorker)
+      } catch (e) {
+        // (e.g. args that can't be cloned)
+        jobs.delete(jobId)
+        return Promise.reject(e)
+      }
+      // (a failure is reported by the main thread: resolvers that don't await their jobs, like
+      // gatsby-plugin-sharp's, don't fail the worker with an unhandled rejection)
+      promise.catch(() => {})
+      return promise
+    })
+    // replies at once, not queued behind the message in progress: its resolvers may await them
+    port.on("message", (msg: ToWorker | JobReply) => {
+      if (msg.type !== "job-done" && msg.type !== "job-failed") return
+      const waiting = jobs.get(msg.jobId)
+      if (!waiting) return
+      jobs.delete(msg.jobId)
+      if (msg.type === "job-done") waiting.resolve(msg.result)
+      else waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
+    })
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
@@ -534,9 +571,6 @@ async function main(data: QueryWorkerData) {
         await Promise.all(
           Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
         )
-        // jobs the resolvers created (e.g. gatsby-plugin-sharp's image processing) are done before
-        // the pages count as built: the worker may be stopped once it replied
-        await waitUntilAllJobsComplete()
         const items = ran.filter((item) => item !== undefined)
         if (out.queries.length || out.deferred.length) track(timings.query, tQuery)
         let bytes = 0
@@ -610,7 +644,9 @@ async function main(data: QueryWorkerData) {
 
     // messages are processed strictly in order (a render config arriving mid-batch waits for it)
     let queue: Promise<void> = Promise.resolve()
-    port.on("message", (msg: ToWorker) => {
+    port.on("message", (msg: ToWorker | JobReply) => {
+      // (the replies to forwarded jobs: handled above)
+      if (msg.type === "job-done" || msg.type === "job-failed") return
       queue = queue.then(() =>
         handle(msg).catch((e) => {
           const error = {

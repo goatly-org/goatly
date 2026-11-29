@@ -35,14 +35,33 @@ function fileDigest(file: string): string {
   }
 }
 
+export interface JobInput {
+  name: string
+  inputPaths: string[]
+  outputDir: string
+  args: Record<string, unknown>
+}
+export type JobPlugin = { name: string; version?: string }
+
+/** a query worker's: runs its jobs in the main thread (see forwardJobs) */
+let forward: ((job: JobInput, plugin: JobPlugin | null) => Promise<unknown>) | undefined
+
+/**
+ * Sends the jobs of this thread to another one (a query worker's to the main thread, like Gatsby's
+ * worker-messaging): there they are de-duplicated across all workers and share one concurrency
+ * limit – which also keeps the jobs' memory (e.g. sharp's, native) out of the workers
+ */
+export function forwardJobs(to: typeof forward) {
+  forward = to
+}
+
 /**
  * Gatsby Jobs API v2. Jobs are executed by the plugin's `gatsby-worker` module,
  * in-process with bounded concurrency, and de-duplicated by content digest.
  */
-export function createJobV2(
-  job: { name: string; inputPaths: string[]; outputDir: string; args: Record<string, unknown> },
-  plugin?: { name: string; version?: string } | null,
-): Promise<unknown> {
+export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<unknown> {
+  // (the plugin by name: the main thread looks it up in its flattenedPlugins)
+  if (forward) return forward(job, plugin ? { name: plugin.name, version: plugin.version } : null)
   const flattened = store.getState().flattenedPlugins.find((p) => p.name === plugin?.name)
   if (!flattened?.gatsbyWorkerPath) {
     return Promise.reject(

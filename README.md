@@ -951,12 +951,12 @@ are ignored with a warning.
   gatsby-plugin-manifest's gatsby-browser importing its Babel-compiled helpers).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
-- **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create, also
-  in query workers, are finished before `onPostBuild`, like Gatsby. `process.env.gatsby_executing_command`
-  is set as gatsby-cli sets it, so gatsby-plugin-sharp processes images on their first request in
-  develop. Completed jobs are not kept between builds: a page query that runs again processes its
-  images again. Query workers don't share their jobs: an image that queries in two workers request
-  with the same arguments is processed in both.
+- **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are
+  finished before `onPostBuild`, like Gatsby. Query workers send theirs to the main thread, like
+  Gatsby's worker messaging: it runs them, deduplicated across workers and with one concurrency limit,
+  and replies with the result. `process.env.gatsby_executing_command` is set as gatsby-cli sets it,
+  so gatsby-plugin-sharp processes images on their first request in develop. Completed jobs are not kept between builds: a page query that runs again processes its
+  images again.
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
