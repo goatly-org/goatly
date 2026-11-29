@@ -1,0 +1,11 @@
+{
+  "name": "webpack-null-loader-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "browser-only-lib": "file:./browser-only-lib",
+    "gatsby": "workspace:goatly@*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
