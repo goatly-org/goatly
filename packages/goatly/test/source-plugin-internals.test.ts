@@ -79,7 +79,7 @@ describe("setPluginStatus across runs", () => {
   afterEach(() => fs.rmSync(cacheDir, { recursive: true, force: true }))
 
   /** a "process": fresh modules on the same .cache */
-  async function start(onPreInit?: Record<string, unknown>) {
+  async function start(onPreInit?: Record<string, unknown>, nodesRestored = true) {
     vi.resetModules()
     const cache = await import("../src/node/cache")
     cache.setCacheRoot(cacheDir)
@@ -92,7 +92,7 @@ describe("setPluginStatus across runs", () => {
       getActionsForApi("onPreInit", { name: "gatsby-plugin-early" } as any).setPluginStatus(
         onPreInit,
       )
-    await restorePluginStatus()
+    await restorePluginStatus({ nodesRestored })
     const actions = getActionsForApi("sourceNodes", { name: "gatsby-source-test" } as any)
     return { cache, store, actions }
   }
@@ -116,6 +116,24 @@ describe("setPluginStatus across runs", () => {
 
     run = await start()
     expect(run.store.getState().status.plugins["gatsby-source-test"]?.token).toBe("a")
+    run.cache.closeCaches()
+  })
+
+  it("does not restore the status when the nodes were not restored", async () => {
+    // (a datastore without load(): it starts empty, the plugin caches are kept)
+    let run = await start()
+    run.actions.setPluginStatus({ token: "a" })
+    await run.cache.commitCacheRun()
+    run.cache.closeCaches()
+
+    run = await start(undefined, false)
+    expect(run.store.getState().status.plugins).toEqual({})
+    run.actions.setPluginStatus({ token: "b" })
+    await run.cache.commitCacheRun()
+    run.cache.closeCaches()
+
+    run = await start()
+    expect(run.store.getState().status.plugins["gatsby-source-test"]?.token).toBe("b")
     run.cache.closeCaches()
   })
 

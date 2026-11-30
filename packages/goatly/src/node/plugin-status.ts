@@ -57,9 +57,14 @@ export function savePluginStatus() {
 /**
  * The status of the last run, once the cache is initialized (it is gone when the caches were
  * deleted). What plugins set before (in onPreInit) is merged over it.
+ *
+ * `nodesRestored`: false when the nodes of the last run did not come back, e.g. with a datastore
+ * without load(), which starts empty but keeps the plugin caches. Like Gatsby, whose status is
+ * restored with its nodes, the status is not restored then: a sync token would make a source
+ * plugin fetch only what changed, and the site would miss everything else.
  */
-export async function restorePluginStatus() {
-  const saved = await getCache(CACHE_NAME).get(KEY)
+export async function restorePluginStatus({ nodesRestored = true } = {}) {
+  const saved = nodesRestored ? await getCache(CACHE_NAME).get(KEY) : undefined
   const state = store.getState().status
   if (saved && typeof saved === "object") {
     // (copies: the cache's decoded value is shared with its other readers, the reducer changes

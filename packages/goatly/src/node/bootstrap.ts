@@ -517,8 +517,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const prunedJobs = await pruneCompletedJobs()
   if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
   // setPluginStatus of the last run, like Gatsby's restored redux `status` (gone with the plugin
-  // caches above when they were deleted)
-  await restorePluginStatus()
+  // caches above when they were deleted; only with the restored nodes, not for a store without
+  // load(), whose plugin caches are kept)
+  await restorePluginStatus({ nodesRestored: cacheRestored })
   activity.end()
 
   // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read

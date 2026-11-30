@@ -645,7 +645,8 @@ The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNode
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
 What plugins set with `setPluginStatus` (`store.getState().status.plugins`) is kept between runs,
 like Gatsby's restored redux state: it is stored with the plugin caches, so it becomes permanent with
-the run's nodes and is deleted with the caches. Source plugins keep their sync state there, e.g.
+the run's nodes, is deleted with the caches and comes back only with the nodes (not for a datastore
+without `load()`). Source plugins keep their sync state there, e.g.
 gatsby-source-contentful's sync token, with which a cached build fetches only what changed, deleted
 entries included.
 Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
