@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { openBuiltinSqlite, type SqliteDb, type Statement } from "../cache"
+import { openBuiltinSqlite, type SqliteDb, type Statement } from "../utils/builtin-sqlite"
 
 /**
  * Replaces `gatsby-core-utils`' `utils/get-lmdb` (see module-hooks.ts `mapInternalSpecifier`).
@@ -13,7 +13,12 @@ import { openBuiltinSqlite, type SqliteDb, type Statement } from "../cache"
  * same data in the runtime's built-in SQLite (shared by all threads and processes of a build), with
  * the part of lmdb's API that gatsby-core-utils uses: `open().openDB()`, `get`, `put`, `remove`,
  * `ifNoExists`, `clearAsync` and `close`. Values are stored as JSON (gatsby-core-utils stores plain
- * objects and numbers).
+ * objects and numbers); the rest of lmdb's API throws an error that says so.
+ *
+ * Also loaded without goatly's hooks: by @goatly/no-lmdb (a site's stand-in for gatsby-core-utils'
+ * `lmdb`, in threads and processes a plugin starts), through the public entry
+ * `goatly/compat/core-utils-lmdb.js`, and bundled into the SSR output (vite/core-utils.ts). So its
+ * module graph stays small (only the built-in SQLite), without top-level await.
  */
 
 interface KeyValueDb {
@@ -135,6 +140,60 @@ class MemoryStore {
   close() {}
 }
 
+/** lmdb's methods that gatsby-core-utils does not use (2.15 to 4.17.0-next.0) */
+const UNSUPPORTED_DB_METHODS = [
+  "getRange",
+  "getKeys",
+  "getValues",
+  "getEntry",
+  "getBinary",
+  "getBinaryFast",
+  "getMany",
+  "getCount",
+  "doesExist",
+  "putSync",
+  "removeSync",
+  "ifVersion",
+  "transaction",
+  "transactionSync",
+  "childTransaction",
+  "clearSync",
+  "drop",
+  "dropSync",
+  "getStats",
+  "prefetch",
+]
+/** (lmdb's root database is a database too: here only its openDB and close) */
+const UNSUPPORTED_ROOT_METHODS = [
+  ...UNSUPPORTED_DB_METHODS,
+  "get",
+  "put",
+  "remove",
+  "ifNoExists",
+  "clearAsync",
+  "backup",
+]
+
+/**
+ * Plain methods that throw (not a Proxy, and no `then`: the objects stay plain values, which
+ * `await` and inspection treat as such).
+ */
+function addUnsupported<T extends object>(target: T, names: readonly string[]): T {
+  for (const name of names)
+    Object.defineProperty(target, name, {
+      configurable: true,
+      writable: true,
+      value: function unsupported() {
+        const error = new TypeError(
+          `${name}() is not supported by goatly's SQLite store for gatsby-core-utils, which has the part of lmdb that gatsby-core-utils uses (open, openDB, get, put, remove, ifNoExists, clearAsync, close). To use the lmdb package instead, set GOATLY_CORE_UTILS_STORAGE=lmdb (Node.js; lmdb must be installed), and please report what called it at https://github.com/goatly-org/goatly/issues`,
+        )
+        ;(error as NodeJS.ErrnoException).code = "GOATLY_CORE_UTILS_UNSUPPORTED"
+        throw error
+      },
+    })
+  return target
+}
+
 function open(options: { path?: string } | string): RootDb {
   const dbPath = typeof options === "string" ? options : options?.path
   let store: SqliteStore | MemoryStore = new MemoryStore()
@@ -146,21 +205,23 @@ function open(options: { path?: string } | string): RootDb {
     const db = openBuiltinSqlite(file)
     if (db) store = new SqliteStore(db)
   }
-  return {
+  const root: RootDb = {
     openDB(dbOptions) {
       const name = typeof dbOptions === "string" ? dbOptions : dbOptions.name
-      return {
+      const db: KeyValueDb = {
         get: (key) => store.get(name, String(key)),
         put: async (key, value) => (store.put(name, String(key), value), true),
         remove: async (key) => store.remove(name, String(key)),
         ifNoExists: async (key, callback) => store.ifNoExists(name, String(key), callback),
         clearAsync: async () => store.clear(name),
       }
+      return addUnsupported(db, UNSUPPORTED_DB_METHODS)
     },
     async close() {
       store.close()
     },
   }
+  return addUnsupported(root, UNSUPPORTED_ROOT_METHODS)
 }
 
 export function getLmdb() {

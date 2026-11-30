@@ -123,7 +123,8 @@ peerDependencyRules:
 ```
 
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
-about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
+about the peer dependency, and Bun runs the install scripts of lmdb, msgpackr-extract and sharp,
+which it trusts by default.
 
 Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` in `allowBuilds`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
@@ -764,7 +765,12 @@ are ignored with a warning.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
-  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
+  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun. Sites can leave lmdb out:
+  [`@goatly/no-lmdb`](../goatly-no-lmdb) stands in for it and also hands the database to goatly
+  where its hooks don't reach (worker threads a plugin starts, scripts).
+  `GOATLY_CORE_UTILS_STORAGE=lmdb` (Node.js only, lmdb installed) makes gatsby-core-utils use lmdb
+  instead, as under Gatsby: its data stays in `.cache/data/gatsby-core-utils`, which goatly keeps
+  when it deletes the cache, and switching downloads remote files again.
 
 ### Not supported
 
@@ -825,6 +831,7 @@ again. More in [`docs/`](../../docs/README.md).
   [`@goatly/wasm`](../goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
   queries, and its loader),
   [`@goatly/redact`](../goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/no-lmdb`](../goatly-no-lmdb) (stands in for gatsby-core-utils' `lmdb`),
   [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](../../docs/devtools.md)),

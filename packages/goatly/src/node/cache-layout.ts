@@ -56,6 +56,24 @@ export function writeFileIfChanged(
   renameSync(tmp, file)
 }
 
+/**
+ * Deletes `.cache/data`, except its entries in `keep` (lmdb mode: gatsby-core-utils' LMDB
+ * directory, as Gatsby keeps it).
+ */
+export function deleteCacheData(cacheDir: string, keep: readonly string[] = []): void {
+  const dir = path.join(cacheDir, "data")
+  if (!keep.length) return fs.rmSync(dir, { recursive: true, force: true })
+  let entries: string[]
+  try {
+    entries = fs.readdirSync(dir)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return
+    throw e
+  }
+  for (const entry of entries)
+    if (!keep.includes(entry)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true })
+}
+
 /** where the SSR bundle is built before `syncDirectory` moves it to page-ssr */
 export const SSR_BUILD_DIR = "page-ssr.next"
 

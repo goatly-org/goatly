@@ -5,6 +5,7 @@ import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
 import { goatlyVitePlugin, VIRTUAL, type GoatlyPluginContext } from "./plugin"
+import { coreUtilsLmdbPlugin } from "./core-utils"
 import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
@@ -231,6 +232,7 @@ export async function createViteConfig({
         // goatly's own runtime and the renderer's are never compiled again
         precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
       }),
+      coreUtilsLmdbPlugin(),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
       ...(rendererConfig.plugins ?? []),
