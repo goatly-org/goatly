@@ -709,7 +709,10 @@ are ignored with a warning.
 
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
-  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
+  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
+  `require(NAME)` of a defined name that is a string becomes an import of that string in develop
+  too, as webpack resolves it after the substitution (gatsby-plugin-layout's
+  `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
@@ -784,6 +787,24 @@ are ignored with a warning.
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
   of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
+
+### Tested plugins
+
+Besides the plugins in the examples, these npm plugins are built unchanged in a test site
+([`test/utility-plugins.e2e.test.ts`](test/utility-plugins.e2e.test.ts), with the browser behaviour of
+their gatsby-browser files checked in Playwright) and work as in Gatsby:
+
+- `gatsby-plugin-layout`: the layout wraps every page and stays mounted on client-side
+  navigation. Pass the `component` as an absolute path (`require.resolve("./src/layouts/index.js")`
+  or `fileURLToPath(new URL(…, import.meta.url))`), as in Gatsby, where a relative path is resolved
+  from the plugin's directory.
+- `gatsby-plugin-nprogress`, `gatsby-plugin-google-gtag` (page views on route changes),
+  `gatsby-plugin-google-tagmanager` (its `<head>` script, the `<noscript>` iframe and
+  `gatsby-route-change` events), `gatsby-plugin-canonical-urls`, `gatsby-plugin-robots-txt`,
+  `gatsby-plugin-remove-serviceworker`, `gatsby-transformer-yaml` and `gatsby-transformer-json`.
+- `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
+  peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
+  peer dependency warning).
 
 ### Not supported
 
