@@ -1,5 +1,10 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { transformCjsImportsInEsm, type CjsExports } from "../src/node/vite/transforms"
+import { goatlyVitePlugin } from "../src/node/vite/plugin"
+import { freshState } from "./helpers"
 
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 const run = async (code: string, cjs: Record<string, CjsExports>) => {
@@ -70,5 +75,61 @@ export const out = [fn(), fn2(), ns.default(), ns.named]`
         async () => plain[converted]!,
       ),
     ).toBeNull()
+  })
+})
+
+describe("imports of CommonJS modules in the site's modules (develop)", () => {
+  // a Babel-compiled CommonJS module (`exports.__esModule`, e.g. styled-components 5)
+  const compiled = `"use strict";\nObject.defineProperty(exports, "__esModule", { value: true });\nexports.default = () => "ok";\n`
+
+  it("rewrites imports of plugin packages, not of the dependencies dev SSR externalizes", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cjs-imports-")))
+    try {
+      const slash = (p: string) => p.split(path.sep).join("/")
+      const dep = path.join(root, "node_modules/esm-cjs/index.js")
+      const pluginDir = path.join(root, "node_modules/gatsby-plugin-x")
+      for (const file of [dep, path.join(pluginDir, "index.js")]) {
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, compiled)
+      }
+      freshState([{ name: "gatsby-plugin-x", resolve: pluginDir }])
+      const plugin: any = goatlyVitePlugin({
+        command: "develop",
+        buildHash: "x",
+        devSSR: true,
+        getStaticQueryResult: () => null,
+      })
+      plugin.configResolved({ command: "serve" })
+      const ids: Record<string, string> = {
+        "esm-cjs": slash(dep),
+        "gatsby-plugin-x": slash(path.join(pluginDir, "index.js")),
+      }
+      const code = `import dep from "esm-cjs"\nimport x from "gatsby-plugin-x"\nexport default [dep, x]\n`
+      const run = async (consumer: string) => {
+        const context = {
+          environment: { config: { consumer } },
+          resolve: async (spec: string) => (ids[spec] ? { id: ids[spec] } : null),
+          error(e: Error) {
+            throw e
+          },
+        }
+        const out = await plugin.transform.handler.call(
+          context,
+          code,
+          slash(path.join(root, "src/pages/index.js")),
+        )
+        return out.code as string
+      }
+      // dev SSR: Node loads esm-cjs, and the module runner already unwraps exports.default
+      const ssr = await run("server")
+      expect(ssr).toContain(`import dep from "esm-cjs"`)
+      expect(ssr).toMatch(/const x = __goatly_cjs_\d+\.default/)
+      // the browser: the dependency would be pre-bundled; served unbundled, it is converted
+      const client = await run("client")
+      expect(client).toMatch(/const dep = __goatly_cjs_\d+\.default/)
+      expect(client).toMatch(/const x = __goatly_cjs_\d+\.default/)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })

@@ -168,11 +168,21 @@ async function cjsExportsOf(
   plugin: Rolldown.PluginContext,
   spec: string,
   importer: string,
+  isUserFile: (file: string) => boolean,
 ): Promise<CjsExports | null> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
   const file = resolved.id.split("?")[0]!
   if (!/\.(c?js)$/.test(file) || file.includes("/.vite/") || file.includes("/.cache/vite/"))
+    return null
+  // dev SSR externalizes dependencies other than plugin packages (`ssr.noExternal`): Node loads
+  // them, and the module runner applies the interop (develop/ssr-runner.ts; rewriting the import
+  // too would unwrap `exports.default` twice, e.g. `import styled from "styled-components"`)
+  if (
+    (plugin as any).environment?.config?.consumer === "server" &&
+    file.includes("/node_modules/") &&
+    !isUserFile(file)
+  )
     return null
   let exports = cjsExportsCache.get(file)
   if (exports === undefined) {
@@ -295,7 +305,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           // plugins' browser entries or the site's: they resolve into its deps cache, and its
           // interop applies)
           const imports = await transformCjsImportsInEsm(code, id, (spec) =>
-            cjsExportsOf(this, spec, id),
+            cjsExportsOf(this, spec, id, isUserFile),
           )
           if (imports) {
             code = imports.code
