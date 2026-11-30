@@ -1,0 +1,17 @@
+{
+  "name": "theme-i18n-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@goatly/compat-gatsby-theme-i18n-react-i18next": "workspace:*",
+    "gatsby": "workspace:goatly@*",
+    "gatsby-plugin-react-helmet": "^6.16.0",
+    "gatsby-theme-i18n": "^3.0.0",
+    "i18next": "^22.5.1",
+    "mkdirp": "^3.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-helmet": "^6.1.0",
+    "react-i18next": "^12.3.1"
+  }
+}

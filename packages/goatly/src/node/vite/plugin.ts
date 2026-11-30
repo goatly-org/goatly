@@ -209,6 +209,11 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
     configResolved(config) {
       isServe = config.command === "serve"
     },
+    // what a changed file exports (the site's CommonJS files are edited in develop)
+    watchChange(id) {
+      cjsExportsCache.delete(id)
+      cjsExportsCache.delete(slash(id))
+    },
     resolveId(id) {
       // the renderer's runtime modules are real files (see node/renderer.ts)
       if (id === VIRTUAL.renderer) return slash(getRenderer().runtime.shared)
@@ -280,35 +285,30 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
             code = converted
             result = { code }
           }
-        } else if (
-          isServe &&
-          (isUserFile(file) || apiFilePattern.test(file)) &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/")
-        ) {
+        } else if (isServe && !file.includes("/.vite/") && !file.includes("/.cache/vite/")) {
+          // ES modules served unbundled that import a CommonJS module the dev server converts (see
+          // above): the packages of plugins and what they import, and the site's own modules, as
+          // plugin packages are not pre-bundled (`import { Link } from
+          // "gatsby-plugin-react-i18next"`, whose main is `module.exports = require("./dist")`, would
+          // import a converted module without static export names)
+          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
+          // plugins' browser entries or the site's: they resolve into its deps cache, and its
+          // interop applies)
+          const imports = await transformCjsImportsInEsm(code, id, (spec) =>
+            cjsExportsOf(this, spec, id),
+          )
+          if (imports) {
+            code = imports.code
+            result = imports
+          }
           // ES modules of the site that also call `require()` (webpack accepted that); not
           // dependencies, whose `require()` calls are often optional and guarded
-          const r = transformRequireInEsm(code, id)
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        if (
-          isServe &&
-          result === null &&
-          file.includes("/node_modules/") &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/")
-        ) {
-          // ES modules of packages served unbundled (plugins, and what they import) that import a
-          // CommonJS module the dev server converts (see above)
-          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
-          // plugins' browser entries: they resolve into its deps cache, and its interop applies)
-          const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
-          if (r) {
-            code = r.code
-            result = r
+          if (isUserFile(file) || apiFilePattern.test(file)) {
+            const r = transformRequireInEsm(code, id)
+            if (r) {
+              code = r.code
+              result = r
+            }
           }
         }
         if (code.includes("graphql")) {

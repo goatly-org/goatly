@@ -1,0 +1,14 @@
+{
+  "name": "react-i18next-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "gatsby": "workspace:goatly@*",
+    "gatsby-plugin-react-i18next": "^3.0.1",
+    "gatsby-source-filesystem": "^5.16.0",
+    "i18next": "^22.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^12.3.1"
+  }
+}
