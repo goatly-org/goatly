@@ -15,8 +15,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/remark-blog")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9401
-const DEV_PORT = 9402
+const PORT = 9431
+const DEV_PORT = 9432
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const head = (page: string) => {
