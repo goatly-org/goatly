@@ -16,8 +16,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/react-i18next")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const SERVE_PORT = 9411
-const DEVELOP_PORT = 9412
+const SERVE_PORT = 9451
+const DEVELOP_PORT = 9452
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const exists = (p: string) => fs.existsSync(path.join(site, "public", p))
