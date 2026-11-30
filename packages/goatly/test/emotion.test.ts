@@ -153,7 +153,11 @@ describe("emotion (@emotion/babel-plugin replacement)", () => {
       label: true,
       labelFormat: "[filename]__[local]",
     })!.code
-    expect(dotted).toContain(`label: "my-comp-x__Title"`)
+    // (each character on its own, like @emotion/babel-plugin)
+    expect(dotted).toContain(`label: "my-comp--x__Title"`)
+    // an empty format is the variable name, placeholders in any case
+    expect(styled(code, true, "")).toMatch(/label: "Title" \}\)\(\{\}\)/)
+    expect(styled(code, true, "[FileName]-[LOCAL]")).toContain(`label: "layout-Title"`)
   })
 
   it("leaves files without emotion's styled alone", () => {
@@ -185,6 +189,11 @@ describe("classic @jsx pragma", () => {
       `/** @jsxRuntime classic */\n/** @jsx jsx */\nimport { jsx } from "theme-ui"`,
     )
     expect(out.map).toBeTruthy()
+    // a hashbang stays the first line
+    const bang = await run(`#!/usr/bin/env node\n/** @jsx jsx */\nexport {}`, "/site/src/b.js")
+    expect(bang.code).toBe(
+      `#!/usr/bin/env node\n\n/** @jsxRuntime classic */\n/** @jsx jsx */\nexport {}`,
+    )
     // not in dependencies
     expect(await run(`/** @jsx jsx */`, "/site/node_modules/theme-ui/dist/index.js")).toBeNull()
   })

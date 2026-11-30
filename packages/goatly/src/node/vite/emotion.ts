@@ -63,18 +63,23 @@ function langFor(file: string): "ts" | "tsx" | "jsx" {
 /** emotion's styled packages, whose default export is `styled` */
 const STYLED_SOURCES = new Set(["@emotion/styled", "@emotion/styled/base", "@emotion/styled/macro"])
 
+/** the characters @emotion/babel-plugin replaces with "-" in label parts, each on its own */
+const INVALID_CLASS_NAME_CHARS = /[!"#$%&'()*+,./:;<=>?@[\]^`|}~{]/g
+
 /**
- * `[local]`, `[filename]` and `[dirname]` of @emotion/babel-plugin's `labelFormat`, each with runs of
- * characters that can't be in a class name replaced by one "-", like the plugin does
+ * `[local]`, `[filename]` and `[dirname]` of @emotion/babel-plugin's `labelFormat` (placeholders in
+ * any case, an empty format is `[local]`), each part cleaned of characters that can't be in a class
+ * name, exactly like the plugin's `getLabel`, so labels (and class names) are the ones Gatsby gave
  */
 function formatLabel(format: string, local: string, file: string): string {
-  const clean = (part: string) => part.replace(/[^\w-]+/g, "-")
-  const base = path.basename(file).replace(/\.[^.]+$/, "")
-  const dirname = path.basename(path.dirname(file))
+  const clean = (part: string) => part.trim().replace(INVALID_CLASS_NAME_CHARS, "-")
+  if (!format) return clean(local)
+  const parsed = path.parse(file)
+  const dirname = path.basename(parsed.dir)
   return format
-    .replaceAll("[local]", clean(local))
-    .replaceAll("[filename]", clean(base === "index" ? dirname : base))
-    .replaceAll("[dirname]", clean(dirname))
+    .replace(/\[local\]/gi, clean(local))
+    .replace(/\[filename\]/gi, clean(parsed.name === "index" ? dirname : parsed.name))
+    .replace(/\[dirname\]/gi, clean(dirname))
 }
 
 /** the variable a styled component is assigned to (`const Title = styled.h1`...), for its label */

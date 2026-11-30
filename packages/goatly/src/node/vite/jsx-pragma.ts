@@ -52,7 +52,10 @@ export function jsxPragmaPlugin(): Plugin {
         const file = id.split("?")[0]!
         if (!isSourceFile(file, pluginDirs) || !hasClassicJsxPragma(code, file)) return null
         const s = new MagicString(code)
-        s.prepend("/** @jsxRuntime classic */\n")
+        // after a hashbang, which must stay the first line
+        const hashbang = code.startsWith("#!") ? code.indexOf("\n") + 1 || code.length : 0
+        if (hashbang) s.appendLeft(hashbang, "\n/** @jsxRuntime classic */\n")
+        else s.prepend("/** @jsxRuntime classic */\n")
         return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
       },
     },
