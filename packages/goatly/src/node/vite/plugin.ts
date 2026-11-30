@@ -212,12 +212,17 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
 
   let isServe = false
+  // Vite's `define` (with the definitions of onCreateWebpackConfig), for `require(DEFINED)`
+  let defines: Record<string, string> = {}
   return {
     name: "goatly",
     enforce: "pre",
     api: { apiVersion: 1, getDataStore } satisfies GoatlyVitePluginApi,
     configResolved(config) {
       isServe = config.command === "serve"
+      defines = Object.fromEntries(
+        Object.entries(config.define ?? {}).filter(([, v]) => typeof v === "string"),
+      ) as Record<string, string>
     },
     // what a changed file exports (the site's CommonJS files are edited in develop)
     watchChange(id) {
@@ -290,7 +295,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           !file.includes("/.cache/vite/") &&
           isCommonJsSource(code)
         ) {
-          const converted = transformCommonJsApiFile(code, file)
+          const converted = transformCommonJsApiFile(code, file, defines)
           if (converted != null) {
             code = converted
             result = { code }
@@ -314,7 +319,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           // ES modules of the site that also call `require()` (webpack accepted that); not
           // dependencies, whose `require()` calls are often optional and guarded
           if (isUserFile(file) || apiFilePattern.test(file)) {
-            const r = transformRequireInEsm(code, id)
+            const r = transformRequireInEsm(code, id, defines)
             if (r) {
               code = r.code
               result = r
