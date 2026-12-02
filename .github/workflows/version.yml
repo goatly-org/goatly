@@ -62,7 +62,9 @@ jobs:
         run: |
           args=("$BUMP" --preid "${PREID:-beta}")
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           node scripts/version.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Commit, push and open the pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,5 +88,10 @@ jobs:
           After merging it, run the [Publish workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/publish.yml) on \`$BASE\` (\"Releases\" in CONTRIBUTING.md).
 
           Opened by the [Version workflow]($RUN_URL). GitHub starts no workflows for this pull request; the Publish workflow runs CI on the commit it releases."
-          url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url)
+          # (without the pull request, the branch would only block the next run)
+          if ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url); then
+            git push --delete origin "$BRANCH"
+            echo "::error::Couldn't open the pull request (deleted $BRANCH again). Check \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General"
+            exit 1
+          fi
           echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"

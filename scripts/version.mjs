@@ -70,6 +70,13 @@ export function compare(a, b) {
 
 // the version after `version` for a bump (patch, minor, major, prerelease or an exact version)
 export function next(version, bump, preid = "beta") {
+  const to = nextUnchecked(version, bump, preid)
+  // (a prerelease with another identifier can sort lower: 1.0.0-rc.1 → 1.0.0-beta.0)
+  if (compare(to, version) <= 0) throw new Error(`${to} is not higher than ${version}`)
+  return to
+}
+
+function nextUnchecked(version, bump, preid) {
   const v = parse(version)
   if (!v) throw new Error(`${version} is not a semver version`)
   const { major, minor, patch, pre } = v
@@ -96,9 +103,6 @@ export function next(version, bump, preid = "beta") {
     default: {
       if (!parse(bump)) {
         throw new Error(`${bump}: expected patch, minor, major, prerelease or a version (1.2.0)`)
-      }
-      if (compare(bump, version) <= 0) {
-        throw new Error(`${bump} is not higher than ${version}`)
       }
       return bump
     }
@@ -186,7 +190,11 @@ function main(argv) {
   const writes = []
   for (const change of changes) {
     // replaces only the version field, to keep the file's formatting
-    const text = change.text.replace(/("version"\s*:\s*")[^"]+(")/, `$1${change.to}$2`)
+    const versionPattern = /("version"\s*:\s*")([^"]+)(")/
+    if (versionPattern.exec(change.text)?.[2] !== change.from) {
+      throw new Error(`${change.file}: its first "version" field isn't the package's version`)
+    }
+    const text = change.text.replace(versionPattern, `$1${change.to}$3`)
     writes.push({ file: change.file, text })
     console.log(`${change.name}: ${change.from} → ${change.to}`)
   }
@@ -211,7 +219,18 @@ function main(argv) {
   if (goatly) {
     const { stdout } = spawnSync(
       "git",
-      ["grep", "-l", "-F", goatly.from, "--", ".", ":!pnpm-lock.yaml", ":!**/package.json"],
+      [
+        "grep",
+        "-l",
+        "-w",
+        "-F",
+        goatly.from,
+        "--",
+        ".",
+        ":!pnpm-lock.yaml",
+        ":!**/package.json",
+        ":!scripts/version.mjs",
+      ],
       { cwd: root, encoding: "utf8" },
     )
     // (in a dry run, the files it would write still have it)
@@ -231,7 +250,7 @@ function main(argv) {
       ? `chore(release): ${changes[0].to}`
       : `chore(release): ${changes.map((c) => `${c.name} ${c.to}`).join(", ")}`
   const branch =
-    versions.size === 1
+    versions.size === 1 && changes.length === all.length
       ? `release/${changes[0].to}`
       : `release/${changes.map((c) => `${c.name.replace(/^@goatly\//, "")}-${c.to}`).join("_")}`
   let body = changes.map((c) => `- \`${c.name}\`: ${c.from} → ${c.to}`).join("\n")
