@@ -127,8 +127,8 @@ export interface EngineHost {
   parseLiteral(type: number, node: unknown, variables: unknown): unknown
   /** a value only JS holds (a default value or enum value of the schema IR, `jsValues`) */
   jsValue(index: number): unknown
-  /** graphql-js' inspect of a value (in messages) */
-  inspect(value: unknown): string
+  /** graphql-js' inspect of a value (in messages), at a depth (inside `depth` objects) */
+  inspect(value: unknown, depth: number): string
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
@@ -887,25 +887,39 @@ export class Engine {
         host.registerGroup(doc, group, parent, field, nodes)
         return
       }
-      case Op.ParseValue: {
-        // TODO: answer shape per crate/src/host.rs
+      case Op.ParseValue:
+      case Op.ParseLiteral: {
+        // ([true, result] or [false, message, isGraphQLError, the error]: crate/src/host.rs)
         const type = this.num(r)
         const value = this.decode(r)
-        this.encodeAnswer(w, 0, host.parseValue(type, value), true)
-        return
-      }
-      case Op.ParseLiteral: {
-        const type = this.num(r)
-        const node = this.decode(r)
-        const variables = this.decode(r)
-        this.encodeAnswer(w, 0, host.parseLiteral(type, node, variables), true)
+        let v: unknown
+        try {
+          v =
+            op === Op.ParseValue
+              ? host.parseValue(type, value)
+              : host.parseLiteral(type, value, this.decode(r))
+        } catch (e) {
+          w.list(4)
+          w.tag(FALSE)
+          w.str(String((e as any)?.message))
+          w.bool(Object.prototype.toString.call(e) === "[object GraphQLError]")
+          this.writeError(w, e)
+          return
+        }
+        w.list(2)
+        w.tag(TRUE)
+        this.encodeData(w, v)
         return
       }
       case Op.JsValue:
         this.encodeAnswer(w, 0, host.jsValue(this.num(r)), true)
         return
       case Op.Inspect:
-        w.str(host.inspect(this.decode(r)))
+        {
+          const value = this.decode(r)
+          const depth = r.done ? 0 : (this.decode(r) as number)
+          w.str(host.inspect(value, depth))
+        }
         return
       case Op.Items: {
         const v = this.decode(r) as any
@@ -930,6 +944,8 @@ export class Engine {
         w.list(2)
         w.bool(!!next.done)
         if (next.done) w.tag(UNDEF)
+        // (exec -1: the items of a variable's value, as data)
+        else if (exec === -1) this.encodeData(w, next.value)
         else this.encodeAnswer(w, exec, next.value, true)
         return
       }

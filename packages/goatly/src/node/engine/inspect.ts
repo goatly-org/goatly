@@ -5,8 +5,9 @@
 const MAX_ARRAY_LENGTH = 10
 const MAX_RECURSIVE_DEPTH = 2
 
-export function inspect(value: unknown): string {
-  return formatValue(value, [])
+export function inspect(value: unknown, depth = 0): string {
+  // (inside `depth` objects: what the engine inspects of a JS value inside its own values)
+  return formatValue(value, depth ? Array.from({ length: depth }, () => ({})) : [])
 }
 
 function formatValue(value: unknown, seen: unknown[]): string {

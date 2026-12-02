@@ -68,8 +68,8 @@ export interface EngineHost {
   parseLiteral(type: number, node: unknown, variables: unknown): unknown
   /** a value only JS holds (a default value or enum value of the schema IR, `jsValues`) */
   jsValue(index: number): unknown
-  /** graphql-js' inspect of a value (in messages) */
-  inspect(value: unknown): string
+  /** graphql-js' inspect of a value (in messages), at a depth (inside `depth` objects) */
+  inspect(value: unknown, depth: number): string
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
