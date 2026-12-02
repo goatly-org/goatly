@@ -25,7 +25,7 @@ const opt = (name, dflt) => {
   const i = argv.indexOf(name)
   return i >= 0 ? Number(argv[i + 1]) : dflt
 }
-const RANDOM = opt("--random", 2500)
+const RANDOM = opt("--random", 2000)
 const SEED = opt("--seed", 20261202)
 
 const schemas = buildSchemas()

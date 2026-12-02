@@ -11,7 +11,10 @@ use std::cmp::Ordering;
 
 /// the rules, in graphql-js' `specifiedRules` order (NoUnusedFragmentsRule with
 /// `with_no_unused_fragments`)
-pub(crate) fn specified<'a>(cx: &Cx<'a>, with_no_unused_fragments: bool) -> Vec<Box<dyn Rule<'a> + 'a>> {
+pub(crate) fn specified<'a>(
+    cx: &Cx<'a>,
+    with_no_unused_fragments: bool,
+) -> Vec<Box<dyn Rule<'a> + 'a>> {
     let (schema, doc) = (cx.schema, cx.doc);
     let mut rules: Vec<Box<dyn Rule<'a> + 'a>> = vec![
         Box::new(ExecutableDefinitions),
@@ -119,7 +122,10 @@ impl<'a> Rule<'a> for UniqueOperationNames<'a> {
                 if let Some(name) = &o.name {
                     match self.known.get(&name.value[..]) {
                         Some(&first) => cx.report(
-                            format!("There can be only one operation named \"{}\".", s(&name.value)),
+                            format!(
+                                "There can be only one operation named \"{}\".",
+                                s(&name.value)
+                            ),
                             vec![first, name.loc],
                         )?,
                         None => {
@@ -151,13 +157,11 @@ impl<'a> Rule<'a> for LoneAnonymousOperation {
                     .filter(|d| matches!(d, Definition::Operation(_)))
                     .count();
             }
-            Node::Operation(o) => {
-                if o.name.is_none() && self.count > 1 {
-                    cx.report(
-                        "This anonymous operation must be the only defined operation.",
-                        vec![o.loc],
-                    )?;
-                }
+            Node::Operation(o) if o.name.is_none() && self.count > 1 => {
+                cx.report(
+                    "This anonymous operation must be the only defined operation.",
+                    vec![o.loc],
+                )?;
             }
             _ => {}
         }
@@ -199,7 +203,10 @@ impl<'a> KnownTypeNames<'a> {
                 }
             }
         }
-        KnownTypeNames { defined, type_names }
+        KnownTypeNames {
+            defined,
+            type_names,
+        }
     }
 }
 
@@ -209,7 +216,10 @@ impl<'a> Rule<'a> for KnownTypeNames<'a> {
             let name = &t.name.value[..];
             if cx.schema.type_named(name).is_none() && !self.defined.contains(name) {
                 // (the definition the type is in: graphql-js' `ancestors[2] ?? parent`)
-                let is_sdl = !matches!(anc.get(1), Some(Node::Operation(_) | Node::Fragment(_)) | None);
+                let is_sdl = !matches!(
+                    anc.get(1),
+                    Some(Node::Operation(_) | Node::Fragment(_)) | None
+                );
                 if is_sdl && STANDARD_TYPE_NAMES.iter().any(|s| s.as_bytes() == name) {
                     return Ok(true);
                 }
@@ -224,7 +234,11 @@ impl<'a> Rule<'a> for KnownTypeNames<'a> {
                     suggestion_list(name, &self.type_names)
                 };
                 cx.report(
-                    format!("Unknown type \"{}\".{}", s(name), did_you_mean(None, &suggestions)),
+                    format!(
+                        "Unknown type \"{}\".{}",
+                        s(name),
+                        did_you_mean(None, &suggestions)
+                    ),
                     vec![t.loc],
                 )?;
             }
@@ -350,7 +364,8 @@ impl<'a> Rule<'a> for FieldsOnCorrectType {
                     let types = suggested_type_names(cx.schema, parent, name);
                     let mut suggestion = did_you_mean(Some("to use an inline fragment on"), &types);
                     if suggestion.is_empty() {
-                        suggestion = did_you_mean(None, &suggested_field_names(cx.schema, parent, name));
+                        suggestion =
+                            did_you_mean(None, &suggested_field_names(cx.schema, parent, name));
                     }
                     cx.report(
                         format!(
@@ -409,7 +424,10 @@ fn suggested_type_names<'a>(schema: &'a Schema, ty: u32, field: &[u8]) -> Vec<&'
             Ordering::Greater => 1,
         }
     });
-    suggested.into_iter().map(|i| &schema.ty(i).name[..]).collect()
+    suggested
+        .into_iter()
+        .map(|i| &schema.ty(i).name[..])
+        .collect()
 }
 
 fn suggested_field_names(schema: &Schema, ty: u32, field: &[u8]) -> Vec<Vec<u8>> {
@@ -436,7 +454,10 @@ impl<'a> Rule<'a> for UniqueFragmentNames<'a> {
                 let name = &f.name;
                 match self.known.get(&name.value[..]) {
                     Some(&first) => cx.report(
-                        format!("There can be only one fragment named \"{}\".", s(&name.value)),
+                        format!(
+                            "There can be only one fragment named \"{}\".",
+                            s(&name.value)
+                        ),
                         vec![first, name.loc],
                     )?,
                     None => {
@@ -516,7 +537,11 @@ impl<'a> Rule<'a> for PossibleFragmentSpreads {
         let schema = cx.schema;
         match n {
             Node::InlineFragment(f) => {
-                let frag = named_of_kind(schema, cx.ti.get_type(), &[Kind::Object, Kind::Interface, Kind::Union]);
+                let frag = named_of_kind(
+                    schema,
+                    cx.ti.get_type(),
+                    &[Kind::Object, Kind::Interface, Kind::Union],
+                );
                 if let (Some(frag), Some(parent)) = (frag, cx.ti.parent_type()) {
                     if !do_types_overlap(schema, frag, parent) {
                         cx.report(
@@ -739,7 +764,10 @@ impl<'a> KnownDirectives<'a> {
         }
         for d in &doc.definitions {
             if let Definition::Directive(d) = d {
-                locations.insert(&d.name.value, d.locations.iter().map(|l| &l.value[..]).collect());
+                locations.insert(
+                    &d.name.value,
+                    d.locations.iter().map(|l| &l.value[..]).collect(),
+                );
             }
         }
         KnownDirectives { locations }
@@ -775,7 +803,9 @@ fn directive_location(anc: &[Node]) -> Option<&'static str> {
         Node::InputValueDefinition(_) => {
             let parent = anc.get(anc.len().wrapping_sub(2));
             match parent {
-                Some(Node::TypeDefinition(t)) if t.kind == TypeKind::InputObject => "INPUT_FIELD_DEFINITION",
+                Some(Node::TypeDefinition(t)) if t.kind == TypeKind::InputObject => {
+                    "INPUT_FIELD_DEFINITION"
+                }
                 _ => "ARGUMENT_DEFINITION",
             }
         }
@@ -792,9 +822,12 @@ impl<'a> Rule<'a> for KnownDirectives<'a> {
                 None => cx.report(format!("Unknown directive \"@{}\".", s(name)), vec![d.loc])?,
                 Some(locations) => {
                     if let Some(candidate) = directive_location(anc) {
-                        if !locations.iter().any(|l| *l == candidate.as_bytes()) {
+                        if !locations.contains(&candidate.as_bytes()) {
                             cx.report(
-                                format!("Directive \"@{}\" may not be used on {candidate}.", s(name)),
+                                format!(
+                                    "Directive \"@{}\" may not be used on {candidate}.",
+                                    s(name)
+                                ),
                                 vec![d.loc],
                             )?;
                         }
@@ -859,7 +892,10 @@ impl<'a> Rule<'a> for UniqueDirectivesPerLocation<'a> {
             if self.unique.get(name).copied().unwrap_or(false) {
                 match seen.get(name) {
                     Some(&first) => cx.report(
-                        format!("The directive \"@{}\" can only be used once at this location.", s(name)),
+                        format!(
+                            "The directive \"@{}\" can only be used once at this location.",
+                            s(name)
+                        ),
                         vec![first, d.loc],
                     )?,
                     None => {
@@ -1017,7 +1053,9 @@ impl<'a> ProvidedRequiredArguments<'a> {
                     key_map(
                         d.arguments
                             .iter()
-                            .filter(|a| matches!(a.ty, Type::NonNull(..)) && a.default_value.is_none())
+                            .filter(|a| {
+                                matches!(a.ty, Type::NonNull(..)) && a.default_value.is_none()
+                            })
                             .map(|a| (&a.name.value[..], print_type_node(&a.ty))),
                     ),
                 );
@@ -1050,7 +1088,9 @@ impl<'a> Rule<'a> for ProvidedRequiredArguments<'a> {
             Node::Field(f) => {
                 if let Some(def) = cx.ti.field_def() {
                     for a in def.args() {
-                        if a.is_required() && !f.arguments.iter().any(|x| x.name.value[..] == a.name[..]) {
+                        if a.is_required()
+                            && !f.arguments.iter().any(|x| x.name.value[..] == a.name[..])
+                        {
                             cx.report(
                                 format!(
                                     "Field \"{}\" argument \"{}\" of type \"{}\" is required, but it was not provided.",
@@ -1120,7 +1160,13 @@ impl<'a> Rule<'a> for VariablesInAllowedPosition<'a> {
                 };
                 let var_ty = type_from_ast(schema, &def.ty);
                 if let Some(vt) = &var_ty {
-                    if !allowed_variable_usage(schema, vt, def.default_value.as_ref(), ty, u.has_default) {
+                    if !allowed_variable_usage(
+                        schema,
+                        vt,
+                        def.default_value.as_ref(),
+                        ty,
+                        u.has_default,
+                    ) {
                         cx.report(
                             format!(
                                 "Variable \"${}\" of type \"{}\" used in position expecting type \"{}\".",
@@ -1132,7 +1178,10 @@ impl<'a> Rule<'a> for VariablesInAllowedPosition<'a> {
                         )?;
                     }
                 }
-                if let (Some(parent), Some(vt)) = (named_of_kind(schema, u.parent_ty.as_ref(), &[Kind::Input]), &var_ty) {
+                if let (Some(parent), Some(vt)) = (
+                    named_of_kind(schema, u.parent_ty.as_ref(), &[Kind::Input]),
+                    &var_ty,
+                ) {
                     if schema.ty(parent).one_of && !vt.is_non_null() {
                         cx.report(
                             format!(
@@ -1207,7 +1256,13 @@ enum Depth<'a> {
 }
 
 impl<'a> MaxIntrospectionDepth<'a> {
-    fn check(&mut self, cx: &Cx<'a>, node: Depth<'a>, visited: &mut HashMap<&'a [u8], i64>, mut depth: i64) -> bool {
+    fn check(
+        &mut self,
+        cx: &Cx<'a>,
+        node: Depth<'a>,
+        visited: &mut HashMap<&'a [u8], i64>,
+        mut depth: i64,
+    ) -> bool {
         let node = match node {
             Depth::Selection(Selection::Field(f)) => Depth::Field(f),
             n => n,
@@ -1219,7 +1274,9 @@ impl<'a> MaxIntrospectionDepth<'a> {
                     return true;
                 }
             }
-            if visited.get(name).is_some_and(|&v| v >= depth) || self.checked.get(name).is_some_and(|&c| c >= depth) {
+            if visited.get(name).is_some_and(|&v| v >= depth)
+                || self.checked.get(name).is_some_and(|&c| c >= depth)
+            {
                 return false;
             }
             let fragment = match cx.fragment(name) {
@@ -1236,7 +1293,10 @@ impl<'a> MaxIntrospectionDepth<'a> {
         }
         let set = match node {
             Depth::Field(f) => {
-                if matches!(&f.name.value[..], b"fields" | b"interfaces" | b"possibleTypes" | b"inputFields") {
+                if matches!(
+                    &f.name.value[..],
+                    b"fields" | b"interfaces" | b"possibleTypes" | b"inputFields"
+                ) {
                     depth += 1;
                     if depth >= MAX_LISTS_DEPTH {
                         return true;

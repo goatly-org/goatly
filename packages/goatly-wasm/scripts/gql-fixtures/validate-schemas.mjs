@@ -233,8 +233,33 @@ enum E { A B C constructor }
 input In { a: Int b: In c: [In] constructor: Int! = 0 req: E! }
 `
 
+// custom scalars whose parseLiteral throws a GraphQLError (Strict), another error (Odd) or
+// returns undefined (Undef); the Rust tests' host answers for them the same way
+export const CUSTOM_SDL = `
+scalar Strict
+scalar Odd
+scalar Undef
+input In { s: Strict o: Odd u: Undef! list: [Odd!] }
+type Query { f(s: Strict, o: Odd, u: Undef, in: In, l: [Strict]): String }
+`
+
+function customSchema() {
+  const s = g.buildSchema(CUSTOM_SDL)
+  s.getType("Strict").parseLiteral = (node) => {
+    // (with the value node: the engine reports a thrown GraphQLError at the value; which nodes
+    // a JS scalar gave its error isn't known to it)
+    throw new g.GraphQLError("Strict rejects literals", { nodes: node })
+  }
+  s.getType("Odd").parseLiteral = () => {
+    throw new Error("odd literal")
+  }
+  s.getType("Undef").parseLiteral = () => undefined
+  return s
+}
+
 export function buildSchemas() {
   return {
+    custom: customSchema(),
     main: g.buildSchema(MAIN_SDL),
     minimal: g.buildSchema(MINIMAL_SDL),
     sub: g.buildSchema(SUB_SDL),

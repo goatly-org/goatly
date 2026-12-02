@@ -88,7 +88,9 @@ impl<'a> Rule<'a> for OverlappingFieldsCanBeMerged<'a> {
         if let Some(Node::InlineFragment(_)) = anc.last() {
             return Ok(true);
         }
-        if set.selections.len() <= 1 && !matches!(set.selections.first(), Some(Selection::InlineFragment(_))) {
+        if set.selections.len() <= 1
+            && !matches!(set.selections.first(), Some(Selection::InlineFragment(_)))
+        {
             return Ok(true);
         }
         let parent = cx.ti.parent_type();
@@ -164,9 +166,21 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
         let names = self.results[r].fragment_names.clone();
         if !names.is_empty() && (!self.results[r].grouped.is_empty() || names.len() > 1) {
             for i in 0..names.len() {
-                self.collect_conflicts_between_fields_and_fragment(cx, &mut conflicts, false, r, names[i])?;
+                self.collect_conflicts_between_fields_and_fragment(
+                    cx,
+                    &mut conflicts,
+                    false,
+                    r,
+                    names[i],
+                )?;
                 for j in i + 1..names.len() {
-                    self.collect_conflicts_between_fragments(cx, &mut conflicts, false, names[i], names[j])?;
+                    self.collect_conflicts_between_fragments(
+                        cx,
+                        &mut conflicts,
+                        false,
+                        names[i],
+                        names[j],
+                    )?;
                 }
             }
         }
@@ -185,11 +199,16 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
         if self.results[r1].grouped.is_empty() {
             return Ok(());
         }
-        let compared = self.results[r1].compared_fragments.get(fragment_name).copied();
+        let compared = self.results[r1]
+            .compared_fragments
+            .get(fragment_name)
+            .copied();
         if compared == Some(false) || (exclusive && compared == Some(true)) {
             return Ok(());
         }
-        self.results[r1].compared_fragments.insert(fragment_name, exclusive);
+        self.results[r1]
+            .compared_fragments
+            .insert(fragment_name, exclusive);
         let fragment = match cx.fragment(fragment_name) {
             Some(f) => f,
             None => return Ok(()),
@@ -265,10 +284,22 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
         let names1 = self.results[r1].fragment_names.clone();
         let names2 = self.results[r2].fragment_names.clone();
         for &n2 in names2.iter() {
-            self.collect_conflicts_between_fields_and_fragment(cx, &mut conflicts, exclusive, r1, n2)?;
+            self.collect_conflicts_between_fields_and_fragment(
+                cx,
+                &mut conflicts,
+                exclusive,
+                r1,
+                n2,
+            )?;
         }
         for &n1 in names1.iter() {
-            self.collect_conflicts_between_fields_and_fragment(cx, &mut conflicts, exclusive, r2, n1)?;
+            self.collect_conflicts_between_fields_and_fragment(
+                cx,
+                &mut conflicts,
+                exclusive,
+                r2,
+                n1,
+            )?;
         }
         for &n1 in names1.iter() {
             for &n2 in names2.iter() {
@@ -290,7 +321,9 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
             if fields.len() > 1 {
                 for i in 0..fields.len() {
                     for j in i + 1..fields.len() {
-                        if let Some(c) = self.find_conflict(cx, false, name, fields[i], fields[j])? {
+                        if let Some(c) =
+                            self.find_conflict(cx, false, name, fields[i], fields[j])?
+                        {
                             conflicts.push(c);
                         }
                     }
@@ -334,7 +367,7 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
             let (name, fields1) = &self.results[r1].grouped[g];
             if let Some(&i) = self.results[r2].index.get(name) {
                 out.push(Overlap {
-                    name: *name,
+                    name,
                     fields1: fields1.clone(),
                     fields2: self.results[r2].grouped[i].1.clone(),
                 });
@@ -373,7 +406,8 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
     ) -> Res<Option<Conflict<'a>>> {
         let schema = cx.schema;
         let is_object = |t: Option<u32>| t.is_some_and(|t| schema.ty(t).kind == Kind::Object);
-        let exclusive = parent_exclusive || (d1.parent != d2.parent && is_object(d1.parent) && is_object(d2.parent));
+        let exclusive = parent_exclusive
+            || (d1.parent != d2.parent && is_object(d1.parent) && is_object(d2.parent));
         self.spend(2)?;
         let (node1, node2) = (d1.node, d2.node);
         let same_def_type = match (d1.def, d2.def) {
@@ -381,7 +415,8 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
             (Some(a), Some(b)) => same_type(&a.ty, &b.ty),
             _ => false,
         };
-        if d1.simple_leaf && d2.simple_leaf && same_def_type && node1.name.value == node2.name.value {
+        if d1.simple_leaf && d2.simple_leaf && same_def_type && node1.name.value == node2.name.value
+        {
             return Ok(None);
         }
         if !exclusive {
@@ -432,7 +467,8 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
         if let (Some(set1), Some(set2)) = (&node1.selection_set, &node2.selection_set) {
             let p1 = self.info(&d1).named;
             let p2 = self.info(&d2).named;
-            let conflicts = self.find_conflicts_between_sub_selection_sets(cx, exclusive, p1, set1, p2, set2)?;
+            let conflicts =
+                self.find_conflicts_between_sub_selection_sets(cx, exclusive, p1, set1, p2, set2)?;
             return Ok(subfield_conflicts(conflicts, name, node1, node2));
         }
         Ok(None)
@@ -495,7 +531,12 @@ impl<'a> OverlappingFieldsCanBeMerged<'a> {
     }
 
     /// graphql-js' collectFields (cached by parent type and selection set)
-    fn collect_fields(&mut self, schema: &'a Schema, parent: Option<u32>, set: &'a SelectionSet) -> usize {
+    fn collect_fields(
+        &mut self,
+        schema: &'a Schema,
+        parent: Option<u32>,
+        set: &'a SelectionSet,
+    ) -> usize {
         if let Some(&r) = self.cache.get(&(parent, set.loc.id)) {
             return r;
         }
@@ -680,7 +721,11 @@ fn stringify_into(v: &Value, out: &mut String) {
             push_str_escaped(t, out);
             out.push(']');
         }
-        Value::Boolean(b, _) => out.push_str(if *b { "[\"BooleanValue\",true]" } else { "[\"BooleanValue\",false]" }),
+        Value::Boolean(b, _) => out.push_str(if *b {
+            "[\"BooleanValue\",true]"
+        } else {
+            "[\"BooleanValue\",false]"
+        }),
         Value::Null(_) => out.push_str("[\"NullValue\",null]"),
     }
 }

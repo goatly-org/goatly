@@ -5,6 +5,7 @@ const main = (q) => ["main", q]
 const minimal = (q) => ["minimal", q]
 const sub = (q) => ["sub", q]
 const odd = (q) => ["odd", q]
+const custom = (q) => ["custom", q]
 
 export const CASES = [
   // ---- valid documents ----
@@ -205,6 +206,12 @@ export const CASES = [
   main(`{ complicatedArgs { deprecatedArg(old: 1, new: "x") } }`),
   odd(`{ root { a } } query ($x: In = {req: A, constructor: 1, b: {req: "B"}}) { root { a } }`),
   odd(`query ($x: In = {constructor: null, req: constructor, c: [{req: Z}]}, $y: E = constructor) { root { a } }`),
+
+  custom(`{ f(s: "x", o: 1, u: true) }`),
+  custom(`{ f(s: null, o: null, u: null, l: [null, 1, {a: 1}]) }`),
+  custom(`{ f(in: {s: [1], o: {x: $v}, u: ENUM, list: [1, null]}) }`),
+  custom(`query ($v: Odd = 3, $w: Strict = "s", $u: Undef! = 1) { f(o: $v, s: $w, u: $u) }`),
+  custom(`{ f(in: {u: 1}) a: f(in: {s: "x"}) }`),
 
   // ---- ProvidedRequiredArgumentsRule ----
   main(`{ complicatedArgs { multipleReqs multipleReqs2: multipleReqs(req1: 1) nonNullFieldWithDefault multipleOptAndReq(opt1: 1) nonNullIntArgField } node { id } }`),

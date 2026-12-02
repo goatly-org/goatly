@@ -56,7 +56,11 @@ pub fn validate(schema: &Schema, doc: &Document, options: &Options) -> Vec<Error
 
 /// the errors of the document, in graphql-js' order; Err: the GraphQLError graphql-js'
 /// `validate` throws (SingleFieldSubscriptionsRule's evaluation of `@skip` / `@include`)
-pub fn try_validate(schema: &Schema, doc: &Document, options: &Options) -> Result<Vec<Error>, Error> {
+pub fn try_validate(
+    schema: &Schema,
+    doc: &Document,
+    options: &Options,
+) -> Result<Vec<Error>, Error> {
     let mut cx = Cx::new(schema, doc, options.max_errors);
     let mut rules = rules::specified(&cx, !options.no_unused_fragments);
     let n = rules.len();
@@ -210,11 +214,7 @@ pub(crate) trait Visitor<'a> {
 
 /// graphql-js' `visit(node, visitor, QueryDocumentKeysToValidate)` (Name nodes, which no rule
 /// visits, left out); `anc`: the node's ancestors (graphql-js' `ancestors` without the arrays)
-pub(crate) fn walk<'a, V: Visitor<'a>>(
-    v: &mut V,
-    n: Node<'a>,
-    anc: &mut Vec<Node<'a>>,
-) -> Res<()> {
+pub(crate) fn walk<'a, V: Visitor<'a>>(v: &mut V, n: Node<'a>, anc: &mut Vec<Node<'a>>) -> Res<()> {
     if !v.enter(n, anc)? {
         return Ok(());
     }
@@ -241,7 +241,11 @@ pub(crate) fn walk<'a, V: Visitor<'a>>(
         }
         Ok(())
     }
-    fn named<'a, V: Visitor<'a>>(v: &mut V, a: &'a [NamedType], anc: &mut Vec<Node<'a>>) -> Res<()> {
+    fn named<'a, V: Visitor<'a>>(
+        v: &mut V,
+        a: &'a [NamedType],
+        anc: &mut Vec<Node<'a>>,
+    ) -> Res<()> {
         for a in a {
             walk(v, Node::NamedType(a), anc)?;
         }

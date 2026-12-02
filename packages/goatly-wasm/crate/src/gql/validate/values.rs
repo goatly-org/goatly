@@ -84,7 +84,10 @@ impl<'a> Rule<'a> for ValuesOfCorrectType {
                 if t.one_of {
                     if map.len() != 1 {
                         cx.report(
-                            format!("OneOf Input Object \"{}\" must specify exactly one key.", s(&t.name)),
+                            format!(
+                                "OneOf Input Object \"{}\" must specify exactly one key.",
+                                s(&t.name)
+                            ),
                             vec![*loc],
                         )?;
                     } else if matches!(map[0].1.value, Value::Null(_)) {
@@ -98,12 +101,19 @@ impl<'a> Rule<'a> for ValuesOfCorrectType {
             Value::Null(loc) => {
                 if let Some(t @ TypeRef::NonNull(_)) = cx.ti.input_type() {
                     cx.report(
-                        format!("Expected value of type \"{}\", found null.", type_str(schema, t)),
+                        format!(
+                            "Expected value of type \"{}\", found null.",
+                            type_str(schema, t)
+                        ),
                         vec![*loc],
                     )?;
                 }
             }
-            Value::Enum(..) | Value::Int(..) | Value::Float(..) | Value::String(..) | Value::Boolean(..) => {
+            Value::Enum(..)
+            | Value::Int(..)
+            | Value::Float(..)
+            | Value::String(..)
+            | Value::Boolean(..) => {
                 is_valid_value_node(cx, v)?;
             }
             Value::Variable(_) => {}
@@ -113,7 +123,11 @@ impl<'a> Rule<'a> for ValuesOfCorrectType {
 }
 
 /// `isInputObjectType(getNamedType(type))`
-fn named_of_kind_any(schema: &crate::schema::Schema, t: Option<&TypeRef>, kind: Kind) -> Option<u32> {
+fn named_of_kind_any(
+    schema: &crate::schema::Schema,
+    t: Option<&TypeRef>,
+    kind: Kind,
+) -> Option<u32> {
     t.map(|t| t.named()).filter(|&i| schema.ty(i).kind == kind)
 }
 
@@ -139,7 +153,11 @@ fn is_valid_value_node(cx: &mut Cx, node: &Value) -> Res<()> {
     let type_str = || type_str(schema, &location);
     if !t.is_leaf() {
         return cx.report(
-            format!("Expected value of type \"{}\", found {}.", type_str(), print_value(node)),
+            format!(
+                "Expected value of type \"{}\", found {}.",
+                type_str(),
+                print_value(node)
+            ),
             vec![node.loc()],
         );
     }
@@ -180,7 +198,11 @@ fn is_valid_value_node(cx: &mut Cx, node: &Value) -> Res<()> {
     match parsed {
         Parsed::Valid => Ok(()),
         Parsed::Invalid => cx.report(
-            format!("Expected value of type \"{}\", found {}.", type_str(), print_value(node)),
+            format!(
+                "Expected value of type \"{}\", found {}.",
+                type_str(),
+                print_value(node)
+            ),
             vec![node.loc()],
         ),
         Parsed::GraphQL(message) => cx.report(message, vec![node.loc()]),
@@ -198,5 +220,8 @@ fn is_valid_value_node(cx: &mut Cx, node: &Value) -> Res<()> {
 /// graphql-js' didYouMeanEnumValue
 fn did_you_mean_enum_value(t: &crate::schema::Type, unknown: &str) -> String {
     let names: Vec<&[u8]> = t.values.iter().map(|v| &v.name[..]).collect();
-    did_you_mean(Some("the enum value"), &suggestion_list(unknown.as_bytes(), &names))
+    did_you_mean(
+        Some("the enum value"),
+        &suggestion_list(unknown.as_bytes(), &names),
+    )
 }

@@ -40,7 +40,14 @@ impl<'a> Rule<'a> for SingleFieldSubscriptions<'a> {
         let mut fields: Fields<'a> = Vec::new();
         let mut visited = HashSet::default();
         let fragments = self.fragments.as_ref().unwrap();
-        collect(cx, fragments, sub, &op.selection_set, &mut fields, &mut visited)?;
+        collect(
+            cx,
+            fragments,
+            sub,
+            &op.selection_set,
+            &mut fields,
+            &mut visited,
+        )?;
         let name = op.name.as_ref().map(|n| s(&n.value).into_owned());
         if fields.len() > 1 {
             let extra: Vec<Loc> = fields[1..]
@@ -49,8 +56,12 @@ impl<'a> Rule<'a> for SingleFieldSubscriptions<'a> {
                 .collect();
             cx.report(
                 match &name {
-                    Some(n) => format!("Subscription \"{n}\" must select only one top level field."),
-                    None => "Anonymous Subscription must select only one top level field.".to_string(),
+                    Some(n) => {
+                        format!("Subscription \"{n}\" must select only one top level field.")
+                    }
+                    None => {
+                        "Anonymous Subscription must select only one top level field.".to_string()
+                    }
                 },
                 extra,
             )?;
@@ -131,7 +142,14 @@ fn collect<'a>(
                 if !condition_matches(cx.schema, Some(&fragment.type_condition), runtime) {
                     continue;
                 }
-                collect(cx, fragments, runtime, &fragment.selection_set, fields, visited)?;
+                collect(
+                    cx,
+                    fragments,
+                    runtime,
+                    &fragment.selection_set,
+                    fields,
+                    visited,
+                )?;
             }
         }
     }
@@ -171,7 +189,12 @@ fn should_include(directives: &[Directive]) -> Res<bool> {
 /// graphql-js' `getArgumentValues(GraphQLSkipDirective / GraphQLIncludeDirective, node, {}).if`
 fn if_argument(d: &Directive) -> Res<bool> {
     let thrown = |message: String, loc: Loc| Err(Stop::Thrown(Error::new(message, vec![loc])));
-    let arg = match d.arguments.iter().rev().find(|a| &a.name.value[..] == b"if") {
+    let arg = match d
+        .arguments
+        .iter()
+        .rev()
+        .find(|a| &a.name.value[..] == b"if")
+    {
         Some(a) => a,
         None => {
             return thrown(

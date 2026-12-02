@@ -31,7 +31,11 @@ impl<'a> FieldDef<'a> {
 }
 
 /// graphql-js' `getFieldDef(schema, parentType, fieldNode)`
-pub(crate) fn get_field_def<'a>(schema: &'a Schema, parent: u32, name: &[u8]) -> Option<FieldDef<'a>> {
+pub(crate) fn get_field_def<'a>(
+    schema: &'a Schema,
+    parent: u32,
+    name: &[u8],
+) -> Option<FieldDef<'a>> {
     let t = schema.ty(parent);
     if (name == b"__schema" || name == b"__type") && parent == schema.query {
         return t.field(name).filter(|f| f.meta).map(FieldDef::Field);
@@ -161,14 +165,13 @@ impl<'a> TypeInfo<'a> {
                     Some(d) => Some(&d.args),
                     None => self.field_def().map(|f| f.args()),
                 };
-                let def = args.and_then(|args| args.iter().find(|x| x.name[..] == a.name.value[..]));
+                let def =
+                    args.and_then(|args| args.iter().find(|x| x.name[..] == a.name.value[..]));
                 self.argument = def;
                 self.default_value_stack
                     .push(def.is_some_and(|d| d.default.is_some()));
-                self.input_type_stack.push(
-                    def.map(|d| d.ty.clone())
-                        .filter(|t| is_input(schema, t)),
-                );
+                self.input_type_stack
+                    .push(def.map(|d| d.ty.clone()).filter(|t| is_input(schema, t)));
             }
             Node::Value(Value::List(..)) => {
                 let list = self.input_type().map(nullable);
@@ -187,11 +190,8 @@ impl<'a> TypeInfo<'a> {
                     .and_then(|o| schema.ty(o).input_field(&f.name.value));
                 self.default_value_stack
                     .push(field.is_some_and(|f| f.default.is_some()));
-                self.input_type_stack.push(
-                    field
-                        .map(|f| f.ty.clone())
-                        .filter(|t| is_input(schema, t)),
-                );
+                self.input_type_stack
+                    .push(field.map(|f| f.ty.clone()).filter(|t| is_input(schema, t)));
             }
             _ => {}
         }
@@ -289,9 +289,7 @@ pub(crate) fn is_type_sub_type_of(schema: &Schema, sub: &TypeRef, sup: &TypeRef)
         (_, TypeRef::List(_)) => false,
         (TypeRef::List(_), _) => false,
         (TypeRef::Named(a), TypeRef::Named(b)) => {
-            schema.ty(*b).is_abstract()
-                && schema.ty(*a).has_fields()
-                && schema.is_sub_type(*b, *a)
+            schema.ty(*b).is_abstract() && schema.ty(*a).has_fields() && schema.is_sub_type(*b, *a)
         }
     }
 }
