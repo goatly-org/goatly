@@ -6,8 +6,8 @@ name: Publish
 # npmjs.com.
 #
 # Run it from the Actions tab on the default branch once a version bump is merged (the Version
-# workflow, version.yml, opens its pull request; "Releases" in CONTRIBUTING.md). It stages every package whose version (package.json) isn't on npm yet
-# (scripts/npm-publish.mjs); a maintainer then approves the staged versions on npmjs.com with 2FA,
+# workflow, version.yml, opens its pull request; "Releases" in CONTRIBUTING.md). It stages every
+# package whose version (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer then approves the staged versions on npmjs.com with 2FA,
 # @goatly/wasm before goatly, which publishes them:
 #   ci       the CI workflow on this commit (pushes to the default branch don't run it)
 #   pack     builds the packages (goatly-data.wasm too) and packs them, without the OIDC permission
