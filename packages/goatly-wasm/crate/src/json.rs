@@ -30,6 +30,33 @@ pub fn escape_str(s: &[u8], out: &mut Vec<u8>) {
     let mut start = 0;
     let mut i = 0;
     while i < s.len() {
+        // (8 bytes at a time while none needs an escape: no control, '"', '\\' or 0xED)
+        while i + 8 <= s.len() {
+            let w = u64::from_le_bytes([
+                s[i],
+                s[i + 1],
+                s[i + 2],
+                s[i + 3],
+                s[i + 4],
+                s[i + 5],
+                s[i + 6],
+                s[i + 7],
+            ]);
+            const ONES: u64 = 0x0101_0101_0101_0101;
+            const HIGH: u64 = 0x8080_8080_8080_8080;
+            let has_zero = |x: u64| x.wrapping_sub(ONES) & !x & HIGH;
+            let control = w.wrapping_sub(ONES * 0x20) & !w & HIGH;
+            let special = has_zero(w ^ (ONES * b'"' as u64))
+                | has_zero(w ^ (ONES * b'\\' as u64))
+                | has_zero(w ^ (ONES * 0xed));
+            if control | special != 0 {
+                break;
+            }
+            i += 8;
+        }
+        if i >= s.len() {
+            break;
+        }
         let b = s[i];
         if b == 0xed && i + 2 < s.len() && (0xa0..=0xbf).contains(&s[i + 1]) {
             out.extend_from_slice(&s[start..i]);
@@ -224,6 +251,24 @@ mod tests {
             e("/\u{2028}\u{2029}é😀\u{7f}"),
             "\"/\u{2028}\u{2029}é😀\u{7f}\""
         );
+    }
+
+    #[test]
+    fn long_strings() {
+        let s = "abcdefghijklmnopqrstuvwxyz \"quoted\" tab\t é 😀 back\\slash \u{1}end";
+        let mut expected = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => expected.push_str("\\\""),
+                '\\' => expected.push_str("\\\\"),
+                '\t' => expected.push_str("\\t"),
+                '\u{1}' => expected.push_str("\\u0001"),
+                c => expected.push(c),
+            }
+        }
+        expected.push('"');
+        assert_eq!(e(s), expected);
+        assert_eq!(e(&"x".repeat(100)), format!("\"{}\"", "x".repeat(100)));
     }
 
     #[test]

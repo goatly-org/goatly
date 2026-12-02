@@ -62,18 +62,9 @@ flowchart LR
     cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min).
 
-  The build starts as many workers as fit, at least one. What a worker needs depends on where its
-  page queries run: in JS about 512 MB (a custom store that is not shared between threads: about
-  1.25 × the main thread's heap plus 256 MB), more when a worker's live heap is larger; in WASM
-  (every query of the run, the default for the logfile store) 256 MB until a worker reported for 5 s
-  after the bundles were built (until then a worker hasn't loaded its renderer; before, the higher
-  of both), then 1.25 × the recent peak of a worker's live heap and WASM memory plus 32 MB for its
-  thread and what V8 keeps beside the heap, at least 64 MB – about 75–135 MB per worker for
-  20k–100k posts (a worker measured 35–80 MB of heap there, and added about 90 MB of RSS at 100k;
-  the governor settled at 86–134 MB). On Bun (not measured) 1.7 × the peak plus 64 MB, never less
-  than 256 MB. If the store takes fewer queries than were lowered, the workers started beyond the
-  JS count stop before they get pages, and the need is the JS one again – also when the WASM data
-  side is given up during the run. It keeps
+  The build starts as many workers as fit, at least one. What a worker needs is about 512 MB (a
+  custom store that is not shared between threads: about 1.25 × the main thread's heap plus
+  256 MB), more when a worker's live heap and engine memory are larger. It keeps
   a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
@@ -121,21 +112,18 @@ flowchart LR
   quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
   query batches are small, later ones follow the size of the results, and pages are rendered in
   chunks of at most 64 pages or 8 million characters of page data.
-- A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
-  nodes) and collects garbage.
+- A query worker whose heap is 70% full drops its caches (the engine's nodes and caches, plugin
+  caches, decoded nodes) and collects garbage.
 - The caches are bounded by bytes, not only by entries, so large nodes (rich text, long bodies)
   don't multiply them: decoded nodes up to 64 MB of encoded nodes per query worker and 256 MB in
   the main thread (the logfile and SQLite stores' `cacheBytes` option), decoded plugin cache values
   up to 32 MB (128 MB) per cache, and cached query results up to 4 million ids per thread. The main
   thread drops its decoded nodes and plugin cache values before the query workers start.
-- Query engine structures that outlive the nodes they were built from (views of filter and sort
-  values, indexes, slim nodes) keep copies of the nodes' strings: msgpackr decodes a node's short
-  strings as slices of one string of up to 6,000 characters, and keeping one id or date of a node
-  would keep all of it (1.5–6 KB per node and view set instead of a few dozen bytes).
-- Slim nodes leave out every top-level field of 2 KB or more (long strings, and rich text or
-  lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
-  MB; `GOATLY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
-  of its view sets and indexes.
+- The engine (one per thread, its own WebAssembly memory) loads nodes slim: a top-level field that
+  takes more than 1 KB encoded (long strings, rich text, lists of images) is left out and read from
+  the whole node when a query reads it. Whole nodes and nodes loaded by id are kept in caches
+  bounded by their encoded size (16 MB and 64 MB per thread). A worker's engine memory counts with
+  its heap for the adaptive pool.
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
@@ -180,6 +168,5 @@ worker threads):
 | `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                           |
 | `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: cores − 1); `1`: main thread |
 | `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                     |
-| `GOATLY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                 |
 | `cacheBytes` (logfile and SQLite stores)        | the encoded size of the decoded nodes each thread keeps                          |
 | `--verbose`                                     | logs every change the adaptive pool makes                                        |

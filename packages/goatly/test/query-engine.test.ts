@@ -38,9 +38,9 @@ const nodes = [
 
 /** the ids of the nodes of `nodes` (type Q) a filter matches, by nodeModel.findAll */
 const run = async (filter: any) =>
-  (
-    await createGraphQLContext("/").nodeModel.findAll({ type: "Q", query: { filter } })
-  ).entries.map((n: any) => n.id)
+  (await createGraphQLContext("/").nodeModel.findAll({ type: "Q", query: { filter } })).entries.map(
+    (n: any) => n.id,
+  )
 
 describe("filters", () => {
   beforeEach(async () => {

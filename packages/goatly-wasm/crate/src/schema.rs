@@ -2,8 +2,8 @@
 //! there): types, their fields with return types and resolvers. A field resolved by something
 //! the engine doesn't run itself is `Resolver::Js`: the engine calls JS for it.
 
+use crate::fx::Map as HashMap;
 use crate::val::{Obj, Str, Val};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -79,6 +79,8 @@ pub enum Resolver {
     ChildrenOf { types: Rc<[Str]> },
     /// `distinct` / `max` / `min` / `sum` / `group` of a connection
     Agg(Agg),
+    /// `@dateformat` of the field's own value
+    Date,
 }
 
 impl Resolver {
@@ -224,6 +226,7 @@ fn resolver(v: &Val) -> Resolver {
         b"min" => Resolver::Agg(Agg::Min),
         b"sum" => Resolver::Agg(Agg::Sum),
         b"group" => Resolver::Agg(Agg::Group),
+        b"date" => Resolver::Date,
         _ => Resolver::Js,
     }
 }
@@ -239,7 +242,7 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
         _ => return Err("schema: no types".into()),
     };
     let mut types = Vec::with_capacity(list.len());
-    let mut by_name = HashMap::new();
+    let mut by_name = HashMap::default();
     for (i, t) in list.iter().enumerate() {
         let t = match t {
             Val::Obj(t) => t,
@@ -258,7 +261,7 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
             _ => Kind::Input,
         };
         let mut fields = Vec::new();
-        let mut fnames = HashMap::new();
+        let mut fnames = HashMap::default();
         if let Val::List(fl) = get(t, "fields") {
             for f in fl.iter() {
                 let f = match f {
@@ -266,7 +269,7 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
                     _ => continue,
                 };
                 let fname = match get(f, "name") {
-                    Val::Str(s) => s.clone(),
+                    Val::Str(s) => crate::gv::intern(s),
                     _ => continue,
                 };
                 fnames.insert(fname.clone(), fields.len() as u32);

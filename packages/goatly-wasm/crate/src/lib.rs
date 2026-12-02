@@ -15,10 +15,12 @@
 pub mod abi;
 pub mod date;
 pub mod exec;
+pub mod fx;
 pub mod gv;
 pub mod host;
 pub mod json;
 pub mod jsv;
+pub mod lru;
 pub mod query;
 pub mod schema;
 pub mod store;

@@ -94,6 +94,9 @@ export function buildSchemaIR(schema: GraphQLSchema): SchemaIR {
       case "link":
         if (kind.by !== "id" || kind.from || kind.inner) return { k: "js" }
         return { k: "link", types: linkTypes(kind.on, def.type) }
+      case "date":
+        if (kind.from || kind.fromNode || kind.inner) return { k: "js" }
+        return { k: "date" }
       case "child":
       case "childrenOf":
         return { k: kind.k, types: [kind.type] }

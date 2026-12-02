@@ -24,7 +24,7 @@ pub enum Op {
     IsTypeOf = 5,
     /// type, chunk → [stamp, done, nodes…]
     LoadType = 6,
-    /// id → [stamp, node | null]
+    /// id, slim → [stamp, node | null] (slim: its large fields left out)
     LoadNode = 7,
     /// type → its change tick
     TypeStamp = 8,
@@ -40,12 +40,15 @@ pub enum Op {
     Cond = 14,
     /// a JS value → an iterator over it (a handle), or null when it isn't iterable
     Items = 15,
-    /// exec, an iterator → `[done, value]` of its next item (graphql-js completes the items of an
-    /// iterable while it reads it)
-    Next = 17,
     /// a read of SitePage nodes (types, or an id) → the global change tick after it (goatly
     /// creates SitePage nodes when they are first read)
     Reading = 16,
+    /// exec, an iterator → `[done, value]` of its next item (graphql-js completes the items of an
+    /// iterable while it reads it)
+    Next = 17,
+    /// a format string, a locale → `@dateformat`'s compiled English program (strings and
+    /// `{ t: token }`), or null where dayjs formats
+    DateProgram = 18,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -91,7 +94,7 @@ pub fn call(op: Op, req: &[u8]) -> Vec<u8> {
 pub fn call_val(op: Op, w: &Writer) -> Val {
     let out = call(op, &w.b);
     let mut r = Reader::new(&out);
-    r.val(&mut Interner::default()).unwrap_or(Val::Undef)
+    r.val(&mut Interner).unwrap_or(Val::Undef)
 }
 
 /// a request whose response is a sequence of values

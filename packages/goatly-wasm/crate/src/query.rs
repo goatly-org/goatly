@@ -6,13 +6,14 @@
 //! only JS can compute: the query is then `Blocked` on a request; JS materializes the views of the
 //! nodes (`views_put`) and the query runs again.
 
+use crate::fx::{Map as HashMap, Set as HashSet};
 use crate::gv::Writer;
 use crate::host::{self, Op};
 use crate::jsv::{self, compare_ascending, same_value_zero, strict_eq};
 use crate::schema::Schema;
 use crate::store::Store;
 use crate::val::{s, NodeRec, Obj, Str, Val};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 const OPERATORS: [&[u8]; 10] = [
@@ -66,6 +67,8 @@ struct ViewSet {
     tick: f64,
     views: HashMap<Str, Val>,
     deps: Rc<Deps>,
+    /// the views in the order of a node list (its address and length): no lookup per node
+    aligned: Option<(usize, usize, Rc<[Val]>)>,
 }
 
 struct Cached {
@@ -76,13 +79,16 @@ struct Cached {
 
 #[derive(Default)]
 pub struct Engine {
-    indexes: HashMap<(Vec<Str>, Vec<Str>), (Vec<f64>, Rc<HashMap<Key, Vec<u32>>>)>,
+    /// value → positions in a node list, by (the list's scope: its types or view set, path)
+    indexes: HashMap<(Vec<u8>, Vec<Str>), (Vec<f64>, Rc<HashMap<Key, Vec<u32>>>)>,
     results: HashMap<Vec<u8>, Cached>,
     order: VecDeque<Vec<u8>>,
     views: HashMap<Vec<u8>, ViewSet>,
     /// requests JS hasn't answered: id → the view set's key
     pending: HashMap<u32, Vec<u8>>,
     next_request: u32,
+    /// `@dateformat` programs by (format string, locale)
+    programs: HashMap<(Vec<u8>, Vec<u8>), Option<Rc<crate::date::Program>>>,
 }
 
 const MAX_RESULTS: usize = 1000;
@@ -121,12 +127,7 @@ pub fn value_at(v: &Val, path: &[Str]) -> Val {
 
 fn obj_entries(v: &Val) -> Vec<(Str, Val)> {
     match v {
-        Val::Obj(o) => o
-            .keys
-            .iter()
-            .cloned()
-            .zip(o.vals.iter().cloned())
-            .collect(),
+        Val::Obj(o) => o.keys.iter().cloned().zip(o.vals.iter().cloned()).collect(),
         Val::List(l) => l
             .iter()
             .enumerate()
@@ -134,11 +135,6 @@ fn obj_entries(v: &Val) -> Vec<(Str, Val)> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-#[allow(dead_code)]
-fn is_plain_object(v: &Val) -> bool {
-    matches!(v, Val::Obj(_))
 }
 
 /// `typeof v === "object"` for values a filter holds
@@ -369,7 +365,12 @@ fn elem_match(v: &Val) -> Option<Val> {
 }
 
 /// `treeNeedsResolve`: a field of the tree (on `ty`, or a type of its values) has a resolver
-pub fn tree_needs_resolve(schema: &Schema, tree: &Tree, ty: u32, seen: &mut HashSet<Vec<u8>>) -> bool {
+pub fn tree_needs_resolve(
+    schema: &Schema,
+    tree: &Tree,
+    ty: u32,
+    seen: &mut HashSet<Vec<u8>>,
+) -> bool {
     let t = schema.ty(ty);
     if matches!(t.kind, crate::schema::Kind::Interface) {
         for &p in &t.possible {
@@ -535,7 +536,9 @@ impl Test {
             },
             Test::Nin(set) => match v {
                 v if v.is_nil() => !set.has_null,
-                Val::List(l) => l.iter().all(|x| !set.has(x) && !(set.has_null && x.is_nil())),
+                Val::List(l) => l
+                    .iter()
+                    .all(|x| !set.has(x) && !(set.has_null && x.is_nil())),
                 v => !set.has(v),
             },
             Test::Regex(p) => some(v, |x| match x {
@@ -599,7 +602,10 @@ fn compile(schema: &Schema, filter: &Val, ty: Option<u32>) -> Pred {
         } else if let Some(em) = elem_match(&value) {
             preds.push(Pred::Elem(field, Box::new(compile(schema, &em, named))));
         } else if is_object(&value) {
-            preds.push(Pred::Nested(field, Box::new(compile(schema, &value, named))));
+            preds.push(Pred::Nested(
+                field,
+                Box::new(compile(schema, &value, named)),
+            ));
         }
     }
     Pred::All(preds)
@@ -683,38 +689,62 @@ fn json_like(v: &Val) -> bool {
     }
 }
 
-/// a leaf `eq` on own fields that an index of the path answers
-fn indexable(schema: &Schema, filter: &Val, ty: u32, path: &mut Vec<Str>) -> Option<Key> {
-    let t = schema.ty(ty);
-    if !t.has_fields() {
-        return None;
-    }
+/**
+ * A path an index answers a superset of the filter's matches for: through objects and
+ * `elemMatch` to a leaf `eq` of a non-null primitive or `in` of non-null primitives (null
+ * matches missing values: no index). `values`: the filter reads views (resolved fields too),
+ * else the nodes' own fields only.
+ */
+fn indexable(
+    schema: &Schema,
+    filter: &Val,
+    ty: Option<u32>,
+    views: bool,
+    path: &mut Vec<Str>,
+) -> Option<Vec<Key>> {
+    let fields = ty.filter(|&t| schema.ty(t).has_fields());
     for (field, value) in obj_entries(filter) {
         if value.is_nil() {
             continue;
         }
-        let def = match t.field(&field) {
-            Some(d) if !d.custom => d,
-            _ => continue,
+        let def = fields.and_then(|t| schema.ty(t).field(&field));
+        if def.is_some_and(|d| d.custom && !views) || (def.is_none() && !views) {
+            continue;
+        }
+        let named = def.map(|d| d.ty.named());
+        let is_leaf = match named {
+            Some(n) => schema.ty(n).is_leaf(),
+            None => is_operator_object(&value),
         };
-        let named = def.ty.named();
-        let nt = schema.ty(named);
         path.push(field.clone());
-        if nt.is_leaf() {
+        if is_leaf {
             if let Val::Obj(o) = &value {
-                if let Some(eq) = o.get(b"eq") {
-                    let ok = match eq {
-                        Val::Str(_) | Val::Bool(_) => true,
-                        Val::Num(x) => !x.is_nan(),
-                        _ => false,
+                let primitive = |v: &Val| match v {
+                    Val::Str(_) | Val::Bool(_) | Val::BigInt(_) => true,
+                    Val::Num(x) => !x.is_nan(),
+                    _ => false,
+                };
+                if let Some(eq) = o.get(b"eq").filter(|v| primitive(v)) {
+                    return key_of(eq).map(|k| vec![k]);
+                }
+                if let Some(list) = o.get(b"in") {
+                    let items: Vec<Val> = match list {
+                        Val::List(l) => l.to_vec(),
+                        v => vec![v.clone()],
                     };
-                    if ok {
-                        return key_of(eq);
+                    if items.iter().all(|v| {
+                        matches!(v, Val::Str(_) | Val::Bool(_) | Val::Num(_) | Val::BigInt(_))
+                    }) {
+                        return Some(items.iter().filter_map(key_of).collect());
                     }
                 }
             }
-        } else if nt.kind == crate::schema::Kind::Object && elem_match(&value).is_none() {
-            if let Some(k) = indexable(schema, &value, named, path) {
+        } else if let Some(em) = elem_match(&value) {
+            if let Some(k) = indexable(schema, &em, named, views, path) {
+                return Some(k);
+            }
+        } else if is_object(&value) {
+            if let Some(k) = indexable(schema, &value, named, views, path) {
                 return Some(k);
             }
         }
@@ -724,6 +754,58 @@ fn indexable(schema: &Schema, filter: &Val, ty: u32, path: &mut Vec<Str>) -> Opt
 }
 
 impl Engine {
+    /// the compiled English program of a `@dateformat` (None: dayjs formats it, in JS)
+    pub fn date_program(
+        &mut self,
+        format: &[u8],
+        locale: &Val,
+    ) -> Option<Rc<crate::date::Program>> {
+        let mut lk = Vec::new();
+        if !matches!(locale, Val::Undef | Val::Null) {
+            jsv::to_string(locale, &mut lk);
+            lk.insert(0, 1);
+        }
+        let key = (format.to_vec(), lk);
+        if let Some(p) = self.programs.get(&key) {
+            return p.clone();
+        }
+        let mut w = Writer::new();
+        w.str(format);
+        w.val(locale);
+        let program = match host::call_val(Op::DateProgram, &w) {
+            Val::List(parts) => {
+                let mut out = Vec::with_capacity(parts.len());
+                let mut ok = true;
+                for p in parts.iter() {
+                    match p {
+                        Val::Str(s) => out.push(crate::date::Part::Lit(s.to_vec().into())),
+                        Val::Obj(o) => match o
+                            .get(b"t")
+                            .and_then(|t| t.as_str())
+                            .and_then(|t| std::str::from_utf8(t).ok())
+                            .and_then(crate::date::Tok::parse)
+                        {
+                            Some(tok) => out.push(crate::date::Part::Get(tok)),
+                            None => ok = false,
+                        },
+                        _ => ok = false,
+                    }
+                }
+                if ok {
+                    Some(Rc::new(out))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if self.programs.len() > 500 {
+            self.programs.clear();
+        }
+        self.programs.insert(key, program.clone());
+        program
+    }
+
     pub fn clear(&mut self) {
         self.indexes.clear();
         self.results.clear();
@@ -737,7 +819,7 @@ impl Engine {
             Some(k) => k,
             None => return,
         };
-        let mut map = HashMap::with_capacity(ids.len());
+        let mut map = HashMap::with_capacity_and_hasher(ids.len(), Default::default());
         for (id, v) in ids.iter().zip(views.iter()) {
             if let Val::Str(id) = id {
                 map.insert(id.clone(), v.clone());
@@ -752,8 +834,14 @@ impl Engine {
                 tick,
                 views: map,
                 deps: Rc::new(deps),
+                aligned: None,
             },
         );
+    }
+
+    /// a request answered by views already put (they are kept under the same key)
+    pub fn share_views(&mut self, req: u32) {
+        self.pending.remove(&req);
     }
 
     fn cache_put(&mut self, key: Vec<u8>, c: Cached) {
@@ -769,21 +857,21 @@ impl Engine {
 
     fn index(
         &mut self,
-        st: &mut Store,
-        types: &[Str],
+        scope: Vec<u8>,
+        stamp: Vec<f64>,
         path: &[Str],
-        nodes: &[Rc<NodeRec>],
+        values: &dyn Fn(usize) -> Val,
+        len: usize,
     ) -> Rc<HashMap<Key, Vec<u32>>> {
-        let stamps = st.stamps(types);
-        let k = (types.to_vec(), path.to_vec());
+        let k = (scope, path.to_vec());
         if let Some((s, idx)) = self.indexes.get(&k) {
-            if *s == stamps {
+            if *s == stamp {
                 return idx.clone();
             }
         }
-        let mut idx: HashMap<Key, Vec<u32>> = HashMap::new();
-        for (i, n) in nodes.iter().enumerate() {
-            let v = value_at(&Val::Node(n.clone()), path);
+        let mut idx: HashMap<Key, Vec<u32>> = HashMap::default();
+        for i in 0..len {
+            let v = value_at(&values(i), path);
             let mut add = |x: &Val| {
                 if x.is_nil() {
                     return;
@@ -804,8 +892,28 @@ impl Engine {
             self.indexes.clear();
         }
         let idx = Rc::new(idx);
-        self.indexes.insert(k, (stamps, idx.clone()));
+        self.indexes.insert(k, (stamp, idx.clone()));
         idx
+    }
+
+    /// the views of a view set in the order of `all`
+    fn aligned(&mut self, key: &[u8], all: &Rc<[Rc<NodeRec>]>) -> Rc<[Val]> {
+        let vs = match self.views.get_mut(key) {
+            Some(v) => v,
+            None => return Rc::from(Vec::new()),
+        };
+        let id = (Rc::as_ptr(all) as *const Rc<NodeRec> as usize, all.len());
+        if let Some((p, n, v)) = &vs.aligned {
+            if (*p, *n) == id {
+                return v.clone();
+            }
+        }
+        let v: Rc<[Val]> = all
+            .iter()
+            .map(|n| vs.views.get(&n.id).cloned().unwrap_or(Val::Undef))
+            .collect();
+        vs.aligned = Some((id.0, id.1, v.clone()));
+        v
     }
 
     /// Runs a query: the complete (unpaginated) result list.
@@ -841,7 +949,7 @@ impl Engine {
             tree.add_path(&s.path);
         }
         let needs = !tree.entries.is_empty()
-            && ty.is_some_and(|t| tree_needs_resolve(schema, &tree, t, &mut HashSet::new()));
+            && ty.is_some_and(|t| tree_needs_resolve(schema, &tree, t, &mut HashSet::default()));
 
         // the views of the nodes (the nodes themselves, without resolvers)
         let mut views: Option<(Rc<Deps>, f64)> = None;
@@ -907,40 +1015,55 @@ impl Engine {
             }
         }
         let deps = views.as_ref().map(|(d, _)| d.clone());
-        // candidates: an index bucket, or all nodes
-        let mut cands: Vec<u32> = Vec::new();
-        let mut use_index = false;
-        if filtering && !needs {
-            if let Some(t) = ty {
-                let mut path = Vec::new();
-                if let Some(k) = indexable(schema, &q.filter, t, &mut path) {
-                    use_index = true;
-                    let types = q.types.clone();
-                    let idx = self.index(st, &types, &path, &all);
-                    cands = idx.get(&k).cloned().unwrap_or_default();
-                }
-            }
-        }
-        let vset = if needs { self.views.get(&view_key) } else { None };
-        let view_of2 = |n: &Rc<NodeRec>| -> Val {
-            match vset {
-                Some(vs) => vs.views.get(&n.id).cloned().unwrap_or(Val::Undef),
-                None => Val::Node(n.clone()),
+        // what the filter and sort read: the views (aligned with the nodes) or the nodes
+        let aligned = if needs {
+            Some(self.aligned(&view_key, &all))
+        } else {
+            None
+        };
+        let value_of = |i: usize| -> Val {
+            match &aligned {
+                Some(a) => a[i].clone(),
+                None => Val::Node(all[i].clone()),
             }
         };
-        let mut pairs: Vec<(Rc<NodeRec>, Val)> = if use_index {
-            cands
+        // candidates: index buckets, or all nodes
+        let mut cands: Option<Vec<u32>> = None;
+        if filtering {
+            let mut path = Vec::new();
+            if let Some(keys) = indexable(schema, &q.filter, ty, needs, &mut path) {
+                let (scope, stamp) = if needs {
+                    (view_key.clone(), vec![st.tick])
+                } else {
+                    let mut scope = vec![0u8];
+                    for t in q.types.iter() {
+                        scope.extend_from_slice(t);
+                        scope.push(0);
+                    }
+                    (scope, st.stamps(&q.types))
+                };
+                let idx = self.index(scope, stamp, &path, &value_of, all.len());
+                let mut c: Vec<u32> = Vec::new();
+                for k in &keys {
+                    if let Some(b) = idx.get(k) {
+                        c.extend_from_slice(b);
+                    }
+                }
+                if keys.len() > 1 {
+                    c.sort_unstable();
+                    c.dedup();
+                }
+                cands = Some(c);
+            }
+        }
+        let mut pairs: Vec<(Rc<NodeRec>, Val)> = match &cands {
+            Some(c) => c
                 .iter()
-                .map(|&i| all[i as usize].clone())
-                .map(|n| {
-                    let v = view_of2(&n);
-                    (n, v)
-                })
-                .collect()
-        } else {
-            all.iter()
-                .map(|n| (n.clone(), view_of2(n)))
-                .collect()
+                .map(|&i| (all[i as usize].clone(), value_of(i as usize)))
+                .collect(),
+            None => (0..all.len())
+                .map(|i| (all[i].clone(), value_of(i)))
+                .collect(),
         };
         if filtering {
             let pred = compile(schema, &q.filter, ty);

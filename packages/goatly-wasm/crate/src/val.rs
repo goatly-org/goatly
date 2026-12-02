@@ -37,13 +37,22 @@ pub struct Obj {
 
 impl Obj {
     pub fn get(&self, k: &[u8]) -> Option<&Val> {
+        // (keys and field names are interned: the same allocation, found without comparing bytes)
+        let p = k.as_ptr();
+        if let Some(i) = self
+            .keys
+            .iter()
+            .position(|x| x.as_ptr() == p && x.len() == k.len())
+        {
+            return Some(&self.vals[i]);
+        }
         self.keys
             .iter()
             .position(|x| &x[..] == k)
             .map(|i| &self.vals[i])
     }
     pub fn push(&mut self, k: &[u8], v: Val) {
-        self.keys.push(s(k));
+        self.keys.push(crate::gv::intern(k));
         self.vals.push(v);
     }
 }
@@ -53,11 +62,14 @@ impl Obj {
 pub struct NodeRec {
     pub id: Str,
     pub ty: Str,
+    /// its fields; a slim node (loaded with all nodes of its type) has its large ones `Cold`
     pub obj: Rc<Obj>,
     /// `internal.counter` (NaN: none)
     pub counter: f64,
     /// the change tick of its type when it was loaded
     pub stamp: f64,
+    /// a slim node: large fields are `Cold` (read from the whole node, see `node_get`)
+    pub slim: bool,
 }
 
 /// a page of a connection (`paginate` / `paginateIds`), read lazily
@@ -94,6 +106,8 @@ pub enum Val {
     Promise(u32),
     /// an Error instance (a list item, or what a resolver returned or threw)
     Error(Rc<Handle>),
+    /// a large field of a slim node, left out (read from the whole node: `node_get`)
+    Cold,
 }
 
 impl Val {
@@ -119,9 +133,48 @@ impl Val {
     }
 }
 
-/// a node's own property (`node[name]`), with `id` from the record
+/// a node's own property (`node[name]`): a cold one from the whole node
 pub fn node_get(n: &NodeRec, name: &[u8]) -> Val {
-    n.obj.get(name).cloned().unwrap_or(Val::Undef)
+    match n.obj.get(name) {
+        Some(Val::Cold) => full_obj(n).get(name).cloned().unwrap_or(Val::Undef),
+        Some(v) => v.clone(),
+        None => Val::Undef,
+    }
+}
+
+thread_local! {
+    /// whole nodes of slim ones whose cold fields were read, by id (with the slim node's stamp)
+    static WHOLE: RefCell<crate::lru::Bounded<(f64, Rc<Obj>)>> =
+        RefCell::new(crate::lru::Bounded::new(16 << 20));
+}
+
+/// the whole node of a slim one (from goatly's datastore, kept in a bounded cache)
+fn full_obj(n: &NodeRec) -> Rc<Obj> {
+    if let Some((stamp, o)) = WHOLE.with(|w| w.borrow().get(&n.id)) {
+        if stamp == n.stamp {
+            return o;
+        }
+    }
+    let mut w = crate::gv::Writer::new();
+    w.str(&n.id).bool(false);
+    let out = crate::host::call(crate::host::Op::LoadNode, &w.b);
+    let mut r = crate::gv::Reader::new(&out);
+    let mut intern = crate::gv::Interner;
+    let _ = r.val(&mut intern);
+    let obj = match r.val(&mut intern) {
+        Ok(Val::Obj(o)) => o,
+        _ => Rc::new(Obj::default()),
+    };
+    WHOLE.with(|w| {
+        w.borrow_mut()
+            .insert(n.id.clone(), (n.stamp, obj.clone()), out.len())
+    });
+    obj
+}
+
+/// drops the whole nodes kept for slim ones
+pub fn clear_whole() {
+    WHOLE.with(|w| w.borrow_mut().clear());
 }
 
 /// `source[name]` of a value held in Rust (None: a JS value, read through JS)
@@ -164,10 +217,7 @@ pub fn edges(items: &[Rc<NodeRec>]) -> Rc<[Val]> {
             let mut o = Obj::default();
             o.push(b"node", at(i));
             o.push(b"next", at(i + 1));
-            o.push(
-                b"previous",
-                if i == 0 { Val::Undef } else { at(i - 1) },
-            );
+            o.push(b"previous", if i == 0 { Val::Undef } else { at(i - 1) });
             Val::Obj(Rc::new(o))
         })
         .collect()
@@ -219,7 +269,11 @@ pub fn paginate_slice<T: Clone>(all: &[T], skip: f64, limit: &Val) -> Vec<T> {
     let len = all.len() as f64;
     let rel = |x: f64| -> usize {
         let x = if x.is_nan() { 0.0 } else { x.trunc() };
-        let r = if x < 0.0 { (len + x).max(0.0) } else { x.min(len) };
+        let r = if x < 0.0 {
+            (len + x).max(0.0)
+        } else {
+            x.min(len)
+        };
         r as usize
     };
     let from = rel(skip);

@@ -26,7 +26,7 @@ import {
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from "../gql"
-import { Engine, type EngineHost, type Path } from "@goatly/wasm"
+import { Engine, type EngineHost, type Path, type ViewRequest, type Views } from "@goatly/wasm"
 import {
   getDataStore,
   getDataStoreGeneration,
@@ -39,9 +39,10 @@ import { getTypeTick, getTypesTick } from "../redux"
 import { createGraphQLContext, getSchema } from "../schema"
 import { sharesArgs, syncVariantOf, trackInlineObjects } from "../schema/inline-objects"
 import { compileDocument, shouldInclude, type CompiledDoc } from "./document"
-import { computeViews, getNodeTypeNames, normalizeSort } from "./materialize"
+import { computeViews, getNodeTypeNames, normalizeSort, viewKey } from "./materialize"
 import { buildSchemaIR, type SchemaIR } from "./schema-ir"
 import { inspect } from "./inspect"
+import { compileFormatTokens, dateFormatLocale } from "../schema/date"
 
 interface Group {
   parent: GraphQLObjectType
@@ -216,6 +217,10 @@ const host: EngineHost = {
     else readingNodesOfTypes(what)
     return getTypeTick()
   },
+  dateProgram(format, locale) {
+    if (dateFormatLocale(locale as string | undefined) !== "en") return null
+    return compileFormatTokens(format)
+  },
   regex(pattern, value) {
     return toRegExp(pattern).test(value)
   },
@@ -239,31 +244,58 @@ const host: EngineHost = {
   },
   args(id, group) {
     const e = exec(id)
-    return argsOf(e, group, groupOf(e, group))
+    const g = groupOf(e, group)
+    // (the engine reads them, never changes them: without variables they are the same each time)
+    return { args: argsOf(e, group, g), fixed: !g.nodes[0]!.arguments?.some(usesVariables) }
   },
   cond(id, index) {
     const e = exec(id)
     return shouldInclude(e.compiled.conds[index]!, e.variables)
   },
-  async materialize(request) {
-    const collected = new QueryDependencies()
-    const schema = getSchema()
-    // (the tick before: nodes changed while resolvers ran make the views stale, not current)
+  materialize(request) {
+    // (the pages of a template ask for the same views at once: they are computed once)
     readingNodesOfTypes(request.types)
     const tick = getTypeTick()
-    const { ids, views } = await computeViews(
-      request,
-      { schema, context: createGraphQLContext(undefined, collected) },
-      collected,
-    )
-    return {
-      tick,
-      ids,
-      views,
-      nodes: [...collected.nodes],
-      connections: [...collected.connections],
+    const key = `${tick}::${viewKey(request)}`
+    let views = materializing.get(key)
+    if (!views) {
+      views = materialize(request, tick).finally(() => materializing.delete(key))
+      materializing.set(key, views)
     }
+    return views
   },
+}
+
+/** views being computed, by tick and what they depend on */
+const materializing = new Map<string, Promise<Views>>()
+
+async function materialize(request: ViewRequest, tick: number): Promise<Views> {
+  const collected = new QueryDependencies()
+  const schema = getSchema()
+  // (the tick before: nodes changed while resolvers ran make the views stale, not current)
+  const { ids, views } = await computeViews(
+    request,
+    { schema, context: createGraphQLContext(undefined, collected) },
+    collected,
+  )
+  return {
+    tick,
+    ids,
+    views,
+    nodes: [...collected.nodes],
+    connections: [...collected.connections],
+  }
+}
+
+function usesVariables(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false
+  if (Array.isArray(node)) return node.some(usesVariables)
+  if ((node as any).kind === "Variable") return true
+  for (const key in node) {
+    if (key === "loc") continue
+    if (usesVariables((node as any)[key])) return true
+  }
+  return false
 }
 
 /** graphql-js' defaultTypeResolver: `__typename`, else the first possible type's isTypeOf */
@@ -331,7 +363,13 @@ function runtimeTypeIndex(
 
 /** this thread's engine, with the schema's IR */
 function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR } {
-  engine ??= new Engine(host)
+  if (!engine) {
+    engine = new Engine(host)
+    if (process.env.GOATLY_ENGINE_TRACE)
+      process.on("exit", () =>
+        process.stderr.write(`engine memory: ${JSON.stringify(engineMemory())}\n`),
+      )
+  }
   if (irSchema !== schema || !ir) {
     ir = buildSchemaIR(schema)
     engine.setSchema(ir.data)
@@ -368,7 +406,7 @@ export async function executeDocument(
   options: ExecuteOptions = {},
 ): Promise<ExecuteResult> {
   // (from inside a resolver call: once it returned)
-  if (engine?.busy) await null
+  if (engine?.busy) await Promise.resolve()
   const { engine: eng, ir: schemaIR } = engineFor(schema)
   let compiled = compiledDocs.get(document)
   if (!compiled) {
@@ -436,7 +474,7 @@ export async function queryNodeIds(
   normalizeSort(query.sort)
   readingNodesOfTypes(typeNames)
   // (a call from a resolver runs once the engine's call into it returned)
-  await null
+  await Promise.resolve()
   const { engine: eng } = engineFor(getSchema())
   const r = await eng.query({
     type,

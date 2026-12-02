@@ -163,7 +163,13 @@ export function findManyPaginatedResolver(typeName: string) {
       context: any,
       info: GraphQLResolveInfo,
     ) {
-      const ids = await idsOf(typeName, { filter: args.filter, sort: args.sort }, false, context, info)
+      const ids = await idsOf(
+        typeName,
+        { filter: args.filter, sort: args.sort },
+        false,
+        context,
+        info,
+      )
       return paginateIds(ids, { skip: args.skip ?? 0, limit: args.limit })
     },
     { k: "findMany", type: typeName },

@@ -51,7 +51,8 @@ if ((profileOption || sectionsOption) && !posts)
 
 const here = import.meta.dirname
 const markdownDir = path.join(here, "../benchmark")
-const bin = path.join(here, "../../packages/goatly/bin/goatly.js")
+// (GOATLY_BIN: another build of goatly, for comparisons)
+const bin = process.env.GOATLY_BIN || path.join(here, "../../packages/goatly/bin/goatly.js")
 const measure = path.join(markdownDir, "measure.mjs")
 const logDir = path.join(here, "bench-logs")
 const dataDir = path.join(here, "data")

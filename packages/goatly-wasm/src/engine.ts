@@ -12,6 +12,7 @@
 import fs from "node:fs"
 import {
   BIGINT,
+  COLD,
   DATE,
   ERROR,
   F64,
@@ -57,6 +58,7 @@ const enum Op {
   Items = 15,
   Reading = 16,
   Next = 17,
+  DateProgram = 18,
 }
 
 /** graphql-js' Path */
@@ -92,15 +94,29 @@ export interface EngineHost {
   regex(pattern: unknown, value: string): boolean
   glob(pattern: unknown, value: string): boolean
   /** the fields of a response key: a group the engine refers to by id */
-  registerGroup(doc: number, group: number, parentType: number, field: number, nodes: number[]): void
-  /** the arguments of a group's field in an execution */
-  args(exec: number, group: number): unknown
+  registerGroup(
+    doc: number,
+    group: number,
+    parentType: number,
+    field: number,
+    nodes: number[],
+  ): void
+  /**
+   * the arguments of a group's field in an execution, and whether they are the same in every
+   * execution of the document (no variables)
+   */
+  args(exec: number, group: number): { args: unknown; fixed: boolean }
   /** whether a selection with variable @skip / @include is included in an execution */
   cond(exec: number, index: number): boolean
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
   reading(what: string | string[]): number
+  /**
+   * `@dateformat`'s compiled English program of a format string in a locale (strings and
+   * `{ t: token }` getters), null where dayjs formats it
+   */
+  dateProgram(format: string, locale: unknown): Array<string | { t: string }> | null
 }
 
 export interface ViewRequest {
@@ -163,6 +179,7 @@ interface Exports {
   goatly_exec_finish(id: number): number
   goatly_exec_drop(id: number): void
   goatly_views_put(req: number, p: number, n: number): void
+  goatly_views_share(req: number): void
   goatly_query(tick: number, p: number, n: number): number
   goatly_reset(): void
   goatly_released(): number
@@ -208,6 +225,15 @@ interface ExecState {
 }
 
 const CHUNK_NODES = 2000
+/** fields of nodes of a type load larger than this (encoded) are left out (`encodeNode`) */
+const COLD_BYTES = 1024
+
+/** GOATLY_ENGINE_TRACE=1: calls into JS and their answers' bytes by op, printed at exit */
+const trace: Record<number, [number, number]> | undefined = process.env.GOATLY_ENGINE_TRACE
+  ? {}
+  : undefined
+if (trace)
+  process.on("exit", () => process.stderr.write(`engine calls: ${JSON.stringify(trace)}\n`))
 const PATH_SEGMENT_TYPES = 2
 
 export class Engine {
@@ -224,6 +250,8 @@ export class Engine {
   private execs = new Map<number, ExecState>()
   private nextExec = 1
   private loading: { type: string; iter: Iterator<object>; stamp: number } | undefined
+  /** views the engine has (requests that share them are answered by the first put) */
+  private putViewsOf = new WeakMap<Views, number>()
 
   constructor(readonly host: EngineHost) {
     this.instantiate()
@@ -358,6 +386,26 @@ export class Engine {
     w.u32(this.handle(v))
   }
 
+  /**
+   * A node of a type load: slim – a top-level field that takes more than COLD_BYTES (a body, rich
+   * text) is left out; the engine loads the whole node when it reads one.
+   */
+  private encodeNode(w: Writer, node: object) {
+    const proto = Object.getPrototypeOf(node)
+    if (proto !== Object.prototype && proto !== null) return this.encodeData(w, node)
+    const keys = Object.keys(node)
+    w.obj(keys.length)
+    for (const k of keys) {
+      w.str(k)
+      const at = w.pos
+      this.encodeData(w, (node as any)[k], 1)
+      if (w.pos - at > COLD_BYTES && k !== "id" && k !== "internal") {
+        w.pos = at
+        w.tag(COLD)
+      }
+    }
+  }
+
   /** what a resolver returned: primitives, arrays shallowly, promises and errors marked */
   private encodeAnswer(w: Writer, exec: number, v: unknown, item = false): void {
     switch (typeof v) {
@@ -446,8 +494,8 @@ export class Engine {
         return r.rawString()
       case LIST: {
         const n = r.u32()
-        const out = new Array(n)
-        for (let i = 0; i < n; i++) out[i] = this.decode(r, plain)
+        const out: unknown[] = []
+        for (let i = 0; i < n; i++) out.push(this.decode(r, plain))
         return out
       }
       case OBJ: {
@@ -517,6 +565,11 @@ export class Engine {
       w.u32(this.handle(e))
     } finally {
       this.inCall = was
+    }
+    if (trace) {
+      const t = (trace[op] ??= [0, 0])
+      t[0]++
+      t[1] += w.pos
     }
     return w.pos
   }
@@ -607,16 +660,19 @@ export class Engine {
             this.loading = undefined
             return
           }
-          this.encodeData(w, next.value)
+          this.encodeNode(w, next.value)
           if (++n >= CHUNK_NODES) break
         }
         w.buf[flag] = FALSE
         return
       }
       case Op.LoadNode: {
-        const { stamp, node } = host.loadNode(this.decode(r) as string)
+        const id = this.decode(r) as string
+        const slim = this.decode(r) === true
+        const { stamp, node } = host.loadNode(id)
         w.num(stamp)
-        this.encodeData(w, node ?? null)
+        if (node && slim) this.encodeNode(w, node)
+        else this.encodeData(w, node ?? null)
         return
       }
       case Op.TypeStamp:
@@ -640,7 +696,10 @@ export class Engine {
       }
       case Op.Args: {
         const exec = this.num(r)
-        this.encodeData(w, host.args(exec, this.num(r)))
+        const { args, fixed } = host.args(exec, this.num(r))
+        w.list(2)
+        this.encodeData(w, args)
+        w.bool(fixed)
         return
       }
       case Op.Cond: {
@@ -673,6 +732,11 @@ export class Engine {
         w.bool(!!next.done)
         if (next.done) w.tag(UNDEF)
         else this.encodeAnswer(w, exec, next.value, true)
+        return
+      }
+      case Op.DateProgram: {
+        const format = this.decode(r) as string
+        this.encodeData(w, host.dateProgram(format, this.decode(r)))
         return
       }
       case Op.Reading:
@@ -768,7 +832,8 @@ export class Engine {
   private afterCall(id: number) {
     const st = this.execs.get(id)
     if (!st || st.done) return
-    const r = new Reader(this.out().slice())
+    // (read in place: nothing calls the module before it is decoded)
+    const r = new Reader(this.out())
     const reqs = this.decode(r) as Array<[number, string, string[], unknown, unknown]>
     for (const [req, type, types, filter, sort] of reqs) {
       st.waiting++
@@ -821,7 +886,8 @@ export class Engine {
       this.fail(id, new Error("goatly engine: lost execution"))
       return
     }
-    const r = new Reader(this.out().slice())
+    // (read in place: decoding calls JS only – node lookups – never the module)
+    const r = new Reader(this.out())
     let data: unknown
     if (st.json) data = r.string()
     else data = this.decode(r, st.plainObjects)
@@ -829,7 +895,8 @@ export class Engine {
     const errors: ExecError[] = []
     for (const [error, path, group] of rawErrors) {
       const keys: Array<string | number> = []
-      for (let i = 0; i < path.length; i += PATH_SEGMENT_TYPES) keys.push(path[i] as string | number)
+      for (let i = 0; i < path.length; i += PATH_SEGMENT_TYPES)
+        keys.push(path[i] as string | number)
       errors.push({ error, path: keys, group })
     }
     const nodes = this.decode(r) as string[]
@@ -840,6 +907,11 @@ export class Engine {
   }
 
   private putViews(req: number, v: Views) {
+    // (the same views for several requests – the pages of a template – are sent once)
+    if (this.putViewsOf.get(v) === this.generation) {
+      this.x.goatly_views_share(req)
+      return
+    }
     const w = this.input
     w.reset()
     w.num(v.tick)
@@ -848,6 +920,7 @@ export class Engine {
     this.encodeData(w, v.nodes)
     this.encodeData(w, v.connections)
     this.withInput(w.bytes(), (p, n) => this.x.goatly_views_put(req, p, n))
+    this.putViewsOf.set(v, this.generation)
   }
 
   /** a node query (`nodeModel.findAll/findOne`): node ids and the dependencies it read */

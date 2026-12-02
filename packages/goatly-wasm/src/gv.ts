@@ -21,6 +21,7 @@ export const ERROR = 14
 export const JSON_TEXT = 15
 export const OMIT = 16
 export const BIGINT = 17
+export const COLD = 18
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
@@ -88,21 +89,25 @@ export class Writer {
 
   str(s: string) {
     const n = s.length
-    // (ASCII: one byte per char)
+    // (at most 3 bytes per UTF-16 unit)
     this.ensure(5 + n * 3)
     this.buf[this.pos] = STR
     const start = this.pos + 5
-    let i = 0
-    for (; i < n; i++) {
-      const c = s.charCodeAt(i)
-      if (c > 0x7f) break
-      this.buf[start + i] = c
-    }
-    let len = i
-    if (i < n) {
-      if (s.isWellFormed()) {
-        len = i + encoder.encodeInto(s.slice(i), this.buf.subarray(start + i)).written
-      } else len = i + wtf8(s, i, this.buf, start + i)
+    let len: number
+    if (n > 32) {
+      // (long strings: the native encoder; WTF-8 by hand for lone surrogates)
+      len = s.isWellFormed()
+        ? encoder.encodeInto(s, this.buf.subarray(start)).written
+        : wtf8(s, 0, this.buf, start)
+    } else {
+      let i = 0
+      for (; i < n; i++) {
+        const c = s.charCodeAt(i)
+        if (c > 0x7f) break
+        this.buf[start + i] = c
+      }
+      len = i
+      if (i < n) len = i + wtf8(s, i, this.buf, start + i)
     }
     this.view.setUint32(this.pos + 1, len, true)
     this.pos = start + len
@@ -130,7 +135,6 @@ export class Writer {
     this.pos += 4
     for (let i = 0; i < s.length; i++) this.buf[this.pos++] = s.charCodeAt(i)
   }
-
 }
 
 /** WTF-8 of s[from..] into out[at..] (lone surrogates as 3-byte sequences): bytes written */
@@ -207,8 +211,7 @@ function decodeWtf8(b: Uint8Array, start: number, end: number): string {
     } else units.push(cp)
   }
   let s = ""
-  for (let k = 0; k < units.length; k += 8192)
-    s += String.fromCharCode(...units.slice(k, k + 8192))
+  for (let k = 0; k < units.length; k += 8192) s += String.fromCharCode(...units.slice(k, k + 8192))
   return s
 }
 

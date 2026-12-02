@@ -357,7 +357,6 @@ async function main(data: QueryWorkerData) {
       return { page, resultHash, resultJson }
     }
 
-
     async function render(items: Item[], queryOut: QueryOutput): Promise<WorkerRenderResult> {
       const out = emptyResult()
       if (!job || !items.length) return out

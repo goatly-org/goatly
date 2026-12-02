@@ -18,7 +18,9 @@
 //! | 15 + string | JSON text (a serialized custom scalar, JS → engine) |
 //! | 16 | no value (JSON.stringify writes nothing: the key is left out) |
 //! | 17 + string | a BigInt (its decimal digits) |
+//! | 18 | a large field of a node left out (loaded with all nodes of a type, JS → engine) |
 
+use crate::fx::Map as HashMap;
 use crate::val::{Handle, Obj, Str, Val};
 use std::rc::Rc;
 
@@ -40,6 +42,7 @@ pub const ERROR: u8 = 14;
 pub const JSON: u8 = 15;
 pub const OMIT: u8 = 16;
 pub const BIGINT: u8 = 17;
+pub const COLD: u8 = 18;
 
 #[derive(Debug)]
 pub struct Bad;
@@ -120,6 +123,7 @@ impl<'a> Reader<'a> {
             }
             DATE => Val::Date(self.f64()?),
             BIGINT => Val::BigInt(Rc::from(self.bytes()?)),
+            COLD => Val::Cold,
             HANDLE => Val::Js(Rc::new(Handle(self.u32()?))),
             PROMISE => Val::Promise(self.u32()?),
             ERROR => Val::Error(Rc::new(Handle(self.u32()?))),
@@ -128,23 +132,35 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// shared key strings (the keys of nodes of a type repeat)
-#[derive(Default)]
-pub struct Interner {
-    map: std::collections::HashMap<Str, ()>,
+thread_local! {
+    /// object keys and field names: one allocation per name, so lookups compare pointers first
+    static KEYS: std::cell::RefCell<HashMap<Str, ()>> = std::cell::RefCell::new(HashMap::default());
 }
+
+/// the shared allocation of a key (`Obj::get` finds it by its address)
+pub fn intern(k: &[u8]) -> Str {
+    KEYS.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some((s, _)) = m.get_key_value(k) {
+            return s.clone();
+        }
+        // (a bound: keys of other names are still found, by their bytes)
+        if m.len() > 200_000 {
+            m.clear();
+        }
+        let s: Str = Rc::from(k);
+        m.insert(s.clone(), ());
+        s
+    })
+}
+
+/// interns object keys (see `intern`)
+#[derive(Default)]
+pub struct Interner;
 
 impl Interner {
     pub fn get(&mut self, k: &[u8]) -> Str {
-        if let Some((s, _)) = self.map.get_key_value(k) {
-            return s.clone();
-        }
-        if self.map.len() > 100_000 {
-            self.map.clear();
-        }
-        let s: Str = Rc::from(k);
-        self.map.insert(s.clone(), ());
-        s
+        intern(k)
     }
 }
 
@@ -249,6 +265,9 @@ impl Writer {
             }
             Val::Promise(p) => {
                 self.tag(HANDLE).u32(*p);
+            }
+            Val::Cold => {
+                self.tag(UNDEF);
             }
         }
     }

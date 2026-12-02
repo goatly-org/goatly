@@ -569,7 +569,7 @@ for (const [token, get] of [...ADVANCED_FIELDS, ...CORE_FIELDS])
 
 /**
  * The compiled English program of a format string with the token name of each getter instead of
- * the getter (`{ t: "MMMM" }`), for the WASM data side; null where dayjs formats (see
+ * the getter (`{ t: "MMMM" }`), for the engine; null where dayjs formats (see
  * `formatCompiled`: also for times outside years 1000-9999, which the caller handles).
  */
 export function compileFormatTokens(format: string): Array<string | { t: string }> | null {

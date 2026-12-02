@@ -1,5 +1,9 @@
 # Decisions: incremental queries on referenced content
 
+> The JS query engine this decision describes was replaced by the engine in Rust
+> ([Architecture: the GraphQL engine in Rust](architecture-engine.md)), which keeps what it
+> decided: views merged once per view set, slim nodes per type, one load per type.
+
 The [large profile](benchmarks.md#bigger-pages-the-large-profile) of the API benchmark has posts
 that reference authors, categories and related posts by node id with `@link`. Editing one post
 re-runs 1,257 queries, and those incremental queries ran on the main thread at 130–150/s at first,

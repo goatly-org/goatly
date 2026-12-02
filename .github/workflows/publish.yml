@@ -10,7 +10,7 @@ name: Publish
 # (scripts/npm-publish.mjs); a maintainer then approves the staged versions on npmjs.com with 2FA,
 # @goatly/wasm before goatly, which publishes them:
 #   ci       the CI workflow on this commit (pushes to the default branch don't run it)
-#   pack     builds the packages (goatly-data.wasm too) and packs them, without the OIDC permission
+#   pack     builds the packages (goatly-engine.wasm too) and packs them, without the OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
 #   tag      a git tag <name>@<version> on this commit for each version it staged
@@ -60,8 +60,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-wasip1-threads
-      # fails instead of skipping goatly-data.wasm
+          targets: wasm32-unknown-unknown
+      # fails instead of skipping goatly-engine.wasm
       - run: pnpm build
         env:
           GOATLY_WASM_REQUIRED: "1"

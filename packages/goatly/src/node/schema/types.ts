@@ -238,9 +238,21 @@ function createPagination(
         args: { field: fieldSelector },
         resolve: tagResolver(rootFree(resolvers.distinct), { k: "distinct" }),
       },
-      max: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.max), { k: "max" }) },
-      min: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.min), { k: "min" }) },
-      sum: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.sum), { k: "sum" }) },
+      max: {
+        type: "Float",
+        args: { field: fieldSelector },
+        resolve: tagResolver(rootFree(resolvers.max), { k: "max" }),
+      },
+      min: {
+        type: "Float",
+        args: { field: fieldSelector },
+        resolve: tagResolver(rootFree(resolvers.min), { k: "min" }),
+      },
+      sum: {
+        type: "Float",
+        args: { field: fieldSelector },
+        resolve: tagResolver(rootFree(resolvers.sum), { k: "sum" }),
+      },
       group: {
         type: () => getGroup(sc, tc).getTypeNonNull().getTypePlural().getTypeNonNull(),
         args: { skip: "Int", limit: "Int", field: fieldSelector },

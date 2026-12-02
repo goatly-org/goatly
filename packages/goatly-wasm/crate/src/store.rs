@@ -6,10 +6,10 @@
 //! Otherwise a type's tick is asked once per entry and what was loaded at an older tick is loaded
 //! again.
 
+use crate::fx::Map as HashMap;
 use crate::gv::{Interner, Writer};
 use crate::host::{self, Op};
 use crate::val::{NodeRec, Str, Val};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 struct TypeData {
@@ -17,6 +17,7 @@ struct TypeData {
     nodes: Rc<[Rc<NodeRec>]>,
 }
 
+#[derive(Clone)]
 struct NodeEntry {
     rec: Option<Rc<NodeRec>>,
     /// the global tick it was last known current at
@@ -28,7 +29,9 @@ struct SetData {
     nodes: Rc<[Rc<NodeRec>]>,
 }
 
-#[derive(Default)]
+/// nodes loaded by id (slim, not with their type): at most this many bytes (as encoded)
+const LOOSE_BYTES: usize = 64 << 20;
+
 pub struct Store {
     /// the global change tick of the current entry
     pub tick: f64,
@@ -37,10 +40,26 @@ pub struct Store {
     types: HashMap<Str, TypeData>,
     nodes: HashMap<Str, NodeEntry>,
     sets: HashMap<Vec<Str>, SetData>,
+    /// nodes loaded by id (whole), oldest out first
+    loose: crate::lru::Bounded<NodeEntry>,
     pub intern: Interner,
 }
 
-pub fn node_of(v: Val, stamp: f64) -> Option<Rc<NodeRec>> {
+impl Default for Store {
+    fn default() -> Self {
+        Store {
+            tick: 0.0,
+            checked: HashMap::default(),
+            types: HashMap::default(),
+            nodes: HashMap::default(),
+            sets: HashMap::default(),
+            loose: crate::lru::Bounded::new(LOOSE_BYTES),
+            intern: Interner,
+        }
+    }
+}
+
+pub fn node_of(v: Val, stamp: f64, slim: bool) -> Option<Rc<NodeRec>> {
     let o = match v {
         Val::Obj(o) => o,
         _ => return None,
@@ -68,6 +87,7 @@ pub fn node_of(v: Val, stamp: f64) -> Option<Rc<NodeRec>> {
         obj: o,
         counter,
         stamp,
+        slim,
     }))
 }
 
@@ -93,7 +113,9 @@ impl Store {
         self.types.clear();
         self.nodes.clear();
         self.sets.clear();
-        self.intern = Interner::default();
+        self.loose.clear();
+        crate::val::clear_whole();
+        self.intern = Interner;
     }
 
     /// the change tick of a type, now
@@ -138,7 +160,7 @@ impl Store {
             }
             let done = !matches!(vals.next(), Some(Val::Bool(false)));
             for v in vals {
-                if let Some(n) = node_of(v, loaded_stamp) {
+                if let Some(n) = node_of(v, loaded_stamp, true) {
                     out.push(n);
                 }
             }
@@ -212,15 +234,13 @@ impl Store {
         nodes
     }
 
-    /// a node by id (`getNode(id)`)
+    /// a node by id (`getNode(id)`): of a loaded type (slim), or loaded by id (whole)
     pub fn node(&mut self, id: &[u8]) -> Option<Rc<NodeRec>> {
         let tick = self.tick;
+        // (a node of a loaded type, current while its type is)
         if let Some(e) = self.nodes.get(id) {
-            if e.tick == tick {
-                return e.rec.clone();
-            }
             if let Some(r) = e.rec.clone() {
-                if self.type_stamp(&r.ty) == r.stamp {
+                if e.tick == tick || self.type_stamp(&r.ty) == r.stamp {
                     if let Some(e) = self.nodes.get_mut(id) {
                         e.tick = tick;
                     }
@@ -228,28 +248,49 @@ impl Store {
                 }
             }
         }
+        if let Some(e) = self.loose.get(id) {
+            if e.tick == tick {
+                return e.rec;
+            }
+            if let Some(r) = e.rec.clone() {
+                if self.type_stamp(&r.ty) == r.stamp {
+                    self.loose.insert(
+                        Rc::from(id),
+                        NodeEntry {
+                            rec: Some(r.clone()),
+                            tick,
+                        },
+                        64,
+                    );
+                    return Some(r);
+                }
+            }
+        }
+        // (slim: a field it reads that was left out comes from the whole node, see `node_get`)
         let mut w = Writer::new();
-        w.str(id);
-        let mut vals = host::call_vals(Op::LoadNode, &w, &mut self.intern).into_iter();
-        let stamp = stamp_of(vals.next().as_ref());
-        let rec = vals.next().and_then(|v| node_of(v, stamp));
-        if let Some(r) = &rec {
-            self.checked.entry(r.ty.clone()).or_insert(stamp);
+        w.str(id).bool(true);
+        let out = host::call(Op::LoadNode, &w.b);
+        let mut r = crate::gv::Reader::new(&out);
+        let stamp = stamp_of(r.val(&mut self.intern).ok().as_ref());
+        let rec = r
+            .val(&mut self.intern)
+            .ok()
+            .and_then(|v| node_of(v, stamp, true));
+        if let Some(rec) = &rec {
+            self.checked.entry(rec.ty.clone()).or_insert(stamp);
         }
-        if self.nodes.len() > 4_000_000 {
-            self.nodes.clear();
-        }
-        self.nodes.insert(
+        self.loose.insert(
             Rc::from(id),
             NodeEntry {
                 rec: rec.clone(),
                 tick,
             },
+            out.len() + 64,
         );
         rec
     }
 
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.nodes.len() + self.loose.len()
     }
 }

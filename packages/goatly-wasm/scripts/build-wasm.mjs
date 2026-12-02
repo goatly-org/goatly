@@ -46,7 +46,10 @@ const rustc = spawnSync("rustc", ["--print", "sysroot"], { encoding: "utf8" })
 if (rustc.status === 0 && !fs.existsSync(path.join(rustc.stdout.trim(), "lib", "rustlib", target)))
   missing(`the ${target} target is not installed`)
 
-const rustflags = ["-C", "target-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint"].join("\x1f")
+const rustflags = [
+  "-C",
+  "target-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint,+simd128",
+].join("\x1f")
 
 execFileSync("cargo", ["build", "--release", "--locked", "--target", target], {
   cwd: crate,

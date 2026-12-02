@@ -68,7 +68,9 @@ function operationOf(document: DocumentNode): OperationDefinitionNode | readonly
   for (const d of document.definitions) {
     if (d.kind !== Kind.OPERATION_DEFINITION) continue
     if (operation)
-      return [new GraphQLError("Must provide operation name if query contains multiple operations.")]
+      return [
+        new GraphQLError("Must provide operation name if query contains multiple operations."),
+      ]
     operation = d
   }
   if (!operation) return [new GraphQLError("Must provide an operation.")]

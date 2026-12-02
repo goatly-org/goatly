@@ -230,18 +230,22 @@ describe("the engine in builds", () => {
     expect(queryState(workers)).toEqual(queryState(all))
   }, 900_000)
 
-  it.runIf(referenceBin)("builds what the reference goatly builds", () => {
-    const site = createSite()
-    const reference = createSite()
-    build(reference, {}, { clean: true, goatly: referenceBin })
-    build(site, {}, { clean: true })
-    expectSameOutput(site, reference)
-    expect(queryState(site)).toEqual(queryState(reference))
-    build(reference, { EDIT_POST: "7" }, { goatly: referenceBin })
-    build(site, { EDIT_POST: "7" })
-    expectSameOutput(site, reference)
-    expect(queryState(site)).toEqual(queryState(reference))
-  }, 900_000)
+  it.runIf(referenceBin)(
+    "builds what the reference goatly builds",
+    () => {
+      const site = createSite()
+      const reference = createSite()
+      build(reference, {}, { clean: true, goatly: referenceBin })
+      build(site, {}, { clean: true })
+      expectSameOutput(site, reference)
+      expect(queryState(site)).toEqual(queryState(reference))
+      build(reference, { EDIT_POST: "7" }, { goatly: referenceBin })
+      build(site, { EDIT_POST: "7" })
+      expectSameOutput(site, reference)
+      expect(queryState(site)).toEqual(queryState(reference))
+    },
+    900_000,
+  )
 
   it.runIf(bunInstalled)(
     "builds the same pages with Bun, in query workers and in the main thread",

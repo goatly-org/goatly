@@ -3,13 +3,13 @@
 //! `goatly_out_len`) until the next call. Each entry passes goatly's global node change tick.
 
 use crate::exec::{Doc, Env, Exec};
+use crate::fx::Map as HashMap;
 use crate::gv::{Interner, Reader, Writer};
 use crate::query::{self, Deps, Outcome, Query, Request};
 use crate::schema::{self, Schema};
 use crate::store::Store;
 use crate::val::{Str, Val, RELEASED};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -39,12 +39,12 @@ fn input<'a>(p: *const u8, n: u32) -> &'a [u8] {
 }
 
 fn decode(b: &[u8]) -> Option<Val> {
-    Reader::new(b).val(&mut Interner::default()).ok()
+    Reader::new(b).val(&mut Interner).ok()
 }
 
 fn decode_all(b: &[u8]) -> Vec<Val> {
     let mut r = Reader::new(b);
-    let mut i = Interner::default();
+    let mut i = Interner;
     let mut out = Vec::new();
     while !r.done() {
         match r.val(&mut i) {
@@ -184,7 +184,8 @@ pub extern "C" fn goatly_exec_start(tick: f64, id: u32, doc: u32, flags: u32) ->
             (Some(d), Some(sc)) => (d.clone(), sc.clone()),
             _ => return false,
         };
-        s.execs.insert(id, Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0));
+        s.execs
+            .insert(id, Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0));
         true
     });
     if !ok {
@@ -197,7 +198,12 @@ pub extern "C" fn goatly_exec_start(tick: f64, id: u32, doc: u32, flags: u32) ->
 /// the number of pending slots (u32::MAX: no such execution)
 #[no_mangle]
 pub extern "C" fn goatly_exec_pending(exec: u32) -> u32 {
-    with(|s| s.execs.get(&exec).map(|e| e.pending() as u32).unwrap_or(u32::MAX))
+    with(|s| {
+        s.execs
+            .get(&exec)
+            .map(|e| e.pending() as u32)
+            .unwrap_or(u32::MAX)
+    })
 }
 
 /// a promise of the execution settled (`ok`: fulfilled with the value, else rejected with it)
@@ -241,7 +247,10 @@ pub extern "C" fn goatly_exec_drop(exec: u32) {
 
 fn strs(v: &Val) -> Vec<Str> {
     match v {
-        Val::List(l) => l.iter().filter_map(|x| x.as_str().map(crate::val::s)).collect(),
+        Val::List(l) => l
+            .iter()
+            .filter_map(|x| x.as_str().map(crate::val::s))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -266,6 +275,12 @@ pub extern "C" fn goatly_views_put(req: u32, p: *const u8, n: u32) {
     with(|s| s.q.put_views(req, tick, &list(get(1)), &list(get(2)), deps));
 }
 
+/// a request whose views an earlier `goatly_views_put` already gave (the same view set)
+#[no_mangle]
+pub extern "C" fn goatly_views_share(req: u32) {
+    with(|s| s.q.share_views(req));
+}
+
 /// `nodeModel` queries: `[type, types, filter, sort, firstOnly]` → 0 and `[ids, dependency
 /// node ids, dependency types]`, or 1 and the request it is blocked on
 #[no_mangle]
@@ -280,7 +295,10 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
         s.store.enter(tick);
         let types: Rc<[Str]> = strs(&get(1)).into();
         let q = Query {
-            ty: get(0).as_str().map(crate::val::s).unwrap_or_else(|| crate::val::s(b"")),
+            ty: get(0)
+                .as_str()
+                .map(crate::val::s)
+                .unwrap_or_else(|| crate::val::s(b"")),
             types: types.clone(),
             filter: get(2),
             sort: get(3),
@@ -302,8 +320,10 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
                 for id in &ids {
                     w.str(id);
                 }
-                let mut nodes: Vec<Str> = f.deps.as_ref().map(|d| d.nodes.clone()).unwrap_or_default();
-                let mut conns: Vec<Str> = f.deps.as_ref().map(|d| d.conns.clone()).unwrap_or_default();
+                let mut nodes: Vec<Str> =
+                    f.deps.as_ref().map(|d| d.nodes.clone()).unwrap_or_default();
+                let mut conns: Vec<Str> =
+                    f.deps.as_ref().map(|d| d.conns.clone()).unwrap_or_default();
                 match f.nodes.first() {
                     Some(n) if q.first_only && !f.sorted => nodes.push(n.id.clone()),
                     _ => conns.extend(types.iter().cloned()),

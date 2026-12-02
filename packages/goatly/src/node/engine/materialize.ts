@@ -284,6 +284,19 @@ function nodesOfTypes(typeNames: string[]): Node[] {
   return all
 }
 
+/** what views depend on: the queried type, its node types and the fields of the filter and sort */
+export function viewKey(request: {
+  type: string
+  types: string[]
+  filter: unknown
+  sort: unknown
+}): string {
+  const tree: FieldTree = new Map()
+  filterToTree(request.filter, tree)
+  for (const s of normalizeSort(request.sort)) addPath(tree, s.path)
+  return `${request.type}::${request.types.join("|")}::${treeKey(tree)}`
+}
+
 /**
  * The views of all nodes of `typeNames` for a filter and sort on `type` (the engine asks when the
  * filter or sort reads a field with a resolver), and the nodes and types the resolvers read.
@@ -300,7 +313,7 @@ export async function computeViews(
   for (const s of normalizeSort(request.sort)) addPath(tree, s.path)
   readingNodesOfTypes(request.types)
   const nodes = nodesOfTypes(request.types)
-  const ids: string[] = new Array(nodes.length)
+  const ids: string[] = Array.from({ length: nodes.length })
   const views = await Promise.all(
     nodes.map(async (node, i) => {
       ids[i] = node.id

@@ -250,6 +250,9 @@ logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.ca
 
 ## Page queries
 
+> These numbers are of the JS query engine before the GraphQL engine in Rust replaced it; how the
+> engine compares is in [Architecture: the GraphQL engine in Rust](architecture-engine.md#measured-effect).
+
 The page queries alone, without bundling and rendering: every page of the API site's large profile
 (posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
 and tag, author and category pages that filter all posts), run the way a query worker runs them,

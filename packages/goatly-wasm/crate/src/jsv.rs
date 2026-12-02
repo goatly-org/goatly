@@ -42,9 +42,14 @@ pub fn same_object(a: &Val, b: &Val) -> bool {
 fn is_ws(c: char) -> bool {
     matches!(
         c,
-        '\u{9}' | '\u{a}' | '\u{b}' | '\u{c}' | '\u{d}' | ' ' | '\u{a0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+        '\u{9}' | '\u{a}' | '\u{b}' | '\u{c}' | '\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
     )
 }
 
@@ -238,7 +243,8 @@ pub fn compare_ascending(a: &Val, b: &Val) -> i32 {
     if strict_eq(a, b) {
         return 0;
     }
-    let nil = |v: &Val| matches!(v, Val::Null | Val::Undef) || matches!(v, Val::Num(x) if x.is_nan());
+    let nil =
+        |v: &Val| matches!(v, Val::Null | Val::Undef) || matches!(v, Val::Num(x) if x.is_nan());
     let (an, bn) = (nil(a), nil(b));
     if an && bn {
         return 0;

@@ -18,8 +18,9 @@ Architecture:
 
 - [The build pipeline](architecture-build-pipeline.md): the lifecycle of bootstrap, build and
   develop, how page queries, bundles and HTML overlap, incremental builds and why builds are fast.
-- [Page queries in WebAssembly](architecture-wasm-data.md): why and how page queries run in
-  `goatly-data.wasm` (@goatly/wasm), what falls back to JS, and the debugging switches.
+- [The GraphQL engine in Rust](architecture-engine.md): how every query runs in
+  `goatly-engine.wasm` (@goatly/wasm), how it calls JS resolvers, loads nodes and stays exact, and
+  what it costs.
 - [Memory and the worker pool](architecture-memory.md): heap limits, the adaptive pool of query
   workers, bounded caches, out-of-memory retries, Bun, and the settings.
 - [The logfile datastore](architecture-logfile-datastore.md): how the default store encodes, reads,

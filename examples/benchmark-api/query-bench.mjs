@@ -40,6 +40,14 @@ const DIST = path.resolve(
   option("--dist", path.join(import.meta.dirname, "../../packages/goatly/dist")),
 )
 const mod = (file) => import(pathToFileURL(path.join(DIST, "node", file)).href)
+/** drops the query engine's caches (the Rust engine's, or those of an older build's JS engine) */
+async function clearCaches() {
+  try {
+    ;(await mod("engine/index.js")).clearEngineCaches()
+  } catch {
+    ;(await mod("schema/query-engine.js")).clearQueryEngineCaches()
+  }
+}
 const pagesWanted = Number(option("--pages", 10000))
 const phase = option("--phase", "driver")
 const dir = option("--dir", path.join(os.tmpdir(), `goatly-qbench-api-${pagesWanted}`))
@@ -143,14 +151,13 @@ async function setup() {
   const { setDataStore, LogFileDataStore } = await mod("datastore/index.js")
   const actions = await mod("actions/index.js")
   const { reporter } = await mod("reporter.js")
-  const { clearQueryEngineCaches } = await mod("schema/query-engine.js")
   resetStore()
   reporter.silent = true
   store.dispatch({ type: "SET_SITE_FLATTENED_PLUGINS", payload: [] })
   const ds = new LogFileDataStore({ dir: path.join(dir, "store") })
   setDataStore(ds)
   actions.resetActionCaches()
-  clearQueryEngineCaches()
+  await clearCaches()
   const plugin = { name: "bench", id: "bench", version: "1.0.0" }
   actions.getActionsForApi("createSchemaCustomization", plugin).createTypes(API_TYPES)
   return { ds, actions, plugin, store }
@@ -270,12 +277,13 @@ async function query() {
   const { ds } = await setup()
   if (!(await ds.load())) throw new Error("could not load the store")
   const { buildSchema } = await mod("schema/index.js")
-  const { runGraphQL } = await mod("query/graphql-runner.js")
+  const { runGraphQL, pageResultJson } = await mod("query/graphql-runner.js")
   const { QueryDependencies } = await mod("query/dependencies.js")
   const { hashString, serializeDependencies } = await mod("build/incremental.js")
   const { nodeTypeOf } = await mod("datastore/index.js")
-  const { clearQueryEngineCaches } = await mod("schema/query-engine.js")
-  clearQueryEngineCaches()
+  // (the engine writes the JSON of page queries: older builds return objects to serialize)
+  const engineJson = typeof pageResultJson === "function"
+  await clearCaches()
   await buildSchema()
   const q = QUERIES
   const pages = []
@@ -331,13 +339,16 @@ async function query() {
         // (like the query worker: the result is only serialized)
         const res = await runGraphQL(page.query, { ...page, ...page.context }, page.path, deps, {
           plainObjects: true,
+          json: engineJson,
         })
         if (res.errors?.length) {
           errors++
           if (errors < 3) console.error(page.path, res.errors.map((e) => e.message).join("\n"))
         }
         if (engineOnly) return [0, "", ""]
-        const resultJson = JSON.stringify({ data: res.data, pageContext: page.context })
+        const resultJson = engineJson
+          ? pageResultJson(res.json, page.context)
+          : JSON.stringify({ data: res.data, pageContext: page.context })
         const hash = hashString(resultJson)
         const { n, c } = serializeDependencies(deps, nodeTypeOf)
         return [resultJson.length, hash, hashString(n.join(",") + "|" + c.join(",")), ""]

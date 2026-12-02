@@ -6,11 +6,11 @@ Thanks for contributing to goatly!
 
 Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
-For the WebAssembly side of the page queries ([`@goatly/wasm`](packages/goatly-wasm)):
-Rust (stable, [rustup](https://rustup.rs)) and its `wasm32-wasip1-threads` target
-(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `goatly-data.wasm` with a
-warning and builds run every page query in JS; CI builds and tests it (`cargo fmt --check` and
-`cargo test` in `packages/goatly-wasm/crate`).
+For the GraphQL engine ([`@goatly/wasm`](packages/goatly-wasm)), which runs every query: Rust
+(stable, [rustup](https://rustup.rs)) and its `wasm32-unknown-unknown` target
+(`rustup target add wasm32-unknown-unknown`). Without them `pnpm build` skips `goatly-engine.wasm`
+with a warning, and goatly can't run queries (or the tests that do) until it is built; CI builds and
+tests it (`cargo fmt --check` and `cargo test` in `packages/goatly-wasm/crate`).
 
 ```bash
 pnpm install
@@ -56,7 +56,7 @@ trusted publishing); the first release is `0.1.1`.
    (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
 2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
    "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages
-   with Rust (the published `@goatly/wasm` ships `dist/goatly-data.wasm`, so people who install
+   with Rust (the published `@goatly/wasm` ships `dist/goatly-engine.wasm`, so people who install
    goatly need no Rust), stages every package whose version isn't on npm yet
    ([staged publishing](https://docs.npmjs.com/staged-publishing): not public yet), and tags each
    one `<name>@<version>` (e.g. `@goatly/wasm@0.1.1`). Prereleases (`1.0.0-beta.1`) get the

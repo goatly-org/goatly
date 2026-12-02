@@ -88,14 +88,7 @@ export function compileDocument(
         case Kind.FIELD: {
           const node = fieldNodes.push(s) - 1
           const sub = s.selectionSet ? compileSet(s.selectionSet) : -1
-          out.push([
-            0,
-            node,
-            s.alias ? s.alias.value : s.name.value,
-            s.name.value,
-            sub,
-            cond,
-          ])
+          out.push([0, node, s.alias ? s.alias.value : s.name.value, s.name.value, sub, cond])
           break
         }
         case Kind.INLINE_FRAGMENT:

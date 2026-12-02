@@ -1,8 +1,8 @@
 # Architecture: the build pipeline
 
 How `gatsby build` and `gatsby develop` run a site: the lifecycle of the Node APIs, how page
-queries, bundles and HTML overlap in a build, and what makes builds fast. How page queries run in
-WebAssembly is in [Architecture: page queries in WebAssembly](architecture-wasm-data.md).
+queries, bundles and HTML overlap in a build, and what makes builds fast. How queries run is in
+[Architecture: the GraphQL engine in Rust](architecture-engine.md).
 
 ## Contents
 
@@ -64,7 +64,7 @@ sequenceDiagram
   M->>R: build the client + SSR bundles
   M->>W: batches of dirty pages
   loop each batch
-    W->>W: run page queries (WASM, or JS as the fallback)
+    W->>W: run page queries (the engine)
   end
   R-->>M: bundles built (under a second)
   M-->>W: the renderer can be loaded
@@ -96,31 +96,15 @@ flowchart TD
 - Rolldown builds the client and SSR bundles in under a second, **while** page queries run.
 - **Parallel query running** in worker threads, which read nodes from the same datastore file. The same workers then render
   the HTML of their pages, so query results never have to be transferred back.
-- An in-memory query engine with lazily built `eq` indexes, a result cache for list queries
-  (pagination, tags) and materialization of resolver fields only when filters or sorts need them.
-  `in` filters use a value index of the nodes' filter values. Id lists, indexes and results are
-  invalidated per node type: the page node of a `createPage` between two queries of `createPages`
-  keeps the caches of every other type.
-- **Compiled query execution** instead of graphql-js' `execute`: a query document is compiled once
-  into a plan. The fields of a selection set are collected once, not for every node of a list, the
-  arguments of goatly's own resolvers are computed once per query, fields without a resolver
-  are read without a resolve info, and `@link` by id, `@dateformat` and `x(id: { eq })` answer
-  without promises (the executor calls synchronous variants of them; the schema keeps Gatsby's
-  async resolvers for plugins). Page query results are plain objects: graphql-js' prototype-less
-  ones are dictionaries that Node's `JSON.stringify` writes about 1.7× slower. Results, resolver
-  calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
-  which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
-  with variables).
-- **Page queries in WebAssembly**: the page queries of a build run in `goatly-data.wasm` (Rust, in
-  [`@goatly/wasm`](../packages/goatly-wasm)), in the query workers and in the main thread. The main
-  thread builds a sealed store of the fields the queries read, from the logfile datastore's
-  segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
-  back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
-  can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
-  datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
-  and took 161–163 s instead of 184–189 s. `GOATLY_WASM_DATA=0` runs every page query in JS,
-  `=verify` runs both and compares them (debugging aids, see
-  [the architecture notes](architecture-wasm-data.md)).
+- **The GraphQL engine in Rust** ([`@goatly/wasm`](../packages/goatly-wasm), an instance per
+  thread) runs every query: field collection, goatly's own resolvers (root fields, `@link` by id,
+  `@dateformat`, parent/children, aggregates), a query engine with `eq`/`in` indexes, a result
+  cache for list queries (pagination, tags) and views of resolver fields only when filters or sorts
+  need them, graphql-js' completion and errors, and page query results as JSON text. Resolvers
+  written in JS are calls from the engine into JS, per field. Nodes are loaded from the datastore
+  slim and kept current by per-node-type change ticks: the page node of a `createPage` between two
+  queries of `createPages` keeps what the engine loaded of every other type. See
+  [the architecture notes](architecture-engine.md).
 - `@dateformat` compiles English format strings once (dayjs' tokens, including its
   `localizedFormat` and `advancedFormat` ones) and formats the date's UTC fields without dayjs.
   Other locales, `fromNow`, `difference` and years outside 1000–9999 still use dayjs.

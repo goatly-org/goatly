@@ -7,6 +7,7 @@
 //! fields ran. A query blocked on views JS must materialize is retried the same way (`retry`).
 //! When no slot is pending, the result is written as JSON (page queries) or GV (API callers).
 
+use crate::fx::{Map as HashMap, Set as HashSet};
 use crate::gv::{self, Reader, Writer};
 use crate::host::{self, Op};
 use crate::json::{escape_str, number_to_string};
@@ -14,9 +15,8 @@ use crate::jsv;
 use crate::query::{self, Deps, Outcome, Query, Request};
 use crate::schema::{Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
-use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Obj, Str, Val};
+use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Str, Val};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 // ---- documents ------------------------------------------------------------------------------
@@ -52,6 +52,8 @@ pub struct Group {
     pub nodes: Vec<u32>,
     /// the selection sets of the field nodes
     pub subs: Vec<u32>,
+    /// the fields of `subs` by runtime type (documents without variable conditions)
+    sub_fields: RefCell<Vec<(u32, Collected)>>,
 }
 
 type Collected = Rc<[Rc<Group>]>;
@@ -64,6 +66,8 @@ pub struct Doc {
     /// conditions with variables (@skip / @include): evaluated per execution
     pub conds: u32,
     groups: RefCell<HashMap<(u32, Vec<u32>), Rc<Group>>>,
+    /// arguments without variables, by group: the same in every execution
+    args: RefCell<HashMap<u32, Val>>,
     collected: RefCell<HashMap<(u32, Vec<u32>, Vec<bool>), Collected>>,
     next_group: Cell<u32>,
 }
@@ -136,13 +140,22 @@ impl Doc {
             sels,
             frags,
             conds,
-            groups: RefCell::new(HashMap::new()),
-            collected: RefCell::new(HashMap::new()),
+            groups: RefCell::new(HashMap::default()),
+            args: RefCell::new(HashMap::default()),
+            collected: RefCell::new(HashMap::default()),
             next_group: Cell::new(0),
         })
     }
 
-    fn group(&self, schema: &Schema, ty: u32, key: Str, name: &[u8], nodes: Vec<u32>, subs: Vec<u32>) -> Option<Rc<Group>> {
+    fn group(
+        &self,
+        schema: &Schema,
+        ty: u32,
+        key: Str,
+        name: &[u8],
+        nodes: Vec<u32>,
+        subs: Vec<u32>,
+    ) -> Option<Rc<Group>> {
         let field = if name == b"__typename" {
             None
         } else {
@@ -161,6 +174,7 @@ impl Doc {
             parent: ty,
             nodes,
             subs,
+            sub_fields: RefCell::new(Vec::new()),
         });
         let mut w = Writer::new();
         w.num(self.id as f64).num(id as f64).num(ty as f64);
@@ -208,8 +222,10 @@ enum PKey {
     Index(u32),
 }
 
+/// a segment of a response path, in the execution's arena (`Exec::paths`)
 struct Path {
-    prev: Option<Rc<Path>>,
+    /// the previous segment (NONE: the first)
+    prev: u32,
     key: PKey,
     /// the parent type of a field segment
     typename: Option<u32>,
@@ -258,14 +274,25 @@ impl Src {
 #[derive(Clone)]
 struct Ctx {
     group: Rc<Group>,
-    path: Rc<Path>,
+    /// its path (an index into `Exec::paths`)
+    path: u32,
 }
 
 enum Task {
     /// a resolver's (or list item's) promise: complete its value as `ty`
-    Complete { slot: u32, ty: TypeRef, ctx: Ctx, src_prov: Option<Rc<Prov>> },
+    Complete {
+        slot: u32,
+        ty: TypeRef,
+        ctx: Ctx,
+        src_prov: Option<Rc<Prov>>,
+    },
     /// a field blocked on views: resolve it again
-    Retry { slot: u32, ty: TypeRef, ctx: Ctx, src: Src },
+    Retry {
+        slot: u32,
+        ty: TypeRef,
+        ctx: Ctx,
+        src: Src,
+    },
 }
 
 enum ErrMsg {
@@ -275,7 +302,7 @@ enum ErrMsg {
 
 struct ErrRec {
     msg: ErrMsg,
-    path: Rc<Path>,
+    path: u32,
     group: u32,
 }
 
@@ -296,6 +323,7 @@ pub struct Exec {
     pub strict: bool,
     conds: Vec<bool>,
     slots: Vec<Slot>,
+    paths: Vec<Path>,
     tasks: HashMap<u32, Task>,
     retries: HashMap<u32, Task>,
     /// requests to hand to JS after this call
@@ -331,19 +359,24 @@ impl Exec {
             json,
             strict,
             conds,
-            slots: vec![Slot {
-                parent: NONE,
-                nullable: true,
-                nulled: false,
-                v: SV::Pending,
-            }],
-            tasks: HashMap::new(),
-            retries: HashMap::new(),
+            slots: {
+                let mut v = Vec::with_capacity(256);
+                v.push(Slot {
+                    parent: NONE,
+                    nullable: true,
+                    nulled: false,
+                    v: SV::Pending,
+                });
+                v
+            },
+            paths: Vec::with_capacity(256),
+            tasks: HashMap::default(),
+            retries: HashMap::default(),
             requests: Vec::new(),
             errors: Vec::new(),
-            deps_nodes: HashSet::new(),
-            deps_conns: HashSet::new(),
-            args: HashMap::new(),
+            deps_nodes: HashSet::default(),
+            deps_conns: HashSet::default(),
+            args: HashMap::default(),
         }
     }
 
@@ -354,7 +387,8 @@ impl Exec {
     pub fn start(&mut self, env: &mut Env) {
         let root = self.doc.root;
         let q = self.schema.query;
-        self.exec_fields(env, 0, q, &Src::plain(Val::Undef), &[root], None);
+        let groups = self.collect(q, &[root]);
+        self.exec_fields(env, 0, q, &Src::plain(Val::Undef), groups, NONE);
     }
 
     // ---- field collection ------------------------------------------------------------------
@@ -369,7 +403,9 @@ impl Exec {
     fn condition_matches(&self, cond: Option<u32>, ty: u32) -> bool {
         match cond {
             None => true,
-            Some(c) => c == ty || (self.schema.ty(c).is_abstract() && self.schema.is_possible(c, ty)),
+            Some(c) => {
+                c == ty || (self.schema.ty(c).is_abstract() && self.schema.is_possible(c, ty))
+            }
         }
     }
 
@@ -440,13 +476,26 @@ impl Exec {
         }
     }
 
+    /// the fields of a group's selection sets on a runtime type (cached on the group)
+    fn collect_sub(&self, g: &Group, ty: u32) -> Collected {
+        if self.doc.conds == 0 {
+            if let Some((_, c)) = g.sub_fields.borrow().iter().find(|(t, _)| *t == ty) {
+                return c.clone();
+            }
+            let c = self.collect(ty, &g.subs);
+            g.sub_fields.borrow_mut().push((ty, c.clone()));
+            return c;
+        }
+        self.collect(ty, &g.subs)
+    }
+
     fn collect(&self, ty: u32, sets: &[u32]) -> Collected {
         let key = (ty, sets.to_vec(), self.conds.clone());
         if let Some(c) = self.doc.collected.borrow().get(&key) {
             return c.clone();
         }
         let mut fields = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         for &set in sets {
             self.collect_into(ty, set, &mut fields, &mut visited);
         }
@@ -496,7 +545,7 @@ impl Exec {
     fn fail(&mut self, slot: u32, msg: ErrMsg, ctx: &Ctx) {
         self.errors.push(ErrRec {
             msg,
-            path: ctx.path.clone(),
+            path: ctx.path,
             group: ctx.group.id,
         });
         let mut s = slot;
@@ -519,10 +568,9 @@ impl Exec {
         slot: u32,
         ty: u32,
         src: &Src,
-        sets: &[u32],
-        path: Option<Rc<Path>>,
+        groups: Collected,
+        path: u32,
     ) {
-        let groups = self.collect(ty, sets);
         self.set(slot, SV::Obj(Vec::with_capacity(groups.len())));
         for g in groups.iter() {
             let nullable = match g.field {
@@ -533,7 +581,7 @@ impl Exec {
             if let SV::Obj(v) = &mut self.slots[slot as usize].v {
                 v.push((g.key.clone(), child));
             }
-            self.exec_field(env, child, ty, src, g, path.clone());
+            self.exec_field(env, child, ty, src, g, path);
             if self.dead(slot) {
                 break;
             }
@@ -547,7 +595,7 @@ impl Exec {
         ty: u32,
         src: &Src,
         g: &Rc<Group>,
-        path: Option<Rc<Path>>,
+        path: u32,
     ) {
         let fi = match g.field {
             None => {
@@ -559,11 +607,7 @@ impl Exec {
         };
         let ctx = Ctx {
             group: g.clone(),
-            path: Rc::new(Path {
-                prev: path,
-                key: PKey::Key(g.key.clone()),
-                typename: Some(ty),
-            }),
+            path: self.push_path(path, PKey::Key(g.key.clone()), Some(ty)),
         };
         let schema = self.schema.clone();
         let fty = schema.ty(ty).fields[fi as usize].ty.clone();
@@ -571,7 +615,15 @@ impl Exec {
         self.handle_resolved(env, slot, fty, ctx, src, r);
     }
 
-    fn handle_resolved(&mut self, env: &mut Env, slot: u32, fty: TypeRef, ctx: Ctx, src: &Src, r: Resolved) {
+    fn handle_resolved(
+        &mut self,
+        env: &mut Env,
+        slot: u32,
+        fty: TypeRef,
+        ctx: Ctx,
+        src: &Src,
+        r: Resolved,
+    ) {
         match r {
             Resolved::Value(v) => {
                 self.complete(env, slot, &fty, v, &ctx);
@@ -609,7 +661,13 @@ impl Exec {
             Some(t) => t,
             None => return,
         };
-        if let Task::Complete { slot, ty, ctx, src_prov } = task {
+        if let Task::Complete {
+            slot,
+            ty,
+            ctx,
+            src_prov,
+        } = task
+        {
             if !ok {
                 let msg = match v {
                     Val::Js(h) | Val::Error(h) => ErrMsg::Js(h),
@@ -648,12 +706,23 @@ impl Exec {
 
     // ---- resolvers -------------------------------------------------------------------------
 
-    fn write_path(w: &mut Writer, path: &Rc<Path>, schema: &Schema) {
+    fn push_path(&mut self, prev: u32, key: PKey, typename: Option<u32>) -> u32 {
+        self.paths.push(Path {
+            prev,
+            key,
+            typename,
+        });
+        (self.paths.len() - 1) as u32
+    }
+
+    fn write_path(&self, w: &mut Writer, path: u32) {
+        let schema = &self.schema;
         let mut segs = Vec::new();
-        let mut p = Some(path.clone());
-        while let Some(x) = p {
-            segs.push(x.clone());
-            p = x.prev.clone();
+        let mut p = path;
+        while p != NONE {
+            let x = &self.paths[p as usize];
+            segs.push(x);
+            p = x.prev;
         }
         w.list(segs.len() * 2);
         for x in segs.iter().rev() {
@@ -706,7 +775,7 @@ impl Exec {
         let mut w = Writer::new();
         w.num(self.id as f64).num(ctx.group.id as f64);
         Self::write_src(&mut w, src);
-        Self::write_path(&mut w, &ctx.path, &self.schema);
+        self.write_path(&mut w, ctx.path);
         let out = host::call(op, &w.b);
         self.js_answer(out)
     }
@@ -715,10 +784,21 @@ impl Exec {
         if let Some(a) = self.args.get(&g.id) {
             return a.clone();
         }
+        if let Some(a) = self.doc.args.borrow().get(&g.id) {
+            return a.clone();
+        }
         let mut w = Writer::new();
         w.num(self.id as f64).num(g.id as f64);
-        let a = host::call_val(Op::Args, &w);
-        self.args.insert(g.id, a.clone());
+        // ([arguments, whether they are the same in every execution])
+        let (a, fixed) = match host::call_val(Op::Args, &w) {
+            Val::List(l) if l.len() == 2 => (l[0].clone(), matches!(l[1], Val::Bool(true))),
+            v => (v, false),
+        };
+        if fixed {
+            self.doc.args.borrow_mut().insert(g.id, a.clone());
+        } else {
+            self.args.insert(g.id, a.clone());
+        }
         a
     }
 
@@ -783,7 +863,12 @@ impl Exec {
     }
 
     /// `getNodesByIds({ ids, type })`
-    fn nodes_by_ids(&mut self, env: &mut Env, ids: &Val, types: Option<&[Str]>) -> Vec<Rc<NodeRec>> {
+    fn nodes_by_ids(
+        &mut self,
+        env: &mut Env,
+        ids: &Val,
+        types: Option<&[Str]>,
+    ) -> Vec<Rc<NodeRec>> {
         let ids = match ids {
             Val::List(l) => l.clone(),
             _ => return Vec::new(),
@@ -930,7 +1015,9 @@ impl Exec {
                     v => v,
                 };
                 let out = self.nodes_by_ids(env, &c, None);
-                Resolved::Value(Src::plain(Val::List(out.into_iter().map(Val::Node).collect())))
+                Resolved::Value(Src::plain(Val::List(
+                    out.into_iter().map(Val::Node).collect(),
+                )))
             }
             Resolver::Child { types } => {
                 let c = query::prop(&src.v, b"children");
@@ -942,7 +1029,16 @@ impl Exec {
             Resolver::ChildrenOf { types } => {
                 let c = query::prop(&src.v, b"children");
                 let out = self.nodes_by_ids(env, &c, Some(types));
-                Resolved::Value(Src::plain(Val::List(out.into_iter().map(Val::Node).collect())))
+                Resolved::Value(Src::plain(Val::List(
+                    out.into_iter().map(Val::Node).collect(),
+                )))
+            }
+            Resolver::Date => {
+                let v = crate::val::get_own(&src.v, &field.name).unwrap_or(Val::Undef);
+                match self.date(env, v, ctx) {
+                    Some(out) => Resolved::Value(Src::plain(out)),
+                    None => self.call_js(Op::Resolve, ctx, src),
+                }
             }
             Resolver::Agg(op) => match &src.v {
                 Val::Conn(c) => {
@@ -957,6 +1053,76 @@ impl Exec {
         }
     }
 
+    /// `@dateformat` (`formatDate`) of a value: None where JS formats it (another locale,
+    /// `fromNow` / `difference`, a string that is not canonical, a time out of range)
+    fn date(&mut self, env: &mut Env, v: Val, ctx: &Ctx) -> Option<Val> {
+        if v.is_nil() {
+            return Some(v);
+        }
+        let args = self.args(&ctx.group);
+        let format = query::prop(&args, b"formatString");
+        if !jsv::truthy(&format)
+            && !jsv::truthy(&query::prop(&args, b"fromNow"))
+            && !jsv::truthy(&query::prop(&args, b"difference"))
+        {
+            fn normalize(v: &Val) -> Val {
+                match v {
+                    Val::List(l) => Val::List(l.iter().map(normalize).collect()),
+                    Val::Date(t) => {
+                        let mut b = Vec::new();
+                        if t.is_nan() || !crate::date::iso_string(*t, &mut b) {
+                            if t.is_nan() {
+                                return Val::Null;
+                            }
+                            return Val::Undef;
+                        }
+                        Val::str(&b[1..b.len() - 1])
+                    }
+                    v => v.clone(),
+                }
+            }
+            let out = normalize(&v);
+            // (a Date toISOString can't write: JS)
+            return if matches!(out, Val::Undef) {
+                None
+            } else {
+                Some(out)
+            };
+        }
+        let format = match &format {
+            Val::Str(s) => s.clone(),
+            _ => return None,
+        };
+        let program = env
+            .q
+            .date_program(&format, &query::prop(&args, b"locale"))?;
+        fn run(program: &crate::date::Program, v: &Val) -> Option<Val> {
+            let time = match v {
+                Val::List(l) => {
+                    return l
+                        .iter()
+                        .map(|x| run(program, x))
+                        .collect::<Option<Vec<_>>>()
+                        .map(|v| Val::List(v.into()));
+                }
+                v if v.is_nil() => return Some(v.clone()),
+                Val::Date(t) => *t,
+                Val::Str(s) => crate::date::parse_canonical(s)?,
+                _ => return None,
+            };
+            if !(time >= crate::date::MIN_TIME && time < crate::date::MAX_TIME) {
+                return None;
+            }
+            let mut out = Vec::new();
+            if crate::date::run(program, time, &mut out) {
+                Some(Val::str(&out))
+            } else {
+                None
+            }
+        }
+        run(&program, &v)
+    }
+
     /// `distinct` / `max` / `min` / `sum` / `group` (None: a path with resolvers, JS runs it)
     fn aggregate(&mut self, env: &mut Env, op: Agg, c: &Rc<Conn>, ctx: &Ctx) -> Option<Val> {
         let args = self.args(&ctx.group);
@@ -967,7 +1133,7 @@ impl Exec {
         tree.add_path(&path);
         for n in c.items.iter() {
             if let Some(t) = schema.type_named(&n.ty) {
-                if query::tree_needs_resolve(&schema, &tree, t, &mut HashSet::new()) {
+                if query::tree_needs_resolve(&schema, &tree, t, &mut HashSet::default()) {
                     return None;
                 }
             }
@@ -998,7 +1164,7 @@ impl Exec {
         match op {
             Agg::Distinct => {
                 let mut set: Vec<Vec<u8>> = Vec::new();
-                let mut seen = HashSet::new();
+                let mut seen = HashSet::default();
                 for n in c.items.iter() {
                     let mut vs = Vec::new();
                     flat(values(n), true, &mut vs);
@@ -1013,7 +1179,9 @@ impl Exec {
                     }
                 }
                 set.sort_by(|a, b| crate::json::cmp_utf16(a, b));
-                Some(Val::List(set.into_iter().map(|k| Val::Str(k.into())).collect()))
+                Some(Val::List(
+                    set.into_iter().map(|k| Val::Str(k.into())).collect(),
+                ))
             }
             Agg::Max | Agg::Min | Agg::Sum => {
                 let mut nums = Vec::new();
@@ -1053,7 +1221,7 @@ impl Exec {
             }
             Agg::Group => {
                 let mut groups: Vec<(Vec<u8>, Vec<Rc<NodeRec>>)> = Vec::new();
-                let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
+                let mut at: HashMap<Vec<u8>, usize> = HashMap::default();
                 for n in c.items.iter() {
                     let mut vs = Vec::new();
                     flat(values(n), true, &mut vs);
@@ -1219,11 +1387,7 @@ impl Exec {
         }
         let ictx = Ctx {
             group: ctx.group.clone(),
-            path: Rc::new(Path {
-                prev: Some(ctx.path.clone()),
-                key: PKey::Index(i as u32),
-                typename: None,
-            }),
+            path: self.push_path(ctx.path, PKey::Index(i as u32), None),
         };
         if let Val::Promise(p) = it {
             self.tasks.insert(
@@ -1246,7 +1410,14 @@ impl Exec {
     }
 
     /// the items of a JS iterator, completed while it is read
-    fn complete_iter(&mut self, env: &mut Env, slot: u32, item: &TypeRef, iter: Val, ctx: &Ctx) -> bool {
+    fn complete_iter(
+        &mut self,
+        env: &mut Env,
+        slot: u32,
+        item: &TypeRef,
+        iter: Val,
+        ctx: &Ctx,
+    ) -> bool {
         let nullable = !item.is_non_null();
         self.set(slot, SV::List(Vec::new()));
         let src = Src::plain(Val::Undef);
@@ -1296,9 +1467,11 @@ impl Exec {
             }
         }
         let mut w = Writer::new();
-        w.num(self.id as f64).num(ctx.group.id as f64).num(abs as f64);
+        w.num(self.id as f64)
+            .num(ctx.group.id as f64)
+            .num(abs as f64);
         Self::write_src(&mut w, src);
-        Self::write_path(&mut w, &ctx.path, &schema);
+        self.write_path(&mut w, ctx.path);
         match host::call_val(Op::ResolveType, &w) {
             Val::Num(x) if x >= 0.0 => Ok(x as u32),
             Val::Error(h) | Val::Js(h) => Err(ErrMsg::Js(h)),
@@ -1311,7 +1484,7 @@ impl Exec {
             let mut w = Writer::new();
             w.num(self.id as f64).num(ctx.group.id as f64).num(t as f64);
             Self::write_src(&mut w, &src);
-            Self::write_path(&mut w, &ctx.path, &self.schema);
+            self.write_path(&mut w, ctx.path);
             match host::call_val(Op::IsTypeOf, &w) {
                 Val::Bool(true) => {}
                 Val::Error(h) | Val::Js(h) => {
@@ -1324,8 +1497,8 @@ impl Exec {
                 }
             }
         }
-        let subs = ctx.group.subs.clone();
-        self.exec_fields(env, slot, t, &src, &subs, Some(ctx.path.clone()));
+        let groups = self.collect_sub(&ctx.group, t);
+        self.exec_fields(env, slot, t, &src, groups, ctx.path);
         !self.dead(slot)
     }
 
@@ -1495,7 +1668,7 @@ impl Exec {
     pub fn finish(&self) -> Vec<u8> {
         let mut w = Writer::new();
         if self.json {
-            let mut j = Vec::new();
+            let mut j = Vec::with_capacity(4096);
             self.write_json(0, &mut j);
             w.str(&j);
         } else {
@@ -1512,7 +1685,7 @@ impl Exec {
                     w.tag(gv::HANDLE).u32(h.0);
                 }
             }
-            Self::write_path(&mut w, &e.path, &self.schema);
+            self.write_path(&mut w, e.path);
             w.num(e.group as f64);
         }
         w.list(self.deps_nodes.len());
@@ -1527,21 +1700,7 @@ impl Exec {
     }
 }
 
-thread_local! {
-    static INTERN: RefCell<Option<crate::gv::Interner>> = const { RefCell::new(None) };
-}
-
-/// an interner for values JS answers with (not node keys: dropped at once)
+/// an interner for values JS answers with
 fn env_intern() -> crate::gv::Interner {
-    crate::gv::Interner::default()
-}
-
-/// unused helper kept for symmetry with `Obj` building
-#[allow(dead_code)]
-fn obj_of(pairs: Vec<(&[u8], Val)>) -> Val {
-    let mut o = Obj::default();
-    for (k, v) in pairs {
-        o.push(k, v);
-    }
-    Val::Obj(Rc::new(o))
+    crate::gv::Interner
 }

@@ -39,15 +39,29 @@ export interface EngineHost {
   regex(pattern: unknown, value: string): boolean
   glob(pattern: unknown, value: string): boolean
   /** the fields of a response key: a group the engine refers to by id */
-  registerGroup(doc: number, group: number, parentType: number, field: number, nodes: number[]): void
-  /** the arguments of a group's field in an execution */
-  args(exec: number, group: number): unknown
+  registerGroup(
+    doc: number,
+    group: number,
+    parentType: number,
+    field: number,
+    nodes: number[],
+  ): void
+  /**
+   * the arguments of a group's field in an execution, and whether they are the same in every
+   * execution of the document (no variables)
+   */
+  args(exec: number, group: number): { args: unknown; fixed: boolean }
   /** whether a selection with variable @skip / @include is included in an execution */
   cond(exec: number, index: number): boolean
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
   reading(what: string | string[]): number
+  /**
+   * `@dateformat`'s compiled English program of a format string in a locale (strings and
+   * `{ t: token }` getters), null where dayjs formats it
+   */
+  dateProgram(format: string, locale: unknown): Array<string | { t: string }> | null
 }
 
 export interface ViewRequest {

@@ -75,8 +75,8 @@ On large sites, query workers follow the memory that is free now (an adaptive po
 ### Why it is faster
 
 Rolldown builds the bundles **while** page queries run, parallel query workers render the pages
-they queried, a compiled query engine (and **page queries in WebAssembly**) replaces graphql-js'
-`execute`, and incremental query running and incremental HTML skip what didn't change. How each of
+they queried, **a GraphQL engine in Rust/WebAssembly** runs every query (and JS resolvers as calls
+into JS), and incremental query running and incremental HTML skip what didn't change. How each of
 them works: [Architecture: the build pipeline](../../docs/architecture-build-pipeline.md#why-it-is-faster).
 
 ## Setup
@@ -843,8 +843,8 @@ again. More in [`docs/`](../../docs/README.md).
 - Packages: [`packages/goatly`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](../goatly-datastore-sqlite),
-  [`@goatly/wasm`](../goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
-  queries, and its loader),
+  [`@goatly/wasm`](../goatly-wasm) (`goatly-engine.wasm`, the GraphQL engine in
+  Rust that runs every query, and its loader),
   [`@goatly/redact`](../goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
@@ -858,7 +858,7 @@ again. More in [`docs/`](../../docs/README.md).
 
 ```bash
 pnpm install
-pnpm build          # build the packages (tsdown; goatly-data.wasm with Rust, see below)
+pnpm build          # build the packages (tsdown; goatly-engine.wasm with Rust, see below)
 pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
@@ -866,10 +866,10 @@ pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
 
-`pnpm build` compiles `goatly-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
-are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
-every page query in JS (CI requires them). The published `@goatly/wasm` package contains the
-compiled module.
+`pnpm build` compiles `goatly-engine.wasm` (the GraphQL engine) with `cargo` when Rust and its
+`wasm32-unknown-unknown` target are installed (`rustup target add wasm32-unknown-unknown`). Without
+them it warns, and queries can't run until it is built (CI requires them). The published
+`@goatly/wasm` package contains the compiled module.
 
 ## License
 
