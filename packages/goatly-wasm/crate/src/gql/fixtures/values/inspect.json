@@ -1,0 +1,373 @@
+{
+ "jsInspect": [
+  "{}",
+  "{ v: 1 }",
+  "{ v: { deep: [Object] } }"
+ ],
+ "cases": [
+  {
+   "value": {
+    "$": "undef"
+   },
+   "inspect": "undefined"
+  },
+  {
+   "value": null,
+   "inspect": "null"
+  },
+  {
+   "value": true,
+   "inspect": "true"
+  },
+  {
+   "value": false,
+   "inspect": "false"
+  },
+  {
+   "value": 0,
+   "inspect": "0"
+  },
+  {
+   "value": {
+    "$": "num",
+    "v": "-0"
+   },
+   "inspect": "0"
+  },
+  {
+   "value": 1.5,
+   "inspect": "1.5"
+  },
+  {
+   "value": -1e-7,
+   "inspect": "-1e-7"
+  },
+  {
+   "value": 1e+21,
+   "inspect": "1e+21"
+  },
+  {
+   "value": 123456789012,
+   "inspect": "123456789012"
+  },
+  {
+   "value": {
+    "$": "num",
+    "v": "NaN"
+   },
+   "inspect": "NaN"
+  },
+  {
+   "value": {
+    "$": "num",
+    "v": "Infinity"
+   },
+   "inspect": "Infinity"
+  },
+  {
+   "value": {
+    "$": "num",
+    "v": "-Infinity"
+   },
+   "inspect": "-Infinity"
+  },
+  {
+   "value": "",
+   "inspect": "\"\""
+  },
+  {
+   "value": "x",
+   "inspect": "\"x\""
+  },
+  {
+   "value": "q\"\\",
+   "inspect": "\"q\\\"\\\\\""
+  },
+  {
+   "value": "\n\t\r\b\f\u0001\u001f",
+   "inspect": "\"\\n\\t\\r\\b\\f\\u0001\\u001f\""
+  },
+  {
+   "value": "é😀  ",
+   "inspect": "\"é😀  \""
+  },
+  {
+   "value": "\ud800",
+   "inspect": "\"\\ud800\""
+  },
+  {
+   "value": "a\udc00b",
+   "inspect": "\"a\\udc00b\""
+  },
+  {
+   "value": {
+    "$": "bigint",
+    "v": "10"
+   },
+   "inspect": "10"
+  },
+  {
+   "value": {
+    "$": "bigint",
+    "v": "-10"
+   },
+   "inspect": "-10"
+  },
+  {
+   "value": {
+    "$": "date",
+    "v": 0
+   },
+   "inspect": "1970-01-01T00:00:00.000Z"
+  },
+  {
+   "value": {
+    "$": "date",
+    "v": null
+   },
+   "inspect": "null"
+  },
+  {
+   "value": {
+    "$": "date",
+    "v": 8640000000000000
+   },
+   "inspect": "+275760-09-13T00:00:00.000Z"
+  },
+  {
+   "value": {
+    "$": "date",
+    "v": -100000000000000
+   },
+   "inspect": "-001199-02-15T14:13:20.000Z"
+  },
+  {
+   "value": [],
+   "inspect": "[]"
+  },
+  {
+   "value": [
+    1
+   ],
+   "inspect": "[1]"
+  },
+  {
+   "value": [
+    {
+     "$": "undef"
+    },
+    null
+   ],
+   "inspect": "[undefined, null]"
+  },
+  {
+   "value": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "inspect": "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ... 2 more items]"
+  },
+  {
+   "value": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "inspect": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, ... 1 more item]"
+  },
+  {
+   "value": [
+    [
+     []
+    ]
+   ],
+   "inspect": "[[[]]]"
+  },
+  {
+   "value": [
+    [
+     [
+      1
+     ]
+    ]
+   ],
+   "inspect": "[[[Array]]]"
+  },
+  {
+   "value": [
+    [
+     [
+      {}
+     ]
+    ]
+   ],
+   "inspect": "[[[Array]]]"
+  },
+  {
+   "value": [
+    [
+     {
+      "a": 1
+     }
+    ]
+   ],
+   "inspect": "[[[Object]]]"
+  },
+  {
+   "value": {},
+   "inspect": "{}"
+  },
+  {
+   "value": {
+    "a": 1
+   },
+   "inspect": "{ a: 1 }"
+  },
+  {
+   "value": {
+    "a": {
+     "$": "undef"
+    },
+    "b": "x"
+   },
+   "inspect": "{ a: undefined, b: \"x\" }"
+  },
+  {
+   "value": {
+    "a": {
+     "b": {}
+    }
+   },
+   "inspect": "{ a: { b: {} } }"
+  },
+  {
+   "value": {
+    "a": {
+     "b": {
+      "c": 1
+     }
+    }
+   },
+   "inspect": "{ a: { b: [Object] } }"
+  },
+  {
+   "value": {
+    "a": {
+     "b": []
+    }
+   },
+   "inspect": "{ a: { b: [] } }"
+  },
+  {
+   "value": {
+    "a": {
+     "b": [
+      1
+     ]
+    }
+   },
+   "inspect": "{ a: { b: [Array] } }"
+  },
+  {
+   "value": {
+    "a": [
+     {
+      "b": 1
+     }
+    ]
+   },
+   "inspect": "{ a: [[Object]] }"
+  },
+  {
+   "value": {
+    "": 1,
+    "a b": 2,
+    "é": 3
+   },
+   "inspect": "{ : 1, a b: 2, é: 3 }"
+  },
+  {
+   "value": {
+    "a": 1
+   },
+   "inspect": "{ a: 1 }"
+  },
+  {
+   "value": {
+    "d": {
+     "$": "date",
+     "v": 0
+    }
+   },
+   "inspect": "{ d: 1970-01-01T00:00:00.000Z }"
+  },
+  {
+   "value": [
+    {
+     "$": "date",
+     "v": 0
+    }
+   ],
+   "inspect": "[1970-01-01T00:00:00.000Z]"
+  },
+  {
+   "value": {
+    "n": {
+     "$": "bigint",
+     "v": "10"
+    }
+   },
+   "inspect": "{ n: 10 }"
+  },
+  {
+   "value": {
+    "$": "js",
+    "v": 0
+   },
+   "inspect": "{}"
+  },
+  {
+   "value": {
+    "$": "js",
+    "v": 1
+   },
+   "inspect": "{ v: 1 }"
+  },
+  {
+   "value": [
+    {
+     "$": "js",
+     "v": 1
+    }
+   ],
+   "inspect": "[{ v: 1 }]"
+  },
+  {
+   "value": {
+    "x": {
+     "$": "js",
+     "v": 1
+    }
+   },
+   "inspect": "{ x: { v: 1 } }"
+  }
+ ]
+}
