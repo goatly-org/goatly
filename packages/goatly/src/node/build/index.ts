@@ -5,6 +5,7 @@ import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
 import { build as viteBuild } from "vite"
 import {
+  BOOTSTRAP_PHASES,
   bootstrap,
   datastoreRestored,
   persistState,
@@ -180,15 +181,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     verbose: options.verbose,
   })
   timings.bootstrap = performance.now() - t0
-  // (the bootstrap's own segment around its sourcing and createPages phases)
-  for (const phase of ["sourcing", "createPages"] as const) {
+  // (the build's setup before the bootstrap counts as its first phase)
+  for (const phase of BOOTSTRAP_PHASES) {
     const span = phases[phase]
     if (!span) continue
-    segments.until("bootstrap", span[0])
     segments.until(phase, span[1])
     timings[phase] = span[1] - span[0]
   }
-  segments.until("bootstrap")
+  segments.until("postBootstrap")
   // (the slim nodes of createPages' queries serve the page queries, unless workers run them)
   clearQueryEngineCaches({ keepSlimNodes: true })
   store.getState().nodesTouched.clear()

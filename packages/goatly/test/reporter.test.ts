@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
+import { BOOTSTRAP_PHASES } from "../src/node/bootstrap"
 import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/timing-breakdown"
 import {
   activityEndText,
@@ -395,16 +396,22 @@ describe("timing breakdown", () => {
 
   it("splits the build's time into the predefined segments without gaps", () => {
     const clock = new SegmentClock(100)
-    clock.until("bootstrap", 150)
+    clock.until("config", 150)
     clock.until("pageQueries", 170)
     clock.until("bundle", 160) // earlier than the last checkpoint: nothing to wait for
     clock.until("render", 200)
     clock.until("finalize", 210)
     const totals = clock.totals()
     expect(totals).toEqual({
-      bootstrap: 50,
+      config: 50,
+      cache: 0,
+      preBootstrap: 0,
+      schemaCustomization: 0,
       sourcing: 0,
+      schema: 0,
       createPages: 0,
+      extractQueries: 0,
+      postBootstrap: 0,
       staticQueries: 0,
       queryWorkers: 0,
       pageQueries: 20,
@@ -418,24 +425,9 @@ describe("timing breakdown", () => {
     expect(clock.segments().find((s) => s.key === "render")!.spans).toEqual([[70, 100]])
   })
 
-  it("splits the bootstrap around its sourcing and createPages phases", () => {
-    const clock = new SegmentClock(0)
-    clock.until("bootstrap", 10)
-    clock.until("sourcing", 40)
-    clock.until("bootstrap", 45)
-    clock.until("createPages", 60)
-    clock.until("bootstrap", 70)
-    const spans = Object.fromEntries(clock.segments().map((s) => [s.key, s.spans]))
-    expect(spans).toMatchObject({
-      bootstrap: [
-        [0, 10],
-        [40, 45],
-        [60, 70],
-      ],
-      sourcing: [[10, 40]],
-      createPages: [[45, 60]],
-    })
-    expect(clock.totals()).toMatchObject({ bootstrap: 25, sourcing: 30, createPages: 15 })
+  it("has a segment for each phase of the bootstrap, before the build's own", () => {
+    const keys = BUILD_SEGMENTS.map((s) => s.key as string)
+    expect(keys.slice(0, BOOTSTRAP_PHASES.length)).toEqual([...BOOTSTRAP_PHASES])
   })
 
   it("lets a segment begin alongside the previous one", () => {
