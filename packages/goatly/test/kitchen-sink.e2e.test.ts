@@ -261,6 +261,8 @@ describe("e2e: kitchen sink incremental builds", () => {
     // eslint-disable-next-line no-control-regex -- ANSI color codes
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "")
     const bar = "[█-]{20} "
+    // (where the workers' time went, when it was not the work: a slow or busy machine)
+    const where = "(?:, [\\d.]+s of it (?:collecting garbage|on a CPU))*"
     expect(plain).toMatch(
       new RegExp(`^ {8}├─ ${bar}persist data for the query workers - [\\d.]+s \\(\\d+%\\)$`, "m"),
     )
@@ -269,13 +271,13 @@ describe("e2e: kitchen sink incremental builds", () => {
     )
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total$`,
+        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total$`,
+        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )

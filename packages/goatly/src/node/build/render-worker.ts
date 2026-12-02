@@ -1,10 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { isMainThread, parentPort, workerData } from "node:worker_threads"
+import { isMainThread, parentPort, threadId, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
+import { reporter } from "../reporter"
+import { threadCpuMs, watchGarbageCollections } from "../utils/memory"
 import { pageDataPrefix, readPageDataResult } from "./page-data"
-import { writePageFile } from "./page-files"
+import { createPageWriter } from "./page-files"
 
 export interface RenderTask {
   pagePath: string
@@ -49,6 +51,14 @@ export interface RenderBatchResult {
   missing: string[]
 }
 
+/** what a render worker thread says about itself with each batch (totals since it started) */
+export interface RenderThreadStats {
+  /** the time (ms) V8 paused it for garbage collections, as far as reported (0: not measured) */
+  gcMs: number
+  /** its CPU time (ms), undefined where that is not measured per thread */
+  cpuMs: number | undefined
+}
+
 const cssCache = new Map<string, string>()
 
 /**
@@ -68,6 +78,12 @@ function oneAtATime<T>(render: () => Promise<T>): Promise<T> {
 
 /** Creates the page renderer (used in worker threads and in-process for small sites). */
 export async function createRenderer(options: RendererOptions) {
+  const writer = createPageWriter({
+    onSlow: (ms) =>
+      reporter.verbose(
+        `writing page files several at a time: this disk takes ${ms.toFixed(1)} ms to write one${isMainThread ? "" : ` (thread ${threadId})`}`,
+      ),
+  })
   const mod = await import(pathToFileURL(options.ssrBundle).href)
   const renderPage = mod.renderPage as (
     input: any,
@@ -96,8 +112,13 @@ export async function createRenderer(options: RendererOptions) {
     return out
   }
 
-  /** renders the page (false: it had no result, see `missing`) */
-  async function renderTask(task: RenderTask): Promise<string[] | false> {
+  /**
+   * Renders the page (false: it had no result, see `missing`) and writes its files – `written`:
+   * they are being written (a slow disk, see createPageWriter), the page is done when it settles
+   */
+  async function renderTask(
+    task: RenderTask,
+  ): Promise<{ staticQueryHashes: string[]; written?: Promise<unknown> } | false> {
     let { resultJson, pageDataStaticQueryHashes } = task
     if (resultJson === undefined) {
       // (read here, not by the thread that sends the tasks: in parallel, and not copied over)
@@ -139,15 +160,18 @@ export async function createRenderer(options: RendererOptions) {
     const sq = JSON.stringify(staticQueryHashes)
     // (the same hashes: the file already holds what this would write – it keeps its mtime, and
     // rendering again after a template edit writes only the HTML)
-    if (sq !== pageDataStaticQueryHashes)
-      writePageFile(
-        task.pageDataFile,
-        pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
-          `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
-        !!task.filesExist,
-      )
-    writePageFile(task.htmlFile, html, !!task.filesExist)
-    return staticQueryHashes
+    const pageData =
+      sq !== pageDataStaticQueryHashes
+        ? writer.write(
+            task.pageDataFile,
+            pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
+              `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
+            !!task.filesExist,
+          )
+        : undefined
+    const page = writer.write(task.htmlFile, html, !!task.filesExist)
+    const written = pageData && page ? Promise.all([pageData, page]) : (pageData ?? page)
+    return { staticQueryHashes, written }
   }
 
   async function renderBatch(tasks: RenderTask[]): Promise<RenderBatchResult> {
@@ -157,24 +181,42 @@ export async function createRenderer(options: RendererOptions) {
       staticQueryHashes: {},
       missing: [],
     }
+    const done = (task: RenderTask, staticQueryHashes: string[]) => {
+      result.staticQueryHashes[task.pagePath] = staticQueryHashes
+      result.rendered++
+    }
+    const failed = (task: RenderTask, e: unknown) => {
+      const err = e as Error
+      result.errors.push({
+        pagePath: task.pagePath,
+        message: err?.message ?? String(e),
+        stack: err?.stack,
+      })
+    }
+    /** pages whose files are being written (a slow disk: see createPageWriter) */
+    const writing = new Set<Promise<void>>()
     // (one page at a time, its files written before the next one renders: only one page's HTML
     // and page data are in memory. React 19 renders a page in microtasks – with all pages of a
-    // batch started at once, every page's HTML and page data would be in memory together)
+    // batch started at once, every page's HTML and page data would be in memory together. On a
+    // disk that is slow to write to, the files of a few pages are written while the next ones
+    // render: the batch is done when all of them are)
     for (const task of tasks) {
       try {
-        const staticQueryHashes = await renderTask(task)
-        if (!staticQueryHashes) result.missing.push(task.pagePath)
+        const page = await renderTask(task)
+        if (!page) result.missing.push(task.pagePath)
+        else if (!page.written) done(task, page.staticQueryHashes)
         else {
-          result.staticQueryHashes[task.pagePath] = staticQueryHashes
-          result.rendered++
+          const settled: Promise<void> = page.written
+            .then(
+              () => done(task, page.staticQueryHashes),
+              (e) => failed(task, e),
+            )
+            .finally(() => writing.delete(settled))
+          writing.add(settled)
+          if (writing.size >= writer.window) await Promise.race(writing)
         }
       } catch (e) {
-        const err = e as Error
-        result.errors.push({
-          pagePath: task.pagePath,
-          message: err?.message ?? String(e),
-          stack: err?.stack,
-        })
+        failed(task, e)
       }
       // The event loop turns after every page: React schedules a callback per render (setImmediate
       // on Node, setTimeout on Bun) that holds the page's request – its element tree and parsed
@@ -183,6 +225,7 @@ export async function createRenderer(options: RendererOptions) {
       // and every page rendered meanwhile would stay in memory.
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
+    await Promise.all(writing)
     return result
   }
 
@@ -200,16 +243,20 @@ if (!isMainThread && parentPort && workerData?.__goatlyRenderWorker) {
         )
         .then(() => createRenderer(options))
     : createRenderer(options)
-  // (the pool sends batches once the bundle is loaded – a failure is reported with each batch)
+  // (the pool sends batches once the bundle is loaded – a failure is reported with each batch,
+  // and with `ready` for a query worker's render thread, see render-thread.ts)
   void rendererPromise.then(
     () => port.postMessage({ type: "ready" }),
-    () => port.postMessage({ type: "ready" }),
+    (e) => port.postMessage({ type: "ready", error: (e as Error)?.stack ?? String(e) }),
   )
+  let gcMs = 0
+  watchGarbageCollections((collection) => (gcMs += collection.ms))
+  const stats = (): RenderThreadStats => ({ gcMs, cpuMs: threadCpuMs() })
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise
       const result = await renderer.renderBatch(msg.tasks)
-      port.postMessage({ id: msg.id, result })
+      port.postMessage({ id: msg.id, result, stats: stats() })
     } catch (e) {
       port.postMessage({ id: msg.id, error: (e as Error)?.stack ?? String(e) })
     }
