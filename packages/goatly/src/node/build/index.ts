@@ -58,9 +58,8 @@ import {
 import { openBuildState, type HtmlState } from "./state"
 import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
-import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { releaseEngine } from "../engine"
+import { printSchemaText, releaseEngine } from "../engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
@@ -344,7 +343,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     process.env.GOATLY_INCREMENTAL_QUERIES === "false" ? null : buildState.readQueries()
   // query results also depend on the public path (pathPrefix/basePath API arguments, e.g. publicURL)
   const schemaHash = hashString(
-    `${printSchema(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
+    `${printSchemaText(getSchema())}\0${program.prefixPaths ? `${config.assetPrefix ?? ""}|${config.pathPrefix ?? ""}` : ""}`,
   )
   // node digests: the previous build's (when they describe the restored nodes) plus the changes of
   // this run. The changes are taken: nothing else needs them, and they can be 600k entries
