@@ -1,6 +1,6 @@
 {
   "name": "@goatly/wasm",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The Rust/WebAssembly side of goatly's page queries: goatly-data.wasm (a sealed node store in one shared memory that runs batches of lowered page queries) and its loader",
   "license": "MIT",
   "repository": {
