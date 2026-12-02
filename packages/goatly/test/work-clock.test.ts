@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { WorkSpan } from "../src/node/build/query-worker"
+import { mergeRunResults, type QueryWorkersRunResult } from "../src/node/build/query-workers"
 import { createWorkClock } from "../src/node/build/work-clock"
 
 describe("work clock", () => {
@@ -96,5 +97,43 @@ describe("work clock", () => {
     pass(40)
     clock.end(work)
     expect(render).toEqual({ ms: 40, start: 1_000_000, end: 1_000_040, gcMs: 0 })
+  })
+})
+
+describe("merged run results", () => {
+  it("add up where the workers' time went, and what their heap guards did", () => {
+    const run = (timings: QueryWorkersRunResult["timings"]): QueryWorkersRunResult => ({
+      queryErrors: [],
+      queries: [],
+      render: { rendered: 0, skipped: 0, digests: {}, errors: [] },
+      timings,
+      unfinished: [],
+      deferred: [],
+      sitePagesRead: false,
+      recovered: 0,
+      workers: { initial: 2, min: 2, peak: 2, added: 0, retired: 0, shed: 0 },
+    })
+    const merged = mergeRunResults(
+      run({
+        query: { ms: 100, start: 10, end: 60, gcMs: 20, cpuMs: 90 },
+        render: { ms: 200, start: 30, end: 90, gcMs: 5 },
+        guard: { ms: 1500, releases: 2 },
+        ready: 10,
+        handled: 60,
+        renderJob: 20,
+      }),
+      run({
+        query: { ms: 10, start: 100, end: 110, gcMs: 1, cpuMs: 9 },
+        render: { ms: 20, start: 105, end: 120, gcMs: 2, cpuMs: 18 },
+        guard: { ms: 500, releases: 1 },
+        ready: 95,
+        handled: 110,
+        renderJob: 0,
+      }),
+    )
+    expect(merged.timings.query).toEqual({ ms: 110, start: 10, end: 110, gcMs: 21, cpuMs: 99 })
+    // (the CPU time of the first run's rendering was not measured: what is known adds up)
+    expect(merged.timings.render).toEqual({ ms: 220, start: 30, end: 120, gcMs: 7, cpuMs: 18 })
+    expect(merged.timings.guard).toEqual({ ms: 2000, releases: 3 })
   })
 })

@@ -414,45 +414,97 @@ const MAX_RELEASE_SPACING = 64
 /** a release freed little when it freed less than this share of the heap */
 const FUTILE_RELEASE = 0.1
 /**
- * a release didn't last when the heap is back at this share of what it was within this many
- * batches: the worker needs what was dropped
+ * a release didn't last when the heap is back at this share of what it was: the worker needs what
+ * was dropped. It lasted when the heap is still below that this many batches later.
  */
 const REBOUND = 0.9
 const REBOUND_WINDOW = 64
 /**
- * the most of a worker's time its heap guard spends on the collections it forces – and what they
- * may take in any case (ms: a worker that just started has no time to take a share of)
+ * the most of a worker's time its heap guard spends on the collections it forces for a budget –
+ * and what they may take in any case (ms: a worker that just started has no time to take a share
+ * of)
  */
 const FORCED_GC_SHARE = 0.05
 const FORCED_GC_GRACE_MS = 250
+/**
+ * a budget is a worker's heap limit, for its heap guard, when the limit is less than this multiple
+ * of it: then there is no room above the budget to keep caches in
+ */
+const BUDGET_IS_LIMIT = 1.25
+/** the share of a heap limit up to which a worker may keep the caches it needs */
+const NEAR_HEAP_LIMIT = 0.7
 
 /**
- * The heap in use (a share of the budget) at which a query worker's heap guard collects garbage,
- * `live` being what the last collection left: at 70%, and never before garbage could be 15% of the
- * budget or a quarter of the live heap. Garbage is what a collection frees, and a collection costs
- * time by the live heap: with less room than that, a heap that is nearly all live data would be
- * collected over and over for the little garbage a few pages leave.
+ * The heap in use (a share of the budget) at which a query worker's heap guard collects garbage
+ * for a budget below its heap limit, `live` being what the last collection left: at 70%, and never
+ * before garbage could be 15% of the budget or a quarter of the live heap. Garbage is what a
+ * collection frees, and a collection costs time by the live heap: with less room than that, a heap
+ * that is nearly all live data would be collected over and over for the little garbage a few pages
+ * leave.
  */
 export function heapCollectAt(live: number): number {
   return Math.max(0.7, live + Math.max(0.15, 0.25 * live))
 }
 
 /**
- * a heap is close to its limit from this share of it in use: there a worker's caches are dropped
- * whatever that costs, the alternative being to run out of memory
+ * The live heap (a share of the budget) at which a query worker drops its caches: 70%, or 15% more
+ * than the last release left (`floor`), at most 85%. With a budget below the heap limit (`ceiling`:
+ * the limit as a multiple of the budget), a worker whose heap came back after a release needs what
+ * was dropped (`need`): its caches stay until the heap is 15% above that – up to 70% of the heap
+ * limit, or `hold` (a share of the budget) when that is less.
  */
-const NEAR_HEAP_LIMIT = 0.7
+export function heapReleaseAt(floor: number, need = 0, ceiling = 1, hold = Infinity): number {
+  const full = Math.min(0.85, Math.max(0.7, floor + 0.15))
+  if (ceiling < BUDGET_IS_LIMIT) return full
+  return Math.max(full, Math.min(need + 0.15, NEAR_HEAP_LIMIT * ceiling, hold))
+}
 
 /**
- * The live heap (a share of the budget) at which a query worker drops its caches: 70%, or 15% more
- * than the last release left (`floor`), at most 85%. A worker whose heap came back after a release
- * needs what was dropped (`need`): its caches stay until the heap is 15% above that – as long as
- * that is not close to its heap limit (`ceiling`: the limit as a multiple of the budget, 1 when
- * the budget is the limit).
+ * The heap guard of a heap limit (see createHeapGuard): at 70% of the limit in use – live + 15%
+ * when the last release left more, at most 85% – at most every `spacing` batches (8, doubled up to
+ * 64 while releases free less than 10%), at 85% at once (unless the last release freed little). A
+ * GC runs first: when it frees enough, the pressure was garbage and the caches stay (checks are
+ * spaced out further).
  */
-export function heapReleaseAt(floor: number, need = 0, ceiling = 1): number {
-  const full = Math.min(0.85, Math.max(0.7, floor + 0.15))
-  return Math.max(full, Math.min(need + 0.15, NEAR_HEAP_LIMIT * Math.max(1, ceiling)))
+function createLimitGuard(o: { ratio(): number; release(): void; gc(full: boolean): void }) {
+  let since = Infinity
+  let live = 0
+  let spacing = RELEASE_SPACING
+  let futile = false
+  return {
+    /** forgets what the last checks found: the next batch is checked */
+    reset() {
+      since = Infinity
+      live = 0
+      spacing = RELEASE_SPACING
+      futile = false
+    },
+    /** what it did: dropped the caches, or collected garbage (the caches stay) */
+    afterBatch(): "released" | "collected" | undefined {
+      since++
+      let used = o.ratio()
+      const threshold = Math.min(0.85, Math.max(0.7, live + 0.15))
+      // (at 85% at once – unless the last release freed little: nothing is left to free then)
+      if (!(used >= threshold && (since >= spacing || (used >= 0.85 && !futile)))) return undefined
+      // the heap in use includes garbage: collect it first, drop the caches only when that
+      // didn't help (and check less often while it is garbage)
+      o.gc(false)
+      used = o.ratio()
+      since = 0
+      if (used < threshold) {
+        live = used
+        spacing = Math.min(MAX_RELEASE_SPACING, spacing * 2)
+        return "collected"
+      }
+      o.release()
+      o.gc(true)
+      const after = o.ratio()
+      futile = used - after < FUTILE_RELEASE
+      spacing = futile ? Math.min(MAX_RELEASE_SPACING, spacing * 2) : RELEASE_SPACING
+      live = after
+      return "released"
+    },
+  }
 }
 
 /**
@@ -461,27 +513,31 @@ export function heapReleaseAt(floor: number, need = 0, ceiling = 1): number {
  * batches (nothing in flight). Those caches are bounded by entries, not bytes: large nodes or many
  * views of a large type could otherwise run a worker out of memory.
  *
- * What it costs is bounded, because all of it is paid by the live heap – a forced collection takes
- * about a third of a second per GB, and what a release dropped is built again by the next queries
- * that need it:
+ * `ratio` measures the heap against the worker's budget (heapRatio), `ceiling` tells its heap limit
+ * as a multiple of that. Two rules apply:
  *
- * - The heap in use includes garbage, and only a collection tells how much. V8's own collections
- *   tell (`collected`); the guard forces one when garbage could be a good part of the heap
- *   (heapCollectAt) – not for the garbage of a few rendered pages – and not at all while forced
- *   collections have taken more than 5% of the worker's time.
- * - The caches are dropped when the live heap reaches heapReleaseAt, at most every 8 batches. A
- *   release that freed less than 10% had nothing to free: the next one waits twice as long (up to
- *   64 batches). One after which the heap came back to where it was (within 64 batches) dropped
- *   what the worker needs: the next one waits twice as long, too, and only happens once the heap
- *   grew 15% beyond what it came back to. A worker whose data needs more than its budget so stays
- *   above it instead of building its caches again every few batches (the adaptive pool sees its
- *   heap and gives it more, or retires a worker).
- * - Close to the heap limit itself (70% of it in use) none of that holds back a release: there the
- *   caches are dropped every 8 batches while that frees memory, and collections are forced
- *   whatever time they took – the alternative is a worker that runs out of memory.
+ * - **The heap limit** (createLimitGuard), where V8 itself would run out of memory: at 70–85% of
+ *   it the caches are dropped, at most every 8 batches while that frees memory. It is the only rule
+ *   when the budget is the limit, or close to it (less than 25% below), and on Bun, whose threads
+ *   have no limit but the budget (`ceiling` 1).
+ * - **A budget below the limit** – a worker's share of the free memory – is not where the worker
+ *   runs out of memory, and what the guard does for it is paid by the live heap: a forced
+ *   collection takes about a third of a second per GB, and what a release dropped is built again
+ *   by the next queries that need it. So for a budget:
+ *   - The heap in use includes garbage, and only a collection tells how much. V8's own collections
+ *     tell an upper bound (`collected`); the guard forces one when garbage could be a good part of
+ *     the heap (heapCollectAt) – not for the garbage of a few rendered pages – or when a release
+ *     is due, and not while forced collections have taken more than 5% of the worker's time.
+ *   - The caches are dropped when the live heap reaches heapReleaseAt, at most every 8 batches. A
+ *     release that freed less than 10% had nothing to free: the next one waits twice as long (up
+ *     to 64 batches). One after which the heap is back where it was dropped what the worker needs:
+ *     the next one waits twice as long, too, and only happens once the heap is 15% above what it
+ *     came back to (at most 70% of the heap limit, or `hold`). A worker whose data needs more than
+ *     its budget so stays above it instead of building its caches again every few batches – the
+ *     adaptive pool sees its heap, and gives it a larger budget or retires a worker.
  *
- * `ratio` measures against the worker's budget (heapRatio; on Bun without one it is 0 and nothing
- * is released), `rescale` follows a budget that changed.
+ * `rescale` follows a budget that changed. On Bun without a budget `ratio` is 0 and nothing is
+ * released.
  * (GOATLY_HEAP_GUARD=off|always: internal, for tests)
  */
 export function createHeapGuard(options: {
@@ -498,6 +554,11 @@ export function createHeapGuard(options: {
   collected?: () => number | undefined
   /** the heap limit as a multiple of what `ratio` measures against (1: that is the limit) */
   ceiling?: () => number
+  /**
+   * the most (a share of the budget) up to which a worker keeps the caches it needs, when that is
+   * less than 70% of its heap limit: e.g. where nothing else reacts to a worker above its budget
+   */
+  hold?: () => number
   /** a clock in ms (tests) */
   now?: () => number
 }) {
@@ -520,42 +581,58 @@ export function createHeapGuard(options: {
   let releases = 0
   let checks = 0
   let skipped = 0
-  let learned = 0
   let forcedMs = 0
   const ceiling = () => Math.max(1, options.ceiling?.() ?? 1)
-  const releaseAt = () => heapReleaseAt(floor, need, ceiling())
+  const releaseAt = () => heapReleaseAt(floor, need, ceiling(), options.hold?.())
   const collect = (full: boolean) => {
     const start = now()
     gc(full)
     forcedMs += now() - start
+    checks++
+  }
+  const release = () => {
+    options.release()
+    releases++
+  }
+  /**
+   * the rule of the heap limit: against the limit itself (`limitScale`: the limit as a multiple of
+   * the budget), or against a budget that is the limit (1)
+   */
+  let limitScale = 1
+  const limit = createLimitGuard({ ratio: () => ratio() / limitScale, release, gc: collect })
+  /** how far a budget that is the limit was lowered since the limit's rule last looked */
+  let lowered = 1
+  /** the release lasted: the heap stayed below what it was */
+  const lasted = () => {
+    dropped = undefined
+    need = 0
+    spacing = RELEASE_SPACING
   }
   /** `exact`: measured right after a collection (not an upper bound, with the garbage since) */
   const learn = (value: number, exact: boolean) => {
     live = value
     known = true
-    learned++
-    if (!exact || dropped === undefined || value < REBOUND * dropped) return
-    // the heap is back where it was: the worker needs what the release dropped (close to the heap
-    // limit the next release still comes as soon)
+    if (!exact || dropped === undefined) return
+    if (value < REBOUND * dropped) {
+      if (since >= REBOUND_WINDOW) lasted()
+      return
+    }
+    // the heap is back where it was: the worker needs what the release dropped
     need = Math.max(need, value)
-    if (value < NEAR_HEAP_LIMIT * ceiling()) spacing = Math.min(MAX_RELEASE_SPACING, spacing * 2)
+    spacing = Math.min(MAX_RELEASE_SPACING, spacing * 2)
     dropped = undefined
   }
   return {
     get releases() {
       return releases
     },
-    /** heap checks so far (each forced a collection) */
+    /** the collections it forced so far */
     get checks() {
       return checks
     },
     /** checks left out because forced collections had taken their share of the time */
     get skipped() {
       return skipped
-    },
-    /** how often the live heap was measured (a check, or a collection of V8's own) */
-    get learned() {
-      return learned
     },
     /** ms spent in forced collections */
     get forcedMs() {
@@ -568,7 +645,8 @@ export function createHeapGuard(options: {
     /**
      * The budget it measures against changed by `factor` (old / new): what it knows about the heap
      * stays true – a lower budget is checked against at the next batch, and a release that didn't
-     * last is not tried again for it
+     * last is not tried again for it. A budget that is the heap limit is checked at once when it
+     * was lowered by a tenth.
      */
     rescale(factor: number) {
       if (!(factor > 0) || factor === 1) return
@@ -576,40 +654,59 @@ export function createHeapGuard(options: {
       floor *= factor
       need *= factor
       if (dropped !== undefined) dropped *= factor
+      lowered = Math.max(1, lowered * factor)
     },
     afterBatch() {
       if (mode === "off") return
       since++
-      // (the last release lasted: the heap stayed below what it was)
-      if (dropped !== undefined && since >= REBOUND_WINDOW) {
-        dropped = undefined
-        need = 0
-        spacing = RELEASE_SPACING
+      if (mode === "always") {
+        release()
+        collect(true)
+        return
       }
-      let used = ratio()
-      if (mode !== "always") {
-        const seen = options.collected?.()
-        if (seen !== undefined) learn(Math.min(seen, used), false)
-        // a collection is worth its time when garbage may be a good part of the heap, or when the
-        // live heap, by what is known, is due for a release (the collection tells for sure)
-        const garbage = used >= heapCollectAt(live)
-        const due = known && live >= releaseAt() && since >= spacing
-        if (!garbage && !due) return
-        if (
-          used < NEAR_HEAP_LIMIT * ceiling() &&
-          forcedMs > FORCED_GC_GRACE_MS + FORCED_GC_SHARE * (now() - started)
-        ) {
-          skipped++
-          return
+      // the heap limit, or a budget that is the limit: its rule applies whatever it costs
+      const scale = ceiling() < BUDGET_IS_LIMIT ? 1 : ceiling()
+      if (scale !== limitScale) limit.reset()
+      else if (scale === 1 && lowered >= 1 / 0.9) {
+        limit.reset()
+        lowered = 1
+      }
+      limitScale = scale
+      const acted = limit.afterBatch()
+      if (acted || scale === 1) {
+        if (!acted) return
+        lowered = 1
+        const left = ratio()
+        if (acted === "released") {
+          floor = left
+          dropped = undefined
+          since = 0
         }
-        collect(false)
-        used = ratio()
-        learn(used, true)
-        checks++
-        // garbage, or live data the worker showed it needs: the caches stay
-        if (used < releaseAt() || since < spacing) return
+        live = left
+        known = true
+        return
       }
-      options.release()
+      // a budget below the limit
+      let used = ratio()
+      // (still below what the last release dropped, a while later: it lasted)
+      if (dropped !== undefined && since >= REBOUND_WINDOW && used < REBOUND * dropped) lasted()
+      const seen = options.collected?.()
+      if (seen !== undefined) learn(Math.min(seen, used), false)
+      // a collection is worth its time when garbage may be a good part of the heap, or when the
+      // live heap, by what is known, is due for a release (the collection tells for sure)
+      const garbage = used >= heapCollectAt(live)
+      const due = known && live >= releaseAt() && since >= spacing
+      if (!garbage && !due) return
+      if (forcedMs > FORCED_GC_GRACE_MS + FORCED_GC_SHARE * (now() - started)) {
+        skipped++
+        return
+      }
+      collect(false)
+      used = ratio()
+      learn(used, true)
+      // garbage, or live data the worker showed it needs: the caches stay
+      if (used < releaseAt() || since < spacing) return
+      release()
       collect(true)
       const after = ratio()
       if (used - after < FUTILE_RELEASE) {
@@ -619,10 +716,7 @@ export function createHeapGuard(options: {
       } else dropped = used
       floor = live = after
       known = true
-      learned++
       since = 0
-      checks++
-      releases++
     },
   }
 }
@@ -640,8 +734,9 @@ export interface Collection {
 /**
  * Watches the garbage collections V8 runs on its own in this thread (perf_hooks' "gc" entries).
  * Node reports them when the event loop turns, in the order they ran – so often after the work
- * they interrupted. The collections `collectGarbage` forces are left out: who forces them measures
- * them. Without the entries (Bun) nothing is reported.
+ * they interrupted. The collections `collectGarbage` forces are left out (by their flag – which a
+ * full one doesn't have – and by when they ran): who forces them measures them. Without the
+ * entries (Bun) nothing is reported.
  */
 export function watchGarbageCollections(onCollection: (collection: Collection) => void): {
   close(): void
@@ -653,6 +748,8 @@ export function watchGarbageCollections(onCollection: (collection: Collection) =
       if (!detail) continue
       // (forced: measured by who forced it)
       if (((detail.flags ?? 0) & constants.NODE_PERFORMANCE_GC_FLAGS_FORCED) !== 0) continue
+      const start = entry.startTime
+      if (forcedCollections.some(([from, to]) => start >= from && start <= to)) continue
       onCollection({
         start: entry.startTime,
         ms: entry.duration,
@@ -691,11 +788,25 @@ export function threadCpuMs(): number | undefined {
   }
 }
 
+/** when this thread last forced collections (performance.now(): from, to), see collectGarbage */
+const forcedCollections: Array<[number, number]> = []
+
 /**
  * A full, memory-reducing GC (releases heap pages, not only objects) – e.g. before workers start.
  * `full = false`: a plain major GC.
  */
 export function collectGarbage(full = true) {
+  const from = performance.now()
+  try {
+    collect(full)
+  } finally {
+    // (for watchGarbageCollections, which hears of them later)
+    forcedCollections.push([from, performance.now()])
+    if (forcedCollections.length > 32) forcedCollections.shift()
+  }
+}
+
+function collect(full: boolean) {
   try {
     if (isBun) {
       ;(globalThis as any).Bun?.gc?.(true)

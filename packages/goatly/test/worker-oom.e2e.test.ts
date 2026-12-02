@@ -234,8 +234,10 @@ const QUERY_WORKERS = {
   GOATLY_PARALLEL_QUERY_THRESHOLD: "1",
   GOATLY_RENDER_WORKERS: "2",
 }
-// …each rendering in a thread of its own, as query workers with large heaps do (here: any)
+// …each rendering in a thread of its own, as query workers with large heaps do (here: any) –
+// from the start, or (as when the heap grows) once the worker loaded the renderer itself
 const RENDER_THREADS = { ...QUERY_WORKERS, GOATLY_RENDER_THREAD: "on" }
+const RENDER_THREADS_LATER = { ...QUERY_WORKERS, GOATLY_RENDER_THREAD: "later" }
 // queries in the main thread, HTML in a pool of two render workers
 const RENDER_POOL = { GOATLY_PARALLEL_QUERIES: "false", GOATLY_RENDER_WORKERS: "2" }
 // a small starting heap limit for workers: running out of it costs ~300 MB, not ~2 GB
@@ -276,7 +278,6 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
-    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s get at least Node's default heap limit when the user set none", (_, mode) => {
     const r = build(dir, mode)
@@ -288,7 +289,6 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
-    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s follow the user's --max-old-space-size (NODE_OPTIONS)", (_, mode) => {
     const r = build(dir, { ...mode, NODE_OPTIONS: "--max-old-space-size=3000" })
@@ -301,13 +301,31 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
-    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s use GOATLY_WORKER_HEAP_MB", (_, mode) => {
     const r = build(dir, { ...mode, GOATLY_WORKER_HEAP_MB: "700" })
     expect(r.code, r.out).toBe(0)
     expect(field(read(dir, "p5/index.html"), "render-heap-limit")).toBe(workerLimitFor(700))
   })
+
+  it.each([
+    ["from the start", RENDER_THREADS],
+    ["started when the worker's heap has grown", RENDER_THREADS_LATER],
+  ])(
+    "query workers' render threads (%s) get what the worker's heap leaves of its limit",
+    (_, mode) => {
+      const r = build(dir, { ...mode, GOATLY_WORKER_HEAP_MB: "700", GOATLY_VERBOSE: "1" })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toMatch(/query worker \d renders in a thread of its own/)
+      const html = read(dir, "p5/index.html")
+      // the page was rendered in another thread than its query ran in, with a lower limit – the two
+      // heaps together stay within the worker's
+      expect(field(html, "query-heap-limit")).toBe(workerLimitFor(700))
+      expect(field(html, "render-heap-limit")).toBeLessThan(workerLimitFor(700))
+      expect(field(html, "render-heap-limit")).toBeGreaterThanOrEqual(workerLimitFor(256))
+      expectAllPages(dir)
+    },
+  )
 })
 
 describe("recovering from a worker that ran out of memory", () => {
@@ -319,6 +337,10 @@ describe("recovering from a worker that ran out of memory", () => {
   it.each([
     ["while rendering in a query worker", { ...QUERY_WORKERS, HOG_RENDER: "5" }],
     ["while rendering in a query worker's render thread", { ...RENDER_THREADS, HOG_RENDER: "5" }],
+    [
+      "while rendering in a render thread that was started later",
+      { ...RENDER_THREADS_LATER, HOG_RENDER: "5" },
+    ],
     ["while running a page query in a query worker", { ...QUERY_WORKERS, HOG_QUERY: "5" }],
     ["while rendering in a render worker", { ...RENDER_POOL, HOG_RENDER: "5", HOG_MB: "400" }],
   ])("retries the pages of a worker that ran out of memory %s", (name, mode) => {
@@ -474,7 +496,9 @@ describe("recovering from a worker that ran out of memory", () => {
     }
     const r = build(dir, env)
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(/query worker ran out of memory \(heap limit 256 MB\)/)
+    expect(r.out).toMatch(
+      /The render thread of a query worker ran out of memory \(heap limit 256 MB\)/,
+    )
     expect(r.out).not.toMatch(/while building/)
     expectAllPages(dir)
   })

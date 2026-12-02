@@ -3,7 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
-import { heapUsedMb, threadCpuMs, watchGarbageCollections } from "../utils/memory"
+import { threadCpuMs, watchGarbageCollections } from "../utils/memory"
 import { pageDataPrefix, readPageDataResult } from "./page-data"
 import { writePageFile } from "./page-files"
 
@@ -52,8 +52,6 @@ export interface RenderBatchResult {
 
 /** what a render worker thread says about itself with each batch (totals since it started) */
 export interface RenderThreadStats {
-  /** its heap in use (MB) */
-  heapMb: number
   /** the time (ms) V8 paused it for garbage collections, as far as reported (0: not measured) */
   gcMs: number
   /** its CPU time (ms), undefined where that is not measured per thread */
@@ -219,11 +217,7 @@ if (!isMainThread && parentPort && workerData?.__goatlyRenderWorker) {
   )
   let gcMs = 0
   watchGarbageCollections((collection) => (gcMs += collection.ms))
-  const stats = (): RenderThreadStats => ({
-    heapMb: Math.round(heapUsedMb()),
-    gcMs,
-    cpuMs: threadCpuMs(),
-  })
+  const stats = (): RenderThreadStats => ({ gcMs, cpuMs: threadCpuMs() })
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise

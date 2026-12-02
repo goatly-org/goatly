@@ -198,9 +198,11 @@ const QUERY_CONCURRENCY = 8
  * own. That thread costs about 55 MB, and handing it the results a little time: with a heap of
  * 220 MB it was the slower way (2.4 instead of 2.1 ms a page). A worker whose queries run in WASM
  * keeps a small heap (35–140 MB).
- * (GOATLY_RENDER_THREAD=on|off: internal, for tests)
+ * (GOATLY_RENDER_THREAD=on|off|later: internal, for tests – "later": after the first batch)
  */
 const RENDER_THREAD_HEAP_MB = 512
+/** the least heap limit (MB) of that thread, when the worker's heap leaves less of its own limit */
+const RENDER_THREAD_MIN_MB = 256
 
 async function main(data: QueryWorkerData) {
   const port = parentPort!
@@ -295,12 +297,7 @@ async function main(data: QueryWorkerData) {
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
       if (!control) return
-      // (with its render thread's, if it has one)
-      Atomics.store(
-        control,
-        WorkerControl.HEAP,
-        Math.round(heapUsedMb()) + (renderThread?.heapMb() ?? 0),
-      )
+      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
       if (wasm) Atomics.store(control, WorkerControl.WASM, Math.round(wasm.threadBytes() / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
@@ -316,26 +313,46 @@ async function main(data: QueryWorkerData) {
     /** the thread could not load the SSR bundle this worker loaded: not tried again */
     let renderThreadFailed = false
     const renderThreadMode = process.env.GOATLY_RENDER_THREAD
-    // (Bun: not tried there – its worker threads have no heap limits of their own)
-    const wantsRenderThread = () =>
+    /**
+     * Whether to render in a thread of its own: by the heap that stays – without the results the
+     * worker holds for rendering (`setup`: when the render job arrives; "later": only afterwards).
+     * (Bun: not tried there – its worker threads have no heap limits of their own)
+     */
+    const wantsRenderThread = (setup: boolean) =>
       RUNTIME !== "bun" &&
       !renderThreadFailed &&
       renderThreadMode !== "off" &&
-      (renderThreadMode === "on" || heapUsedMb() >= RENDER_THREAD_HEAP_MB)
+      (renderThreadMode === "on" ||
+        (renderThreadMode === "later" && !setup) ||
+        (renderThreadMode !== "later" &&
+          heapUsedMb() - bufferedBytes / 1048576 >= RENDER_THREAD_HEAP_MB))
+    /** undefined: the thread could not be started – this worker renders, as without one */
     const startRenderThreadFor = async (options: RendererOptions) => {
       const heapMb = Math.round(heapUsedMb())
-      renderThread = await startRenderThread(options, {
-        // (this worker's own limit: a page gets the heap it would have had here)
-        limitMb: resourceLimits?.maxOldGenerationSizeMb || undefined,
-        // (the main thread stops this worker and builds its pages again, like when the worker
-        // itself runs out of memory or exits)
-        onDeath: (error, oom) =>
-          port.postMessage({
-            type: "failed",
-            error: `${oom ? "its render thread ran out of memory" : (error.stack ?? error.message)}`,
-            oom,
-          } satisfies FromWorker),
-      })
+      const limitMb = resourceLimits?.maxOldGenerationSizeMb
+      try {
+        renderThread = await startRenderThread(options, {
+          // what is left of this worker's limit: a page gets the heap it would have had here, and
+          // the two heaps together stay within what was planned for the worker
+          limitMb: limitMb
+            ? Math.max(RENDER_THREAD_MIN_MB, Math.round(limitMb - heapMb))
+            : undefined,
+          // (the main thread stops this worker and builds its pages again, like when the worker
+          // itself runs out of memory or exits)
+          onDeath: (error, oom) =>
+            port.postMessage({
+              type: "failed",
+              error: oom ? "its render thread ran out of memory" : (error.stack ?? error.message),
+              oom,
+            } satisfies FromWorker),
+        })
+      } catch (e) {
+        renderThreadFailed = true
+        reporter.verbose(
+          `query worker ${data.workerId} renders in its own thread: a render thread could not be started (${(e as Error)?.message ?? e})`,
+        )
+        return undefined
+      }
       reporter.verbose(
         `query worker ${data.workerId} renders in a thread of its own (its heap holds ${heapMb} MB)`,
       )
@@ -360,12 +377,13 @@ async function main(data: QueryWorkerData) {
     const clock = () => performance.timeOrigin + performance.now()
     /** where this worker's time goes (see WorkerTimings) */
     const work = createWorkClock({ epoch: clock, now: () => performance.now(), cpu: threadCpuMs })
-    // V8's own collections: the time they take (see WorkSpan), and the heap in use after one of
-    // the old generation – about the live heap, which the guard would force a collection to learn
-    let collected: number | undefined
+    // V8's own collections: the time they take (see WorkSpan), and the heap in use (MB) after one
+    // of the old generation – at most that much is live, which the guard would otherwise force a
+    // collection to learn
+    let collectedMb: number | undefined
     const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
       work.collected(start, ms)
-      if (major) collected = ratio()
+      if (major) collectedMb = heapUsedMb()
     })
     /**
      * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
@@ -379,11 +397,16 @@ async function main(data: QueryWorkerData) {
     const guard = createHeapGuard({
       ratio,
       collected() {
-        const seen = collected
-        collected = undefined
-        return seen
+        const seen = collectedMb
+        collectedMb = undefined
+        const against = measuredAgainst()
+        return seen === undefined || !against ? undefined : seen / against
       },
-      ceiling: () => (RUNTIME === "bun" ? Infinity : heapLimitMb() / (measuredAgainst() ?? 1)),
+      // (Bun: a thread has no limit but its budget)
+      ceiling: () => (RUNTIME === "bun" ? 1 : heapLimitMb() / (measuredAgainst() ?? 1)),
+      // (a fixed pool: nothing reacts to a worker that stays above its budget – the adaptive pool
+      // gives it a larger one, or retires a worker)
+      hold: control ? undefined : () => 1.25,
       release() {
         clearQueryEngineCaches()
         releaseCaches()
@@ -550,12 +573,8 @@ async function main(data: QueryWorkerData) {
       const rendering = work.begin(timings.render)
       // the heap grew since the renderer was loaded here (queries built their views): from now on
       // in a thread of its own (when that can't be started: here, as before)
-      if (!renderThread && wantsRenderThread())
-        try {
-          renderer = await startRenderThreadFor(job.renderer)
-        } catch {
-          renderThreadFailed = true
-        }
+      if (!renderThread && wantsRenderThread(false))
+        renderer = (await startRenderThreadFor(job.renderer)) ?? renderer
       // (rendered a chunk at a time: results – also cached ones read from disk – are released)
       let tasks: RenderTask[] = []
       let taskChars = 0
@@ -724,9 +743,9 @@ async function main(data: QueryWorkerData) {
         renderThread = undefined
         try {
           assets = new AssetResolver(job.manifest, job.root, job.base)
-          renderer = wantsRenderThread()
-            ? await startRenderThreadFor(job.renderer)
-            : await createRenderer(job.renderer)
+          renderer =
+            (wantsRenderThread(true) ? await startRenderThreadFor(job.renderer) : undefined) ??
+            (await createRenderer(job.renderer))
           dirs = createDirectoryMaker(job.publicDir)
         } catch (e) {
           // (reported for each page this worker gets – they are not built)

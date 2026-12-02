@@ -88,8 +88,9 @@ const NOTABLE_MS = 1000
 /**
  * "workers busy 481.633s in total", and where that time went when it was not the work itself:
  * V8's garbage collections (a large heap makes each one slow), or waiting – the threads' CPU time
- * is much less than their busy time when they wait for a CPU (more workers than cores, a CPU
- * quota) or for the disk.
+ * is much less than their busy time when they wait: for a CPU (more workers than CPUs, a CPU
+ * quota), for the disk, or for work done elsewhere (jobs in the main thread, a plugin's native
+ * code or requests).
  */
 export function busyText(span: WorkSpan): string {
   const parts = [`workers busy ${seconds(span.ms)} in total`]
@@ -103,14 +104,18 @@ export function busyText(span: WorkSpan): string {
 
 /**
  * What the query workers' heap guards did, for the step's status: "caches dropped 38 times for
- * memory (29.702s)" – the time is what the collections they forced took (between batches: not part
- * of the workers' busy times). Empty when they did nothing worth a mention.
+ * memory, 29.702s of forced garbage collection" – the time of all the collections they forced
+ * (also those after which the caches stayed; between batches: not part of the workers' busy
+ * times), from a second. Empty when they did nothing worth a mention.
  */
 export function guardText(guard: GuardStats | undefined): string {
   if (!guard) return ""
-  if (guard.releases > 0)
-    return `caches dropped ${plural(guard.releases, "time")} for memory (${seconds(guard.ms)})`
-  return guard.ms >= NOTABLE_MS ? `${seconds(guard.ms)} of forced garbage collection` : ""
+  return [
+    guard.releases > 0 && `caches dropped ${plural(guard.releases, "time")} for memory`,
+    guard.ms >= NOTABLE_MS && `${seconds(guard.ms)} of forced garbage collection`,
+  ]
+    .filter(Boolean)
+    .join(", ")
 }
 
 /**

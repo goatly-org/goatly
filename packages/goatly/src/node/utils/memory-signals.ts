@@ -223,13 +223,7 @@ export function findCgroupLevels(
   const version = v1 !== undefined ? "v1" : "v2"
   const own = v1 ?? v2
   if (own === undefined) return []
-  // (v1: the mount of the controller itself – often a link to the one it shares – else that one)
-  const mount =
-    version === "v2"
-      ? root
-      : ([controller, mounted]
-          .map((name) => path.join(root, name))
-          .find((dir) => fs.existsSync(dir)) ?? path.join(root, controller))
+  const mount = version === "v2" ? root : v1Mount(root, controller, mounted)
   const levels: CgroupLevel[] = []
   // (normalized: "/.." – a cgroup outside the namespace's root – can't leave the mount)
   for (let rel = path.posix.join("/", own); ; rel = path.posix.dirname(rel)) {
@@ -238,6 +232,23 @@ export function findCgroupLevels(
       levels.push({ version, dir })
     if (rel === "/") return levels
   }
+}
+
+/**
+ * Where a cgroup v1 controller is mounted below `root`: under its own name (often a link to the
+ * mount it shares), under the names it is mounted with as /proc/self/cgroup lists them – or in the
+ * other order ("cpuacct,cpu" for the mount "cpu,cpuacct").
+ */
+function v1Mount(root: string, controller: string, mounted: string): string {
+  for (const name of [controller, mounted]) {
+    const dir = path.join(root, name)
+    if (fs.existsSync(dir)) return dir
+  }
+  try {
+    const shared = fs.readdirSync(root).find((name) => name.split(",").includes(controller))
+    if (shared) return path.join(root, shared)
+  } catch {}
+  return path.join(root, controller)
 }
 
 /**

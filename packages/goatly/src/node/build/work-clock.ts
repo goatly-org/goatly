@@ -1,5 +1,8 @@
 import type { WorkSpan } from "./query-worker"
 
+/** work that ended is kept for this many more, for the collections reported late */
+const MAX_CLOSED = 256
+
 /** work in progress, see createWorkClock */
 export interface Work {
   span: WorkSpan
@@ -64,6 +67,8 @@ export function createWorkClock(options: {
       span.gcMs ??= 0
       if (cpuMs !== undefined) span.cpuMs = (span.cpuMs ?? 0) + cpuMs - work.lessCpu
       closed.push({ from: work.from, to, span })
+      // (collections are reported within a turn of the event loop – or not at all, on Bun)
+      if (closed.length > MAX_CLOSED) closed.shift()
       // (counted here: not the enclosing work's)
       const outer = open[index - 1]
       if (outer) {

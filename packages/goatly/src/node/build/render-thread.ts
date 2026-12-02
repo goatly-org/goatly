@@ -15,8 +15,6 @@ const OOM = "ERR_WORKER_OUT_OF_MEMORY"
 /** a renderer in a thread of its own, see startRenderThread */
 export interface RenderThread {
   renderBatch(tasks: RenderTask[]): Promise<RenderBatchResult>
-  /** the thread's heap (MB) after its last batch */
-  heapMb(): number
   /**
    * what the thread reported since the last call: the time (ms) V8 paused it for garbage
    * collections, and its CPU time (ms, where that is measured per thread)
@@ -38,7 +36,7 @@ export interface RenderThread {
 export function startRenderThread(
   options: RendererOptions,
   o: {
-    /** the heap limit of the thread (MB): the query worker's own */
+    /** the heap limit of the thread (MB): what the query worker's heap leaves of its own */
     limitMb?: number
     onDeath(error: Error, oom: boolean): void
   },
@@ -57,7 +55,7 @@ export function startRenderThread(
       number,
       { resolve(result: RenderBatchResult): void; reject(error: Error): void }
     >()
-    let stats: RenderThreadStats = { heapMb: 0, gcMs: 0, cpuMs: undefined }
+    let stats: RenderThreadStats = { gcMs: 0, cpuMs: undefined }
     let taken = { gcMs: 0, cpuMs: 0 }
     const die = (error: Error) => {
       if (dead || closed) return
@@ -105,7 +103,6 @@ export function startRenderThread(
           worker.postMessage({ id, tasks })
         })
       },
-      heapMb: () => stats.heapMb,
       takeStats() {
         const cpuMs = stats.cpuMs === undefined ? undefined : stats.cpuMs - taken.cpuMs
         const delta = { gcMs: stats.gcMs - taken.gcMs, cpuMs }

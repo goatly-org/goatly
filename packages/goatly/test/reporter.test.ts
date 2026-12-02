@@ -572,11 +572,11 @@ describe("timing breakdown", () => {
     expect(guardText(undefined)).toBe("")
     expect(guardText({ ms: 0, releases: 0 })).toBe("")
     expect(guardText({ ms: 400, releases: 0 })).toBe("")
+    // (the time of all forced collections, also of those after which the caches stayed)
     expect(guardText({ ms: 29_702, releases: 38 })).toBe(
-      "caches dropped 38 times for memory (29.702s)",
+      "caches dropped 38 times for memory, 29.702s of forced garbage collection",
     )
-    expect(guardText({ ms: 1_245, releases: 1 })).toBe("caches dropped 1 time for memory (1.245s)")
-    // (collections alone: garbage, the caches stayed)
+    expect(guardText({ ms: 245, releases: 1 })).toBe("caches dropped 1 time for memory")
     expect(guardText({ ms: 2_500, releases: 0 })).toBe("2.500s of forced garbage collection")
   })
 })

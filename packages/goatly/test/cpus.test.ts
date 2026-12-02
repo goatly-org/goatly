@@ -94,6 +94,9 @@ describe("cgroup CPU quota", () => {
       { version: "v1", dir: path.join(cgroupRoot, "cpu,cpuacct/docker/abc") },
       { version: "v1", dir: path.join(cgroupRoot, "cpu,cpuacct") },
     ])
+    // (older kernels list the controllers the other way round than the mount is named)
+    const reversed = tree({ "self/cgroup": "4:cpuacct,cpu:/docker/abc\n" })
+    expect(cgroupCpuQuota({ platform: "linux", procRoot: reversed, cgroupRoot })).toBe(1.5)
     // no quota at any level
     fs.writeFileSync(path.join(cgroupRoot, "cpu,cpuacct/docker/abc/cpu.cfs_quota_us"), "-1\n")
     expect(cgroupCpuQuota({ platform: "linux", procRoot, cgroupRoot })).toBeUndefined()
@@ -145,7 +148,7 @@ describe("cpuCount", () => {
     expect(cpuCount({ env: {}, platform: "darwin", logical: 10 })).toBe(10)
   })
 
-  it("is at most the CPU quota of a container, rounded up", () => {
+  it("is at most the CPU quota of a container, rounded down", () => {
     const procRoot = tree({ "self/cgroup": "0::/\n" })
     const quota = (cpuMax: string) =>
       cpuCount({
@@ -156,7 +159,8 @@ describe("cpuCount", () => {
         cgroupRoot: tree({ "cpu.max": cpuMax }),
       })
     expect(quota("200000 100000")).toBe(2)
-    expect(quota("250000 100000")).toBe(3)
+    // (like Node rounds the quota of cgroup v2, which it knows of – at least one CPU)
+    expect(quota("250000 100000")).toBe(2)
     expect(quota("50000 100000")).toBe(1)
     expect(quota("max 100000")).toBe(64)
     // (a quota above the CPUs it may run on)
@@ -180,7 +184,10 @@ describe("cpuCount", () => {
     const warnings: string[] = []
     expect(count({ GOATLY_CPU_COUNT: "many" }, (message) => warnings.push(message))).toBe(2)
     expect(count({ GOATLY_CPU_COUNT: "0" }, (message) => warnings.push(message))).toBe(2)
-    expect(warnings).toHaveLength(2)
+    expect(count({ GATSBY_CPU_COUNT: "all" }, (message) => warnings.push(message))).toBe(2)
+    expect(warnings).toHaveLength(3)
     expect(warnings[0]).toContain("GOATLY_CPU_COUNT=many")
+    // (the name that was set)
+    expect(warnings[2]).toContain("GATSBY_CPU_COUNT=all")
   })
 })

@@ -1,9 +1,10 @@
 /**
  * How many CPUs a build may use, which sizes its worker threads. Correct in containers: on Linux
- * the CPU quota of every cgroup level counts (`docker run --cpus=2`, a Kubernetes CPU limit) –
- * os.availableParallelism() only knows the CPUs the process may run on (its affinity, e.g.
- * `--cpuset-cpus`), so a container with 2 CPUs' worth of time on a 64-core host would start 16
- * workers that share them.
+ * the CPU quota of every cgroup level counts (`docker run --cpus=2`, a Kubernetes CPU limit).
+ * os.availableParallelism() knows the CPUs the process may run on (its affinity, e.g.
+ * `--cpuset-cpus`) and, with cgroup v2, the quota of its own cgroup – not a quota of cgroup v1 (a
+ * 1.5-CPU quota there: all 4 CPUs of the machine, Node 22.23), so a container with 2 CPUs' worth
+ * of time on a 64-core host could start 16 workers that share them.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -108,21 +109,24 @@ export function physicalCpus(options: CpuOptions = {}): number {
  * The CPUs a build plans its worker threads with:
  * 1. GOATLY_CPU_COUNT (or Gatsby's GATSBY_CPU_COUNT, so a site tuned for Gatsby builds with as
  *    many workers here): a number, `logical_cores` or `physical_cores`;
- * 2. else the logical CPUs the process may run on, at most the CPU quota of its cgroups, rounded up
- *    (Linux).
+ * 2. else the logical CPUs the process may run on, at most the CPU quota of its cgroups (Linux),
+ *    rounded down like Node rounds the quota it knows of – at least 1.
  */
 export function cpuCount(options: CpuOptions = {}): number {
   const logical = options.logical ?? logicalCpus()
-  const setting = compatEnv("GOATLY_CPU_COUNT", options.env)?.trim()
+  const env = options.env ?? process.env
+  const setting = compatEnv("GOATLY_CPU_COUNT", env)?.trim()
   if (setting) {
     if (setting === "logical_cores") return logical
     if (setting === "physical_cores") return physicalCpus({ ...options, logical })
     const count = Number(setting)
     if (Number.isFinite(count) && count >= 1) return Math.floor(count)
+    // (the name that was set: Gatsby's is read when goatly's is not set)
+    const name = env.GOATLY_CPU_COUNT ? "GOATLY_CPU_COUNT" : "GATSBY_CPU_COUNT"
     options.warn?.(
-      `GOATLY_CPU_COUNT=${setting} is not a number of CPUs, "logical_cores" or "physical_cores" – ignored`,
+      `${name}=${setting} is not a number of CPUs, "logical_cores" or "physical_cores" – ignored`,
     )
   }
   const quota = cgroupCpuQuota(options)
-  return quota === undefined ? logical : Math.max(1, Math.min(logical, Math.ceil(quota)))
+  return quota === undefined ? logical : Math.max(1, Math.min(logical, Math.floor(quota)))
 }

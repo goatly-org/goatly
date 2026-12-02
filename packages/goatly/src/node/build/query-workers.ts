@@ -513,7 +513,7 @@ export function createQueryWorkers(
             new Error(
               msg.oom ? `query worker: ${msg.error}` : `query worker failed:\n${msg.error}`,
             ),
-            msg.oom ? { code: OOM } : {},
+            msg.oom ? { code: OOM, renderThread: true } : {},
           ),
         )
       else hooks?.onMessage(slot, msg)
@@ -1129,8 +1129,12 @@ export function createQueryWorkers(
                   ? " while loading the renderer"
                   : ""
             const inMainThread = !replacement && !live().length ? " in the main thread" : ""
+            // (its render thread has what the worker's heap left of that limit)
+            const who = (error as { renderThread?: boolean }).renderThread
+              ? "The render thread of a query worker"
+              : "A query worker"
             reporter.warn(
-              `A query worker ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
+              `${who} ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
                 (lost ? ` ${lost} page(s) will be built again${inMainThread}.` : "") +
                 (replacement
                   ? ` Starting a new worker with a heap limit of ${limitText(replacement.limitMb)}.`

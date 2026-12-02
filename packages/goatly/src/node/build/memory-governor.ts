@@ -5,7 +5,9 @@
  *
  * 1. each worker's heap budget – the continuous backpressure: a worker measures its heap against
  *    it, so it drops its caches, sizes its batches and buffers results by it;
- * 2. squeezing workers (a budget at their current heap: they drop their caches at once);
+ * 2. squeezing workers (a budget at their current heap: they drop their caches at once – unless
+ *    they dropped them before and had to build them again, see createHeapGuard: such a worker
+ *    needs them, and what helps is the next step);
  * 3. retiring workers (they finish what they hold, then stop) and shedding one (it is stopped at
  *    once, its pages are built again) when memory runs out faster than caches can be dropped, or
  *    when the system slows down for memory (PSI, macOS's memory pressure);
@@ -557,7 +559,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
           w.unit !== "finish" &&
           t - (lastSqueeze.get(w.id) ?? -Infinity) >= SQUEEZE_EVERY
         ) {
-          // (its budget at its heap: it drops its caches at its next heap check)
+          // (its budget at its heap: it drops its caches at its next heap check – unless it needs
+          // them, see createHeapGuard)
           next = Math.min(next, withinCap(ceil64(w.heapMb), w.capMb))
           lastSqueeze.set(w.id, t)
           squeeze = true
