@@ -787,10 +787,15 @@ async function main(data: QueryWorkerData) {
 
     // ---- GOATLY_DISPATCH_STATS: the waits for the next batch ---------------------------------
     const dispatch: DispatchStats | undefined = data.dispatchStats
-      ? { batches: 0, waitMs: 0, maxWaitMs: 0 }
+      ? { batches: 0, waitMs: 0, maxWaitMs: 0, heapPeakMb: 0 }
       : undefined
     /** when the last batch's results were posted */
     let repliedAt = 0
+    /** a batch's results were posted (the heap in use then: with what the batch left) */
+    const replied = () => {
+      repliedAt = performance.now()
+      if (dispatch) dispatch.heapPeakMb = Math.max(dispatch.heapPeakMb, heapUsedMb())
+    }
     /** the next batch is in hand; `direct`: it came right after the last one */
     const batchInHand = (direct: boolean | undefined) => {
       if (!dispatch || !direct || !repliedAt) return
@@ -833,7 +838,7 @@ async function main(data: QueryWorkerData) {
         sitePagesRead: sitePageNodesWereRead(),
         ...rest,
       } satisfies FromWorker)
-      repliedAt = performance.now()
+      replied()
     }
     const idle = () => {
       // (a lower budget applies with a heap check, also when there is nothing to build)
@@ -949,7 +954,7 @@ async function main(data: QueryWorkerData) {
         batchInHand(msg.direct)
         const result = await queryBatch(msg.items)
         reply(msg.id, result)
-        repliedAt = performance.now()
+        replied()
         return
       }
       if (msg.type === "render") {
@@ -979,7 +984,7 @@ async function main(data: QueryWorkerData) {
         batchInHand(msg.direct)
         const result = await flushPaths(msg.paths)
         reply(msg.id, result)
-        repliedAt = performance.now()
+        replied()
         return
       }
       if (msg.type === "finish") {
