@@ -24,6 +24,7 @@ pub mod parser;
 pub mod print_schema;
 pub mod printer;
 pub mod scalars;
+mod testutil;
 pub mod util;
 pub mod validate;
 pub mod values;
