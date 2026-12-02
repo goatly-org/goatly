@@ -57,7 +57,7 @@ import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { clearEngineCaches } from "../engine"
+import { releaseEngine } from "../engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
@@ -408,7 +408,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // (query workers build their own: not kept here meanwhile, nor counted against them – nor what
   // sourcing and createPages left here: decoded nodes and plugin cache values, read again if needed)
   if (wantParallel) {
-    clearEngineCaches()
+    // (the main thread's engine served createPages: the workers have their own)
+    releaseEngine()
     ds.trimCache?.()
     releaseCaches()
   }

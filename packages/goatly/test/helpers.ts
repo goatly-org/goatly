@@ -53,3 +53,16 @@ export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
 export function actionsFor(pluginName = "test-plugin", api = "sourceNodes") {
   return getActionsForApi(api, { name: pluginName })
 }
+
+/**
+ * Calls `fn` with the type of every scan of a store's nodes: the engine's loads (raw records where
+ * the store has them, else decoded nodes) and JS scans alike.
+ */
+export function onTypeScan(ds: any, fn: (type: string) => void) {
+  for (const method of ["iterateNodesByType", "iterateRawNodesByType"]) {
+    const original = ds[method]
+    if (typeof original !== "function") continue
+    const bound = original.bind(ds)
+    ds[method] = (t: string) => (fn(t), bound(t))
+  }
+}

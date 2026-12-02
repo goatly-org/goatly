@@ -13,6 +13,8 @@ import fs from "node:fs"
 import {
   BIGINT,
   COLD,
+  RAW,
+  STRUCTS,
   DATE,
   ERROR,
   F64,
@@ -88,6 +90,16 @@ export interface EngineHost {
   loadType(type: string): { stamp: number; nodes: Iterable<object> }
   /** a node by id and its type's change tick */
   loadNode(id: string): { stamp: number; node: object | undefined }
+  /**
+   * The nodes of a type as the datastore encodes them (`[id, bytes]`, msgpackr with
+   * `nodeStructures`): the engine decodes them itself. Undefined: the datastore has no encoded
+   * nodes (`loadType` then).
+   */
+  loadRawType?(type: string): { stamp: number; records: Iterable<[string, Uint8Array]> } | undefined
+  /** a node as the datastore encodes it (`bytes` undefined: no such node); undefined: `loadNode` */
+  loadRawNode?(id: string): { stamp: number; bytes: Uint8Array | undefined } | undefined
+  /** the datastore's shared record structures (a new array when they change) */
+  nodeStructures?(): readonly unknown[] | undefined
   /** a type's change tick */
   typeStamp(type: string): number
   /** the `regex` / `glob` filters */
@@ -188,6 +200,8 @@ interface Exports {
 }
 
 let compiled: WebAssembly.Module | undefined
+/** instance and schema generations, unique across engines (documents are registered per one) */
+let generations = 0
 
 /** the compiled module (once per thread) */
 export function engineModule(file: string = process.env.GOATLY_ENGINE_FILE || wasmFile) {
@@ -225,6 +239,8 @@ interface ExecState {
 }
 
 const CHUNK_NODES = 2000
+/** a chunk of a type load stops after this many bytes (large nodes: fewer per chunk) */
+const CHUNK_BYTES = 4 << 20
 /** fields of nodes of a type load larger than this (encoded) are left out (`encodeNode`) */
 const COLD_BYTES = 1024
 
@@ -249,7 +265,9 @@ export class Engine {
   private schemaBytes: Uint8Array | undefined
   private execs = new Map<number, ExecState>()
   private nextExec = 1
-  private loading: { type: string; iter: Iterator<object>; stamp: number } | undefined
+  private loading: { type: string; iter: Iterator<object>; stamp: number; raw: boolean } | undefined
+  /** the datastore structures the engine has (raw records are decoded with them) */
+  private sentStructures: readonly unknown[] | undefined
   /** views the engine has (requests that share them are answered by the first put) */
   private putViewsOf = new WeakMap<Views, number>()
 
@@ -269,9 +287,10 @@ export class Engine {
     }
     const instance = new WebAssembly.Instance(engineModule(), imports)
     this.x = instance.exports as unknown as Exports
-    this.generation++
+    this.generation = ++generations
     this.broken = false
     this.handles.clear()
+    this.sentStructures = undefined
     // (executions of the old instance can't continue)
     for (const st of this.execs.values())
       if (!st.done) {
@@ -384,6 +403,22 @@ export class Engine {
     }
     w.tag(HANDLE)
     w.u32(this.handle(v))
+  }
+
+  /** a node's encoded record (and the datastore's structures first, when they changed) */
+  private writeRaw(w: Writer, id: string, bytes: Uint8Array) {
+    const structures = this.host.nodeStructures?.()
+    if (structures && structures !== this.sentStructures) {
+      w.tag(STRUCTS)
+      this.encodeData(w, structures)
+      this.sentStructures = structures
+    }
+    w.tag(RAW)
+    w.str(id)
+    w.u32(bytes.length)
+    w.ensure(bytes.length)
+    w.buf.set(bytes, w.pos)
+    w.pos += bytes.length
   }
 
   /**
@@ -646,8 +681,14 @@ export class Engine {
         const type = this.decode(r) as string
         const chunk = this.num(r)
         if (chunk === 0 || this.loading?.type !== type) {
-          const { stamp, nodes } = host.loadType(type)
-          this.loading = { type, iter: nodes[Symbol.iterator](), stamp }
+          const raw = host.loadRawType?.(type)
+          if (raw) {
+            const iter = raw.records[Symbol.iterator]()
+            this.loading = { type, iter: iter as Iterator<any>, stamp: raw.stamp, raw: true }
+          } else {
+            const { stamp, nodes } = host.loadType(type)
+            this.loading = { type, iter: nodes[Symbol.iterator](), stamp, raw: false }
+          }
         }
         const loading = this.loading!
         w.num(loading.stamp)
@@ -660,8 +701,11 @@ export class Engine {
             this.loading = undefined
             return
           }
-          this.encodeNode(w, next.value)
-          if (++n >= CHUNK_NODES) break
+          if (loading.raw) {
+            const [id, bytes] = next.value as [string, Uint8Array]
+            this.writeRaw(w, id, bytes)
+          } else this.encodeNode(w, next.value)
+          if (++n >= CHUNK_NODES || w.pos >= CHUNK_BYTES) break
         }
         w.buf[flag] = FALSE
         return
@@ -669,6 +713,13 @@ export class Engine {
       case Op.LoadNode: {
         const id = this.decode(r) as string
         const slim = this.decode(r) === true
+        const raw = this.decode(r) === true && host.loadRawNode?.(id)
+        if (raw) {
+          w.num(raw.stamp)
+          if (raw.bytes) this.writeRaw(w, id, raw.bytes)
+          else w.tag(NULL)
+          return
+        }
         const { stamp, node } = host.loadNode(id)
         w.num(stamp)
         if (node && slim) this.encodeNode(w, node)
@@ -759,7 +810,7 @@ export class Engine {
         throw new Error(`goatly engine: ${new TextDecoder().decode(this.out())}`)
     })
     this.schemaBytes = bytes
-    this.generation++
+    this.generation = ++generations
   }
 
   private register(doc: EngineDoc) {
@@ -964,6 +1015,7 @@ export class Engine {
   /** drops the nodes and caches (another datastore) */
   reset() {
     if (this.inCall || this.broken) return
+    this.sentStructures = undefined
     this.x.goatly_reset()
   }
 

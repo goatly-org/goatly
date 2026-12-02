@@ -413,6 +413,137 @@ pub fn tree_needs_resolve(
     false
 }
 
+/// whether every resolved field of the tree is an `@link` by id (the engine resolves those)
+fn tree_native(schema: &Schema, tree: &Tree, ty: u32, seen: &mut HashSet<Vec<u8>>) -> bool {
+    let t = schema.ty(ty);
+    if t.is_abstract() {
+        return t
+            .possible
+            .iter()
+            .all(|&p| tree_native(schema, tree, p, seen));
+    }
+    if !t.has_fields() {
+        return true;
+    }
+    for (k, sub) in &tree.entries {
+        let def = match t.field(k) {
+            Some(d) => d,
+            None => continue,
+        };
+        if def.custom {
+            match &def.r {
+                crate::schema::Resolver::Link { types }
+                    if !types.iter().any(|t| &t[..] == b"SitePage") => {}
+                _ => return false,
+            }
+        }
+        if let Some(sub) = sub {
+            let named = def.ty.named();
+            let mut key = schema.ty(named).name.to_vec();
+            key.push(b':');
+            sub.key(&mut key);
+            if seen.insert(key) && !tree_native(schema, sub, named, seen) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `getNodeById` / `getNodesByIds` of a link (the ids read go to `deps`)
+fn link_value(st: &mut Store, v: &Val, types: &[Str], deps: &mut HashSet<Str>) -> Val {
+    let lookup = |st: &mut Store, id: &Val, deps: &mut HashSet<Str>| -> Option<Rc<NodeRec>> {
+        let id = id.as_str()?;
+        if !id.is_empty() {
+            deps.insert(s(id));
+        }
+        st.node(id).filter(|n| types.contains(&n.ty))
+    };
+    match v {
+        v if v.is_nil() => Val::Null,
+        Val::List(ids) => Val::List(
+            ids.iter()
+                .filter_map(|id| lookup(st, id, deps))
+                .map(Val::Node)
+                .collect(),
+        ),
+        v if !jsv::truthy(v) => Val::Null,
+        v => lookup(st, v, deps).map(Val::Node).unwrap_or(Val::Null),
+    }
+}
+
+/// The view of a value for a tree whose resolved fields are links (`tree_native`): as
+/// materialize.ts computes it – the tree's fields, links resolved, nested trees on their values.
+fn native_view(
+    st: &mut Store,
+    schema: &Schema,
+    v: &Val,
+    ty: Option<u32>,
+    tree: &Tree,
+    deps: &mut HashSet<Str>,
+) -> Val {
+    if let Val::List(items) = v {
+        return Val::List(
+            items
+                .iter()
+                .map(|x| native_view(st, schema, x, ty, tree, deps))
+                .collect(),
+        );
+    }
+    if !matches!(v, Val::Obj(_) | Val::Node(_)) {
+        return v.clone();
+    }
+    let t = match ty.filter(|&t| schema.ty(t).has_fields()) {
+        Some(t) => t,
+        None => return v.clone(),
+    };
+    let mut out = Obj::default();
+    for (k, sub) in &tree.entries {
+        let own = prop(v, k);
+        let def = match schema.ty(t).field(k) {
+            Some(d) => d,
+            None => {
+                out.push(k, own);
+                continue;
+            }
+        };
+        let mut value = match &def.r {
+            crate::schema::Resolver::Link { types } if def.custom => {
+                link_value(st, &own, types, deps)
+            }
+            _ => own,
+        };
+        if let (Some(sub), false) = (sub, value.is_nil()) {
+            let named = def.ty.named();
+            let concrete = |x: &Val| -> Option<u32> {
+                if !schema.ty(named).is_abstract() {
+                    return Some(named);
+                }
+                match x {
+                    Val::Node(n) => schema.type_named(&n.ty),
+                    x => match prop(x, b"internal") {
+                        i @ Val::Obj(_) => prop(&i, b"type")
+                            .as_str()
+                            .and_then(|n| schema.type_named(n)),
+                        _ => None,
+                    },
+                }
+            };
+            value = match &value {
+                Val::List(items) => Val::List(
+                    items
+                        .iter()
+                        .map(|x| native_view(st, schema, x, concrete(x), sub, deps))
+                        .collect(),
+                ),
+                x => native_view(st, schema, x, concrete(x), sub, deps),
+            };
+        }
+        out.push(k, value);
+    }
+    Val::Obj(Rc::new(out))
+}
+
 // ---- filters --------------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -962,6 +1093,45 @@ impl Engine {
             }
             view_key.push(1);
             tree.key(&mut view_key);
+            let current = matches!(self.views.get(&view_key), Some(v) if v.tick == st.tick);
+            // (views whose resolved fields are all @link by id: computed here, not in JS)
+            if !current
+                && ty.is_some_and(|t| tree_native(schema, &tree, t, &mut HashSet::default()))
+            {
+                let t = ty.unwrap();
+                let mut seen = HashSet::default();
+                let mut map = HashMap::with_capacity_and_hasher(all.len(), Default::default());
+                for n in all.iter() {
+                    let concrete = if schema.ty(t).is_abstract() {
+                        schema.type_named(&n.ty)
+                    } else {
+                        Some(t)
+                    };
+                    let v = native_view(
+                        st,
+                        schema,
+                        &Val::Node(n.clone()),
+                        concrete,
+                        &tree,
+                        &mut seen,
+                    );
+                    map.insert(n.id.clone(), v);
+                }
+                let mut deps = Deps::default();
+                deps.nodes = seen.into_iter().collect();
+                if self.views.len() > 32 {
+                    self.views.clear();
+                }
+                self.views.insert(
+                    view_key.clone(),
+                    ViewSet {
+                        tick: st.tick,
+                        views: map,
+                        deps: Rc::new(deps),
+                        aligned: None,
+                    },
+                );
+            }
             match self.views.get(&view_key) {
                 Some(v) if v.tick == st.tick => views = Some((v.deps.clone(), v.tick)),
                 _ => {

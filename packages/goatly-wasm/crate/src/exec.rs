@@ -761,8 +761,8 @@ impl Exec {
     }
 
     /// a JS resolver's (or JS value's) answer
-    fn js_answer(&mut self, out: Vec<u8>) -> Resolved {
-        let mut r = Reader::new(&out);
+    fn js_answer(out: &[u8]) -> Resolved {
+        let mut r = Reader::new(out);
         match r.val(&mut env_intern()) {
             Ok(Val::Promise(p)) => Resolved::Promise(p),
             Ok(Val::Error(h)) => Resolved::Error(ErrMsg::Js(h)),
@@ -776,8 +776,7 @@ impl Exec {
         w.num(self.id as f64).num(ctx.group.id as f64);
         Self::write_src(&mut w, src);
         self.write_path(&mut w, ctx.path);
-        let out = host::call(op, &w.b);
-        self.js_answer(out)
+        host::call_with(op, &w.b, |out| Self::js_answer(out))
     }
 
     fn args(&mut self, g: &Group) -> Val {
@@ -1668,9 +1667,12 @@ impl Exec {
     pub fn finish(&self) -> Vec<u8> {
         let mut w = Writer::new();
         if self.json {
-            let mut j = Vec::with_capacity(4096);
-            self.write_json(0, &mut j);
-            w.str(&j);
+            // (a string of the JSON, written in place: its length patched after)
+            w.tag(gv::STR).u32(0);
+            let at = w.b.len();
+            self.write_json(0, &mut w.b);
+            let len = (w.b.len() - at) as u32;
+            w.b[at - 4..at].copy_from_slice(&len.to_le_bytes());
         } else {
             self.write_gv(0, &mut w);
         }

@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
-import { freshState, actionsFor } from "./helpers"
+import { freshState, actionsFor, onTypeScan } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
 import {
   getDataStore,
@@ -132,8 +132,7 @@ async function runGql(query: string, variables?: Record<string, unknown>) {
 function countScans() {
   const ds = getDataStore() as any
   const scans: string[] = []
-  const iterate = ds.iterateNodesByType.bind(ds)
-  ds.iterateNodesByType = (t: string) => (scans.push(t), iterate(t))
+  onTypeScan(ds, (t) => scans.push(t))
   return scans
 }
 
@@ -312,8 +311,8 @@ describe("queries on large nodes (one load per type for all filter and sort shap
       { id: "p-0", body: body(0) },
     ])
     expect(grace.nodes).toEqual(["a1", "a2"])
-    // (the engine loads P once; the link filter's values are materialized in JS: one read more)
-    expect(scans.filter((t) => t === "P")).toEqual(["P", "P"])
+    // (the engine loads P once and resolves the link filter's values itself)
+    expect(scans.filter((t) => t === "P")).toEqual(["P"])
   })
 
   it("reads whole nodes where a filter or sort needs a large field", async () => {

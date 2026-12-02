@@ -155,19 +155,14 @@ fn full_obj(n: &NodeRec) -> Rc<Obj> {
             return o;
         }
     }
-    let mut w = crate::gv::Writer::new();
-    w.str(&n.id).bool(false);
-    let out = crate::host::call(crate::host::Op::LoadNode, &w.b);
-    let mut r = crate::gv::Reader::new(&out);
-    let mut intern = crate::gv::Interner;
-    let _ = r.val(&mut intern);
-    let obj = match r.val(&mut intern) {
-        Ok(Val::Obj(o)) => o,
+    let (_, v, len) = crate::store::load_node(&n.id, false);
+    let obj = match v {
+        Some(Val::Obj(o)) => o,
         _ => Rc::new(Obj::default()),
     };
     WHOLE.with(|w| {
         w.borrow_mut()
-            .insert(n.id.clone(), (n.stamp, obj.clone()), out.len())
+            .insert(n.id.clone(), (n.stamp, obj.clone()), len)
     });
     obj
 }

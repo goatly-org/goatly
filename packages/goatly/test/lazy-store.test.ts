@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
-import { freshState, actionsFor } from "./helpers"
+import { freshState, actionsFor, onTypeScan } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { getDataStore, getNode as readNode, setDataStore } from "../src/node/datastore"
 import { clearEngineCaches } from "../src/node/engine"
@@ -175,9 +175,8 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       const lazy = await setup(lazyStore)
       const calls = { loads: 0, batch: 0 }
       const ds = lazy.ds as any
-      const byType = ds.iterateNodesByType.bind(ds)
       const byIds = ds.getNodesByIds.bind(ds)
-      ds.iterateNodesByType = (t: string) => (calls.loads++, byType(t))
+      onTypeScan(ds, () => calls.loads++)
       ds.getNodesByIds = (ids: string[]) => (calls.batch++, byIds(ids))
       const actual = await runAll(lazy.schema)
       expect(actual).toEqual(expected)
@@ -288,8 +287,7 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
         }
         await runQueries(0)
         const scans: string[] = []
-        const iterate = store.iterateNodesByType.bind(store)
-        store.iterateNodesByType = (t: string) => (scans.push(t), iterate(t))
+        onTypeScan(store, (t) => scans.push(t))
         // createPages: a query (with other values) per page, each followed by createPage
         const results: unknown[] = []
         for (let i = 1; i < 20; i++) {
@@ -311,8 +309,7 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       const { ds, schema } = await setup(lazyStore)
       const store = ds as any
       let lists = 0
-      const byType = store.iterateNodesByType.bind(store)
-      store.iterateNodesByType = (t: string) => (t === "Post" && lists++, byType(t))
+      onTypeScan(store, (t) => t === "Post" && lists++)
       const count = async () => {
         const result = await graphql({
           schema,
@@ -344,8 +341,7 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       )
       const getNode = store.getNode.bind(store)
       store.getNode = (id: string) => (loaded.add(id), getNode(id))
-      const iterate = store.iterateNodesByType.bind(store)
-      store.iterateNodesByType = (t: string) => (t === "Post" && scans++, iterate(t))
+      onTypeScan(store, (t) => t === "Post" && scans++)
       const source = `query($tags: [String]) { allPost(filter: { tags: { in: $tags } }, sort: { date: DESC }, limit: 2) { totalCount nodes { id } } }`
       const counts: number[] = []
       for (const tags of [["t0"], ["t1", "t6"], ["t2"], ["t3", "t4"]]) {

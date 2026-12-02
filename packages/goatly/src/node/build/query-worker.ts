@@ -545,6 +545,13 @@ async function main(data: QueryWorkerData) {
         return
       }
       if (msg.type === "finish") {
+        {
+          const m = engineMemory()
+          const h = (await import("node:v8")).getHeapStatistics()
+          reporter.verbose(
+            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
+          )
+        }
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
         finishCaches()

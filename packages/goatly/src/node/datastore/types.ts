@@ -52,6 +52,16 @@ export interface DataStore {
    * Undefined: the node is not stored (or the store is read-only).
    */
   getNodeForUpdate?(id: string): Node | undefined
+  /**
+   * A node's encoded bytes (`NODE_CODEC`, with the shared structures of `getNodeStructures`), for
+   * the engine, which decodes them itself: a view valid until the store's next read or write.
+   * Undefined: no such node.
+   */
+  getRawNode?(id: string): Uint8Array | undefined
+  /** `[id, encoded bytes]` of the nodes of a type in insertion order (views, as `getRawNode`) */
+  iterateRawNodesByType?(typeName: string): Iterable<[string, Uint8Array]>
+  /** the shared record structures the encoded nodes use (a new array when they change) */
+  getNodeStructures?(): readonly unknown[]
   /** the object `getNode(id)` returns now, when there is one already (nothing is read) */
   peekNode?(id: string): Node | undefined
   /** insert or replace a node */

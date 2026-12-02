@@ -22,6 +22,8 @@ export const JSON_TEXT = 15
 export const OMIT = 16
 export const BIGINT = 17
 export const COLD = 18
+export const RAW = 19
+export const STRUCTS = 20
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })

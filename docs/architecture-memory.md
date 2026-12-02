@@ -122,8 +122,9 @@ flowchart LR
 - The engine (one per thread, its own WebAssembly memory) loads nodes slim: a top-level field that
   takes more than 1 KB encoded (long strings, rich text, lists of images) is left out and read from
   the whole node when a query reads it. Whole nodes and nodes loaded by id are kept in caches
-  bounded by their encoded size (16 MB and 64 MB per thread). A worker's engine memory counts with
-  its heap for the adaptive pool.
+  bounded by their encoded size (16 MB each per thread). A worker's engine memory counts with its
+  heap for the adaptive pool (`--verbose` logs it when a worker finishes); the main thread drops its
+  engine before the workers start (a WebAssembly memory never shrinks).
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was

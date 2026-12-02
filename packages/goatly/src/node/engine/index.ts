@@ -32,6 +32,7 @@ import {
   getDataStoreGeneration,
   getNode,
   getSitePageReadWatcher,
+  nodeTypeOf,
   readingNodesOfTypes,
 } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
@@ -208,6 +209,23 @@ const host: EngineHost = {
   loadNode(id) {
     const node = getDataStore().getNode(id)
     return { stamp: node ? getTypesTick([node.internal.type]) : 0, node }
+  },
+  loadRawType(type) {
+    const ds = getDataStore()
+    if (!ds.iterateRawNodesByType || !ds.getNodeStructures) return undefined
+    const stamp = getTypesTick([type])
+    return { stamp, records: ds.iterateRawNodesByType(type) }
+  },
+  loadRawNode(id) {
+    const ds = getDataStore()
+    if (!ds.getRawNode || !ds.getNodeStructures) return undefined
+    // (reads of SitePage ids are reported per query: `reading`)
+    const bytes = ds.getRawNode(id)
+    const type = bytes && nodeTypeOf(id)
+    return { stamp: type ? getTypesTick([type]) : 0, bytes }
+  },
+  nodeStructures() {
+    return getDataStore().getNodeStructures?.()
   },
   typeStamp(type) {
     return getTypesTick([type])
@@ -499,6 +517,18 @@ export function engineMemory(): { allocated: number; memory: number; nodes: numb
 }
 
 /** drops the nodes and caches the engine holds (they are loaded again when queried) */
+/**
+ * Drops this thread's engine instance (its memory goes with it: a WebAssembly memory never
+ * shrinks): the main thread before the query workers start. The next query creates a new one.
+ */
+export function releaseEngine() {
+  if (!engine || engine.busy || execs.size) return
+  engine = undefined
+  ir = undefined
+  irSchema = undefined
+  compiledDocs = new WeakMap()
+}
+
 export function clearEngineCaches() {
   engine?.reset()
 }

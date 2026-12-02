@@ -22,3 +22,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 debug = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+talc = { version = "4", default-features = false, features = ["lock_api"] }

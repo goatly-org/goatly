@@ -33,6 +33,16 @@ export interface EngineHost {
   loadType(type: string): { stamp: number; nodes: Iterable<object> }
   /** a node by id and its type's change tick */
   loadNode(id: string): { stamp: number; node: object | undefined }
+  /**
+   * The nodes of a type as the datastore encodes them (`[id, bytes]`, msgpackr with
+   * `nodeStructures`): the engine decodes them itself. Undefined: the datastore has no encoded
+   * nodes (`loadType` then).
+   */
+  loadRawType?(type: string): { stamp: number; records: Iterable<[string, Uint8Array]> } | undefined
+  /** a node as the datastore encodes it (`bytes` undefined: no such node); undefined: `loadNode` */
+  loadRawNode?(id: string): { stamp: number; bytes: Uint8Array | undefined } | undefined
+  /** the datastore's shared record structures (a new array when they change) */
+  nodeStructures?(): readonly unknown[] | undefined
   /** a type's change tick */
   typeStamp(type: string): number
   /** the `regex` / `glob` filters */

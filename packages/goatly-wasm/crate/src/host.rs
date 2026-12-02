@@ -22,9 +22,10 @@ pub enum Op {
     ResolveType = 4,
     /// exec, group, type, value, path → true / false (or an error)
     IsTypeOf = 5,
-    /// type, chunk → [stamp, done, nodes…]
+    /// type, chunk → [stamp, done, nodes…] (nodes as values or raw records, `RAW`)
     LoadType = 6,
-    /// id, slim → [stamp, node | null] (slim: its large fields left out)
+    /// id, slim, raw → [stamp, node | null] (slim: its large fields left out; raw: the
+    /// datastore's encoded record where it has one, `RAW`)
     LoadNode = 7,
     /// type → its change tick
     TypeStamp = 8,
@@ -71,6 +72,42 @@ pub fn set_native_host(f: impl FnMut(Op, &[u8]) -> Vec<u8> + 'static) {
     NATIVE.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
+thread_local! {
+    /// the answers of `call_with`, reused (a fresh Vec per large answer made the allocator grow
+    /// the memory again and again)
+    static ANSWER: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A request: `f` reads its answer in a reused buffer. `f` must not call JS itself.
+pub fn call_with<T>(op: Op, req: &[u8], f: impl FnOnce(&[u8]) -> T) -> T {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let n = unsafe { host_call(op as u32, req.as_ptr(), req.len() as u32) } as usize;
+        ANSWER.with(|a| {
+            let mut buf = a.borrow_mut();
+            buf.clear();
+            buf.reserve(n);
+            if n > 0 {
+                unsafe {
+                    host_read(buf.as_mut_ptr());
+                    buf.set_len(n);
+                }
+            }
+            let r = f(&buf);
+            // (an answer of several MB is not kept)
+            if buf.capacity() > 16 << 20 {
+                *buf = Vec::new();
+            }
+            r
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let out = call(op, req);
+        f(&out)
+    }
+}
+
 /// a request: its response's bytes
 pub fn call(op: Op, req: &[u8]) -> Vec<u8> {
     #[cfg(target_arch = "wasm32")]
@@ -92,15 +129,18 @@ pub fn call(op: Op, req: &[u8]) -> Vec<u8> {
 
 /// a request whose response is one value
 pub fn call_val(op: Op, w: &Writer) -> Val {
-    let out = call(op, &w.b);
-    let mut r = Reader::new(&out);
-    r.val(&mut Interner).unwrap_or(Val::Undef)
+    call_with(op, &w.b, |out| {
+        Reader::new(out).val(&mut Interner).unwrap_or(Val::Undef)
+    })
 }
 
 /// a request whose response is a sequence of values
 pub fn call_vals(op: Op, w: &Writer, intern: &mut Interner) -> Vec<Val> {
-    let out = call(op, &w.b);
-    let mut r = Reader::new(&out);
+    call_with(op, &w.b, |out| read_all(out, intern))
+}
+
+fn read_all(out: &[u8], intern: &mut Interner) -> Vec<Val> {
+    let mut r = Reader::new(out);
     let mut v = Vec::new();
     while !r.done() {
         match r.val(intern) {

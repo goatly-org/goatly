@@ -214,7 +214,10 @@ async function run(
       contextValue: { ...variables, ...createGraphQLContext("/page/", deps) },
     })
   return {
-    json: JSON.stringify({ errors: result.errors, data: result.data }),
+    // (BigInts written as "<digits>n": a JSON scalar returns them as they are)
+    json: JSON.stringify({ errors: result.errors, data: result.data }, (_k, v) =>
+      typeof v === "bigint" ? `${v}n` : v,
+    ),
     deps: JSON.stringify([[...deps.nodes].sort(), [...deps.connections].sort()]),
     calls,
   }
@@ -488,5 +491,41 @@ describe("engine: what plugins and callers see", () => {
     const nodeModel = createGraphQLContext("/").nodeModel
     const malformed = { filter: { id: { eq: "p1" } }, sort: { fields: [null] } }
     await expect(nodeModel.findOne({ type: "P", query: malformed })).rejects.toThrow(TypeError)
+  })
+})
+
+describe("engine: nodes the datastore encodes with values only JS holds", () => {
+  it("gives graphql-js' results for Maps, Sets, RegExps, BigInts, Dates and deep values", async () => {
+    freshState()
+    actionsFor("odd", "createSchemaCustomization").createTypes(
+      `type Odd implements Node @dontInfer { n: Int, meta: JSON, when: Date, big: JSON, title: String }`,
+    )
+    const { createNode } = actionsFor("odd")
+    let deep: any = { leaf: 1 }
+    // (deeper than the engine reads: JS sends that node)
+    for (let i = 0; i < 1010; i++) deep = { d: deep }
+    const values: Array<Record<string, unknown>> = [
+      { n: 1, title: "plain", meta: { a: [1, "x", null] }, when: "2020-01-02" },
+      { n: 2, title: "map", meta: new Map([["k", 1]]) },
+      { n: 3, title: "set", meta: new Set([1, 2]) },
+      { n: 4, title: "regexp", meta: /a+b/i },
+      { n: 5, title: "bigint", big: 12345678901234567890n },
+      { n: 6, title: "date", when: new Date("2021-03-04T05:06:07.000Z") },
+      { n: 7, title: "deep", meta: deep },
+    ]
+    for (const [i, v] of values.entries())
+      await createNode({
+        id: `odd${i}`,
+        parent: null,
+        children: [],
+        internal: { type: "Odd", contentDigest: createContentDigest(`odd${i}`) },
+        ...v,
+      })
+    const schema = await buildSchema()
+    const query = `{ allOdd(sort: { n: DESC }) { nodes { id n title when big meta } } one: odd(n: { eq: 2 }) { title } }`
+    const engine = await run("engine", schema, query)
+    const reference = await run("graphql-js", schema, query)
+    expect(engine.json).toBe(reference.json)
+    expect(JSON.parse(engine.json).data.allOdd.nodes).toHaveLength(values.length)
   })
 })

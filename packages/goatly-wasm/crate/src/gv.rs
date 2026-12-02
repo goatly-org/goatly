@@ -19,6 +19,8 @@
 //! | 16 | no value (JSON.stringify writes nothing: the key is left out) |
 //! | 17 + string | a BigInt (its decimal digits) |
 //! | 18 | a large field of a node left out (loaded with all nodes of a type, JS → engine) |
+//! | 19 + string + len + bytes | a node by id, as the datastore encodes it (msgpackr, `msgpackr.rs`; JS → engine) |
+//! | 20 + value | the shared record structures of the raw nodes that follow (JS → engine) |
 
 use crate::fx::Map as HashMap;
 use crate::val::{Handle, Obj, Str, Val};
@@ -43,6 +45,8 @@ pub const JSON: u8 = 15;
 pub const OMIT: u8 = 16;
 pub const BIGINT: u8 = 17;
 pub const COLD: u8 = 18;
+pub const RAW: u8 = 19;
+pub const STRUCTS: u8 = 20;
 
 #[derive(Debug)]
 pub struct Bad;

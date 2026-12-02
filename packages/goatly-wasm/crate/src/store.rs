@@ -30,7 +30,7 @@ struct SetData {
 }
 
 /// nodes loaded by id (slim, not with their type): at most this many bytes (as encoded)
-const LOOSE_BYTES: usize = 64 << 20;
+const LOOSE_BYTES: usize = 16 << 20;
 
 pub struct Store {
     /// the global change tick of the current entry
@@ -91,6 +91,77 @@ pub fn node_of(v: Val, stamp: f64, slim: bool) -> Option<Rc<NodeRec>> {
     }))
 }
 
+/// a node of an answer: decoded, or one JS must send encoded as a value (`msgpackr::Error`)
+pub enum Item {
+    Node(Val),
+    Js(Str),
+}
+
+/// The nodes of an answer from `r` on: values, raw records (decoded here) and structure updates.
+pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
+    let mut out = Vec::new();
+    while !r.done() {
+        match r.b[r.p] {
+            crate::gv::STRUCTS => {
+                r.p += 1;
+                match r.val(&mut Interner) {
+                    Ok(v) => crate::msgpackr::set_structures(&v),
+                    Err(_) => break,
+                }
+            }
+            crate::gv::RAW => {
+                r.p += 1;
+                let (id, bytes) = match (r.string(), r.bytes()) {
+                    (Ok(id), Ok(b)) => (id, b),
+                    _ => break,
+                };
+                match crate::msgpackr::decode_node(bytes, slim) {
+                    Ok(v) => out.push(Item::Node(v)),
+                    Err(_) => out.push(Item::Js(Rc::from(id))),
+                }
+            }
+            _ => match r.val(&mut Interner) {
+                Ok(v) => out.push(Item::Node(v)),
+                Err(_) => break,
+            },
+        }
+    }
+    out
+}
+
+/// a node JS sends as a value (a raw record the decoder can't read: a Map, a cycle, …)
+pub fn load_node_value(id: &[u8], slim: bool) -> (f64, Option<Val>) {
+    let mut w = Writer::new();
+    w.str(id).bool(slim).bool(false);
+    host::call_with(Op::LoadNode, &w.b, |out| {
+        let mut r = crate::gv::Reader::new(out);
+        let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
+        let v = r.val(&mut Interner).ok().filter(|v| !v.is_nil());
+        (stamp, v)
+    })
+}
+
+/// a node by id (raw or as a value, as JS answers), and its type's stamp
+pub fn load_node(id: &[u8], slim: bool) -> (f64, Option<Val>, usize) {
+    let mut w = Writer::new();
+    w.str(id).bool(slim).bool(true);
+    let (stamp, item, len) = host::call_with(Op::LoadNode, &w.b, |out| {
+        let mut r = crate::gv::Reader::new(out);
+        let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
+        (
+            stamp,
+            read_items(&mut r, slim).into_iter().next(),
+            out.len(),
+        )
+    });
+    let v = match item {
+        Some(Item::Node(v)) if !v.is_nil() => Some(v),
+        Some(Item::Js(id)) => load_node_value(&id, slim).1,
+        _ => None,
+    };
+    (stamp, v, len)
+}
+
 fn stamp_of(v: Option<&Val>) -> f64 {
     match v {
         Some(Val::Num(x)) => *x,
@@ -115,6 +186,7 @@ impl Store {
         self.sets.clear();
         self.loose.clear();
         crate::val::clear_whole();
+        crate::msgpackr::clear_structures();
         self.intern = Interner;
     }
 
@@ -152,15 +224,21 @@ impl Store {
         loop {
             let mut w = Writer::new();
             w.str(ty).num(chunk as f64);
-            let mut vals = host::call_vals(Op::LoadType, &w, &mut self.intern).into_iter();
+            let (stamp, done, items) = host::call_with(Op::LoadType, &w.b, |answer| {
+                let mut r = crate::gv::Reader::new(answer);
+                let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
+                let done = !matches!(r.val(&mut Interner), Ok(Val::Bool(false)));
+                (stamp, done, read_items(&mut r, true))
+            });
             if chunk == 0 {
-                loaded_stamp = stamp_of(vals.next().as_ref());
-            } else {
-                vals.next();
+                loaded_stamp = stamp;
             }
-            let done = !matches!(vals.next(), Some(Val::Bool(false)));
-            for v in vals {
-                if let Some(n) = node_of(v, loaded_stamp, true) {
+            for item in items {
+                let v = match item {
+                    Item::Node(v) => Some(v),
+                    Item::Js(id) => load_node_value(&id, true).1,
+                };
+                if let Some(n) = v.and_then(|v| node_of(v, loaded_stamp, true)) {
                     out.push(n);
                 }
             }
@@ -267,15 +345,9 @@ impl Store {
             }
         }
         // (slim: a field it reads that was left out comes from the whole node, see `node_get`)
-        let mut w = Writer::new();
-        w.str(id).bool(true);
-        let out = host::call(Op::LoadNode, &w.b);
-        let mut r = crate::gv::Reader::new(&out);
-        let stamp = stamp_of(r.val(&mut self.intern).ok().as_ref());
-        let rec = r
-            .val(&mut self.intern)
-            .ok()
-            .and_then(|v| node_of(v, stamp, true));
+        let (stamp, v, bytes) = load_node(id, true);
+        let rec = v.and_then(|v| node_of(v, stamp, true));
+        let out_len = bytes;
         if let Some(rec) = &rec {
             self.checked.entry(rec.ty.clone()).or_insert(stamp);
         }
@@ -285,7 +357,7 @@ impl Store {
                 rec: rec.clone(),
                 tick,
             },
-            out.len() + 64,
+            out_len + 64,
         );
         rec
     }

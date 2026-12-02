@@ -1073,6 +1073,58 @@ export class LogFileDataStore implements DataStore {
     }
   }
 
+  // ---- encoded nodes, for the engine -----------------------------------------------------------
+
+  getNodeStructures(): readonly unknown[] {
+    return this.structures
+  }
+
+  /** the data bytes of a pending write (a changed working copy is encoded now) */
+  private pendingData(pending: PendingWrite): Uint8Array {
+    return (pending.data ??= this.encodeWork("", pending.work!, true))
+  }
+
+  getRawNode(id: string): Uint8Array | undefined {
+    if (id == null) return undefined
+    const pending = this.pending.get(id)
+    if (pending) return this.pendingData(pending)
+    const address = this.addresses.get(id)
+    if (address === undefined || address === PENDING) return undefined
+    const offset = offsetOf(address)
+    const window = this.readWindowFor(offset)
+    if (window) return this.dataIn(window.buffer, offset - window.start)
+    const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
+    const buffer = this.readAt(offset, first)
+    const size = recordSizeAt(buffer, 0)
+    if (size > first) this.readRest(offset, first, size)
+    if (size <= READ_WINDOW / 2) this.readEnds[this.readEndAt++ % READ_RUNS] = offset + size
+    return this.dataIn(this.readBuffer, 0)
+  }
+
+  /** the data of the record at `at` of a buffer that holds all of it */
+  private dataIn(buffer: Buffer, at: number): Uint8Array {
+    const start = at + dataStartAt(buffer, at)
+    return buffer.subarray(start, start + buffer.readUInt32LE(at))
+  }
+
+  *iterateRawNodesByType(typeName: string): Generator<[string, Uint8Array]> {
+    this.flush()
+    const ids = this.byType.get(typeName)
+    if (!ids) return
+    for (const id of ids) {
+      const pending = this.pending.get(id)
+      if (pending) {
+        yield [id, this.pendingData(pending)]
+        continue
+      }
+      const address = this.addresses.get(id)
+      if (address === undefined || address === PENDING) continue
+      // (the scan window: records of a type are mostly in file order)
+      const at = this.inWindow(offsetOf(address))
+      yield [id, this.dataIn(this.window, at)]
+    }
+  }
+
   getNodes(): Node[] {
     return [...this.scan()]
   }
