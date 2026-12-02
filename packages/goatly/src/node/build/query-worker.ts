@@ -418,8 +418,8 @@ async function main(data: QueryWorkerData) {
     let guardBudget = measuredAgainst()
     /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: what the
-     * guard knows about the heap follows a budget the adaptive pool changed (a lower one is checked
-     * against at once); the slim nodes follow it, too
+     * guard knows about the heap follows a budget the adaptive pool changed (a lower one applies
+     * with this check); the slim nodes follow it, too
      */
     const checkHeap = () => {
       const now = measuredAgainst()

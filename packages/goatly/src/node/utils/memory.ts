@@ -644,9 +644,10 @@ export function createHeapGuard(options: {
     },
     /**
      * The budget it measures against changed by `factor` (old / new): what it knows about the heap
-     * stays true – a lower budget is checked against at the next batch, and a release that didn't
-     * last is not tried again for it. A budget that is the heap limit is checked at once when it
-     * was lowered by a tenth.
+     * stays true. A lower budget applies from the next batch – what holds a release back still
+     * does: the batches since the last one, the time forced collections took, and what the worker
+     * showed it needs (a release that didn't last is not tried again for a lower budget). A budget
+     * that is the heap limit is checked at once when it was lowered by a tenth.
      */
     rescale(factor: number) {
       if (!(factor > 0) || factor === 1) return
