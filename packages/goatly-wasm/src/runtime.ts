@@ -611,3 +611,211 @@ export function attachData(wd: DataWorkerData, gate?: CallGate) {
 }
 
 export type AttachedData = ReturnType<typeof attachData>
+
+// ---- the work queue (an experiment: crate/src/sched.rs, docs/experiments-wasm-scheduling.md) ----
+
+/** the slots of a seat's record and its layout (crate/src/sched.rs, `rec`) */
+export const SchedRecord = {
+  STOP: 0,
+  STATE: 1,
+  CLAIM_N: 2,
+  LEVEL: 3,
+  UNIT_HEAP: 4,
+  UNIT_BUDGET: 5,
+  TAKES: 6,
+  MISSES: 7,
+  TAKING: 8,
+  CLAIM: 9,
+  CLAIM_MAX: 64,
+  SLOTS: 73,
+} as const
+
+/** what a worker thread needs to run on the queue's memory (structured-cloneable) */
+export interface SchedWorkerData {
+  module: WebAssembly.Module
+  memory: WebAssembly.Memory
+  stackPtr: number
+  stackTop: number
+  tlsPtr: number
+  tlsLen: number
+  tlsBase: number
+}
+
+/** a run's queue and its items, by address (structured-cloneable) */
+export interface SchedRunData {
+  ptr: number
+  /** how many items */
+  items: number
+  /** the address of items + 1 u32 offsets into the items' bytes, and of those bytes */
+  table: number
+  bytes: number
+}
+
+function checkSchedLayout(x: Exports) {
+  const layout: number = x.goatly_sched_layout?.() >>> 0
+  const expected = (SchedRecord.SLOTS << 16) | (SchedRecord.CLAIM << 8) | SchedRecord.CLAIM_MAX
+  if (layout !== expected)
+    throw new Error("goatly-data: this goatly-data.wasm has no work queue this loader knows")
+}
+
+/**
+ * The main thread's side of the work queue: a shared memory of its own (not the node store's: a
+ * worker never allocates here, so it can be terminated at any time), on which each run gets a
+ * queue (`start`) with its items' bytes.
+ */
+export function createSchedHost(options: { module: WebAssembly.Module }) {
+  const mod = options.module
+  const memory = new WebAssembly.Memory({
+    initial: INITIAL_PAGES,
+    maximum: MAXIMUM_PAGES,
+    shared: true,
+  })
+  const x = instantiate(mod, memory, () => [])
+  checkSchedLayout(x)
+  const mem = new Mem(memory)
+  const tlsSize: number = x.__tls_size.value
+  const tlsAlign = Math.max(16, x.__tls_align.value)
+  const alloc = (len: number): number => {
+    const ptr: number = x.goatly_alloc(len) >>> 0
+    if (!ptr) throw new Error("goatly-data: out of shared memory for the work queue")
+    mem.refresh()
+    return ptr
+  }
+  return {
+    memory,
+    /** a stack and a TLS block for one more worker thread */
+    workerData(): SchedWorkerData {
+      const stackPtr = alloc(STACK_BYTES)
+      const tlsLen = tlsSize + tlsAlign
+      const tlsPtr = alloc(tlsLen)
+      mem.u8.fill(0, tlsPtr, tlsPtr + tlsLen)
+      return {
+        module: mod,
+        memory,
+        stackPtr,
+        stackTop: ((stackPtr + STACK_BYTES) & ~15) >>> 0,
+        tlsPtr,
+        tlsLen,
+        tlsBase: ((tlsPtr + tlsAlign - 1) & ~(tlsAlign - 1)) >>> 0,
+      }
+    },
+    /** frees a worker's stack and TLS block, once its thread is gone */
+    releaseWorker(d: SchedWorkerData) {
+      x.goatly_free(d.stackPtr, STACK_BYTES)
+      x.goatly_free(d.tlsPtr, d.tlsLen)
+    },
+    /** a queue of `items` (each item's bytes, as its worker gets them) */
+    start(items: readonly Uint8Array[]) {
+      let total = 0
+      for (const b of items) total += b.length
+      const tableLen = 4 * (items.length + 1)
+      const table = alloc(tableLen)
+      const bytes = alloc(Math.max(1, total))
+      const ptr: number = x.goatly_sched_new(items.length) >>> 0
+      if (!ptr) throw new Error("goatly-data: out of shared memory for the work queue")
+      mem.refresh()
+      let at = 0
+      for (let i = 0; i < items.length; i++) {
+        mem.dv.setUint32(table + 4 * i, at, true)
+        mem.u8.set(items[i]!, bytes + at)
+        at += items[i]!.length
+      }
+      mem.dv.setUint32(table + 4 * items.length, at, true)
+      let seats = 0
+      let freed = false
+      const record = (seat: number): Int32Array => {
+        const at: number = x.goatly_sched_record(ptr, seat) >>> 0
+        if (!at) throw new Error(`goatly-data: no seat ${seat} in the work queue`)
+        return new Int32Array(memory.buffer, at, SchedRecord.SLOTS) as Int32Array
+      }
+      const list = (next: (from: number) => number) => {
+        const found: number[] = []
+        for (let i = next(0); i >= 0; i = next(i + 1)) found.push(i)
+        return found
+      }
+      return {
+        data: { ptr, items: items.length, table, bytes } satisfies SchedRunData,
+        /** a new seat (one per worker thread of the run), undefined: none is left */
+        seat: (): number | undefined => (seats + 1 < 1024 ? ++seats : undefined),
+        record,
+        /** the items of the seat's claim in flight */
+        claim(seat: number): number[] {
+          const r = record(seat)
+          const n = Math.min(Atomics.load(r, SchedRecord.CLAIM_N), SchedRecord.CLAIM_MAX)
+          const claim: number[] = []
+          for (let k = 0; k < n; k++) claim.push(Atomics.load(r, SchedRecord.CLAIM + k))
+          return claim
+        },
+        requeue: (item: number, level: number) => x.goatly_sched_requeue(ptr, item, level),
+        done: (item: number) => x.goatly_sched_done(ptr, item),
+        /** every item the seat holds */
+        held: (seat: number) => list((from) => x.goatly_sched_held(ptr, seat, from)),
+        /** every item nobody holds and that is not done */
+        unowned: () => list((from) => x.goatly_sched_unowned(ptr, from)),
+        setBarrier: (index: number) => x.goatly_sched_set_barrier(ptr, index),
+        setMinRung: (level: number, rung: number) => x.goatly_sched_set_min_rung(ptr, level, rung),
+        /**
+         * stops a seat; false: a take of it was still running (collect what it holds again once
+         * its thread is gone)
+         */
+        stop: (seat: number, stopped = true): boolean =>
+          x.goatly_sched_stop(ptr, seat, stopped ? 1 : 0) !== 0,
+        pending: (): number => x.goatly_sched_pending(ptr) >>> 0,
+        /** frees the queue and its items (after the run's workers are gone) */
+        free() {
+          if (freed) return
+          freed = true
+          x.goatly_sched_free(ptr)
+          x.goatly_free(table, tableLen)
+          x.goatly_free(bytes, Math.max(1, total))
+        },
+      }
+    },
+  }
+}
+
+export type SchedHost = ReturnType<typeof createSchedHost>
+export type SchedRun = ReturnType<SchedHost["start"]>
+
+/** A worker thread's side: instantiates the module on the queue's memory, with its own stack. */
+export function attachSched(wd: SchedWorkerData) {
+  const x = instantiate(wd.module, wd.memory, () => [])
+  x.__stack_pointer.value = wd.stackTop
+  x.__wasm_init_tls(wd.tlsBase)
+  checkSchedLayout(x)
+  const mem = new Mem(wd.memory)
+  return {
+    /** this thread's seat at a run's queue */
+    open(run: SchedRunData, seat: number) {
+      mem.refresh()
+      const at: number = x.goatly_sched_record(run.ptr, seat) >>> 0
+      if (!at) throw new Error(`goatly-data: no seat ${seat} in the work queue`)
+      const record: Int32Array = new Int32Array(wd.memory.buffer, at, SchedRecord.SLOTS)
+      const claim: number[] = []
+      return {
+        record,
+        /**
+         * Takes the next batch – at most `max[level]` items – into `claim` (reused): its attempt
+         * level, -1 when there is nothing to take now
+         */
+        claim,
+        take(rung: number, max: readonly [number, number, number]): number {
+          const taken: number = x.goatly_sched_take(run.ptr, seat, rung, max[0], max[1], max[2])
+          const n = taken & 0xff
+          claim.length = 0
+          for (let k = 0; k < n; k++) claim.push(Atomics.load(record, SchedRecord.CLAIM + k))
+          return n ? taken >>> 8 : -1
+        },
+        /** a copy of an item's bytes */
+        item(i: number): Uint8Array {
+          const from = mem.dv.getUint32(run.table + 4 * i, true)
+          const to = mem.dv.getUint32(run.table + 4 * i + 4, true)
+          return mem.u8.slice(run.bytes + from, run.bytes + to)
+        },
+      }
+    },
+  }
+}
+
+export type AttachedSched = ReturnType<typeof attachSched>
+export type SchedSeat = ReturnType<AttachedSched["open"]>

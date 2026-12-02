@@ -198,3 +198,104 @@ export interface AttachedData {
  * around each call that can take the shared allocator's lock
  */
 export function attachData(wd: DataWorkerData, gate?: CallGate): AttachedData
+
+// ---- the work queue (an experiment: docs/experiments-wasm-scheduling.md) ------------------------
+
+/** the slots of a seat's record (an Int32Array over the queue's memory) and its layout */
+export const SchedRecord: {
+  /** set by the main thread: the seat takes nothing any more */
+  readonly STOP: 0
+  /** what the worker does: 0 idle, 1 queries, 2 renders buffered pages */
+  readonly STATE: 1
+  /** the items of its claim in flight, and that claim's attempt level */
+  readonly CLAIM_N: 2
+  readonly LEVEL: 3
+  /** its heap and budget (MB) when it took the claim */
+  readonly UNIT_HEAP: 4
+  readonly UNIT_BUDGET: 5
+  /** takes that returned items, and compare-and-swaps another worker won */
+  readonly TAKES: 6
+  readonly MISSES: 7
+  /** the worker is inside a take */
+  readonly TAKING: 8
+  readonly CLAIM: 9
+  readonly CLAIM_MAX: 64
+  readonly SLOTS: 73
+}
+
+/** what a worker thread needs to run on the queue's memory (structured-cloneable) */
+export interface SchedWorkerData {
+  module: WebAssembly.Module
+  memory: WebAssembly.Memory
+  stackPtr: number
+  stackTop: number
+  tlsPtr: number
+  tlsLen: number
+  tlsBase: number
+}
+
+/** a run's queue and its items, by address (structured-cloneable) */
+export interface SchedRunData {
+  ptr: number
+  items: number
+  table: number
+  bytes: number
+}
+
+/** the main thread's side of one run's queue */
+export interface SchedRun {
+  data: SchedRunData
+  /** a new seat (one per worker thread of the run, never reused), undefined: none is left */
+  seat(): number | undefined
+  record(seat: number): Int32Array
+  /** the items of the seat's claim in flight */
+  claim(seat: number): number[]
+  /** `item` waits to be built again at the attempt `level` (no live seat holds it) */
+  requeue(item: number, level: number): void
+  done(item: number): void
+  /** every item the seat holds */
+  held(seat: number): number[]
+  /** every item nobody holds and that is not done */
+  unowned(): number[]
+  /** items from this index on are not handed out yet */
+  setBarrier(index: number): void
+  /** the least rung of a worker that may take a level's items */
+  setMinRung(level: number, rung: number): void
+  /** false: a take of the seat was still running (collect what it holds again once its thread is gone) */
+  stop(seat: number, stopped?: boolean): boolean
+  /** items not handed out yet (an estimate while workers take) */
+  pending(): number
+  free(): void
+}
+
+export interface SchedHost {
+  memory: WebAssembly.Memory
+  workerData(): SchedWorkerData
+  releaseWorker(d: SchedWorkerData): void
+  /** a queue of `items` (each item's bytes, as its worker gets them) */
+  start(items: readonly Uint8Array[]): SchedRun
+}
+
+/**
+ * The main thread's side of the work queue: a shared memory of its own, on which each run gets a
+ * queue with its items' bytes.
+ */
+export function createSchedHost(options: { module: WebAssembly.Module }): SchedHost
+
+/** a worker thread's seat at a run's queue */
+export interface SchedSeat {
+  record: Int32Array
+  /** the items of the last `take` */
+  claim: number[]
+  /** takes at most `max[level]` items into `claim`: their attempt level, -1: nothing to take now */
+  take(rung: number, max: readonly [number, number, number]): number
+  /** a copy of an item's bytes */
+  item(i: number): Uint8Array
+}
+
+export interface AttachedSched {
+  open(run: SchedRunData, seat: number): SchedSeat
+}
+
+/** A worker thread's side: instantiates the module on the queue's memory, with its own stack. */
+export function attachSched(wd: SchedWorkerData): AttachedSched

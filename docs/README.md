@@ -38,3 +38,6 @@ Experiments:
 
 - [Datastore engines](experiments-datastores.md): LMDB (removed), RocksDB, Turso, libSQL, LevelDB,
   fjall, libmdbx and DuckDB, measured and not packaged.
+- [Worker and thread logic in Rust + WebAssembly](experiments-wasm-scheduling.md): a shared work
+  queue for the query workers, prototyped and measured against the message protocol, and why the
+  pool's logic stays in TypeScript.

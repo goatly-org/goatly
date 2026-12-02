@@ -8,6 +8,7 @@ import type { RendererDescriptor } from "../renderer"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
 import type { JobInput, JobPlugin } from "../actions/jobs"
+import type { DispatchStats, QueueTuning, SchedRunData, SchedWorkerData } from "./shared-queue"
 
 export interface QueryWorkerData {
   __goatlyQueryWorker: true
@@ -39,6 +40,10 @@ export interface QueryWorkerData {
   control?: SharedArrayBuffer
   /** the WASM data side of the page queries (see wasm-data/host.ts) */
   wasmData?: WasmWorkerOptions
+  /** the shared work queue's memory (an experiment, see shared-queue.ts) */
+  sharedQueue?: SchedWorkerData
+  /** measure the waits for the next batch (GOATLY_DISPATCH_STATS) */
+  dispatchStats?: boolean
 }
 
 export interface WorkerRenderJob {
@@ -123,16 +128,55 @@ export type QueryError = { pagePath: string; message: string }
  * - finish: save the caches
  */
 export type ToWorker =
-  | { type: "query"; id: number; items: WorkItem[] }
+  /** `direct`: sent right after this worker's last reply (GOATLY_DISPATCH_STATS) */
+  | { type: "query"; id: number; items: WorkItem[]; direct?: boolean }
   | { type: "render"; id: number; job: WorkerRenderJob }
-  | { type: "flush"; id: number; paths: string[] }
+  | { type: "flush"; id: number; paths: string[]; direct?: boolean }
   | { type: "finish"; id: number }
+  | QueueMessage
+
+/**
+ * main → worker with the shared work queue (an experiment, see shared-queue.ts): the worker takes
+ * its batches itself and answers no message but "render" and "finish".
+ * - attach: its seat at the run's queue – it starts taking batches
+ * - wake: something changed (pages to build again, its budget, it was stopped): look again
+ */
+export type QueueMessage =
+  | { type: "attach"; run: SchedRunData; seat: number; rung: number; tuning: QueueTuning }
+  | { type: "wake" }
 
 /** main → worker: the reply to a forwarded job (handled at once, not after the message in progress) */
 export type JobReply =
   | { type: "job-done"; jobId: number; result: unknown }
   /** `reported`: by the main thread (a job that ran and failed), else the worker's rejection is */
   | { type: "job-failed"; jobId: number; message: string; stack?: string; reported: boolean }
+
+/** worker → main: the reply to a "query", "render" or "flush" message */
+export interface BatchMessage {
+  type: "batch"
+  id: number
+  /** the pages of this query batch were buffered (not rendered yet) */
+  buffered: boolean
+  /** estimated heap bytes of this batch's results */
+  bytes: number
+  /** estimated heap bytes of all buffered results */
+  bufferedBytes: number
+  /** used heap / heap limit after this message (/ its budget when it has one) */
+  heapRatio: number
+  /** the worker's query and render time so far */
+  timings: WorkerTimings
+  /** the queries that ran (with their dependencies) */
+  queries: QueryRecord[]
+  queryErrors: QueryError[]
+  render: WorkerRenderResult
+  /**
+   * pages left to the main thread because their queries read SitePage nodes this worker doesn't
+   * have (see `createSitePageDeferrals`): neither queried nor rendered
+   */
+  deferred: string[]
+  /** SitePage nodes were read in this worker (so far) */
+  sitePagesRead: boolean
+}
 
 /** messages worker → main */
 export type FromWorker =
@@ -145,32 +189,20 @@ export type FromWorker =
    * worker's own death, its pages are built again
    */
   | { type: "failed"; error: string; oom: boolean }
-  | {
-      type: "batch"
-      id: number
-      /** the pages of this query batch were buffered (not rendered yet) */
-      buffered: boolean
-      /** estimated heap bytes of this batch's results */
-      bytes: number
-      /** estimated heap bytes of all buffered results */
-      bufferedBytes: number
-      /** used heap / heap limit after this message (/ its budget when it has one) */
-      heapRatio: number
-      /** the worker's query and render time so far */
-      timings: WorkerTimings
-      /** the queries that ran (with their dependencies) */
-      queries: QueryRecord[]
-      queryErrors: QueryError[]
-      render: WorkerRenderResult
-      /**
-       * pages left to the main thread because their queries read SitePage nodes this worker doesn't
-       * have (see `createSitePageDeferrals`): neither queried nor rendered
-       */
-      deferred: string[]
-      /** SitePage nodes were read in this worker (so far) */
-      sitePagesRead: boolean
-    }
-  | { type: "finished"; id: number; timings: WorkerTimings }
+  | BatchMessage
+  | { type: "finished"; id: number; timings: WorkerTimings; dispatch?: DispatchStats }
+  /**
+   * the shared work queue: a batch this worker took (`items`: their indices in the run's items)
+   * and queried – and rendered, or keeps for rendering (`buffered`) – or buffered pages it
+   * rendered ("flush")
+   */
+  | (Omit<BatchMessage, "type" | "id"> & {
+      type: "results"
+      kind: "query" | "flush"
+      items: number[]
+    })
+  /** the shared work queue: nothing to take now (`buffered`: pages it keeps for rendering) */
+  | { type: "idle"; buffered: number }
 
 /**
  * Query worker (parallel query running): loads the datastore (e.g. the logfile store's index), runs
@@ -213,6 +245,7 @@ async function main(data: QueryWorkerData) {
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
     const { createWorkClock } = await import("./work-clock")
+    const { SEAT } = await import("./sched-record")
     const { startRenderThread } = await import("./render-thread")
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
@@ -657,7 +690,7 @@ async function main(data: QueryWorkerData) {
       return out
     }
 
-    const reply = (id: number, result: Partial<Extract<FromWorker, { type: "batch" }>> = {}) =>
+    const reply = (id: number, result: Partial<BatchMessage> = {}) =>
       port.postMessage({
         type: "batch",
         id,
@@ -679,59 +712,244 @@ async function main(data: QueryWorkerData) {
       deferred: out.deferred,
     })
 
-    async function handle(msg: ToWorker) {
-      if (msg.type === "query") {
-        const out = queryOutput()
-        const querying = work.begin(timings.query)
-        // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
-        const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
-        try {
-          // the pages the WASM data side answers (a batch per call), before the others
-          const done =
-            wasm && wasmModule ? await runWasm(wasm, wasmModule, msg.items, ran, out) : undefined
-          let next = 0
-          const runNext = async () => {
-            while (next < msg.items.length) {
-              const i = next++
-              if (done?.has(i)) continue
-              const item = msg.items[i]!
-              if (item.resultHash !== undefined) {
-                ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
-                continue
-              }
-              const result = await runQuery(item.page, out)
-              publish()
-              ran[i] = result && { ...result, previous: item.previous }
+    /**
+     * Runs the queries of a batch of pages and renders them – or keeps them for rendering, until
+     * the renderer is set up: what the main thread is told about the batch
+     */
+    async function queryBatch(workItems: WorkItem[]): Promise<Partial<BatchMessage>> {
+      const out = queryOutput()
+      const querying = work.begin(timings.query)
+      // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
+      const ran: Array<Item | undefined> = Array.from({ length: workItems.length })
+      try {
+        // the pages the WASM data side answers (a batch per call), before the others
+        const done =
+          wasm && wasmModule ? await runWasm(wasm, wasmModule, workItems, ran, out) : undefined
+        let next = 0
+        const runNext = async () => {
+          while (next < workItems.length) {
+            const i = next++
+            if (done?.has(i)) continue
+            const item = workItems[i]!
+            if (item.resultHash !== undefined) {
+              ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
+              continue
             }
+            const result = await runQuery(item.page, out)
+            publish()
+            ran[i] = result && { ...result, previous: item.previous }
           }
-          await Promise.all(
-            Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
-          )
-        } finally {
-          // (a batch without a query – pages that are only rendered – is no query time)
-          work.end(querying, out.queries.length > 0 || out.deferred.length > 0)
         }
-        const items = ran.filter((item) => item !== undefined)
-        let bytes = 0
-        for (const item of items) bytes += itemBytes(item)
-        if (job) {
-          readChars = 0
-          const result = await render(items, out)
-          bytes += 2 * readChars
-          checkHeap()
-          reply(msg.id, { bytes, ...outputOf(out), render: result })
-          return
-        }
-        for (const item of items) {
-          // (the page context is part of resultJson: only pages without one need it for rendering)
-          buffered.set(
-            item.page.path,
-            item.resultJson === undefined ? item : { ...item, page: { ...item.page, context: {} } },
-          )
-          bufferedBytes += itemBytes(item)
-        }
+        await Promise.all(
+          Array.from({ length: Math.min(QUERY_CONCURRENCY, workItems.length) }, runNext),
+        )
+      } finally {
+        // (a batch without a query – pages that are only rendered – is no query time)
+        work.end(querying, out.queries.length > 0 || out.deferred.length > 0)
+      }
+      const items = ran.filter((item) => item !== undefined)
+      let bytes = 0
+      for (const item of items) bytes += itemBytes(item)
+      if (job) {
+        readChars = 0
+        const result = await render(items, out)
+        bytes += 2 * readChars
         checkHeap()
-        reply(msg.id, { buffered: true, bytes, ...outputOf(out) })
+        return { bytes, ...outputOf(out), render: result }
+      }
+      for (const item of items) {
+        // (the page context is part of resultJson: only pages without one need it for rendering)
+        buffered.set(
+          item.page.path,
+          item.resultJson === undefined ? item : { ...item, page: { ...item.page, context: {} } },
+        )
+        bufferedBytes += itemBytes(item)
+      }
+      checkHeap()
+      return { buffered: true, bytes, ...outputOf(out) }
+    }
+
+    /** renders these buffered pages (a chunk, not the whole buffer: its results are released) */
+    async function flushPaths(paths: string[]): Promise<Partial<BatchMessage>> {
+      const items: Item[] = []
+      for (const pagePath of paths) {
+        const item = buffered.get(pagePath)
+        if (!item) continue
+        buffered.delete(pagePath)
+        bufferedBytes -= itemBytes(item)
+        items.push(item)
+      }
+      const out = queryOutput()
+      const result = await render(items, out)
+      checkHeap()
+      return { ...outputOf(out), render: result }
+    }
+
+    // ---- GOATLY_DISPATCH_STATS: the waits for the next batch ---------------------------------
+    const dispatch: DispatchStats | undefined = data.dispatchStats
+      ? { batches: 0, waitMs: 0, maxWaitMs: 0 }
+      : undefined
+    /** when the last batch's results were posted */
+    let repliedAt = 0
+    /** the next batch is in hand; `direct`: it came right after the last one */
+    const batchInHand = (direct: boolean | undefined) => {
+      if (!dispatch || !direct || !repliedAt) return
+      const waited = performance.now() - repliedAt
+      dispatch.batches++
+      dispatch.waitMs += waited
+      dispatch.maxWaitMs = Math.max(dispatch.maxWaitMs, waited)
+    }
+
+    // ---- the shared work queue (an experiment, see shared-queue.ts) ---------------------------
+    let sched: import("@goatly/wasm").AttachedSched | undefined
+    let seat: import("@goatly/wasm").SchedSeat | undefined
+    let rung = 0
+    let tuning: QueueTuning | undefined
+    /** the index and attempt level of the pages this worker took and keeps for rendering, by path */
+    const taken = new Map<string, { index: number; level: number }>()
+    /** estimated heap bytes of a page's results (from this worker's batches) */
+    let averageBytes = 4096
+    let sized = 0
+    let stepQueued = false
+    let finishing = false
+    /** this worker posted the results of a batch and takes the next one right away */
+    let chained = false
+    const queueHeapBytes = () => (budget() ?? tuning!.limitMb ?? tuning!.unlimitedHeapMb) * 1048576
+    const results = (kind: "query" | "flush", items: number[], result: Partial<BatchMessage>) => {
+      const { type: _type, id: _id, ...rest } = result
+      port.postMessage({
+        type: "results",
+        kind,
+        items,
+        buffered: false,
+        bytes: 0,
+        bufferedBytes,
+        heapRatio: ratio(),
+        timings,
+        queries: [],
+        queryErrors: [],
+        render: emptyResult(),
+        deferred: [],
+        sitePagesRead: sitePageNodesWereRead(),
+        ...rest,
+      } satisfies FromWorker)
+      repliedAt = performance.now()
+    }
+    const idle = () => {
+      // (a lower budget applies with a heap check, also when there is nothing to build)
+      checkHeap()
+      port.postMessage({ type: "idle", buffered: buffered.size } satisfies FromWorker)
+    }
+    /** the next batch, after the messages that arrived meanwhile (e.g. the render job) */
+    const queueStep = () => {
+      if (stepQueued || !seat) return
+      stepQueued = true
+      queue = queue.then(() => {
+        stepQueued = false
+        return step().catch((e) => {
+          // (handled like the worker's death: the main thread fails the build with the error)
+          port.postMessage({
+            type: "failed",
+            error: (e as Error)?.stack ?? String(e),
+            oom: false,
+          } satisfies FromWorker)
+        })
+      })
+    }
+    /**
+     * The next batch, after a turn of the event loop: a worker that only chained promises here
+     * would never see a message – the render job, a reply to a job, "wake" – while pages are left
+     */
+    const again = () => {
+      setImmediate(() => {
+        chained = true
+        queueStep()
+      })
+    }
+    /** one batch: buffered pages once the renderer is set up, else the next pages of the queue */
+    async function step() {
+      if (!seat || !tuning || finishing) return
+      const direct = chained
+      chained = false
+      const record = seat.record
+      const t = tuning
+      if (job && buffered.size) {
+        const fit = Math.floor((queueHeapBytes() * t.batchShare) / averageBytes)
+        let size = Math.max(1, Math.min(t.flushChunk, fit))
+        // pages built again in batches no larger than their attempt's (the last time alone)
+        const paths: string[] = []
+        const indices: number[] = []
+        for (const pagePath of buffered.keys()) {
+          const meta = taken.get(pagePath)
+          if (!meta) continue
+          const limit = meta.level ? Math.min(size, t.queryBatch[meta.level]!) : size
+          if (paths.length >= limit) break
+          size = limit
+          paths.push(pagePath)
+          indices.push(meta.index)
+        }
+        // (its claim in flight: what the main thread builds again in smaller batches when this
+        // worker runs out of memory now)
+        for (let k = 0; k < indices.length; k++) Atomics.store(record, SEAT.CLAIM + k, indices[k]!)
+        Atomics.store(record, SEAT.CLAIM_N, indices.length)
+        Atomics.store(record, SEAT.STATE, 2)
+        batchInHand(direct)
+        const result = await flushPaths(paths)
+        for (const pagePath of paths) taken.delete(pagePath)
+        results("flush", indices, result)
+        Atomics.store(record, SEAT.STATE, 0)
+        return again()
+      }
+      // before the bundles exist a worker buffers its results: only as many as its heap holds
+      if (!job && (bufferedBytes >= queueHeapBytes() * t.bufferShare || ratio() >= t.heapParkRatio))
+        return idle()
+      const size = (level: number) => {
+        if (!sized) return Math.min(t.firstBatch, t.queryBatch[level]!)
+        const room = job
+          ? queueHeapBytes() * t.batchShare
+          : queueHeapBytes() * t.bufferShare - bufferedBytes
+        return Math.max(1, Math.min(t.queryBatch[level]!, Math.floor(room / averageBytes)))
+      }
+      const level = seat.take(rung, [size(0), size(1), size(2)])
+      if (level < 0) return idle()
+      Atomics.store(record, SEAT.UNIT_HEAP, Math.round(heapUsedMb()))
+      Atomics.store(record, SEAT.UNIT_BUDGET, Math.round(budget() ?? 0))
+      Atomics.store(record, SEAT.STATE, 1)
+      const indices = [...seat.claim]
+      const workItems = indices.map((i) => v8.deserialize(seat!.item(i)) as WorkItem)
+      batchInHand(direct)
+      for (let k = 0; k < indices.length; k++)
+        taken.set(workItems[k]!.page.path, { index: indices[k]!, level })
+      const result = await queryBatch(workItems)
+      // (only the pages it keeps for rendering are looked up again)
+      for (const item of workItems)
+        if (!result.buffered || !buffered.has(item.page.path)) taken.delete(item.page.path)
+      if (indices.length && result.bytes) {
+        const perItem = result.bytes / indices.length
+        averageBytes = sized++ ? 0.7 * averageBytes + 0.3 * perItem : perItem
+      }
+      results("query", indices, result)
+      Atomics.store(record, SEAT.STATE, 0)
+      again()
+    }
+
+    async function handle(msg: ToWorker) {
+      if (msg.type === "attach") {
+        sched ??= (await import("@goatly/wasm")).attachSched(data.sharedQueue!)
+        seat = sched.open(msg.run, msg.seat)
+        rung = msg.rung
+        tuning = msg.tuning
+        return queueStep()
+      }
+      if (msg.type === "wake") {
+        chained = false
+        return queueStep()
+      }
+      if (msg.type === "query") {
+        batchInHand(msg.direct)
+        const result = await queryBatch(msg.items)
+        reply(msg.id, result)
+        repliedAt = performance.now()
         return
       }
       if (msg.type === "render") {
@@ -753,25 +971,19 @@ async function main(data: QueryWorkerData) {
         }
         work.end(setup)
         reply(msg.id)
+        // (the shared work queue: the pages it holds are rendered now, then it takes more)
+        queueStep()
         return
       }
       if (msg.type === "flush") {
-        // a chunk at a time (not the whole buffer): its results are released once rendered
-        const items: Item[] = []
-        for (const pagePath of msg.paths) {
-          const item = buffered.get(pagePath)
-          if (!item) continue
-          buffered.delete(pagePath)
-          bufferedBytes -= itemBytes(item)
-          items.push(item)
-        }
-        const out = queryOutput()
-        const result = await render(items, out)
-        checkHeap()
-        reply(msg.id, { ...outputOf(out), render: result })
+        batchInHand(msg.direct)
+        const result = await flushPaths(msg.paths)
+        reply(msg.id, result)
+        repliedAt = performance.now()
         return
       }
       if (msg.type === "finish") {
+        finishing = true
         // (no more batches: its buffers in the shared memory are freed now)
         wasm?.detach()
         await renderThread?.close()
@@ -790,7 +1002,12 @@ async function main(data: QueryWorkerData) {
             `query worker ${data.workerId} ${guard.releases ? `dropped its caches ${guard.releases} time(s): its heap was full` : "checked its heap"}${budgetText} – ${guard.checks} forced collection(s), ${(guard.forcedMs / 1000).toFixed(3)}s${skipped}`,
           )
         }
-        port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
+        port.postMessage({
+          type: "finished",
+          id: msg.id,
+          timings,
+          ...(dispatch ? { dispatch } : {}),
+        } satisfies FromWorker)
       }
     }
 
@@ -806,6 +1023,13 @@ async function main(data: QueryWorkerData) {
             message: (e as Error)?.message ?? String(e),
             stack: (e as Error)?.stack,
           }
+          // (a message of the shared work queue has no reply: handled like the worker's death)
+          if (msg.type === "attach" || msg.type === "wake")
+            return port.postMessage({
+              type: "failed",
+              error: error.stack ?? error.message,
+              oom: false,
+            } satisfies FromWorker)
           reply(msg.id, { render: { ...emptyResult(), errors: [error] } })
           if (msg.type === "finish")
             port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)

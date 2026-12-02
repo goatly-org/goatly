@@ -42,6 +42,7 @@ import {
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
+import { createSharedQueue, dispatchStatsWanted } from "./shared-queue"
 import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
@@ -578,6 +579,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         })
       let startedWorkers = 0
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
+      // (an experiment, off unless GOATLY_SHARED_QUEUE=1: see shared-queue.ts)
+      let queueHost: ReturnType<typeof createSharedQueue> | undefined
+      const sharedQueue = () => (queueHost ??= createSharedQueue())
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
         // the WASM data side for the pages to query (its store, of the nodes persisted for this
         // run, is built while the workers start)
@@ -633,6 +637,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               heap: workerPlan.heap,
               minFreeMb: workerPlan.perWorkerMb,
               adaptive: adaptive?.pool,
+              sharedQueue: await sharedQueue(),
+              dispatchStats: dispatchStatsWanted(),
               wasm: wasm && {
                 options: () => wasm.workerOptions(),
                 stop: (o) => wasm.stopWorker(o),

@@ -33,23 +33,24 @@ the WASI `fd_write` stub, then traps. JS sees the trap as a `RuntimeError: unrea
 
 ## Files
 
-| File                        | Contents                                                                                                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/abi.rs`                | The exports and their state: the store being built behind a Mutex, the sealed store behind an `AtomicPtr`, and per-thread buffers behind a thread-local `Cell<*mut _>` (no TLS destructors) |
-| `src/store.rs`              | Config, ingest (windowed `pread` in file order, cold-field detection, rows in 4 MiB chunks), row and field access, cold re-reads                                                            |
-| `src/msgpackr.rs`           | The reader of msgpackr records with `NODE_CODEC`, re-encoding into `val.rs`                                                                                                                 |
-| `src/val.rs`                | The store's own value encoding                                                                                                                                                              |
-| `src/ids.rs`                | The id table: UUIDs as 16 bytes, other ids as arena bytes, an open-addressing slot table                                                                                                    |
-| `src/plan.rs`               | The plan IR parser                                                                                                                                                                          |
-| `src/index.rs`              | Plan resolution, sort orders, `eq`/`in` postings, reverse link refs and their dependency sets                                                                                               |
-| `src/exec.rs`               | Page execution: variables, resolution, leaf serialization, JSON, dependencies                                                                                                               |
-| `src/date.rs`               | `parseCanonical`, the compiled English `@dateformat` getters, `toISOString`                                                                                                                 |
-| `src/json.rs`               | `JSON.stringify` string escaping, `Number#toString`, UTF-16 string order                                                                                                                    |
-| `src/io.rs`                 | `pread`: the `env.goatly_pread` import in WASM, a table of std files natively; stops at a short read (a segment's end)                                                                      |
-| `tests/fixtures.rs`         | Parity tests against `tests/fixtures/` (written by JS)                                                                                                                                      |
-| `../src/runtime.ts`         | The JS side of the ABI: instantiation on the shared memory, the host (ingest, seal), attaching a worker, `runBatch`                                                                         |
-| `../src/plan.ts`            | The plan IR's types and `projectionOf`                                                                                                                                                      |
-| `../scripts/build-wasm.mjs` | The WASM build                                                                                                                                                                              |
+| File                        | Contents                                                                                                                                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/abi.rs`                | The exports and their state: the store being built behind a Mutex, the sealed store behind an `AtomicPtr`, and per-thread buffers behind a thread-local `Cell<*mut _>` (no TLS destructors)         |
+| `src/store.rs`              | Config, ingest (windowed `pread` in file order, cold-field detection, rows in 4 MiB chunks), row and field access, cold re-reads                                                                    |
+| `src/msgpackr.rs`           | The reader of msgpackr records with `NODE_CODEC`, re-encoding into `val.rs`                                                                                                                         |
+| `src/val.rs`                | The store's own value encoding                                                                                                                                                                      |
+| `src/ids.rs`                | The id table: UUIDs as 16 bytes, other ids as arena bytes, an open-addressing slot table                                                                                                            |
+| `src/plan.rs`               | The plan IR parser                                                                                                                                                                                  |
+| `src/index.rs`              | Plan resolution, sort orders, `eq`/`in` postings, reverse link refs and their dependency sets                                                                                                       |
+| `src/exec.rs`               | Page execution: variables, resolution, leaf serialization, JSON, dependencies                                                                                                                       |
+| `src/date.rs`               | `parseCanonical`, the compiled English `@dateformat` getters, `toISOString`                                                                                                                         |
+| `src/json.rs`               | `JSON.stringify` string escaping, `Number#toString`, UTF-16 string order                                                                                                                            |
+| `src/sched.rs`              | An experiment (`docs/experiments-wasm-scheduling.md`): the query workers' work queue in a shared memory – who holds which page, claimed with a compare-and-swap; no lock, no allocation in a worker |
+| `src/io.rs`                 | `pread`: the `env.goatly_pread` import in WASM, a table of std files natively; stops at a short read (a segment's end)                                                                              |
+| `tests/fixtures.rs`         | Parity tests against `tests/fixtures/` (written by JS)                                                                                                                                              |
+| `../src/runtime.ts`         | The JS side of the ABI: instantiation on the shared memory, the host (ingest, seal), attaching a worker, `runBatch`                                                                                 |
+| `../src/plan.ts`            | The plan IR's types and `projectionOf`                                                                                                                                                              |
+| `../scripts/build-wasm.mjs` | The WASM build                                                                                                                                                                                      |
 
 ## The ABI
 

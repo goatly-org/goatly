@@ -32,6 +32,7 @@ import type {
   QueryError,
   QueryRecord,
   QueryWorkerData,
+  QueueMessage,
   ToWorker,
   WorkerRenderJob,
   WorkerRenderResult,
@@ -41,6 +42,16 @@ import type {
 } from "./query-worker"
 
 import type { WasmWorkerOptions } from "../wasm-data/host"
+import {
+  addDispatchStats,
+  emptyDispatchStats,
+  startSharedRun,
+  type SchedHost,
+  type SchedRun,
+  type SchedWorkerData,
+} from "./shared-queue"
+import { SEAT } from "./sched-record"
+import { threadCpuMs } from "../utils/memory"
 
 /**
  * The WASM data side's part in the worker lifecycle (see wasm-data/host.ts): each worker's
@@ -214,6 +225,16 @@ interface Slot {
   timings?: WorkerTimings
   /** its options of the WASM data side */
   wasm?: WasmWorkerOptions
+  /** the shared work queue (an experiment, see shared-queue.ts): its stack there */
+  sched?: SchedWorkerData
+  /** its seat at the current run's queue, once it was told (`record`: its record there) */
+  seat?: number
+  record?: Int32Array
+  /** it reported that it has nothing to take, and how many pages it keeps for rendering */
+  idle?: boolean
+  holding?: number
+  /** what waiting for its batches cost it (GOATLY_DISPATCH_STATS) */
+  dispatch?: import("./shared-queue").DispatchStats
 }
 
 interface RunHooks {
@@ -222,6 +243,8 @@ interface RunHooks {
   onDeath(slot: Slot, error: Error, oom: boolean): void
   /** adaptive pool: may a worker that ran out of memory be replaced now */
   admitRespawn?(): boolean
+  /** the worker's thread is gone */
+  onExit?(slot: Slot): void
 }
 
 const pageList = (paths: string[]) =>
@@ -375,6 +398,10 @@ export function createQueryWorkers(
     adaptive?: AdaptivePool
     /** the WASM data side of the page queries: see WasmWorkers */
     wasm?: WasmWorkers
+    /** the shared work queue (an experiment, see shared-queue.ts): workers take their pages there */
+    sharedQueue?: SchedHost
+    /** measure what handing out the pages costs (GOATLY_DISPATCH_STATS) */
+    dispatchStats?: boolean
   },
 ): QueryWorkers {
   const { heap, adaptive } = options
@@ -397,6 +424,8 @@ export function createQueryWorkers(
   let lastReadyAt = 0
   /** stops the adaptive pool's tick of the current run */
   let stopTick: (() => void) | undefined
+  /** the shared work queue: the queues of the runs so far (freed with the workers) */
+  const sharedRuns: SchedRun[] = []
   /** a slot of the first ones is ready, or gone without a replacement */
   const settleStarting = (slot: Slot) => {
     if (initialStarting.delete(slot) && !initialStarting.size && !readyAt)
@@ -462,6 +491,7 @@ export function createQueryWorkers(
       Atomics.store(ctl, WorkerControl.BUDGET, budgetMb)
     }
     const wasm = options.wasm?.options()
+    const sched = options.sharedQueue?.workerData()
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
@@ -471,6 +501,8 @@ export function createQueryWorkers(
         heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
         control,
         wasmData: wasm,
+        sharedQueue: sched,
+        dispatchStats: options.dispatchStats,
         __goatlyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
@@ -492,9 +524,16 @@ export function createQueryWorkers(
       bufferedBytes: 0,
       heapRatio: 0,
       wasm,
+      sched,
     }
     // (before die(): a replacement must not get the shared memory a worker left in a call)
     if (wasm) worker.on("exit", () => options.wasm!.exited(wasm))
+    // (the queue: what the thread still held is built again, its stack is freed)
+    if (sched)
+      worker.on("exit", () => {
+        hooks?.onExit?.(slot)
+        options.sharedQueue!.releaseWorker(sched)
+      })
     worker.on("message", (msg: FromWorker) => {
       // (also a dead worker's: the job runs – its pages run again elsewhere and share it)
       if (msg.type === "job") return runJob(slot, msg)
@@ -619,6 +658,60 @@ export function createQueryWorkers(
         const deferred = new Set<number>()
         let sitePagesRead = false
 
+        // ---- the shared work queue (an experiment, see shared-queue.ts) ------------------------
+        // the workers take their pages themselves: `next` and `requeue` stay unused, the queue
+        // tells who holds what
+        let shared: SchedRun | undefined
+        if (options.sharedQueue) {
+          try {
+            shared = startSharedRun(options.sharedQueue, items)
+            sharedRuns.push(shared)
+            // (until the bundles exist: only the pages whose query has to run – they come first)
+            const cached = items.findIndex((item) => item.resultHash !== undefined)
+            if (cached >= 0) shared.setBarrier(cached)
+          } catch (e) {
+            reporter.verbose(
+              `GOATLY_SHARED_QUEUE: not used for this run (${(e as Error)?.message ?? e})`,
+            )
+          }
+        }
+        /** pages wait in the queue to be built again: the workers are told */
+        let requeued = false
+        const recordOf = (s: Slot) => (s.record ??= shared!.record(s.seat!))
+        /** tells a worker to look at the queue again */
+        const wake = (s: Slot) => {
+          if (s.dead || !s.ready || s.seat === undefined || s.finished) return
+          s.idle = false
+          s.worker.postMessage({ type: "wake" } satisfies ToWorker)
+        }
+        /**
+         * Stops a worker's seat: it takes nothing any more. Returns its claim in flight;
+         * `s.buffered` is then everything else it holds (pages it keeps for rendering, results
+         * that did not arrive here).
+         */
+        const seize = (s: Slot): number[] => {
+          if (!shared || s.seat === undefined) return []
+          shared.stop(s.seat)
+          const held = shared.held(s.seat)
+          const inFlight = new Set(
+            Atomics.load(recordOf(s), SEAT.STATE) !== 0 ? shared.claim(s.seat) : [],
+          )
+          s.buffered = held.filter((i) => !inFlight.has(i))
+          return held.filter((i) => inFlight.has(i))
+        }
+        // GOATLY_DISPATCH_STATS: what handing out the pages costs
+        const stats0 = options.dispatchStats
+          ? {
+              at: performance.now(),
+              cpu: threadCpuMs(),
+              elu: performance.eventLoopUtilization(),
+              handlerMs: 0,
+              messages: 0,
+            }
+          : undefined
+        /** the worker whose reply is being handled (its next batch is sent "directly") */
+        let replying: Slot | undefined
+
         const heapBytes = (s: Slot) => (s.budgetMb ?? s.limitMb ?? UNLIMITED_HEAP_MB) * MB
         const stats: WorkerStats = {
           initial: live().length,
@@ -629,10 +722,33 @@ export function createQueryWorkers(
           shed: 0,
         }
         let ticker: ReturnType<typeof setInterval> | undefined
+        const reportDispatch = () => {
+          if (!stats0) return
+          const sum = emptyDispatchStats()
+          for (const slot of slots) addDispatchStats(sum, slot.dispatch)
+          const cpu = threadCpuMs()
+          const elu = performance.eventLoopUtilization(stats0.elu)
+          const ms = (n: number) => `${n.toFixed(n < 10 ? 2 : 0)} ms`
+          let taking = ""
+          if (shared) {
+            let takes = 0
+            let misses = 0
+            for (const slot of slots) {
+              if (slot.seat === undefined) continue
+              takes += Atomics.load(recordOf(slot), SEAT.TAKES)
+              misses += Atomics.load(recordOf(slot), SEAT.MISSES)
+            }
+            taking = `, ${takes} takes (${misses} items another worker took first)`
+          }
+          reporter.info(
+            `dispatch (${shared ? "shared queue" : "messages"}): ${sum.batches} batches followed another directly, workers waited ${ms(sum.waitMs)} for them in total (${ms(sum.batches ? sum.waitMs / sum.batches : 0)} each, ${ms(sum.maxWaitMs)} at most)${taking}; main thread: ${stats0.messages} worker messages handled in ${ms(stats0.handlerMs)}, ${cpu !== undefined && stats0.cpu !== undefined ? `${ms(cpu - stats0.cpu)} of CPU, ` : ""}event loop ${(100 * elu.utilization).toFixed(0)}% busy over ${ms(performance.now() - stats0.at)}`,
+          )
+        }
         const done = (unfinished: WorkItem[]) => {
           if (settled) return
           settled = true
           if (ticker) clearInterval(ticker)
+          reportDispatch()
           timings.ready = readyAt || lastReadyAt || clock()
           // (workers that died count, too: their time so far came with each reply)
           for (const slot of slots) {
@@ -690,7 +806,12 @@ export function createQueryWorkers(
           while (next < end && allowed(s, next)) batch.push(next++)
           return batch.length ? batch : undefined
         }
-        const post = (s: Slot, kind: Unit["kind"], indices: number[], msg: ToWorker) => {
+        const post = (
+          s: Slot,
+          kind: Unit["kind"],
+          indices: number[],
+          msg: Exclude<ToWorker, QueueMessage>,
+        ) => {
           s.unit = { kind, items: indices, id: msg.id }
           if (s.ctl) {
             s.unit.heapMb = Atomics.load(s.ctl, WorkerControl.HEAP)
@@ -698,8 +819,50 @@ export function createQueryWorkers(
           }
           s.worker.postMessage(msg)
         }
+        /** the shared work queue: a worker gets the render job, its seat and "finish" – no pages */
+        const dispatchShared = (s: Slot, queue: SchedRun) => {
+          if (job && !s.jobSent) {
+            s.jobSent = true
+            s.idle = false
+            return post(s, "render", [], { type: "render", id: messageId++, job })
+          }
+          if (s.seat === undefined) {
+            const seat = queue.seat()
+            if (seat === undefined)
+              return fail(new Error("the shared work queue has no seat left for a query worker"))
+            s.seat = seat
+            s.idle = false
+            if (s.retiring) queue.stop(seat)
+            s.worker.postMessage({
+              type: "attach",
+              run: queue.data,
+              seat,
+              rung: s.rung,
+              tuning: {
+                queryBatch: [QUERY_BATCH[0]!, QUERY_BATCH[1]!, QUERY_BATCH[2]!],
+                firstBatch: FIRST_BATCH,
+                flushChunk: FLUSH_CHUNK,
+                bufferShare: BUFFER_SHARE,
+                batchShare: BATCH_SHARE,
+                heapParkRatio: HEAP_PARK_RATIO,
+                limitMb: s.limitMb,
+                unlimitedHeapMb: UNLIMITED_HEAP_MB,
+              },
+            } satisfies ToWorker)
+            return
+          }
+          // retiring: it takes no more pages – once it rendered what it holds it saves its caches
+          if (s.retiring) {
+            if (s.idle && !s.holding) post(s, "finish", [], { type: "finish", id: messageId++ })
+            return
+          }
+          // other workers' pages may still come back (when one of them dies)
+          if (remaining > 0 || !job) return
+          post(s, "finish", [], { type: "finish", id: messageId++ })
+        }
         const dispatch = (s: Slot) => {
           if (settled || s.dead || !s.ready || s.unit || s.finished) return
+          if (shared) return dispatchShared(s, shared)
           const id = messageId++
           // retiring: no more pages – it renders what it holds (once the bundles exist), then stops
           if (s.retiring) {
@@ -723,7 +886,12 @@ export function createQueryWorkers(
             }
             const chunk = s.buffered.splice(0, n)
             const paths = chunk.map((i) => items[i]!.page.path)
-            return post(s, "flush", chunk, { type: "flush", id, paths })
+            return post(s, "flush", chunk, {
+              type: "flush",
+              id,
+              paths,
+              ...(replying === s ? { direct: true } : {}),
+            })
           }
           // before the bundles exist a worker buffers its results: only as many as its heap holds
           if (
@@ -737,13 +905,23 @@ export function createQueryWorkers(
               type: "query",
               id,
               items: batch.map((i) => items[i]!),
+              ...(replying === s ? { direct: true } : {}),
             })
           // other workers' pages may still come back (when one of them dies)
           if (remaining > 0 || !job) return
           post(s, "finish", [], { type: "finish", id })
         }
         const dispatchAll = () => {
+          if (shared) {
+            // (pages built again wait for a worker of their rung while one is alive)
+            for (let level = 1; level < QUERY_BATCH.length; level++)
+              shared.setMinRung(level, live().some((o) => o.rung >= level) ? level : 0)
+          }
           for (const s of slots) dispatch(s)
+          if (shared && requeued) {
+            requeued = false
+            for (const s of slots) wake(s)
+          }
         }
         /** (adaptive pool) pages are left: one worker that isn't retiring builds them */
         const keepOneWorking = () => {
@@ -758,11 +936,16 @@ export function createQueryWorkers(
               : b,
           )
           keep.retiring = false
+          if (shared && keep.seat !== undefined) {
+            shared.stop(keep.seat, false)
+            wake(keep)
+          }
         }
         /** used heap / budget: published by the worker (adaptive pool), else from its last reply */
         const heapRatioOf = (s: Slot) =>
           s.ctl ? (Atomics.load(s.ctl, WorkerControl.HEAP) * MB) / heapBytes(s) : s.heapRatio
         const complete = (indices: number[], r: WorkerRenderResult) => {
+          if (shared) for (const i of indices) shared.done(i)
           remaining -= indices.length
           render.rendered += r.rendered
           render.skipped += r.skipped
@@ -790,6 +973,13 @@ export function createQueryWorkers(
         }
         /** items no worker built (no worker is left) */
         const leftovers = () => {
+          if (shared) {
+            // (also what a stopped worker took since its pages were collected)
+            for (const s of slots) releaseSeat(s)
+            const left = shared.unowned()
+            forget(left)
+            return left.map((i) => items[i]!)
+          }
           const rest = requeue.flatMap((queue) => queue.splice(0))
           while (next < items.length) rest.push(next++)
           forget(rest)
@@ -801,15 +991,21 @@ export function createQueryWorkers(
          * (`counted`: the try counts – tried again in smaller batches, a page failing alone on its
          * last try fails the build), the buffered ones are not. Returns that failure, if any.
          */
+        /** queues an item to be built again, at its attempt's level */
+        const again = (i: number) => {
+          if (!shared) return void requeue[attempt[i]!]!.push(i)
+          shared.requeue(i, attempt[i]!)
+          requeued = true
+        }
         const requeueHeld = (s: Slot, suspects: number[], counted: boolean, ranOut = true) => {
           const others = s.buffered
           s.buffered = []
           forget(others)
           forget(suspects)
-          for (const i of others) requeue[attempt[i]!]!.push(i)
+          for (const i of others) again(i)
           for (const i of suspects) {
             if (!counted) {
-              requeue[attempt[i]!]!.push(i)
+              again(i)
               continue
             }
             const limits = tried.get(i) ?? []
@@ -828,9 +1024,20 @@ export function createQueryWorkers(
                 )
               }
             }
-            requeue[attempt[i]!]!.push(i)
+            again(i)
           }
           return undefined
+        }
+        /**
+         * The shared work queue: everything a worker's seat holds is built again (no try of
+         * theirs) – of a worker that stops, or whose thread is gone. Returns how many pages.
+         */
+        const releaseSeat = (s: Slot) => {
+          if (!shared || s.seat === undefined) return 0
+          const claim = seize(s)
+          const held = s.buffered.length + claim.length
+          if (held) requeueHeld(s, claim, false, false)
+          return held
         }
 
         // ---- adaptive pool: the governor's tick ------------------------------------------------
@@ -843,14 +1050,31 @@ export function createQueryWorkers(
           const first = queriedHistory[0]
           return first && now > first[0] ? ((queriedTotal - first[1]) * 1000) / (now - first[0]) : 0
         }
-        const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
+        const pending = () =>
+          shared
+            ? shared.pending()
+            : items.length - next + requeue.reduce((n, q) => n + q.length, 0)
+        /** a worker's message in flight – with the shared work queue: the batch it took */
+        const unitOf = (s: Slot): Unit | undefined => {
+          if (s.unit || !shared || s.seat === undefined) return s.unit
+          const record = recordOf(s)
+          const state = Atomics.load(record, SEAT.STATE)
+          if (!state) return undefined
+          return {
+            kind: state === 2 ? "flush" : "query",
+            items: shared.claim(s.seat),
+            id: -1,
+            heapMb: Atomics.load(record, SEAT.UNIT_HEAP),
+            budgetMb: Atomics.load(record, SEAT.UNIT_BUDGET) || s.budgetMb,
+          }
+        }
         const view = (s: Slot): WorkerView => {
           // (with its private WASM memory: the WASM data side's buffers)
           const wasmMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.WASM) : 0
           const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) + wasmMb : 0
           // (its heap after its last heap check, with its WASM memory too)
           const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
-          const unit = s.unit
+          const unit = unitOf(s)
           return {
             id: s.id,
             starting: !s.ready,
@@ -888,9 +1112,13 @@ export function createQueryWorkers(
           const unit = s.unit
           s.unit = undefined
           s.dead = true
+          const claim = seize(s)
           void stop(s)
-          const suspects =
-            unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
+          const suspects = shared
+            ? claim
+            : unit && (unit.kind === "query" || unit.kind === "flush")
+              ? unit.items
+              : []
           const held = s.buffered.length + suspects.length
           const failure = requeueHeld(s, suspects, own, false)
           stats.shed++
@@ -926,6 +1154,10 @@ export function createQueryWorkers(
             const s = byId.get(id)
             if (!s || s.dead) continue
             s.retiring = true
+            if (shared && s.seat !== undefined) {
+              shared.stop(s.seat)
+              wake(s)
+            }
             // (still starting: it holds nothing)
             if (!s.ready) {
               s.dead = true
@@ -936,8 +1168,9 @@ export function createQueryWorkers(
           }
           for (const id of d.ping) {
             const s = byId.get(id)
-            if (s && !s.dead && s.ready && !s.unit && !s.finished)
-              post(s, "query", [], { type: "query", id: messageId++, items: [] })
+            if (!s || s.dead || !s.ready || s.unit || s.finished) continue
+            if (shared) wake(s)
+            else post(s, "query", [], { type: "query", id: messageId++, items: [] })
           }
           if (d.spawn) {
             // (the rung of the pages that wait for a retry, one worker at the highest at a time)
@@ -1022,20 +1255,38 @@ export function createQueryWorkers(
                 )
             : undefined,
           onMessage(s, msg) {
-            // (only replies to the message in flight: plugins may use the port, too)
-            if ((msg.type !== "batch" && msg.type !== "finished") || msg.id !== s.unit?.id) return
-            const unit = s.unit
+            // the shared work queue: a worker has nothing to take now
+            if (msg.type === "idle") {
+              if (!shared) return
+              s.idle = true
+              s.holding = msg.buffered
+              return dispatch(s)
+            }
+            let unit: Unit
+            if (msg.type === "results") {
+              // the shared work queue: a batch the worker took itself
+              if (!shared) return
+              unit = { kind: msg.kind, items: msg.items, id: -1 }
+              s.idle = false
+              s.timings = msg.timings
+            } else {
+              // (only replies to the message in flight: plugins may use the port, too)
+              if ((msg.type !== "batch" && msg.type !== "finished") || msg.id !== s.unit?.id) return
+              unit = s.unit
+            }
             // a "finish" that failed reports the error, then "finished"
             if (unit.kind === "finish" && msg.type === "batch") {
               render.errors.push(...msg.render.errors)
               return
             }
-            s.unit = undefined
+            if (msg.type !== "results") s.unit = undefined
             s.timings = msg.timings
             if (msg.type === "finished") {
               s.finished = true
+              s.dispatch = msg.dispatch
               if (s.retiring && remaining > 0) {
                 // (its caches are saved: it stops, the others build the rest)
+                releaseSeat(s)
                 s.dead = true
                 void stop(s)
                 stats.retired++
@@ -1083,8 +1334,15 @@ export function createQueryWorkers(
               if (msg.buffered) {
                 s.buffered.push(...unit.items.filter((i) => !deferred.has(i)))
                 remaining -= deferredHere.length
+                if (shared) for (const i of deferredHere) shared.done(i)
               } else complete(unit.items, msg.render)
-            } else if (unit.kind === "flush") complete(unit.items, msg.render)
+            } else if (unit.kind === "flush") {
+              if (shared) {
+                const rendered = new Set(unit.items)
+                s.buffered = s.buffered.filter((i) => !rendered.has(i))
+              }
+              complete(unit.items, msg.render)
+            }
             // the renderer could not be set up (its pages fail to render: the build fails)
             else render.errors.push(...msg.render.errors)
             if (remaining === 0) dispatchAll()
@@ -1103,13 +1361,18 @@ export function createQueryWorkers(
                 maybeDone()
                 return dispatchAll()
               }
+              releaseSeat(s)
               // (a retiring worker: the others – or the main thread – build the rest)
               keepOneWorking()
               if (!live().length) return done(leftovers())
               return dispatchAll()
             }
-            const suspects =
-              unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
+            const claim = seize(s)
+            const suspects = shared
+              ? claim
+              : unit && (unit.kind === "query" || unit.kind === "flush")
+                ? unit.items
+                : []
             if (!oom) {
               const paths = suspects.map((i) => items[i]!.page.path)
               if (paths.length) error.message += ` (while building ${pageList(paths)})`
@@ -1144,6 +1407,29 @@ export function createQueryWorkers(
             if (!live().length) return done(leftovers())
             dispatchAll()
           },
+          onExit(s) {
+            // the shared work queue: what its thread took after its pages were collected
+            if (settled || !s.dead) return
+            const held = releaseSeat(s)
+            if (!held) return
+            reporter.verbose(`a stopped query worker had taken ${held} more page(s): built again`)
+            if (!live().length) return done(leftovers())
+            dispatchAll()
+          },
+        }
+        if (stats0) {
+          const { onMessage } = hooks
+          hooks.onMessage = (s, msg) => {
+            const t = performance.now()
+            replying = msg.type === "batch" ? s : undefined
+            try {
+              onMessage(s, msg)
+            } finally {
+              replying = undefined
+              stats0.messages++
+              stats0.handlerMs += performance.now() - t
+            }
+          }
         }
 
         if (fatal) return fail(fatal)
@@ -1155,6 +1441,8 @@ export function createQueryWorkers(
         }
         renderJob.then((j) => {
           job = j
+          // (the pages that are only rendered are handed out now)
+          shared?.setBarrier(items.length)
           timings.renderJob = clock()
           dispatchAll()
         }, fail)
@@ -1167,6 +1455,8 @@ export function createQueryWorkers(
       stopTick?.()
       hooks = undefined
       await Promise.all(slots.map(stop))
+      // (the queues of the runs, once no thread reads them)
+      for (const run of sharedRuns.splice(0)) run.free()
     },
   }
 }

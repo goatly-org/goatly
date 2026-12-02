@@ -56,6 +56,25 @@ A result with `status: 0` carries the bytes `JSON.stringify` writes for the quer
 page's dependencies as goatly records them. A page with `status: 1` (a fallback, `reason`
 says why) runs in JS.
 
+### The work queue (an experiment)
+
+`createSchedHost` and `attachSched` are an experiment
+([docs/experiments-wasm-scheduling.md](../../docs/experiments-wasm-scheduling.md)), used by goatly
+only with `GOATLY_SHARED_QUEUE=1`: the query workers' work queue in a shared memory of its own
+(`crate/src/sched.rs`). They are not a stable API.
+
+```ts
+const sched = createSchedHost({ module: loadDataModule()! })
+const run = sched.start(items) // each item's bytes, as its worker decodes them
+// a worker thread: its seat (one per thread and run, never reused)
+const seat = attachSched(sched.workerData()).open(run.data, run.seat()!)
+while (seat.take(rung, [50, 10, 1]) >= 0) for (const i of seat.claim) build(seat.item(i))
+// the main thread: a page is built; or a worker is gone and its pages are built again
+run.done(i)
+run.stop(seatNumber)
+for (const i of run.held(seatNumber)) run.requeue(i, attemptLevel)
+```
+
 ## Build
 
 ```bash

@@ -100,6 +100,16 @@ function loadRuntime(env: NodeJS.ProcessEnv): Promise<Runtime> {
   return runtime
 }
 
+/**
+ * The package and its compiled module for another use than the page queries (the work queue
+ * experiment, build/shared-queue.ts), or why they are not available
+ */
+export async function loadWasmRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ lib: Lib; module: WebAssembly.Module } | { unavailable: string }> {
+  return loadRuntime(env)
+}
+
 function unavailable(runtime: Extract<Runtime, { unavailable: string }>) {
   const message = `Page queries run in JS: ${runtime.unavailable}`
   // (a missing module once per process: every build would say the same)

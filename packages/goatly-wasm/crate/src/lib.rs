@@ -20,6 +20,7 @@ pub mod io;
 pub mod json;
 pub mod msgpackr;
 pub mod plan;
+pub mod sched;
 pub mod store;
 pub mod val;
 

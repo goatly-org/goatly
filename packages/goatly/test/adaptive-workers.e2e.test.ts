@@ -73,9 +73,16 @@ afterAll(() => {
   for (const dir of sites) removeSite(dir)
 })
 
+/**
+ * kept in the builds' environment: `GOATLY_SHARED_QUEUE=1 pnpm vitest run <this file>` runs these
+ * tests with the shared work queue (an experiment, docs/experiments-wasm-scheduling.md)
+ */
+const SHARED_QUEUE = "GOATLY_SHARED_QUEUE"
+
 function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith("GOATLY_")) delete env[key]
+  for (const key of Object.keys(env))
+    if (key.startsWith("GOATLY_") && key !== SHARED_QUEUE) delete env[key]
   delete env.NODE_OPTIONS
   return env
 }
