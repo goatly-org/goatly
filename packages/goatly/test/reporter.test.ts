@@ -403,6 +403,8 @@ describe("timing breakdown", () => {
     const totals = clock.totals()
     expect(totals).toEqual({
       bootstrap: 50,
+      sourcing: 0,
+      createPages: 0,
       staticQueries: 0,
       queryWorkers: 0,
       pageQueries: 20,
@@ -414,6 +416,26 @@ describe("timing breakdown", () => {
     expect(Object.values(totals).reduce((a, b) => a + b, 0)).toBe(110)
     expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
     expect(clock.segments().find((s) => s.key === "render")!.spans).toEqual([[70, 100]])
+  })
+
+  it("splits the bootstrap around its sourcing and createPages phases", () => {
+    const clock = new SegmentClock(0)
+    clock.until("bootstrap", 10)
+    clock.until("sourcing", 40)
+    clock.until("bootstrap", 45)
+    clock.until("createPages", 60)
+    clock.until("bootstrap", 70)
+    const spans = Object.fromEntries(clock.segments().map((s) => [s.key, s.spans]))
+    expect(spans).toMatchObject({
+      bootstrap: [
+        [0, 10],
+        [40, 45],
+        [60, 70],
+      ],
+      sourcing: [[10, 40]],
+      createPages: [[45, 60]],
+    })
+    expect(clock.totals()).toMatchObject({ bootstrap: 25, sourcing: 30, createPages: 15 })
   })
 
   it("lets a segment begin alongside the previous one", () => {

@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
+import { performance } from "node:perf_hooks"
 import { isMainThread } from "node:worker_threads"
 import { compatEnv } from "./utils/env"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
@@ -64,7 +65,19 @@ export interface BootstrapOptions {
 export interface BootstrapResult {
   queries: CompiledQueries
   cacheRestored: boolean
+  /**
+   * when the timed phases of the bootstrap ran ([start, end] in `performance.now()` ms; missing
+   * when a phase did not run): for the build's timing breakdown
+   */
+  phases: Partial<Record<BootstrapPhase, [number, number]>>
 }
+
+/**
+ * the phases of the bootstrap that the build's timing breakdown shows on their own: sourcing
+ * (sourceNodes with the nodes it creates, and the stale node GC) and creating pages (createPages
+ * and createPagesStatefully)
+ */
+export type BootstrapPhase = "sourcing" | "createPages"
 
 const GOATLY_VERSION = "0.1.1"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
@@ -532,8 +545,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
   activity.end()
 
+  const phases: BootstrapResult["phases"] = {}
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
+  const tSourcing = performance.now()
   await apiRunnerNode("sourceNodes", {
     traceId: "initial-sourceNodes",
     waitForCascadingActions: true,
@@ -541,6 +556,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   })
   await waitForCascade("initial-sourceNodes")
   deleteStaleNodes()
+  phases.sourcing = [tSourcing, performance.now()]
   activity.setStatus(`${ds.countNodes()} nodes`)
   activity.end()
 
@@ -561,6 +577,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (!options.skipPages) {
     activity = reporter.activityTimer("createPages")
     activity.start()
+    const tCreatePages = performance.now()
     await apiRunnerNode("createPages", {
       graphql: graphqlForApis,
       traceId: "initial-createPages",
@@ -578,6 +595,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     await waitForCascade("initial-createPagesStatefully")
     await waitForCascade()
     deleteOrphanSitePages()
+    phases.createPages = [tCreatePages, performance.now()]
     activity.setStatus(`${store.getState().pages.size} pages`)
     activity.end()
     reportNotFoundPages()
@@ -591,7 +609,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   await apiRunnerNode("onPostBootstrap", {})
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
-  return { queries, cacheRestored }
+  return { queries, cacheRestored, phases }
 }
 
 /**

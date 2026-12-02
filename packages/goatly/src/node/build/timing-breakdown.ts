@@ -13,7 +13,10 @@ const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 
  * (bundling while the page queries run) only counts where the build waits for it.
  */
 export const BUILD_SEGMENTS = [
+  // (the rest of the bootstrap: config, plugins, cache, schema, query extraction)
   { key: "bootstrap", label: "bootstrap" },
+  { key: "sourcing", label: "source and transform nodes" },
+  { key: "createPages", label: "createPages" },
   { key: "staticQueries", label: "run static queries" },
   { key: "queryWorkers", label: "start query workers" },
   { key: "pageQueries", label: "run page queries" },

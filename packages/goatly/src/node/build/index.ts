@@ -173,13 +173,21 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   configureBuildHeap()
-  await bootstrap({
+  const { phases } = await bootstrap({
     directory: options.directory,
     command: "build",
     prefixPaths: options.prefixPaths,
     verbose: options.verbose,
   })
   timings.bootstrap = performance.now() - t0
+  // (the bootstrap's own segment around its sourcing and createPages phases)
+  for (const phase of ["sourcing", "createPages"] as const) {
+    const span = phases[phase]
+    if (!span) continue
+    segments.until("bootstrap", span[0])
+    segments.until(phase, span[1])
+    timings[phase] = span[1] - span[0]
+  }
   segments.until("bootstrap")
   // (the slim nodes of createPages' queries serve the page queries, unless workers run them)
   clearQueryEngineCaches({ keepSlimNodes: true })
