@@ -579,7 +579,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         })
       let startedWorkers = 0
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
-      // (an experiment, off unless GOATLY_SHARED_QUEUE=1: see shared-queue.ts)
+      // (the workers' shared work queue, one memory per build: see shared-queue.ts)
       let queueHost: ReturnType<typeof createSharedQueue> | undefined
       const sharedQueue = () => (queueHost ??= createSharedQueue())
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {

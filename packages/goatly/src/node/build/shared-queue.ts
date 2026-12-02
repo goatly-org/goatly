@@ -1,9 +1,11 @@
 /**
- * An experiment (docs/experiments-wasm-scheduling.md), off unless GOATLY_SHARED_QUEUE=1: the query
- * workers' work queue in a shared WebAssembly memory (the crate of @goatly/wasm, sched.rs).
- * Workers take their batches themselves instead of one message round trip per batch through the
- * main thread (build/query-workers.ts, build/query-worker.ts); the main thread still gets every
- * batch's results by message, and reads from the shared memory what a worker held when it is gone.
+ * The query workers' work queue in a shared WebAssembly memory (the crate of @goatly/wasm,
+ * sched.rs; docs/experiments-wasm-scheduling.md), used by every build with query workers – there is
+ * no switch. Workers take their batches themselves instead of one message round trip per batch
+ * through the main thread (build/query-workers.ts, build/query-worker.ts); the main thread still
+ * gets every batch's results by message, and reads from the shared memory what a worker held when
+ * it is gone. Only where goatly-data.wasm can't be loaded (not built, no shared WebAssembly
+ * memory) the workers get their pages by message.
  *
  * GOATLY_DISPATCH_STATS=1 measures both ways alike: how long workers waited for their next batch,
  * and what the pool cost the main thread.
@@ -21,30 +23,28 @@ const on = (value: string | undefined) => {
   return v === "1" || v === "true" || v === "on"
 }
 
-export const sharedQueueWanted = (env: NodeJS.ProcessEnv = process.env) =>
-  on(env.GOATLY_SHARED_QUEUE)
 export const dispatchStatsWanted = (env: NodeJS.ProcessEnv = process.env) =>
   on(env.GOATLY_DISPATCH_STATS)
 
-/** the queue's memory of a build, when it is wanted and goatly-data.wasm can be loaded */
+/** the queue's memory of a build, when goatly-data.wasm can be loaded */
 export async function createSharedQueue(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<SchedHost | undefined> {
-  if (!sharedQueueWanted(env)) return undefined
   const runtime = await loadWasmRuntime(env)
   if ("unavailable" in runtime) {
-    reporter.warn(
-      `GOATLY_SHARED_QUEUE: not used, the query workers get their pages by message: ${runtime.unavailable}`,
+    // (a missing module is warned about once, by the page queries' side: wasm-data/host.ts)
+    reporter.verbose(
+      `the query workers get their pages by message, not from a shared queue: ${runtime.unavailable}`,
     )
     return undefined
   }
   try {
     const host = runtime.lib.createSchedHost({ module: runtime.module })
-    reporter.verbose("query workers take their pages from a shared queue (GOATLY_SHARED_QUEUE)")
+    reporter.verbose("query workers take their pages from a shared queue")
     return host
   } catch (e) {
     reporter.warn(
-      `GOATLY_SHARED_QUEUE: not used, the query workers get their pages by message: ${(e as Error)?.message ?? e}`,
+      `The query workers get their pages by message, not from a shared queue: ${(e as Error)?.message ?? e}`,
     )
     return undefined
   }

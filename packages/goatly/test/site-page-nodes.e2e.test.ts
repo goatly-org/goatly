@@ -9,12 +9,6 @@ import { slash } from "../src/node/utils/paths"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
 /**
- * kept in the builds' environment: `GOATLY_SHARED_QUEUE=1 pnpm vitest run <this file>` runs these
- * tests with the shared work queue (an experiment, docs/experiments-wasm-scheduling.md)
- */
-const SHARED_QUEUE = "GOATLY_SHARED_QUEUE"
-
-/**
  * SitePage nodes created once something reads them (see src/node/site-page-nodes.ts), in real
  * builds with query workers. A small site whose reads of SitePage nodes are controlled by env vars
  * of the build, so one site serves every test:
@@ -140,8 +134,7 @@ afterAll(() => {
 function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
   for (const key of Object.keys(env))
-    if ((key.startsWith("GOATLY_") && key !== SHARED_QUEUE) || key.startsWith("SP_"))
-      delete env[key]
+    if (key.startsWith("GOATLY_") || key.startsWith("SP_")) delete env[key]
   delete env.NODE_OPTIONS
   return env
 }

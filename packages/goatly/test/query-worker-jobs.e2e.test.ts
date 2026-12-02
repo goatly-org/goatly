@@ -105,16 +105,9 @@ function createSite(overrides: Record<string, string | null> = {}): string {
   return dir
 }
 
-/**
- * kept in the builds' environment: `GOATLY_SHARED_QUEUE=1 pnpm vitest run <this file>` runs these
- * tests with the shared work queue (an experiment, docs/experiments-wasm-scheduling.md)
- */
-const SHARED_QUEUE = "GOATLY_SHARED_QUEUE"
-
 function build(dir: string): string {
   const env = { ...process.env }
-  for (const key of Object.keys(env))
-    if (key.startsWith("GOATLY_") && key !== SHARED_QUEUE) delete env[key]
+  for (const key of Object.keys(env)) if (key.startsWith("GOATLY_")) delete env[key]
   return execFileSync(process.execPath, [bin, "build"], {
     cwd: dir,
     encoding: "utf8",

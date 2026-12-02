@@ -9,7 +9,8 @@ import { SEAT } from "../src/node/build/sched-record"
 /**
  * The shared work queue of the query workers (an experiment, docs/experiments-wasm-scheduling.md):
  * @goatly/wasm's loader of crate/src/sched.rs, with real worker threads on one shared memory. The
- * builds that use it are the e2e tests of the query workers, run with GOATLY_SHARED_QUEUE=1.
+ * builds that use it are the e2e tests of the query workers: every build with workers takes its
+ * pages from the queue.
  */
 
 const wasmPkg = path.resolve(import.meta.dirname, "../../goatly-wasm")

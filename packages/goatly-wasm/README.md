@@ -60,7 +60,7 @@ says why) runs in JS.
 
 `createSchedHost` and `attachSched` are an experiment
 ([docs/experiments-wasm-scheduling.md](../../docs/experiments-wasm-scheduling.md)), used by goatly
-only with `GOATLY_SHARED_QUEUE=1`: the query workers' work queue in a shared memory of its own
+for every build with query workers: their work queue in a shared memory of its own
 (`crate/src/sched.rs`). They are not a stable API.
 
 ```ts

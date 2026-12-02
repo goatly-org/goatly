@@ -671,7 +671,7 @@ export function createQueryWorkers(
             if (cached >= 0) shared.setBarrier(cached)
           } catch (e) {
             reporter.verbose(
-              `GOATLY_SHARED_QUEUE: not used for this run (${(e as Error)?.message ?? e})`,
+              `the shared work queue is not used for this run (${(e as Error)?.message ?? e})`,
             )
           }
         }

@@ -17,6 +17,12 @@ data out of the workers' V8 heaps, by running more page queries there.
 | 2. Decision logic (governor, heap guard) in Rust | Timed as it is; not ported                                    | 2.6 µs per governor step, 4 times a second; 39 ns per heap check                                                    | Don't move: nothing to gain, and goatly has to run without the module anyway |
 | 3. Per-worker query data out of the V8 heaps     | Measured on the benchmark site; estimated; nothing prototyped | Queries in WASM instead of JS: step 4.4–4.7 s instead of 5.9–7.0 s, peak RSS 0.82 GB instead of 1.36 GB (3 workers) | Go on here: more queries in WASM – see the estimate                          |
 
+**On this branch the shared work queue is always on.** Every build with query workers takes its
+pages from the queue; there is no switch. The message protocol is left only for builds that can't
+load `goatly-data.wasm` (not built, or no shared WebAssembly memory). The measurements below were
+taken on the branch `claude/wasm-worker-scheduling-experiment`, where `GOATLY_SHARED_QUEUE=1`
+selected the queue and messages were the default – that is where the two can be compared.
+
 ## Contents
 
 - [What limits the design](#what-limits-the-design)
@@ -46,7 +52,8 @@ Today the main thread hands out the pages: one message per batch to a worker, on
 that reply the next batch (`build/query-workers.ts`). It always knows which pages a worker holds,
 because it sent them.
 
-With `GOATLY_SHARED_QUEUE=1` the workers take their batches themselves:
+With the queue (when it was measured: `GOATLY_SHARED_QUEUE=1`; on this branch: always) the
+workers take their batches themselves:
 
 ```
 main thread                                      query worker
@@ -72,10 +79,10 @@ a worker is gone: stop(seat), held(seat) → requeue(i, level), "wake" the other
 - `build/query-worker.ts` (+225 lines): `step()` takes a batch, or renders buffered pages, and
   sizes its batches itself. The batch code is shared with the message path (`queryBatch`,
   `flushPaths`).
-- `build/shared-queue.ts`: the switch. Without the module the build warns and uses messages.
+- `build/shared-queue.ts`: loads the queue. Without the module the build uses messages.
 
-The message path is the default and is unchanged in behaviour: its batch code moved into two
-functions the queue's path shares.
+The message path is unchanged in behaviour: its batch code moved into two functions the queue's
+path shares.
 
 `GOATLY_DISPATCH_STATS=1` prints, for either path, how long workers waited for a batch that
 followed another directly, and what the pool cost the main thread.
@@ -137,8 +144,7 @@ What a batch of 50 pages costs to hand over, alone (`packages/goatly-wasm/script
 
 Simpler:
 
-- Nothing was removed. The message path stays, as the default and as the fallback without the
-  module.
+- Nothing was removed. The message path stays, as the fallback without the module.
 - The pages exist once, in the shared memory, instead of being cloned into a message per batch. (The
   worker still decodes each one.)
 - Rust's tests run the queue with real threads natively (`cargo test`): eight threads taking 200,000
@@ -159,7 +165,8 @@ Harder:
   thread's is saved.
 - **Two protocols.** Batch sizing, parking before the bundles exist and flushing moved into the
   worker and exist in the pool as well. Every change to the pool has to be made and tested twice –
-  the e2e tests of the pool run with `GOATLY_SHARED_QUEUE=1` for that.
+  the tests now run the queue (it is always on), and the message path only where the module is
+  missing.
 - **Debugging.** A stuck build with messages shows the unit in flight in the main thread's state.
   With the queue it is a u16 array and records in a WASM memory, read through exports.
 - **The governor's view.** What it reads about a worker's batch in flight (its kind, the heap when
@@ -252,6 +259,7 @@ building depends on those reasons.
 ## Reproducing it
 
 ```bash
+# the comparison: on the branch claude/wasm-worker-scheduling-experiment
 rustup target add wasm32-wasip1-threads && pnpm install && pnpm build
 cd examples/benchmark-api
 node generate.mjs 8000 --profile large && node api-server.mjs &
@@ -261,10 +269,8 @@ rm -rf .cache public
 GOATLY_WORKERS=3 GOATLY_DISPATCH_STATS=1 GOATLY_SHARED_QUEUE=1 \
   node ../../packages/goatly/bin/goatly.js build --verbose
 
+# on this branch every build uses the queue (GOATLY_DISPATCH_STATS=1 prints its waits)
 node packages/goatly-wasm/scripts/bench-sched.mjs       # from the repository root
 cargo test --manifest-path packages/goatly-wasm/crate/Cargo.toml sched
-GOATLY_SHARED_QUEUE=1 pnpm vitest run packages/goatly/test/worker-oom.e2e.test.ts \
-  packages/goatly/test/adaptive-workers.e2e.test.ts \
-  packages/goatly/test/query-worker-jobs.e2e.test.ts \
-  packages/goatly/test/site-page-nodes.e2e.test.ts
+pnpm test
 ```
