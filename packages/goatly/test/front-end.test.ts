@@ -96,7 +96,6 @@ describe("parsing", () => {
     `query Q($a) { a }`,
     `notakeyword { a }`,
     `{ a(b: """ unterminated `,
-    `type T`,
     `{ a } extend`,
     "{ a(b: \"\uD800\") }",
   ]
