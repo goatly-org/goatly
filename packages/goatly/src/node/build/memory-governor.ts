@@ -28,11 +28,7 @@
  * What a worker needs, N, sets how many fit (one more starts when P / (n + 1) ≥ N, workers retire
  * when P / n < N). Until the workers report, it is a prior: 512 MB (a worker's heap and engine hold
  * the nodes and caches its queries read). The reports only raise it (1.25 × a worker's live heap
- * and engine memory). With `setNeed(…, true)` it follows the reports instead, once a ready worker
- * reported for 5 s with the bundles built (its renderer loaded): 1.25 × the decaying peak of a
- * ready worker's live heap and engine memory, plus what a worker takes beside them (its thread,
- * V8's young generation and code: ~32 MB), at least 64 MB (Bun: 1.7 × plus 64 MB, never below the
- * prior).
+ * and engine memory).
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -138,11 +134,6 @@ export interface GovernorOptions {
    * datastore and the page queries in JS)
    */
   needMb: number
-  /**
-   * the need follows the workers' reports, also below `needMb`; otherwise the reports only raise
-   * it
-   */
-  learnNeed?: boolean
   /** memory (MB) always left free (default: 3% of the limit, 512–1536 MB) */
   reserveMb?: number
   /** scales every duration (tests: 0.1 runs ten times as fast); rates are per scaled second */
@@ -201,20 +192,6 @@ const PROBE_STEP = BUDGET_STEP
 const PROBE_EVERY = 1
 const PROBE_HOLD = 20
 const PROBE_RECOVER = 30
-/**
- * the need a worker learned (learnNeed): NEED_MARGIN × the peak of a ready worker's live heap and
- * engine memory (half-life NEED_HALF_LIFE s) plus WORKER_OVERHEAD MB for what the reports don't
- * count – its thread's stack, V8's young generation and code space (measured on Node: a worker adds
- * ~90 MB of RSS next to ~60 MB of heap) – at least NEED_FLOOR MB. It replaces the prior once a ready
- * worker reported for NEED_LEARN s after the bundles were built (before, the higher of both: until
- * then a worker hasn't loaded its renderer). Bun (not measured: a worker's RSS is ~1.7 × its heap,
- * and a JSC VM beside it) has a larger margin and overhead, and the prior stays the least.
- */
-const NEED_MARGIN = { node: 1.25, bun: 1.7 } as const
-const NEED_HALF_LIFE = 60
-export const WORKER_OVERHEAD = { node: 32, bun: 64 } as const
-const NEED_FLOOR = BUDGET_STEP
-const NEED_LEARN = 5
 
 const ceil64 = (mb: number) => Math.ceil(mb / BUDGET_STEP) * BUDGET_STEP
 /** a budget of at least MIN_BUDGET – unless the worker's cap is lower (e.g. a limit the user set) */
@@ -282,14 +259,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
   let lastRecover = -Infinity
   let heavySince: number | undefined
   let lastPressureRetire = -Infinity
-  /**
-   * the need's prior (MB), whether it follows the reports, their peak (MB) and since when (s) they
-   * came with the bundles built
-   */
-  let prior = options.needMb
-  let learn = !!options.learnNeed
-  let peakLive = 0
-  let reportedSince: number | undefined
+  /** the need's prior (MB) */
+  const prior = options.needMb
   const live = new Map<number, number>()
   const lastSqueeze = new Map<number, number>()
   const lastPing = new Map<number, number>()
@@ -306,19 +277,6 @@ export function createMemoryGovernor(options: GovernorOptions) {
   function reserveNow(limitMb: number, peakRate: number, reactS: number): number {
     const grown = Math.min(0.25 * limitMb, Math.max(reserveFor(limitMb), peakRate * reactS))
     return Math.max(options.reserveMb ?? 0, grown)
-  }
-
-  /** what a worker needs (MB) at `t` (s), before the live sizes of the workers in JS */
-  function baseNeed(t: number | undefined): number {
-    if (!learn) return prior
-    const rt = options.runtime === "bun" ? "bun" : "node"
-    const learned = Math.max(NEED_FLOOR, NEED_MARGIN[rt] * peakLive + WORKER_OVERHEAD[rt])
-    return rt === "node" &&
-      reportedSince !== undefined &&
-      t !== undefined &&
-      t - reportedSince >= NEED_LEARN - 1e-9
-      ? learned
-      : Math.max(prior, learned)
   }
 
   /** the fall rate of C over the last second (MB/s, 0 within the deadband) */
@@ -350,7 +308,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
     const mainRoom = input.bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING
     let heaps = 0
     let retiring = 0
-    let need = baseNeed(t)
+    let need = prior
     for (const w of input.workers) {
       if (w.finished) continue
       if (w.retiring) {
@@ -359,8 +317,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
       }
       heaps += w.heapMb
       const x = live.get(w.id)
-      // (following the reports: their peak is the need)
-      if (x !== undefined && !learn) need = Math.max(need, 1.25 * x)
+      // (the reports raise the need)
+      if (x !== undefined) need = Math.max(need, 1.25 * x)
     }
     // (the heaps filling their budgets leave F free: the build stays green on its own)
     const free = freeTarget(reserve)
@@ -401,15 +359,6 @@ export function createMemoryGovernor(options: GovernorOptions) {
     },
 
     /**
-     * the prior of what a worker needs (MB), and whether the need follows the workers' reports also
-     * below it – the reports so far are kept
-     */
-    setNeed(needMb: number, learnNeed: boolean) {
-      prior = needMb
-      learn = learnNeed
-    },
-
-    /**
      * how many workers to start with (0: none fits – the main thread builds): those that fit into
      * the free memory now (with room for what a worker takes beside its heap); more start during
      * the run as memory turns out to be there
@@ -419,7 +368,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
         sample.availMb -
         2 * reserveFor(sample.limitMb) -
         (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
-      return clamp(Math.floor(room / (1.25 * baseNeed(lastT))), 0, options.maxWorkers)
+      return clamp(Math.floor(room / (1.25 * prior)), 0, options.maxWorkers)
     },
 
     /** the budget (MB) of a worker that starts now, next to `others` */
@@ -451,10 +400,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const c = input.sample.availMb + input.sample.ownMb
       const rate = fallRate(t, c)
       peak = Math.max(rate, peak * Math.pow(0.5, dt / PEAK_HALF_LIFE))
-      // live sizes (without buffered results: elastic) of ready workers, smoothed – and their
-      // decaying peak, what a worker needs when following the reports
-      let reported = 0
-      let any = false
+      // live sizes (without buffered results: elastic) of ready workers, smoothed
       for (const w of input.workers) {
         if (w.starting) {
           starting.add(w.id)
@@ -464,13 +410,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
         const x = Math.max(0, w.liveMb - w.bufferedMb)
         const prev = live.get(w.id)
         live.set(w.id, prev === undefined ? x : 0.75 * prev + 0.25 * x)
-        if (w.finished) continue
-        reported = Math.max(reported, x)
-        any = true
       }
-      peakLive = Math.max(reported, peakLive * Math.pow(0.5, dt / NEED_HALF_LIFE))
-      // (with its renderer: once the bundles are built)
-      if (any && input.bundlesReady) reportedSince ??= t
       const ids = new Set(input.workers.map((w) => w.id))
       for (const map of [live, lastSqueeze, lastPing])
         for (const id of map.keys()) if (!ids.has(id)) map.delete(id)

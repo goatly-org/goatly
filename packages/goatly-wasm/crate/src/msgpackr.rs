@@ -27,13 +27,14 @@ pub enum Error {
     /// a value only JS can hold: load the node through JS
     Unsupported,
     /// bytes msgpackr would not read either
-    Bad(String),
+    Bad,
 }
 
 type R<T> = Result<T, Error>;
 
-fn bad<T>(m: impl Into<String>) -> R<T> {
-    Err(Error::Bad(m.into()))
+/// (`_why` documents the call site; the reason is never read)
+fn bad<T>(_why: &str) -> R<T> {
+    Err(Error::Bad)
 }
 
 /// The deepest nesting of values a node may have (the stack has no guard page): deeper is
@@ -257,6 +258,8 @@ pub struct Decoder<'a> {
     p: usize,
     st: &'a mut Structures,
     local: Map<i32, Struct>,
+    /// layouts of the record's own structures (built once, on first use)
+    local_layouts: Map<i32, Rc<Layout>>,
     refs: Map<u32, Option<Val>>,
     depth: u32,
 }
@@ -268,6 +271,7 @@ impl<'a> Decoder<'a> {
             p: 0,
             st,
             local: Map::default(),
+            local_layouts: Map::default(),
             refs: Map::default(),
             depth: 0,
         }
@@ -308,7 +312,7 @@ impl<'a> Decoder<'a> {
         let low = (t & 0x3f) as i32;
         let high = match self.get_struct(low) {
             Some(s) => s.high,
-            None => return bad(format!("record id {low} is not defined")),
+            None => return bad("record id is not defined"),
         };
         if high == Some(0) {
             let hb = self.byte()? as i32;
@@ -321,7 +325,7 @@ impl<'a> Decoder<'a> {
                 low + (hb << 5)
             };
             if self.get_struct(id).is_none() {
-                return bad(format!("record id {id} is not defined"));
+                return bad("record id is not defined");
             }
             return Ok(id);
         }
@@ -359,6 +363,7 @@ impl<'a> Decoder<'a> {
                 .collect::<R<Vec<_>>>()?,
             _ => return bad("a record definition without a key array"),
         };
+        self.local_layouts.remove(&id);
         self.local.insert(
             id,
             Struct {
@@ -373,7 +378,11 @@ impl<'a> Decoder<'a> {
     /// the layout of a structure (shared ones are cached on the store's structures)
     fn layout_of(&mut self, id: i32) -> Rc<Layout> {
         if let Some(s) = self.local.get(&id) {
-            return Rc::new(layout(&s.keys));
+            return self
+                .local_layouts
+                .entry(id)
+                .or_insert_with(|| Rc::new(layout(&s.keys)))
+                .clone();
         }
         self.st.shared_layout(id as usize)
     }

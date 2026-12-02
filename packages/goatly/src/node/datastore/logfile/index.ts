@@ -545,6 +545,12 @@ export class LogFileDataStore implements DataStore {
     const offset = offsetOf(address)
     const window = this.readWindowFor(offset)
     if (window) return this.decodeAt(window.buffer, offset - window.start, window.end - offset)
+    this.readRecordAt(offset)
+    return this.decodeRead()
+  }
+
+  /** reads the record at `offset` (outside the read windows) to the start of the read buffer */
+  private readRecordAt(offset: number) {
     // (header fields read in place: no header object per read)
     const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
     const buffer = this.readAt(offset, first)
@@ -553,7 +559,6 @@ export class LogFileDataStore implements DataStore {
     if (size > first) this.readRest(offset, first, size)
     // (a run of records that do not fit twice in a window would not save reads)
     if (size <= READ_WINDOW / 2) this.readEnds[this.readEndAt++ % READ_RUNS] = offset + size
-    return this.decodeRead()
   }
 
   /** decodes the record at the start of the read buffer */
@@ -916,8 +921,7 @@ export class LogFileDataStore implements DataStore {
   private pendingNode(pending: PendingWrite): Node {
     if (pending.node) return pending.node
     // (a changed working copy: encoded now, the flush writes these bytes unless it changes again)
-    pending.data ??= this.encodeWork("", pending.work!, true)
-    return (pending.node = this.codec.unpack(pending.data) as Node)
+    return (pending.node = this.codec.unpack(this.pendingData(pending)) as Node)
   }
 
   /** encodes a working copy (`keep`: into the pending bytes, else into msgpackr's reused buffer) */
@@ -1093,11 +1097,7 @@ export class LogFileDataStore implements DataStore {
     const offset = offsetOf(address)
     const window = this.readWindowFor(offset)
     if (window) return this.dataIn(window.buffer, offset - window.start)
-    const first = Math.max(Math.min(READ_AHEAD, this.endAt(offset) - offset), HEADER_BYTES)
-    const buffer = this.readAt(offset, first)
-    const size = recordSizeAt(buffer, 0)
-    if (size > first) this.readRest(offset, first, size)
-    if (size <= READ_WINDOW / 2) this.readEnds[this.readEndAt++ % READ_RUNS] = offset + size
+    this.readRecordAt(offset)
     return this.dataIn(this.readBuffer, 0)
   }
 

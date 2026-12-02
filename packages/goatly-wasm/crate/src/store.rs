@@ -7,7 +7,7 @@
 //! again.
 
 use crate::fx::Map as HashMap;
-use crate::gv::{Interner, Writer};
+use crate::gv::Writer;
 use crate::host::{self, Op};
 use crate::val::{NodeRec, Str, Val};
 use std::rc::Rc;
@@ -42,7 +42,6 @@ pub struct Store {
     sets: HashMap<Vec<Str>, SetData>,
     /// nodes loaded by id (whole), oldest out first
     loose: crate::lru::Bounded<NodeEntry>,
-    pub intern: Interner,
 }
 
 impl Default for Store {
@@ -54,12 +53,11 @@ impl Default for Store {
             nodes: HashMap::default(),
             sets: HashMap::default(),
             loose: crate::lru::Bounded::new(LOOSE_BYTES),
-            intern: Interner,
         }
     }
 }
 
-pub fn node_of(v: Val, stamp: f64, slim: bool) -> Option<Rc<NodeRec>> {
+pub fn node_of(v: Val, stamp: f64) -> Option<Rc<NodeRec>> {
     let o = match v {
         Val::Obj(o) => o,
         _ => return None,
@@ -87,7 +85,6 @@ pub fn node_of(v: Val, stamp: f64, slim: bool) -> Option<Rc<NodeRec>> {
         obj: o,
         counter,
         stamp,
-        slim,
     }))
 }
 
@@ -104,7 +101,7 @@ pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
         match r.b[r.p] {
             crate::gv::STRUCTS => {
                 r.p += 1;
-                match r.val(&mut Interner) {
+                match r.val() {
                     Ok(v) => crate::msgpackr::set_structures(&v),
                     Err(_) => break,
                 }
@@ -120,7 +117,7 @@ pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
                     Err(_) => out.push(Item::Js(Rc::from(id))),
                 }
             }
-            _ => match r.val(&mut Interner) {
+            _ => match r.val() {
                 Ok(v) => out.push(Item::Node(v)),
                 Err(_) => break,
             },
@@ -135,8 +132,8 @@ pub fn load_node_value(id: &[u8], slim: bool) -> (f64, Option<Val>) {
     w.str(id).bool(slim).bool(false);
     host::call_with(Op::LoadNode, &w.b, |out| {
         let mut r = crate::gv::Reader::new(out);
-        let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
-        let v = r.val(&mut Interner).ok().filter(|v| !v.is_nil());
+        let stamp = stamp_of(r.val().ok().as_ref());
+        let v = r.val().ok().filter(|v| !v.is_nil());
         (stamp, v)
     })
 }
@@ -147,7 +144,7 @@ pub fn load_node(id: &[u8], slim: bool) -> (f64, Option<Val>, usize) {
     w.str(id).bool(slim).bool(true);
     let (stamp, item, len) = host::call_with(Op::LoadNode, &w.b, |out| {
         let mut r = crate::gv::Reader::new(out);
-        let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
+        let stamp = stamp_of(r.val().ok().as_ref());
         (
             stamp,
             read_items(&mut r, slim).into_iter().next(),
@@ -187,7 +184,6 @@ impl Store {
         self.loose.clear();
         crate::val::clear_whole();
         crate::msgpackr::clear_structures();
-        self.intern = Interner;
     }
 
     /// the change tick of a type, now
@@ -226,8 +222,8 @@ impl Store {
             w.str(ty).num(chunk as f64);
             let (stamp, done, items) = host::call_with(Op::LoadType, &w.b, |answer| {
                 let mut r = crate::gv::Reader::new(answer);
-                let stamp = stamp_of(r.val(&mut Interner).ok().as_ref());
-                let done = !matches!(r.val(&mut Interner), Ok(Val::Bool(false)));
+                let stamp = stamp_of(r.val().ok().as_ref());
+                let done = !matches!(r.val(), Ok(Val::Bool(false)));
                 (stamp, done, read_items(&mut r, true))
             });
             if chunk == 0 {
@@ -238,7 +234,7 @@ impl Store {
                     Item::Node(v) => Some(v),
                     Item::Js(id) => load_node_value(&id, true).1,
                 };
-                if let Some(n) = v.and_then(|v| node_of(v, loaded_stamp, true)) {
+                if let Some(n) = v.and_then(|v| node_of(v, loaded_stamp)) {
                     out.push(n);
                 }
             }
@@ -346,7 +342,7 @@ impl Store {
         }
         // (slim: a field it reads that was left out comes from the whole node, see `node_get`)
         let (stamp, v, bytes) = load_node(id, true);
-        let rec = v.and_then(|v| node_of(v, stamp, true));
+        let rec = v.and_then(|v| node_of(v, stamp));
         let out_len = bytes;
         if let Some(rec) = &rec {
             self.checked.entry(rec.ty.clone()).or_insert(stamp);

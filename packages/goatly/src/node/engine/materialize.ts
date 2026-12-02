@@ -16,8 +16,7 @@ import {
   type GraphQLObjectType,
   type GraphQLSchema,
 } from "../gql"
-import { getDataStore, readingNodesOfTypes } from "../datastore"
-import { QueryDependencies } from "../query/dependencies"
+import { getDataStore } from "../datastore"
 import { syncVariantOf, trackInlineObjects } from "../schema/inline-objects"
 import { detachString, detachValue } from "../utils/strings"
 import type { Node } from "../types"
@@ -284,34 +283,38 @@ function nodesOfTypes(typeNames: string[]): Node[] {
   return all
 }
 
-/** what views depend on: the queried type, its node types and the fields of the filter and sort */
-export function viewKey(request: {
+interface ViewsRequest {
   type: string
   types: string[]
   filter: unknown
   sort: unknown
-}): string {
+}
+
+/** the fields a filter and sort read */
+function treeOf(request: ViewsRequest): FieldTree {
   const tree: FieldTree = new Map()
   filterToTree(request.filter, tree)
   for (const s of normalizeSort(request.sort)) addPath(tree, s.path)
-  return `${request.type}::${request.types.join("|")}::${treeKey(tree)}`
+  return tree
+}
+
+/** what views depend on: the queried type, its node types and the fields of the filter and sort */
+export function viewKey(request: ViewsRequest): string {
+  return `${request.type}::${request.types.join("|")}::${treeKey(treeOf(request))}`
 }
 
 /**
  * The views of all nodes of `typeNames` for a filter and sort on `type` (the engine asks when the
- * filter or sort reads a field with a resolver), and the nodes and types the resolvers read.
+ * filter or sort reads a field with a resolver). The nodes and types the resolvers read go to
+ * `rc.context`'s dependencies; the caller reports reading the node types.
  */
 export async function computeViews(
-  request: { type: string; types: string[]; filter: unknown; sort: unknown },
+  request: ViewsRequest,
   rc: ResolveContext,
-  collected: QueryDependencies,
 ): Promise<{ ids: string[]; views: unknown[] }> {
   const { schema } = rc
   const type = schema.getType(request.type)
-  const tree: FieldTree = new Map()
-  filterToTree(request.filter, tree)
-  for (const s of normalizeSort(request.sort)) addPath(tree, s.path)
-  readingNodesOfTypes(request.types)
+  const tree = treeOf(request)
   const nodes = nodesOfTypes(request.types)
   const ids: string[] = Array.from({ length: nodes.length })
   const views = await Promise.all(
@@ -326,7 +329,6 @@ export async function computeViews(
       return project(await materialize(node, concrete ?? undefined, tree, rc), tree)
     }),
   )
-  void collected
   return { ids, views }
 }
 

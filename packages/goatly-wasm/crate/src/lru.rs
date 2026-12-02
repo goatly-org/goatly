@@ -41,11 +41,6 @@ impl<V: Clone> Bounded<V> {
             }
         }
     }
-    pub fn remove(&mut self, k: &[u8]) {
-        if let Some((_, b)) = self.map.remove(k) {
-            self.bytes -= b;
-        }
-    }
     pub fn clear(&mut self) {
         self.map.clear();
         self.order.clear();
@@ -53,8 +48,5 @@ impl<V: Clone> Bounded<V> {
     }
     pub fn len(&self) -> usize {
         self.map.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
     }
 }

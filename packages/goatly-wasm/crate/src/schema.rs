@@ -161,13 +161,13 @@ impl Schema {
 fn get<'a>(o: &'a Obj, k: &str) -> &'a Val {
     o.get(k.as_bytes()).unwrap_or(&Val::Undef)
 }
-fn num(v: &Val) -> Option<u32> {
+pub(crate) fn num(v: &Val) -> Option<u32> {
     match v {
         Val::Num(x) if *x >= 0.0 => Some(*x as u32),
         _ => None,
     }
 }
-fn strs(v: &Val) -> Rc<[Str]> {
+pub(crate) fn strs(v: &Val) -> Rc<[Str]> {
     match v {
         Val::List(l) => l
             .iter()

@@ -149,20 +149,13 @@ pub fn to_string(v: &Val, out: &mut Vec<u8>) {
         Val::Str(s) | Val::BigInt(s) => out.extend_from_slice(s),
         Val::Date(t) => iso(*t, out),
         Val::List(items) => join(items, out),
-        Val::Node(n) => {
-            let _ = n;
-            out.extend_from_slice(b"[object Object]")
-        }
         _ => out.extend_from_slice(b"[object Object]"),
     }
 }
 
-/// `Date#toISOString()` without the quotes ("Invalid Date" for an invalid one)
+/// `Date#toISOString()` ("Invalid Date" for an invalid one)
 pub fn iso(t: f64, out: &mut Vec<u8>) {
-    let mut q = Vec::new();
-    if crate::date::iso_string(t, &mut q) {
-        out.extend_from_slice(&q[1..q.len() - 1]);
-    } else {
+    if !crate::date::iso_string(t, out) {
         out.extend_from_slice(b"Invalid Date");
     }
 }

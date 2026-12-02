@@ -39,7 +39,7 @@ import { QueryDependencies } from "../query/dependencies"
 import { getTypeTick, getTypesTick } from "../redux"
 import { createGraphQLContext, getSchema } from "../schema"
 import { sharesArgs, syncVariantOf, trackInlineObjects } from "../schema/inline-objects"
-import { compileDocument, shouldInclude, type CompiledDoc } from "./document"
+import { compileDocument, shouldInclude, usesVariables, type CompiledDoc } from "./document"
 import { computeViews, getNodeTypeNames, normalizeSort, viewKey } from "./materialize"
 import { buildSchemaIR, type SchemaIR } from "./schema-ir"
 import { inspect } from "./inspect"
@@ -294,11 +294,10 @@ async function materialize(request: ViewRequest, tick: number): Promise<Views> {
   const collected = new QueryDependencies()
   const schema = getSchema()
   // (the tick before: nodes changed while resolvers ran make the views stale, not current)
-  const { ids, views } = await computeViews(
-    request,
-    { schema, context: createGraphQLContext(undefined, collected) },
-    collected,
-  )
+  const { ids, views } = await computeViews(request, {
+    schema,
+    context: createGraphQLContext(undefined, collected),
+  })
   return {
     tick,
     ids,
@@ -306,17 +305,6 @@ async function materialize(request: ViewRequest, tick: number): Promise<Views> {
     nodes: [...collected.nodes],
     connections: [...collected.connections],
   }
-}
-
-function usesVariables(node: unknown): boolean {
-  if (!node || typeof node !== "object") return false
-  if (Array.isArray(node)) return node.some(usesVariables)
-  if ((node as any).kind === "Variable") return true
-  for (const key in node) {
-    if (key === "loc") continue
-    if (usesVariables((node as any)[key])) return true
-  }
-  return false
 }
 
 /** graphql-js' defaultTypeResolver: `__typename`, else the first possible type's isTypeOf */
@@ -519,7 +507,6 @@ export function engineMemory(): { allocated: number; memory: number; nodes: numb
   return { ...engine.memory(), nodes: engine.nodeCount() }
 }
 
-/** drops the nodes and caches the engine holds (they are loaded again when queried) */
 /**
  * Drops this thread's engine instance (its memory goes with it: a WebAssembly memory never
  * shrinks): the main thread before the query workers start. The next query creates a new one.
@@ -532,6 +519,7 @@ export function releaseEngine() {
   compiledDocs = new WeakMap()
 }
 
+/** drops the nodes and caches the engine holds (they are loaded again when queried) */
 export function clearEngineCaches() {
   engine?.reset()
 }

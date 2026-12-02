@@ -62,6 +62,13 @@ export class Writer {
     this.buf[this.pos++] = t
   }
 
+  /** bytes as they are */
+  raw(b: Uint8Array) {
+    this.ensure(b.length)
+    this.buf.set(b, this.pos)
+    this.pos += b.length
+  }
+
   u32(v: number) {
     this.ensure(4)
     this.view.setUint32(this.pos, v, true)
@@ -89,11 +96,12 @@ export class Writer {
     this.pos += 8
   }
 
-  str(s: string) {
+  /** a string (`tag`: another tag with a string's layout, e.g. JSON_TEXT) */
+  str(s: string, tag = STR) {
     const n = s.length
     // (at most 3 bytes per UTF-16 unit)
     this.ensure(5 + n * 3)
-    this.buf[this.pos] = STR
+    this.buf[this.pos] = tag
     const start = this.pos + 5
     let len: number
     if (n > 32) {
@@ -232,6 +240,11 @@ export class Reader {
   }
   u32(): number {
     const v = this.view.getUint32(this.pos, true)
+    this.pos += 4
+    return v
+  }
+  i32(): number {
+    const v = this.view.getInt32(this.pos, true)
     this.pos += 4
     return v
   }

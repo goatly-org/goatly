@@ -4,7 +4,7 @@
 
 use crate::exec::{Doc, Env, Exec};
 use crate::fx::Map as HashMap;
-use crate::gv::{Interner, Reader, Writer};
+use crate::gv::{Reader, Writer};
 use crate::query::{self, Deps, Outcome, Query, Request};
 use crate::schema::{self, Schema};
 use crate::store::Store;
@@ -39,15 +39,14 @@ fn input<'a>(p: *const u8, n: u32) -> &'a [u8] {
 }
 
 fn decode(b: &[u8]) -> Option<Val> {
-    Reader::new(b).val(&mut Interner).ok()
+    Reader::new(b).val().ok()
 }
 
 fn decode_all(b: &[u8]) -> Vec<Val> {
     let mut r = Reader::new(b);
-    let mut i = Interner;
     let mut out = Vec::new();
     while !r.done() {
-        match r.val(&mut i) {
+        match r.val() {
             Ok(v) => out.push(v),
             Err(_) => break,
         }
@@ -245,16 +244,6 @@ pub extern "C" fn goatly_exec_drop(exec: u32) {
     })
 }
 
-fn strs(v: &Val) -> Vec<Str> {
-    match v {
-        Val::List(l) => l
-            .iter()
-            .filter_map(|x| x.as_str().map(crate::val::s))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// `[tick, ids, views, dependency node ids, dependency types]` of a request
 #[no_mangle]
 pub extern "C" fn goatly_views_put(req: u32, p: *const u8, n: u32) {
@@ -264,15 +253,15 @@ pub extern "C" fn goatly_views_put(req: u32, p: *const u8, n: u32) {
         Val::Num(t) => t,
         _ => f64::NAN,
     };
-    let list = |v: Val| match v {
-        Val::List(l) => l.to_vec(),
-        _ => Vec::new(),
+    let list = |i: usize| match vals.get(i) {
+        Some(Val::List(l)) => &l[..],
+        _ => &[],
     };
     let deps = Deps {
-        nodes: strs(&get(3)),
-        conns: strs(&get(4)),
+        nodes: crate::schema::strs(&get(3)).to_vec(),
+        conns: crate::schema::strs(&get(4)).to_vec(),
     };
-    with(|s| s.q.put_views(req, tick, &list(get(1)), &list(get(2)), deps));
+    with(|s| s.q.put_views(req, tick, list(1), list(2), deps));
 }
 
 /// a request whose views an earlier `goatly_views_put` already gave (the same view set)
@@ -293,7 +282,7 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
             None => return 2,
         };
         s.store.enter(tick);
-        let types: Rc<[Str]> = strs(&get(1)).into();
+        let types = crate::schema::strs(&get(1));
         let q = Query {
             ty: get(0)
                 .as_str()

@@ -131,7 +131,7 @@ fn pad2(n: i64, out: &mut Vec<u8>) {
     out.push(b'0' + (n % 10) as u8);
 }
 
-/// `Date#toISOString()` (false: a year outside 0-9999, written differently by JS)
+/// `Date#toISOString()` (false, writing nothing: a year outside 0-9999, written differently by JS)
 pub fn iso_string(time: f64, out: &mut Vec<u8>) -> bool {
     if !time.is_finite() {
         return false;
@@ -149,7 +149,6 @@ pub fn iso_string(time: f64, out: &mut Vec<u8>) -> bool {
     r /= 60;
     let mi = r % 60;
     let h = r / 60;
-    out.push(b'"');
     pad2(y / 100, out);
     pad2(y % 100, out);
     out.push(b'-');
@@ -165,7 +164,7 @@ pub fn iso_string(time: f64, out: &mut Vec<u8>) -> bool {
     out.push(b'.');
     out.push(b'0' + (ms / 100) as u8);
     pad2(ms % 100, out);
-    out.extend_from_slice(b"Z\"");
+    out.push(b'Z');
     true
 }
 
@@ -473,7 +472,7 @@ mod tests {
         );
         let mut o = Vec::new();
         assert!(iso_string(1420070400123.0, &mut o));
-        assert_eq!(o, b"\"2015-01-01T00:00:00.123Z\"");
+        assert_eq!(o, b"2015-01-01T00:00:00.123Z");
         assert!(!run(&p, MAX_TIME, &mut o));
     }
 }

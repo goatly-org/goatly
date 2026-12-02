@@ -351,9 +351,6 @@ export function createQueryWorkers(
       readyAt = lastReadyAt || clock()
   }
 
-  /** terminates a worker */
-  const stop = async (s: Slot) => s.worker.terminate()
-
   /**
    * Runs a job a worker created (like Gatsby's worker-messaging): with the main thread's jobs –
    * deduplicated across workers, one concurrency limit – and the build waits for it before it
@@ -476,7 +473,7 @@ export function createQueryWorkers(
     if (slot.dead) return
     slot.dead = true
     if (closed) return
-    void stop(slot)
+    void slot.worker.terminate()
     const oom = (error as NodeJS.ErrnoException).code === OOM
     if (hooks) {
       hooks.onDeath(slot, error, oom)
@@ -504,7 +501,7 @@ export function createQueryWorkers(
       if (hooks) return
       for (const s of live().slice(Math.max(1, count))) {
         s.dead = true
-        void stop(s)
+        void s.worker.terminate()
         settleStarting(s)
       }
     },
@@ -707,7 +704,7 @@ export function createQueryWorkers(
           for (const s of live()) {
             if (s.ready) continue
             s.dead = true
-            void stop(s)
+            void s.worker.terminate()
           }
           if (live().every((s) => s.finished)) done([])
         }
@@ -819,7 +816,7 @@ export function createQueryWorkers(
           const unit = s.unit
           s.unit = undefined
           s.dead = true
-          void stop(s)
+          void s.worker.terminate()
           const suspects =
             unit && (unit.kind === "query" || unit.kind === "flush") ? unit.items : []
           const held = s.buffered.length + suspects.length
@@ -860,7 +857,7 @@ export function createQueryWorkers(
             // (still starting: it holds nothing)
             if (!s.ready) {
               s.dead = true
-              void stop(s)
+              void s.worker.terminate()
               stats.retired++
               settleStarting(s)
             }
@@ -968,7 +965,7 @@ export function createQueryWorkers(
               if (s.retiring && remaining > 0) {
                 // (its caches are saved: it stops, the others build the rest)
                 s.dead = true
-                void stop(s)
+                void s.worker.terminate()
                 stats.retired++
                 keepOneWorking()
                 if (!live().length) return done(leftovers())
@@ -1093,7 +1090,7 @@ export function createQueryWorkers(
       closed = true
       stopTick?.()
       hooks = undefined
-      await Promise.all(slots.map(stop))
+      await Promise.all(slots.map((s) => s.worker.terminate()))
     },
   }
 }

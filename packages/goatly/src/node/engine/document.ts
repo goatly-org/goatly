@@ -31,7 +31,7 @@ export interface CompiledDoc {
   groups: Map<number, unknown>
 }
 
-function usesVariables(node: unknown): boolean {
+export function usesVariables(node: unknown): boolean {
   if (!node || typeof node !== "object") return false
   if (Array.isArray(node)) return node.some(usesVariables)
   if ((node as any).kind === Kind.VARIABLE) return true

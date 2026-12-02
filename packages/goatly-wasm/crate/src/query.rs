@@ -597,15 +597,13 @@ impl Set {
 
 enum Test {
     Eq(Val),
-    Ne(Val),
     In(Set),
-    Nin(Set),
-    Regex(Val),
-    Glob(Val),
-    Gt(Val),
-    Gte(Val),
-    Lt(Val),
-    Lte(Val),
+    /// `ne` / `nin`: exactly the negation of `eq` / `in`
+    Not(Box<Test>),
+    /// `regex` / `glob`: tested by JS
+    Host(Op, Val),
+    /// `gt` / `gte` / `lt` / `lte`
+    Cmp(fn(&Val, &Val) -> bool, Val),
 }
 
 enum Pred {
@@ -650,40 +648,17 @@ impl Test {
                 }
                 v => loose_eq(v, fv),
             },
-            Test::Ne(fv) => match v {
-                Val::List(l) => {
-                    if matches!(fv, Val::Null) {
-                        !l.is_empty()
-                    } else {
-                        !l.iter().any(|x| loose_eq(x, fv))
-                    }
-                }
-                v => !loose_eq(v, fv),
-            },
             Test::In(set) => match v {
                 v if v.is_nil() => set.has_null,
                 Val::List(l) => l.iter().any(|x| set.has(x) || (set.has_null && x.is_nil())),
                 v => set.has(v),
             },
-            Test::Nin(set) => match v {
-                v if v.is_nil() => !set.has_null,
-                Val::List(l) => l
-                    .iter()
-                    .all(|x| !set.has(x) && !(set.has_null && x.is_nil())),
-                v => !set.has(v),
-            },
-            Test::Regex(p) => some(v, |x| match x {
-                Val::Str(s) => host_test(Op::Regex, p, s),
+            Test::Not(t) => !t.test(v),
+            Test::Host(op, p) => some(v, |x| match x {
+                Val::Str(s) => host_test(*op, p, s),
                 _ => false,
             }),
-            Test::Glob(p) => some(v, |x| match x {
-                Val::Str(s) => host_test(Op::Glob, p, s),
-                _ => false,
-            }),
-            Test::Gt(fv) => some(v, |x| !x.is_nil() && jsv::gt(x, fv)),
-            Test::Gte(fv) => some(v, |x| !x.is_nil() && jsv::gte(x, fv)),
-            Test::Lt(fv) => some(v, |x| !x.is_nil() && jsv::lt(x, fv)),
-            Test::Lte(fv) => some(v, |x| !x.is_nil() && jsv::lte(x, fv)),
+            Test::Cmp(cmp, fv) => some(v, |x| !x.is_nil() && cmp(x, fv)),
         }
     }
 }
@@ -696,15 +671,15 @@ fn compile_leaf(ops: &Val) -> Vec<Test> {
         }
         tests.push(match &op[..] {
             b"eq" => Test::Eq(fv),
-            b"ne" => Test::Ne(fv),
+            b"ne" => Test::Not(Box::new(Test::Eq(fv))),
             b"in" => Test::In(Set::new(&fv)),
-            b"nin" => Test::Nin(Set::new(&fv)),
-            b"regex" => Test::Regex(fv),
-            b"glob" => Test::Glob(fv),
-            b"gt" => Test::Gt(fv),
-            b"gte" => Test::Gte(fv),
-            b"lt" => Test::Lt(fv),
-            b"lte" => Test::Lte(fv),
+            b"nin" => Test::Not(Box::new(Test::In(Set::new(&fv)))),
+            b"regex" => Test::Host(Op::Regex, fv),
+            b"glob" => Test::Host(Op::Glob, fv),
+            b"gt" => Test::Cmp(jsv::gt, fv),
+            b"gte" => Test::Cmp(jsv::gte, fv),
+            b"lt" => Test::Cmp(jsv::lt, fv),
+            b"lte" => Test::Cmp(jsv::lte, fv),
             _ => continue,
         });
     }
@@ -1202,17 +1177,18 @@ impl Engine {
         if filtering {
             let mut path = Vec::new();
             if let Some(keys) = indexable(schema, &q.filter, ty, needs, &mut path) {
-                let (scope, stamp) = if needs {
-                    (view_key.clone(), vec![st.tick])
+                // (the same stamp as the result cache's: nothing loads in between)
+                let scope = if needs {
+                    view_key.clone()
                 } else {
                     let mut scope = vec![0u8];
                     for t in q.types.iter() {
                         scope.extend_from_slice(t);
                         scope.push(0);
                     }
-                    (scope, st.stamps(&q.types))
+                    scope
                 };
-                let idx = self.index(scope, stamp, &path, &value_of, all.len());
+                let idx = self.index(scope, stamp.clone(), &path, &value_of, all.len());
                 let mut c: Vec<u32> = Vec::new();
                 for k in &keys {
                     if let Some(b) = idx.get(k) {
@@ -1226,28 +1202,35 @@ impl Engine {
                 cands = Some(c);
             }
         }
-        let mut pairs: Vec<(Rc<NodeRec>, Val)> = match &cands {
-            Some(c) => c
-                .iter()
-                .map(|&i| (all[i as usize].clone(), value_of(i as usize)))
-                .collect(),
-            None => (0..all.len())
-                .map(|i| (all[i].clone(), value_of(i)))
-                .collect(),
+        // (indices into `all`: values are made only for the candidates a step reads)
+        let mut hits: Vec<usize> = match cands {
+            Some(c) => c.into_iter().map(|i| i as usize).collect(),
+            None => (0..all.len()).collect(),
         };
         if filtering {
             let pred = compile(schema, &q.filter, ty);
+            let test = |&i: &usize| match &aligned {
+                Some(a) => pred.test(&a[i]),
+                None => pred.test(&Val::Node(all[i].clone())),
+            };
             if first {
-                let hit = pairs.into_iter().find(|(_, v)| pred.test(v));
-                return found(hit.map(|(n, _)| n).into_iter().collect(), deps, false);
+                let hit = hits.iter().find(|i| test(i));
+                return found(
+                    hit.map(|&i| all[i].clone()).into_iter().collect(),
+                    deps,
+                    false,
+                );
             }
-            pairs.retain(|(_, v)| pred.test(v));
+            hits.retain(test);
         }
         if !sorts.is_empty() {
-            let mut keyed: Vec<(usize, Vec<Val>)> = pairs
+            let mut keyed: Vec<(usize, Vec<Val>)> = hits
                 .iter()
                 .enumerate()
-                .map(|(i, (_, v))| (i, sorts.iter().map(|s| value_at(v, &s.path)).collect()))
+                .map(|(k, &i)| {
+                    let v = value_of(i);
+                    (k, sorts.iter().map(|s| value_at(&v, &s.path)).collect())
+                })
                 .collect();
             // (V8's sort: the comparator need not be consistent, see timsort.rs)
             crate::timsort::sort(&mut keyed, |a, b| {
@@ -1259,9 +1242,9 @@ impl Engine {
                 }
                 (a.0 as i64 - b.0 as i64).signum() as i32
             });
-            pairs = keyed.into_iter().map(|(i, _)| pairs[i].clone()).collect();
+            hits = keyed.into_iter().map(|(k, _)| hits[k]).collect();
         }
-        let nodes: Rc<[Rc<NodeRec>]> = pairs.into_iter().map(|(n, _)| n).collect();
+        let nodes: Rc<[Rc<NodeRec>]> = hits.into_iter().map(|i| all[i].clone()).collect();
         if let Some(k) = cache_key {
             self.cache_put(
                 k,

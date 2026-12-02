@@ -201,13 +201,6 @@ pub fn number_to_string(x: f64, out: &mut Vec<u8>) {
     }
 }
 
-/// `String(x)` as a JSON string (`"…"`): number strings need no escaping
-pub fn number_string(x: f64, out: &mut Vec<u8>) {
-    out.push(b'"');
-    number_to_string(x, out);
-    out.push(b'"');
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

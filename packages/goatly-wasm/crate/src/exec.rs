@@ -13,7 +13,7 @@ use crate::host::{self, Op};
 use crate::json::{escape_str, number_to_string};
 use crate::jsv;
 use crate::query::{self, Deps, Outcome, Query, Request};
-use crate::schema::{Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
+use crate::schema::{num, Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
 use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Str, Val};
 use std::cell::{Cell, RefCell};
@@ -72,13 +72,6 @@ pub struct Doc {
     next_group: Cell<u32>,
 }
 
-fn n(v: &Val) -> Option<u32> {
-    match v {
-        Val::Num(x) if *x >= 0.0 => Some(*x as u32),
-        _ => None,
-    }
-}
-
 impl Doc {
     /// `[root, conds, sels, frags]`: sels are lists of `[0, node, key, name, sel, cond]`,
     /// `[1, type, sel, cond]` and `[2, frag, cond]` (-1: none); frags `[type, sel]`
@@ -87,8 +80,8 @@ impl Doc {
             Val::List(l) if l.len() == 4 => l,
             _ => return Err("document: bad shape".into()),
         };
-        let root = n(&l[0]).ok_or("document: no root")?;
-        let conds = n(&l[1]).unwrap_or(0);
+        let root = num(&l[0]).ok_or("document: no root")?;
+        let conds = num(&l[1]).unwrap_or(0);
         let mut sels = Vec::new();
         if let Val::List(ss) = &l[2] {
             for set in ss.iter() {
@@ -99,7 +92,7 @@ impl Doc {
                             Val::List(it) => it,
                             _ => return Err("document: bad selection".into()),
                         };
-                        let at = |i: usize| it.get(i).and_then(n);
+                        let at = |i: usize| it.get(i).and_then(num);
                         out.push(match at(0) {
                             Some(0) => Sel::Field {
                                 node: at(1).ok_or("document: field")?,
@@ -127,7 +120,7 @@ impl Doc {
         if let Val::List(fs) = &l[3] {
             for f in fs.iter() {
                 if let Val::List(f) = f {
-                    frags.push((f.first().and_then(n), f.get(1).and_then(n).unwrap_or(0)));
+                    frags.push((f.first().and_then(num), f.get(1).and_then(num).unwrap_or(0)));
                 }
             }
         }
@@ -763,7 +756,7 @@ impl Exec {
     /// a JS resolver's (or JS value's) answer
     fn js_answer(out: &[u8]) -> Resolved {
         let mut r = Reader::new(out);
-        match r.val(&mut env_intern()) {
+        match r.val() {
             Ok(Val::Promise(p)) => Resolved::Promise(p),
             Ok(Val::Error(h)) => Resolved::Error(ErrMsg::Js(h)),
             Ok(v) => Resolved::Value(Src::plain(v)),
@@ -974,7 +967,7 @@ impl Exec {
                         let limit = get(b"limit");
                         let items = paginate_slice(&f.nodes, skip, &limit);
                         Resolved::Value(Src::plain(Val::Conn(Rc::new(Conn {
-                            items: items.into(),
+                            items,
                             total: f.nodes.len(),
                             skip,
                             limit,
@@ -1008,16 +1001,6 @@ impl Exec {
                 };
                 Resolved::Value(Src::plain(out))
             }
-            Resolver::Children => {
-                let c = match query::prop(&src.v, b"children") {
-                    v if v.is_nil() => Val::List(Rc::from(Vec::new())),
-                    v => v,
-                };
-                let out = self.nodes_by_ids(env, &c, None);
-                Resolved::Value(Src::plain(Val::List(
-                    out.into_iter().map(Val::Node).collect(),
-                )))
-            }
             Resolver::Child { types } => {
                 let c = query::prop(&src.v, b"children");
                 let out = self.nodes_by_ids(env, &c, Some(types));
@@ -1025,9 +1008,13 @@ impl Exec {
                     out.into_iter().next().map(Val::Node).unwrap_or(Val::Null),
                 ))
             }
-            Resolver::ChildrenOf { types } => {
+            Resolver::Children | Resolver::ChildrenOf { .. } => {
+                let types = match &field.r {
+                    Resolver::ChildrenOf { types } => Some(&types[..]),
+                    _ => None,
+                };
                 let c = query::prop(&src.v, b"children");
-                let out = self.nodes_by_ids(env, &c, Some(types));
+                let out = self.nodes_by_ids(env, &c, types);
                 Resolved::Value(Src::plain(Val::List(
                     out.into_iter().map(Val::Node).collect(),
                 )))
@@ -1069,13 +1056,13 @@ impl Exec {
                     Val::List(l) => Val::List(l.iter().map(normalize).collect()),
                     Val::Date(t) => {
                         let mut b = Vec::new();
-                        if t.is_nan() || !crate::date::iso_string(*t, &mut b) {
-                            if t.is_nan() {
-                                return Val::Null;
-                            }
+                        if t.is_nan() {
+                            return Val::Null;
+                        }
+                        if !crate::date::iso_string(*t, &mut b) {
                             return Val::Undef;
                         }
-                        Val::str(&b[1..b.len() - 1])
+                        Val::str(&b)
                     }
                     v => v.clone(),
                 }
@@ -1154,10 +1141,7 @@ impl Exec {
         };
         let key_string = |v: &Val| -> Vec<u8> {
             let mut b = Vec::new();
-            match v {
-                Val::Date(t) => jsv::iso(*t, &mut b),
-                v => jsv::to_string(v, &mut b),
-            }
+            jsv::to_string(v, &mut b);
             b
         };
         match op {
@@ -1254,8 +1238,9 @@ impl Exec {
                     groups
                         .into_iter()
                         .map(|(k, nodes)| {
+                            let nodes: Rc<[Rc<NodeRec>]> = nodes.into();
                             Val::Conn(Rc::new(Conn {
-                                items: paginate_slice(&nodes, skip, &limit).into(),
+                                items: paginate_slice(&nodes, skip, &limit),
                                 total: nodes.len(),
                                 skip,
                                 limit: limit.clone(),
@@ -1527,7 +1512,7 @@ impl Exec {
             }
             (_, Scalar::Date, Val::Date(time)) => {
                 if crate::date::iso_string(*time, &mut buf) {
-                    Some(Val::str(&buf[1..buf.len() - 1]))
+                    Some(Val::str(&buf))
                 } else {
                     None
                 }
@@ -1563,7 +1548,7 @@ impl Exec {
                 self.set(slot, SV::Omit);
                 true
             }
-            _ => match r.val(&mut env_intern()) {
+            _ => match r.val() {
                 Ok(Val::Error(h)) => {
                     self.fail(slot, ErrMsg::Js(h), ctx);
                     false
@@ -1700,9 +1685,4 @@ impl Exec {
         }
         w.b
     }
-}
-
-/// an interner for values JS answers with
-fn env_intern() -> crate::gv::Interner {
-    crate::gv::Interner
 }

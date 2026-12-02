@@ -16,6 +16,7 @@ import {
   RAW,
   STRUCTS,
   DATE,
+  decodeString,
   ERROR,
   F64,
   FALSE,
@@ -317,6 +318,18 @@ export class Engine {
     return new Uint8Array(this.x.memory.buffer, this.x.goatly_out_ptr(), this.x.goatly_out_len())
   }
 
+  /** the engine's error message (in its output) */
+  private errorText(): string {
+    const out = this.out()
+    return decodeString(out, 0, out.length)
+  }
+
+  /** an error a resolver, a host call or a promise gave: kept as a handle */
+  private writeError(w: Writer, e: unknown) {
+    w.tag(ERROR)
+    w.u32(this.handle(e))
+  }
+
   /** runs `f` with `bytes` in the engine's memory */
   private withInput<T>(bytes: Uint8Array, f: (p: number, n: number) => T): T {
     const n = bytes.length
@@ -416,9 +429,7 @@ export class Engine {
     w.tag(RAW)
     w.str(id)
     w.u32(bytes.length)
-    w.ensure(bytes.length)
-    w.buf.set(bytes, w.pos)
-    w.pos += bytes.length
+    w.raw(bytes)
   }
 
   /**
@@ -471,8 +482,7 @@ export class Engine {
           return
         }
         if (v instanceof Error) {
-          w.tag(ERROR)
-          w.u32(this.handle(v))
+          this.writeError(w, v)
           return
         }
         if (!item && Array.isArray(v)) {
@@ -520,11 +530,8 @@ export class Engine {
         return true
       case F64:
         return r.f64()
-      case I32: {
-        const v = r.view.getInt32(r.pos, true)
-        r.pos += 4
-        return v
-      }
+      case I32:
+        return r.i32()
       case STR:
         return r.rawString()
       case LIST: {
@@ -596,8 +603,7 @@ export class Engine {
     } catch (e) {
       // (a host bug must not unwind through the module: the call answers with the error)
       w.reset()
-      w.tag(ERROR)
-      w.u32(this.handle(e))
+      this.writeError(w, e)
     } finally {
       this.inCall = was
     }
@@ -625,8 +631,7 @@ export class Engine {
               ? host.resolve(exec, group, source, path)
               : host.get(exec, group, source, path)
         } catch (e) {
-          w.tag(ERROR)
-          w.u32(this.handle(e))
+          this.writeError(w, e)
           return
         }
         this.encodeAnswer(w, exec, v)
@@ -640,20 +645,14 @@ export class Engine {
         try {
           v = host.serialize(exec, type, value)
         } catch (e) {
-          w.tag(ERROR)
-          w.u32(this.handle(e))
+          this.writeError(w, e)
           return
         }
         if (this.execs.get(exec)?.json) {
           const text = JSON.stringify(v)
           if (text === undefined) w.tag(OMIT)
           else {
-            w.tag(JSON_TEXT)
-            const at = w.pos
-            w.str(text)
-            // (the string's bytes, without its STR tag)
-            w.buf.copyWithin(at, at + 1, w.pos)
-            w.pos--
+            w.str(text, JSON_TEXT)
           }
         } else {
           w.tag(HANDLE)
@@ -672,8 +671,7 @@ export class Engine {
           if (op === Op.ResolveType) w.num(host.resolveType(exec, group, type, value, path))
           else w.bool(host.isTypeOf(exec, group, type, value, path))
         } catch (e) {
-          w.tag(ERROR)
-          w.u32(this.handle(e))
+          this.writeError(w, e)
         }
         return
       }
@@ -775,8 +773,7 @@ export class Engine {
         try {
           next = iter.next()
         } catch (e) {
-          w.tag(ERROR)
-          w.u32(this.handle(e))
+          this.writeError(w, e)
           return
         }
         w.list(2)
@@ -807,7 +804,7 @@ export class Engine {
     const bytes = w.bytes().slice()
     this.call(() => {
       if (this.withInput(bytes, (p, n) => this.x.goatly_set_schema(p, n)) !== 0)
-        throw new Error(`goatly engine: ${new TextDecoder().decode(this.out())}`)
+        throw new Error(`goatly engine: ${this.errorText()}`)
     })
     this.schemaBytes = bytes
     this.generation = ++generations
@@ -818,7 +815,7 @@ export class Engine {
     const w = new Writer()
     this.encodeData(w, doc.ir)
     const id = this.withInput(w.bytes(), (p, n) => this.x.goatly_add_doc(p, n))
-    if (id === 0) throw new Error(`goatly engine: ${new TextDecoder().decode(this.out())}`)
+    if (id === 0) throw new Error(`goatly engine: ${this.errorText()}`)
     doc.id = id
     doc.generation = this.generation
   }
@@ -918,8 +915,7 @@ export class Engine {
         w.reset()
         if (ok) this.encodeAnswer(w, id, value)
         else {
-          w.tag(ERROR)
-          w.u32(this.handle(value))
+          this.writeError(w, value)
         }
         const bytes = w.bytes()
         this.withInput(bytes, (p, n) =>

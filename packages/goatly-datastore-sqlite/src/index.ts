@@ -56,8 +56,6 @@ const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffe
  * The shared structures of a structures list (msgpackr also puts a node's own record definitions
  * after them, from index `maxSharedStructures` on): what the store saves and loads.
  */
-/** encoded rows `getRawNode` keeps */
-const RAW_RECENT = 64
 const sharedStructures = (structures: Structures): Structures =>
   structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
 /** encodes the record structures for the meta table */
@@ -176,7 +174,7 @@ export class SqliteDataStore {
   /** the database was changed since the last persist() (it is not marked clean) */
   private dirty = false
   /** encoded rows read last (`getRawNode`), dropped on any write */
-  private readonly rawRecent = new Map<string, Uint8Array>()
+  private readonly rawRecent = new LruCache<string, Uint8Array>(64)
   /** msgpackr's shared record structures (kept in the meta table) */
   private structures: Structures = []
   private structuresChanged = false
@@ -346,12 +344,17 @@ export class SqliteDataStore {
     ids.add(id)
   }
 
+  /** a pending write's bytes (a changed working copy is encoded now; undefined: a deletion) */
+  private pendingData(pending: Pending): Uint8Array | undefined {
+    if (pending.data === null) return undefined
+    return (pending.data ??= this.encodeWork(pending.work!))
+  }
+
   private pendingNode(pending: Pending): Node | undefined {
     if (pending.data === null) return undefined
     if (pending.node) return pending.node
     // (a changed working copy: encoded now, the flush writes these bytes unless it changes again)
-    pending.data ??= this.encodeWork(pending.work!)
-    return (pending.node = this.decode(pending.data))
+    return (pending.node = this.decode(this.pendingData(pending)!))
   }
 
   private encodeWork(work: Node): Buffer {
@@ -499,6 +502,21 @@ export class SqliteDataStore {
   private *scan(typeName?: string): Generator<Node> {
     this.flush()
     if (typeName !== undefined && !this.byType.get(typeName)?.size) return
+    for (const row of this.rows(typeName)) {
+      if (row.pending) {
+        const node = this.pendingNode(row.pending)
+        if (node) yield node
+      } else yield this.cache.peek(row.id) ?? this.decode(row.data!)
+    }
+  }
+
+  /**
+   * The rows of nodes (all or of one type) in insertion order: a pending write's, else the stored
+   * bytes. Each row is resolved when it is reached.
+   */
+  private *rows(
+    typeName?: string,
+  ): Generator<{ id: string; pending?: Pending; data?: Uint8Array }> {
     // a statement per scan: scans may interleave (async resolvers between nodes), and running a
     // statement again resets the cursor of a running iteration
     const db = this.open()
@@ -521,13 +539,12 @@ export class SqliteDataStore {
         if (pending) {
           // (a node re-created meanwhile comes at the end)
           if (pending.recreate) continue
-          const node = this.pendingNode(pending)
-          if (node && (typeName === undefined || pending.type === typeName)) yield node
+          if (typeName === undefined || pending.type === typeName) yield { id: row.id, pending }
           continue
         }
         const type = this.typeOf.get(row.id)
         if (type === undefined || (typeName !== undefined && type !== typeName)) continue
-        yield this.cache.peek(row.id) ?? this.decode(row.data)
+        yield { id: row.id, data: row.data }
       }
       if (!found) return
       // (writes made meanwhile get their rows)
@@ -547,20 +564,13 @@ export class SqliteDataStore {
   getRawNode(id: string): Uint8Array | undefined {
     if (id == null) return undefined
     const pending = this.pending.get(id)
-    if (pending) {
-      if (pending.data === null) return undefined
-      return (pending.data ??= this.encodeWork(pending.work!))
-    }
+    if (pending) return this.pendingData(pending)
     if (!this.typeOf.has(id)) return undefined
     // (the engine reads a node slim, then whole when a query reads a left-out field: soon after)
     const recent = this.rawRecent.get(id)
     if (recent) return recent
     const data = this.stmt.get.get(id)?.data
-    if (data) {
-      if (this.rawRecent.size >= RAW_RECENT)
-        this.rawRecent.delete(this.rawRecent.keys().next().value!)
-      this.rawRecent.set(id, data)
-    }
+    if (data) this.rawRecent.set(id, data)
     return data
   }
 
@@ -568,27 +578,9 @@ export class SqliteDataStore {
   *iterateRawNodesByType(typeName: string): Generator<[string, Uint8Array]> {
     this.flush()
     if (!this.byType.get(typeName)?.size) return
-    const db = this.open()
-    let after = -1
-    for (;;) {
-      const rows = db
-        .prepare("SELECT seq, id, data FROM nodes WHERE type = ? AND seq > ? ORDER BY seq")
-        .iterate(typeName, after)
-      let found = false
-      for (const row of rows) {
-        found = true
-        after = Number(row.seq)
-        const pending = this.pending.get(row.id)
-        if (pending) {
-          if (pending.recreate || pending.data === null || pending.type !== typeName) continue
-          yield [row.id, (pending.data ??= this.encodeWork(pending.work!))]
-          continue
-        }
-        if (this.typeOf.get(row.id) !== typeName) continue
-        yield [row.id, row.data]
-      }
-      if (!found) return
-      this.flush()
+    for (const { id, pending, data } of this.rows(typeName)) {
+      if (!pending) yield [id, data!]
+      else if (pending.data !== null) yield [id, this.pendingData(pending)!]
     }
   }
 

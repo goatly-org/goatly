@@ -68,8 +68,6 @@ pub struct NodeRec {
     pub counter: f64,
     /// the change tick of its type when it was loaded
     pub stamp: f64,
-    /// a slim node: large fields are `Cold` (read from the whole node, see `node_get`)
-    pub slim: bool,
 }
 
 /// a page of a connection (`paginate` / `paginateIds`), read lazily
@@ -207,13 +205,17 @@ pub fn edges(items: &[Rc<NodeRec>]) -> Rc<[Val]> {
         Some(n) => Val::Node(n.clone()),
         None => Val::Undef,
     };
+    let keys = [b"node" as &[u8], b"next", b"previous"].map(crate::gv::intern);
     (0..items.len())
         .map(|i| {
-            let mut o = Obj::default();
-            o.push(b"node", at(i));
-            o.push(b"next", at(i + 1));
-            o.push(b"previous", if i == 0 { Val::Undef } else { at(i - 1) });
-            Val::Obj(Rc::new(o))
+            Val::Obj(Rc::new(Obj {
+                keys: keys.to_vec(),
+                vals: vec![
+                    at(i),
+                    at(i + 1),
+                    if i == 0 { Val::Undef } else { at(i - 1) },
+                ],
+            }))
         })
         .collect()
 }
@@ -253,13 +255,13 @@ pub fn page_info(c: &Conn) -> Obj {
 }
 
 /// `all.slice(skip, limit != null ? skip + limit : undefined)` when `skip || limit != null`
-pub fn paginate_slice<T: Clone>(all: &[T], skip: f64, limit: &Val) -> Vec<T> {
+pub fn paginate_slice<T: Clone>(all: &Rc<[T]>, skip: f64, limit: &Val) -> Rc<[T]> {
     let lim = match limit {
         Val::Num(l) => Some(*l),
         _ => None,
     };
-    if skip == 0.0 && lim.is_none() && !matches!(limit, Val::Num(_)) {
-        return all.to_vec();
+    if skip == 0.0 && lim.is_none() {
+        return all.clone();
     }
     let len = all.len() as f64;
     let rel = |x: f64| -> usize {
@@ -277,7 +279,7 @@ pub fn paginate_slice<T: Clone>(all: &[T], skip: f64, limit: &Val) -> Vec<T> {
         None => all.len(),
     };
     if to <= from {
-        return Vec::new();
+        return Rc::from(Vec::new());
     }
-    all[from..to].to_vec()
+    all[from..to].into()
 }

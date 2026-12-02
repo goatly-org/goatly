@@ -95,7 +95,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The next value. Strings are interned through `intern` (node keys repeat).
-    pub fn val(&mut self, intern: &mut Interner) -> Result<Val, Bad> {
+    pub fn val(&mut self) -> Result<Val, Bad> {
         Ok(match self.u8()? {
             UNDEF | OMIT => Val::Undef,
             NULL => Val::Null,
@@ -108,7 +108,7 @@ impl<'a> Reader<'a> {
                 let n = self.u32()? as usize;
                 let mut v = Vec::with_capacity(n.min(1 << 16));
                 for _ in 0..n {
-                    v.push(self.val(intern)?);
+                    v.push(self.val()?);
                 }
                 Val::List(v.into())
             }
@@ -120,8 +120,8 @@ impl<'a> Reader<'a> {
                 };
                 for _ in 0..n {
                     let k = self.string()?;
-                    o.keys.push(intern.get(k));
-                    o.vals.push(self.val(intern)?);
+                    o.keys.push(intern(k));
+                    o.vals.push(self.val()?);
                 }
                 Val::Obj(Rc::new(o))
             }
@@ -156,16 +156,6 @@ pub fn intern(k: &[u8]) -> Str {
         m.insert(s.clone(), ());
         s
     })
-}
-
-/// interns object keys (see `intern`)
-#[derive(Default)]
-pub struct Interner;
-
-impl Interner {
-    pub fn get(&mut self, k: &[u8]) -> Str {
-        intern(k)
-    }
 }
 
 #[derive(Default)]

@@ -5,7 +5,7 @@
 //!
 //! Natively (`cargo test`) a test installs the host with `set_native_host`.
 
-use crate::gv::{Interner, Reader, Writer};
+use crate::gv::{Reader, Writer};
 use crate::val::Val;
 
 /// what a call asks JS for (the request's GV values, in order; `src/engine.ts` answers)
@@ -129,24 +129,5 @@ pub fn call(op: Op, req: &[u8]) -> Vec<u8> {
 
 /// a request whose response is one value
 pub fn call_val(op: Op, w: &Writer) -> Val {
-    call_with(op, &w.b, |out| {
-        Reader::new(out).val(&mut Interner).unwrap_or(Val::Undef)
-    })
-}
-
-/// a request whose response is a sequence of values
-pub fn call_vals(op: Op, w: &Writer, intern: &mut Interner) -> Vec<Val> {
-    call_with(op, &w.b, |out| read_all(out, intern))
-}
-
-fn read_all(out: &[u8], intern: &mut Interner) -> Vec<Val> {
-    let mut r = Reader::new(out);
-    let mut v = Vec::new();
-    while !r.done() {
-        match r.val(intern) {
-            Ok(x) => v.push(x),
-            Err(_) => break,
-        }
-    }
-    v
+    call_with(op, &w.b, |out| Reader::new(out).val().unwrap_or(Val::Undef))
 }
