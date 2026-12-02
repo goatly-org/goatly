@@ -89,8 +89,9 @@ pub enum Resolver {
 }
 
 impl Resolver {
+    /// whether the field has a resolver in JS (strict executions call it there)
     pub fn has_js(&self) -> bool {
-        !matches!(self, Resolver::Prop)
+        !matches!(self, Resolver::Prop | Resolver::Intro)
     }
 }
 
@@ -252,6 +253,18 @@ pub struct Schema {
 }
 
 impl Schema {
+    /// a schema without types (parsing documents needs none)
+    pub fn empty() -> Schema {
+        Schema {
+            types: Vec::new(),
+            by_name: HashMap::default(),
+            query: 0,
+            mutation: None,
+            subscription: None,
+            description: None,
+            directives: Vec::new(),
+        }
+    }
     pub fn ty(&self, i: u32) -> &Type {
         &self.types[i as usize]
     }

@@ -115,26 +115,136 @@ pub extern "C" fn goatly_set_schema(p: *const u8, n: u32) -> u32 {
     })
 }
 
-/// a document's id (0: an error, its message in the output)
+fn write_error(w: &mut Writer, e: &crate::gql::Error) {
+    w.list(2);
+    w.str(e.message.as_bytes());
+    w.list(e.locs.len());
+    for l in &e.locs {
+        w.num(l.id as f64);
+    }
+}
+
+/// Parses (and validates) a document. `flags`: 1 validate against the schema, 2 register it for
+/// execution (when it has exactly one operation, a query), 4 find whether it selects SitePage
+/// nodes. The output, by the status returned:
+/// - 0, a syntax error: `message, position` (a UTF-16 offset)
+/// - 1, validation errors: `[[message, [node ids]]…]`, then the AST (graphql-js' form,
+///   `gql/emit.rs`)
+/// - 2, valid: `doc id (0: not registered), operation count, the operation's type (of the only
+///   one, else undefined), its variables' names, selects SitePage nodes`, then the AST
+/// - 3: no schema (with validation or registration)
 #[no_mangle]
-pub extern "C" fn goatly_add_doc(p: *const u8, n: u32) -> u32 {
-    let v = decode(input(p, n));
+pub extern "C" fn goatly_prepare(p: *const u8, n: u32, flags: u32) -> u32 {
+    use crate::gql::front::{self, Prepared};
+    let source = input(p, n);
     with(|s| {
-        s.next_doc += 1;
-        let id = s.next_doc;
-        match v
-            .ok_or_else(|| "document: bad encoding".to_string())
-            .and_then(|v| Doc::decode(id, &v))
-        {
-            Ok(d) => {
-                s.docs.insert(id, Rc::new(d));
-                id
-            }
-            Err(e) => {
-                s.out = e.into_bytes();
+        let schema = match &s.schema {
+            Some(sc) => sc.clone(),
+            None if flags & 3 != 0 => return 3,
+            None => Rc::new(crate::schema::Schema::empty()),
+        };
+        let mut w = Writer::new();
+        let status = match front::prepare(&schema, source, flags & 1 != 0) {
+            Prepared::Syntax(e) => {
+                w.str(e.message.as_bytes());
+                w.num(e.locs.first().map(|l| l.start).unwrap_or(0) as f64);
                 0
             }
+            Prepared::Invalid(doc, errors) => {
+                w.list(errors.len());
+                for e in &errors {
+                    write_error(&mut w, e);
+                }
+                crate::gql::emit::write_document(&mut w, &doc);
+                1
+            }
+            Prepared::Valid(doc) => {
+                let ops = front::operations(&doc);
+                let only = if ops.len() == 1 { ops.first() } else { None };
+                let mut id = 0;
+                if let Some(op) = only {
+                    if flags & 2 != 0 && op.operation == crate::gql::ast::OperationType::Query {
+                        s.next_doc += 1;
+                        id = s.next_doc;
+                        let d = Doc::compile(id, &schema, doc.clone(), op.clone());
+                        s.docs.insert(id, Rc::new(d));
+                    }
+                }
+                w.num(id as f64).num(ops.len() as f64);
+                match only {
+                    Some(op) => w.str(op.operation.as_str().as_bytes()),
+                    None => w.tag(crate::gv::UNDEF),
+                };
+                let vars: Vec<&[u8]> = only
+                    .map(|op| {
+                        op.variable_definitions
+                            .iter()
+                            .map(|v| &v.variable.name.value[..])
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                w.list(vars.len());
+                for v in vars {
+                    w.str(v);
+                }
+                w.bool(flags & 4 != 0 && front::selects_site_pages(&schema, &doc));
+                crate::gql::emit::write_document(&mut w, &doc);
+                2
+            }
+        };
+        s.out = w.b;
+        status
+    })
+}
+
+/// The definitions of a document (query extraction): 0 and `message, position` for a syntax
+/// error, else 1 and `[[kind, name, operation type, printed, [spread names]]…]`
+#[no_mangle]
+pub extern "C" fn goatly_summary(p: *const u8, n: u32) -> u32 {
+    let source = input(p, n);
+    let mut w = Writer::new();
+    let status = match crate::gql::parser::parse(source) {
+        Err(e) => {
+            w.str(e.message.as_bytes());
+            w.num(e.locs.first().map(|l| l.start).unwrap_or(0) as f64);
+            0
         }
+        Ok(doc) => {
+            let defs = crate::gql::front::summary(&doc);
+            w.list(defs.len());
+            for d in &defs {
+                w.list(5);
+                w.str(d.kind.as_bytes());
+                match &d.name {
+                    Some(n) => w.str(n),
+                    None => w.tag(crate::gv::UNDEF),
+                };
+                match d.operation {
+                    Some(o) => w.str(o.as_bytes()),
+                    None => w.tag(crate::gv::UNDEF),
+                };
+                w.str(d.printed.as_bytes());
+                w.list(d.spreads.len());
+                for x in &d.spreads {
+                    w.str(x);
+                }
+            }
+            1
+        }
+    };
+    with(|s| s.out = w.b);
+    status
+}
+
+/// graphql-js' printSchema of the schema (in the output; 0: no schema)
+#[no_mangle]
+pub extern "C" fn goatly_print_schema() -> u32 {
+    with(|s| match &s.schema {
+        Some(sc) => {
+            s.out = crate::gql::print_schema::print_schema(sc).into_bytes();
+            1
+        }
+        None => 0,
     })
 }
 
@@ -184,21 +294,58 @@ fn on_exec(id: u32, tick: f64, f: impl FnOnce(&mut Exec, &mut Env)) -> u32 {
     })
 }
 
-/// starts execution `id` (chosen by JS) of a document: 0 when there is no such document or
-/// schema, else 1; the output holds the requests it is blocked on. `flags`: 1 JSON result, 2
-/// strict (every resolver in JS)
+/// Creates execution `id` (chosen by JS) of a document with the variables (GV: an object of the
+/// operation's variables JS has). 0: there is no such document or schema; 1: created, the
+/// output holds the coerced variables (GV; `info.variableValues`); 2: the variables are not
+/// valid (graphql-js' getVariableValues): the output holds the errors, `[[message, [node
+/// ids]]…]`, and there is no execution. `flags`: 1 JSON result, 2 strict (every resolver in JS)
 #[no_mangle]
-pub extern "C" fn goatly_exec_start(tick: f64, id: u32, doc: u32, flags: u32) -> u32 {
-    let ok = with(|s| {
+pub extern "C" fn goatly_exec_create(id: u32, doc: u32, flags: u32, p: *const u8, n: u32) -> u32 {
+    let inputs = decode(input(p, n));
+    with(|s| {
         let (d, sc) = match (s.docs.get(&doc), &s.schema) {
             (Some(d), Some(sc)) => (d.clone(), sc.clone()),
-            _ => return false,
+            _ => return 0,
         };
-        s.execs
-            .insert(id, Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0));
-        true
-    });
-    if !ok {
+        let empty = crate::val::Obj::default();
+        let inputs = match &inputs {
+            Some(Val::Obj(o)) => &**o,
+            _ => &empty,
+        };
+        let mut w = Writer::new();
+        let status = match crate::gql::values::variable_values(
+            &sc,
+            &d.op.variable_definitions,
+            inputs,
+            50,
+        ) {
+            Ok(vars) => {
+                let vars = Rc::new(vars);
+                w.val(&Val::Obj(vars.clone()));
+                s.execs.insert(
+                    id,
+                    Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0, vars),
+                );
+                1
+            }
+            Err(errors) => {
+                w.list(errors.len());
+                for e in &errors {
+                    write_error(&mut w, e);
+                }
+                2
+            }
+        };
+        s.out = w.b;
+        status
+    })
+}
+
+/// runs a created execution until it is blocked: 1, and the output holds the requests it is
+/// blocked on (0: no such execution)
+#[no_mangle]
+pub extern "C" fn goatly_exec_start(tick: f64, id: u32) -> u32 {
+    if !with(|s| s.execs.contains_key(&id)) {
         return 0;
     }
     on_exec(id, tick, |ex, env| ex.start(env));

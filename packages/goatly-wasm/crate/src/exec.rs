@@ -13,9 +13,10 @@ use crate::host::{self, Op};
 use crate::json::{escape_str, number_to_string};
 use crate::jsv;
 use crate::query::{self, Deps, Outcome, Query, Request};
-use crate::schema::{num, Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
+use crate::gql::{ast, values};
+use crate::schema::{Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
-use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Str, Val};
+use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Obj, Str, Val};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -60,10 +61,20 @@ type Collected = Rc<[Rc<Group>]>;
 
 pub struct Doc {
     pub id: u32,
+    /// the parsed document and the operation it executes
+    pub ast: Rc<ast::Document>,
+    pub op: Rc<ast::OperationDefinition>,
     pub root: u32,
     pub sels: Vec<Vec<Sel>>,
     pub frags: Vec<(Option<u32>, u32)>,
-    /// conditions with variables (@skip / @include): evaluated per execution
+    /// the field nodes, by the index `Sel::Field` and groups refer to them by
+    pub fields: Vec<Rc<ast::Field>>,
+    /// whether a field node's arguments use no variables (the same in every execution)
+    fixed_args: Vec<bool>,
+    /// the @skip / @include directives of selections whose conditions use variables:
+    /// evaluated per execution
+    pub cond_dirs: Vec<Vec<ast::Directive>>,
+    /// `cond_dirs.len()`
     pub conds: u32,
     groups: RefCell<HashMap<(u32, Vec<u32>), Rc<Group>>>,
     /// arguments without variables, by group: the same in every execution
@@ -72,72 +83,168 @@ pub struct Doc {
     next_group: Cell<u32>,
 }
 
+fn uses_variables(v: &ast::Value) -> bool {
+    match v {
+        ast::Value::Variable(_) => true,
+        ast::Value::List(items, _) => items.iter().any(uses_variables),
+        ast::Value::Object(fields, _) => fields.iter().any(|f| uses_variables(&f.value)),
+        _ => false,
+    }
+}
+
+/// graphql-js' shouldIncludeNode: `@skip(if: true)` excludes, `@include(if: false)` excludes
+pub fn should_include(schema: &Schema, dirs: &[ast::Directive], vars: Option<&Obj>) -> bool {
+    let arg_if = |name: &[u8]| match values::directive_values(schema, name, dirs, vars) {
+        Ok(Some(o)) => o.get(b"if").cloned(),
+        _ => None,
+    };
+    if matches!(arg_if(b"skip"), Some(Val::Bool(true))) {
+        return false;
+    }
+    !matches!(arg_if(b"include"), Some(Val::Bool(false)))
+}
+
+struct Compiler<'a> {
+    schema: &'a Schema,
+    frag_index: HashMap<Str, u32>,
+    sels: Vec<Vec<Sel>>,
+    fields: Vec<Rc<ast::Field>>,
+    fixed_args: Vec<bool>,
+    cond_dirs: Vec<Vec<ast::Directive>>,
+}
+
+impl Compiler<'_> {
+    /// None: the selection is never included (literal conditions); Some(None): always
+    fn cond(&mut self, dirs: &[ast::Directive]) -> Option<Option<u32>> {
+        let cond: Vec<ast::Directive> = dirs
+            .iter()
+            .filter(|d| &d.name.value[..] == b"skip" || &d.name.value[..] == b"include")
+            .cloned()
+            .collect();
+        if cond.is_empty() {
+            return Some(None);
+        }
+        if !cond
+            .iter()
+            .any(|d| d.arguments.iter().any(|a| uses_variables(&a.value)))
+        {
+            return if should_include(self.schema, &cond, None) {
+                Some(None)
+            } else {
+                None
+            };
+        }
+        self.cond_dirs.push(cond);
+        Some(Some((self.cond_dirs.len() - 1) as u32))
+    }
+
+    fn set(&mut self, set: &ast::SelectionSet) -> u32 {
+        let at = self.sels.len() as u32;
+        self.sels.push(Vec::new());
+        let mut out = Vec::new();
+        for s in &set.selections {
+            let cond = match self.cond(s.directives()) {
+                Some(c) => c,
+                None => continue,
+            };
+            match s {
+                ast::Selection::Field(f) => {
+                    let node = self.fields.len() as u32;
+                    self.fields.push(f.clone());
+                    self.fixed_args
+                        .push(!f.arguments.iter().any(|a| uses_variables(&a.value)));
+                    let sub = f.selection_set.as_ref().map(|ss| self.set(ss));
+                    out.push(Sel::Field {
+                        node,
+                        key: f.response_key().clone(),
+                        name: f.name.value.clone(),
+                        sel: sub,
+                        cond,
+                    });
+                }
+                ast::Selection::InlineFragment(f) => {
+                    let ty = match &f.type_condition {
+                        None => None,
+                        Some(t) => match self.schema.type_named(&t.name.value) {
+                            Some(i) => Some(i),
+                            // (an unknown type never matches)
+                            None => continue,
+                        },
+                    };
+                    let sel = self.set(&f.selection_set);
+                    out.push(Sel::Inline { ty, sel, cond });
+                }
+                ast::Selection::FragmentSpread(f) => {
+                    let frag = match self.frag_index.get(&f.name.value) {
+                        Some(&i) => Some(i),
+                        None => continue,
+                    };
+                    out.push(Sel::Spread { frag, cond });
+                }
+            }
+        }
+        self.sels[at as usize] = out;
+        at
+    }
+}
+
 impl Doc {
-    /// `[root, conds, sels, frags]`: sels are lists of `[0, node, key, name, sel, cond]`,
-    /// `[1, type, sel, cond]` and `[2, frag, cond]` (-1: none); frags `[type, sel]`
-    pub fn decode(id: u32, v: &Val) -> Result<Doc, String> {
-        let l = match v {
-            Val::List(l) if l.len() == 4 => l,
-            _ => return Err("document: bad shape".into()),
-        };
-        let root = num(&l[0]).ok_or("document: no root")?;
-        let conds = num(&l[1]).unwrap_or(0);
-        let mut sels = Vec::new();
-        if let Val::List(ss) = &l[2] {
-            for set in ss.iter() {
-                let mut out = Vec::new();
-                if let Val::List(items) = set {
-                    for it in items.iter() {
-                        let it = match it {
-                            Val::List(it) => it,
-                            _ => return Err("document: bad selection".into()),
-                        };
-                        let at = |i: usize| it.get(i).and_then(num);
-                        out.push(match at(0) {
-                            Some(0) => Sel::Field {
-                                node: at(1).ok_or("document: field")?,
-                                key: it.get(2).and_then(|v| v.as_str()).map(s).ok_or("key")?,
-                                name: it.get(3).and_then(|v| v.as_str()).map(s).ok_or("name")?,
-                                sel: at(4),
-                                cond: at(5),
-                            },
-                            Some(1) => Sel::Inline {
-                                ty: at(1),
-                                sel: at(2).ok_or("document: inline")?,
-                                cond: at(3),
-                            },
-                            _ => Sel::Spread {
-                                frag: at(1),
-                                cond: at(2),
-                            },
-                        });
+    /// compiles operation `op` of a (validated) document
+    pub fn compile(
+        id: u32,
+        schema: &Schema,
+        doc: Rc<ast::Document>,
+        op: Rc<ast::OperationDefinition>,
+    ) -> Doc {
+        let mut frag_defs: Vec<Rc<ast::FragmentDefinition>> = Vec::new();
+        let mut frag_index = HashMap::default();
+        for d in &doc.definitions {
+            if let ast::Definition::Fragment(f) = d {
+                // (graphql-js keeps the last fragment of a name)
+                match frag_index.get(&f.name.value) {
+                    Some(&i) => frag_defs[i as usize] = f.clone(),
+                    None => {
+                        frag_index.insert(f.name.value.clone(), frag_defs.len() as u32);
+                        frag_defs.push(f.clone());
                     }
                 }
-                sels.push(out);
             }
         }
-        let mut frags = Vec::new();
-        if let Val::List(fs) = &l[3] {
-            for f in fs.iter() {
-                if let Val::List(f) = f {
-                    frags.push((f.first().and_then(num), f.get(1).and_then(num).unwrap_or(0)));
-                }
-            }
-        }
-        if root as usize >= sels.len() {
-            return Err("document: bad root".into());
-        }
-        Ok(Doc {
+        let mut c = Compiler {
+            schema,
+            frag_index,
+            sels: Vec::new(),
+            fields: Vec::new(),
+            fixed_args: Vec::new(),
+            cond_dirs: Vec::new(),
+        };
+        let root = c.set(&op.selection_set);
+        let frags = frag_defs
+            .iter()
+            .map(|f| {
+                // (an unknown type condition never matches: u32::MAX is no type)
+                let ty = schema
+                    .type_named(&f.type_condition.name.value)
+                    .unwrap_or(u32::MAX);
+                (Some(ty), c.set(&f.selection_set))
+            })
+            .collect();
+        Doc {
             id,
+            ast: doc,
+            op,
             root,
-            sels,
+            sels: c.sels,
             frags,
-            conds,
+            fields: c.fields,
+            fixed_args: c.fixed_args,
+            conds: c.cond_dirs.len() as u32,
+            cond_dirs: c.cond_dirs,
             groups: RefCell::new(HashMap::default()),
             args: RefCell::new(HashMap::default()),
             collected: RefCell::new(HashMap::default()),
             next_group: Cell::new(0),
-        })
+        }
     }
 
     fn group(
@@ -174,7 +281,7 @@ impl Doc {
         w.num(field.map(|f| f as f64).unwrap_or(-1.0));
         w.list(g.nodes.len());
         for &x in &g.nodes {
-            w.num(x as f64);
+            w.num(self.fields[x as usize].loc.id as f64);
         }
         host::call(Op::RegisterGroup, &w.b);
         self.groups.borrow_mut().insert(k, g.clone());
@@ -291,6 +398,8 @@ enum Task {
 enum ErrMsg {
     Text(String),
     Js(Rc<Handle>),
+    /// a GraphQLError with its own nodes (an argument that isn't valid): message, node ids
+    Located(String, Vec<u32>),
 }
 
 struct ErrRec {
@@ -325,6 +434,8 @@ pub struct Exec {
     deps_nodes: HashSet<Str>,
     deps_conns: HashSet<Str>,
     args: HashMap<u32, Val>,
+    /// the coerced variables
+    pub vars: Rc<Obj>,
 }
 
 /// the engine state an execution reads
@@ -338,14 +449,21 @@ fn type_name(schema: &Schema, t: u32) -> Str {
 }
 
 impl Exec {
-    pub fn new(id: u32, doc: Rc<Doc>, schema: Rc<Schema>, json: bool, strict: bool) -> Exec {
-        let mut conds = Vec::new();
-        for i in 0..doc.conds {
-            let mut w = Writer::new();
-            w.num(id as f64).num(i as f64);
-            conds.push(matches!(host::call_val(Op::Cond, &w), Val::Bool(true)));
-        }
+    pub fn new(
+        id: u32,
+        doc: Rc<Doc>,
+        schema: Rc<Schema>,
+        json: bool,
+        strict: bool,
+        vars: Rc<Obj>,
+    ) -> Exec {
+        let conds = doc
+            .cond_dirs
+            .iter()
+            .map(|dirs| should_include(&schema, dirs, Some(&vars)))
+            .collect();
         Exec {
+            vars,
             id,
             doc,
             schema,
@@ -396,6 +514,7 @@ impl Exec {
     fn condition_matches(&self, cond: Option<u32>, ty: u32) -> bool {
         match cond {
             None => true,
+            Some(u32::MAX) => false,
             Some(c) => {
                 c == ty || (self.schema.ty(c).is_abstract() && self.schema.is_possible(c, ty))
             }
@@ -779,34 +898,61 @@ impl Exec {
         }
     }
 
+    /// a resolver in JS (`Op::Resolve`) or `source[fieldName]` of a JS value (`Op::Get`), with the
+    /// field's arguments (graphql-js coerces them first: they may fail)
     fn call_js(&mut self, op: Op, ctx: &Ctx, src: &Src) -> Resolved {
+        let has_args = match ctx.group.field {
+            Some(f) => !self.schema.ty(ctx.group.parent).fields[f as usize].args.is_empty(),
+            None => false,
+        };
+        let args = if has_args {
+            match self.args(&ctx.group) {
+                Ok(a) => a,
+                Err(e) => return Resolved::Error(e),
+            }
+        } else {
+            Val::Undef
+        };
         let mut w = Writer::new();
         w.num(self.id as f64).num(ctx.group.id as f64);
         Self::write_src(&mut w, src);
         self.write_path(&mut w, ctx.path);
+        w.val(&args);
         host::call_with(op, &w.b, |out| Self::js_answer(out))
     }
 
-    fn args(&mut self, g: &Group) -> Val {
+    /// a group's arguments (graphql-js' getArgumentValues), the same object for every call in an
+    /// execution (or every execution: arguments without variables)
+    fn args(&mut self, g: &Group) -> Result<Val, ErrMsg> {
         if let Some(a) = self.args.get(&g.id) {
-            return a.clone();
+            return Ok(a.clone());
         }
         if let Some(a) = self.doc.args.borrow().get(&g.id) {
-            return a.clone();
+            return Ok(a.clone());
         }
-        let mut w = Writer::new();
-        w.num(self.id as f64).num(g.id as f64);
-        // ([arguments, whether they are the same in every execution])
-        let (a, fixed) = match host::call_val(Op::Args, &w) {
-            Val::List(l) if l.len() == 2 => (l[0].clone(), matches!(l[1], Val::Bool(true))),
-            v => (v, false),
+        let schema = self.schema.clone();
+        let def = match g.field {
+            Some(f) => &schema.ty(g.parent).fields[f as usize],
+            None => return Ok(Val::Obj(Rc::new(Obj::default()))),
         };
-        if fixed {
+        let node = g.nodes[0] as usize;
+        let field = self.doc.fields[node].clone();
+        let a = match values::argument_values(&schema, &def.args, &field.arguments, Some(&self.vars))
+        {
+            Ok(o) => Val::Obj(Rc::new(o)),
+            Err(e) => {
+                return Err(ErrMsg::Located(
+                    e.message,
+                    e.locs.iter().map(|l| l.id).collect(),
+                ))
+            }
+        };
+        if self.doc.fixed_args[node] {
             self.doc.args.borrow_mut().insert(g.id, a.clone());
         } else {
             self.args.insert(g.id, a.clone());
         }
-        a
+        Ok(a)
     }
 
     /// reports a read of SitePage nodes (types including SitePage, or a `SitePage …` id) before it
@@ -938,9 +1084,27 @@ impl Exec {
                 };
                 Resolved::Value(Src { v, prov })
             }
-            Resolver::Js | Resolver::Intro => self.call_js(Op::Resolve, ctx, src),
+            Resolver::Js => self.call_js(Op::Resolve, ctx, src),
+            Resolver::Intro => {
+                let args = match self.args(&ctx.group) {
+                    Ok(a) => a,
+                    Err(e) => return Resolved::Error(e),
+                };
+                let empty = Obj::default();
+                let args = match &args {
+                    Val::Obj(o) => &**o,
+                    _ => &empty,
+                };
+                match crate::gql::introspect::resolve(&schema, ty, field, &src.v, args) {
+                    Ok(v) => Resolved::Value(Src::plain(v)),
+                    Err(m) => Resolved::Error(ErrMsg::Text(m)),
+                }
+            }
             Resolver::FindOne { ty: qt, types } => {
-                let args = self.args(&ctx.group);
+                let args = match self.args(&ctx.group) {
+                    Ok(a) => a,
+                    Err(e) => return Resolved::Error(e),
+                };
                 let filter = match &args {
                     Val::Obj(o) if !o.keys.is_empty() => args.clone(),
                     _ => Val::Undef,
@@ -973,7 +1137,10 @@ impl Exec {
                 }
             }
             Resolver::FindMany { ty: qt, types } => {
-                let args = self.args(&ctx.group);
+                let args = match self.args(&ctx.group) {
+                    Ok(a) => a,
+                    Err(e) => return Resolved::Error(e),
+                };
                 let get = |k: &[u8]| query::prop(&args, k);
                 self.reading_types(env, types);
                 let q = Query {
@@ -1075,7 +1242,8 @@ impl Exec {
         if v.is_nil() {
             return Some(v);
         }
-        let args = self.args(&ctx.group);
+        // (arguments that aren't valid: JS reports the error)
+        let args = self.args(&ctx.group).ok()?;
         let format = query::prop(&args, b"formatString");
         if !jsv::truthy(&format)
             && !jsv::truthy(&query::prop(&args, b"fromNow"))
@@ -1141,7 +1309,7 @@ impl Exec {
 
     /// `distinct` / `max` / `min` / `sum` / `group` (None: a path with resolvers, JS runs it)
     fn aggregate(&mut self, env: &mut Env, op: Agg, c: &Rc<Conn>, ctx: &Ctx) -> Option<Val> {
-        let args = self.args(&ctx.group);
+        let args = self.args(&ctx.group).ok()?;
         let path = query::selector_path(&query::prop(&args, b"field"));
         let schema = self.schema.clone();
         // (the values must be the nodes' own: a resolver on the path runs in JS)
@@ -1700,6 +1868,14 @@ impl Exec {
                 }
                 ErrMsg::Js(h) => {
                     w.tag(gv::HANDLE).u32(h.0);
+                }
+                ErrMsg::Located(m, ids) => {
+                    w.list(2);
+                    w.str(m.as_bytes());
+                    w.list(ids.len());
+                    for &id in ids {
+                        w.num(id as f64);
+                    }
                 }
             }
             self.write_path(&mut w, e.path);

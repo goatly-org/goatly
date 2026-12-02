@@ -17,6 +17,7 @@
 
 pub mod ast;
 pub mod emit;
+pub mod front;
 pub mod inspect;
 pub mod introspect;
 pub mod lexer;
