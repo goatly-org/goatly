@@ -160,6 +160,8 @@ pub struct Directive {
     pub locations: Vec<Str>,
     pub args: Vec<InputValue>,
     pub repeatable: bool,
+    /// its `deprecationReason` (graphql-js 16.15's experimental directive deprecation)
+    pub deprecation: Option<Str>,
 }
 
 impl Directive {
@@ -549,6 +551,7 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
                     locations: strs(get(d, "locs")).to_vec(),
                     args: input_values(get(d, "args"))?,
                     repeatable: matches!(get(d, "rep"), Val::Bool(true)),
+                    deprecation: opt_str(get(d, "dep")),
                 });
             }
         }
