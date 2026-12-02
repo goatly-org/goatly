@@ -938,7 +938,7 @@ impl Exec {
                 };
                 Resolved::Value(Src { v, prov })
             }
-            Resolver::Js => self.call_js(Op::Resolve, ctx, src),
+            Resolver::Js | Resolver::Intro => self.call_js(Op::Resolve, ctx, src),
             Resolver::FindOne { ty: qt, types } => {
                 let args = self.args(&ctx.group);
                 let filter = match &args {

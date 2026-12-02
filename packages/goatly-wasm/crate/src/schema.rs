@@ -1,6 +1,9 @@
 //! The schema as the engine sees it (built by goatly from its GraphQLSchema, `engine/schema-ir.ts`
-//! there): types, their fields with return types and resolvers. A field resolved by something
-//! the engine doesn't run itself is `Resolver::Js`: the engine calls JS for it.
+//! there): the whole type system – types, their fields with arguments, return types and
+//! resolvers, input types, enum values, directives, descriptions and deprecations – which the
+//! front end (`gql/`: validation, coercion, introspection) and the executor read. A field
+//! resolved by something the engine doesn't run itself is `Resolver::Js`: the engine calls JS for
+//! it.
 
 use crate::fx::Map as HashMap;
 use crate::val::{Obj, Str, Val};
@@ -81,11 +84,41 @@ pub enum Resolver {
     Agg(Agg),
     /// `@dateformat` of the field's own value
     Date,
+    /// a field of the introspection types, or `__schema` / `__type` (`gql/introspect.rs`)
+    Intro,
 }
 
 impl Resolver {
     pub fn has_js(&self) -> bool {
         !matches!(self, Resolver::Prop)
+    }
+}
+
+/// A value only JS has: a default value or an enum's internal value that isn't plain data (the
+/// index of it in the IR's table, `Op::JsValue`), or a plain one.
+#[derive(Clone, Debug)]
+pub enum Ext {
+    Val(Val),
+    Js(u32),
+}
+
+/// an argument, an input field or a directive's argument
+#[derive(Debug)]
+pub struct InputValue {
+    pub name: Str,
+    pub description: Option<Str>,
+    pub ty: TypeRef,
+    /// the internal default value (`defaultValue`); None: no default (undefined)
+    pub default: Option<Ext>,
+    /// the default as a GraphQL literal (`print(astFromValue(defaultValue, type))`, introspection)
+    pub default_text: Option<Str>,
+    pub deprecation: Option<Str>,
+}
+
+impl InputValue {
+    /// graphql-js' isRequiredArgument / isRequiredInputField
+    pub fn is_required(&self) -> bool {
+        self.ty.is_non_null() && self.default.is_none()
     }
 }
 
@@ -96,6 +129,42 @@ pub struct Field {
     pub r: Resolver,
     /// a resolver the query engine must run to filter or sort by the field (`hasCustomResolver`)
     pub custom: bool,
+    pub args: Vec<InputValue>,
+    pub description: Option<Str>,
+    pub deprecation: Option<Str>,
+    /// `__schema` / `__type` (the query type's meta fields: not among `getFields()`)
+    pub meta: bool,
+}
+
+impl Field {
+    pub fn arg(&self, name: &[u8]) -> Option<&InputValue> {
+        self.args.iter().find(|a| &a.name[..] == name)
+    }
+}
+
+#[derive(Debug)]
+pub struct EnumValue {
+    pub name: Str,
+    pub description: Option<Str>,
+    pub deprecation: Option<Str>,
+    /// the internal value
+    pub value: Ext,
+}
+
+#[derive(Debug)]
+pub struct Directive {
+    pub name: Str,
+    pub description: Option<Str>,
+    /// DirectiveLocation names (`FIELD`, `QUERY`, …)
+    pub locations: Vec<Str>,
+    pub args: Vec<InputValue>,
+    pub repeatable: bool,
+}
+
+impl Directive {
+    pub fn arg(&self, name: &[u8]) -> Option<&InputValue> {
+        self.args.iter().find(|a| &a.name[..] == name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +188,19 @@ pub struct Type {
     pub scalar: Scalar,
     /// an enum's (internal value, name) pairs, when the engine can serialize it
     pub enum_vals: Option<Vec<(Val, Str)>>,
+    pub description: Option<Str>,
+    /// the interfaces an object or interface type implements
+    pub interfaces: Vec<u32>,
+    /// the interfaces that implement an interface
+    pub sub_interfaces: Vec<u32>,
+    /// an input object type's fields
+    pub input_fields: Vec<InputValue>,
+    /// an enum's values
+    pub values: Vec<EnumValue>,
+    /// a scalar's `specifiedByURL`
+    pub specified_by: Option<Str>,
+    /// an input object type with `@oneOf`
+    pub one_of: bool,
 }
 
 impl Type {
@@ -134,6 +216,28 @@ impl Type {
     pub fn has_fields(&self) -> bool {
         matches!(self.kind, Kind::Object | Kind::Interface)
     }
+    /// graphql-js' isCompositeType
+    pub fn is_composite(&self) -> bool {
+        matches!(self.kind, Kind::Object | Kind::Interface | Kind::Union)
+    }
+    /// graphql-js' isInputType (of a named type)
+    pub fn is_input(&self) -> bool {
+        matches!(self.kind, Kind::Scalar | Kind::Enum | Kind::Input)
+    }
+    /// graphql-js' isOutputType (of a named type)
+    pub fn is_output(&self) -> bool {
+        !matches!(self.kind, Kind::Input)
+    }
+    pub fn input_field(&self, name: &[u8]) -> Option<&InputValue> {
+        self.input_fields.iter().find(|f| &f.name[..] == name)
+    }
+    pub fn enum_value(&self, name: &[u8]) -> Option<&EnumValue> {
+        self.values.iter().find(|v| &v.name[..] == name)
+    }
+    /// the fields of `getFields()` (without the query type's meta fields)
+    pub fn own_fields(&self) -> impl Iterator<Item = &Field> {
+        self.fields.iter().filter(|f| !f.meta)
+    }
 }
 
 #[derive(Debug)]
@@ -141,6 +245,10 @@ pub struct Schema {
     pub types: Vec<Type>,
     pub by_name: HashMap<Str, u32>,
     pub query: u32,
+    pub mutation: Option<u32>,
+    pub subscription: Option<u32>,
+    pub description: Option<Str>,
+    pub directives: Vec<Directive>,
 }
 
 impl Schema {
@@ -153,6 +261,23 @@ impl Schema {
     /// `schema.isSubType(abstract, object)`
     pub fn is_possible(&self, abs: u32, obj: u32) -> bool {
         abs == obj || self.ty(abs).possible.contains(&obj)
+    }
+    /// graphql-js' `schema.isSubType(abstractType, maybeSubType)` (an object type or an interface)
+    pub fn is_sub_type(&self, abs: u32, sub: u32) -> bool {
+        let t = self.ty(abs);
+        t.possible.contains(&sub) || (t.kind == Kind::Interface && t.sub_interfaces.contains(&sub))
+    }
+    pub fn directive(&self, name: &[u8]) -> Option<&Directive> {
+        self.directives.iter().find(|d| &d.name[..] == name)
+    }
+    /// the root type of an operation
+    pub fn root(&self, op: crate::gql::ast::OperationType) -> Option<u32> {
+        use crate::gql::ast::OperationType as O;
+        match op {
+            O::Query => Some(self.query),
+            O::Mutation => self.mutation,
+            O::Subscription => self.subscription,
+        }
     }
 }
 
@@ -177,6 +302,55 @@ pub(crate) fn strs(v: &Val) -> Rc<[Str]> {
             })
             .collect(),
         _ => Rc::from(Vec::new()),
+    }
+}
+
+fn opt_str(v: &Val) -> Option<Str> {
+    match v {
+        Val::Str(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// `dv` (a plain default value) or `dvjs` (the index of one only JS has)
+fn ext(o: &Obj, plain: &str, js: &str) -> Option<Ext> {
+    if let Some(i) = num(get(o, js)) {
+        return Some(Ext::Js(i));
+    }
+    match o.get(plain.as_bytes()) {
+        None | Some(Val::Undef) => None,
+        Some(v) => Some(Ext::Val(v.clone())),
+    }
+}
+
+fn input_values(v: &Val) -> Result<Vec<InputValue>, String> {
+    let mut out = Vec::new();
+    if let Val::List(l) = v {
+        for a in l.iter() {
+            let a = match a {
+                Val::Obj(a) => a,
+                _ => return Err("schema: bad input value".into()),
+            };
+            out.push(InputValue {
+                name: match get(a, "name") {
+                    Val::Str(s) => crate::gv::intern(s),
+                    _ => return Err("schema: input value without name".into()),
+                },
+                description: opt_str(get(a, "d")),
+                ty: type_ref(get(a, "type"))?,
+                default: ext(a, "dv", "dvjs"),
+                default_text: opt_str(get(a, "dt")),
+                deprecation: opt_str(get(a, "dep")),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn idxs(v: &Val) -> Vec<u32> {
+    match v {
+        Val::List(l) => l.iter().filter_map(num).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -227,6 +401,7 @@ fn resolver(v: &Val) -> Resolver {
         b"sum" => Resolver::Agg(Agg::Sum),
         b"group" => Resolver::Agg(Agg::Group),
         b"date" => Resolver::Date,
+        b"intro" => Resolver::Intro,
         _ => Resolver::Js,
     }
 }
@@ -278,13 +453,30 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
                     ty: type_ref(get(f, "type"))?,
                     r: resolver(get(f, "r")),
                     custom: matches!(get(f, "custom"), Val::Bool(true)),
+                    args: input_values(get(f, "args"))?,
+                    description: opt_str(get(f, "d")),
+                    deprecation: opt_str(get(f, "dep")),
+                    meta: matches!(get(f, "meta"), Val::Bool(true)),
                 });
             }
         }
-        let possible = match get(t, "possible") {
-            Val::List(l) => l.iter().filter_map(num).collect(),
-            _ => Vec::new(),
-        };
+        let possible = idxs(get(t, "possible"));
+        let mut values = Vec::new();
+        if let Val::List(l) = get(t, "values") {
+            for v in l.iter() {
+                if let Val::Obj(v) = v {
+                    values.push(EnumValue {
+                        name: match get(v, "name") {
+                            Val::Str(s) => s.clone(),
+                            _ => continue,
+                        },
+                        description: opt_str(get(v, "d")),
+                        deprecation: opt_str(get(v, "dep")),
+                        value: ext(v, "v", "vjs").unwrap_or(Ext::Val(Val::Undef)),
+                    });
+                }
+            }
+        }
         let scalar = match get(t, "scalar").as_str() {
             Some(b"String") => Scalar::String,
             Some(b"Int") => Scalar::Int,
@@ -322,7 +514,31 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
             },
             scalar,
             enum_vals,
+            description: opt_str(get(t, "d")),
+            interfaces: idxs(get(t, "ifaces")),
+            sub_interfaces: idxs(get(t, "subIfaces")),
+            input_fields: input_values(get(t, "inputFields"))?,
+            values,
+            specified_by: opt_str(get(t, "sbu")),
+            one_of: matches!(get(t, "oneOf"), Val::Bool(true)),
         });
+    }
+    let mut directives = Vec::new();
+    if let Val::List(l) = get(o, "directives") {
+        for d in l.iter() {
+            if let Val::Obj(d) = d {
+                directives.push(Directive {
+                    name: match get(d, "name") {
+                        Val::Str(s) => s.clone(),
+                        _ => continue,
+                    },
+                    description: opt_str(get(d, "d")),
+                    locations: strs(get(d, "locs")).to_vec(),
+                    args: input_values(get(d, "args"))?,
+                    repeatable: matches!(get(d, "rep"), Val::Bool(true)),
+                });
+            }
+        }
     }
     if query as usize >= types.len() {
         return Err("schema: bad query type".into());
@@ -331,5 +547,9 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
         types,
         by_name,
         query,
+        mutation: num(get(o, "mutation")),
+        subscription: num(get(o, "subscription")),
+        description: opt_str(get(o, "d")),
+        directives,
     })
 }

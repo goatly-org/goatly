@@ -16,6 +16,7 @@ pub mod abi;
 pub mod date;
 pub mod exec;
 pub mod fx;
+pub mod gql;
 pub mod gv;
 pub mod host;
 pub mod json;

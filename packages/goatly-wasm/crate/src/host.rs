@@ -52,6 +52,15 @@ pub enum Op {
     DateProgram = 18,
     /// a panic's message (before the module traps: JS adds it to the trap's error)
     Panic = 19,
+    /// scalar type, value → `type.parseValue(value)` (or an error)
+    ParseValue = 20,
+    /// scalar type, value node (graphql-js' form, `gql/emit.rs`), variables (or undefined) →
+    /// `type.parseLiteral(node, variables)` (or an error)
+    ParseLiteral = 21,
+    /// index → a value only JS has (a default value, an enum's internal value: `schema::Ext::Js`)
+    JsValue = 22,
+    /// a JS value → graphql-js' `inspect(value)`
+    Inspect = 23,
 }
 
 #[cfg(target_arch = "wasm32")]
