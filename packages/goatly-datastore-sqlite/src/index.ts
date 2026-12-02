@@ -56,6 +56,8 @@ const NODE_CODEC = { structuredClone: true, maxSharedStructures: 8160, copyBuffe
  * The shared structures of a structures list (msgpackr also puts a node's own record definitions
  * after them, from index `maxSharedStructures` on): what the store saves and loads.
  */
+/** encoded rows `getRawNode` keeps */
+const RAW_RECENT = 64
 const sharedStructures = (structures: Structures): Structures =>
   structures.slice(0, Math.min(structures.length, NODE_CODEC.maxSharedStructures))
 /** encodes the record structures for the meta table */
@@ -173,6 +175,8 @@ export class SqliteDataStore {
   private maxCounter = 0
   /** the database was changed since the last persist() (it is not marked clean) */
   private dirty = false
+  /** encoded rows read last (`getRawNode`), dropped on any write */
+  private readonly rawRecent = new Map<string, Uint8Array>()
   /** msgpackr's shared record structures (kept in the meta table) */
   private structures: Structures = []
   private structuresChanged = false
@@ -291,6 +295,8 @@ export class SqliteDataStore {
   /** writes buffered changes in one transaction */
   private flush() {
     if (!this.pending.size || this.readonly) return
+    // (rows change)
+    this.rawRecent.clear()
     // working copies changed since they were encoded
     for (const pending of this.pending.values())
       if (pending.data === undefined) pending.data = this.encodeWork(pending.work!)
@@ -529,6 +535,63 @@ export class SqliteDataStore {
     }
   }
 
+  // ---- encoded nodes, for goatly's engine (which decodes them itself) ---------------------------
+
+  /** the shared record structures the encoded nodes use (a new array when they change) */
+  getNodeStructures(): readonly unknown[] {
+    this.open()
+    return this.structures
+  }
+
+  /** a node's encoded bytes (`NODE_CODEC`): a view valid until the store's next read or write */
+  getRawNode(id: string): Uint8Array | undefined {
+    if (id == null) return undefined
+    const pending = this.pending.get(id)
+    if (pending) {
+      if (pending.data === null) return undefined
+      return (pending.data ??= this.encodeWork(pending.work!))
+    }
+    if (!this.typeOf.has(id)) return undefined
+    // (the engine reads a node slim, then whole when a query reads a left-out field: soon after)
+    const recent = this.rawRecent.get(id)
+    if (recent) return recent
+    const data = this.stmt.get.get(id)?.data
+    if (data) {
+      if (this.rawRecent.size >= RAW_RECENT)
+        this.rawRecent.delete(this.rawRecent.keys().next().value!)
+      this.rawRecent.set(id, data)
+    }
+    return data
+  }
+
+  /** `[id, encoded bytes]` of the nodes of a type, in insertion order (as `iterateNodesByType`) */
+  *iterateRawNodesByType(typeName: string): Generator<[string, Uint8Array]> {
+    this.flush()
+    if (!this.byType.get(typeName)?.size) return
+    const db = this.open()
+    let after = -1
+    for (;;) {
+      const rows = db
+        .prepare("SELECT seq, id, data FROM nodes WHERE type = ? AND seq > ? ORDER BY seq")
+        .iterate(typeName, after)
+      let found = false
+      for (const row of rows) {
+        found = true
+        after = Number(row.seq)
+        const pending = this.pending.get(row.id)
+        if (pending) {
+          if (pending.recreate || pending.data === null || pending.type !== typeName) continue
+          yield [row.id, (pending.data ??= this.encodeWork(pending.work!))]
+          continue
+        }
+        if (this.typeOf.get(row.id) !== typeName) continue
+        yield [row.id, row.data]
+      }
+      if (!found) return
+      this.flush()
+    }
+  }
+
   getNodes(): Node[] {
     return [...this.scan()]
   }
@@ -630,6 +693,7 @@ export class SqliteDataStore {
   }
 
   clear(): void {
+    this.rawRecent.clear()
     this.pending.clear()
     this.pendingBytes.clear()
     this.cache.clear()

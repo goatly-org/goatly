@@ -133,7 +133,7 @@ cost on every query for what only queries with errors need.
 
 **Decision.** The engine loads the nodes it reads from goatly's datastore: all nodes of a type for
 a query over the type (`Op::LoadType`), one node by id for links and lookups (`Op::LoadNode`). A
-datastore that keeps nodes encoded – the logfile store, with msgpackr and `NODE_CODEC` – hands the
+datastore that keeps nodes encoded – the logfile and SQLite stores, with msgpackr and `NODE_CODEC` – hands the
 engine its records' bytes (`getRawNode`, `iterateRawNodesByType`) and its shared record structures
 (`getNodeStructures`, sent again when they change), and the engine decodes them itself
 (`msgpackr.rs`): nothing is decoded in JS. A record with a value only JS can hold (a Map, a Set, a
@@ -232,6 +232,10 @@ engine (the JS engine and the WASM data side) and the engine:
 | … one author edited                                            | 3.8 s, 514 MB | 3.2 s, 545 MB |
 | … post template edited                                         | 5.3 s, 500 MB | 4.6 s, 540 MB |
 
+With the SQLite store (`--datastore sqlite`, two runs each), raw records against decoded nodes
+(`GOATLY_ENGINE_RAW=0`): the cold build 9.7 s and 1,162 MB against 9.6 s and 1,493 MB, warm builds
+5–8% faster (2.8 s against 3.0 s with nothing changed, 4.6 s against 5.0 s after a template edit).
+
 (Build memory is the peak PSS of the process tree.) Results and recorded dependencies are the same
 (the query benchmark compares a digest of them; `engine.e2e.test.ts` compares builds). Builds use
 more memory than before: each query worker holds an engine with the nodes it read, where the WASM
@@ -239,8 +243,8 @@ data side shared one store between all threads.
 
 ## Known limits
 
-- Only the logfile store hands the engine encoded records; the SQLite store (the same codec) and
-  custom stores send decoded nodes, which JS encodes again for the engine.
+- Custom stores without `getRawNode` / `iterateRawNodesByType` / `getNodeStructures` send decoded
+  nodes, which JS encodes again for the engine.
 - Each query worker has an engine of its own: the nodes of a type a worker's queries read are
   loaded in every worker that reads them.
 - Asynchronous `resolveType` and `isTypeOf` (a promise) are not supported: the field errors.
@@ -261,4 +265,5 @@ data side shared one store between all threads.
 - `packages/goatly/src/node/engine`: `index.ts` (the host, `executeDocument`, `queryNodeIds`),
   `schema-ir.ts`, `document.ts`, `materialize.ts`.
 - Debugging: `GOATLY_ENGINE_TRACE=1` prints the engine's calls into JS (count and bytes by kind)
-  and its memory at exit; `GOATLY_ENGINE_FILE` loads another `goatly-engine.wasm`.
+  and its memory at exit; `GOATLY_ENGINE_FILE` loads another `goatly-engine.wasm`;
+  `GOATLY_ENGINE_RAW=0` sends nodes decoded instead of as the datastore's records.

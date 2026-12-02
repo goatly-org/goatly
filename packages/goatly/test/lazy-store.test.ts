@@ -10,6 +10,7 @@ import { getDataStore, getNode as readNode, setDataStore } from "../src/node/dat
 import { clearEngineCaches } from "../src/node/engine"
 import { emitter, getNodeChanges } from "../src/node/redux"
 import { nodeDigest } from "../src/node/build/incremental"
+import { runGraphQL } from "../src/node/query/graphql-runner"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../goatly-datastore-sqlite/src/index"
@@ -304,6 +305,32 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
         await ds!.close()
       },
     )
+
+    it("gives the engine its encoded records: no node is decoded in JS", async () => {
+      const { ds, schema } = await setup(lazyStore)
+      const store = ds as any
+      let decoded = 0
+      for (const method of ["getNode", "getNodesByIds", "iterateNodesByType"]) {
+        const original = store[method].bind(store)
+        store[method] = (...args: unknown[]) => {
+          if (method !== "getNodesByIds") decoded++
+          return original(...args)
+        }
+      }
+      const result = await runGraphQL(
+        `{ allPost(sort: { views: DESC }, limit: 3) { totalCount nodes { id title } }
+           post(id: { eq: "p-1" }) { title } }`,
+        {},
+        "/page",
+        new QueryDependencies(),
+        { json: true },
+      )
+      expect(result.errors).toBeUndefined()
+      expect(JSON.parse(result.json!).allPost.totalCount).toBe(POSTS)
+      expect(decoded).toBe(0)
+      void schema
+      await ds!.close()
+    })
 
     it("loads the nodes of a type once per change of the type", async () => {
       const { ds, schema } = await setup(lazyStore)

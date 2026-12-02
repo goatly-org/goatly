@@ -100,6 +100,9 @@ function globOf(value: unknown): (s: string) => boolean {
 
 const EMPTY_ARGS = Object.freeze({}) as Record<string, unknown>
 
+/** GOATLY_ENGINE_RAW=0: nodes go to the engine decoded, not as the datastore's records (debugging) */
+const rawRecords = process.env.GOATLY_ENGINE_RAW !== "0"
+
 function groupOf(e: ExecState, id: number): Group {
   const g = e.compiled.groups.get(id) as Group | undefined
   if (!g) throw new Error(`goatly engine: unknown field group ${id}`)
@@ -212,13 +215,13 @@ const host: EngineHost = {
   },
   loadRawType(type) {
     const ds = getDataStore()
-    if (!ds.iterateRawNodesByType || !ds.getNodeStructures) return undefined
+    if (!rawRecords || !ds.iterateRawNodesByType || !ds.getNodeStructures) return undefined
     const stamp = getTypesTick([type])
     return { stamp, records: ds.iterateRawNodesByType(type) }
   },
   loadRawNode(id) {
     const ds = getDataStore()
-    if (!ds.getRawNode || !ds.getNodeStructures) return undefined
+    if (!rawRecords || !ds.getRawNode || !ds.getNodeStructures) return undefined
     // (reads of SitePage ids are reported per query: `reading`)
     const bytes = ds.getRawNode(id)
     const type = bytes && nodeTypeOf(id)

@@ -23,9 +23,10 @@ export default {
   A small type index keeps `countNodes()`, `getTypes()` and node ids per type cheap.
 - Query workers open the same database read-only instead of loading a copy of all nodes. The build
   starts query workers based on the available memory, so large sites keep their parallelism.
-- goatly's query engine works on node ids with this store. Indexes, filter/sort values and list
-  results hold ids or small projections, paginated connections load only the returned page, and
-  long lists are resolved node by node.
+- goatly's GraphQL engine (Rust/WebAssembly) reads the encoded rows as they are
+  (`getRawNode`, `iterateRawNodesByType`, `getNodeStructures`) and decodes them itself, without
+  their large fields until a query reads them: queries decode no node in JS. Plugins and resolvers
+  still get decoded nodes from the cache below.
 
 - An in-memory index of every node's type, parent and `contentDigest` (plus the highest node
   counter) answers the questions builds ask most without decoding nodes: unchanged nodes and
@@ -59,9 +60,9 @@ database. The stores are compared in [Choosing a node datastore](../../docs/data
   `0` and `undefined`. A class instance with a `toJSON()` method is stored as what that method
   returns, e.g. a `URL` as its `href` (a plain object keeps its fields); Gatsby's LMDB store encodes
   nodes with msgpackr too.
-- **CPU for memory.** A query that touches every node of a type decodes those nodes, so queries
-  that read every node (e.g. `createPages` listing 100k posts and their `distinct` tags) take
-  longer than queries that read a few nodes each.
+- **CPU for memory.** A query that touches every node of a type decodes those nodes (in the
+  engine), so queries that read every node (e.g. `createPages` listing 100k posts and their
+  `distinct` tags) take longer than queries that read a few nodes each.
 - In query workers, plugins that call `getNodes()` / `getNodesByType()` get arrays that load nodes
   when an element is read, in chunks and without filling the cache. Plugins can keep such a list
   without reading most of it (gatsby-transformer-remark keeps every File node). Reading an element
