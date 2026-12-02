@@ -3,7 +3,13 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { outputDirs } from "../src/node/build/output-dirs"
-import { writePageFile } from "../src/node/build/page-files"
+import {
+  createPageWriter,
+  ioPoolSize,
+  ioThreads,
+  writePageFile,
+  writePageFileAsync,
+} from "../src/node/build/page-files"
 import {
   generateHtmlPath,
   generatePageDataPath,
@@ -165,5 +171,120 @@ describe("output paths", () => {
           pageDataPathJoin(dir, pagePath),
         ])
       }
+  })
+})
+
+describe("writePageFileAsync", () => {
+  it("writes like writePageFile: new files and their directories, existing ones in place", async () => {
+    const file = path.join(caseDir(), "posts", "a", "index.html")
+    await writePageFileAsync(file, "0123456789", false)
+    expect(fs.readFileSync(file, "utf8")).toBe("0123456789")
+    const ino = fs.statSync(file).ino
+    for (const content of ["0123456789abcdef", "xyz", "ü€😀 multi-byte", ""]) {
+      await writePageFileAsync(file, content, true)
+      expect(fs.readFileSync(file, "utf8")).toBe(content)
+      expect(fs.statSync(file).ino).toBe(ino)
+    }
+    // (expected to exist, but gone – and its directory, too)
+    const gone = path.join(caseDir(), "posts", "b", "index.html")
+    await writePageFileAsync(gone, "created", true)
+    expect(fs.readFileSync(gone, "utf8")).toBe("created")
+  })
+
+  it("rejects when the file can't be written", async () => {
+    const dir = caseDir()
+    fs.mkdirSync(path.join(dir, "index.html"), { recursive: true })
+    await expect(writePageFileAsync(path.join(dir, "index.html"), "x", false)).rejects.toThrow()
+  })
+})
+
+describe("the writer of a thread's pages", () => {
+  /** a disk on which a synchronous write takes `ms.sync` */
+  const disk = (ms: { sync: number }) => {
+    let t = 0
+    const writes: string[] = []
+    const writer = createPageWriter({
+      now: () => t,
+      writeSync: (file) => {
+        t += ms.sync
+        writes.push(`sync ${file}`)
+      },
+      writeAsync: async (file) => {
+        writes.push(`async ${file}`)
+      },
+      poolSize: 64,
+    })
+    return { writer, writes, ms }
+  }
+
+  it("writes synchronously while the disk is fast", () => {
+    const { writer, writes } = disk({ sync: 0.05 })
+    for (let i = 0; i < 100; i++) expect(writer.write(`f${i}`, "", false)).toBeUndefined()
+    expect(writer.overlapping).toBe(false)
+    expect(writes).toHaveLength(100)
+    expect(writes.every((write) => write.startsWith("sync"))).toBe(true)
+  })
+
+  it("lets writes overlap once they take a millisecond, and tries the disk again", async () => {
+    const { writer, writes, ms } = disk({ sync: 12 })
+    // (the first 8 writes tell)
+    for (let i = 0; i < 8; i++) expect(writer.write(`f${i}`, "", false)).toBeUndefined()
+    expect(writer.overlapping).toBe(true)
+    const pending = writer.write("f8", "", false)
+    expect(pending).toBeInstanceOf(Promise)
+    await pending
+    expect(writes.at(-1)).toBe("async f8")
+    // after 512 files: 8 synchronous writes – still slow, so the writes go on overlapping
+    for (let i = 0; i < 510; i++) await writer.write(`g${i}`, "", false)
+    expect(writes.filter((write) => write.startsWith("sync"))).toHaveLength(8)
+    await writer.write("last", "", false)
+    for (let i = 0; i < 8; i++) expect(writer.write(`p${i}`, "", false)).toBeUndefined()
+    expect(writer.overlapping).toBe(true)
+    expect(writer.write("again", "", false)).toBeInstanceOf(Promise)
+    // …until the disk is fast (e.g. the slow one was a burst of writeback)
+    ms.sync = 0.05
+    for (let i = 0; i < 511; i++) await writer.write(`h${i}`, "", false)
+    for (let i = 0; i < 8; i++) expect(writer.write(`q${i}`, "", false)).toBeUndefined()
+    expect(writer.overlapping).toBe(false)
+    expect(writer.write("sync again", "", false)).toBeUndefined()
+  })
+
+  it("takes a few slow writes among fast ones for what they are", () => {
+    const { writer, ms } = disk({ sync: 0.05 })
+    for (let i = 0; i < 64; i++) {
+      // (one in 8 takes 5 ms: the thread lost its CPU – 0.67 ms on average)
+      ms.sync = i % 8 === 3 ? 5 : 0.05
+      writer.write(`f${i}`, "", false)
+    }
+    expect(writer.overlapping).toBe(false)
+  })
+
+  it("limits the pages in flight by the thread pool, and can be told how to write (tests)", () => {
+    expect(createPageWriter({ poolSize: 64 }).window).toBe(32)
+    expect(createPageWriter({ poolSize: 128 }).window).toBe(32)
+    expect(createPageWriter({ poolSize: 16 }).window).toBe(8)
+    expect(createPageWriter({ poolSize: 1 }).window).toBe(2)
+    expect(createPageWriter({ mode: "overlap" }).overlapping).toBe(true)
+    const slow = createPageWriter({
+      mode: "sync",
+      now: (() => {
+        let t = 0
+        return () => (t += 50)
+      })(),
+      writeSync: () => {},
+    })
+    for (let i = 0; i < 32; i++) expect(slow.write(`f${i}`, "", false)).toBeUndefined()
+    expect(slow.overlapping).toBe(false)
+  })
+
+  it("sizes the thread pool by the CPUs, unless it is set", () => {
+    expect(ioThreads(1, {})).toBe(32)
+    expect(ioThreads(4, {})).toBe(64)
+    expect(ioThreads(6, {})).toBe(96)
+    expect(ioThreads(64, {})).toBe(128)
+    expect(ioThreads(4, { UV_THREADPOOL_SIZE: "8" })).toBeUndefined()
+    expect(ioPoolSize({})).toBe(4)
+    expect(ioPoolSize({ UV_THREADPOOL_SIZE: "64" })).toBe(64)
+    expect(ioPoolSize({ UV_THREADPOOL_SIZE: "x" })).toBe(4)
   })
 })

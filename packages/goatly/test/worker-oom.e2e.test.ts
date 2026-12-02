@@ -328,6 +328,33 @@ describe("worker heap limits", () => {
   )
 })
 
+describe("writing the pages on a disk that is slow to write to", () => {
+  let dir: string
+  beforeAll(() => {
+    dir = createSite()
+  })
+
+  // (GOATLY_PAGE_WRITES=overlap: the files of several pages are written at a time, as when the
+  // writer finds the disk slow)
+  it.each([
+    ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
+    ["render workers", RENDER_POOL],
+    ["the main thread", { GOATLY_RENDER_WORKERS: "1" }],
+  ])("%s write every page, and the next build finds them", (_, mode) => {
+    const env = { ...mode, GOATLY_PAGE_WRITES: "overlap" }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(0)
+    expectAllPages(dir)
+    for (const i of [1, 77, PAGES])
+      expect(
+        JSON.parse(read(dir, `page-data/p${i}/page-data.json`)).result.pageContext.i,
+        `/p${i}/`,
+      ).toBe(i)
+    expectNothingToDoNext(dir, env)
+  })
+})
+
 describe("recovering from a worker that ran out of memory", () => {
   let dir: string
   beforeAll(() => {

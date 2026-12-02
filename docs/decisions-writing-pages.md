@@ -29,7 +29,8 @@ and files, and a build after a code change writes 200,000 of them again. In a co
 [API site](benchmarks.md#data-from-an-api), writing them took more than half of the query workers' time. What the build does
 to keep that cheap:
 
-- **Synchronous writes** in the worker that rendered the page. `fs.promises.writeFile` takes
+- **Synchronous writes** in the worker that rendered the page, while the disk is fast (see
+  [A disk that is slow to write to](#a-disk-that-is-slow-to-write-to)). `fs.promises.writeFile` takes
   three trips through libuv's thread pool (open, write, close; `mkdir` a fourth), which all worker
   threads of the process share (4 threads by default). Writing 100,000 pages from 3 threads (2
   files each, 0.5 ms of rendering per page) took 22–32 s instead of 30–39 s, with less kernel
@@ -80,3 +81,42 @@ disk to settle (on the VM of the 200k runs).
   `discard`), and a build that rewrote all HTML files by truncating them leaves more of that work.
   In `bench.mjs` the second cold build of a run (delta sync) comes right after such a template
   build. Peak memory didn't change beyond the variation between runs.
+
+## A disk that is slow to write to
+
+A synchronous write is the fastest way onto a local disk, where it is a copy into the page cache
+(0.02–0.1 ms a file). It is the slowest way onto a filesystem that takes milliseconds to create a
+file – a bind mount of Docker Desktop, a network drive, a disk under an antivirus scanner: the
+thread that rendered the page waits for each of its two files and does nothing else. A build is
+then as fast as its workers divided by that wait, however fast it renders: with 27 ms a file, 5
+workers build 90 pages a second (8,443 pages in 100 s, at 57 ms of a worker's time per page – while
+the same pages render in 4–5 ms each when nothing is written, and Gatsby, which writes its files
+through the thread pool, builds them at 300 a second).
+
+So each thread measures its writes, and lets them overlap when they are slow:
+
+- While 8 synchronous writes in a row take less than 1 ms on average, writes stay synchronous.
+- Otherwise the files are written through libuv's thread pool, and the thread goes on rendering:
+  the files of up to 32 pages are in flight per thread (half the pool's size at most). A batch of
+  pages is reported as built when all its files are written, as before, and a file that can't be
+  written fails its page.
+- Every 512 files the disk is tried again with 8 synchronous writes: when they take less than a
+  quarter of a millisecond on average (the slow ones were a burst of writeback, say), the writes
+  are synchronous again.
+- The CLI gives libuv's pool 16 threads per CPU (32 to 128) instead of 4, unless
+  `UV_THREADPOOL_SIZE` is set: a thread that waits for the disk needs no CPU, and with 4 threads
+  for the whole process overlapping writes would be no faster than one synchronous write per
+  worker.
+
+The API site with the large profile (8,652 pages, 17,304 files), 3 workers on 4 cores, with every
+file creation in `public/` delayed (an `LD_PRELOAD` shim that sleeps in `open(…O_CREAT…)`) – the
+step "run page queries and build static HTML":
+
+| Creating a file takes | Synchronous writes                     | Now    |
+| --------------------- | -------------------------------------- | ------ |
+| (a local disk)        | 15.0–16.9 s                            | 16.9 s |
+| 10 ms longer          | 72.9 s (191.7 s of the workers' time)  | 23.2 s |
+| 27 ms longer          | about 160 s (17,304 files × 27 ms ÷ 3) | 19.8 s |
+
+(One run each; the builds with the delay ran while another build used the machine.) The step's
+line shows the waiting: `workers busy 191.682s in total, 15.000s of it on a CPU`.
