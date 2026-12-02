@@ -904,12 +904,13 @@ describe("query workers' heap guard", () => {
     state.used = 0.76
     guard.afterBatch()
     expect(calls).toEqual(["gc", "release", "full gc"])
-    // …and when a collection of V8's own shows the heap is back, the caches stay
+    // …and when a collection of V8's own shows the heap may be back, a check tells (once a
+    // release would be due): it is, the caches stay
     seen = 0.72
     state.used = 0.74
     for (let i = 0; i < 30; i++) guard.afterBatch()
     expect(guard.releases).toBe(1)
-    expect(calls).toEqual(["gc", "release", "full gc"])
+    expect(calls).toEqual(["gc", "release", "full gc", "gc"])
   })
 
   it("spends at most 5% of the worker's time on forced collections", () => {

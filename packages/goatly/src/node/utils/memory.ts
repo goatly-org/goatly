@@ -492,7 +492,8 @@ export function createHeapGuard(options: {
   env?: NodeJS.ProcessEnv
   /**
    * the heap in use (like `ratio`) after V8 last collected the old generation on its own, when it
-   * did since the previous call: an upper bound of the live heap, without a forced collection
+   * did since the previous call: an upper bound of the live heap (garbage since is in it), without
+   * a forced collection – enough to know that the heap is not full
    */
   collected?: () => number | undefined
   /** the heap limit as a multiple of what `ratio` measures against (1: that is the limit) */
@@ -528,11 +529,12 @@ export function createHeapGuard(options: {
     gc(full)
     forcedMs += now() - start
   }
-  const learn = (value: number) => {
+  /** `exact`: measured right after a collection (not an upper bound, with the garbage since) */
+  const learn = (value: number, exact: boolean) => {
     live = value
     known = true
     learned++
-    if (dropped === undefined || value < REBOUND * dropped) return
+    if (!exact || dropped === undefined || value < REBOUND * dropped) return
     // the heap is back where it was: the worker needs what the release dropped (close to the heap
     // limit the next release still comes as soon)
     need = Math.max(need, value)
@@ -587,7 +589,7 @@ export function createHeapGuard(options: {
       let used = ratio()
       if (mode !== "always") {
         const seen = options.collected?.()
-        if (seen !== undefined) learn(Math.min(seen, used))
+        if (seen !== undefined) learn(Math.min(seen, used), false)
         // a collection is worth its time when garbage may be a good part of the heap, or when the
         // live heap, by what is known, is due for a release (the collection tells for sure)
         const garbage = used >= heapCollectAt(live)
@@ -602,7 +604,7 @@ export function createHeapGuard(options: {
         }
         collect(false)
         used = ratio()
-        learn(used)
+        learn(used, true)
         checks++
         // garbage, or live data the worker showed it needs: the caches stay
         if (used < releaseAt() || since < spacing) return

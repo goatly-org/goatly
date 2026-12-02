@@ -404,18 +404,12 @@ async function main(data: QueryWorkerData) {
       guardBudget = now
       const forSlim = budget() ?? heapLimitMb()
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
-      const learned = guard.learned
       const checks = guard.checks
       guard.afterBatch()
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
-      if (control && guard.learned !== learned) {
-        // the live heap: right after a check, else (once the guard checks this heap at all) what
-        // V8's own collection left – the adaptive pool sizes what a worker needs by it
-        if (guard.checks !== checks)
-          Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
-        else if (guard.checks && now)
-          Atomics.store(control, WorkerControl.LIVE, Math.round(guard.live * now))
-      }
+      // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
+      if (control && guard.checks !== checks)
+        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
       publish()
     }
 

@@ -257,7 +257,7 @@ export function mergeRunResults(
     timings: {
       query: span(first.timings.query, second.timings.query),
       render: span(first.timings.render, second.timings.render),
-      guard,
+      ...(first.timings.guard || second.timings.guard ? { guard } : {}),
       ready: first.timings.ready,
       handled: Math.max(first.timings.handled, second.timings.handled),
       renderJob: first.timings.renderJob || second.timings.renderJob,
