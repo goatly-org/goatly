@@ -152,7 +152,10 @@ mod tests {
     fn suggestions() {
         assert_eq!(did_you_mean::<&str>(None, &[]), "");
         assert_eq!(did_you_mean(None, &["a"]), " Did you mean \"a\"?");
-        assert_eq!(did_you_mean(None, &["a", "b"]), " Did you mean \"a\" or \"b\"?");
+        assert_eq!(
+            did_you_mean(None, &["a", "b"]),
+            " Did you mean \"a\" or \"b\"?"
+        );
         assert_eq!(
             did_you_mean(Some("the enum value"), &["a", "b", "c", "d", "e", "f"]),
             " Did you mean the enum value \"a\", \"b\", \"c\", \"d\", or \"e\"?"

@@ -206,14 +206,15 @@ describe("variables and arguments", () => {
     [`query($v: Json) { json(v: $v) }`, { v: [1, { a: 2 }] }],
     [`query($v: Json) { json(v: $v) }`, { v: "bad" }],
     [`{ json(v: "lit") }`, {}],
-    [`query($x: Int) { json(v: $x) }`, { x: 4 }],
+    [`query($x: Json) { json(v: $x) }`, { x: 4 }],
+    [`{ json(v: "lit") }`, {}],
     [`{ echo(o: {}) e2: echo(l: [[1], [2, 3]]) e3: echo(u: MONTHS, id: 12, f: 3) }`, {}],
     [`query($s: String) { echo(s: $s) @include(if: false) a: echo(s: "a") @skip(if: false) }`, { s: "x" }],
     [`query($b: Boolean!) { a: echo(s: "a") @include(if: $b) b: echo(s: "b") @skip(if: $b) }`, { b: true }],
     [`query($i: Int, $j: Int) { echo(l: [[$i], [$j]]) }`, { i: 1 }],
     [`query($o: Filter = { eq: 3 }) { echo(o: $o) }`, {}],
     [
-      `query(${Array.from({ length: 60 }, (_, i) => `$v${i}: Int!`).join(", ")}) { echo(i: $v0) }`,
+      `query(${Array.from({ length: 60 }, (_, i) => `$v${i}: Int!`).join(", ")}) { ${Array.from({ length: 60 }, (_, i) => `a${i}: echo(i: $v${i})`).join(" ")} }`,
       {},
     ],
   ]

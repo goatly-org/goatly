@@ -109,7 +109,8 @@ pub fn selects_site_pages(schema: &Schema, doc: &Document) -> bool {
         Some(t) if schema.ty(t).kind == Kind::Object => t,
         _ => return false,
     };
-    let includes = |t: u32| t == site_page || (schema.ty(t).is_abstract() && schema.is_sub_type(t, site_page));
+    let includes =
+        |t: u32| t == site_page || (schema.ty(t).is_abstract() && schema.is_sub_type(t, site_page));
     fn walk(
         schema: &Schema,
         set: &SelectionSet,
@@ -135,7 +136,12 @@ pub fn selects_site_pages(schema: &Schema, doc: &Document) -> bool {
                         }
                     }
                     if let Some(ss) = &f.selection_set {
-                        if walk(schema, ss, named.filter(|&n| schema.ty(n).is_composite()), found) {
+                        if walk(
+                            schema,
+                            ss,
+                            named.filter(|&n| schema.ty(n).is_composite()),
+                            found,
+                        ) {
                             return true;
                         }
                     }
@@ -173,9 +179,12 @@ pub fn selects_site_pages(schema: &Schema, doc: &Document) -> bool {
     };
     for d in &doc.definitions {
         let hit = match d {
-            Definition::Operation(o) => {
-                walk(schema, &o.selection_set, schema.root(o.operation), &mut found)
-            }
+            Definition::Operation(o) => walk(
+                schema,
+                &o.selection_set,
+                schema.root(o.operation),
+                &mut found,
+            ),
             Definition::Fragment(f) => walk(
                 schema,
                 &f.selection_set,

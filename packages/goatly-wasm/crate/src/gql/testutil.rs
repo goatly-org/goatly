@@ -82,8 +82,7 @@ fn value(b: &[u8], p: &mut usize) -> Val {
         }
         _ => {
             let start = *p;
-            while *p < b.len() && matches!(b[*p], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
-            {
+            while *p < b.len() && matches!(b[*p], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
                 *p += 1;
             }
             Val::Num(std::str::from_utf8(&b[start..*p]).unwrap().parse().unwrap())

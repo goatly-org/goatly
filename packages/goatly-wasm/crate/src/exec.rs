@@ -8,12 +8,12 @@
 //! When no slot is pending, the result is written as JSON (page queries) or GV (API callers).
 
 use crate::fx::{Map as HashMap, Set as HashSet};
+use crate::gql::{ast, values};
 use crate::gv::{self, Reader, Writer};
 use crate::host::{self, Op};
 use crate::json::{escape_str, number_to_string};
 use crate::jsv;
 use crate::query::{self, Deps, Outcome, Query, Request};
-use crate::gql::{ast, values};
 use crate::schema::{Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
 use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Obj, Str, Val};
@@ -902,7 +902,9 @@ impl Exec {
     /// field's arguments (graphql-js coerces them first: they may fail)
     fn call_js(&mut self, op: Op, ctx: &Ctx, src: &Src) -> Resolved {
         let has_args = match ctx.group.field {
-            Some(f) => !self.schema.ty(ctx.group.parent).fields[f as usize].args.is_empty(),
+            Some(f) => !self.schema.ty(ctx.group.parent).fields[f as usize]
+                .args
+                .is_empty(),
             None => false,
         };
         let args = if has_args {
@@ -937,16 +939,16 @@ impl Exec {
         };
         let node = g.nodes[0] as usize;
         let field = self.doc.fields[node].clone();
-        let a = match values::argument_values(&schema, &def.args, &field.arguments, Some(&self.vars))
-        {
-            Ok(o) => Val::Obj(Rc::new(o)),
-            Err(e) => {
-                return Err(ErrMsg::Located(
-                    e.message,
-                    e.locs.iter().map(|l| l.id).collect(),
-                ))
-            }
-        };
+        let a =
+            match values::argument_values(&schema, &def.args, &field.arguments, Some(&self.vars)) {
+                Ok(o) => Val::Obj(Rc::new(o)),
+                Err(e) => {
+                    return Err(ErrMsg::Located(
+                        e.message,
+                        e.locs.iter().map(|l| l.id).collect(),
+                    ))
+                }
+            };
         if self.doc.fixed_args[node] {
             self.doc.args.borrow_mut().insert(g.id, a.clone());
         } else {
