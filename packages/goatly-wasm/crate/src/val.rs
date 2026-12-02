@@ -153,7 +153,10 @@ fn full_obj(n: &NodeRec) -> Rc<Obj> {
             return o;
         }
     }
-    let (_, v, len) = crate::store::load_node(&n.id, false);
+    // (a read that failed is not cached: the field fails, see `host::failed`)
+    let Some((_, v, len)) = crate::store::load_node(&n.id, false) else {
+        return Rc::new(Obj::default());
+    };
     let obj = match v {
         Some(Val::Obj(o)) => o,
         _ => Rc::new(Obj::default()),

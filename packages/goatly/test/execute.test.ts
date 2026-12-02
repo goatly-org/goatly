@@ -19,6 +19,20 @@ let calls: string[] = []
 const record = (name: string, args: unknown, info: any) =>
   calls.push(`${name} ${JSON.stringify(args)} ${responsePathAsArray(info.path).join(".")}`)
 
+/** a promise that settles after `ms` (rejects with an Error) */
+const later = (ms: number, v: unknown) =>
+  new Promise((resolve, reject) => setTimeout(() => (v instanceof Error ? reject : resolve)(v), ms))
+
+/** a chainable thenable whose `then` calls back at once */
+function syncThenable(value: unknown): PromiseLike<unknown> {
+  return {
+    // oxlint-disable-next-line unicorn/no-thenable -- a thenable is what this test needs
+    then(onFulfilled?: (v: unknown) => unknown) {
+      return syncThenable(onFulfilled ? onFulfilled(value) : value)
+    },
+  } as PromiseLike<unknown>
+}
+
 function customize() {
   actionsFor("exec-site", "createSchemaCustomization").createTypes([
     `
@@ -51,6 +65,14 @@ function customize() {
         label: "String",
         greet: { type: "String", args: { who: "String" } },
         items: "[String]",
+      },
+    }),
+    buildObjectType({
+      name: "Pair",
+      fields: {
+        // (non-null fields that reject one after the other)
+        a: { type: "String!", resolve: () => later(1, new Error("a failed")) },
+        b: { type: "String!", resolve: () => later(3, new Error("b failed")) },
       },
     }),
     buildObjectType({
@@ -126,6 +148,17 @@ function customize() {
           resolve: () => [{ title: null }, Promise.reject(new Error("remote failed"))],
         },
         typed: { type: "Typed", resolve: () => ({ kind: "Typed", v: "ok" }) },
+        pair: { type: "Pair", resolve: () => ({}) },
+        strictItems: {
+          type: "[String!]",
+          resolve: () => [later(1, new Error("item 0")), later(3, new Error("item 1"))],
+        },
+        // (a thenable that calls back at once, not in a microtask like a promise)
+        soon: {
+          type: "[String]",
+          resolve: () => [syncThenable("now"), "plain"],
+        },
+        soonValue: { type: "String", resolve: () => syncThenable("at once") },
         gen: {
           type: "[Int]",
           resolve: function* () {
@@ -184,6 +217,8 @@ async function setup(): Promise<GraphQLSchema> {
     )
   }
   await createNode(node("Page", "page1", { title: "Home", body: "B" }))
+  // (the text of a file saved with a byte order mark)
+  await createNode(node("Page", "page2", { title: "\uFEFFBOM", body: "\uFEFF# Heading ä" }))
   await createNode(node("Probe", "probe1", { plain: "abc" }, "p1"))
   createParentChildLink({ parent: getNode("p1"), child: getNode("probe1") })
   return buildSchema()
@@ -300,6 +335,15 @@ const SPECIAL: Array<[string, Record<string, unknown>?]> = [
     { w: null },
   ],
   [`{ probe(id: { eq: "probe1" }) { plain mixed { title } } }`],
+  // (an error under a field an earlier error nulled is not reported)
+  [`{ probe(id: { eq: "probe1" }) { pair { a b } } }`],
+  [`{ probe(id: { eq: "probe1" }) { plain pair { b a } } }`],
+  [`{ probe(id: { eq: "probe1" }) { strictItems } }`],
+  [`{ probe(id: { eq: "probe1" }) { soon soonValue } }`],
+  // (a leading U+FEFF is part of a string)
+  [
+    `{ page(id: { eq: "page2" }) { title body } allPage(filter: { body: { regex: "/^#/" } }) { totalCount } }`,
+  ],
 ]
 
 describe("engine", () => {
@@ -377,7 +421,7 @@ describe("engine", () => {
     const planned = await run("engine", schema, query)
     const reference = await run("graphql-js", schema, query)
     expect(planned.json).toBe(reference.json)
-    expect(JSON.parse(planned.json).data.allPage.totalCount).toBe(1101)
+    expect(JSON.parse(planned.json).data.allPage.totalCount).toBe(1102)
   })
 })
 

@@ -356,6 +356,44 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       await ds!.close()
     })
 
+    it("fails the query when a node read fails, and keeps none of what it read", async () => {
+      const { ds, schema } = await setup(lazyStore)
+      const store = ds as any
+      // (the read fails after 1000 posts, once)
+      let failing = true
+      for (const method of ["iterateNodesByType", "iterateRawNodesByType"]) {
+        const original = store[method]?.bind(store)
+        if (!original) continue
+        store[method] = function* (t: string) {
+          let n = 0
+          for (const x of original(t)) {
+            if (t === "Post" && failing && ++n > 1000) {
+              failing = false
+              throw new Error("disk read failed")
+            }
+            yield x
+          }
+        }
+      }
+      const count = () =>
+        graphql({
+          schema,
+          source: `{ allPost { totalCount } }`,
+          contextValue: createGraphQLContext("/page"),
+        })
+      const failed = await count()
+      expect(failed.errors?.map((e) => e.message)).toEqual(["disk read failed"])
+      expect((await count()).data).toEqual({ allPost: { totalCount: POSTS } })
+      // (a regex that doesn't compile fails the query, as it did in JS)
+      const bad = await graphql({
+        schema,
+        source: `{ allPost(filter: { title: { regex: "/(/" } }) { totalCount } }`,
+        contextValue: createGraphQLContext("/page"),
+      })
+      expect(bad.errors?.[0]?.message).toMatch(/Invalid regular expression/)
+      await ds!.close()
+    })
+
     it("filters `in` lists from the projections of all nodes, without loading candidates", async () => {
       const { ds, schema } = await setup(lazyStore)
       const store = ds as any

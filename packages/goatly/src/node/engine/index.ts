@@ -509,14 +509,18 @@ export function engineMemory(): { allocated: number; memory: number; nodes: numb
 
 /**
  * Drops this thread's engine instance (its memory goes with it: a WebAssembly memory never
- * shrinks): the main thread before the query workers start. The next query creates a new one.
+ * shrinks, and a dropped one is returned by a full collection): the main thread before the query
+ * workers start. The next query creates a new one. Returns the bytes of the memory dropped (0: no
+ * engine, or one in use).
  */
-export function releaseEngine() {
-  if (!engine || engine.busy || execs.size) return
+export function releaseEngine(): number {
+  if (!engine || engine.busy || execs.size) return 0
+  const bytes = engine.memory().memory
   engine = undefined
   ir = undefined
   irSchema = undefined
   compiledDocs = new WeakMap()
+  return bytes
 }
 
 /** drops the nodes and caches the engine holds (they are loaded again when queried) */

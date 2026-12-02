@@ -10,6 +10,7 @@
  * from inside a callback throw.
  */
 import fs from "node:fs"
+import { fileURLToPath } from "node:url"
 import {
   BIGINT,
   COLD,
@@ -38,10 +39,7 @@ import {
 } from "./gv"
 
 /** dist/goatly-engine.wasm */
-export const wasmFile: string = new URL("./goatly-engine.wasm", import.meta.url).pathname.replace(
-  /^\/([A-Za-z]:)/,
-  "$1",
-)
+export const wasmFile: string = fileURLToPath(new URL("./goatly-engine.wasm", import.meta.url))
 
 /** the module's calls (crate/src/host.rs) */
 const enum Op {
@@ -62,6 +60,7 @@ const enum Op {
   Reading = 16,
   Next = 17,
   DateProgram = 18,
+  Panic = 19,
 }
 
 /** graphql-js' Path */
@@ -171,6 +170,7 @@ export interface QueryResult {
 
 interface Exports {
   memory: WebAssembly.Memory
+  goatly_init(): void
   goatly_alloc(n: number): number
   goatly_free(p: number, n: number): void
   goatly_out_ptr(): number
@@ -257,6 +257,8 @@ export class Engine {
   private x!: Exports
   private generation = 0
   private broken = false
+  /** the message of a panic, until the trap that follows it */
+  private panicMessage: string | undefined
   /** handle id → JS value */
   private handles = new Map<number, unknown>()
   private nextHandle = 1
@@ -288,6 +290,8 @@ export class Engine {
     }
     const instance = new WebAssembly.Instance(engineModule(), imports)
     this.x = instance.exports as unknown as Exports
+    this.panicMessage = undefined
+    this.x.goatly_init()
     this.generation = ++generations
     this.broken = false
     this.handles.clear()
@@ -303,9 +307,15 @@ export class Engine {
   }
 
   /** the instance trapped (a bug): a new one is created on the next call */
-  private trap(e: unknown): never {
+  /**
+   * The module trapped (it is restarted with the next call). A panic sent its message first; a
+   * trap without one is an allocation the memory couldn't grow for (4 GB) or a bug.
+   */
+  private trap(e: WebAssembly.RuntimeError): never {
     this.broken = true
-    throw e
+    const why = this.panicMessage ?? "out of memory, or a bug in the engine"
+    this.panicMessage = undefined
+    throw new Error(`goatly engine: the GraphQL engine failed (${e.message}): ${why}`, { cause: e })
   }
 
   private ensure() {
@@ -506,7 +516,9 @@ export class Engine {
     this.handles.delete(id)
     const st = this.execs.get(exec)
     if (st) st.waiting++
-    p.then(
+    // (a native promise as it is, any other thenable deferred: one that calls back at once would
+    // resume the execution from inside this call)
+    Promise.resolve(p).then(
       (v) => this.resume(exec, id, true, v),
       (e) => this.resume(exec, id, false, e),
     )
@@ -790,6 +802,9 @@ export class Engine {
       case Op.Reading:
         w.num(host.reading(this.decode(r) as string | string[]))
         return
+      case Op.Panic:
+        this.panicMessage = this.decode(r) as string
+        return
       default:
         throw new Error(`goatly engine: unknown call ${op}`)
     }
@@ -991,15 +1006,18 @@ export class Engine {
           this.x.goatly_query(this.host.tick(), p, n),
         )
         if (status === 2) throw new Error("goatly engine: no schema")
+        // (a datastore read or a filter that threw: decoded here, before its handle is released)
+        if (status === 3) return { status, error: this.decode(new Reader(this.out())) }
         return { status, r: new Reader(this.out().slice()) }
       })
+      if (out.status === 3) throw out.error
       if (out.status === 0) {
-        const ids = this.decode(out.r) as string[]
-        const nodes = this.decode(out.r) as string[]
-        const connections = this.decode(out.r) as string[]
+        const ids = this.decode(out.r!) as string[]
+        const nodes = this.decode(out.r!) as string[]
+        const connections = this.decode(out.r!) as string[]
         return { ids, nodes, connections }
       }
-      const [[req, type, types, filter, sort]] = this.decode(out.r) as Array<
+      const [[req, type, types, filter, sort]] = this.decode(out.r!) as Array<
         [number, string, string[], unknown, unknown]
       >
       if (attempt > 5) throw new Error("goatly engine: views keep changing")

@@ -26,7 +26,8 @@ export const RAW = 19
 export const STRUCTS = 20
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder("utf-8", { fatal: true })
+// (ignoreBOM: a leading U+FEFF is part of the string, not a mark to drop)
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 /** a growable output buffer */
 export class Writer {

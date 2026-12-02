@@ -50,6 +50,8 @@ pub enum Op {
     /// a format string, a locale → `@dateformat`'s compiled English program (strings and
     /// `{ t: token }`), or null where dayjs formats
     DateProgram = 18,
+    /// a panic's message (before the module traps: JS adds it to the trap's error)
+    Panic = 19,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -70,6 +72,29 @@ thread_local! {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_native_host(f: impl FnMut(Op, &[u8]) -> Vec<u8> + 'static) {
     NATIVE.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+}
+
+thread_local! {
+    /// the first error a store or filter call into JS answered with since `take_failure`
+    static FAILURE: std::cell::RefCell<Option<Val>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether an answer is an error JS threw (a datastore read, a `regex` pattern that doesn't
+/// compile, …): one is kept for `take_failure`. The callers read on as if nothing was found; the
+/// field (or `nodeModel` query) that made the call then fails with it.
+pub fn failed(v: &Val) -> bool {
+    if !matches!(v, Val::Error(_)) {
+        return false;
+    }
+    FAILURE.with(|f| {
+        f.borrow_mut().get_or_insert_with(|| v.clone());
+    });
+    true
+}
+
+/// the error kept by `failed` (and none kept after this)
+pub fn take_failure() -> Option<Val> {
+    FAILURE.with(|f| f.borrow_mut().take())
 }
 
 thread_local! {

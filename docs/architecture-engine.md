@@ -201,6 +201,20 @@ that a comparator that is not transitive (mixed strings and numbers) gives V8's 
 (number formatting, escapes, lone surrogates: strings are WTF-8), graphql-js' scalar serialization
 (the common cases natively, the rest by the type's `serialize` in JS).
 
+### 9. A required module, built in CI and at publish
+
+**Decision.** goatly has one query engine: `goatly-engine.wasm`, built from the crate by
+`packages/goatly-wasm/scripts/build-wasm.mjs` as part of `pnpm build`, and shipped in
+`@goatly/wasm`'s `dist`. There is no JS fallback. Without Rust (or the `wasm32-unknown-unknown`
+target) a local build warns and skips the module; in CI (`CI=true`), at publish
+(`GOATLY_WASM_REQUIRED=1`) and before packing (`--check`) a missing module fails instead.
+
+**Alternatives.** _Keep the JS engine as a fallback_: two engines whose results must match, every
+change made twice, and the slower one taken without notice where Rust is missing.
+
+**Consequences.** Contributors need Rust to build goatly from source (see CONTRIBUTING.md); users
+don't – the published package ships the module, which runs wherever Node 22 or Bun runs.
+
 ## How it is checked
 
 - `test/execute.test.ts`: the engine against graphql-js' `execute` on the same schema – data with
@@ -236,10 +250,22 @@ With the SQLite store (`--datastore sqlite`, two runs each), raw records against
 (`GOATLY_ENGINE_RAW=0`): the cold build 9.7 s and 1,162 MB against 9.6 s and 1,493 MB, warm builds
 5–8% faster (2.8 s against 3.0 s with nothing changed, 4.6 s against 5.0 s after a template edit).
 
-(Build memory is the peak PSS of the process tree.) Results and recorded dependencies are the same
-(the query benchmark compares a digest of them; `engine.e2e.test.ts` compares builds). Builds use
-more memory than before: each query worker holds an engine with the nodes it read, where the WASM
-data side shared one store between all threads.
+A review measured the API benchmark site with 8,652 pages (3 workers on 4 cores, 16 GB, cold
+builds, the runs alternating; the step "run page queries and build static HTML"):
+
+|                                                          | before                   | engine                  |
+| -------------------------------------------------------- | ------------------------ | ----------------------- |
+| 8,237 nodes                                              | 7.3–8.4 s, 1.0 GB        | 6.6–8.0 s, 0.9–1.0 GB   |
+| 408,237 nodes (400,000 more, sorted by every post query) | 16.7–17.1 s, 1.9 GB      | 16.8–17.7 s, 3.1–3.2 GB |
+| … with 3 GB of memory to plan with                       | 16.0–20.3 s, 1–2 workers | 18.3–22.6 s, 1 worker   |
+
+(Build memory is the peak PSS of the process tree, in the review's rows its peak RSS.) Results and
+recorded dependencies are the same (the query benchmark compares a digest of them; the CI job
+"Engine vs. the JS engine" builds a site with the goatly before the engine and compares the files
+and the query state). Builds use more memory than before: each query worker holds an engine with
+the nodes it read, where the WASM data side shared one store between all threads – with 408,237
+nodes 642 MB per worker next to a heap of 140 MB (instead of 300–340 MB), 1.2 GB more for three
+workers. Where memory is short, the adaptive pool then fits fewer workers.
 
 ## Known limits
 
@@ -248,6 +274,10 @@ data side shared one store between all threads.
 - Each query worker has an engine of its own: the nodes of a type a worker's queries read are
   loaded in every worker that reads them.
 - Asynchronous `resolveType` and `isTypeOf` (a promise) are not supported: the field errors.
+- A nullable field whose resolver fails after an error of a sibling nulled the object they are in
+  is reported; graphql-js drops that error when it comes after the null. Which comes first depends
+  on when promises settle, and goatly's own resolvers (links, lookups) resolve at once in the
+  engine, where graphql-js waits for their promises.
 - The engine's copy of a node follows node actions (change ticks): a plugin that changes a node
   object in place without an action is not seen until the type changes – as with goatly's logfile
   store, and Gatsby's LMDB, which store nodes serialized too.

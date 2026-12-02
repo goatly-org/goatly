@@ -250,7 +250,7 @@ async function main(data: QueryWorkerData) {
       if (msg.reported) waiting.promise.catch(() => {})
       waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
-    const { clearEngineCaches, engineMemory } = await import("../engine")
+    const { clearEngineCaches, engineMemory, releaseEngine } = await import("../engine")
     const {
       createHeapGuard,
       heapRatio,
@@ -362,8 +362,16 @@ async function main(data: QueryWorkerData) {
     const itemBytes = (item: Item) => resultBytes(item.resultJson?.length ?? 0)
     /** characters of cached results render() read (they count towards a batch's bytes) */
     let readChars = 0
-    // used heap / heap limit (/ budget when it has one)
-    const ratio = () => heapRatio(budget())
+    /**
+     * the engine's memory as a share of `againstMb`: it counts against a budget below the heap
+     * limit (the worker's share of the free memory), not against the limit, which is V8's heap's
+     */
+    const engineShare = (againstMb: number | undefined) =>
+      againstMb && (RUNTIME === "bun" || againstMb < heapLimitMb())
+        ? engineMemory().memory / 1048576 / againstMb
+        : 0
+    // used heap (and engine memory) / heap limit (/ budget when it has one)
+    const ratio = () => heapRatio(budget()) + engineShare(measuredAgainst())
     // (milliseconds since the epoch: the main thread merges the spans of all workers)
     const clock = () => performance.timeOrigin + performance.now()
     /** where this worker's time goes (see WorkerTimings) */
@@ -391,7 +399,7 @@ async function main(data: QueryWorkerData) {
         const seen = collectedMb
         collectedMb = undefined
         const against = measuredAgainst()
-        return seen === undefined || !against ? undefined : seen / against
+        return seen === undefined || !against ? undefined : seen / against + engineShare(against)
       },
       // (Bun: a thread has no limit but its budget)
       ceiling: () => (RUNTIME === "bun" ? 1 : heapLimitMb() / (measuredAgainst() ?? 1)),
@@ -399,7 +407,9 @@ async function main(data: QueryWorkerData) {
       // gives it a larger one, or retires a worker)
       hold: control ? undefined : () => 1.25,
       release() {
-        clearEngineCaches()
+        // (the engine's memory goes with its instance – a WebAssembly memory never shrinks – and
+        // the guard's collection returns it; while a query runs, only its caches)
+        if (!releaseEngine()) clearEngineCaches()
         releaseCaches()
         getDataStore().trimCache?.()
       },
@@ -456,11 +466,17 @@ async function main(data: QueryWorkerData) {
           return undefined
         }
         const start = deferrals.start()
+        // (the engine failing – it trapped, and is restarted with the next query – fails this
+        // page's query, not the worker's batch)
         const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
           // (only serialized: the engine writes the JSON)
           json: true,
-        })
-        if (deferrals.missed(start, index!)) {
+        }).catch((e: unknown) => ({
+          errors: [{ message: e instanceof Error ? e.message : String(e) }],
+          json: undefined,
+          failed: true,
+        }))
+        if (!("failed" in res) && deferrals.missed(start, index!)) {
           out.deferred.push(page.path)
           return undefined
         }

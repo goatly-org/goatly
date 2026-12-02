@@ -54,6 +54,17 @@ fn decode_all(b: &[u8]) -> Vec<Val> {
     out
 }
 
+/// Installs the panic hook (once per instance, before anything else): a panic's message goes to
+/// JS (`Op::Panic`) before the module traps (`panic = "abort"`), so the trap says what failed.
+#[no_mangle]
+pub extern "C" fn goatly_init() {
+    std::panic::set_hook(Box::new(|info| {
+        let mut w = Writer::new();
+        w.str(info.to_string().as_bytes());
+        crate::host::call(crate::host::Op::Panic, &w.b);
+    }));
+}
+
 #[no_mangle]
 pub extern "C" fn goatly_alloc(n: u32) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(n.max(1) as usize);
@@ -271,7 +282,8 @@ pub extern "C" fn goatly_views_share(req: u32) {
 }
 
 /// `nodeModel` queries: `[type, types, filter, sort, firstOnly]` → 0 and `[ids, dependency
-/// node ids, dependency types]`, or 1 and the request it is blocked on
+/// node ids, dependency types]`, 1 and the request it is blocked on, or 3 and the error a call
+/// into JS threw (a datastore read, a `regex` that doesn't compile)
 #[no_mangle]
 pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
     let vals = decode_all(input(p, n));
@@ -293,7 +305,18 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
             sort: get(3),
             first_only: matches!(get(4), Val::Bool(true)),
         };
-        match s.q.run(&mut s.store, &schema, &q) {
+        crate::host::take_failure();
+        let outcome = s.q.run(&mut s.store, &schema, &q);
+        // (a datastore read or a filter that threw: the query fails with that error)
+        if let Some(e) = crate::host::take_failure() {
+            s.store.forget_nodes();
+            s.q.clear();
+            let mut w = Writer::new();
+            w.val(&e);
+            s.out = w.b;
+            return 3;
+        }
+        match outcome {
             Outcome::Blocked(r) => {
                 write_requests(&mut s.out, &[r]);
                 1

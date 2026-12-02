@@ -534,8 +534,23 @@ impl Exec {
         false
     }
 
-    /// records a field error and propagates null up to the nearest nullable slot
+    /// Records a field error and propagates null up to the nearest nullable slot. The error of a
+    /// non-null field whose null lands where an earlier error's already did (that slot or one
+    /// above it is null) is not recorded: in graphql-js only the first error that reaches a
+    /// nullable field is (the later ones end in a settled promise). A nullable field's error is
+    /// always recorded – graphql-js drops one that comes after an earlier error nulled a field
+    /// above it, but which comes first depends on when its resolvers' promises settle, and the
+    /// engine resolves goatly's own resolvers at once where graphql-js waits for their promises.
     fn fail(&mut self, slot: u32, msg: ErrMsg, ctx: &Ctx) {
+        if !self.slots[slot as usize].nullable {
+            let mut target = self.slots[slot as usize].parent;
+            while target != NONE && !self.slots[target as usize].nullable {
+                target = self.slots[target as usize].parent;
+            }
+            if target != NONE && self.dead(target) {
+                return;
+            }
+        }
         self.errors.push(ErrRec {
             msg,
             path: ctx.path,
@@ -887,7 +902,22 @@ impl Exec {
         }
     }
 
+    /// A field's value. A store or filter call into JS that threw while a resolver here ran fails
+    /// the field with that error (`host::failed`), and the nodes and caches read with it go.
     fn resolve(&mut self, env: &mut Env, ty: u32, fi: u32, src: &Src, ctx: &Ctx) -> Resolved {
+        crate::host::take_failure();
+        let r = self.resolve_value(env, ty, fi, src, ctx);
+        match crate::host::take_failure() {
+            Some(Val::Error(h)) => {
+                env.store.forget_nodes();
+                env.q.clear();
+                Resolved::Error(ErrMsg::Js(h))
+            }
+            _ => r,
+        }
+    }
+
+    fn resolve_value(&mut self, env: &mut Env, ty: u32, fi: u32, src: &Src, ctx: &Ctx) -> Resolved {
         let schema = self.schema.clone();
         let field = &schema.ty(ty).fields[fi as usize];
         // (goatly's own resolvers run here on values held here; on JS values JS runs them)

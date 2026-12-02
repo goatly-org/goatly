@@ -121,6 +121,9 @@ async function pack() {
   fs.mkdirSync(out, { recursive: true })
   const release = []
   const missing = []
+  // packages whose version is on npm already: one packed now must not depend on them by workspace:
+  // (packing pins the version on npm, which may not be the code in this commit)
+  const published = new Set()
   for (const manifest of inDependencyOrder(packages())) {
     const { name, version } = manifest
     checkManifest(manifest)
@@ -131,7 +134,21 @@ async function pack() {
     }
     if (versions.includes(version)) {
       console.log(`${name}@${version}: already on npm`)
+      published.add(name)
       continue
+    }
+    const stale = Object.entries({
+      ...manifest.dependencies,
+      ...manifest.optionalDependencies,
+      ...manifest.peerDependencies,
+    })
+      .filter(([dep, range]) => String(range).startsWith("workspace:") && published.has(dep))
+      .map(([dep]) => dep)
+    if (stale.length > 0) {
+      throw new Error(
+        `${name}@${version} depends on ${stale.join(", ")} (workspace:), whose version is on npm ` +
+          "already: set a new version for it too (CONTRIBUTING.md, Releases)",
+      )
     }
     console.log(`\n${name}@${version}: packing`)
     // pnpm pack: runs prepack, turns workspace: versions into the packages' versions

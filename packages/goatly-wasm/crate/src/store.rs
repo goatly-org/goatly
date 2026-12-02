@@ -126,37 +126,49 @@ pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
     out
 }
 
-/// a node JS sends as a value (a raw record the decoder can't read: a Map, a cycle, …)
-pub fn load_node_value(id: &[u8], slim: bool) -> (f64, Option<Val>) {
+/// The first value of an answer: its stamp – None when JS threw (`host::failed`: the read fails
+/// the field that made it, and nothing it read is cached).
+fn stamp_or_failure(r: &mut crate::gv::Reader) -> Option<f64> {
+    let v = r.val().ok();
+    match v {
+        Some(ref e) if host::failed(e) => None,
+        v => Some(stamp_of(v.as_ref())),
+    }
+}
+
+/// a node JS sends as a value (a raw record the decoder can't read: a Map, a cycle, …); None: the
+/// read failed
+pub fn load_node_value(id: &[u8], slim: bool) -> Option<(f64, Option<Val>)> {
     let mut w = Writer::new();
     w.str(id).bool(slim).bool(false);
     host::call_with(Op::LoadNode, &w.b, |out| {
         let mut r = crate::gv::Reader::new(out);
-        let stamp = stamp_of(r.val().ok().as_ref());
+        let stamp = stamp_or_failure(&mut r)?;
         let v = r.val().ok().filter(|v| !v.is_nil());
-        (stamp, v)
+        Some((stamp, v))
     })
 }
 
-/// a node by id (raw or as a value, as JS answers), and its type's stamp
-pub fn load_node(id: &[u8], slim: bool) -> (f64, Option<Val>, usize) {
+/// a node by id (raw or as a value, as JS answers), its type's stamp and the answer's size; None:
+/// the read failed
+pub fn load_node(id: &[u8], slim: bool) -> Option<(f64, Option<Val>, usize)> {
     let mut w = Writer::new();
     w.str(id).bool(slim).bool(true);
     let (stamp, item, len) = host::call_with(Op::LoadNode, &w.b, |out| {
         let mut r = crate::gv::Reader::new(out);
-        let stamp = stamp_of(r.val().ok().as_ref());
-        (
+        let stamp = stamp_or_failure(&mut r)?;
+        Some((
             stamp,
             read_items(&mut r, slim).into_iter().next(),
             out.len(),
-        )
-    });
+        ))
+    })?;
     let v = match item {
         Some(Item::Node(v)) if !v.is_nil() => Some(v),
-        Some(Item::Js(id)) => load_node_value(&id, slim).1,
+        Some(Item::Js(id)) => load_node_value(&id, slim)?.1,
         _ => None,
     };
-    (stamp, v, len)
+    Some((stamp, v, len))
 }
 
 fn stamp_of(v: Option<&Val>) -> f64 {
@@ -177,13 +189,18 @@ impl Store {
 
     /// drops everything (another datastore, a reset)
     pub fn clear(&mut self) {
+        self.forget_nodes();
+        crate::msgpackr::clear_structures();
+    }
+
+    /// drops the nodes loaded (after a read that failed: what was read with it is not current)
+    pub fn forget_nodes(&mut self) {
         self.checked.clear();
         self.types.clear();
         self.nodes.clear();
         self.sets.clear();
         self.loose.clear();
         crate::val::clear_whole();
-        crate::msgpackr::clear_structures();
     }
 
     /// the change tick of a type, now
@@ -195,7 +212,10 @@ impl Store {
         w.str(ty);
         let s = match host::call_val(Op::TypeStamp, &w) {
             Val::Num(x) => x,
-            _ => f64::NAN,
+            e => {
+                host::failed(&e);
+                f64::NAN
+            }
         };
         self.checked.insert(ty.clone(), s);
         s
@@ -217,22 +237,35 @@ impl Store {
         let mut out = Vec::new();
         let mut loaded_stamp = stamp;
         let mut chunk = 0u32;
+        // (a read that failed: what was read is returned, not cached; the field fails, see
+        // `host::failed`)
+        let mut complete = true;
         loop {
             let mut w = Writer::new();
             w.str(ty).num(chunk as f64);
-            let (stamp, done, items) = host::call_with(Op::LoadType, &w.b, |answer| {
+            let answer = host::call_with(Op::LoadType, &w.b, |answer| {
                 let mut r = crate::gv::Reader::new(answer);
-                let stamp = stamp_of(r.val().ok().as_ref());
+                let stamp = stamp_or_failure(&mut r)?;
                 let done = !matches!(r.val(), Ok(Val::Bool(false)));
-                (stamp, done, read_items(&mut r, true))
+                Some((stamp, done, read_items(&mut r, true)))
             });
+            let Some((stamp, done, items)) = answer else {
+                complete = false;
+                break;
+            };
             if chunk == 0 {
                 loaded_stamp = stamp;
             }
             for item in items {
                 let v = match item {
                     Item::Node(v) => Some(v),
-                    Item::Js(id) => load_node_value(&id, true).1,
+                    Item::Js(id) => match load_node_value(&id, true) {
+                        Some((_, v)) => v,
+                        None => {
+                            complete = false;
+                            None
+                        }
+                    },
                 };
                 if let Some(n) = v.and_then(|v| node_of(v, loaded_stamp)) {
                     out.push(n);
@@ -242,6 +275,9 @@ impl Store {
                 break;
             }
             chunk += 1;
+        }
+        if !complete {
+            return out.into();
         }
         let tick = self.tick;
         for n in &out {
@@ -341,7 +377,8 @@ impl Store {
             }
         }
         // (slim: a field it reads that was left out comes from the whole node, see `node_get`)
-        let (stamp, v, bytes) = load_node(id, true);
+        // (a read that failed is not cached: the field fails, see `host::failed`)
+        let (stamp, v, bytes) = load_node(id, true)?;
         let rec = v.and_then(|v| node_of(v, stamp));
         let out_len = bytes;
         if let Some(rec) = &rec {

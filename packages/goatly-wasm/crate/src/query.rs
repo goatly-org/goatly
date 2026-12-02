@@ -82,7 +82,10 @@ pub struct Engine {
     /// value → positions in a node list, by (the list's scope: its types or view set, path)
     indexes: HashMap<(Vec<u8>, Vec<Str>), (Vec<f64>, Rc<HashMap<Key, Vec<u32>>>)>,
     results: HashMap<Vec<u8>, Cached>,
+    /// the cached results' keys, oldest first
     order: VecDeque<Vec<u8>>,
+    /// the nodes of all cached results
+    result_items: usize,
     views: HashMap<Vec<u8>, ViewSet>,
     /// requests JS hasn't answered: id → the view set's key
     pending: HashMap<u32, Vec<u8>>,
@@ -91,7 +94,11 @@ pub struct Engine {
     programs: HashMap<(Vec<u8>, Vec<u8>), Option<Rc<crate::date::Program>>>,
 }
 
+/// at most this many cached results, and this many nodes in them all (a result is a list of up to
+/// all nodes of its types; with a filter value that differs per page, e.g. `id: { ne: $id }`, one
+/// such list per page)
 const MAX_RESULTS: usize = 1000;
+const MAX_RESULT_ITEMS: usize = 4_000_000;
 
 // ---- values ---------------------------------------------------------------------------------
 
@@ -625,7 +632,8 @@ fn host_test(op: Op, pattern: &Val, x: &[u8]) -> bool {
     let mut w = Writer::new();
     w.val(pattern);
     w.str(x);
-    matches!(host::call_val(op, &w), Val::Bool(true))
+    let v = host::call_val(op, &w);
+    !host::failed(&v) && matches!(v, Val::Bool(true))
 }
 
 fn some(v: &Val, mut f: impl FnMut(&Val) -> bool) -> bool {
@@ -916,6 +924,7 @@ impl Engine {
         self.indexes.clear();
         self.results.clear();
         self.order.clear();
+        self.result_items = 0;
         self.views.clear();
     }
 
@@ -951,14 +960,25 @@ impl Engine {
     }
 
     fn cache_put(&mut self, key: Vec<u8>, c: Cached) {
-        if self.results.len() >= MAX_RESULTS {
-            if let Some(old) = self.order.pop_front() {
-                self.results.remove(&old);
+        let items = c.nodes.len();
+        if let Some(old) = self.results.remove(&key) {
+            self.result_items -= old.nodes.len();
+            self.order.retain(|k| k != &key);
+        }
+        if items > MAX_RESULT_ITEMS {
+            return;
+        }
+        while self.results.len() >= MAX_RESULTS || self.result_items + items > MAX_RESULT_ITEMS {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(o) = self.results.remove(&old) {
+                self.result_items -= o.nodes.len();
             }
         }
-        if self.results.insert(key.clone(), c).is_none() {
-            self.order.push_back(key);
-        }
+        self.result_items += items;
+        self.results.insert(key.clone(), c);
+        self.order.push_back(key);
     }
 
     fn index(
@@ -1285,6 +1305,37 @@ mod tests {
             o.push(k.as_bytes(), v);
         }
         Val::Obj(Rc::new(o))
+    }
+
+    #[test]
+    fn result_cache_bounds_the_nodes_it_keeps() {
+        let n = Rc::new(NodeRec {
+            id: crate::val::s(b"n"),
+            ty: crate::val::s(b"T"),
+            obj: Rc::new(Obj::default()),
+            counter: f64::NAN,
+            stamp: 0.0,
+        });
+        let list = |len: usize| -> Rc<[Rc<NodeRec>]> { vec![n.clone(); len].into() };
+        let cached = |len: usize| Cached {
+            stamp: vec![],
+            nodes: list(len),
+            deps: None,
+        };
+        let mut e = Engine::default();
+        // (lists of 1.5 million: two fit, a third pushes out the oldest)
+        for i in 0..3u8 {
+            e.cache_put(vec![i], cached(1_500_000));
+        }
+        assert_eq!(e.results.len(), 2);
+        assert!(!e.results.contains_key(&vec![0u8]));
+        assert_eq!(e.result_items, 3_000_000);
+        // (one larger than the bound is not kept; putting a key again replaces it)
+        e.cache_put(vec![9], cached(MAX_RESULT_ITEMS + 1));
+        assert!(!e.results.contains_key(&vec![9u8]));
+        e.cache_put(vec![1], cached(10));
+        assert_eq!(e.result_items, 1_500_010);
+        assert_eq!(e.order.len(), e.results.len());
     }
 
     #[test]

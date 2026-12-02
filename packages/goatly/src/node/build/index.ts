@@ -423,9 +423,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // sourcing and createPages left here: decoded nodes and plugin cache values, read again if needed)
   if (wantParallel) {
     // (the main thread's engine served createPages: the workers have their own)
-    releaseEngine()
+    const engineBytes = releaseEngine()
     ds.trimCache?.()
     releaseCaches()
+    // (a dropped WebAssembly memory is returned by a full collection only: before the plan reads
+    // the free memory)
+    if (engineBytes >= 64 << 20) collectGarbage()
   }
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
