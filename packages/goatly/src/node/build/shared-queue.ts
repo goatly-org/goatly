@@ -79,13 +79,21 @@ export interface DispatchStats {
   /** the time (ms) between the results of a batch and the items of the next, in total and at most */
   waitMs: number
   maxWaitMs: number
+  /** the most heap (MB) the worker had in use after a batch */
+  heapPeakMb: number
 }
 
-export const emptyDispatchStats = (): DispatchStats => ({ batches: 0, waitMs: 0, maxWaitMs: 0 })
+export const emptyDispatchStats = (): DispatchStats => ({
+  batches: 0,
+  waitMs: 0,
+  maxWaitMs: 0,
+  heapPeakMb: 0,
+})
 
 export function addDispatchStats(sum: DispatchStats, stats: DispatchStats | undefined) {
   if (!stats) return
   sum.batches += stats.batches
   sum.waitMs += stats.waitMs
   sum.maxWaitMs = Math.max(sum.maxWaitMs, stats.maxWaitMs)
+  sum.heapPeakMb = Math.max(sum.heapPeakMb, stats.heapPeakMb)
 }

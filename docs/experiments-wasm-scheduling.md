@@ -7,7 +7,7 @@ the others were measured as they are.
 
 **Outcome: don't move it.** The work queue was prototyped in Rust on a shared memory and works, but
 it saves about a millisecond per batch of 50 pages – 1–2% of a worker's time, not visible in the
-build time – and the same queue in plain JS on a `SharedArrayBuffer` is as fast. The decision logic
+build time, and nothing in garbage collection or memory – and the same queue in plain JS on a `SharedArrayBuffer` is as fast. The decision logic
 costs microseconds a second. What does pay is what the WASM data side already does: keeping node
 data out of the workers' V8 heaps, by running more page queries there.
 
@@ -139,6 +139,34 @@ What a batch of 50 pages costs to hand over, alone (`packages/goatly-wasm/script
   scans from the same place). A build doesn't look like that – a batch takes 70 ms to build – but a
   queue for many more workers would claim a range with one compare-and-swap, which needs another
   answer to "the thread died between the claim and writing down what it claimed".
+
+### Garbage collection and memory
+
+The same builds, three more runs per variant (`GOATLY_DISPATCH_STATS=1` prints these too): the
+time V8's own collections paused the workers, the most heap a worker had in use after a batch, the
+main thread's collections during the run, and the build's peak RSS.
+
+|                                             | Messages       | Shared queue   |
+| ------------------------------------------- | -------------- | -------------- |
+| **Page queries in JS** – workers' GC time   | 3.01–3.25 s    | 3.12–3.29 s    |
+| a worker's heap after a batch, at most      | 132–135 MB     | 132–144 MB     |
+| main thread: collections during the run     | 11, 52–67 ms   | 8–9, 62–145 ms |
+| peak RSS                                    | 1,178–1,321 MB | 1,313–1,326 MB |
+| **Page queries in WASM** – workers' GC time | 1.21–1.25 s    | 1.25–1.31 s    |
+| a worker's heap after a batch, at most      | 67–69 MB       | 65–106 MB      |
+| main thread: collections during the run     | 9–10, 45–52 ms | 7–8, 41–56 ms  |
+| peak RSS                                    | 717–772 MB     | 727–854 MB     |
+
+The queue changes none of them. What it takes out of the V8 heaps is the hand-over itself: about
+320 bytes per page that the main thread no longer clones into a message (two or three fewer
+collections there, of ten), and that a worker decodes into its heap just the same. The workers'
+garbage is what they build pages from – query results as JSON, parsed again for rendering, React
+elements, HTML – and their live heap is the node data of page queries that run in JS. Neither is
+scheduling state, which is a few bytes per page and a record per worker wherever it lives.
+
+Where the page queries run is what moves these numbers: in WASM instead of JS the workers collect
+garbage for 1.2 s instead of 3.1 s, hold 67 MB instead of 135 MB, and the build peaks at 0.75 GB
+instead of 1.3 GB (see [Per-worker data out of the V8 heaps](#per-worker-data-out-of-the-v8-heaps)).
 
 ## What got simpler, what got harder
 

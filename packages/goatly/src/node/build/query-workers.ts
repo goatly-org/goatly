@@ -51,7 +51,7 @@ import {
   type SchedWorkerData,
 } from "./shared-queue"
 import { SEAT } from "./sched-record"
-import { threadCpuMs } from "../utils/memory"
+import { heapUsedMb, threadCpuMs, watchGarbageCollections } from "../utils/memory"
 
 /**
  * The WASM data side's part in the worker lifecycle (see wasm-data/host.ts): each worker's
@@ -707,7 +707,17 @@ export function createQueryWorkers(
               elu: performance.eventLoopUtilization(),
               handlerMs: 0,
               messages: 0,
+              // the main thread's own collections during the run, and its heap at its peak
+              gcMs: 0,
+              collections: 0,
+              heapPeakMb: 0,
             }
+          : undefined
+        const mainCollections = stats0
+          ? watchGarbageCollections(({ ms }) => {
+              stats0.gcMs += ms
+              stats0.collections++
+            })
           : undefined
         /** the worker whose reply is being handled (its next batch is sent "directly") */
         let replying: Slot | undefined
@@ -729,6 +739,16 @@ export function createQueryWorkers(
           const cpu = threadCpuMs()
           const elu = performance.eventLoopUtilization(stats0.elu)
           const ms = (n: number) => `${n.toFixed(n < 10 ? 2 : 0)} ms`
+          mainCollections?.close()
+          let workersGcMs = 0
+          let forcedMs = 0
+          for (const slot of slots) {
+            workersGcMs += (slot.timings?.query.gcMs ?? 0) + (slot.timings?.render.gcMs ?? 0)
+            forcedMs += slot.timings?.guard?.ms ?? 0
+          }
+          reporter.info(
+            `memory (${shared ? "shared queue" : "messages"}): workers' heaps at most ${sum.heapPeakMb.toFixed(0)} MB after a batch, ${ms(workersGcMs)} of their time collecting garbage, ${ms(forcedMs)} in forced collections; main thread: ${ms(stats0.gcMs)} in ${stats0.collections} collections, heap at most ${stats0.heapPeakMb.toFixed(0)} MB after a worker's message, RSS at most ${(process.resourceUsage().maxRSS / 1024).toFixed(0)} MB so far`,
+          )
           let taking = ""
           if (shared) {
             let takes = 0
@@ -1426,6 +1446,7 @@ export function createQueryWorkers(
               onMessage(s, msg)
             } finally {
               replying = undefined
+              stats0.heapPeakMb = Math.max(stats0.heapPeakMb, heapUsedMb())
               stats0.messages++
               stats0.handlerMs += performance.now() - t
             }
