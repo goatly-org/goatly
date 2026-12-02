@@ -3,6 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
+import { heapUsedMb, threadCpuMs, watchGarbageCollections } from "../utils/memory"
 import { pageDataPrefix, readPageDataResult } from "./page-data"
 import { writePageFile } from "./page-files"
 
@@ -47,6 +48,16 @@ export interface RenderBatchResult {
   staticQueryHashes: Record<string, string[]>
   /** pages without `resultJson` whose page-data.json had no result to read: not rendered */
   missing: string[]
+}
+
+/** what a render worker thread says about itself with each batch (totals since it started) */
+export interface RenderThreadStats {
+  /** its heap in use (MB) */
+  heapMb: number
+  /** the time (ms) V8 paused it for garbage collections, as far as reported (0: not measured) */
+  gcMs: number
+  /** its CPU time (ms), undefined where that is not measured per thread */
+  cpuMs: number | undefined
 }
 
 const cssCache = new Map<string, string>()
@@ -200,16 +211,24 @@ if (!isMainThread && parentPort && workerData?.__goatlyRenderWorker) {
         )
         .then(() => createRenderer(options))
     : createRenderer(options)
-  // (the pool sends batches once the bundle is loaded – a failure is reported with each batch)
+  // (the pool sends batches once the bundle is loaded – a failure is reported with each batch,
+  // and with `ready` for a query worker's render thread, see render-thread.ts)
   void rendererPromise.then(
     () => port.postMessage({ type: "ready" }),
-    () => port.postMessage({ type: "ready" }),
+    (e) => port.postMessage({ type: "ready", error: (e as Error)?.stack ?? String(e) }),
   )
+  let gcMs = 0
+  watchGarbageCollections((collection) => (gcMs += collection.ms))
+  const stats = (): RenderThreadStats => ({
+    heapMb: Math.round(heapUsedMb()),
+    gcMs,
+    cpuMs: threadCpuMs(),
+  })
   port.on("message", async (msg: { id: number; tasks: RenderTask[] }) => {
     try {
       const renderer = await rendererPromise
       const result = await renderer.renderBatch(msg.tasks)
-      port.postMessage({ id: msg.id, result })
+      port.postMessage({ id: msg.id, result, stats: stats() })
     } catch (e) {
       port.postMessage({ id: msg.id, error: (e as Error)?.stack ?? String(e) })
     }

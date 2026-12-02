@@ -234,6 +234,8 @@ const QUERY_WORKERS = {
   GOATLY_PARALLEL_QUERY_THRESHOLD: "1",
   GOATLY_RENDER_WORKERS: "2",
 }
+// …each rendering in a thread of its own, as query workers with large heaps do (here: any)
+const RENDER_THREADS = { ...QUERY_WORKERS, GOATLY_RENDER_THREAD: "on" }
 // queries in the main thread, HTML in a pool of two render workers
 const RENDER_POOL = { GOATLY_PARALLEL_QUERIES: "false", GOATLY_RENDER_WORKERS: "2" }
 // a small starting heap limit for workers: running out of it costs ~300 MB, not ~2 GB
@@ -274,6 +276,7 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s get at least Node's default heap limit when the user set none", (_, mode) => {
     const r = build(dir, mode)
@@ -285,6 +288,7 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s follow the user's --max-old-space-size (NODE_OPTIONS)", (_, mode) => {
     const r = build(dir, { ...mode, NODE_OPTIONS: "--max-old-space-size=3000" })
@@ -297,6 +301,7 @@ describe("worker heap limits", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])("%s use GOATLY_WORKER_HEAP_MB", (_, mode) => {
     const r = build(dir, { ...mode, GOATLY_WORKER_HEAP_MB: "700" })
@@ -313,6 +318,7 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["while rendering in a query worker", { ...QUERY_WORKERS, HOG_RENDER: "5" }],
+    ["while rendering in a query worker's render thread", { ...RENDER_THREADS, HOG_RENDER: "5" }],
     ["while running a page query in a query worker", { ...QUERY_WORKERS, HOG_QUERY: "5" }],
     ["while rendering in a render worker", { ...RENDER_POOL, HOG_RENDER: "5", HOG_MB: "400" }],
   ])("retries the pages of a worker that ran out of memory %s", (name, mode) => {
@@ -330,6 +336,7 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])(
     "%s: retries with more memory: a page that needs more than the first limit still renders",
@@ -350,6 +357,7 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])(
     "%s: fails with a clear error when the page runs out of memory on every attempt",
@@ -447,11 +455,37 @@ describe("recovering from a worker that ran out of memory", () => {
     expect(r.out).toMatch(/boom after loading/)
   })
 
-  it("query workers: every page fails when the renderer can't be loaded", () => {
-    const r = build(dir, { ...QUERY_WORKERS, FAIL_LOAD: "1" })
+  it.each([
+    ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
+  ])("%s: every page fails when the renderer can't be loaded", (_, mode) => {
+    const r = build(dir, { ...mode, FAIL_LOAD: "1" })
     expect(r.code, r.out).toBe(1)
     expect(r.out).toMatch(/the SSR bundle failed to load on purpose/)
     expect(r.out).toMatch(new RegExp(`Building static HTML failed for ${PAGES} page\\(s\\)`))
+  })
+
+  it("query workers' render threads: running out of memory while loading the SSR bundle costs no page a try", () => {
+    const env = {
+      ...RENDER_THREADS,
+      ...SMALL,
+      HOG_LOAD: "2",
+      HOG_LOAD_MARKER: marker(dir, "load-thread"),
+    }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/query worker ran out of memory \(heap limit 256 MB\)/)
+    expect(r.out).not.toMatch(/while building/)
+    expectAllPages(dir)
+  })
+
+  it("query workers' render threads: fails (no hang) when the thread exits without an error", () => {
+    const t = Date.now()
+    const r = build(dir, { ...RENDER_THREADS, HOG_EXIT: "5" })
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/render thread exited with code 0/)
+    expect(r.out).toMatch(/\/p5\//)
+    expect(Date.now() - t).toBeLessThan(30_000)
   })
 
   it("render pool: fails (no hang) when a render worker exits without an error", () => {

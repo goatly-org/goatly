@@ -19,8 +19,11 @@ import {
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 import {
+  collectGarbage,
   createHeapGuard,
+  heapCollectAt,
   heapRatio,
+  heapReleaseAt,
   heapText,
   maxOldSpaceSizeArg,
   nodeDefaultHeapMb,
@@ -29,9 +32,10 @@ import {
   planQueryWorkers,
   planRenderWorkers,
   planWorkerHeap,
-  shouldReleaseHeap,
+  threadCpuMs,
   totalMemoryMb,
   userHeapLimit,
+  watchGarbageCollections,
   workerLimitMb,
 } from "../src/node/utils/memory"
 
@@ -703,75 +707,269 @@ describe("worker heap budgets on Bun", () => {
 })
 
 describe("query workers' heap guard", () => {
-  it("drops caches at 70% heap use, above what the last release left, rarely unless at 85%", () => {
-    expect(shouldReleaseHeap(0.69, 0, Infinity, 8)).toBe(false)
-    expect(shouldReleaseHeap(0.7, 0, 8, 8)).toBe(true)
-    expect(shouldReleaseHeap(0.75, 0, 3, 8)).toBe(false)
-    expect(shouldReleaseHeap(0.86, 0.6, 0, 8)).toBe(true)
-    expect(shouldReleaseHeap(0.75, 0.65, 8, 8)).toBe(false)
-    expect(shouldReleaseHeap(0.81, 0.65, 8, 8)).toBe(true)
-    // nothing left to free at 85%: not on every batch
-    expect(shouldReleaseHeap(0.86, 0.8, 0, 16, true)).toBe(false)
-    expect(shouldReleaseHeap(0.86, 0.8, 16, 16, true)).toBe(true)
-    // (checks spaced out because the pressure was garbage: 85% still counts at once)
-    expect(shouldReleaseHeap(0.86, 0.5, 0, 64, false)).toBe(true)
+  /**
+   * a heap as shares of its budget: what is in use, and what a plain GC and a release (with its
+   * full GC) leave
+   */
+  const heap = (state: { used: number; live: number; released: number }) => {
+    const calls: string[] = []
+    return {
+      state,
+      calls,
+      options: {
+        env: {},
+        ratio: () => state.used,
+        release: () => calls.push("release"),
+        gc: (full: boolean) => {
+          calls.push(full ? "full gc" : "gc")
+          state.used = full ? state.released : state.live
+        },
+      },
+    }
+  }
+
+  it("collects garbage at 70% of the budget, with room for garbage by the live heap", () => {
+    expect(heapCollectAt(0)).toBe(0.7)
+    expect(heapCollectAt(0.5)).toBe(0.7)
+    expect(heapCollectAt(0.6)).toBe(0.75)
+    // a heap that is nearly all live data is not collected for the garbage of a few pages
+    expect(heapCollectAt(0.8)).toBeCloseTo(1)
+    expect(heapCollectAt(1)).toBe(1.25)
+  })
+
+  it("drops caches at 70% of the budget, or 15% above what the worker needs", () => {
+    // 15% above what the last release left, between 70% and 85%
+    expect(heapReleaseAt(0)).toBe(0.7)
+    expect(heapReleaseAt(0.3)).toBe(0.7)
+    expect(heapReleaseAt(0.65)).toBeCloseTo(0.8)
+    expect(heapReleaseAt(0.8)).toBe(0.85)
+    // a budget below the heap limit: a worker that needs 80% of it (its heap came back to that
+    // after a release) keeps its caches up to 95%
+    expect(heapReleaseAt(0.3, 0.8, 2)).toBeCloseTo(0.95)
+    expect(heapReleaseAt(0.3, 0.8, Infinity)).toBeCloseTo(0.95)
+    expect(heapReleaseAt(0.3, 0.5, 2)).toBe(0.7)
+    // …but not beyond 70% of the heap limit
+    expect(heapReleaseAt(0.3, 1.6, 2)).toBeCloseTo(1.4)
+    expect(heapReleaseAt(0.3, 0.8, 1.1)).toBeCloseTo(0.77)
+    // the budget is the heap limit: what the worker needs doesn't count
+    expect(heapReleaseAt(0.3, 0.8)).toBe(0.7)
+    expect(heapReleaseAt(0.8, 0.9)).toBe(0.85)
   })
 
   it("collects garbage first and drops caches only when the heap stays full", () => {
-    /** heap in use; what a plain GC and what a release (+ a full GC) leave */
-    let used = 0.75
-    let afterGc = 0.4
-    let afterRelease = 0.3
-    const calls: string[] = []
-    const guard = createHeapGuard({
-      env: {},
-      ratio: () => used,
-      release: () => calls.push("release"),
-      gc: (full) => {
-        calls.push(full ? "full gc" : "gc")
-        used = full ? afterRelease : afterGc
-      },
-    })
+    const { state, calls, options } = heap({ used: 0.75, live: 0.4, released: 0.3 })
+    const guard = createHeapGuard(options)
     // garbage: a GC frees enough – the caches stay
     guard.afterBatch()
     expect(calls).toEqual(["gc"])
     expect(guard.releases).toBe(0)
+    expect(guard.live).toBe(0.4)
     // live data fills the heap: the caches are dropped
-    used = 0.75
-    afterGc = 0.74
+    state.used = 0.75
+    state.live = 0.74
     for (let i = 0; i < 16; i++) guard.afterBatch()
     expect(calls).toEqual(["gc", "gc", "release", "full gc"])
     expect(guard.releases).toBe(1)
-    // checked again after 8 batches (the release freed enough)
-    used = 0.75
-    for (let i = 0; i < 7; i++) guard.afterBatch()
+    expect(guard.checks).toBe(3)
+    expect(guard.live).toBe(0.3)
+  })
+
+  it("keeps the caches a worker builds again", () => {
+    // the caches are what the worker's queries need: 80% of its budget (below its heap limit),
+    // dropped – and built again by the next batch
+    const { state, options } = heap({ used: 0.8, live: 0.8, released: 0.3 })
+    const guard = createHeapGuard({ ...options, ceiling: () => 2 })
+    const batches = (n: number, used: number, live = used) => {
+      for (let i = 0; i < n; i++) {
+        state.used = used
+        state.live = live
+        guard.afterBatch()
+      }
+    }
+    guard.afterBatch()
     expect(guard.releases).toBe(1)
-    guard.afterBatch()
+    for (let i = 0; i < 250; i++) {
+      batches(1, 0.8)
+      batches(1, 0.9, 0.8)
+    }
+    // not every 8 batches (63 times): the heap came back to where it was, so they stay – and no
+    // collection is forced for the garbage on top of it
+    expect(guard.releases).toBe(1)
+    expect(guard.checks).toBe(3)
+    // …until the heap grew 15% beyond that
+    batches(1, 1)
     expect(guard.releases).toBe(2)
-    // always at 85%
-    used = 0.86
-    afterGc = 0.86
-    guard.afterBatch()
+    // it came back again, to 100%: now only from 115%, and not before 32 batches after the last
+    batches(20, 1)
+    batches(11, 1.3)
+    expect(guard.releases).toBe(2)
+    batches(1, 1.3)
     expect(guard.releases).toBe(3)
   })
 
-  it("checks less often while releases or GCs free little", () => {
-    let used = 0.75
+  it("drops them every 8 batches again after a release that lasted", () => {
+    const { state, options } = heap({ used: 0.8, live: 0.8, released: 0.3 })
+    const guard = createHeapGuard({ ...options, ceiling: () => 2 })
+    const batches = (n: number, used: number) => {
+      for (let i = 0; i < n; i++) {
+        state.used = state.live = used
+        guard.afterBatch()
+      }
+    }
+    guard.afterBatch()
+    // it came back: the next release waits 16 batches, for a heap of 95%
+    batches(16, 0.8)
+    batches(1, 1)
+    expect(guard.releases).toBe(2)
+    // this one lasts: the heap stays at 30% for 64 batches
+    batches(64, 0.3)
+    batches(1, 0.75)
+    expect(guard.releases).toBe(3)
+    // (when the next one doesn't last, the one after it waits 16 batches again, not 64)
+    batches(14, 0.75)
+    batches(1, 0.95)
+    expect(guard.releases).toBe(3)
+    batches(1, 0.95)
+    expect(guard.releases).toBe(4)
+  })
+
+  it("keeps dropping them close to the heap limit", () => {
+    // (the budget is the heap limit: the worker would run out of memory instead)
+    const { state, options } = heap({ used: 0.9, live: 0.9, released: 0.3 })
+    const guard = createHeapGuard(options)
+    const at: number[] = []
+    for (let i = 0; i < 40; i++) {
+      state.used = 0.9
+      const before = guard.releases
+      guard.afterBatch()
+      if (guard.releases !== before) at.push(i)
+    }
+    expect(at).toEqual([0, 8, 16, 24, 32])
+    // a budget below the limit: only while the heap is below 70% of the limit
+    const soft = heap({ used: 0.9, live: 0.9, released: 0.3 })
+    const softGuard = createHeapGuard({ ...soft.options, ceiling: () => 1.2 })
+    for (let i = 0; i < 40; i++) {
+      soft.state.used = 0.9
+      softGuard.afterBatch()
+    }
+    expect(softGuard.releases).toBe(5)
+  })
+
+  it("checks less often while releases free little", () => {
+    const state = { used: 0.75 }
     const guard = createHeapGuard({
       env: {},
-      ratio: () => used,
+      ratio: () => state.used,
       release: () => {},
       // (nothing is freed: neither garbage nor caches)
       gc: () => {},
     })
     guard.afterBatch()
     expect(guard.releases).toBe(1)
-    // the release freed < 10%: the next check after 16 batches – also at 85%
-    used = 0.86
-    for (let i = 0; i < 15; i++) guard.afterBatch()
-    expect(guard.releases).toBe(1)
+    // the release freed < 10%: the next one after 16 batches – also at 85% (and what grew since
+    // may be garbage: no collection before it could be a quarter of the live heap)
+    state.used = 0.86
+    for (let i = 0; i < 20; i++) guard.afterBatch()
+    expect(guard.checks).toBe(2)
+    state.used = 0.94
     guard.afterBatch()
     expect(guard.releases).toBe(2)
+    expect(guard.checks).toBe(4)
+  })
+
+  it("learns the live heap from V8's own collections", () => {
+    const { state, calls, options } = heap({ used: 0.65, live: 0.74, released: 0.3 })
+    let seen: number | undefined = 0.5
+    const guard = createHeapGuard({
+      ...options,
+      ceiling: () => 2,
+      collected: () => {
+        const value = seen
+        seen = undefined
+        return value
+      },
+    })
+    // V8 collected: half the budget is live, the rest garbage since – no forced GC
+    guard.afterBatch()
+    expect(calls).toEqual([])
+    expect(guard.live).toBe(0.5)
+    expect(guard.learned).toBe(1)
+    // (at most what is in use now)
+    seen = 0.9
+    state.used = 0.6
+    guard.afterBatch()
+    expect(guard.live).toBe(0.6)
+    // live data fills the heap by what V8's collection left: checked, then released
+    seen = 0.74
+    state.used = 0.76
+    guard.afterBatch()
+    expect(calls).toEqual(["gc", "release", "full gc"])
+    // …and when a collection of V8's own shows the heap is back, the caches stay
+    seen = 0.72
+    state.used = 0.74
+    for (let i = 0; i < 30; i++) guard.afterBatch()
+    expect(guard.releases).toBe(1)
+    expect(calls).toEqual(["gc", "release", "full gc"])
+  })
+
+  it("spends at most 5% of the worker's time on forced collections", () => {
+    let t = 0
+    const state = { used: 0.75 }
+    const guard = createHeapGuard({
+      env: {},
+      ratio: () => state.used,
+      release: () => {},
+      // (a second each – a large heap – and all of it is garbage)
+      gc: () => {
+        t += 1000
+        state.used = 0.4
+      },
+      now: () => t,
+      ceiling: () => 2,
+    })
+    guard.afterBatch()
+    expect(guard.checks).toBe(1)
+    expect(guard.forcedMs).toBe(1000)
+    // 1 s of the first 10 s: no collection, although the heap fills up again
+    for (t = 2000; t <= 10_000; t += 1000) {
+      state.used = 0.75
+      guard.afterBatch()
+    }
+    expect(guard.checks).toBe(1)
+    expect(guard.skipped).toBe(9)
+    // 1 s of 20 s: again
+    t = 20_000
+    guard.afterBatch()
+    expect(guard.checks).toBe(2)
+    // (2 s of 21 s:) not close to the heap limit, where running out of memory costs more
+    state.used = 1.3
+    guard.afterBatch()
+    expect(guard.checks).toBe(2)
+    state.used = 1.4
+    guard.afterBatch()
+    expect(guard.checks).toBe(3)
+  })
+
+  it("follows a budget that changed", () => {
+    const { state, calls, options } = heap({ used: 0.75, live: 0.4, released: 0.3 })
+    const guard = createHeapGuard({ ...options, ceiling: () => 4 })
+    guard.afterBatch()
+    expect(guard.live).toBe(0.4)
+    // the budget was halved: the live heap is 80% of it now – released at the next batch
+    guard.rescale(2)
+    expect(guard.live).toBe(0.8)
+    state.used = state.live = 0.8
+    guard.afterBatch()
+    expect(calls).toEqual(["gc", "gc", "release", "full gc"])
+    // the heap came back: 80% is what the worker needs, also of a budget cut again (by a tenth)
+    state.used = state.live = 0.8
+    guard.afterBatch()
+    guard.rescale(1 / 0.9)
+    for (let i = 0; i < 100; i++) {
+      state.used = state.live = 0.8 / 0.9
+      guard.afterBatch()
+    }
+    expect(guard.releases).toBe(1)
   })
 
   it("can be switched off or forced (tests)", () => {
@@ -787,6 +985,36 @@ describe("query workers' heap guard", () => {
     }
     expect(run("off")).toBe(0)
     expect(run("always")).toBe(3)
+  })
+})
+
+describe("watchGarbageCollections", () => {
+  it("reports V8's own collections of the thread, not the forced ones", async () => {
+    const seen: Array<{ start: number; ms: number; major: boolean }> = []
+    const watch = watchGarbageCollections((collection) => seen.push(collection))
+    try {
+      const from = performance.now()
+      // garbage of the young generation: V8 collects it on its own
+      let keep: unknown[] = []
+      for (let i = 0; i < 400; i++) keep = Array.from({ length: 20_000 }, (_, k) => ({ k, i }))
+      expect(keep.length).toBe(20_000)
+      const to = performance.now()
+      // (reported when the event loop turns)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(seen.length).toBeGreaterThan(0)
+      for (const collection of seen) expect(collection.ms).toBeGreaterThan(0)
+      // timed on the thread's clock: they began while the garbage was made
+      expect(seen[0]!.start).toBeGreaterThanOrEqual(from)
+      expect(seen[0]!.start).toBeLessThan(to)
+      // a forced collection of the old generation is not reported
+      const majors = seen.filter((collection) => collection.major).length
+      collectGarbage(false)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(seen.filter((collection) => collection.major).length).toBe(majors)
+    } finally {
+      watch.close()
+    }
+    expect(typeof threadCpuMs()).toMatch(/number|undefined/)
   })
 })
 

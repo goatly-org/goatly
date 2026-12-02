@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks"
 import type { ActivityPart } from "../reporter"
 import { formatRate, type TimingSegment } from "../reporter-transports"
 import type { QueryWorkersTimings } from "./query-workers"
+import type { GuardStats, WorkSpan } from "./query-worker"
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
 const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 ? word : words}`
@@ -78,6 +79,40 @@ export class SegmentClock {
   }
 }
 
+/** garbage collection shows in a part's status from this share of the workers' busy time (and 1 s) */
+const NOTABLE_GC_SHARE = 0.1
+/** the CPU time shows when the workers were on a CPU for less than this share of their busy time */
+const LOW_CPU_SHARE = 0.6
+const NOTABLE_MS = 1000
+
+/**
+ * "workers busy 481.633s in total", and where that time went when it was not the work itself:
+ * V8's garbage collections (a large heap makes each one slow), or waiting – the threads' CPU time
+ * is much less than their busy time when they wait for a CPU (more workers than cores, a CPU
+ * quota) or for the disk.
+ */
+export function busyText(span: WorkSpan): string {
+  const parts = [`workers busy ${seconds(span.ms)} in total`]
+  const { gcMs = 0, cpuMs } = span
+  if (gcMs >= NOTABLE_MS && gcMs >= NOTABLE_GC_SHARE * span.ms)
+    parts.push(`${seconds(gcMs)} of it collecting garbage`)
+  if (cpuMs !== undefined && span.ms - cpuMs >= NOTABLE_MS && cpuMs < LOW_CPU_SHARE * span.ms)
+    parts.push(`${seconds(cpuMs)} of it on a CPU`)
+  return parts.join(", ")
+}
+
+/**
+ * What the query workers' heap guards did, for the step's status: "caches dropped 38 times for
+ * memory (29.702s)" – the time is what the collections they forced took (between batches: not part
+ * of the workers' busy times). Empty when they did nothing worth a mention.
+ */
+export function guardText(guard: GuardStats | undefined): string {
+  if (!guard) return ""
+  if (guard.releases > 0)
+    return `caches dropped ${plural(guard.releases, "time")} for memory (${seconds(guard.ms)})`
+  return guard.ms >= NOTABLE_MS ? `${seconds(guard.ms)} of forced garbage collection` : ""
+}
+
 /**
  * When HTML rendering of the pipelined worker step began (ms since the epoch), or `undefined` when
  * no page was rendered: never before the workers were ready or the bundles existed (the steps
@@ -134,7 +169,7 @@ export function pipelineParts(o: {
       plural(o.queries, "query", "queries"),
       // (the average speed while the workers ran queries)
       queried && o.queries > 0 && formatRate(o.queries, (query.end - query.start) / 1000),
-      queried && query.ms > 0 && `workers busy ${seconds(query.ms)} in total`,
+      queried && query.ms > 0 && busyText(query),
     ]
       .filter(Boolean)
       .join(", "),
@@ -157,7 +192,7 @@ export function pipelineParts(o: {
       rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
       alongside > 0 && `${seconds(alongside)} alongside the queries, ${seconds(after)} after them`,
-      rendering && `workers busy ${seconds(render.ms)} in total`,
+      rendering && busyText(render),
     ]
       .filter(Boolean)
       .join(", "),

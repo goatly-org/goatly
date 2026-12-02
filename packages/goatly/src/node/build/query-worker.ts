@@ -1,8 +1,9 @@
 import { performance } from "node:perf_hooks"
-import { isMainThread, parentPort, workerData } from "node:worker_threads"
+import { isMainThread, parentPort, resourceLimits, workerData } from "node:worker_threads"
 import type { Page } from "../types"
 import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
+import type { RenderThread } from "./render-thread"
 import type { RendererDescriptor } from "../renderer"
 import { WorkerControl } from "./memory-governor"
 import type { WasmWorkerOptions } from "../wasm-data/host"
@@ -72,12 +73,28 @@ export interface WorkSpan {
   /** first start and last end in ms since the epoch (comparable across threads), ±Infinity: none */
   start: number
   end: number
+  /**
+   * of `ms`: the time (ms) the thread was paused for V8's own garbage collections (see
+   * watchGarbageCollections; 0 where they are not measured)
+   */
+  gcMs?: number
+  /** the CPU time (ms) the thread used in `ms` (unset where it is not measured per thread) */
+  cpuMs?: number
+}
+
+/** what a worker's heap guard did (see createHeapGuard) */
+export interface GuardStats {
+  /** time (ms) in the collections it forced – between batches: in neither span's `ms` */
+  ms: number
+  /** how often it dropped the worker's caches */
+  releases: number
 }
 
 /** where a worker's time went: page queries and rendering (incl. loading the renderer) */
 export interface WorkerTimings {
   query: WorkSpan
   render: WorkSpan
+  guard?: GuardStats
 }
 
 /**
@@ -123,6 +140,11 @@ export type FromWorker =
   /** a job a resolver created (createJobV2): the main thread runs it and replies */
   | { type: "job"; jobId: number; job: JobInput; plugin: JobPlugin | null }
   | { type: "error"; error: string }
+  /**
+   * the worker can't go on: its render thread is gone (`oom`: out of memory) – handled like the
+   * worker's own death, its pages are built again
+   */
+  | { type: "failed"; error: string; oom: boolean }
   | {
       type: "batch"
       id: number
@@ -159,13 +181,26 @@ export type FromWorker =
  * (incremental builds) are rendered from their existing page-data.json when their HTML is outdated
  * (the main thread sends them once the bundles exist). Pages are rendered in chunks of at most
  * RENDER_CHUNK pages or RENDER_CHUNK_CHARS characters of page data, and the worker drops its caches
- * when its heap fills up (createHeapGuard).
+ * when its heap fills up (createHeapGuard). A worker whose heap holds node data renders in a thread
+ * of its own (RENDER_THREAD_HEAP_MB).
  */
 /** pages and characters of page data rendered at a time (cached results are read per chunk, too) */
 const RENDER_CHUNK = 64
 const RENDER_CHUNK_CHARS = 8 * 1024 * 1024
 /** page queries of a batch running at a time (Gatsby: 4) */
 const QUERY_CONCURRENCY = 8
+/**
+ * A query worker with this much heap in use (MB) renders its pages in a thread of its own
+ * (render-thread.ts), which holds the SSR bundle and one batch of pages. Rendering is mostly
+ * garbage – parsed results, elements, HTML – and what collecting it costs depends on the heap it
+ * is collected in: next to the node data of page queries that ran in JS (slim nodes, views,
+ * indexes), in a heap of 750 MB, rendering took 2.5 ms a page instead of 2.0 ms in a thread of its
+ * own. That thread costs about 55 MB, and handing it the results a little time: with a heap of
+ * 220 MB it was the slower way (2.4 instead of 2.1 ms a page). A worker whose queries run in WASM
+ * keeps a small heap (35–140 MB).
+ * (GOATLY_RENDER_THREAD=on|off: internal, for tests)
+ */
+const RENDER_THREAD_HEAP_MB = 512
 
 async function main(data: QueryWorkerData) {
   const port = parentPort!
@@ -175,6 +210,8 @@ async function main(data: QueryWorkerData) {
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
+    const { createWorkClock } = await import("./work-clock")
+    const { startRenderThread } = await import("./render-thread")
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
     const { finishCaches, persistCaches, releaseCaches } = await import("../cache")
     const { getDataStore, nodeTypeOf } = await import("../datastore")
@@ -215,7 +252,14 @@ async function main(data: QueryWorkerData) {
       waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
     const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
-    const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
+    const {
+      createHeapGuard,
+      heapRatio,
+      heapUsedMb,
+      RUNTIME,
+      threadCpuMs,
+      watchGarbageCollections,
+    } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
     const {
@@ -251,7 +295,12 @@ async function main(data: QueryWorkerData) {
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
       if (!control) return
-      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
+      // (with its render thread's, if it has one)
+      Atomics.store(
+        control,
+        WorkerControl.HEAP,
+        Math.round(heapUsedMb()) + (renderThread?.heapMb() ?? 0),
+      )
       if (wasm) Atomics.store(control, WorkerControl.WASM, Math.round(wasm.threadBytes() / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
@@ -261,7 +310,37 @@ async function main(data: QueryWorkerData) {
 
     type Item = { page: Page; resultHash: string; resultJson?: string; previous?: string }
     let job: WorkerRenderJob | undefined
-    let renderer: Awaited<ReturnType<typeof createRenderer>> | undefined
+    let renderer: Pick<Awaited<ReturnType<typeof createRenderer>>, "renderBatch"> | undefined
+    /** the thread this worker renders in when its heap is large (see RENDER_THREAD_HEAP_MB) */
+    let renderThread: RenderThread | undefined
+    /** the thread could not load the SSR bundle this worker loaded: not tried again */
+    let renderThreadFailed = false
+    const renderThreadMode = process.env.GOATLY_RENDER_THREAD
+    // (Bun: not tried there – its worker threads have no heap limits of their own)
+    const wantsRenderThread = () =>
+      RUNTIME !== "bun" &&
+      !renderThreadFailed &&
+      renderThreadMode !== "off" &&
+      (renderThreadMode === "on" || heapUsedMb() >= RENDER_THREAD_HEAP_MB)
+    const startRenderThreadFor = async (options: RendererOptions) => {
+      const heapMb = Math.round(heapUsedMb())
+      renderThread = await startRenderThread(options, {
+        // (this worker's own limit: a page gets the heap it would have had here)
+        limitMb: resourceLimits?.maxOldGenerationSizeMb || undefined,
+        // (the main thread stops this worker and builds its pages again, like when the worker
+        // itself runs out of memory or exits)
+        onDeath: (error, oom) =>
+          port.postMessage({
+            type: "failed",
+            error: `${oom ? "its render thread ran out of memory" : (error.stack ?? error.message)}`,
+            oom,
+          } satisfies FromWorker),
+      })
+      reporter.verbose(
+        `query worker ${data.workerId} renders in a thread of its own (its heap holds ${heapMb} MB)`,
+      )
+      return renderThread
+    }
     /** creates the output directories of the pages this worker renders */
     let dirs: ReturnType<typeof createDirectoryMaker> | undefined
     let assets: InstanceType<typeof AssetResolver> | undefined
@@ -277,9 +356,34 @@ async function main(data: QueryWorkerData) {
     let readChars = 0
     // used heap / heap limit (/ budget when it has one)
     const ratio = () => heapRatio(budget())
+    // (milliseconds since the epoch: the main thread merges the spans of all workers)
+    const clock = () => performance.timeOrigin + performance.now()
+    /** where this worker's time goes (see WorkerTimings) */
+    const work = createWorkClock({ epoch: clock, now: () => performance.now(), cpu: threadCpuMs })
+    // V8's own collections: the time they take (see WorkSpan), and the heap in use after one of
+    // the old generation – about the live heap, which the guard would force a collection to learn
+    let collected: number | undefined
+    const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
+      work.collected(start, ms)
+      if (major) collected = ratio()
+    })
+    /**
+     * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
+     * (Bun, which has no limit: the budget)
+     */
+    const measuredAgainst = () => {
+      const mb = budget()
+      return RUNTIME === "bun" ? mb : Math.min(mb ?? Infinity, heapLimitMb())
+    }
     // under memory pressure: drop what is only kept for reuse, then collect garbage
     const guard = createHeapGuard({
       ratio,
+      collected() {
+        const seen = collected
+        collected = undefined
+        return seen
+      },
+      ceiling: () => (RUNTIME === "bun" ? Infinity : heapLimitMb() / (measuredAgainst() ?? 1)),
       release() {
         clearQueryEngineCaches()
         releaseCaches()
@@ -287,38 +391,36 @@ async function main(data: QueryWorkerData) {
       },
     })
 
-    /** the budget the guard measured against at its last check (or rebase) */
-    let guardBudget = budget()
+    /** what the guard measured against at its last check */
+    let guardBudget = measuredAgainst()
     /**
-     * Checks the heap after a batch (see createHeapGuard) against the current budget: a budget cut
-     * by the adaptive pool – also step by step – is checked at once; the slim nodes follow it, too
+     * Checks the heap after a batch (see createHeapGuard) against the current budget: what the
+     * guard knows about the heap follows a budget the adaptive pool changed (a lower one is checked
+     * against at once); the slim nodes follow it, too
      */
     const checkHeap = () => {
-      const now = budget()
-      let rebased = false
-      if (now !== undefined && guardBudget !== undefined && now < 0.9 * guardBudget) {
-        guard.rebase()
-        rebased = true
-      }
-      const forSlim = now ?? heapLimitMb()
+      const now = measuredAgainst()
+      if (now && guardBudget && now !== guardBudget) guard.rescale(guardBudget / now)
+      guardBudget = now
+      const forSlim = budget() ?? heapLimitMb()
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
+      const learned = guard.learned
       const checks = guard.checks
       guard.afterBatch()
-      const checked = guard.checks !== checks
-      if (rebased || checked || (now ?? 0) > (guardBudget ?? 0)) guardBudget = now
-      if (control && checked) Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+      timings.guard = { ms: guard.forcedMs, releases: guard.releases }
+      if (control && guard.learned !== learned) {
+        // the live heap: right after a check, else (once the guard checks this heap at all) what
+        // V8's own collection left – the adaptive pool sizes what a worker needs by it
+        if (guard.checks !== checks)
+          Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+        else if (guard.checks && now)
+          Atomics.store(control, WorkerControl.LIVE, Math.round(guard.live * now))
+      }
       publish()
     }
 
-    // (milliseconds since the epoch: the main thread merges the spans of all workers)
-    const clock = () => performance.timeOrigin + performance.now()
     const emptySpan = (): WorkSpan => ({ ms: 0, start: Infinity, end: -Infinity })
     const timings: WorkerTimings = { query: emptySpan(), render: emptySpan() }
-    const track = (span: WorkSpan, start: number, end = clock(), ms = end - start) => {
-      span.ms += ms
-      span.start = Math.min(span.start, start)
-      span.end = Math.max(span.end, end)
-    }
 
     const emptyResult = (): WorkerRenderResult => ({
       rendered: 0,
@@ -450,9 +552,16 @@ async function main(data: QueryWorkerData) {
         }
         return out
       }
-      const start = clock()
-      /** queries that ran after all (missing cached results) count as query time */
-      let queryMs = 0
+      // (queries that run after all – missing cached results – count as query time)
+      const rendering = work.begin(timings.render)
+      // the heap grew since the renderer was loaded here (queries built their views): from now on
+      // in a thread of its own (when that can't be started: here, as before)
+      if (!renderThread && wantsRenderThread())
+        try {
+          renderer = await startRenderThreadFor(job.renderer)
+        } catch {
+          renderThreadFailed = true
+        }
       // (rendered a chunk at a time: results – also cached ones read from disk – are released)
       let tasks: RenderTask[] = []
       let taskChars = 0
@@ -465,63 +574,73 @@ async function main(data: QueryWorkerData) {
         // recursive mkdirs per page in the renderer)
         await dirs?.ensure(outputDirs(chunk))
         const res = await renderer!.renderBatch(chunk)
+        if (renderThread) {
+          // (the thread's collections and CPU time are the rendering's)
+          const { gcMs, cpuMs } = renderThread.takeStats()
+          timings.render.gcMs = (timings.render.gcMs ?? 0) + gcMs
+          if (cpuMs !== undefined) timings.render.cpuMs = (timings.render.cpuMs ?? 0) + cpuMs
+        }
         publish()
         out.rendered += res.rendered
         out.errors.push(...res.errors)
       }
-      for (let item of items) {
-        const { page } = item
-        let digest = htmlDigest(page, item.resultHash)
-        // (the html state is trusted as the record of the files written, as in the main thread)
-        if (
-          job.previousSsrHash === job.ssrHash &&
-          item.previous === digest &&
-          !htmlRemovedEachBuild(page.path)
-        ) {
+      try {
+        for (let item of items) {
+          const { page } = item
+          let digest = htmlDigest(page, item.resultHash)
+          // (the html state is trusted as the record of the files written, as in the main thread)
+          if (
+            job.previousSsrHash === job.ssrHash &&
+            item.previous === digest &&
+            !htmlRemovedEachBuild(page.path)
+          ) {
+            out.digests[page.path] = digest
+            out.skipped++
+            continue
+          }
+          const htmlFile = generateHtmlPath(job.publicDir, page.path)
+          const pageDataFile = generatePageDataPath(job.publicDir, page.path)
+          const cached =
+            item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
+          let resultJson = item.resultJson ?? cached?.resultJson
+          if (cached) readChars += cached.resultJson.length
+          if (resultJson === undefined) {
+            // the cached result is gone: run the query after all
+            const querying = work.begin(timings.query)
+            let ran: Awaited<ReturnType<typeof runQuery>>
+            try {
+              ran = await runQuery(page, queryOut)
+            } finally {
+              work.end(querying)
+            }
+            if (!ran) continue
+            item = { ...ran, previous: item.previous }
+            resultJson = item.resultJson!
+            digest = htmlDigest(page, item.resultHash)
+          }
           out.digests[page.path] = digest
-          out.skipped++
-          continue
+          const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
+          tasks.push({
+            pagePath: page.path,
+            componentChunkName: page.componentChunkName,
+            matchPath: page.matchPath,
+            resultJson,
+            assets: assets.forComponents([page.componentPath]),
+            pageDataUrl: `${job.pagePrefix}/page-data/${fixed}/page-data.json`,
+            htmlFile,
+            pageDataFile,
+            pageDataStaticQueryHashes: cached?.staticQueryHashes,
+            filesExist:
+              job.outputFiles === "any" ||
+              (job.outputFiles === "listed" && item.previous !== undefined),
+          })
+          taskChars += resultJson.length
+          if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()
         }
-        const htmlFile = generateHtmlPath(job.publicDir, page.path)
-        const pageDataFile = generatePageDataPath(job.publicDir, page.path)
-        const cached =
-          item.resultJson === undefined ? readCachedResult(job.publicDir, page) : undefined
-        let resultJson = item.resultJson ?? cached?.resultJson
-        if (cached) readChars += cached.resultJson.length
-        if (resultJson === undefined) {
-          // the cached result is gone: run the query after all
-          const t = clock()
-          const ran = await runQuery(page, queryOut)
-          const tEnd = clock()
-          track(timings.query, t, tEnd)
-          queryMs += tEnd - t
-          if (!ran) continue
-          item = { ...ran, previous: item.previous }
-          resultJson = item.resultJson!
-          digest = htmlDigest(page, item.resultHash)
-        }
-        out.digests[page.path] = digest
-        const fixed = page.path === "/" ? "index" : page.path.replace(/^\/|\/$/g, "")
-        tasks.push({
-          pagePath: page.path,
-          componentChunkName: page.componentChunkName,
-          matchPath: page.matchPath,
-          resultJson,
-          assets: assets.forComponents([page.componentPath]),
-          pageDataUrl: `${job.pagePrefix}/page-data/${fixed}/page-data.json`,
-          htmlFile,
-          pageDataFile,
-          pageDataStaticQueryHashes: cached?.staticQueryHashes,
-          filesExist:
-            job.outputFiles === "any" ||
-            (job.outputFiles === "listed" && item.previous !== undefined),
-        })
-        taskChars += resultJson.length
-        if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()
+        await renderTasks()
+      } finally {
+        work.end(rendering)
       }
-      await renderTasks()
-      const end = clock()
-      track(timings.render, start, end, end - start - queryMs)
       return out
     }
 
@@ -550,32 +669,36 @@ async function main(data: QueryWorkerData) {
     async function handle(msg: ToWorker) {
       if (msg.type === "query") {
         const out = queryOutput()
-        const tQuery = clock()
+        const querying = work.begin(timings.query)
         // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
         const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
-        // the pages the WASM data side answers (a batch per call), before the others
-        const done =
-          wasm && wasmModule ? await runWasm(wasm, wasmModule, msg.items, ran, out) : undefined
-        let next = 0
-        const runNext = async () => {
-          while (next < msg.items.length) {
-            const i = next++
-            if (done?.has(i)) continue
-            const item = msg.items[i]!
-            if (item.resultHash !== undefined) {
-              ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
-              continue
+        try {
+          // the pages the WASM data side answers (a batch per call), before the others
+          const done =
+            wasm && wasmModule ? await runWasm(wasm, wasmModule, msg.items, ran, out) : undefined
+          let next = 0
+          const runNext = async () => {
+            while (next < msg.items.length) {
+              const i = next++
+              if (done?.has(i)) continue
+              const item = msg.items[i]!
+              if (item.resultHash !== undefined) {
+                ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
+                continue
+              }
+              const result = await runQuery(item.page, out)
+              publish()
+              ran[i] = result && { ...result, previous: item.previous }
             }
-            const result = await runQuery(item.page, out)
-            publish()
-            ran[i] = result && { ...result, previous: item.previous }
           }
+          await Promise.all(
+            Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
+          )
+        } finally {
+          // (a batch without a query – pages that are only rendered – is no query time)
+          work.end(querying, out.queries.length > 0 || out.deferred.length > 0)
         }
-        await Promise.all(
-          Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
-        )
         const items = ran.filter((item) => item !== undefined)
-        if (out.queries.length || out.deferred.length) track(timings.query, tQuery)
         let bytes = 0
         for (const item of items) bytes += itemBytes(item)
         if (job) {
@@ -599,19 +722,23 @@ async function main(data: QueryWorkerData) {
         return
       }
       if (msg.type === "render") {
-        const tSetup = clock()
+        const setup = work.begin(timings.render)
         job = msg.job
-        // (a directory maker belongs to one job's public directory)
+        // (a directory maker belongs to one job's public directory, a render thread to its bundle)
         dirs = undefined
+        await renderThread?.close()
+        renderThread = undefined
         try {
           assets = new AssetResolver(job.manifest, job.root, job.base)
-          renderer = await createRenderer(job.renderer)
+          renderer = wantsRenderThread()
+            ? await startRenderThreadFor(job.renderer)
+            : await createRenderer(job.renderer)
           dirs = createDirectoryMaker(job.publicDir)
         } catch (e) {
           // (reported for each page this worker gets – they are not built)
           setupError = e instanceof Error ? e : new Error(String(e))
         }
-        track(timings.render, tSetup)
+        work.end(setup)
         reply(msg.id)
         return
       }
@@ -634,13 +761,22 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         // (no more batches: its buffers in the shared memory are freed now)
         wasm?.detach()
+        await renderThread?.close()
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
         finishCaches()
-        if (guard.releases)
+        gcWatch.close()
+        if (guard.checks) {
+          const budgetText = budget()
+            ? ` (budget ${data.heapBudgetMb && data.heapBudgetMb !== budget() ? `${data.heapBudgetMb} → ` : ""}${budget()} MB)`
+            : ""
+          const skipped = guard.skipped
+            ? `, ${guard.skipped} left out (they had taken their share of its time)`
+            : ""
           reporter.verbose(
-            `query worker ${data.workerId} dropped its caches ${guard.releases} time(s): its heap was full${budget() ? ` (budget ${data.heapBudgetMb && data.heapBudgetMb !== budget() ? `${data.heapBudgetMb} → ` : ""}${budget()} MB)` : ""}`,
+            `query worker ${data.workerId} ${guard.releases ? `dropped its caches ${guard.releases} time(s): its heap was full` : "checked its heap"}${budgetText} – ${guard.checks} forced collection(s), ${(guard.forcedMs / 1000).toFixed(3)}s${skipped}`,
           )
+        }
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)
       }
     }

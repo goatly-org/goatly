@@ -187,8 +187,13 @@ well, and their Gatsby name keeps working, so a site moved from Gatsby needs no 
 | ------------------------------------ | ------------------------------------ | -------------------------------------------------------- |
 | `GOATLY_ACTIVE_ENV`                  | `GATSBY_ACTIVE_ENV`                  | which `.env.<mode>` file is loaded (default: `NODE_ENV`) |
 | `GOATLY_VERBOSE`                     | `GATSBY_VERBOSE`                     | verbose output, like `--verbose`                         |
+| `GOATLY_CPU_COUNT`                   | `GATSBY_CPU_COUNT`                   | the CPUs a build counts its workers by (see below)       |
 | `ENABLE_GOATLY_REFRESH_ENDPOINT`     | `ENABLE_GATSBY_REFRESH_ENDPOINT`     | `POST /__refresh` in develop re-sources the data         |
 | `GOATLY_EXPERIMENTAL_ENABLE_REFRESH` | `GATSBY_EXPERIMENTAL_ENABLE_REFRESH` | the same                                                 |
+
+`GOATLY_CPU_COUNT` is a number, `logical_cores` or `physical_cores`, as in Gatsby: a build
+starts one worker thread less (at most 16). Without it the CPUs are those the process may run on,
+within the CPU quota of its container.
 
 When both names are set, the `GOATLY_` one wins. The mapping goes one way: goatly's own options are
 not read under a `GATSBY_` name (`GATSBY_WORKERS` does nothing). As in Gatsby, `GATSBY_*` variables

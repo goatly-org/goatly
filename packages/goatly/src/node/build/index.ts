@@ -75,6 +75,7 @@ import {
   type WasmPageResult,
 } from "../wasm-data/host"
 import {
+  guardText,
   pipelinedRenderStart,
   pipelineParts,
   SegmentClock,
@@ -704,6 +705,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           `${queriesRun} queries`,
           skipped && `${skipped} unchanged`,
           res.recovered && `${res.recovered} out of memory`,
+          guardText(workerTimings.guard),
           again && `${rebuilt} again with SitePage nodes`,
           leftovers.length + deferredItems.length &&
             `${leftovers.length + deferredItems.length} left to the main thread`,

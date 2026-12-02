@@ -194,36 +194,66 @@ export function capacityAt(steps: Array<[number, number]>, queried: number): num
 }
 
 /**
- * The cgroup levels whose memory limits apply to this process, from /proc/self/cgroup: its own
- * cgroup – or, when that isn't visible here (e.g. in a container that sees only its part of the
- * hierarchy), the nearest ancestor that is, else the mount – then each ancestor, up to the mount.
- * Levels without a limit and usage file (the root of cgroup v2) are left out. cgroup v1's memory
- * controller wins over a v2 hierarchy (hybrid setups mount both).
+ * The cgroup levels of a controller (e.g. "memory", "cpu") that apply to this process, from
+ * /proc/self/cgroup: its own cgroup – or, when that isn't visible here (e.g. in a container that
+ * sees only its part of the hierarchy), the nearest ancestor that is, else the mount – then each
+ * ancestor, up to the mount. Only levels that have all of `files` (by cgroup version) are returned:
+ * the root of cgroup v2 has no limits. cgroup v1's controller wins over a v2 hierarchy (hybrid
+ * setups mount both).
  */
-export function findMemoryCgroups(procSelfCgroup: string, root = "/sys/fs/cgroup"): CgroupLevel[] {
+export function findCgroupLevels(
+  procSelfCgroup: string,
+  controller: string,
+  files: Record<CgroupLevel["version"], string[]>,
+  root = "/sys/fs/cgroup",
+): CgroupLevel[] {
   let v1: string | undefined
+  /** the controllers mounted with it, as the mount is named (e.g. "cpu,cpuacct") */
+  let mounted = controller
   let v2: string | undefined
   for (const line of procSelfCgroup.split("\n")) {
     const match = /^(\d+):([^:]*):(.*)$/.exec(line.trim())
     if (!match) continue
     if (match[1] === "0" && match[2] === "") v2 = match[3]
-    else if (match[2].split(",").includes("memory")) v1 = match[3]
+    else if (match[2].split(",").includes(controller)) {
+      v1 = match[3]
+      mounted = match[2]
+    }
   }
   const version = v1 !== undefined ? "v1" : "v2"
   const own = v1 ?? v2
   if (own === undefined) return []
-  const mount = version === "v1" ? path.join(root, "memory") : root
-  const files =
-    version === "v1"
-      ? ["memory.limit_in_bytes", "memory.usage_in_bytes"]
-      : ["memory.max", "memory.current"]
+  // (v1: the mount of the controller itself – often a link to the one it shares – else that one)
+  const mount =
+    version === "v2"
+      ? root
+      : ([controller, mounted]
+          .map((name) => path.join(root, name))
+          .find((dir) => fs.existsSync(dir)) ?? path.join(root, controller))
   const levels: CgroupLevel[] = []
   // (normalized: "/.." – a cgroup outside the namespace's root – can't leave the mount)
   for (let rel = path.posix.join("/", own); ; rel = path.posix.dirname(rel)) {
     const dir = rel === "/" ? mount : path.join(mount, rel)
-    if (files.every((file) => fs.existsSync(path.join(dir, file)))) levels.push({ version, dir })
+    if (files[version].every((file) => fs.existsSync(path.join(dir, file))))
+      levels.push({ version, dir })
     if (rel === "/") return levels
   }
+}
+
+/**
+ * The cgroup levels whose memory limits apply to this process (see findCgroupLevels): those with
+ * a limit and usage file.
+ */
+export function findMemoryCgroups(procSelfCgroup: string, root = "/sys/fs/cgroup"): CgroupLevel[] {
+  return findCgroupLevels(
+    procSelfCgroup,
+    "memory",
+    {
+      v1: ["memory.limit_in_bytes", "memory.usage_in_bytes"],
+      v2: ["memory.max", "memory.current"],
+    },
+    root,
+  )
 }
 
 /** a reading of a file, undefined when it can't be read or parsed */
