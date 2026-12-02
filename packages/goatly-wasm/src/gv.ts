@@ -124,6 +124,15 @@ export class Writer {
     this.pos = start + len
   }
 
+  /** a string's WTF-8 bytes alone (no tag, no length) */
+  rawStr(s: string) {
+    const at = this.pos
+    this.str(s)
+    const len = this.view.getUint32(at + 1, true)
+    this.buf.copyWithin(at, at + 5, at + 5 + len)
+    this.pos = at + len
+  }
+
   list(n: number) {
     this.tag(LIST)
     this.u32(n)

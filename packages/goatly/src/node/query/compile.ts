@@ -1,23 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import {
-  Kind,
-  getNamedType,
-  isAbstractType,
-  isObjectType,
-  parse,
-  print,
-  validate,
-  specifiedRules,
-  NoUnusedFragmentsRule,
-  type DefinitionNode,
-  type DocumentNode,
-  type FragmentDefinitionNode,
-  type GraphQLNamedType,
-  type GraphQLSchema,
-  type ValidationContext,
-  type ValidationRule,
-} from "../gql"
+import type { DefinitionSummary } from "@goatly/wasm"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { getSchema } from "../schema"
@@ -26,6 +9,7 @@ import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
 import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
 import { readSitePageNodes } from "../site-page-nodes"
+import { prepareDocument, summarizeDocument } from "../engine"
 import { updateGraphQLEnv } from "./graphql-env"
 
 /** files with an exported query that no page uses as its component, noted once per process */
@@ -89,8 +73,11 @@ export interface CompiledQueries {
   staticQueries: Map<string, StaticQueryInfo>
   /** static query hashes used directly in each file */
   staticQueriesByFile: Map<string, string[]>
-  /** all fragments by name (global, like in Gatsby), from tags and `graphql()` calls */
-  fragments: Map<string, { def: FragmentDefinitionNode; file: string }>
+  /**
+   * all fragments by name (global, like in Gatsby), from tags and `graphql()` calls: printed, and
+   * the fragments they spread
+   */
+  fragments: Map<string, { printed: string; spreads: string[]; file: string }>
   /**
    * the named queries by name (printed), for `QueryResult<"Name">`; `null` for a name used by
    * different queries
@@ -104,54 +91,10 @@ export interface CompiledQueries {
   errors: number
 }
 
-const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
-
-/**
- * A validation rule that finds the selections of SitePage nodes: fields of type SitePage (e.g.
- * `allSitePage { nodes }`, `sitePage`, a link to a page), fields of SitePage (e.g. in
- * `parent { ... on SitePage { path } }`), and root fields over an interface or union that includes
- * SitePage. (Other abstract fields, e.g. `parent`, read nodes by id: such reads are found when they
- * happen.)
- */
-function sitePageSelections(
-  schema: GraphQLSchema,
-  onFound: () => void,
-): ValidationRule | undefined {
-  const sitePage = schema.getType("SitePage")
-  if (!sitePage || !isObjectType(sitePage)) return undefined
-  const queryType = schema.getQueryType()
-  const includesSitePage = (type: GraphQLNamedType) =>
-    type === sitePage || (isAbstractType(type) && schema.isSubType(type, sitePage))
-  return (context: ValidationContext) => ({
-    Field() {
-      const type = context.getType()
-      if (!type) return
-      const named = getNamedType(type)
-      const parent = context.getParentType()
-      if (named === sitePage || parent === sitePage) onFound()
-      else if (parent === queryType) {
-        // (a connection: the type of its nodes)
-        const nodes = isObjectType(named) ? named.getFields().nodes : undefined
-        if (includesSitePage(nodes ? getNamedType(nodes.type) : named)) onFound()
-      }
-    },
-  })
-}
-
 interface ParsedTag extends ExtractedTag {
   file: string
-  document?: DocumentNode
-}
-
-function collectSpreads(node: any, out: Set<string>) {
-  if (!node || typeof node !== "object") return
-  if (Array.isArray(node)) {
-    for (const n of node) collectSpreads(n, out)
-    return
-  }
-  if (node.kind === Kind.FRAGMENT_SPREAD) out.add(node.name.value)
-  for (const key of ["selectionSet", "selections", "definitions"])
-    if (node[key]) collectSpreads(node[key], out)
+  /** the document's definitions (the engine's summary) */
+  definitions?: DefinitionSummary[]
 }
 
 const preprocessed = new Map<string, { contents: string; results: Promise<unknown[]> }>()
@@ -205,7 +148,7 @@ export async function compileFiles(
   files: string[],
   componentPaths: string[],
 ): Promise<CompiledQueries> {
-  const fragments = new Map<string, { def: FragmentDefinitionNode; file: string }>()
+  const fragments = new Map<string, { printed: string; spreads: string[]; file: string }>()
   const result: CompiledQueries = {
     pageQueries: new Map(),
     staticQueries: new Map(),
@@ -256,37 +199,39 @@ export async function compileFiles(
     for (const tag of extraction.tags) {
       if (tag.call) result.usesGraphqlTypes = true
       const entry: ParsedTag = { ...tag, file }
-      try {
-        entry.document = parse(tag.text)
-      } catch (e) {
+      const summary = summarizeDocument(tag.text)
+      if (!Array.isArray(summary)) {
         reporter.panicOnBuild({
           id: "85911",
-          context: { sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}` },
+          context: {
+            sourceMessage: `GraphQL syntax error in "${file}": ${summary.message}`,
+          },
         })
         result.errors++
         continue
       }
-      for (const def of entry.document.definitions) {
-        if (def.kind === Kind.OPERATION_DEFINITION && def.operation === "query" && def.name) {
-          const printed = print(def)
-          const existing = result.queries.get(def.name.value)
+      entry.definitions = summary
+      for (const def of summary) {
+        if (def.kind === "operation" && def.operation === "query" && def.name) {
+          const existing = result.queries.get(def.name)
           result.queries.set(
-            def.name.value,
-            existing === undefined || existing === printed ? printed : null,
+            def.name,
+            existing === undefined || existing === def.printed ? def.printed : null,
           )
         }
-        if (def.kind === Kind.FRAGMENT_DEFINITION) {
-          const existing = fragments.get(def.name.value)
-          if (existing && print(existing.def) !== print(def)) {
+        if (def.kind === "fragment") {
+          const name = def.name!
+          const existing = fragments.get(name)
+          if (existing && existing.printed !== def.printed) {
             reporter.panicOnBuild({
               id: "85908",
               context: {
-                sourceMessage: `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}`,
+                sourceMessage: `There are multiple fragments with the name "${name}".\n  - ${existing.file}\n  - ${file}`,
               },
             })
             result.errors++
           }
-          fragments.set(def.name.value, { def, file })
+          fragments.set(name, { printed: def.printed, spreads: def.spreads, file })
         }
       }
       parsed.push(entry)
@@ -295,60 +240,48 @@ export async function compileFiles(
 
   const schema = getSchema()
   const compile = (tag: ParsedTag): string | undefined => {
-    const doc = tag.document!
-    const ops = doc.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION)
+    const defs = tag.definitions!
     const needed = new Set<string>()
-    const ownFragments = new Set(
-      doc.definitions
-        .filter((d) => d.kind === Kind.FRAGMENT_DEFINITION)
-        .map((d: any) => d.name.value),
-    )
-    collectSpreads(ops, needed)
-    for (const n of ownFragments)
-      collectSpreads(
-        doc.definitions.find((d: any) => d.name?.value === n),
-        needed,
-      )
+    const ownFragments = new Set(defs.filter((d) => d.kind === "fragment").map((d) => d.name!))
+    for (const d of defs) if (d.kind === "operation" || d.kind === "fragment") for (const n of d.spreads) needed.add(n)
     // transitive closure
     const queue = [...needed]
     while (queue.length) {
       const name = queue.pop()!
       const frag = fragments.get(name)
       if (!frag) continue
-      const nested = new Set<string>()
-      collectSpreads(frag.def, nested)
-      for (const n of nested)
+      for (const n of frag.spreads)
         if (!needed.has(n)) {
           needed.add(n)
           queue.push(n)
         }
     }
-    const extraDefs: DefinitionNode[] = []
+    const extraDefs: string[] = []
     for (const name of needed) {
       if (ownFragments.has(name)) continue
       const frag = fragments.get(name)
-      if (frag) extraDefs.push(frag.def)
+      if (frag) extraDefs.push(frag.printed)
     }
-    const fullDoc: DocumentNode = {
-      kind: Kind.DOCUMENT,
-      definitions: [...doc.definitions, ...extraDefs],
-    }
-    let selectsSitePages = false
-    const findSitePages = sitePageSelections(schema, () => (selectsSitePages = true))
-    const errors = validate(schema, fullDoc, findSitePages ? [...rules, findSitePages] : rules)
-    if (errors.length) {
+    const query = extraDefs.length ? `${tag.text}\n${extraDefs.join("\n")}` : tag.text
+    // (graphql-js' rules without NoUnusedFragments; and whether it selects SitePage nodes)
+    const prepared = prepareDocument(schema, query, { validate: true, sitePages: true })
+    if (prepared.kind !== "valid") {
+      const messages =
+        prepared.kind === "invalid"
+          ? prepared.errors.map((e) => e.message)
+          : [prepared.message]
       reporter.panicOnBuild({
         id: "85923",
         context: {
-          sourceMessage: `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`,
+          sourceMessage: `There was an error in your GraphQL query:\n\n${messages.join("\n")}\n\nFile: ${tag.file}`,
         },
       })
       result.errors++
       return undefined
     }
     // (the nodes exist before the query runs, also in query workers)
-    if (selectsSitePages) readSitePageNodes(`the ${tag.kind} query of ${tag.file}`)
-    return extraDefs.length ? `${tag.text}\n${extraDefs.map((d) => print(d)).join("\n")}` : tag.text
+    if (prepared.sitePages) readSitePageNodes(`the ${tag.kind} query of ${tag.file}`)
+    return query
   }
 
   for (const tag of parsed) {

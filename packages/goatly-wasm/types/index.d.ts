@@ -19,10 +19,13 @@ export interface EngineHost {
   tick(): number
   /** a node by id (sources and results refer to nodes by id) */
   node(id: string): object | undefined
-  /** a field's resolver (may return a promise, may throw) */
-  resolve(exec: number, group: number, source: unknown, path: Path): unknown
+  /**
+   * a field's resolver (may return a promise, may throw) with the field's coerced arguments
+   * (undefined: the field has no arguments; a new object per call)
+   */
+  resolve(exec: number, group: number, source: unknown, path: Path, args: unknown): unknown
   /** `source[fieldName]` of a JS value (graphql-js' default resolver: a function is called) */
-  get(exec: number, group: number, source: unknown, path: Path): unknown
+  get(exec: number, group: number, source: unknown, path: Path, args: unknown): unknown
   /** a leaf type's serialize (throws its error) */
   serialize(exec: number, type: number, value: unknown): unknown
   /** an abstract type's runtime type: its index in the schema IR (throws graphql-js' error) */
@@ -48,7 +51,10 @@ export interface EngineHost {
   /** the `regex` / `glob` filters */
   regex(pattern: unknown, value: string): boolean
   glob(pattern: unknown, value: string): boolean
-  /** the fields of a response key: a group the engine refers to by id */
+  /**
+   * the fields of a response key: a group the engine refers to by id (`nodes`: the ids of the
+   * field nodes in the document's AST, `EngineDoc.ast`)
+   */
   registerGroup(
     doc: number,
     group: number,
@@ -56,13 +62,14 @@ export interface EngineHost {
     field: number,
     nodes: number[],
   ): void
-  /**
-   * the arguments of a group's field in an execution, and whether they are the same in every
-   * execution of the document (no variables)
-   */
-  args(exec: number, group: number): { args: unknown; fixed: boolean }
-  /** whether a selection with variable @skip / @include is included in an execution */
-  cond(exec: number, index: number): boolean
+  /** a scalar's parseValue (`type`: its index in the schema IR; throws its error) */
+  parseValue(type: number, value: unknown): unknown
+  /** a scalar's parseLiteral of a value node (graphql-js' form; throws its error) */
+  parseLiteral(type: number, node: unknown, variables: unknown): unknown
+  /** a value only JS holds (a default value or enum value of the schema IR, `jsValues`) */
+  jsValue(index: number): unknown
+  /** graphql-js' inspect of a value (in messages) */
+  inspect(value: unknown): string
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
@@ -89,14 +96,25 @@ export interface Views {
   connections: string[]
 }
 
+/** an error of the front end: its message and its nodes (ids in the document's AST) */
+export interface EngineError {
+  message: string
+  nodes: number[]
+}
+
 export interface ExecError {
-  /** the message (engine errors) or what was thrown (JS) */
+  /**
+   * the message (engine errors), what was thrown (JS), or an error with its own nodes (an
+   * argument that isn't valid)
+   */
   error: unknown
   path: Array<string | number>
   group: number
 }
 
 export interface ExecResult {
+  /** the variables weren't valid: their errors, and nothing ran */
+  variableErrors?: EngineError[]
   /** JSON text (`json`) or the data object */
   data: unknown
   errors: ExecError[]
@@ -111,12 +129,70 @@ export interface QueryResult {
   connections: string[]
 }
 
-/** a document registered with the engine (re-registered after a new instance) */
+/** graphql-js' Source of a document: what GraphQLError and printError read */
+export interface AstSource {
+  body: string
+  name: string
+  locationOffset: { line: number; column: number }
+}
+
+export function astSource(body: string): AstSource
+
+/** graphql-js' Location of a node of a document the engine parsed */
+export class AstLocation {
+  readonly start: number
+  readonly end: number
+  readonly source: AstSource
+  constructor(start: number, end: number, source: AstSource)
+  toJSON(): { start: number; end: number }
+}
+
+/** a document's AST in graphql-js' form, and its nodes by id */
+export interface DocAst {
+  document: any
+  nodes: any[]
+}
+
+/** a document the engine parsed and validated, executable when it has one query operation */
 export class EngineDoc {
   id: number
   generation: number
-  readonly ir: unknown
-  constructor(ir: unknown)
+  readonly source: string
+  /** the operation's variables */
+  readonly variables: string[]
+  constructor(
+    source: string,
+    variables: string[],
+    astBytes: Uint8Array | undefined,
+    engine: { decode(r: Reader): unknown },
+  )
+  /** the AST in graphql-js' form (decoded on first use) */
+  get ast(): DocAst
+}
+
+/** what `prepare` found */
+export type Prepared =
+  | { kind: "syntax"; message: string; position: number; source: AstSource }
+  | { kind: "invalid"; errors: EngineError[]; ast: DocAst }
+  | {
+      kind: "valid"
+      /** the executable document (`register`, one query operation) */
+      doc: EngineDoc | undefined
+      /** the number of operations */
+      operations: number
+      /** the type of the only operation */
+      operation: string | undefined
+      sitePages: boolean
+      ast: () => DocAst
+    }
+
+/** a definition of a document (query extraction) */
+export interface DefinitionSummary {
+  kind: "operation" | "fragment" | "other"
+  name: string | undefined
+  operation: string | undefined
+  printed: string
+  spreads: string[]
 }
 
 export class Engine {
@@ -129,12 +205,36 @@ export class Engine {
   /** sets the schema IR (documents of an earlier schema are dropped) */
   setSchema(ir: unknown): void
   dropDoc(doc: EngineDoc): void
+  /**
+   * parses a document and, with `validate`, validates it against the schema; with `register` a
+   * document with one query operation is made executable; `sitePages` finds whether it selects
+   * SitePage nodes
+   */
+  prepare(
+    source: string,
+    options?: { validate?: boolean; register?: boolean; sitePages?: boolean },
+  ): Prepared
+  /** the definitions of a document, or its syntax error (query extraction) */
+  summary(
+    source: string,
+  ): DefinitionSummary[] | { kind: "syntax"; message: string; position: number }
+  /** graphql-js' printSchema of the schema */
+  printSchema(): string
   /** an id for the next execution (callbacks of `execute` get it before it returns) */
   reserveExec(): number
   /** executes a document (`strict`: every field with a resolver calls it in JS) */
   execute(
     doc: EngineDoc,
-    options: { json: boolean; plainObjects?: boolean; exec?: number; strict?: boolean },
+    options: {
+      json: boolean
+      plainObjects?: boolean
+      exec?: number
+      strict?: boolean
+      /** the operation's variables (the others are not read) */
+      variables?: Record<string, unknown>
+      /** called with the coerced variables before anything runs (`info.variableValues`) */
+      onVariables?: (variables: Record<string, unknown>) => void
+    },
   ): Promise<ExecResult>
   /** a node query (`nodeModel.findAll/findOne`): node ids and the dependencies it read */
   query(q: {

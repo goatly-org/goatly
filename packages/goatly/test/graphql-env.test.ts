@@ -11,6 +11,8 @@ import {
   buildSchema,
   introspectionFromSchema,
   parse,
+  print,
+  visit,
   type FragmentDefinitionNode,
 } from "../src/node/gql"
 import { normalizeConfig } from "../src/node/config"
@@ -28,7 +30,11 @@ const pkgDir = path.resolve(import.meta.dirname, "..")
 
 const fragmentsOf = (text: string) =>
   new Map(
-    (parse(text).definitions as FragmentDefinitionNode[]).map((def) => [def.name.value, { def }]),
+    (parse(text).definitions as FragmentDefinitionNode[]).map((def) => {
+      const spreads: string[] = []
+      visit(def, { FragmentSpread: (n) => void spreads.push(n.name.value) })
+      return [def.name.value, { printed: print(def), spreads }]
+    }),
   )
 
 const schema = buildSchema(`

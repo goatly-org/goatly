@@ -7,7 +7,6 @@ import {
   isIntrospectionType,
   isNamedType,
   isSpecifiedScalarType,
-  parse,
   type GraphQLSchema,
 } from "../gql"
 import {
@@ -21,6 +20,7 @@ import {
   UnionTypeComposer,
 } from "graphql-compose"
 import { apiRunnerNode } from "../api-runner"
+import { parseDocument } from "../engine"
 import { getDataStore, getNodesByType } from "../datastore"
 import type { QueryDependencies } from "../query/dependencies"
 import { clearChangedNodeTypes, getChangedNodeTypes, getStoreEpoch, store } from "../redux"
@@ -262,7 +262,7 @@ function addUserTypes(sc: SchemaComposer<any>) {
     const add = (def: unknown) => {
       try {
         if (typeof def === "string") {
-          const doc = parse(def)
+          const doc = parseDocument(def)
           for (const node of doc.definitions) {
             const kind = node.kind as string
             if (kind.endsWith("Extension")) {

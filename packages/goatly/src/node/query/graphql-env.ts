@@ -1,15 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import { isMainThread } from "node:worker_threads"
-import {
-  introspectionFromSchema,
-  isScalarType,
-  print,
-  printSchema,
-  Kind,
-  type FragmentDefinitionNode,
-  type GraphQLSchema,
-} from "../gql"
+import { isScalarType, type GraphQLSchema } from "../gql"
+import { executeDocument, prepareDocument, preparedErrors, printSchemaText } from "../engine"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { getSchema } from "../schema"
@@ -41,19 +34,146 @@ const schemaTypes = new WeakMap<GraphQLSchema, string>()
 /** the last one by its printed schema (develop builds a new schema object on each data change) */
 let lastSchemaType: { printed: string; text: string } | undefined
 
+/**
+ * graphql-js' introspectionFromSchema's query (getIntrospectionQuery with its options and
+ * `descriptions: false`)
+ */
+const INTROSPECTION_QUERY = `query IntrospectionQuery {
+  __schema {
+    queryType {
+      name
+      kind
+    }
+    mutationType {
+      name
+      kind
+    }
+    subscriptionType {
+      name
+      kind
+    }
+    types {
+      ...FullType
+    }
+    directives(includeDeprecated: true) {
+      name
+      isRepeatable
+      isDeprecated
+      deprecationReason
+      locations
+      args(includeDeprecated: true) {
+        ...InputValue
+      }
+    }
+  }
+}
+
+fragment FullType on __Type {
+  kind
+  name
+  specifiedByURL
+  isOneOf
+  fields(includeDeprecated: true) {
+    name
+    args(includeDeprecated: true) {
+      ...InputValue
+    }
+    type {
+      ...TypeRef
+    }
+    isDeprecated
+    deprecationReason
+  }
+  inputFields(includeDeprecated: true) {
+    ...InputValue
+  }
+  interfaces {
+    ...TypeRef
+  }
+  enumValues(includeDeprecated: true) {
+    name
+    isDeprecated
+    deprecationReason
+  }
+  possibleTypes {
+    ...TypeRef
+  }
+}
+
+fragment InputValue on __InputValue {
+  name
+  type {
+    ...TypeRef
+  }
+  defaultValue
+  isDeprecated
+  deprecationReason
+}
+
+fragment TypeRef on __Type {
+  kind
+  name
+  ofType {
+    name
+    kind
+    ofType {
+      name
+      kind
+      ofType {
+        name
+        kind
+        ofType {
+          name
+          kind
+          ofType {
+            name
+            kind
+            ofType {
+              name
+              kind
+              ofType {
+                name
+                kind
+                ofType {
+                  name
+                  kind
+                  ofType {
+                    name
+                    kind
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+/** graphql-js' introspectionFromSchema(schema, { descriptions: false }), run in the engine */
+async function introspect(schema: GraphQLSchema): Promise<any> {
+  const prepared = prepareDocument(schema, INTROSPECTION_QUERY)
+  if (prepared.kind !== "valid" || !prepared.doc)
+    throw new Error(`goatly: introspection failed: ${preparedErrors(prepared)[0]?.message}`)
+  const result = await executeDocument(schema, prepared.doc, {}, {}, undefined, {})
+  if (result.errors?.length || !result.data)
+    throw new Error(`goatly: introspection failed: ${result.errors?.[0]?.message}`)
+  return result.data
+}
+
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
 async function schemaType(schema: GraphQLSchema): Promise<string> {
   let text = schemaTypes.get(schema)
   if (text !== undefined) return text
-  const printed = printSchema(schema)
+  const printed = printSchemaText(schema)
   if (lastSchemaType?.printed === printed) text = lastSchemaType.text
   else {
     // (loaded on demand: sites without the declaration file and query workers don't need it)
     const { preprocessIntrospection } = await import("./gql-tada-introspection")
-    // introspected with goatly's own graphql-js: the schema belongs to that instance
-    const introspection = introspectionFromSchema(schema, { descriptions: false }) as any
+    const introspection = await introspect(schema)
     // input fields and enum values follow the order of the nodes types were inferred from (gql.tada
     // sorts the other lists): sorted, the file doesn't change with the order nodes are sourced in
     for (const type of introspection.__schema.types) {
@@ -67,28 +187,16 @@ async function schemaType(schema: GraphQLSchema): Promise<string> {
   return text
 }
 
-function collectSpreads(node: any, out: Set<string>) {
-  if (!node || typeof node !== "object") return
-  if (Array.isArray(node)) {
-    for (const n of node) collectSpreads(n, out)
-    return
-  }
-  if (node.kind === Kind.FRAGMENT_SPREAD) out.add(node.name.value)
-  for (const key of ["selectionSet", "selections"]) if (node[key]) collectSpreads(node[key], out)
-}
-
 /**
  * Fragment entries `Name: readonly [source, ...spread fragment names]`. Fragments that are part of
  * a cycle, or spread a fragment that does not exist (both are GraphQL validation errors reported by
  * query compilation), are left out: gql.tada resolves the spreads recursively.
  */
-function fragmentEntries(fragments: Map<string, { def: FragmentDefinitionNode }>): string[] {
+function fragmentEntries(
+  fragments: Map<string, { printed: string; spreads: string[] }>,
+): string[] {
   const deps = new Map<string, string[]>()
-  for (const [name, { def }] of fragments) {
-    const spreads = new Set<string>()
-    collectSpreads(def, spreads)
-    deps.set(name, [...spreads].sort())
-  }
+  for (const [name, { spreads }] of fragments) deps.set(name, [...new Set(spreads)].sort())
   const valid = new Map<string, boolean>()
   const check = (name: string, visiting: Set<string>): boolean => {
     const known = valid.get(name)
@@ -103,7 +211,7 @@ function fragmentEntries(fragments: Map<string, { def: FragmentDefinitionNode }>
   const entries: string[] = []
   for (const name of [...fragments.keys()].sort()) {
     if (!check(name, new Set())) continue
-    const source = print(fragments.get(name)!.def)
+    const source = fragments.get(name)!.printed
     const tuple = [source, ...deps.get(name)!].map((s) => JSON.stringify(s)).join(", ")
     entries.push(entry(name, `readonly [${tuple}]`))
   }
@@ -123,7 +231,7 @@ const block = (name: string, entries: string[]) =>
  */
 export async function renderGraphQLEnv(
   schema: GraphQLSchema,
-  fragments: Map<string, { def: FragmentDefinitionNode }>,
+  fragments: Map<string, { printed: string; spreads: string[] }>,
   scalars: Record<string, string> = {},
   queries: Map<string, string | null> = new Map(),
 ): Promise<string> {
@@ -239,7 +347,7 @@ export async function updateGraphQLEnv({
   queries,
   usesGraphqlTypes,
 }: {
-  fragments: Map<string, { def: FragmentDefinitionNode }>
+  fragments: Map<string, { printed: string; spreads: string[] }>
   queries: Map<string, string | null>
   usesGraphqlTypes: boolean
 }) {

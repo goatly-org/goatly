@@ -5,28 +5,37 @@
  * JS holds, custom scalars, regex and glob filters, nodes from the datastore) and turns its
  * results into graphql-js results.
  *
- * graphql-js still parses and validates documents and coerces variables and arguments (the schema
- * lives in JS); everything else of execution happens in the engine.
+ * The engine also parses and validates documents, coerces variables and arguments and resolves
+ * introspection (its front end, crate/src/gql): graphql-js is the schema's type system here – the
+ * schema is built in JS (graphql-compose, plugins, inference) – and its GraphQLError, but it
+ * processes no documents.
  */
 import picomatch from "picomatch"
 import {
   GraphQLError,
   TypeNameMetaFieldDef,
-  defaultFieldResolver,
-  getArgumentValues,
   isObjectType,
-  locatedError,
-  type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type GraphQLField,
   type GraphQLLeafType,
   type GraphQLObjectType,
   type GraphQLAbstractType,
   type GraphQLResolveInfo,
+  type GraphQLScalarType,
   type GraphQLSchema,
   type OperationDefinitionNode,
 } from "../gql"
-import { Engine, type EngineHost, type Path, type ViewRequest, type Views } from "@goatly/wasm"
+import {
+  Engine,
+  type EngineDoc,
+  type EngineError,
+  type EngineHost,
+  type Path,
+  type Prepared,
+  type ViewRequest,
+  type Views,
+} from "@goatly/wasm"
 import {
   getDataStore,
   getDataStoreGeneration,
@@ -39,7 +48,6 @@ import { QueryDependencies } from "../query/dependencies"
 import { getTypeTick, getTypesTick } from "../redux"
 import { createGraphQLContext, getSchema } from "../schema"
 import { sharesArgs, syncVariantOf, trackInlineObjects } from "../schema/inline-objects"
-import { compileDocument, shouldInclude, usesVariables, type CompiledDoc } from "./document"
 import { computeViews, getNodeTypeNames, normalizeSort, viewKey } from "./materialize"
 import { buildSchemaIR, type SchemaIR } from "./schema-ir"
 import { inspect } from "./inspect"
@@ -48,19 +56,32 @@ import { compileFormatTokens, dateFormatLocale } from "../schema/date"
 interface Group {
   parent: GraphQLObjectType
   def: GraphQLField<unknown, unknown>
-  nodes: FieldNode[]
+  /** the ids of the field nodes in the document's AST */
+  ids: number[]
+  /** the field nodes (from the AST, on first use) */
+  nodes: FieldNode[] | undefined
   resolve: ((...args: any[]) => unknown) | undefined
   /** the resolver never changes its arguments: one object for all its calls in an execution */
   shareArgs: boolean
 }
 
+/** what resolve infos need of a document: its operation and fragments, the groups of its fields */
+interface DocState {
+  doc: EngineDoc
+  operation?: OperationDefinitionNode
+  fragments?: Record<string, FragmentDefinitionNode>
+  /** groups the engine registered: id → the fields of a response key */
+  groups: Map<number, Group>
+}
+
 interface ExecState {
   schema: GraphQLSchema
   ir: SchemaIR
-  compiled: CompiledDoc
+  doc: DocState
+  /** the coerced variables */
   variables: Record<string, unknown>
   context: unknown
-  args: Map<number, Record<string, unknown>>
+  args: Map<number, unknown>
   /** resolvers as graphql-js calls them: no synchronous variants */
   strict: boolean
 }
@@ -70,7 +91,7 @@ let ir: SchemaIR | undefined
 let irSchema: GraphQLSchema | undefined
 let generation = getDataStoreGeneration()
 const execs = new Map<number, ExecState>()
-let compiledDocs = new WeakMap<DocumentNode, CompiledDoc>()
+let docStates = new WeakMap<EngineDoc, DocState>()
 const regexes = new Map<string, RegExp>()
 const globs = new Map<string, (s: string) => boolean>()
 
@@ -104,35 +125,96 @@ const EMPTY_ARGS = Object.freeze({}) as Record<string, unknown>
 const rawRecords = process.env.GOATLY_ENGINE_RAW !== "0"
 
 function groupOf(e: ExecState, id: number): Group {
-  const g = e.compiled.groups.get(id) as Group | undefined
+  const g = e.doc.groups.get(id)
   if (!g) throw new Error(`goatly engine: unknown field group ${id}`)
   return g
 }
 
-function argsOf(e: ExecState, id: number, g: Group): Record<string, unknown> {
-  if (!g.def.args.length) return g.shareArgs ? EMPTY_ARGS : {}
-  if (!g.shareArgs) return getArgumentValues(g.def as any, g.nodes[0]!, e.variables)
-  let args = e.args.get(id)
-  if (!args) {
-    args = getArgumentValues(g.def as any, g.nodes[0]!, e.variables)
-    e.args.set(id, args)
+/**
+ * the arguments of a call (the engine coerced them: a new object per call, undefined without
+ * arguments), one object for all calls of a resolver that never changes them
+ */
+function argsOf(e: ExecState, id: number, g: Group, args: unknown): Record<string, unknown> {
+  if (args === undefined) return g.shareArgs ? EMPTY_ARGS : {}
+  if (!g.shareArgs) return args as Record<string, unknown>
+  let shared = e.args.get(id)
+  if (!shared) {
+    shared = args
+    e.args.set(id, shared)
   }
-  return args
+  return shared as Record<string, unknown>
+}
+
+/** the document's operation and fragments (graphql-js' buildExecutionContext) */
+function docParts(d: DocState) {
+  if (!d.operation) {
+    const fragments: Record<string, FragmentDefinitionNode> = Object.create(null)
+    for (const def of d.doc.ast.document.definitions) {
+      if (def.kind === "OperationDefinition") d.operation ??= def
+      else if (def.kind === "FragmentDefinition") fragments[def.name.value] = def
+    }
+    d.fragments = fragments
+  }
+  return d as Required<DocState>
+}
+
+function nodesOf(e: ExecState, g: Group): FieldNode[] {
+  return (g.nodes ??= g.ids.map((id) => e.doc.doc.ast.nodes[id]))
 }
 
 function infoOf(e: ExecState, g: Group, path: Path): GraphQLResolveInfo {
+  const parts = docParts(e.doc)
   return {
     fieldName: g.def.name,
-    fieldNodes: g.nodes,
+    fieldNodes: nodesOf(e, g),
     returnType: g.def.type,
     parentType: g.parent,
     path,
     schema: e.schema,
-    fragments: e.compiled.fragments,
+    fragments: parts.fragments,
     rootValue: undefined,
-    operation: e.compiled.operation,
+    operation: parts.operation,
     variableValues: e.variables,
   }
+}
+
+/** graphql-js' defaultFieldResolver */
+function defaultFieldResolver(
+  source: any,
+  args: unknown,
+  context: unknown,
+  info: GraphQLResolveInfo,
+): unknown {
+  if ((typeof source === "object" && source !== null) || typeof source === "function") {
+    const property = source[info.fieldName]
+    if (typeof property === "function") return source[info.fieldName](args, context, info)
+    return property
+  }
+  return undefined
+}
+
+/** graphql-js' locatedError */
+function locatedError(
+  raw: unknown,
+  nodes: readonly FieldNode[] | undefined,
+  path: ReadonlyArray<string | number> | undefined,
+): GraphQLError {
+  const original =
+    raw instanceof Error ? raw : new Error("Unexpected error value: " + inspect(raw))
+  if (Array.isArray((original as any).path)) return original as GraphQLError
+  return new GraphQLError(original.message, {
+    nodes: (original as any).nodes ?? nodes,
+    source: (original as any).source,
+    positions: (original as any).positions,
+    path,
+    originalError: original,
+  })
+}
+
+/** an error of the front end as graphql-js' GraphQLError (its nodes from the document's AST) */
+export function frontError(e: EngineError, astNodes: () => any[]): GraphQLError {
+  const all = e.nodes.length ? astNodes() : []
+  return new GraphQLError(e.message, { nodes: e.nodes.length ? e.nodes.map((id) => all[id]) : undefined })
 }
 
 const exec = (id: number): ExecState => {
@@ -155,17 +237,16 @@ const host: EngineHost = {
     if (node) trackInlineObjects(node)
     return node
   },
-  resolve(id, group, source, path) {
+  resolve(id, group, source, path, args) {
     const e = exec(id)
     const g = groupOf(e, group)
     const resolve = (e.strict ? g.def.resolve : g.resolve) ?? defaultFieldResolver
-    return resolve(source, argsOf(e, group, g), e.context, infoOf(e, g, path))
+    return resolve(source, argsOf(e, group, g, args), e.context, infoOf(e, g, path))
   },
-  get(id, group, source, path) {
+  get(id, group, source, path, rawArgs) {
     const e = exec(id)
     const g = groupOf(e, group)
-    // (graphql-js coerces the arguments before its default resolver: they may fail)
-    const args = g.def.args.length ? argsOf(e, group, g) : EMPTY_ARGS
+    const args = argsOf(e, group, g, rawArgs)
     if (source === null || (typeof source !== "object" && typeof source !== "function"))
       return undefined
     const value = (source as any)[g.def.name]
@@ -200,7 +281,7 @@ const host: EngineHost = {
       throw new Error(`goatly: an asynchronous isTypeOf of "${t.name}" is not supported`)
     if (!ok)
       throw new GraphQLError(`Expected value of type "${t.name}" but got: ${inspect(value)}.`, {
-        nodes: g.nodes,
+        nodes: nodesOf(e, g),
       })
     return true
   },
@@ -250,29 +331,30 @@ const host: EngineHost = {
   },
   registerGroup(doc, group, parentType, field, nodes) {
     for (const e of execs.values()) {
-      if (e.compiled.doc.id !== doc) continue
+      if (e.doc.doc.id !== doc) continue
       const parent = e.ir.types[parentType] as GraphQLObjectType
       const def = (field < 0 ? TypeNameMetaFieldDef : e.ir.fields[parentType]![field]!) as any
-      e.compiled.groups.set(group, {
+      e.doc.groups.set(group, {
         parent,
         def,
-        nodes: nodes.map((i) => e.compiled.fieldNodes[i]!),
+        ids: nodes,
+        nodes: undefined,
         resolve: syncVariantOf(def.resolve),
         shareArgs: !def.resolve || sharesArgs(def.resolve),
       } satisfies Group)
       return
     }
   },
-  args(id, group) {
-    const e = exec(id)
-    const g = groupOf(e, group)
-    // (the engine reads them, never changes them: without variables they are the same each time)
-    return { args: argsOf(e, group, g), fixed: !g.nodes[0]!.arguments?.some(usesVariables) }
+  parseValue(type, value) {
+    return (ir!.types[type] as GraphQLScalarType).parseValue(value)
   },
-  cond(id, index) {
-    const e = exec(id)
-    return shouldInclude(e.compiled.conds[index]!, e.variables)
+  parseLiteral(type, node, variables) {
+    return (ir!.types[type] as GraphQLScalarType).parseLiteral(node as any, variables as any)
   },
+  jsValue(index) {
+    return ir!.jsValues[index]
+  },
+  inspect,
   materialize(request) {
     // (the pages of a template ask for the same views at once: they are computed once)
     readingNodesOfTypes(request.types)
@@ -336,7 +418,7 @@ function runtimeTypeIndex(
 ): number {
   if (name && typeof (name as any).then === "function")
     throw new Error(`goatly: an asynchronous resolveType of "${abstract.name}" is not supported`)
-  const nodes = g.nodes
+  const nodes = nodesOf(e, g)
   const field = `${g.parent.name}.${g.def.name}`
   if (name == null)
     throw new GraphQLError(
@@ -370,8 +452,10 @@ function runtimeTypeIndex(
   return e.ir.index.get(runtime.name)!
 }
 
-/** this thread's engine, with the schema's IR */
-function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR } {
+/** this thread's engine, with the schema's IR (no schema: an engine to parse with) */
+function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR }
+function engineFor(schema: GraphQLSchema | undefined): { engine: Engine; ir: SchemaIR | undefined }
+function engineFor(schema: GraphQLSchema | undefined): { engine: Engine; ir: SchemaIR | undefined } {
   if (!engine) {
     engine = new Engine(host)
     if (process.env.GOATLY_ENGINE_TRACE)
@@ -379,11 +463,12 @@ function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR } {
         process.stderr.write(`engine memory: ${JSON.stringify(engineMemory())}\n`),
       )
   }
+  if (!schema) return { engine, ir }
   if (irSchema !== schema || !ir) {
     ir = buildSchemaIR(schema)
     engine.setSchema(ir.data)
     irSchema = schema
-    compiledDocs = new WeakMap()
+    docStates = new WeakMap()
   }
   return { engine, ir }
 }
@@ -402,13 +487,65 @@ export interface ExecuteResult {
 }
 
 /**
- * Executes the operation of a validated document with coerced variables (graphql-js' execute),
- * recording the nodes and types it reads into `dependencies`.
+ * Parses and validates a document against the schema (graphql-js' parse and validate with
+ * goatly's rules; `register`: executable when it has one query operation).
+ */
+export function prepareDocument(
+  schema: GraphQLSchema,
+  source: string,
+  options: { validate?: boolean; register?: boolean; sitePages?: boolean } = {
+    validate: true,
+    register: true,
+  },
+): Prepared {
+  return engineFor(schema).engine.prepare(source, options)
+}
+
+/** the GraphQLErrors of a document that didn't parse or validate */
+export function preparedErrors(prepared: Prepared): GraphQLError[] {
+  if (prepared.kind === "syntax")
+    return [
+      new GraphQLError(prepared.message, {
+        source: prepared.source as any,
+        positions: [prepared.position],
+      }),
+    ]
+  if (prepared.kind === "invalid") return prepared.errors.map((e) => frontError(e, () => prepared.ast.nodes))
+  return []
+}
+
+/** this thread's engine, for what needs no schema (parsing) */
+function anyEngine(): Engine {
+  return engineFor(undefined).engine
+}
+
+/**
+ * graphql-js' parse(source): the document in graphql-js' form, parsed by the engine (throws
+ * graphql-js' syntax error)
+ */
+export function parseDocument(source: string): any {
+  const prepared = anyEngine().prepare(source, {})
+  if (prepared.kind === "syntax") throw preparedErrors(prepared)[0]
+  return (prepared as Extract<Prepared, { kind: "valid" }>).ast().document
+}
+
+/** the definitions of a document, or its syntax error (query extraction) */
+export function summarizeDocument(source: string) {
+  return engineFor(getSchema()).engine.summary(source)
+}
+
+/** graphql-js' printSchema of the schema */
+export function printSchemaText(schema: GraphQLSchema): string {
+  return engineFor(schema).engine.printSchema()
+}
+
+/**
+ * Executes the (validated) document's operation with the variables (graphql-js' execute with
+ * getVariableValues), recording the nodes and types it reads into `dependencies`.
  */
 export async function executeDocument(
   schema: GraphQLSchema,
-  document: DocumentNode,
-  operation: OperationDefinitionNode,
+  doc: EngineDoc,
   variables: Record<string, unknown>,
   context: unknown,
   dependencies: QueryDependencies | undefined,
@@ -417,34 +554,40 @@ export async function executeDocument(
   // (from inside a resolver call: once it returned)
   if (engine?.busy) await Promise.resolve()
   const { engine: eng, ir: schemaIR } = engineFor(schema)
-  let compiled = compiledDocs.get(document)
-  if (!compiled) {
-    compiled = compileDocument(schemaIR, document, operation)
-    compiledDocs.set(document, compiled)
+  let state = docStates.get(doc)
+  if (!state) {
+    state = { doc, groups: new Map() }
+    docStates.set(doc, state)
   }
+  const docState = state
   const run = async (strict: boolean) => {
     const id = eng.reserveExec()
-    execs.set(id, {
+    const e: ExecState = {
       schema,
       ir: schemaIR,
-      compiled: compiled!,
-      variables,
+      doc: docState,
+      variables: {},
       context,
       args: new Map(),
       strict,
-    })
+    }
+    execs.set(id, e)
     try {
-      return await eng.execute(compiled!.doc, {
+      return await eng.execute(doc, {
         json: !!options.json,
         plainObjects: !!options.plainObjects,
         exec: id,
         strict,
+        variables,
+        onVariables: (coerced) => (e.variables = coerced),
       })
     } finally {
       execs.delete(id)
     }
   }
   let result = await run(false)
+  if (result.variableErrors)
+    return { errors: result.variableErrors.map((e) => frontError(e, () => doc.ast.nodes)) }
   // goatly's own resolvers run in the engine (or as their synchronous variants), graphql-js
   // calls them in JS – and they return promises: with an error the order fields complete in can
   // change which siblings run and which errors are reported. A query with errors runs again
@@ -456,9 +599,16 @@ export async function executeDocument(
   }
   const out: ExecuteResult = {}
   if (result.errors.length) {
-    const c = compiled
     out.errors = result.errors.map(({ error, path, group }) => {
-      const nodes = (c.groups.get(group) as Group | undefined)?.nodes
+      const g = docState.groups.get(group)
+      const nodes = g ? g.ids.map((i) => doc.ast.nodes[i]) : undefined
+      if (Array.isArray(error)) {
+        // (an argument that isn't valid: a GraphQLError with its own nodes)
+        const [message, ids] = error as [string, number[]]
+        const all = doc.ast.nodes
+        const own = ids.length ? ids.map((i) => all[i]) : undefined
+        return locatedError(new GraphQLError(message, { nodes: own }), nodes, path)
+      }
       return locatedError(typeof error === "string" ? new Error(error) : error, nodes, path)
     })
   }
@@ -519,7 +669,7 @@ export function releaseEngine(): number {
   engine = undefined
   ir = undefined
   irSchema = undefined
-  compiledDocs = new WeakMap()
+  docStates = new WeakMap()
   return bytes
 }
 
