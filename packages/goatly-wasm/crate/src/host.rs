@@ -45,21 +45,41 @@ pub enum Op {
     /// creates SitePage nodes when they are first read)
     Reading = 16,
     /// exec, an iterator → `[done, value]` of its next item (graphql-js completes the items of an
-    /// iterable while it reads it)
+    /// iterable while it reads it). Input coercion (`gql/values.rs`: a variable that is an
+    /// iterable JS value where a list is expected) asks with exec -1: no execution, the value is
+    /// answered as plain data (GV: arrays, plain objects, handles for the rest).
     Next = 17,
     /// a format string, a locale → `@dateformat`'s compiled English program (strings and
     /// `{ t: token }`), or null where dayjs formats
     DateProgram = 18,
     /// a panic's message (before the module traps: JS adds it to the trap's error)
     Panic = 19,
-    /// scalar type, value → `type.parseValue(value)` (or an error)
+    /// `gql/scalars.rs`, for goatly's `Date` and every scalar that isn't built in:
+    /// request: scalar type (its index in the schema IR's types, a number), value (GV) →
+    /// `type.parseValue(value)`. Answer:
+    /// - `[true, result]`: it returned `result` (undefined included: an invalid value);
+    /// - `[false, message, isGraphQLError, error]`: it threw `error` (answered as an Error
+    ///   handle, GV tag 14, whatever was thrown): `message` is `String(error?.message)`, a
+    ///   string; `isGraphQLError` is `error instanceof GraphQLError` (a boolean). graphql-js
+    ///   reports a GraphQLError's message as it is and wraps any other as
+    ///   `Expected type "T". ${message}`.
+    ///
+    /// Any other answer counts as a thrown error without a message.
     ParseValue = 20,
-    /// scalar type, value node (graphql-js' form, `gql/emit.rs`), variables (or undefined) →
-    /// `type.parseLiteral(node, variables)` (or an error)
+    /// `gql/scalars.rs`, for goatly's `Date` and every scalar that isn't built in:
+    /// request: scalar type (index), value node (graphql-js' ValueNode written by
+    /// `gql::emit::write_value`), variables (a plain object of the coerced variable values, or
+    /// undefined) → `type.parseLiteral(node, variables)`, answered like `ParseValue`.
     ParseLiteral = 21,
-    /// index → a value only JS has (a default value, an enum's internal value: `schema::Ext::Js`)
+    /// index → the value only JS has at that index of the schema IR's table (a default value:
+    /// `dvjs`, an enum's internal value: `vjs`; `schema::Ext::Js`), answered as it is (GV)
     JsValue = 22,
-    /// a JS value → graphql-js' `inspect(value)`
+    /// `gql/inspect.rs`: a JS value (a handle: `Val::Js` or an Error), depth (a number: how many
+    /// values enclose it in the value being inspected, graphql-js' `seenValues.length`; 0 at the
+    /// top) → a string: graphql-js' `formatValue(value, seenValues)` with that many enclosing
+    /// values, i.e. `inspect(value)` at depth 0; deeper, objects and arrays below depth 2 are
+    /// `[Object]` / `[Array]` (`[Circular]` can't be told from here: a port of
+    /// `jsutils/inspect.js` that starts at `depth`)
     Inspect = 23,
 }
 

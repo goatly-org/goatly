@@ -89,8 +89,9 @@ pub enum Resolver {
 }
 
 impl Resolver {
+    /// whether the field has a resolver in JS (strict executions call it there)
     pub fn has_js(&self) -> bool {
-        !matches!(self, Resolver::Prop)
+        !matches!(self, Resolver::Prop | Resolver::Intro)
     }
 }
 
@@ -159,6 +160,8 @@ pub struct Directive {
     pub locations: Vec<Str>,
     pub args: Vec<InputValue>,
     pub repeatable: bool,
+    /// its `deprecationReason` (graphql-js 16.15's experimental directive deprecation)
+    pub deprecation: Option<Str>,
 }
 
 impl Directive {
@@ -252,6 +255,18 @@ pub struct Schema {
 }
 
 impl Schema {
+    /// a schema without types (parsing documents needs none)
+    pub fn empty() -> Schema {
+        Schema {
+            types: Vec::new(),
+            by_name: HashMap::default(),
+            query: 0,
+            mutation: None,
+            subscription: None,
+            description: None,
+            directives: Vec::new(),
+        }
+    }
     pub fn ty(&self, i: u32) -> &Type {
         &self.types[i as usize]
     }
@@ -536,6 +551,7 @@ pub fn decode(v: &Val) -> Result<Schema, String> {
                     locations: strs(get(d, "locs")).to_vec(),
                     args: input_values(get(d, "args"))?,
                     repeatable: matches!(get(d, "rep"), Val::Bool(true)),
+                    deprecation: opt_str(get(d, "dep")),
                 });
             }
         }

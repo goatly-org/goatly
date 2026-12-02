@@ -107,6 +107,7 @@ export function irOf(schema) {
         rep: d.isRepeatable,
       }
       if (d.description != null) o.d = d.description
+      if (d.deprecationReason != null) o.dep = d.deprecationReason
       return o
     }),
   }

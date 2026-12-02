@@ -1,0 +1,8028 @@
+[
+ {
+  "name": "values",
+  "ir": {
+   "query": 12,
+   "types": [
+    {
+     "name": "JSON",
+     "kind": "S",
+     "scalar": null
+    },
+    {
+     "name": "Odd",
+     "kind": "S",
+     "scalar": null
+    },
+    {
+     "name": "Strict",
+     "kind": "S",
+     "scalar": null
+    },
+    {
+     "name": "Undef",
+     "kind": "S",
+     "scalar": null
+    },
+    {
+     "name": "Color",
+     "kind": "E",
+     "enum": [
+      [
+       "RED",
+       "RED"
+      ],
+      [
+       "GREEN",
+       "GREEN"
+      ],
+      [
+       "BLUE",
+       "BLUE"
+      ]
+     ],
+     "values": [
+      {
+       "name": "RED",
+       "v": "RED"
+      },
+      {
+       "name": "GREEN",
+       "v": "GREEN"
+      },
+      {
+       "name": "BLUE",
+       "v": "BLUE",
+       "dep": "No longer supported"
+      }
+     ]
+    },
+    {
+     "name": "Big",
+     "kind": "E",
+     "enum": [
+      [
+       "ALPHA",
+       "ALPHA"
+      ],
+      [
+       "BETA",
+       "BETA"
+      ],
+      [
+       "GAMMA",
+       "GAMMA"
+      ],
+      [
+       "DELTA",
+       "DELTA"
+      ],
+      [
+       "EPSILON",
+       "EPSILON"
+      ],
+      [
+       "ZETA",
+       "ZETA"
+      ]
+     ],
+     "values": [
+      {
+       "name": "ALPHA",
+       "v": "ALPHA"
+      },
+      {
+       "name": "BETA",
+       "v": "BETA"
+      },
+      {
+       "name": "GAMMA",
+       "v": "GAMMA"
+      },
+      {
+       "name": "DELTA",
+       "v": "DELTA"
+      },
+      {
+       "name": "EPSILON",
+       "v": "EPSILON"
+      },
+      {
+       "name": "ZETA",
+       "v": "ZETA"
+      }
+     ]
+    },
+    {
+     "name": "Point",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "x",
+       "type": [
+        "!",
+        7
+       ]
+      },
+      {
+       "name": "y",
+       "type": 7,
+       "dv": 0,
+       "dt": "0"
+      },
+      {
+       "name": "label",
+       "type": 8
+      }
+     ]
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "Nested",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "p",
+       "type": [
+        "!",
+        6
+       ]
+      },
+      {
+       "name": "ps",
+       "type": [
+        "[",
+        [
+         "!",
+         6
+        ]
+       ]
+      },
+      {
+       "name": "tags",
+       "type": [
+        "[",
+        [
+         "[",
+         [
+          "!",
+          8
+         ]
+        ]
+       ],
+       "dv": [
+        [
+         "a"
+        ]
+       ],
+       "dt": "[[\"a\"]]"
+      },
+      {
+       "name": "color",
+       "type": 4,
+       "dv": "GREEN",
+       "dt": "GREEN"
+      },
+      {
+       "name": "n",
+       "type": 9
+      }
+     ]
+    },
+    {
+     "name": "Defaults",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "a",
+       "type": 7,
+       "dv": 1,
+       "dt": "1"
+      },
+      {
+       "name": "b",
+       "type": [
+        "[",
+        7
+       ],
+       "dv": [
+        1,
+        2
+       ],
+       "dt": "[1, 2]"
+      },
+      {
+       "name": "c",
+       "type": 6,
+       "dv": {
+        "x": 3,
+        "y": 0
+       },
+       "dt": "{x: 3, y: 0}"
+      },
+      {
+       "name": "d",
+       "type": 4,
+       "dv": "BLUE",
+       "dt": "BLUE"
+      },
+      {
+       "name": "e",
+       "type": 8,
+       "dv": "s",
+       "dt": "\"s\""
+      },
+      {
+       "name": "f",
+       "type": 0,
+       "dv": 5,
+       "dt": "5"
+      },
+      {
+       "name": "g",
+       "type": 4,
+       "dv": "RED",
+       "dt": "RED"
+      },
+      {
+       "name": "h",
+       "type": 0
+      },
+      {
+       "name": "i",
+       "type": [
+        "[",
+        4
+       ],
+       "dv": [
+        "RED",
+        "GREEN"
+       ],
+       "dt": "[RED, GREEN]"
+      }
+     ]
+    },
+    {
+     "name": "One",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "a",
+       "type": 7
+      },
+      {
+       "name": "b",
+       "type": 8
+      },
+      {
+       "name": "c",
+       "type": 6
+      }
+     ],
+     "oneOf": true
+    },
+    {
+     "name": "Query",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "a",
+       "type": 8,
+       "r": null,
+       "args": [
+        {
+         "name": "i",
+         "type": 7
+        },
+        {
+         "name": "ni",
+         "type": [
+          "!",
+          7
+         ]
+        },
+        {
+         "name": "dflt",
+         "type": 7,
+         "dv": 42,
+         "dt": "42"
+        }
+       ]
+      },
+      {
+       "name": "all",
+       "type": 8,
+       "r": null,
+       "args": [
+        {
+         "name": "i",
+         "type": 7
+        },
+        {
+         "name": "s",
+         "type": 8
+        },
+        {
+         "name": "b",
+         "type": 13
+        },
+        {
+         "name": "fl",
+         "type": 14
+        },
+        {
+         "name": "id",
+         "type": 15
+        },
+        {
+         "name": "c",
+         "type": 4
+        },
+        {
+         "name": "big",
+         "type": 5
+        },
+        {
+         "name": "l",
+         "type": [
+          "[",
+          7
+         ]
+        },
+        {
+         "name": "ll",
+         "type": [
+          "[",
+          [
+           "[",
+           [
+            "!",
+            7
+           ]
+          ]
+         ]
+        },
+        {
+         "name": "nl",
+         "type": [
+          "[",
+          [
+           "!",
+           7
+          ]
+         ]
+        },
+        {
+         "name": "p",
+         "type": 6
+        },
+        {
+         "name": "n",
+         "type": 9
+        },
+        {
+         "name": "d",
+         "type": 10
+        },
+        {
+         "name": "o",
+         "type": 11
+        },
+        {
+         "name": "j",
+         "type": 0
+        },
+        {
+         "name": "odd",
+         "type": 1
+        },
+        {
+         "name": "dc",
+         "type": 4,
+         "dv": "RED",
+         "dt": "RED"
+        },
+        {
+         "name": "dp",
+         "type": 6,
+         "dv": {
+          "x": 9,
+          "y": 0
+         },
+         "dt": "{x: 9, y: 0}"
+        }
+       ]
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        16
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 17,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          8
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "Float",
+     "d": "The `Float` scalar type represents signed double-precision fractional values as specified by [IEEE 754](https://en.wikipedia.org/wiki/IEEE_floating_point).",
+     "kind": "S",
+     "scalar": "Float"
+    },
+    {
+     "name": "ID",
+     "d": "The `ID` scalar type represents a unique identifier, often used to refetch an object or as key for a cache. The ID type appears in a JSON response as a String; however, it is not intended to be human-readable. When expected as an input type, any string (such as `\"4\"`) or integer (such as `4`) input value will be accepted as an ID.",
+     "kind": "S",
+     "scalar": "ID"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          17
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        17
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 17,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 17,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          22
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          13
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        18
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         19
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 13,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         17
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         17
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         21
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 13,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         20
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 13,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 17,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 13,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          20
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 13,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        17
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        13
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        17
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        13
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        13
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        13
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          23
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          20
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 13,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        13
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 8,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "dir",
+     "locs": [
+      "FIELD"
+     ],
+     "args": [
+      {
+       "name": "a",
+       "type": 7,
+       "dv": 5,
+       "dt": "5"
+      },
+      {
+       "name": "b",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          8
+         ]
+        ]
+       ]
+      },
+      {
+       "name": "c",
+       "type": 6
+      }
+     ],
+     "rep": false
+    },
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        13
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        13
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 8,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        8
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ]
+  },
+  "needsPrinter": false,
+  "text": "directive @dir(a: Int = 5, b: [String!]!, c: Point) on FIELD\n\nscalar JSON\n\nscalar Odd\n\nscalar Strict\n\nscalar Undef\n\nenum Color {\n  RED\n  GREEN\n  BLUE @deprecated\n}\n\nenum Big {\n  ALPHA\n  BETA\n  GAMMA\n  DELTA\n  EPSILON\n  ZETA\n}\n\ninput Point {\n  x: Int!\n  y: Int = 0\n  label: String\n}\n\ninput Nested {\n  p: Point!\n  ps: [Point!]\n  tags: [[String!]] = [[\"a\"]]\n  color: Color = GREEN\n  n: Nested\n}\n\ninput Defaults {\n  a: Int = 1\n  b: [Int] = [1, 2]\n  c: Point = {x: 3, y: 0}\n  d: Color = BLUE\n  e: String = \"s\"\n  f: JSON = 5\n  g: Color = RED\n  h: JSON\n  i: [Color] = [RED, GREEN]\n}\n\ninput One @oneOf {\n  a: Int\n  b: String\n  c: Point\n}\n\ntype Query {\n  a(i: Int, ni: Int!, dflt: Int = 42): String\n  all(i: Int, s: String, b: Boolean, fl: Float, id: ID, c: Color, big: Big, l: [Int], ll: [[Int!]], nl: [Int!], p: Point, n: Nested, d: Defaults, o: One, j: JSON, odd: Odd, dc: Color = RED, dp: Point = {x: 9, y: 0}): String\n}"
+ },
+ {
+  "name": "plain",
+  "ir": {
+   "query": 0,
+   "types": [
+    {
+     "name": "Query",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "a",
+       "type": 1,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "b",
+       "type": [
+        "[",
+        2
+       ],
+       "r": null,
+       "args": [
+        {
+         "name": "x",
+         "type": 1,
+         "dv": 1,
+         "dt": "1"
+        },
+        {
+         "name": "y",
+         "type": [
+          "!",
+          [
+           "[",
+           [
+            "!",
+            2
+           ]
+          ]
+         ],
+         "dv": [
+          "a"
+         ],
+         "dt": "[\"a\"]"
+        }
+       ]
+      },
+      {
+       "name": "c",
+       "type": 3,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          2
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "Thing",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        4
+       ],
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "ID",
+     "d": "The `ID` scalar type represents a unique identifier, often used to refetch an object or as key for a cache. The ID type appears in a JSON response as a String; however, it is not intended to be human-readable. When expected as an input type, any string (such as `\"4\"`) or integer (such as `4`) input value will be accepted as an ID.",
+     "kind": "S",
+     "scalar": "ID"
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          7
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          12
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          5
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         11
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         10
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          13
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        5
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        5
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 2,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        2
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ]
+  },
+  "needsPrinter": false,
+  "text": "type Query {\n  a: Int\n  b(x: Int = 1, y: [String!]! = [\"a\"]): [String]\n  c: Thing\n}\n\ntype Thing {\n  id: ID!\n}"
+ },
+ {
+  "name": "rich",
+  "ir": {
+   "query": 15,
+   "types": [
+    {
+     "name": "Node",
+     "d": "A node",
+     "kind": "I",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        1
+       ],
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "possible": [
+      5,
+      7
+     ],
+     "resolveType": "js",
+     "subIfaces": [
+      2
+     ]
+    },
+    {
+     "name": "ID",
+     "d": "The `ID` scalar type represents a unique identifier, often used to refetch an object or as key for a cache. The ID type appears in a JSON response as a String; however, it is not intended to be human-readable. When expected as an input type, any string (such as `\"4\"`) or integer (such as `4`) input value will be accepted as an ID.",
+     "kind": "S",
+     "scalar": "ID"
+    },
+    {
+     "name": "Named",
+     "kind": "I",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        1
+       ],
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 3,
+       "r": null,
+       "args": [
+        {
+         "name": "upper",
+         "type": 4,
+         "dep": "always",
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      }
+     ],
+     "ifaces": [
+      0
+     ],
+     "possible": [
+      5
+     ],
+     "resolveType": "js",
+     "subIfaces": []
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "User",
+     "d": "A user.\n  With indented lines and \"quotes\"",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        1
+       ],
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 3,
+       "r": null,
+       "args": [
+        {
+         "name": "upper",
+         "type": 4,
+         "dep": "always",
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "friends",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          5
+         ]
+        ]
+       ],
+       "r": null,
+       "args": [
+        {
+         "name": "first",
+         "type": 6,
+         "dv": 10,
+         "dt": "10"
+        },
+        {
+         "name": "after",
+         "type": 3,
+         "d": "after this"
+        }
+       ]
+      },
+      {
+       "name": "old",
+       "type": 3,
+       "r": null,
+       "args": [],
+       "dep": "No longer supported"
+      },
+      {
+       "name": "legacy",
+       "type": 6,
+       "r": null,
+       "args": [],
+       "dep": "Use `id`."
+      }
+     ],
+     "ifaces": [
+      0,
+      2
+     ],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "Group",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        1
+       ],
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "members",
+       "type": [
+        "[",
+        [
+         "!",
+         [
+          "[",
+          5
+         ]
+        ]
+       ],
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [
+      0
+     ],
+     "isTypeOf": false
+    },
+    {
+     "name": "Member",
+     "kind": "U",
+     "possible": [
+      5,
+      7
+     ],
+     "resolveType": "js"
+    },
+    {
+     "name": "Empty2",
+     "kind": "U",
+     "possible": [
+      7
+     ],
+     "resolveType": "js"
+    },
+    {
+     "name": "Role",
+     "kind": "E",
+     "enum": [
+      [
+       "ADMIN",
+       "ADMIN"
+      ],
+      [
+       "USER",
+       "USER"
+      ],
+      [
+       "GUEST",
+       "GUEST"
+      ]
+     ],
+     "values": [
+      {
+       "name": "ADMIN",
+       "v": "ADMIN",
+       "d": "the admin"
+      },
+      {
+       "name": "USER",
+       "v": "USER",
+       "dep": "No longer supported"
+      },
+      {
+       "name": "GUEST",
+       "v": "GUEST",
+       "dep": "gone"
+      }
+     ]
+    },
+    {
+     "name": "Url",
+     "kind": "S",
+     "scalar": null,
+     "sbu": "https://example.com/url"
+    },
+    {
+     "name": "Plain",
+     "kind": "S",
+     "scalar": null
+    },
+    {
+     "name": "Filter",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "id",
+       "type": 1,
+       "d": "by id"
+      },
+      {
+       "name": "name",
+       "type": 3,
+       "dep": "No longer supported",
+       "dv": "x",
+       "dt": "\"x\""
+      },
+      {
+       "name": "roles",
+       "type": [
+        "[",
+        [
+         "!",
+         10
+        ]
+       ],
+       "dv": [
+        "ADMIN",
+        "GUEST"
+       ],
+       "dt": "[ADMIN, GUEST]"
+      },
+      {
+       "name": "nested",
+       "type": 13
+      },
+      {
+       "name": "url",
+       "type": 11
+      }
+     ]
+    },
+    {
+     "name": "Pick",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "id",
+       "type": 1
+      },
+      {
+       "name": "name",
+       "type": 3
+      }
+     ],
+     "oneOf": true
+    },
+    {
+     "name": "Root",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "node",
+       "type": 0,
+       "r": null,
+       "args": [
+        {
+         "name": "id",
+         "type": [
+          "!",
+          1
+         ]
+        }
+       ]
+      },
+      {
+       "name": "member",
+       "type": 8,
+       "r": null,
+       "args": [
+        {
+         "name": "f",
+         "type": 13
+        },
+        {
+         "name": "p",
+         "type": 14
+        }
+       ]
+      },
+      {
+       "name": "users",
+       "type": [
+        "[",
+        5
+       ],
+       "r": null,
+       "args": [
+        {
+         "name": "roles",
+         "type": [
+          "[",
+          10
+         ],
+         "dv": [
+          "USER"
+         ],
+         "dt": "[USER]"
+        }
+       ]
+      },
+      {
+       "name": "url",
+       "type": 11,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "plain",
+       "type": 12,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "role",
+       "type": 10,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        18
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 19,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          3
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Mut",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "do",
+       "type": 4,
+       "r": null,
+       "args": [
+        {
+         "name": "x",
+         "type": [
+          "!",
+          6
+         ]
+        }
+       ]
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Sub",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "tick",
+       "type": 6,
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          19
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        19
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 19,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 19,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          24
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          4
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        20
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         21
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         19
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         19
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         23
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         22
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 19,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 4,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          22
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        19
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        19
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          25
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          22
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "tag",
+     "locs": [
+      "FIELD_DEFINITION",
+      "OBJECT",
+      "INTERFACE"
+     ],
+     "args": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ]
+      },
+      {
+       "name": "reason",
+       "type": 3,
+       "d": "why",
+       "dv": "none",
+       "dt": "\"none\""
+      }
+     ],
+     "rep": true,
+     "d": "multi\nline"
+    },
+    {
+     "name": "simple",
+     "locs": [
+      "QUERY",
+      "FIELD"
+     ],
+     "args": [],
+     "rep": false
+    },
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        4
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        4
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 3,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        3
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ],
+   "mutation": 16,
+   "subscription": 17,
+   "d": "The schema"
+  },
+  "needsPrinter": true,
+  "text": "\"\"\"The schema\"\"\"\nschema {\n  query: Root\n  mutation: Mut\n  subscription: Sub\n}\n\n\"\"\"\nmulti\nline\n\"\"\"\ndirective @tag(\n  name: String!\n\n  \"\"\"why\"\"\"\n  reason: String = \"none\"\n) repeatable on FIELD_DEFINITION | OBJECT | INTERFACE\n\ndirective @simple on QUERY | FIELD\n\n\"\"\"A node\"\"\"\ninterface Node {\n  id: ID!\n}\n\ninterface Named implements Node {\n  id: ID!\n  name(upper: Boolean = false @deprecated(reason: \"always\")): String\n}\n\n\"\"\"\nA user.\n  With indented lines and \"quotes\"\n\"\"\"\ntype User implements Node & Named {\n  id: ID!\n  name(upper: Boolean = false @deprecated(reason: \"always\")): String\n  friends(\n    first: Int = 10\n\n    \"\"\"after this\"\"\"\n    after: String\n  ): [User!]!\n  old: String @deprecated\n  legacy: Int @deprecated(reason: \"Use `id`.\")\n}\n\ntype Group implements Node {\n  id: ID!\n  members: [[User]!]\n}\n\nunion Member = User | Group\n\nunion Empty2 = Group\n\nenum Role {\n  \"\"\"the admin\"\"\"\n  ADMIN\n  USER @deprecated\n  GUEST @deprecated(reason: \"gone\")\n}\n\nscalar Url @specifiedBy(url: \"https://example.com/url\")\n\nscalar Plain\n\ninput Filter {\n  \"\"\"by id\"\"\"\n  id: ID\n  name: String = \"x\" @deprecated\n  roles: [Role!] = [ADMIN, GUEST]\n  nested: Filter\n  url: Url\n}\n\ninput Pick @oneOf {\n  id: ID\n  name: String\n}\n\ntype Root {\n  node(id: ID!): Node\n  member(f: Filter, p: Pick): Member\n  users(roles: [Role] = [USER]): [User]\n  url: Url\n  plain: Plain\n  role: Role\n}\n\ntype Mut {\n  do(x: Int!): Boolean\n}\n\ntype Sub {\n  tick: Int\n}"
+ },
+ {
+  "name": "names",
+  "ir": {
+   "query": 0,
+   "types": [
+    {
+     "name": "Q",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "x",
+       "type": 1,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          3
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          5
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          2
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 2,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         5
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         5
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 2,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         8
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 2,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          8
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 2,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        3
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          11
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          8
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 2,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 3,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        2
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        2
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 3,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        3
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ]
+  },
+  "needsPrinter": false,
+  "text": "schema {\n  query: Q\n}\n\ntype Q {\n  x: Int\n}"
+ },
+ {
+  "name": "common",
+  "ir": {
+   "query": 0,
+   "types": [
+    {
+     "name": "Query",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "x",
+       "type": 1,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 9,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          7
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "Mutation",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "y",
+       "type": 1,
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Subscription",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "z",
+       "type": 1,
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Empty",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "a",
+       "type": 1
+      }
+     ]
+    },
+    {
+     "name": "E",
+     "kind": "E",
+     "enum": [
+      [
+       "A",
+       "A"
+      ]
+     ],
+     "values": [
+      {
+       "name": "A",
+       "v": "A"
+      }
+     ]
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          9
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        9
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 9,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 9,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          14
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          6
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        10
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         11
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 6,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         13
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 6,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         12
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 6,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 9,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 6,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          12
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 6,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        9
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        9
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          15
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          12
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 6,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        6
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        6
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 7,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        7
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ],
+   "mutation": 2,
+   "subscription": 3
+  },
+  "needsPrinter": false,
+  "text": "type Query {\n  x: Int\n}\n\ntype Mutation {\n  y: Int\n}\n\ntype Subscription {\n  z: Int\n}\n\ninput Empty {\n  a: Int\n}\n\nenum E {\n  A\n}"
+ },
+ {
+  "name": "descriptions",
+  "ir": {
+   "query": 0,
+   "types": [
+    {
+     "name": "Query",
+     "d": "",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "a",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "short"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "  indented first\nline"
+      },
+      {
+       "name": "c",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "ends with quote\""
+      },
+      {
+       "name": "d",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "ends with backslash\\"
+      },
+      {
+       "name": "e",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "has \"\"\" triple"
+      },
+      {
+       "name": "f",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "long long long long long long long long long long long long long long long "
+      },
+      {
+       "name": "g",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": " leading space"
+      },
+      {
+       "name": "h",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "has\u0001control"
+      },
+      {
+       "name": "i",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "trailing newline\n"
+      },
+      {
+       "name": "j",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "\nleading newline"
+      },
+      {
+       "name": "k",
+       "type": 1,
+       "r": null,
+       "args": [],
+       "d": "a\r\nb"
+      },
+      {
+       "name": "l",
+       "type": 1,
+       "r": null,
+       "args": [
+        {
+         "name": "x",
+         "type": 1,
+         "d": "arg desc"
+        },
+        {
+         "name": "y",
+         "type": 1
+        }
+       ],
+       "d": "é unicode 😀"
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          5
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "E",
+     "d": "Enum!",
+     "kind": "E",
+     "enum": [
+      [
+       "A",
+       "A"
+      ],
+      [
+       "B",
+       "B"
+      ],
+      [
+       "C",
+       "C"
+      ]
+     ],
+     "values": [
+      {
+       "name": "A",
+       "v": "A",
+       "d": "first"
+      },
+      {
+       "name": "B",
+       "v": "B",
+       "d": "second"
+      },
+      {
+       "name": "C",
+       "v": "C"
+      }
+     ]
+    },
+    {
+     "name": "I",
+     "kind": "N",
+     "inputFields": [
+      {
+       "name": "a",
+       "type": 1,
+       "d": "f1"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "d": "f2"
+      },
+      {
+       "name": "c",
+       "type": 1
+      }
+     ]
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          7
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          12
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          4
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         11
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         10
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 4,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          13
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 4,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        4
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        4
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        4
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 5,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        5
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    }
+   ]
+  },
+  "needsPrinter": true,
+  "text": "\"\"\"\"\"\"\ntype Query {\n  \"\"\"short\"\"\"\n  a: Int\n\n  \"\"\"\n    indented first\n  line\n  \"\"\"\n  b: Int\n\n  \"\"\"\n  ends with quote\"\n  \"\"\"\n  c: Int\n\n  \"\"\"\n  ends with backslash\\\n  \"\"\"\n  d: Int\n\n  \"\"\"has \\\"\"\" triple\"\"\"\n  e: Int\n\n  \"\"\"\n  long long long long long long long long long long long long long long long \n  \"\"\"\n  f: Int\n\n  \"\"\" leading space\"\"\"\n  g: Int\n\n  \"has\\u0001control\"\n  h: Int\n\n  \"trailing newline\\n\"\n  i: Int\n\n  \"\\nleading newline\"\n  j: Int\n\n  \"a\\r\\nb\"\n  k: Int\n\n  \"\"\"é unicode 😀\"\"\"\n  l(\n    \"\"\"arg desc\"\"\"\n    x: Int\n    y: Int\n  ): Int\n}\n\n\"\"\"Enum!\"\"\"\nenum E {\n  \"\"\"first\"\"\"\n  A\n\n  \"\"\"second\"\"\"\n  B\n  C\n}\n\ninput I {\n  \"\"\"f1\"\"\"\n  a: Int\n\n  \"\"\"f2\"\"\"\n  b: Int\n  c: Int\n}"
+ },
+ {
+  "name": "directiveDeprecation",
+  "ir": {
+   "query": 0,
+   "types": [
+    {
+     "name": "Query",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "a",
+       "type": 1,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "b",
+       "type": [
+        "[",
+        2
+       ],
+       "r": null,
+       "args": [
+        {
+         "name": "x",
+         "type": 1,
+         "dv": 1,
+         "dt": "1"
+        },
+        {
+         "name": "y",
+         "type": [
+          "!",
+          [
+           "[",
+           [
+            "!",
+            2
+           ]
+          ]
+         ],
+         "dv": [
+          "a"
+         ],
+         "dt": "[\"a\"]"
+        }
+       ]
+      },
+      {
+       "name": "c",
+       "type": 3,
+       "r": null,
+       "args": []
+      },
+      {
+       "name": "__schema",
+       "type": [
+        "!",
+        6
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "Access the current type schema of this server.",
+       "meta": true
+      },
+      {
+       "name": "__type",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "name",
+         "type": [
+          "!",
+          2
+         ]
+        }
+       ],
+       "d": "Request the type information of a single type.",
+       "meta": true
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "Int",
+     "d": "The `Int` scalar type represents non-fractional signed whole numeric values. Int can represent values between -(2^31) and 2^31 - 1.",
+     "kind": "S",
+     "scalar": "Int"
+    },
+    {
+     "name": "String",
+     "d": "The `String` scalar type represents textual data, represented as UTF-8 character sequences. The String type is most often used by GraphQL to represent free-form human-readable text.",
+     "kind": "S",
+     "scalar": "String"
+    },
+    {
+     "name": "Thing",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "id",
+       "type": [
+        "!",
+        4
+       ],
+       "r": null,
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "ID",
+     "d": "The `ID` scalar type represents a unique identifier, often used to refetch an object or as key for a cache. The ID type appears in a JSON response as a String; however, it is not intended to be human-readable. When expected as an input type, any string (such as `\"4\"`) or integer (such as `4`) input value will be accepted as an ID.",
+     "kind": "S",
+     "scalar": "ID"
+    },
+    {
+     "name": "Boolean",
+     "d": "The `Boolean` scalar type represents `true` or `false`.",
+     "kind": "S",
+     "scalar": "Boolean"
+    },
+    {
+     "name": "__Schema",
+     "d": "A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "types",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          7
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A list of all types supported by this server."
+      },
+      {
+       "name": "queryType",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "The type that query operations will be rooted at."
+      },
+      {
+       "name": "mutationType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server supports mutation, the type that mutation operations will be rooted at."
+      },
+      {
+       "name": "subscriptionType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "If this server support subscription, the type that subscription operations will be rooted at."
+      },
+      {
+       "name": "directives",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          12
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": [
+          "!",
+          5
+         ],
+         "dv": false,
+         "dt": "false"
+        }
+       ],
+       "d": "A list of all directives supported by this server."
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Type",
+     "d": "The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name, description and optional `specifiedByURL`, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "kind",
+       "type": [
+        "!",
+        8
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "name",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "specifiedByURL",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "fields",
+       "type": [
+        "[",
+        [
+         "!",
+         9
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "interfaces",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "possibleTypes",
+       "type": [
+        "[",
+        [
+         "!",
+         7
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "enumValues",
+       "type": [
+        "[",
+        [
+         "!",
+         11
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "inputFields",
+       "type": [
+        "[",
+        [
+         "!",
+         10
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "ofType",
+       "type": 7,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isOneOf",
+       "type": 5,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__TypeKind",
+     "d": "An enum describing what kind of type a given `__Type` is.",
+     "kind": "E",
+     "enum": [
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "LIST",
+       "LIST"
+      ],
+      [
+       "NON_NULL",
+       "NON_NULL"
+      ]
+     ],
+     "values": [
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Indicates this type is a scalar."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Indicates this type is an interface. `fields`, `interfaces`, and `possibleTypes` are valid fields."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Indicates this type is a union. `possibleTypes` is a valid field."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Indicates this type is an enum. `enumValues` is a valid field."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Indicates this type is an input object. `inputFields` is a valid field."
+      },
+      {
+       "name": "LIST",
+       "v": "LIST",
+       "d": "Indicates this type is a list. `ofType` is a valid field."
+      },
+      {
+       "name": "NON_NULL",
+       "v": "NON_NULL",
+       "d": "Indicates this type is a non-null. `ofType` is a valid field."
+      }
+     ]
+    },
+    {
+     "name": "__Field",
+     "d": "Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__InputValue",
+     "d": "Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "type",
+       "type": [
+        "!",
+        7
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "defaultValue",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": [],
+       "d": "A GraphQL-formatted string representing the default value for this input value."
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__EnumValue",
+     "d": "One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__Directive",
+     "d": "A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor.",
+     "kind": "O",
+     "fields": [
+      {
+       "name": "name",
+       "type": [
+        "!",
+        2
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "description",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "isRepeatable",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "locations",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          13
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "args",
+       "type": [
+        "!",
+        [
+         "[",
+         [
+          "!",
+          10
+         ]
+        ]
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": [
+        {
+         "name": "includeDeprecated",
+         "type": 5,
+         "dv": false,
+         "dt": "false"
+        }
+       ]
+      },
+      {
+       "name": "isDeprecated",
+       "type": [
+        "!",
+        5
+       ],
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      },
+      {
+       "name": "deprecationReason",
+       "type": 2,
+       "r": {
+        "k": "intro"
+       },
+       "args": []
+      }
+     ],
+     "ifaces": [],
+     "isTypeOf": false
+    },
+    {
+     "name": "__DirectiveLocation",
+     "d": "A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies.",
+     "kind": "E",
+     "enum": [
+      [
+       "QUERY",
+       "QUERY"
+      ],
+      [
+       "MUTATION",
+       "MUTATION"
+      ],
+      [
+       "SUBSCRIPTION",
+       "SUBSCRIPTION"
+      ],
+      [
+       "FIELD",
+       "FIELD"
+      ],
+      [
+       "FRAGMENT_DEFINITION",
+       "FRAGMENT_DEFINITION"
+      ],
+      [
+       "FRAGMENT_SPREAD",
+       "FRAGMENT_SPREAD"
+      ],
+      [
+       "INLINE_FRAGMENT",
+       "INLINE_FRAGMENT"
+      ],
+      [
+       "VARIABLE_DEFINITION",
+       "VARIABLE_DEFINITION"
+      ],
+      [
+       "SCHEMA",
+       "SCHEMA"
+      ],
+      [
+       "SCALAR",
+       "SCALAR"
+      ],
+      [
+       "OBJECT",
+       "OBJECT"
+      ],
+      [
+       "FIELD_DEFINITION",
+       "FIELD_DEFINITION"
+      ],
+      [
+       "ARGUMENT_DEFINITION",
+       "ARGUMENT_DEFINITION"
+      ],
+      [
+       "INTERFACE",
+       "INTERFACE"
+      ],
+      [
+       "UNION",
+       "UNION"
+      ],
+      [
+       "ENUM",
+       "ENUM"
+      ],
+      [
+       "ENUM_VALUE",
+       "ENUM_VALUE"
+      ],
+      [
+       "INPUT_OBJECT",
+       "INPUT_OBJECT"
+      ],
+      [
+       "INPUT_FIELD_DEFINITION",
+       "INPUT_FIELD_DEFINITION"
+      ],
+      [
+       "DIRECTIVE_DEFINITION",
+       "DIRECTIVE_DEFINITION"
+      ]
+     ],
+     "values": [
+      {
+       "name": "QUERY",
+       "v": "QUERY",
+       "d": "Location adjacent to a query operation."
+      },
+      {
+       "name": "MUTATION",
+       "v": "MUTATION",
+       "d": "Location adjacent to a mutation operation."
+      },
+      {
+       "name": "SUBSCRIPTION",
+       "v": "SUBSCRIPTION",
+       "d": "Location adjacent to a subscription operation."
+      },
+      {
+       "name": "FIELD",
+       "v": "FIELD",
+       "d": "Location adjacent to a field."
+      },
+      {
+       "name": "FRAGMENT_DEFINITION",
+       "v": "FRAGMENT_DEFINITION",
+       "d": "Location adjacent to a fragment definition."
+      },
+      {
+       "name": "FRAGMENT_SPREAD",
+       "v": "FRAGMENT_SPREAD",
+       "d": "Location adjacent to a fragment spread."
+      },
+      {
+       "name": "INLINE_FRAGMENT",
+       "v": "INLINE_FRAGMENT",
+       "d": "Location adjacent to an inline fragment."
+      },
+      {
+       "name": "VARIABLE_DEFINITION",
+       "v": "VARIABLE_DEFINITION",
+       "d": "Location adjacent to a variable definition."
+      },
+      {
+       "name": "SCHEMA",
+       "v": "SCHEMA",
+       "d": "Location adjacent to a schema definition."
+      },
+      {
+       "name": "SCALAR",
+       "v": "SCALAR",
+       "d": "Location adjacent to a scalar definition."
+      },
+      {
+       "name": "OBJECT",
+       "v": "OBJECT",
+       "d": "Location adjacent to an object type definition."
+      },
+      {
+       "name": "FIELD_DEFINITION",
+       "v": "FIELD_DEFINITION",
+       "d": "Location adjacent to a field definition."
+      },
+      {
+       "name": "ARGUMENT_DEFINITION",
+       "v": "ARGUMENT_DEFINITION",
+       "d": "Location adjacent to an argument definition."
+      },
+      {
+       "name": "INTERFACE",
+       "v": "INTERFACE",
+       "d": "Location adjacent to an interface definition."
+      },
+      {
+       "name": "UNION",
+       "v": "UNION",
+       "d": "Location adjacent to a union definition."
+      },
+      {
+       "name": "ENUM",
+       "v": "ENUM",
+       "d": "Location adjacent to an enum definition."
+      },
+      {
+       "name": "ENUM_VALUE",
+       "v": "ENUM_VALUE",
+       "d": "Location adjacent to an enum value definition."
+      },
+      {
+       "name": "INPUT_OBJECT",
+       "v": "INPUT_OBJECT",
+       "d": "Location adjacent to an input object type definition."
+      },
+      {
+       "name": "INPUT_FIELD_DEFINITION",
+       "v": "INPUT_FIELD_DEFINITION",
+       "d": "Location adjacent to an input object field definition."
+      },
+      {
+       "name": "DIRECTIVE_DEFINITION",
+       "v": "DIRECTIVE_DEFINITION",
+       "d": "Location adjacent to a directive definition."
+      }
+     ]
+    }
+   ],
+   "directives": [
+    {
+     "name": "include",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        5
+       ],
+       "d": "Included when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to include this field or fragment only when the `if` argument is true."
+    },
+    {
+     "name": "skip",
+     "locs": [
+      "FIELD",
+      "FRAGMENT_SPREAD",
+      "INLINE_FRAGMENT"
+     ],
+     "args": [
+      {
+       "name": "if",
+       "type": [
+        "!",
+        5
+       ],
+       "d": "Skipped when true."
+      }
+     ],
+     "rep": false,
+     "d": "Directs the executor to skip this field or fragment when the `if` argument is true."
+    },
+    {
+     "name": "deprecated",
+     "locs": [
+      "FIELD_DEFINITION",
+      "ARGUMENT_DEFINITION",
+      "INPUT_FIELD_DEFINITION",
+      "ENUM_VALUE",
+      "DIRECTIVE_DEFINITION"
+     ],
+     "args": [
+      {
+       "name": "reason",
+       "type": 2,
+       "d": "Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).",
+       "dv": "No longer supported",
+       "dt": "\"No longer supported\""
+      }
+     ],
+     "rep": false,
+     "d": "Marks an element of a GraphQL schema as no longer supported."
+    },
+    {
+     "name": "specifiedBy",
+     "locs": [
+      "SCALAR"
+     ],
+     "args": [
+      {
+       "name": "url",
+       "type": [
+        "!",
+        2
+       ],
+       "d": "The URL that specifies the behavior of this scalar."
+      }
+     ],
+     "rep": false,
+     "d": "Exposes a URL that specifies the behavior of this scalar."
+    },
+    {
+     "name": "oneOf",
+     "locs": [
+      "INPUT_OBJECT"
+     ],
+     "args": [],
+     "rep": false,
+     "d": "Indicates exactly one field must be supplied and this field must not be `null`."
+    },
+    {
+     "name": "old",
+     "locs": [
+      "FIELD",
+      "QUERY"
+     ],
+     "args": [
+      {
+       "name": "x",
+       "type": 1,
+       "dv": 3,
+       "dt": "3"
+      },
+      {
+       "name": "y",
+       "type": 2,
+       "dep": "no y"
+      }
+     ],
+     "rep": false,
+     "d": "an old one",
+     "dep": "use new"
+    }
+   ]
+  },
+  "needsPrinter": true,
+  "text": "\"\"\"an old one\"\"\"\ndirective @old(x: Int = 3, y: String @deprecated(reason: \"no y\")) @deprecated(reason: \"use new\") on FIELD | QUERY\n\ntype Query {\n  a: Int\n  b(x: Int = 1, y: [String!]! = [\"a\"]): [String]\n  c: Thing\n}\n\ntype Thing {\n  id: ID!\n}"
+ }
+]

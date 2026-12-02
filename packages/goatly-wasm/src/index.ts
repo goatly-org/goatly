@@ -3,11 +3,18 @@
  * README.md.
  */
 export {
+  AstLocation,
+  astSource,
   Engine,
   EngineDoc,
   engineModule,
   wasmFile,
+  type AstSource,
+  type DefinitionSummary,
+  type DocAst,
+  type EngineError,
   type EngineHost,
+  type Prepared,
   type ExecError,
   type ExecResult,
   type Path,

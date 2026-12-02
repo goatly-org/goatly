@@ -54,13 +54,15 @@ const enum Op {
   Regex = 9,
   Glob = 10,
   RegisterGroup = 12,
-  Args = 13,
-  Cond = 14,
   Items = 15,
   Reading = 16,
   Next = 17,
   DateProgram = 18,
   Panic = 19,
+  ParseValue = 20,
+  ParseLiteral = 21,
+  JsValue = 22,
+  Inspect = 23,
 }
 
 /** graphql-js' Path */
@@ -76,10 +78,13 @@ export interface EngineHost {
   tick(): number
   /** a node by id (sources and results refer to nodes by id) */
   node(id: string): object | undefined
-  /** a field's resolver (may return a promise, may throw) */
-  resolve(exec: number, group: number, source: unknown, path: Path): unknown
+  /**
+   * a field's resolver (may return a promise, may throw) with the field's coerced arguments
+   * (undefined: the field has no arguments; a new object per call)
+   */
+  resolve(exec: number, group: number, source: unknown, path: Path, args: unknown): unknown
   /** `source[fieldName]` of a JS value (graphql-js' default resolver: a function is called) */
-  get(exec: number, group: number, source: unknown, path: Path): unknown
+  get(exec: number, group: number, source: unknown, path: Path, args: unknown): unknown
   /** a leaf type's serialize (throws its error) */
   serialize(exec: number, type: number, value: unknown): unknown
   /** an abstract type's runtime type: its index in the schema IR (throws graphql-js' error) */
@@ -105,7 +110,10 @@ export interface EngineHost {
   /** the `regex` / `glob` filters */
   regex(pattern: unknown, value: string): boolean
   glob(pattern: unknown, value: string): boolean
-  /** the fields of a response key: a group the engine refers to by id */
+  /**
+   * the fields of a response key: a group the engine refers to by id (`nodes`: the ids of the
+   * field nodes in the document's AST, `EngineDoc.ast`)
+   */
   registerGroup(
     doc: number,
     group: number,
@@ -113,13 +121,14 @@ export interface EngineHost {
     field: number,
     nodes: number[],
   ): void
-  /**
-   * the arguments of a group's field in an execution, and whether they are the same in every
-   * execution of the document (no variables)
-   */
-  args(exec: number, group: number): { args: unknown; fixed: boolean }
-  /** whether a selection with variable @skip / @include is included in an execution */
-  cond(exec: number, index: number): boolean
+  /** a scalar's parseValue (`type`: its index in the schema IR; throws its error) */
+  parseValue(type: number, value: unknown): unknown
+  /** a scalar's parseLiteral of a value node (graphql-js' form; throws its error) */
+  parseLiteral(type: number, node: unknown, variables: unknown): unknown
+  /** a value only JS holds (a default value or enum value of the schema IR, `jsValues`) */
+  jsValue(index: number): unknown
+  /** graphql-js' inspect of a value (in messages), at a depth (inside `depth` objects) */
+  inspect(value: unknown, depth: number): string
   /** filter and sort values of nodes by resolvers ("views") */
   materialize(request: ViewRequest): Promise<Views>
   /** a read of SitePage nodes (node types, or an id), before it: the global tick after it */
@@ -146,14 +155,25 @@ export interface Views {
   connections: string[]
 }
 
+/** an error of the front end: its message and its nodes (ids in the document's AST) */
+export interface EngineError {
+  message: string
+  nodes: number[]
+}
+
 export interface ExecError {
-  /** the message (engine errors) or what was thrown (JS) */
+  /**
+   * the message (engine errors), what was thrown (JS), or an error with its own nodes (an
+   * argument that isn't valid)
+   */
   error: unknown
   path: Array<string | number>
   group: number
 }
 
 export interface ExecResult {
+  /** the variables weren't valid: their errors, and nothing ran */
+  variableErrors?: EngineError[]
   /** JSON text (`json`) or the data object */
   data: unknown
   errors: ExecError[]
@@ -176,9 +196,12 @@ interface Exports {
   goatly_out_ptr(): number
   goatly_out_len(): number
   goatly_set_schema(p: number, n: number): number
-  goatly_add_doc(p: number, n: number): number
+  goatly_prepare(p: number, n: number, flags: number): number
+  goatly_summary(p: number, n: number): number
+  goatly_print_schema(): number
   goatly_drop_doc(id: number): void
-  goatly_exec_start(tick: number, id: number, doc: number, flags: number): number
+  goatly_exec_create(id: number, doc: number, flags: number, p: number, n: number): number
+  goatly_exec_start(tick: number, id: number): number
   goatly_exec_pending(id: number): number
   goatly_exec_resume(
     tick: number,
@@ -221,12 +244,120 @@ export function engineModule(file: string = process.env.GOATLY_ENGINE_FILE || wa
   return compiled
 }
 
-/** a document registered with the engine (re-registered after a new instance) */
+/**
+ * graphql-js' Location of a node of a document the engine parsed: the node's start and end
+ * (UTF-16 offsets) in its source (GraphQLError reads `source` and `start` for its locations)
+ */
+export class AstLocation {
+  constructor(
+    readonly start: number,
+    readonly end: number,
+    readonly source: AstSource,
+  ) {}
+  toJSON(): { start: number; end: number } {
+    return { start: this.start, end: this.end }
+  }
+}
+
+/** graphql-js' Source of a document: what GraphQLError and printError read */
+export interface AstSource {
+  body: string
+  name: string
+  locationOffset: { line: number; column: number }
+}
+
+export function astSource(body: string): AstSource {
+  return { body, name: "GraphQL request", locationOffset: { line: 1, column: 1 } }
+}
+
+/** a document's AST in graphql-js' form, and its nodes by id */
+export interface DocAst {
+  document: any
+  nodes: any[]
+}
+
+/** an AST the engine wrote (graphql-js' form, `loc` as `[id, start, end]`), decoded */
+function astOf(
+  bytes: Uint8Array,
+  source: AstSource,
+  engine: { decode(r: Reader): unknown },
+): DocAst {
+  const document = engine.decode(new Reader(bytes))
+  const nodes: any[] = []
+  const walk = (v: any) => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x)
+      return
+    }
+    if (v === null || typeof v !== "object") return
+    for (const k in v) {
+      const x = v[k]
+      if (k === "loc" && Array.isArray(x)) {
+        nodes[x[0]] = v
+        v.loc = new AstLocation(x[1], x[2], source)
+      } else if (x !== null && typeof x === "object") walk(x)
+    }
+  }
+  walk(document)
+  return { document, nodes }
+}
+
+/**
+ * A document the engine parsed and validated: executable (registered with the engine, again
+ * after a new instance) when it has one query operation.
+ */
 export class EngineDoc {
   /** id per instance generation */
   id = 0
   generation = -1
-  constructor(readonly ir: unknown) {}
+  readonly #lazy: {
+    ast?: DocAst
+    bytes: Uint8Array | undefined
+    engine: { decode(r: Reader): unknown }
+  }
+  constructor(
+    readonly source: string,
+    /** the operation's variables */
+    readonly variables: string[],
+    astBytes: Uint8Array | undefined,
+    engine: { decode(r: Reader): unknown },
+  ) {
+    this.#lazy = { bytes: astBytes, engine }
+  }
+  /** the AST in graphql-js' form (decoded on first use) */
+  get ast(): DocAst {
+    const l = this.#lazy
+    if (!l.ast) {
+      l.ast = astOf(l.bytes!, astSource(this.source), l.engine)
+      l.bytes = undefined
+    }
+    return l.ast
+  }
+}
+
+/** what `prepare` found */
+export type Prepared =
+  | { kind: "syntax"; message: string; position: number; source: AstSource }
+  | { kind: "invalid"; errors: EngineError[]; ast: DocAst }
+  | {
+      kind: "valid"
+      /** the executable document (`register`, one query operation) */
+      doc: EngineDoc | undefined
+      /** the number of operations */
+      operations: number
+      /** the type of the only operation */
+      operation: string | undefined
+      sitePages: boolean
+      ast: () => DocAst
+    }
+
+/** a definition of a document (query extraction) */
+export interface DefinitionSummary {
+  kind: "operation" | "fragment" | "other"
+  name: string | undefined
+  operation: string | undefined
+  printed: string
+  spreads: string[]
 }
 
 interface ExecState {
@@ -636,12 +767,13 @@ export class Engine {
         const group = this.num(r)
         const source = this.decode(r)
         const path = this.path(r)
+        const args = this.decode(r)
         let v: unknown
         try {
           v =
             op === Op.Resolve
-              ? host.resolve(exec, group, source, path)
-              : host.get(exec, group, source, path)
+              ? host.resolve(exec, group, source, path, args)
+              : host.get(exec, group, source, path, args)
         } catch (e) {
           this.writeError(w, e)
           return
@@ -755,19 +887,40 @@ export class Engine {
         host.registerGroup(doc, group, parent, field, nodes)
         return
       }
-      case Op.Args: {
-        const exec = this.num(r)
-        const { args, fixed } = host.args(exec, this.num(r))
+      case Op.ParseValue:
+      case Op.ParseLiteral: {
+        // ([true, result] or [false, message, isGraphQLError, the error]: crate/src/host.rs)
+        const type = this.num(r)
+        const value = this.decode(r)
+        let v: unknown
+        try {
+          v =
+            op === Op.ParseValue
+              ? host.parseValue(type, value)
+              : host.parseLiteral(type, value, this.decode(r))
+        } catch (e) {
+          w.list(4)
+          w.tag(FALSE)
+          w.str(String((e as any)?.message))
+          w.bool(Object.prototype.toString.call(e) === "[object GraphQLError]")
+          this.writeError(w, e)
+          return
+        }
         w.list(2)
-        this.encodeData(w, args)
-        w.bool(fixed)
+        w.tag(TRUE)
+        this.encodeData(w, v)
         return
       }
-      case Op.Cond: {
-        const exec = this.num(r)
-        w.bool(host.cond(exec, this.num(r)))
+      case Op.JsValue:
+        this.encodeAnswer(w, 0, host.jsValue(this.num(r)), true)
         return
-      }
+      case Op.Inspect:
+        {
+          const value = this.decode(r)
+          const depth = r.done ? 0 : (this.decode(r) as number)
+          w.str(host.inspect(value, depth))
+        }
+        return
       case Op.Items: {
         const v = this.decode(r) as any
         if (v === null || typeof v !== "object" || typeof v[Symbol.iterator] !== "function") {
@@ -791,6 +944,8 @@ export class Engine {
         w.list(2)
         w.bool(!!next.done)
         if (next.done) w.tag(UNDEF)
+        // (exec -1: the items of a variable's value, as data)
+        else if (exec === -1) this.encodeData(w, next.value)
         else this.encodeAnswer(w, exec, next.value, true)
         return
       }
@@ -825,12 +980,15 @@ export class Engine {
     this.generation = ++generations
   }
 
+  /** registers a document again (a new instance or schema): it was valid, it is not validated */
   private register(doc: EngineDoc) {
     if (doc.generation === this.generation) return
     const w = new Writer()
-    this.encodeData(w, doc.ir)
-    const id = this.withInput(w.bytes(), (p, n) => this.x.goatly_add_doc(p, n))
-    if (id === 0) throw new Error(`goatly engine: ${this.errorText()}`)
+    w.rawStr(doc.source)
+    const status = this.withInput(w.bytes(), (p, n) => this.x.goatly_prepare(p, n, 2))
+    const r = new Reader(this.out())
+    const id = status === 2 ? this.num(r) : 0
+    if (!id) throw new Error("goatly engine: a document could not be registered again")
     doc.id = id
     doc.generation = this.generation
   }
@@ -839,6 +997,86 @@ export class Engine {
     if (doc.generation !== this.generation || this.inCall || this.broken) return
     this.x.goatly_drop_doc(doc.id)
     doc.generation = -1
+  }
+
+  /**
+   * Parses a document and, with `validate`, validates it against the schema (graphql-js' parse
+   * and validate with goatly's rules); with `register` a document with one query operation is
+   * made executable; `sitePages` finds whether it selects SitePage nodes.
+   */
+  prepare(
+    source: string,
+    options: { validate?: boolean; register?: boolean; sitePages?: boolean } = {},
+  ): Prepared {
+    return this.call(() => {
+      const flags =
+        (options.validate ? 1 : 0) | (options.register ? 2 : 0) | (options.sitePages ? 4 : 0)
+      const w = this.input
+      w.reset()
+      w.rawStr(source)
+      const status = this.withInput(w.bytes(), (p, n) => this.x.goatly_prepare(p, n, flags))
+      if (status === 3) throw new Error("goatly engine: no schema")
+      const r = new Reader(this.out())
+      if (status === 0) {
+        const message = this.decode(r) as string
+        return { kind: "syntax", message, position: this.num(r), source: astSource(source) }
+      }
+      if (status === 1) {
+        const errors = (this.decode(r) as Array<[string, number[]]>).map(([message, nodes]) => ({
+          message,
+          nodes,
+        }))
+        const ast = astOf(this.out().slice(r.pos), astSource(source), this)
+        return { kind: "invalid", errors, ast }
+      }
+      const id = this.num(r)
+      const operations = this.num(r)
+      const operation = this.decode(r) as string | undefined
+      const variables = this.decode(r) as string[]
+      const sitePages = this.decode(r) === true
+      const astBytes = this.out().slice(r.pos)
+      const doc = new EngineDoc(source, variables, astBytes, this)
+      if (id) {
+        doc.id = id
+        doc.generation = this.generation
+      }
+      return {
+        kind: "valid",
+        doc: id ? doc : undefined,
+        operations,
+        operation,
+        sitePages,
+        ast: () => doc.ast,
+      }
+    })
+  }
+
+  /** the definitions of a document, or its syntax error (query extraction) */
+  summary(
+    source: string,
+  ): DefinitionSummary[] | { kind: "syntax"; message: string; position: number } {
+    return this.call(() => {
+      const w = this.input
+      w.reset()
+      w.rawStr(source)
+      const status = this.withInput(w.bytes(), (p, n) => this.x.goatly_summary(p, n))
+      const r = new Reader(this.out())
+      if (status === 0) {
+        const message = this.decode(r) as string
+        return { kind: "syntax" as const, message, position: this.num(r) }
+      }
+      return (this.decode(r) as Array<[any, any, any, string, string[]]>).map(
+        ([kind, name, operation, printed, spreads]) => ({ kind, name, operation, printed, spreads }),
+      )
+    })
+  }
+
+  /** graphql-js' printSchema of the schema */
+  printSchema(): string {
+    return this.call(() => {
+      if (this.x.goatly_print_schema() !== 1) throw new Error("goatly engine: no schema")
+      return this.errorText()
+    })
   }
 
   /** an id for the next execution (callbacks of `execute` get it before it returns) */
@@ -854,7 +1092,16 @@ export class Engine {
    */
   execute(
     doc: EngineDoc,
-    options: { json: boolean; plainObjects?: boolean; exec?: number; strict?: boolean },
+    options: {
+      json: boolean
+      plainObjects?: boolean
+      exec?: number
+      strict?: boolean
+      /** the operation's variables (the others are not read) */
+      variables?: Record<string, unknown>
+      /** called with the coerced variables before anything runs (`info.variableValues`) */
+      onVariables?: (variables: Record<string, unknown>) => void
+    },
   ): Promise<ExecResult> {
     const id = options.exec ?? this.reserveExec()
     return new Promise<ExecResult>((resolve, reject) => {
@@ -871,8 +1118,32 @@ export class Engine {
         this.call(() => {
           this.register(doc)
           const flags = (options.json ? 1 : 0) | (options.strict ? 2 : 0)
-          if (this.x.goatly_exec_start(this.host.tick(), id, doc.id, flags) === 0)
-            throw new Error("goatly engine: no schema or document")
+          const w = this.input
+          w.reset()
+          const vars = options.variables ?? {}
+          const names = doc.variables.filter((n) => Object.hasOwn(vars, n))
+          w.obj(names.length)
+          for (const n of names) {
+            w.str(n)
+            this.encodeData(w, vars[n])
+          }
+          const created = this.withInput(w.bytes(), (p, n) =>
+            this.x.goatly_exec_create(id, doc.id, flags, p, n),
+          )
+          if (created === 0) throw new Error("goatly engine: no schema or document")
+          const r = new Reader(this.out())
+          if (created === 2) {
+            const errors = (this.decode(r) as Array<[string, number[]]>).map(
+              ([message, nodes]) => ({ message, nodes }),
+            )
+            st.done = true
+            this.execs.delete(id)
+            resolve({ data: undefined, errors: [], nodes: [], connections: [], variableErrors: errors })
+            return
+          }
+          const coerced = this.decode(r, false) as Record<string, unknown>
+          options.onVariables?.(coerced)
+          this.x.goatly_exec_start(this.host.tick(), id)
           this.afterCall(id)
         })
       } catch (e) {
