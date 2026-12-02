@@ -1,8 +1,8 @@
-import os from "node:os"
 import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
+import { cpuCount } from "../utils/cpus"
 import { outOfMemoryHint, planWorkerHeap, workerLimitMb, type WorkerHeap } from "../utils/memory"
 import {
   createRenderer,
@@ -19,11 +19,17 @@ export interface RenderPool {
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "render-worker.js")
 
+/**
+ * The most worker threads of a build: `renderWorkers` in gatsby-config, GOATLY_RENDER_WORKERS, else
+ * one less than the CPUs it may use (see cpuCount: GOATLY_CPU_COUNT or Gatsby's GATSBY_CPU_COUNT,
+ * else the CPUs the process may run on, within its cgroups' CPU quota), at most 16 – like Gatsby,
+ * whose worker pool has one process less than its CPU count.
+ */
 export function defaultWorkerCount(configured?: number): number {
   if (configured && configured > 0) return configured
   const env = Number(process.env.GOATLY_RENDER_WORKERS)
   if (env > 0) return env
-  const cpus = os.availableParallelism?.() ?? os.cpus().length
+  const cpus = cpuCount({ warn: (message) => reporter.warn(message) })
   return Math.max(1, Math.min(cpus - 1, 16))
 }
 

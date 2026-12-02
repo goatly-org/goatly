@@ -26,6 +26,7 @@ import {
 } from "../utils/memory"
 import type {
   FromWorker,
+  GuardStats,
   JobReply,
   QueryError,
   QueryRecord,
@@ -217,11 +218,15 @@ export function mergeRunResults(
   first: QueryWorkersRunResult,
   second: QueryWorkersRunResult,
 ): QueryWorkersRunResult {
-  const span = (a: WorkSpan, b: WorkSpan): WorkSpan => ({
-    ms: a.ms + b.ms,
-    start: Math.min(a.start, b.start),
-    end: Math.max(a.end, b.end),
-  })
+  const span = (a: WorkSpan, b: WorkSpan): WorkSpan => {
+    const sum: WorkSpan = { ms: 0, start: Infinity, end: -Infinity }
+    addSpan(sum, a)
+    addSpan(sum, b)
+    return sum
+  }
+  const guard: GuardStats = { ms: 0, releases: 0 }
+  addGuard(guard, first.timings.guard)
+  addGuard(guard, second.timings.guard)
   return {
     queryErrors: [...first.queryErrors, ...second.queryErrors],
     queries: [...first.queries, ...second.queries],
@@ -234,6 +239,7 @@ export function mergeRunResults(
     timings: {
       query: span(first.timings.query, second.timings.query),
       render: span(first.timings.render, second.timings.render),
+      ...(first.timings.guard || second.timings.guard ? { guard } : {}),
       ready: first.timings.ready,
       handled: Math.max(first.timings.handled, second.timings.handled),
       renderJob: first.timings.renderJob || second.timings.renderJob,
@@ -251,6 +257,21 @@ export function mergeRunResults(
       shed: first.workers.shed + second.workers.shed,
     },
   }
+}
+
+/** adds a span to `sum`: busy times add up, the spans are merged */
+function addSpan(sum: WorkSpan, span: WorkSpan) {
+  sum.ms += span.ms
+  sum.start = Math.min(sum.start, span.start)
+  sum.end = Math.max(sum.end, span.end)
+  if (span.gcMs !== undefined) sum.gcMs = (sum.gcMs ?? 0) + span.gcMs
+  if (span.cpuMs !== undefined) sum.cpuMs = (sum.cpuMs ?? 0) + span.cpuMs
+}
+
+function addGuard(sum: GuardStats, guard: GuardStats | undefined) {
+  if (!guard) return
+  sum.ms += guard.ms
+  sum.releases += guard.releases
 }
 
 const formatMb = (n: number) =>
@@ -442,6 +463,16 @@ export function createQueryWorkers(
         hooks?.dispatch(slot)
       } else if (msg.type === "error")
         die(slot, new Error(`query worker failed to start:\n${msg.error}`))
+      else if (msg.type === "failed")
+        die(
+          slot,
+          Object.assign(
+            new Error(
+              msg.oom ? `query worker: ${msg.error}` : `query worker failed:\n${msg.error}`,
+            ),
+            msg.oom ? { code: OOM, renderThread: true } : {},
+          ),
+        )
       else hooks?.onMessage(slot, msg)
     })
     worker.on("error", (e) => die(slot, e instanceof Error ? e : new Error(String(e))))
@@ -507,10 +538,11 @@ export function createQueryWorkers(
     },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
-        const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
+        const span = (): WorkSpan => ({ ms: 0, start: Infinity, end: -Infinity })
         const timings: QueryWorkersTimings = {
           query: span(),
           render: span(),
+          guard: { ms: 0, releases: 0 },
           ready: 0,
           handled: 0,
           renderJob: 0,
@@ -562,11 +594,8 @@ export function createQueryWorkers(
           // (workers that died count, too: their time so far came with each reply)
           for (const slot of slots) {
             if (!slot.timings) continue
-            for (const key of ["query", "render"] as const) {
-              timings[key].ms += slot.timings[key].ms
-              timings[key].start = Math.min(timings[key].start, slot.timings[key].start)
-              timings[key].end = Math.max(timings[key].end, slot.timings[key].end)
-            }
+            for (const key of ["query", "render"] as const) addSpan(timings[key], slot.timings[key])
+            addGuard(timings.guard!, slot.timings.guard)
           }
           resolve({
             queryErrors: [...queryErrors.values()].flat(),
@@ -1057,8 +1086,12 @@ export function createQueryWorkers(
                   ? " while loading the renderer"
                   : ""
             const inMainThread = !replacement && !live().length ? " in the main thread" : ""
+            // (its render thread has what the worker's heap left of that limit)
+            const who = (error as { renderThread?: boolean }).renderThread
+              ? "The render thread of a query worker"
+              : "A query worker"
             reporter.warn(
-              `A query worker ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
+              `${who} ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
                 (lost ? ` ${lost} page(s) will be built again${inMainThread}.` : "") +
                 (replacement
                   ? ` Starting a new worker with a heap limit of ${limitText(replacement.limitMb)}.`

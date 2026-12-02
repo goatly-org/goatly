@@ -8,7 +8,13 @@ import winston from "winston"
 import pino from "pino"
 import { reporter, REPORTER_BRIDGE_ENV } from "../src/node/reporter"
 import { BOOTSTRAP_PHASES } from "../src/node/bootstrap"
-import { BUILD_SEGMENTS, pipelineParts, SegmentClock } from "../src/node/build/timing-breakdown"
+import {
+  BUILD_SEGMENTS,
+  busyText,
+  guardText,
+  pipelineParts,
+  SegmentClock,
+} from "../src/node/build/timing-breakdown"
 import {
   activityEndText,
   consoleTransport,
@@ -528,6 +534,64 @@ describe("timing breakdown", () => {
       },
     })
     expect(early.at(-1)).toMatchObject({ elapsed: 0.6, offset: 1.4 })
+  })
+
+  it("says where the workers' time went when it was not the work itself", () => {
+    const span = (ms: number, gcMs?: number, cpuMs?: number) => ({
+      start: 0,
+      end: ms,
+      ms,
+      gcMs,
+      cpuMs,
+    })
+    expect(busyText(span(481_633))).toBe("workers busy 481.633s in total")
+    // garbage collection from 10% of the time (and a second)
+    expect(busyText(span(233_699, 114_458, 230_000))).toBe(
+      "workers busy 233.699s in total, 114.458s of it collecting garbage",
+    )
+    expect(busyText(span(20_000, 1_900, 20_000))).toBe("workers busy 20.000s in total")
+    expect(busyText(span(2_000, 900, 2_000))).toBe("workers busy 2.000s in total")
+    // the CPU time when the workers waited most of the time (for a CPU, or the disk)
+    expect(busyText(span(481_633, 20_000, 190_214))).toBe(
+      "workers busy 481.633s in total, 190.214s of it on a CPU",
+    )
+    expect(busyText(span(100_000, 0, 70_000))).toBe("workers busy 100.000s in total")
+    expect(busyText(span(1_500, 0, 600))).toBe("workers busy 1.500s in total")
+    // in the parts of the step
+    const parts = pipelineParts({
+      start: 1000,
+      end: 3000,
+      persistMs: 200,
+      workers: 2,
+      queries: 1,
+      rendered: 5,
+      skipped: 0,
+      timings: {
+        ready: 1500,
+        query: { start: 1500, end: 2000, ms: 9000, gcMs: 4000, cpuMs: 8500 },
+        render: { start: 2000, end: 2900, ms: 15_000, gcMs: 0, cpuMs: 3000 },
+        handled: 0,
+        renderJob: 1700,
+      },
+    })
+    expect(parts[2]!.status).toBe(
+      "1 query, 2/s, workers busy 9.000s in total, 4.000s of it collecting garbage",
+    )
+    expect(parts[3]!.status).toBe(
+      "5 pages, 5.6/s, workers busy 15.000s in total, 3.000s of it on a CPU",
+    )
+  })
+
+  it("says what the workers' heap guards did", () => {
+    expect(guardText(undefined)).toBe("")
+    expect(guardText({ ms: 0, releases: 0 })).toBe("")
+    expect(guardText({ ms: 400, releases: 0 })).toBe("")
+    // (the time of all forced collections, also of those after which the caches stayed)
+    expect(guardText({ ms: 29_702, releases: 38 })).toBe(
+      "caches dropped 38 times for memory, 29.702s of forced garbage collection",
+    )
+    expect(guardText({ ms: 245, releases: 1 })).toBe("caches dropped 1 time for memory")
+    expect(guardText({ ms: 2_500, releases: 0 })).toBe("2.500s of forced garbage collection")
   })
 })
 

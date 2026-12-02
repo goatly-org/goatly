@@ -23,6 +23,8 @@ import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
 import { createDirectoryMaker, outputDirs } from "./output-dirs"
+import { ioThreads } from "./page-files"
+import { logicalCpus } from "../utils/cpus"
 import {
   createInProcessPool,
   createWorkerPool,
@@ -69,6 +71,7 @@ import {
 } from "../utils/memory"
 import type { Page } from "../types"
 import {
+  guardText,
   pipelinedRenderStart,
   pipelineParts,
   SegmentClock,
@@ -177,6 +180,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
   process.env.NODE_ENV = "production"
+  // (the CLI did this before anything used the thread pool; a caller of build() may still be in time)
+  const threads = ioThreads(logicalCpus())
+  if (threads) process.env.UV_THREADPOOL_SIZE = String(threads)
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   configureBuildHeap()
@@ -659,6 +665,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           `${queriesRun} queries`,
           skipped && `${skipped} unchanged`,
           res.recovered && `${res.recovered} out of memory`,
+          guardText(workerTimings.guard),
           again && `${rebuilt} again with SitePage nodes`,
           leftovers.length + deferredItems.length &&
             `${leftovers.length + deferredItems.length} left to the main thread`,
