@@ -1,8 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { isMainThread, parentPort, workerData } from "node:worker_threads"
+import { isMainThread, parentPort, threadId, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
+import { reporter } from "../reporter"
 import { threadCpuMs, watchGarbageCollections } from "../utils/memory"
 import { pageDataPrefix, readPageDataResult } from "./page-data"
 import { createPageWriter } from "./page-files"
@@ -77,7 +78,12 @@ function oneAtATime<T>(render: () => Promise<T>): Promise<T> {
 
 /** Creates the page renderer (used in worker threads and in-process for small sites). */
 export async function createRenderer(options: RendererOptions) {
-  const writer = createPageWriter()
+  const writer = createPageWriter({
+    onSlow: (ms) =>
+      reporter.verbose(
+        `writing page files several at a time: this disk takes ${ms.toFixed(1)} ms to write one${isMainThread ? "" : ` (thread ${threadId})`}`,
+      ),
+  })
   const mod = await import(pathToFileURL(options.ssrBundle).href)
   const renderPage = mod.renderPage as (
     input: any,

@@ -96,13 +96,17 @@ async function overwriteAsync(file: string, data: string): Promise<boolean> {
  * page at 27 ms each build 90 pages a second, however fast they render.
  */
 const SLOW_WRITE_MS = 1
-/** …measured over this many writes */
+/** …measured over this many writes (fewer when the first ones already took that long in sum) */
 const WRITES_MEASURED = 8
 /**
- * while writes overlap, the disk is tried again after this many files, with a few synchronous
- * writes: when they are fast (a quarter of what counts as slow), the writes are synchronous again
+ * While writes overlap, the disk is tried again after this many files, with synchronous writes:
+ * when 8 of them are fast (a quarter of what counts as slow, on average), the writes are
+ * synchronous again. A try ends with the first write that is too slow for that, and the next one
+ * comes after twice as many files (at most PROBE_EVERY_MAX): on a disk that stays slow, trying
+ * costs a write now and then.
  */
 const PROBE_EVERY = 512
+const PROBE_EVERY_MAX = 65_536
 
 /** how the writer of a thread writes: GOATLY_PAGE_WRITES=sync|overlap (internal, for tests) */
 type WriteMode = "sync" | "overlap" | undefined
@@ -148,6 +152,8 @@ export function createPageWriter(
     writeSync?: typeof writePageFile
     writeAsync?: typeof writePageFileAsync
     poolSize?: number
+    /** told when the writes begin to overlap: what a synchronous write took (ms, on average) */
+    onSlow?: (ms: number) => void
   } = {},
 ) {
   const mode = options.mode ?? (process.env.GOATLY_PAGE_WRITES as WriteMode)
@@ -155,22 +161,32 @@ export function createPageWriter(
   const writeSync = options.writeSync ?? writePageFile
   const writeAsync = options.writeAsync ?? writePageFileAsync
   let overlapping = mode === "overlap"
-  /** the last synchronous writes (ms), while they are measured */
-  let measured: number[] = []
-  /** files written since the disk was last tried, and synchronous writes left of a try */
+  /** the synchronous writes being measured: how many, and what they took (ms) */
+  let count = 0
+  let sum = 0
+  /** while writes overlap: files written since the disk was last tried, and when it is tried again */
   let sinceProbe = 0
-  let probing = 0
+  let probeEvery = PROBE_EVERY
+  let probing = false
   const measure = (ms: number) => {
-    measured.push(ms)
-    if (measured.length < WRITES_MEASURED) return
-    const average = measured.reduce((sum, value) => sum + value, 0) / measured.length
-    measured = []
+    count++
+    sum += ms
     if (mode) return
-    if (!overlapping && average >= SLOW_WRITE_MS) {
-      overlapping = true
-      sinceProbe = 0
-    } else if (overlapping && average < SLOW_WRITE_MS / 4) overlapping = false
-    probing = 0
+    // (what 8 writes may take in sum to be fast: known as soon as it is exceeded)
+    const limit = (overlapping ? SLOW_WRITE_MS / 4 : SLOW_WRITE_MS) * WRITES_MEASURED
+    if (sum >= limit) {
+      if (!overlapping) {
+        overlapping = true
+        options.onSlow?.(sum / count)
+        probeEvery = PROBE_EVERY
+      } else probeEvery = Math.min(PROBE_EVERY_MAX, probeEvery * 2)
+    } else if (count < WRITES_MEASURED) return
+    else if (overlapping) {
+      overlapping = false
+      probeEvery = PROBE_EVERY
+    }
+    count = sum = sinceProbe = 0
+    probing = false
   }
   return {
     /** writes overlap (the disk is slow) */
@@ -182,12 +198,10 @@ export function createPageWriter(
     /** undefined: the file is written; else a promise that settles when it is (or failed) */
     write(file: string, data: string, exists: boolean): Promise<void> | undefined {
       if (overlapping && !probing) {
-        if (!mode && ++sinceProbe >= PROBE_EVERY) {
-          sinceProbe = 0
-          probing = WRITES_MEASURED
-          measured = []
-        }
-        return writeAsync(file, data, exists)
+        if (mode || ++sinceProbe < probeEvery) return writeAsync(file, data, exists)
+        // (the disk is tried again, with this file)
+        probing = true
+        count = sum = 0
       }
       const start = now()
       writeSync(file, data, exists)

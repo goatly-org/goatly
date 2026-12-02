@@ -226,27 +226,48 @@ describe("the writer of a thread's pages", () => {
   })
 
   it("lets writes overlap once they take a millisecond, and tries the disk again", async () => {
-    const { writer, writes, ms } = disk({ sync: 12 })
-    // (the first 8 writes tell)
-    for (let i = 0; i < 8; i++) expect(writer.write(`f${i}`, "", false)).toBeUndefined()
+    const { writer, writes, ms } = disk({ sync: 3 })
+    const sync = () => writes.filter((write) => write.startsWith("sync")).length
+    // (3 writes of 3 ms: 8 can't take less than 1 ms on average any more)
+    for (let i = 0; i < 3; i++) expect(writer.write(`f${i}`, "", false)).toBeUndefined()
     expect(writer.overlapping).toBe(true)
-    const pending = writer.write("f8", "", false)
+    const pending = writer.write("f3", "", false)
     expect(pending).toBeInstanceOf(Promise)
     await pending
-    expect(writes.at(-1)).toBe("async f8")
-    // after 512 files: 8 synchronous writes – still slow, so the writes go on overlapping
+    expect(writes.at(-1)).toBe("async f3")
+    // the 512th file tries the disk: one synchronous write tells that it is still slow
     for (let i = 0; i < 510; i++) await writer.write(`g${i}`, "", false)
-    expect(writes.filter((write) => write.startsWith("sync"))).toHaveLength(8)
-    await writer.write("last", "", false)
-    for (let i = 0; i < 8; i++) expect(writer.write(`p${i}`, "", false)).toBeUndefined()
+    expect(sync()).toBe(3)
+    expect(writer.write("try", "", false)).toBeUndefined()
+    expect(sync()).toBe(4)
     expect(writer.overlapping).toBe(true)
-    expect(writer.write("again", "", false)).toBeInstanceOf(Promise)
-    // …until the disk is fast (e.g. the slow one was a burst of writeback)
+    // …the next try comes after twice as many files
+    for (let i = 0; i < 1023; i++) await writer.write(`h${i}`, "", false)
+    expect(sync()).toBe(4)
+    expect(writer.write("try again", "", false)).toBeUndefined()
+    expect(sync()).toBe(5)
+    // …and finds a fast disk (the slow writes were a burst of writeback, say): after 8 fast
+    // writes they are synchronous again
     ms.sync = 0.05
-    for (let i = 0; i < 511; i++) await writer.write(`h${i}`, "", false)
-    for (let i = 0; i < 8; i++) expect(writer.write(`q${i}`, "", false)).toBeUndefined()
+    for (let i = 0; i < 2047; i++) await writer.write(`k${i}`, "", false)
+    for (let i = 0; i < 8; i++) expect(writer.write(`p${i}`, "", false)).toBeUndefined()
     expect(writer.overlapping).toBe(false)
     expect(writer.write("sync again", "", false)).toBeUndefined()
+  })
+
+  it("lets them overlap with the first write when that one takes long enough", () => {
+    const slow: number[] = []
+    let t = 0
+    const writer = createPageWriter({
+      now: () => t,
+      writeSync: () => void (t += 27),
+      writeAsync: async () => {},
+      onSlow: (ms) => slow.push(ms),
+    })
+    expect(writer.write("first", "", false)).toBeUndefined()
+    expect(writer.overlapping).toBe(true)
+    expect(slow).toEqual([27])
+    expect(writer.write("second", "", false)).toBeInstanceOf(Promise)
   })
 
   it("takes a few slow writes among fast ones for what they are", () => {
