@@ -86,37 +86,50 @@ disk to settle (on the VM of the 200k runs).
 
 A synchronous write is the fastest way onto a local disk, where it is a copy into the page cache
 (0.02–0.1 ms a file). It is the slowest way onto a filesystem that takes milliseconds to create a
-file – a bind mount of Docker Desktop, a network drive, a disk under an antivirus scanner: the
-thread that rendered the page waits for each of its two files and does nothing else. A build is
-then as fast as its workers divided by that wait, however fast it renders: with 27 ms a file, 5
-workers build 90 pages a second (8,443 pages in 100 s, at 57 ms of a worker's time per page – while
-the same pages render in 4–5 ms each when nothing is written, and Gatsby, which writes its files
-through the thread pool, builds them at 300 a second).
+file – a bind mount of Docker Desktop, a network drive, a disk under a scanner that reads every
+new file: the thread that rendered the page waits for each of its two files and does nothing
+else. A build is then as fast as its workers divided by that wait, however fast it renders: with
+10 ms a file, 3 workers build 130 pages a second.
 
 So each thread measures its writes, and lets them overlap when they are slow:
 
 - While 8 synchronous writes in a row take less than 1 ms on average, writes stay synchronous.
-- Otherwise the files are written through libuv's thread pool, and the thread goes on rendering:
-  the files of up to 32 pages are in flight per thread (half the pool's size at most). A batch of
-  pages is reported as built when all its files are written, as before, and a file that can't be
-  written fails its page.
-- Every 512 files the disk is tried again with 8 synchronous writes: when they take less than a
-  quarter of a millisecond on average (the slow ones were a burst of writeback, say), the writes
-  are synchronous again.
+- As soon as they can't any more (with the first write, when it takes 8 ms), the files are written
+  through libuv's thread pool, and the thread goes on rendering: the files of up to 32 pages are
+  in flight per thread (half the pool's size at most). A batch of pages is reported as built when
+  all its files are written, as before, and a file that can't be written fails its page.
+  `--verbose` says when a thread's writes begin to overlap, and what a write took.
+- After 512 files the disk is tried again with synchronous writes: 8 that take less than a quarter
+  of a millisecond on average (the slow ones were a burst of writeback, say) make the writes
+  synchronous again. A try ends with the first write that is too slow for that, and the next one
+  comes after twice as many files.
 - The CLI gives libuv's pool 16 threads per CPU (32 to 128) instead of 4, unless
   `UV_THREADPOOL_SIZE` is set: a thread that waits for the disk needs no CPU, and with 4 threads
   for the whole process overlapping writes would be no faster than one synchronous write per
   worker.
 
-The API site with the large profile (8,652 pages, 17,304 files), 3 workers on 4 cores, with every
-file creation in `public/` delayed (an `LD_PRELOAD` shim that sleeps in `open(…O_CREAT…)`) – the
-step "run page queries and build static HTML":
+The API site with the large profile (8,652 pages, 17,304 files) on 4 cores with 3 workers, Node
+22.23, with every file creation in `public/` delayed (an `LD_PRELOAD` shim that sleeps in
+`open(…O_CREAT…)`) – the step "run page queries and build static HTML", and for comparison
+Gatsby 5.13.7 with React 18.3 on the same site and machine (3 worker processes; its steps "run
+queries in workers", "Writing page-data.json…" and "Building static HTML for pages" together,
+without the 3–23 s of "stitching slices" that follow):
 
-| Creating a file takes | Synchronous writes                     | Now    |
-| --------------------- | -------------------------------------- | ------ |
-| (a local disk)        | 15.0–16.9 s                            | 16.9 s |
-| 10 ms longer          | 72.9 s (191.7 s of the workers' time)  | 23.2 s |
-| 27 ms longer          | about 160 s (17,304 files × 27 ms ÷ 3) | 19.8 s |
+| Creating a file takes              | Synchronous writes |    Now | Gatsby 5.13 |
+| ---------------------------------- | -----------------: | -----: | ----------: |
+| (a local disk)                     |              7.0 s |  7.0 s |      17.7 s |
+| 10 ms longer                       |             67.1 s |  9.0 s |      50.5 s |
+| …with 400,000 more nodes¹: (local) |          15–16.9 s | 16.8 s |     109.4 s |
+| …10 ms longer                      |             72.9 s | 17.9 s |     145.0 s |
+| …27 ms longer                      |                  – | 19.8 s |           – |
 
-(One run each; the builds with the delay ran while another build used the machine.) The step's
-line shows the waiting: `workers busy 191.682s in total, 15.000s of it on a CPU`.
+¹ a variant of the site whose post pages also query a second node type and sort its nodes: with
+none of them in the rows above, with 400,000 here (the site of the runs behind
+[Garbage collection in query workers](architecture-memory.md#garbage-collection-in-query-workers)).
+One run each.
+
+With synchronous writes the workers rendered for 194 s in total, of which they were on a CPU for
+15 s; the step's line shows that (`workers busy 194.325s in total, 15.0s of it on a CPU`, see
+[Architecture: memory](architecture-memory.md#garbage-collection-in-query-workers)). Gatsby writes
+through the thread pool, 4 threads per process: its page-data step took 19 s longer with the
+delay, its HTML step 13 s.
