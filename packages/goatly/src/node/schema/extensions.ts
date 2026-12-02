@@ -2,7 +2,7 @@ import path from "node:path"
 import { getNamedType, getNullableType, isListType, type GraphQLFieldResolver } from "../gql"
 import type { ObjectTypeComposer, SchemaComposer, InterfaceTypeComposer } from "graphql-compose"
 import { formatDate } from "./date"
-import { getValueAt } from "./query-engine"
+import { getValueAt } from "../engine/materialize"
 import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
 import {

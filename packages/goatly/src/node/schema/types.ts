@@ -17,6 +17,7 @@ import {
 } from "../gql"
 import { createConnectionResolvers } from "./resolvers"
 import { rootFree } from "./inline-objects"
+import { tagResolver } from "./resolver-kinds"
 
 type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
@@ -235,15 +236,15 @@ function createPagination(
       distinct: {
         type: "[String!]!",
         args: { field: fieldSelector },
-        resolve: rootFree(resolvers.distinct),
+        resolve: tagResolver(rootFree(resolvers.distinct), { k: "distinct" }),
       },
-      max: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.max) },
-      min: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.min) },
-      sum: { type: "Float", args: { field: fieldSelector }, resolve: rootFree(resolvers.sum) },
+      max: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.max), { k: "max" }) },
+      min: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.min), { k: "min" }) },
+      sum: { type: "Float", args: { field: fieldSelector }, resolve: tagResolver(rootFree(resolvers.sum), { k: "sum" }) },
       group: {
         type: () => getGroup(sc, tc).getTypeNonNull().getTypePlural().getTypeNonNull(),
         args: { skip: "Int", limit: "Int", field: fieldSelector },
-        resolve: rootFree(resolvers.group),
+        resolve: tagResolver(rootFree(resolvers.group), { k: "group" }),
       },
       ...extraFields,
     })

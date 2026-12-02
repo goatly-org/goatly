@@ -1,781 +1,1547 @@
-//! Executes a resolved plan for one page: the GraphQL `data` JSON (exactly the bytes
-//! `JSON.stringify` writes for what goatly's executor returns) and the page's dependencies
-//! (`serializeDependencies` of what the JS resolvers record). Anything the JS path would turn into
-//! an error, a graphql-js fallback or a value this crate doesn't reproduce is a FALLBACK (the page
-//! then runs in JS, which produces the same result or message as without WASM).
+//! The executor: runs an operation like graphql-js' `execute` – the same fields in the same
+//! order, the same resolver calls, null propagation and errors – on a result tree of slots.
+//!
+//! goatly's own resolvers run here (`Resolver::FindOne` …, on values held here); every other
+//! resolver is a call into JS (`Op::Resolve`). A resolver that returns a promise leaves its slot
+//! pending: JS resumes it when the promise settles (`resume`), possibly much later, after other
+//! fields ran. A query blocked on views JS must materialize is retried the same way (`retry`).
+//! When no slot is pending, the result is written as JSON (page queries) or GV (API callers).
 
-use crate::date;
-use crate::ids::NONE;
-use crate::index::{Key, MatDeps, MAX_NODE_DEPENDENCIES};
-use crate::json;
-use crate::plan::{Arg, ConnSel, Filter, FilterOp, GqlType, Op, Plan, Scalar, Sel, Shape, Slot};
+use crate::gv::{self, Reader, Writer};
+use crate::host::{self, Op};
+use crate::json::{escape_str, number_to_string};
+use crate::jsv;
+use crate::query::{self, Deps, Outcome, Query, Request};
+use crate::schema::{Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
-use crate::val::{self, V};
-use serde_json::Value;
+use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Obj, Str, Val};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-/// why a page fell back (stats only)
-pub mod reason {
-    pub const NOT_READY: u8 = 1;
-    pub const NO_PLAN: u8 = 2;
-    pub const VARS: u8 = 3;
-    pub const NON_NULL: u8 = 4;
-    pub const SHAPE: u8 = 5;
-    pub const LEAF: u8 = 6;
-    pub const DATE: u8 = 7;
-    pub const LINK: u8 = 8;
-    pub const FILTER: u8 = 9;
-    pub const PAGINATION: u8 = 10;
-    pub const FIND_ONE: u8 = 11;
-    pub const COLD_READ: u8 = 12;
-    pub const UNRENDERABLE: u8 = 13;
-    pub const INPUT: u8 = 14;
-    pub const NAMES: [&str; 15] = [
-        "ok",
-        "not-ready",
-        "no-plan",
-        "vars",
-        "non-null",
-        "shape",
-        "leaf",
-        "date",
-        "link",
-        "filter",
-        "pagination",
-        "find-one",
-        "cold-read",
-        "unrenderable",
-        "input",
-    ];
-}
+// ---- documents ------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fb(pub u8);
-type R<T> = Result<T, Fb>;
-
-#[derive(Debug, Clone)]
-enum Var {
-    Absent,
-    Val(Value),
-}
-
-/// GraphQL input coercion of a variable value (built-in scalars and lists of them)
-fn coerce(v: &Value, t: &GqlType) -> Result<Value, ()> {
-    if v.is_null() {
-        return if t.non_null() {
-            Err(())
-        } else {
-            Ok(Value::Null)
-        };
-    }
-    match t {
-        GqlType::List(item, _) => match v {
-            Value::Array(a) => Ok(Value::Array(
-                a.iter()
-                    .map(|x| coerce(x, item))
-                    .collect::<Result<_, _>>()?,
-            )),
-            _ => Ok(Value::Array(vec![coerce(v, item)?])),
-        },
-        GqlType::Named(s, _) => match (s, v) {
-            (Scalar::String, Value::String(_)) => Ok(v.clone()),
-            (Scalar::Id, Value::String(_)) => Ok(v.clone()),
-            (Scalar::Id, Value::Number(n)) => {
-                let x = n.as_f64().ok_or(())?;
-                if x.fract() != 0.0 || !x.is_finite() {
-                    return Err(());
-                }
-                let mut s = Vec::new();
-                json::number_to_string(x, &mut s);
-                Ok(Value::String(String::from_utf8(s).unwrap()))
-            }
-            (Scalar::Int, Value::Number(n)) => {
-                let x = n.as_f64().ok_or(())?;
-                if x.fract() == 0.0 && (-2147483648.0..=2147483647.0).contains(&x) {
-                    Ok(v.clone())
-                } else {
-                    Err(())
-                }
-            }
-            (Scalar::Float, Value::Number(_)) => Ok(v.clone()),
-            (Scalar::Boolean, Value::Bool(_)) => Ok(v.clone()),
-            // (the Date scalar's parseValue is the identity)
-            (Scalar::Date, _) => Ok(v.clone()),
-            _ => Err(()),
-        },
-    }
-}
-
-enum Got<'a> {
-    B(&'a [u8], usize),
-    O(Vec<u8>),
-}
-
-#[derive(Clone, Copy)]
-enum Src<'a> {
-    Root,
-    Node {
-        ty: usize,
-        pos: u32,
+#[derive(Debug)]
+pub enum Sel {
+    Field {
+        node: u32,
+        key: Str,
+        name: Str,
+        sel: Option<u32>,
+        cond: Option<u32>,
     },
-    /// a nested object: its bytes, where its values start, its shape
-    Obj(&'a [u8], usize, u32),
+    Inline {
+        ty: Option<u32>,
+        sel: u32,
+        cond: Option<u32>,
+    },
+    Spread {
+        frag: Option<u32>,
+        cond: Option<u32>,
+    },
 }
 
-enum Item<'p> {
-    Leaf(Scalar),
-    Date(&'p [date::Part]),
-    Obj(&'p Sel),
+/// the fields of a response key on a type (graphql-js' collected field nodes)
+#[derive(Debug)]
+pub struct Group {
+    pub id: u32,
+    pub key: Str,
+    /// the field's index in the parent type (None: `__typename`)
+    pub field: Option<u32>,
+    pub parent: u32,
+    pub nodes: Vec<u32>,
+    /// the selection sets of the field nodes
+    pub subs: Vec<u32>,
 }
 
-enum Cands<'a> {
-    All(u32),
-    Slice(&'a [u32]),
-    Owned(Vec<u32>),
+type Collected = Rc<[Rc<Group>]>;
+
+pub struct Doc {
+    pub id: u32,
+    pub root: u32,
+    pub sels: Vec<Vec<Sel>>,
+    pub frags: Vec<(Option<u32>, u32)>,
+    /// conditions with variables (@skip / @include): evaluated per execution
+    pub conds: u32,
+    groups: RefCell<HashMap<(u32, Vec<u32>), Rc<Group>>>,
+    collected: RefCell<HashMap<(u32, Vec<u32>, Vec<bool>), Collected>>,
+    next_group: Cell<u32>,
 }
 
-impl Cands<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Cands::All(n) => *n as usize,
-            Cands::Slice(s) => s.len(),
-            Cands::Owned(v) => v.len(),
-        }
+fn n(v: &Val) -> Option<u32> {
+    match v {
+        Val::Num(x) if *x >= 0.0 => Some(*x as u32),
+        _ => None,
     }
-    fn at(&self, i: usize) -> u32 {
-        match self {
-            Cands::All(_) => i as u32,
-            Cands::Slice(s) => s[i],
-            Cands::Owned(v) => v[i],
-        }
-    }
 }
 
-pub struct Page<'s> {
-    st: &'s Store,
-    plan: &'s Plan,
-    vars: Vec<Var>,
-    pub out: Vec<u8>,
-    nodes: Vec<u32>,
-    missing: Vec<Vec<u8>>,
-    conns: Vec<usize>,
-    mats: Vec<&'s MatDeps>,
-}
-
-/// the result of one page
-pub struct Done {
-    pub data: Vec<u8>,
-    pub n: Vec<u8>,
-    pub c: Vec<u8>,
-}
-
-impl<'s> Page<'s> {
-    pub fn new(st: &'s Store, plan: &'s Plan) -> Self {
-        Page {
-            st,
-            plan,
-            vars: Vec::new(),
-            out: Vec::new(),
-            nodes: Vec::new(),
-            missing: Vec::new(),
-            conns: Vec::new(),
-            mats: Vec::new(),
-        }
-    }
-
-    fn reset(&mut self) {
-        self.vars.clear();
-        self.out.clear();
-        self.nodes.clear();
-        self.missing.clear();
-        self.conns.clear();
-        self.mats.clear();
-    }
-
-    fn set_vars(&mut self, json: &[u8]) -> R<()> {
-        let v: Value = if json.is_empty() {
-            Value::Object(Default::default())
-        } else {
-            serde_json::from_slice(json).map_err(|_| Fb(reason::INPUT))?
+impl Doc {
+    /// `[root, conds, sels, frags]`: sels are lists of `[0, node, key, name, sel, cond]`,
+    /// `[1, type, sel, cond]` and `[2, frag, cond]` (-1: none); frags `[type, sel]`
+    pub fn decode(id: u32, v: &Val) -> Result<Doc, String> {
+        let l = match v {
+            Val::List(l) if l.len() == 4 => l,
+            _ => return Err("document: bad shape".into()),
         };
-        let obj = v.as_object().ok_or(Fb(reason::INPUT))?;
-        for d in &self.plan.vars {
-            let var = match obj.get(&d.name) {
-                Some(x) => Var::Val(coerce(x, &d.ty).map_err(|_| Fb(reason::VARS))?),
-                None => match &d.default {
-                    Some(x) => Var::Val(coerce(x, &d.ty).map_err(|_| Fb(reason::VARS))?),
-                    None if d.ty.non_null() => return Err(Fb(reason::VARS)),
-                    None => Var::Absent,
-                },
-            };
-            self.vars.push(var);
-        }
-        Ok(())
-    }
-
-    /// Runs the plan with the page's variables (JSON of the declared ones).
-    pub fn run(&mut self, vars_json: &[u8]) -> R<Done> {
-        self.reset();
-        self.set_vars(vars_json)?;
-        let plan = self.plan;
-        self.sel(Src::Root, &plan.root)?;
-        let data = std::mem::take(&mut self.out);
-        let (n, c) = self.deps()?;
-        Ok(Done { data, n, c })
-    }
-
-    /// `serializeDependencies(deps, nodeTypeOf)`, `\n`-joined
-    fn deps(&mut self) -> R<(Vec<u8>, Vec<u8>)> {
-        let st = self.st;
-        let mut big = false;
-        let mut conns = std::mem::take(&mut self.conns);
-        let mut missing: Vec<Vec<u8>> = std::mem::take(&mut self.missing);
-        for m in &self.mats {
-            match m {
-                MatDeps::Small { ords, missing: mi } => {
-                    self.nodes.extend_from_slice(ords);
-                    missing.extend(mi.iter().map(|x| x.to_vec()));
+        let root = n(&l[0]).ok_or("document: no root")?;
+        let conds = n(&l[1]).unwrap_or(0);
+        let mut sels = Vec::new();
+        if let Val::List(ss) = &l[2] {
+            for set in ss.iter() {
+                let mut out = Vec::new();
+                if let Val::List(items) = set {
+                    for it in items.iter() {
+                        let it = match it {
+                            Val::List(it) => it,
+                            _ => return Err("document: bad selection".into()),
+                        };
+                        let at = |i: usize| it.get(i).and_then(n);
+                        out.push(match at(0) {
+                            Some(0) => Sel::Field {
+                                node: at(1).ok_or("document: field")?,
+                                key: it.get(2).and_then(|v| v.as_str()).map(s).ok_or("key")?,
+                                name: it.get(3).and_then(|v| v.as_str()).map(s).ok_or("name")?,
+                                sel: at(4),
+                                cond: at(5),
+                            },
+                            Some(1) => Sel::Inline {
+                                ty: at(1),
+                                sel: at(2).ok_or("document: inline")?,
+                                cond: at(3),
+                            },
+                            _ => Sel::Spread {
+                                frag: at(1),
+                                cond: at(2),
+                            },
+                        });
+                    }
                 }
-                MatDeps::Big { types, missing: mi } => {
-                    big = true;
-                    conns.extend_from_slice(types);
-                    missing.extend(mi.iter().map(|x| x.to_vec()));
+                sels.push(out);
+            }
+        }
+        let mut frags = Vec::new();
+        if let Val::List(fs) = &l[3] {
+            for f in fs.iter() {
+                if let Val::List(f) = f {
+                    frags.push((f.first().and_then(n), f.get(1).and_then(n).unwrap_or(0)));
                 }
             }
         }
-        self.nodes.sort_unstable();
-        self.nodes.dedup();
-        missing.sort_unstable();
-        missing.dedup();
-        let mut n = Vec::new();
-        if !big && self.nodes.len() + missing.len() <= MAX_NODE_DEPENDENCIES {
-            let mut ids: Vec<Vec<u8>> = self.nodes.iter().map(|&o| st.ids.text(o)).collect();
-            ids.append(&mut missing);
-            ids.sort_by(|a, b| json::cmp_utf16(a, b));
-            join(&ids, &mut n)?;
+        if root as usize >= sels.len() {
+            return Err("document: bad root".into());
+        }
+        Ok(Doc {
+            id,
+            root,
+            sels,
+            frags,
+            conds,
+            groups: RefCell::new(HashMap::new()),
+            collected: RefCell::new(HashMap::new()),
+            next_group: Cell::new(0),
+        })
+    }
+
+    fn group(&self, schema: &Schema, ty: u32, key: Str, name: &[u8], nodes: Vec<u32>, subs: Vec<u32>) -> Option<Rc<Group>> {
+        let field = if name == b"__typename" {
+            None
         } else {
-            for &o in &self.nodes {
-                conns.push(st.type_of(o));
-            }
-            missing.sort_by(|a, b| json::cmp_utf16(a, b));
-            join(&missing, &mut n)?;
+            Some(*schema.ty(ty).by_name.get(name)?)
+        };
+        let k = (ty, nodes.clone());
+        if let Some(g) = self.groups.borrow().get(&k) {
+            return Some(g.clone());
         }
-        conns.sort_unstable();
-        conns.dedup();
-        let mut names: Vec<&[u8]> = conns.iter().map(|&t| st.types[t].name.as_bytes()).collect();
-        names.sort_by(|a, b| json::cmp_utf16(a, b));
-        names.dedup();
-        let mut c = Vec::new();
-        for (i, x) in names.iter().enumerate() {
-            if i > 0 {
-                c.push(b'\n');
-            }
-            c.extend_from_slice(x);
+        let id = self.next_group.get();
+        self.next_group.set(id + 1);
+        let g = Rc::new(Group {
+            id,
+            key,
+            field,
+            parent: ty,
+            nodes,
+            subs,
+        });
+        let mut w = Writer::new();
+        w.num(self.id as f64).num(id as f64).num(ty as f64);
+        w.num(field.map(|f| f as f64).unwrap_or(-1.0));
+        w.list(g.nodes.len());
+        for &x in &g.nodes {
+            w.num(x as f64);
         }
-        Ok((n, c))
+        host::call(Op::RegisterGroup, &w.b);
+        self.groups.borrow_mut().insert(k, g.clone());
+        Some(g)
     }
+}
 
-    fn arg(&self, a: &Arg) -> Option<Value> {
-        match a {
-            Arg::Lit(v) => Some(v.clone()),
-            Arg::Var(i) => match &self.vars[*i] {
-                Var::Absent => None,
-                Var::Val(v) => Some(v.clone()),
-            },
-            Arg::List(items) => Some(Value::Array(
-                items
-                    .iter()
-                    .map(|i| self.arg(i).unwrap_or(Value::Null))
-                    .collect(),
-            )),
+// ---- the result tree ------------------------------------------------------------------------
+
+const NONE: u32 = u32::MAX;
+
+#[derive(Debug)]
+enum SV {
+    Pending,
+    Null,
+    /// a serialized leaf (string, number or boolean)
+    Leaf(Val),
+    /// JSON text of a custom scalar (JSON mode)
+    Json(Vec<u8>),
+    /// a key JSON.stringify leaves out
+    Omit,
+    /// a serialized leaf JS holds (object mode)
+    Js(Rc<Handle>),
+    Obj(Vec<(Str, u32)>),
+    List(Vec<u32>),
+}
+
+struct Slot {
+    parent: u32,
+    nullable: bool,
+    nulled: bool,
+    v: SV,
+}
+
+#[derive(Clone)]
+enum PKey {
+    Key(Str),
+    Index(u32),
+}
+
+struct Path {
+    prev: Option<Rc<Path>>,
+    key: PKey,
+    /// the parent type of a field segment
+    typename: Option<u32>,
+}
+
+/// where a value inside a node came from (so JS can hand resolvers the real object)
+struct Prov {
+    node: Rc<NodeRec>,
+    path: Option<Rc<PSeg>>,
+}
+
+struct PSeg {
+    prev: Option<Rc<PSeg>>,
+    key: PKey,
+}
+
+#[derive(Clone)]
+struct Src {
+    v: Val,
+    prov: Option<Rc<Prov>>,
+}
+
+impl Src {
+    fn plain(v: Val) -> Src {
+        Src { v, prov: None }
+    }
+    /// the provenance of `self.v[key]`
+    fn child(&self, key: PKey) -> Option<Rc<Prov>> {
+        match (&self.v, &self.prov) {
+            (Val::Node(n), _) => Some(Rc::new(Prov {
+                node: n.clone(),
+                path: Some(Rc::new(PSeg { prev: None, key })),
+            })),
+            (_, Some(p)) => Some(Rc::new(Prov {
+                node: p.node.clone(),
+                path: Some(Rc::new(PSeg {
+                    prev: p.path.clone(),
+                    key,
+                })),
+            })),
+            _ => None,
         }
     }
+}
 
-    /// a node dependency on an id (getNodeById / getNodesByIds): its ordinal or NONE
-    fn dep(&mut self, id: &[u8]) -> u32 {
-        let o = self.st.ids.lookup(id);
-        if o == NONE {
-            self.missing.push(id.to_vec());
-        } else {
-            self.nodes.push(o);
+#[derive(Clone)]
+struct Ctx {
+    group: Rc<Group>,
+    path: Rc<Path>,
+}
+
+enum Task {
+    /// a resolver's (or list item's) promise: complete its value as `ty`
+    Complete { slot: u32, ty: TypeRef, ctx: Ctx, src_prov: Option<Rc<Prov>> },
+    /// a field blocked on views: resolve it again
+    Retry { slot: u32, ty: TypeRef, ctx: Ctx, src: Src },
+}
+
+enum ErrMsg {
+    Text(String),
+    Js(Rc<Handle>),
+}
+
+struct ErrRec {
+    msg: ErrMsg,
+    path: Rc<Path>,
+    group: u32,
+}
+
+/// what resolving a field gave
+enum Resolved {
+    Value(Src),
+    Promise(u32),
+    Blocked(Request),
+    Error(ErrMsg),
+}
+
+pub struct Exec {
+    pub id: u32,
+    pub doc: Rc<Doc>,
+    pub schema: Rc<Schema>,
+    pub json: bool,
+    /// every resolver in JS, as graphql-js calls it (a query with errors runs again so)
+    pub strict: bool,
+    conds: Vec<bool>,
+    slots: Vec<Slot>,
+    tasks: HashMap<u32, Task>,
+    retries: HashMap<u32, Task>,
+    /// requests to hand to JS after this call
+    pub requests: Vec<Request>,
+    errors: Vec<ErrRec>,
+    deps_nodes: HashSet<Str>,
+    deps_conns: HashSet<Str>,
+    args: HashMap<u32, Val>,
+}
+
+/// the engine state an execution reads
+pub struct Env<'a> {
+    pub store: &'a mut Store,
+    pub q: &'a mut query::Engine,
+}
+
+fn type_name(schema: &Schema, t: u32) -> Str {
+    schema.ty(t).name.clone()
+}
+
+impl Exec {
+    pub fn new(id: u32, doc: Rc<Doc>, schema: Rc<Schema>, json: bool, strict: bool) -> Exec {
+        let mut conds = Vec::new();
+        for i in 0..doc.conds {
+            let mut w = Writer::new();
+            w.num(id as f64).num(i as f64);
+            conds.push(matches!(host::call_val(Op::Cond, &w), Val::Bool(true)));
         }
-        o
-    }
-
-    fn get<'a>(&self, src: &Src<'a>, name: &[u8], slot: Slot) -> R<Got<'a>>
-    where
-        's: 'a,
-    {
-        let st = self.st;
-        match *src {
-            Src::Node { ty, pos } => match slot {
-                Slot::Id => {
-                    let mut v = Vec::with_capacity(40);
-                    val::write_str(&st.ids.text(st.types[ty].base + pos), &mut v);
-                    Ok(Got::O(v))
-                }
-                Slot::Row(k) => {
-                    let row = st.row(ty, pos);
-                    let p = st.field_at(row, k);
-                    let mut q = p;
-                    match val::read(row, &mut q) {
-                        V::Cold => st
-                            .read_cold(ty, pos, k)
-                            .map(Got::O)
-                            .map_err(|_| Fb(reason::COLD_READ)),
-                        V::Unrend => Err(Fb(reason::UNRENDERABLE)),
-                        _ => Ok(Got::B(row, p)),
-                    }
-                }
-                _ => Err(Fb(reason::NO_PLAN)),
-            },
-            Src::Obj(b, start, shape) => {
-                let keys = &st.shapes.list[shape as usize];
-                match keys.iter().position(|k| &**k == name) {
-                    None => Ok(Got::O(val::UNDEF.to_vec())),
-                    Some(i) => {
-                        let mut p = start;
-                        let sl = |s: u32| st.shape_len(s);
-                        for _ in 0..i {
-                            val::skip(b, &mut p, &sl);
-                        }
-                        Ok(Got::B(b, p))
-                    }
-                }
-            }
-            Src::Root => Err(Fb(reason::NO_PLAN)),
-        }
-    }
-
-    fn sel(&mut self, src: Src<'_>, sel: &'s Sel) -> R<()> {
-        self.out.push(b'{');
-        for (i, (key, op)) in sel.iter().enumerate() {
-            if i > 0 {
-                self.out.push(b',');
-            }
-            self.out.extend_from_slice(key);
-            self.out.push(b':');
-            self.op(&src, op)?;
-        }
-        self.out.push(b'}');
-        Ok(())
-    }
-
-    fn op(&mut self, src: &Src<'_>, op: &'s Op) -> R<()> {
-        match op {
-            Op::Typename(name) => {
-                self.out.extend_from_slice(name);
-                Ok(())
-            }
-            Op::Leaf {
-                field,
-                scalar,
-                shape,
-            } => {
-                let g = self.get(src, &field.name, field.slot)?;
-                let (b, p) = match &g {
-                    Got::B(b, p) => (*b, *p),
-                    Got::O(v) => (&v[..], 0),
-                };
-                self.value(b, p, *shape, &Item::Leaf(*scalar))
-            }
-            Op::Date {
-                field,
-                program,
-                shape,
-            } => {
-                let g = self.get(src, &field.name, field.slot)?;
-                let (b, p) = match &g {
-                    Got::B(b, p) => (*b, *p),
-                    Got::O(v) => (&v[..], 0),
-                };
-                self.value(b, p, *shape, &Item::Date(program))
-            }
-            Op::Object { field, sel, shape } => {
-                let g = self.get(src, &field.name, field.slot)?;
-                let (b, p) = match &g {
-                    Got::B(b, p) => (*b, *p),
-                    Got::O(v) => (&v[..], 0),
-                };
-                self.value(b, p, *shape, &Item::Obj(sel))
-            }
-            Op::Link {
-                field,
-                target_ix,
-                sel,
-                shape,
-                ..
-            } => {
-                let g = self.get(src, &field.name, field.slot)?;
-                let (b, p) = match &g {
-                    Got::B(b, p) => (*b, *p),
-                    Got::O(v) => (&v[..], 0),
-                };
-                self.link(b, p, *target_ix, sel, *shape)
-            }
-            Op::FindOne {
-                ty_ix,
-                id,
-                sel,
-                non_null,
-                ..
-            } => {
-                let id = match self.arg(id) {
-                    Some(Value::String(s)) => s,
-                    _ => return Err(Fb(reason::FIND_ONE)),
-                };
-                let st = self.st;
-                let o = st.ids.lookup(id.as_bytes());
-                if o != NONE && st.type_of(o) == *ty_ix {
-                    self.nodes.push(o);
-                    let base = st.types[*ty_ix].base;
-                    self.sel(
-                        Src::Node {
-                            ty: *ty_ix,
-                            pos: o - base,
-                        },
-                        sel,
-                    )
-                } else {
-                    self.conns.push(*ty_ix);
-                    if *non_null {
-                        return Err(Fb(reason::NON_NULL));
-                    }
-                    self.out.extend_from_slice(b"null");
-                    Ok(())
-                }
-            }
-            Op::FindMany {
-                ty_ix,
-                filter,
-                order,
-                skip,
-                limit,
-                sel,
-                ..
-            } => self.find_many(
-                *ty_ix,
-                filter.as_ref(),
-                *order,
-                skip.as_ref(),
-                limit.as_ref(),
-                sel,
-            ),
+        Exec {
+            id,
+            doc,
+            schema,
+            json,
+            strict,
+            conds,
+            slots: vec![Slot {
+                parent: NONE,
+                nullable: true,
+                nulled: false,
+                v: SV::Pending,
+            }],
+            tasks: HashMap::new(),
+            retries: HashMap::new(),
+            requests: Vec::new(),
+            errors: Vec::new(),
+            deps_nodes: HashSet::new(),
+            deps_conns: HashSet::new(),
+            args: HashMap::new(),
         }
     }
 
-    /// a value at b[p] completed by its shape: null, a single item, or a list of items
-    fn value(&mut self, b: &[u8], p: usize, shape: Shape, item: &Item<'s>) -> R<()> {
-        let mut q = p;
-        let v = val::read(b, &mut q);
-        if v.is_nil() {
-            if shape.non_null {
-                return Err(Fb(reason::NON_NULL));
-            }
-            self.out.extend_from_slice(b"null");
-            return Ok(());
-        }
-        match shape.list {
-            None => {
-                if let V::Arr(_) = v {
-                    return Err(Fb(reason::SHAPE));
-                }
-                self.item(b, p, item)
-            }
-            Some(item_nn) => {
-                let V::Arr(n) = v else {
-                    return Err(Fb(reason::SHAPE));
-                };
-                let st = self.st;
-                let sl = |s: u32| st.shape_len(s);
-                self.out.push(b'[');
-                for i in 0..n {
-                    if i > 0 {
-                        self.out.push(b',');
-                    }
-                    let s = q;
-                    let iv = val::read(b, &mut q);
-                    if iv.is_nil() {
-                        if item_nn {
-                            return Err(Fb(reason::NON_NULL));
-                        }
-                        self.out.extend_from_slice(b"null");
-                    } else {
-                        if let V::Arr(_) = iv {
-                            return Err(Fb(reason::SHAPE));
-                        }
-                        self.item(b, s, item)?;
-                    }
-                    q = s;
-                    val::skip(b, &mut q, &sl);
-                }
-                self.out.push(b']');
-                Ok(())
-            }
+    pub fn pending(&self) -> usize {
+        self.tasks.len() + self.retries.len()
+    }
+
+    pub fn start(&mut self, env: &mut Env) {
+        let root = self.doc.root;
+        let q = self.schema.query;
+        self.exec_fields(env, 0, q, &Src::plain(Val::Undef), &[root], None);
+    }
+
+    // ---- field collection ------------------------------------------------------------------
+
+    fn cond(&self, c: Option<u32>) -> bool {
+        match c {
+            Some(i) => self.conds.get(i as usize).copied().unwrap_or(true),
+            None => true,
         }
     }
 
-    /// one non-null, non-list value
-    fn item(&mut self, b: &[u8], p: usize, item: &Item<'s>) -> R<()> {
-        let mut q = p;
-        let v = val::read(b, &mut q);
-        match item {
-            Item::Leaf(s) => self.leaf(v, *s),
-            Item::Date(program) => {
-                let time = match v {
-                    V::Str(s) => match date::parse_canonical(s) {
-                        Some(t) if !t.is_nan() => t,
-                        _ => return Err(Fb(reason::DATE)),
-                    },
-                    V::Date(ms) => ms,
-                    _ => return Err(Fb(reason::DATE)),
-                };
-                let mut tmp = Vec::with_capacity(32);
-                if !date::run(program, time, &mut tmp) {
-                    return Err(Fb(reason::DATE));
-                }
-                json::escape_str(&tmp, &mut self.out);
-                Ok(())
-            }
-            Item::Obj(sel) => match v {
-                V::Obj(shape) => self.sel(Src::Obj(b, q, shape), sel),
-                _ => Err(Fb(reason::SHAPE)),
-            },
+    fn condition_matches(&self, cond: Option<u32>, ty: u32) -> bool {
+        match cond {
+            None => true,
+            Some(c) => c == ty || (self.schema.ty(c).is_abstract() && self.schema.is_possible(c, ty)),
         }
     }
 
-    /// execute.ts `serializer` (the identity cases) and the built-in scalars' serialize
-    fn leaf(&mut self, v: V, s: Scalar) -> R<()> {
-        let out = &mut self.out;
-        let bad = Err(Fb(reason::LEAF));
-        match (s, v) {
-            (Scalar::String | Scalar::Id | Scalar::Date, V::Str(x)) => json::escape_str(x, out),
-            (Scalar::String, V::Bool(x)) => {
-                out.extend_from_slice(if x { b"\"true\"" } else { b"\"false\"" })
-            }
-            (Scalar::String | Scalar::Date, V::Num(x)) if x.is_finite() => {
-                json::number_string(x, out)
-            }
-            (Scalar::Id, V::Num(x)) if x.is_finite() && x.fract() == 0.0 => {
-                json::number_string(x, out)
-            }
-            (Scalar::Int, V::Num(x))
-                if x.fract() == 0.0 && (-2147483648.0..=2147483647.0).contains(&x) =>
-            {
-                json::push_int(x as i64, out)
-            }
-            (Scalar::Float, V::Num(x)) if x.is_finite() => json::number_to_string(x, out),
-            (Scalar::Int | Scalar::Float, V::Bool(x)) => out.push(if x { b'1' } else { b'0' }),
-            (Scalar::Boolean, V::Bool(x)) => {
-                out.extend_from_slice(if x { b"true" } else { b"false" })
-            }
-            (Scalar::Date, V::Date(ms)) => {
-                if !date::iso_string(ms, out) {
-                    return bad;
-                }
-            }
-            _ => return bad,
-        }
-        Ok(())
-    }
-
-    fn link(&mut self, b: &[u8], p: usize, target: usize, sel: &'s Sel, shape: Shape) -> R<()> {
-        let st = self.st;
-        let mut q = p;
-        let v = val::read(b, &mut q);
-        if v.is_nil() {
-            if shape.non_null {
-                return Err(Fb(reason::NON_NULL));
-            }
-            self.out.extend_from_slice(b"null");
-            return Ok(());
-        }
-        match shape.list {
-            None => {
-                let V::Str(id) = v else {
-                    return Err(Fb(reason::LINK));
-                };
-                let o = if id.is_empty() { NONE } else { self.dep(id) };
-                if o != NONE && st.type_of(o) == target {
-                    self.sel(
-                        Src::Node {
-                            ty: target,
-                            pos: o - st.types[target].base,
-                        },
-                        sel,
-                    )
-                } else if shape.non_null {
-                    Err(Fb(reason::NON_NULL))
-                } else {
-                    self.out.extend_from_slice(b"null");
-                    Ok(())
-                }
-            }
-            Some(_) => {
-                let V::Arr(n) = v else {
-                    return Err(Fb(reason::LINK));
-                };
-                self.out.push(b'[');
-                let mut first = true;
-                for _ in 0..n {
-                    let V::Str(id) = val::read(b, &mut q) else {
-                        return Err(Fb(reason::LINK));
-                    };
-                    if id.is_empty() {
+    fn collect_into(
+        &self,
+        ty: u32,
+        set: u32,
+        fields: &mut Vec<(Str, Str, Vec<u32>, Vec<u32>)>,
+        visited: &mut HashSet<u32>,
+    ) {
+        let doc = self.doc.clone();
+        let sels = match doc.sels.get(set as usize) {
+            Some(s) => s,
+            None => return,
+        };
+        for sel in sels {
+            match sel {
+                Sel::Field {
+                    node,
+                    key,
+                    name,
+                    sel,
+                    cond,
+                } => {
+                    if !self.cond(*cond) {
                         continue;
                     }
-                    let o = self.dep(id);
-                    if o != NONE && st.type_of(o) == target {
-                        if !first {
-                            self.out.push(b',');
+                    match fields.iter_mut().find(|f| f.0 == *key) {
+                        Some(f) => {
+                            f.2.push(*node);
+                            if let Some(s) = sel {
+                                f.3.push(*s);
+                            }
                         }
-                        first = false;
-                        self.sel(
-                            Src::Node {
-                                ty: target,
-                                pos: o - st.types[target].base,
-                            },
-                            sel,
-                        )?;
+                        None => fields.push((
+                            key.clone(),
+                            name.clone(),
+                            vec![*node],
+                            sel.iter().copied().collect(),
+                        )),
                     }
                 }
-                self.out.push(b']');
-                Ok(())
-            }
-        }
-    }
-
-    fn filter_keys(v: Option<Value>, op: FilterOp) -> R<Vec<Key>> {
-        let key = |x: &Value| -> R<Key> {
-            match x {
-                Value::String(s) => Ok(Key::Str(s.as_bytes().into())),
-                Value::Number(n) => {
-                    Key::num(n.as_f64().ok_or(Fb(reason::FILTER))?).ok_or(Fb(reason::FILTER))
+                Sel::Inline { ty: c, sel, cond } => {
+                    if !self.cond(*cond) || !self.condition_matches(*c, ty) {
+                        continue;
+                    }
+                    self.collect_into(ty, *sel, fields, visited);
                 }
-                Value::Bool(b) => Ok(Key::Bool(*b)),
-                _ => Err(Fb(reason::FILTER)),
-            }
-        };
-        let v = v.ok_or(Fb(reason::FILTER))?;
-        match (op, &v) {
-            (FilterOp::Eq, _) => Ok(vec![key(&v)?]),
-            (FilterOp::In, Value::Array(a)) => a.iter().map(key).collect(),
-            (FilterOp::In, _) => Ok(vec![key(&v)?]),
-        }
-    }
-
-    fn pagination(&self, a: Option<&Arg>) -> R<Option<usize>> {
-        let Some(a) = a else { return Ok(None) };
-        match self.arg(a) {
-            None => Ok(None),
-            Some(Value::Number(n)) => {
-                let x = n.as_f64().ok_or(Fb(reason::PAGINATION))?;
-                if x.fract() == 0.0 && x >= 0.0 && x <= 2147483647.0 {
-                    Ok(Some(x as usize))
-                } else {
-                    Err(Fb(reason::PAGINATION))
+                Sel::Spread { frag, cond } => {
+                    let f = match frag {
+                        Some(f) => *f,
+                        None => continue,
+                    };
+                    if visited.contains(&f) || !self.cond(*cond) {
+                        continue;
+                    }
+                    visited.insert(f);
+                    let (c, sel) = match doc.frags.get(f as usize) {
+                        Some(x) => *x,
+                        None => continue,
+                    };
+                    if !self.condition_matches(c, ty) {
+                        continue;
+                    }
+                    self.collect_into(ty, sel, fields, visited);
                 }
             }
-            Some(_) => Err(Fb(reason::PAGINATION)),
         }
     }
 
-    fn find_many(
+    fn collect(&self, ty: u32, sets: &[u32]) -> Collected {
+        let key = (ty, sets.to_vec(), self.conds.clone());
+        if let Some(c) = self.doc.collected.borrow().get(&key) {
+            return c.clone();
+        }
+        let mut fields = Vec::new();
+        let mut visited = HashSet::new();
+        for &set in sets {
+            self.collect_into(ty, set, &mut fields, &mut visited);
+        }
+        let groups: Collected = fields
+            .into_iter()
+            .filter_map(|(key, name, nodes, subs)| {
+                self.doc.group(&self.schema, ty, key, &name, nodes, subs)
+            })
+            .collect();
+        let mut c = self.doc.collected.borrow_mut();
+        if c.len() > 10_000 {
+            c.clear();
+        }
+        c.insert(key, groups.clone());
+        groups
+    }
+
+    // ---- slots -----------------------------------------------------------------------------
+
+    fn new_slot(&mut self, parent: u32, nullable: bool) -> u32 {
+        self.slots.push(Slot {
+            parent,
+            nullable,
+            nulled: false,
+            v: SV::Pending,
+        });
+        (self.slots.len() - 1) as u32
+    }
+
+    fn set(&mut self, slot: u32, v: SV) {
+        self.slots[slot as usize].v = v;
+    }
+
+    /// whether the slot or one of its parents was nulled by an error
+    fn dead(&self, mut slot: u32) -> bool {
+        while slot != NONE {
+            let s = &self.slots[slot as usize];
+            if s.nulled {
+                return true;
+            }
+            slot = s.parent;
+        }
+        false
+    }
+
+    /// records a field error and propagates null up to the nearest nullable slot
+    fn fail(&mut self, slot: u32, msg: ErrMsg, ctx: &Ctx) {
+        self.errors.push(ErrRec {
+            msg,
+            path: ctx.path.clone(),
+            group: ctx.group.id,
+        });
+        let mut s = slot;
+        while s != NONE {
+            let sl = &mut self.slots[s as usize];
+            sl.v = SV::Null;
+            sl.nulled = true;
+            if sl.nullable {
+                break;
+            }
+            s = sl.parent;
+        }
+    }
+
+    // ---- execution -------------------------------------------------------------------------
+
+    fn exec_fields(
         &mut self,
-        ty: usize,
-        filter: Option<&Filter>,
-        order: Option<usize>,
-        skip: Option<&Arg>,
-        limit: Option<&Arg>,
-        sel: &'s [(Box<[u8]>, ConnSel)],
-    ) -> R<()> {
-        let st = self.st;
-        self.conns.push(ty);
-        let count = st.types[ty].count;
-        let cands: Cands = match filter {
-            None => match order {
-                Some(o) => Cands::Slice(&st.index.orders[o].order),
-                None => Cands::All(count),
-            },
-            Some(Filter::Own {
-                op, value, index, ..
-            }) => {
-                let keys = Self::filter_keys(self.arg(value), *op)?;
-                let post = &st.index.postings[*index];
-                let lists: Vec<&[u32]> = keys.iter().map(|k| post.get(k)).collect();
-                if lists.len() == 1 {
-                    Cands::Slice(lists[0])
-                } else {
-                    let mut all: Vec<u32> = lists.concat();
-                    match order {
-                        Some(o) => {
-                            let rank = &st.index.orders[o].rank;
-                            all.sort_unstable_by_key(|&p| rank[p as usize]);
-                        }
-                        None => all.sort_unstable(),
-                    }
-                    all.dedup();
-                    Cands::Owned(all)
+        env: &mut Env,
+        slot: u32,
+        ty: u32,
+        src: &Src,
+        sets: &[u32],
+        path: Option<Rc<Path>>,
+    ) {
+        let groups = self.collect(ty, sets);
+        self.set(slot, SV::Obj(Vec::with_capacity(groups.len())));
+        for g in groups.iter() {
+            let nullable = match g.field {
+                None => false,
+                Some(f) => !self.schema.ty(ty).fields[f as usize].ty.is_non_null(),
+            };
+            let child = self.new_slot(slot, nullable);
+            if let SV::Obj(v) = &mut self.slots[slot as usize].v {
+                v.push((g.key.clone(), child));
+            }
+            self.exec_field(env, child, ty, src, g, path.clone());
+            if self.dead(slot) {
+                break;
+            }
+        }
+    }
+
+    fn exec_field(
+        &mut self,
+        env: &mut Env,
+        slot: u32,
+        ty: u32,
+        src: &Src,
+        g: &Rc<Group>,
+        path: Option<Rc<Path>>,
+    ) {
+        let fi = match g.field {
+            None => {
+                let name = type_name(&self.schema, ty);
+                self.set(slot, SV::Leaf(Val::Str(name)));
+                return;
+            }
+            Some(f) => f,
+        };
+        let ctx = Ctx {
+            group: g.clone(),
+            path: Rc::new(Path {
+                prev: path,
+                key: PKey::Key(g.key.clone()),
+                typename: Some(ty),
+            }),
+        };
+        let schema = self.schema.clone();
+        let fty = schema.ty(ty).fields[fi as usize].ty.clone();
+        let r = self.resolve(env, ty, fi, src, &ctx);
+        self.handle_resolved(env, slot, fty, ctx, src, r);
+    }
+
+    fn handle_resolved(&mut self, env: &mut Env, slot: u32, fty: TypeRef, ctx: Ctx, src: &Src, r: Resolved) {
+        match r {
+            Resolved::Value(v) => {
+                self.complete(env, slot, &fty, v, &ctx);
+            }
+            Resolved::Promise(h) => {
+                self.tasks.insert(
+                    h,
+                    Task::Complete {
+                        slot,
+                        ty: fty,
+                        ctx,
+                        src_prov: None,
+                    },
+                );
+            }
+            Resolved::Blocked(req) => {
+                self.retries.insert(
+                    req.id,
+                    Task::Retry {
+                        slot,
+                        ty: fty,
+                        ctx,
+                        src: src.clone(),
+                    },
+                );
+                self.requests.push(req);
+            }
+            Resolved::Error(e) => self.fail(slot, e, &ctx),
+        }
+    }
+
+    /// a promise settled: complete its slot
+    pub fn resume(&mut self, env: &mut Env, promise: u32, ok: bool, v: Val) {
+        let task = match self.tasks.remove(&promise) {
+            Some(t) => t,
+            None => return,
+        };
+        if let Task::Complete { slot, ty, ctx, src_prov } = task {
+            if !ok {
+                let msg = match v {
+                    Val::Js(h) | Val::Error(h) => ErrMsg::Js(h),
+                    _ => ErrMsg::Text("Unexpected error value".into()),
+                };
+                self.fail(slot, msg, &ctx);
+                return;
+            }
+            let v = match v {
+                Val::Error(h) => {
+                    self.fail(slot, ErrMsg::Js(h), &ctx);
+                    return;
+                }
+                v => v,
+            };
+            self.complete(env, slot, &ty, Src { v, prov: src_prov }, &ctx);
+        }
+    }
+
+    /// views a blocked field waited for are there: resolve it again
+    pub fn retry(&mut self, env: &mut Env, req: u32) {
+        let task = match self.retries.remove(&req) {
+            Some(t) => t,
+            None => return,
+        };
+        if let Task::Retry { slot, ty, ctx, src } = task {
+            let parent = ctx.group.parent;
+            let fi = match ctx.group.field {
+                Some(f) => f,
+                None => return,
+            };
+            let r = self.resolve(env, parent, fi, &src, &ctx);
+            self.handle_resolved(env, slot, ty, ctx, &src, r);
+        }
+    }
+
+    // ---- resolvers -------------------------------------------------------------------------
+
+    fn write_path(w: &mut Writer, path: &Rc<Path>, schema: &Schema) {
+        let mut segs = Vec::new();
+        let mut p = Some(path.clone());
+        while let Some(x) = p {
+            segs.push(x.clone());
+            p = x.prev.clone();
+        }
+        w.list(segs.len() * 2);
+        for x in segs.iter().rev() {
+            match &x.key {
+                PKey::Key(k) => w.str(k),
+                PKey::Index(i) => w.num(*i as f64),
+            };
+            match x.typename {
+                Some(t) => w.str(&schema.ty(t).name),
+                None => w.tag(gv::UNDEF),
+            };
+        }
+    }
+
+    fn write_src(w: &mut Writer, src: &Src) {
+        match (&src.v, &src.prov) {
+            (Val::Node(_), _) | (Val::Js(_), _) => w.val(&src.v),
+            (v, Some(p)) if v.is_object_like() => {
+                w.tag(gv::SUB).str(&p.node.id);
+                let mut segs = Vec::new();
+                let mut s = p.path.clone();
+                while let Some(x) = s {
+                    segs.push(x.key.clone());
+                    s = x.prev.clone();
+                }
+                w.u32(segs.len() as u32);
+                for k in segs.iter().rev() {
+                    match k {
+                        PKey::Key(k) => w.str(k),
+                        PKey::Index(i) => w.num(*i as f64),
+                    };
                 }
             }
-            Some(Filter::Link { value, index, .. }) => {
-                let id = match self.arg(value) {
-                    Some(Value::String(s)) => s,
-                    _ => return Err(Fb(reason::FILTER)),
-                };
-                let refs = &st.index.refs[*index];
-                self.mats.push(&refs.mat);
-                Cands::Slice(refs.get(st, id.as_bytes()))
-            }
+            (v, _) => w.val(v),
+        }
+    }
+
+    /// a JS resolver's (or JS value's) answer
+    fn js_answer(&mut self, out: Vec<u8>) -> Resolved {
+        let mut r = Reader::new(&out);
+        match r.val(&mut env_intern()) {
+            Ok(Val::Promise(p)) => Resolved::Promise(p),
+            Ok(Val::Error(h)) => Resolved::Error(ErrMsg::Js(h)),
+            Ok(v) => Resolved::Value(Src::plain(v)),
+            Err(_) => Resolved::Error(ErrMsg::Text("goatly engine: a bad answer from JS".into())),
+        }
+    }
+
+    fn call_js(&mut self, op: Op, ctx: &Ctx, src: &Src) -> Resolved {
+        let mut w = Writer::new();
+        w.num(self.id as f64).num(ctx.group.id as f64);
+        Self::write_src(&mut w, src);
+        Self::write_path(&mut w, &ctx.path, &self.schema);
+        let out = host::call(op, &w.b);
+        self.js_answer(out)
+    }
+
+    fn args(&mut self, g: &Group) -> Val {
+        if let Some(a) = self.args.get(&g.id) {
+            return a.clone();
+        }
+        let mut w = Writer::new();
+        w.num(self.id as f64).num(g.id as f64);
+        let a = host::call_val(Op::Args, &w);
+        self.args.insert(g.id, a.clone());
+        a
+    }
+
+    /// reports a read of SitePage nodes (types including SitePage, or a `SitePage …` id) before it
+    fn reading(&mut self, env: &mut Env, what: &Val) {
+        let report = match what {
+            Val::Str(id) => id.starts_with(b"SitePage "),
+            Val::List(types) => types.iter().any(|t| t.as_str() == Some(b"SitePage")),
+            _ => false,
         };
-        let total = cands.len();
-        let skip_n = self.pagination(skip)?.unwrap_or(0).min(total);
-        let end = match self.pagination(limit)? {
-            Some(l) => skip_n.saturating_add(l).min(total),
-            None => total,
-        };
-        self.out.push(b'{');
-        for (i, (key, c)) in sel.iter().enumerate() {
-            if i > 0 {
-                self.out.push(b',');
+        if !report {
+            return;
+        }
+        let mut w = Writer::new();
+        w.val(what);
+        if let Val::Num(tick) = host::call_val(Op::Reading, &w) {
+            env.store.enter(tick);
+        }
+    }
+
+    fn reading_types(&mut self, env: &mut Env, types: &[Str]) {
+        if types.iter().any(|t| &t[..] == b"SitePage") {
+            let v = Val::List(types.iter().map(|t| Val::Str(t.clone())).collect());
+            self.reading(env, &v);
+        }
+    }
+
+    fn add_node(&mut self, id: &Val) {
+        if let Val::Str(s) = id {
+            if !s.is_empty() {
+                self.deps_nodes.insert(s.clone());
             }
-            self.out.extend_from_slice(key);
-            self.out.push(b':');
-            match c {
-                ConnSel::TotalCount => json::push_int(total as i64, &mut self.out),
-                ConnSel::Typename(n) => self.out.extend_from_slice(n),
-                ConnSel::Nodes(s) => {
-                    self.out.push(b'[');
-                    for k in skip_n..end {
-                        if k > skip_n {
-                            self.out.push(b',');
-                        }
-                        self.sel(
-                            Src::Node {
-                                ty,
-                                pos: cands.at(k),
-                            },
-                            s,
-                        )?;
+        }
+    }
+
+    fn add_deps(&mut self, d: &Option<Rc<Deps>>) {
+        if let Some(d) = d {
+            for n in &d.nodes {
+                self.deps_nodes.insert(n.clone());
+            }
+            for c in &d.conns {
+                self.deps_conns.insert(c.clone());
+            }
+        }
+    }
+
+    /// `getNodeById({ id, type })`
+    fn node_by_id(&mut self, env: &mut Env, id: &Val, types: Option<&[Str]>) -> Val {
+        if !jsv::truthy(id) {
+            return Val::Null;
+        }
+        self.add_node(id);
+        self.reading(env, id);
+        let node = match id {
+            Val::Str(s) => env.store.node(s),
+            _ => None,
+        };
+        match node {
+            Some(n) if types.is_none_or(|t| t.contains(&n.ty)) => Val::Node(n),
+            _ => Val::Null,
+        }
+    }
+
+    /// `getNodesByIds({ ids, type })`
+    fn nodes_by_ids(&mut self, env: &mut Env, ids: &Val, types: Option<&[Str]>) -> Vec<Rc<NodeRec>> {
+        let ids = match ids {
+            Val::List(l) => l.clone(),
+            _ => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        for id in ids.iter() {
+            self.add_node(id);
+            self.reading(env, id);
+            if let Val::Str(s) = id {
+                if let Some(n) = env.store.node(s) {
+                    if types.is_none_or(|t| t.contains(&n.ty)) {
+                        out.push(n);
                     }
-                    self.out.push(b']');
                 }
             }
         }
-        self.out.push(b'}');
-        Ok(())
+        out
+    }
+
+    fn run_query(&mut self, env: &mut Env, q: &Query) -> Result<query::Found, Request> {
+        match env.q.run(env.store, &self.schema, q) {
+            Outcome::Found(f) => Ok(f),
+            Outcome::Blocked(r) => Err(r),
+        }
+    }
+
+    fn resolve(&mut self, env: &mut Env, ty: u32, fi: u32, src: &Src, ctx: &Ctx) -> Resolved {
+        let schema = self.schema.clone();
+        let field = &schema.ty(ty).fields[fi as usize];
+        // (goatly's own resolvers run here on values held here; on JS values JS runs them)
+        if matches!(src.v, Val::Js(_)) || (self.strict && field.r.has_js()) {
+            return match field.r {
+                Resolver::Prop => self.call_js(Op::Get, ctx, src),
+                _ => self.call_js(Op::Resolve, ctx, src),
+            };
+        }
+        match &field.r {
+            Resolver::Prop => {
+                let key = PKey::Key(field.name.clone());
+                let v = crate::val::get_own(&src.v, &field.name).unwrap_or(Val::Undef);
+                let prov = if v.is_object_like() && !matches!(v, Val::Node(_)) {
+                    src.child(key)
+                } else {
+                    None
+                };
+                Resolved::Value(Src { v, prov })
+            }
+            Resolver::Js => self.call_js(Op::Resolve, ctx, src),
+            Resolver::FindOne { ty: qt, types } => {
+                let args = self.args(&ctx.group);
+                let filter = match &args {
+                    Val::Obj(o) if !o.keys.is_empty() => args.clone(),
+                    _ => Val::Undef,
+                };
+                self.reading_types(env, types);
+                let q = Query {
+                    ty: qt.clone(),
+                    types: types.clone(),
+                    filter,
+                    sort: Val::Undef,
+                    first_only: true,
+                };
+                match self.run_query(env, &q) {
+                    Err(r) => Resolved::Blocked(r),
+                    Ok(f) => {
+                        self.add_deps(&f.deps);
+                        let node = f.nodes.first().cloned();
+                        match &node {
+                            Some(n) if !f.sorted => {
+                                self.deps_nodes.insert(n.id.clone());
+                            }
+                            _ => {
+                                for t in types.iter() {
+                                    self.deps_conns.insert(t.clone());
+                                }
+                            }
+                        }
+                        Resolved::Value(Src::plain(node.map(Val::Node).unwrap_or(Val::Null)))
+                    }
+                }
+            }
+            Resolver::FindMany { ty: qt, types } => {
+                let args = self.args(&ctx.group);
+                let get = |k: &[u8]| query::prop(&args, k);
+                self.reading_types(env, types);
+                let q = Query {
+                    ty: qt.clone(),
+                    types: types.clone(),
+                    filter: get(b"filter"),
+                    sort: get(b"sort"),
+                    first_only: false,
+                };
+                match self.run_query(env, &q) {
+                    Err(r) => Resolved::Blocked(r),
+                    Ok(f) => {
+                        self.add_deps(&f.deps);
+                        for t in types.iter() {
+                            self.deps_conns.insert(t.clone());
+                        }
+                        let skip = match get(b"skip") {
+                            Val::Num(x) => x,
+                            _ => 0.0,
+                        };
+                        let limit = get(b"limit");
+                        let items = paginate_slice(&f.nodes, skip, &limit);
+                        Resolved::Value(Src::plain(Val::Conn(Rc::new(Conn {
+                            items: items.into(),
+                            total: f.nodes.len(),
+                            skip,
+                            limit,
+                            group: None,
+                        }))))
+                    }
+                }
+            }
+            Resolver::Link { types } => {
+                let v = crate::val::get_own(&src.v, &field.name).unwrap_or(Val::Undef);
+                if v.is_nil() {
+                    return Resolved::Value(Src::plain(Val::Null));
+                }
+                let out = match &v {
+                    Val::List(_) => Val::List(
+                        self.nodes_by_ids(env, &v, Some(types))
+                            .into_iter()
+                            .map(Val::Node)
+                            .collect(),
+                    ),
+                    _ => self.node_by_id(env, &v, Some(types)),
+                };
+                Resolved::Value(Src::plain(out))
+            }
+            Resolver::Parent => {
+                let p = query::prop(&src.v, b"parent");
+                let out = if jsv::truthy(&p) {
+                    self.node_by_id(env, &p, None)
+                } else {
+                    Val::Null
+                };
+                Resolved::Value(Src::plain(out))
+            }
+            Resolver::Children => {
+                let c = match query::prop(&src.v, b"children") {
+                    v if v.is_nil() => Val::List(Rc::from(Vec::new())),
+                    v => v,
+                };
+                let out = self.nodes_by_ids(env, &c, None);
+                Resolved::Value(Src::plain(Val::List(out.into_iter().map(Val::Node).collect())))
+            }
+            Resolver::Child { types } => {
+                let c = query::prop(&src.v, b"children");
+                let out = self.nodes_by_ids(env, &c, Some(types));
+                Resolved::Value(Src::plain(
+                    out.into_iter().next().map(Val::Node).unwrap_or(Val::Null),
+                ))
+            }
+            Resolver::ChildrenOf { types } => {
+                let c = query::prop(&src.v, b"children");
+                let out = self.nodes_by_ids(env, &c, Some(types));
+                Resolved::Value(Src::plain(Val::List(out.into_iter().map(Val::Node).collect())))
+            }
+            Resolver::Agg(op) => match &src.v {
+                Val::Conn(c) => {
+                    let c = c.clone();
+                    match self.aggregate(env, *op, &c, ctx) {
+                        Some(v) => Resolved::Value(Src::plain(v)),
+                        None => self.call_js(Op::Resolve, ctx, src),
+                    }
+                }
+                _ => self.call_js(Op::Resolve, ctx, src),
+            },
+        }
+    }
+
+    /// `distinct` / `max` / `min` / `sum` / `group` (None: a path with resolvers, JS runs it)
+    fn aggregate(&mut self, env: &mut Env, op: Agg, c: &Rc<Conn>, ctx: &Ctx) -> Option<Val> {
+        let args = self.args(&ctx.group);
+        let path = query::selector_path(&query::prop(&args, b"field"));
+        let schema = self.schema.clone();
+        // (the values must be the nodes' own: a resolver on the path runs in JS)
+        let mut tree = query::Tree::default();
+        tree.add_path(&path);
+        for n in c.items.iter() {
+            if let Some(t) = schema.type_named(&n.ty) {
+                if query::tree_needs_resolve(&schema, &tree, t, &mut HashSet::new()) {
+                    return None;
+                }
+            }
+        }
+        let _ = env;
+        let values = |n: &Rc<NodeRec>| query::value_at(&Val::Node(n.clone()), &path);
+        let flat = |v: Val, deep: bool, out: &mut Vec<Val>| {
+            fn rec(v: Val, deep: bool, out: &mut Vec<Val>, top: bool) {
+                match v {
+                    Val::List(l) if top || deep => {
+                        for x in l.iter() {
+                            rec(x.clone(), deep, out, false);
+                        }
+                    }
+                    v => out.push(v),
+                }
+            }
+            rec(v, deep, out, true)
+        };
+        let key_string = |v: &Val| -> Vec<u8> {
+            let mut b = Vec::new();
+            match v {
+                Val::Date(t) => jsv::iso(*t, &mut b),
+                v => jsv::to_string(v, &mut b),
+            }
+            b
+        };
+        match op {
+            Agg::Distinct => {
+                let mut set: Vec<Vec<u8>> = Vec::new();
+                let mut seen = HashSet::new();
+                for n in c.items.iter() {
+                    let mut vs = Vec::new();
+                    flat(values(n), true, &mut vs);
+                    for v in vs {
+                        if v.is_nil() {
+                            continue;
+                        }
+                        let k = key_string(&v);
+                        if seen.insert(k.clone()) {
+                            set.push(k);
+                        }
+                    }
+                }
+                set.sort_by(|a, b| crate::json::cmp_utf16(a, b));
+                Some(Val::List(set.into_iter().map(|k| Val::Str(k.into())).collect()))
+            }
+            Agg::Max | Agg::Min | Agg::Sum => {
+                let mut nums = Vec::new();
+                for n in c.items.iter() {
+                    let mut vs = Vec::new();
+                    flat(values(n), false, &mut vs);
+                    for x in vs {
+                        let v = match x {
+                            Val::Num(v) => v,
+                            ref x => jsv::to_number(x),
+                        };
+                        if !x.is_nil() && !v.is_nan() {
+                            nums.push(v);
+                        }
+                    }
+                }
+                if nums.is_empty() {
+                    return Some(Val::Null);
+                }
+                Some(Val::Num(match op {
+                    Agg::Max => nums.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
+                        if b > a || (b == 0.0 && a == 0.0 && a.is_sign_negative()) {
+                            b
+                        } else {
+                            a
+                        }
+                    }),
+                    Agg::Min => nums.iter().copied().fold(f64::INFINITY, |a, b| {
+                        if b < a || (b == 0.0 && a == 0.0 && b.is_sign_negative()) {
+                            b
+                        } else {
+                            a
+                        }
+                    }),
+                    _ => nums.iter().fold(0.0, |a, b| a + b),
+                }))
+            }
+            Agg::Group => {
+                let mut groups: Vec<(Vec<u8>, Vec<Rc<NodeRec>>)> = Vec::new();
+                let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
+                for n in c.items.iter() {
+                    let mut vs = Vec::new();
+                    flat(values(n), true, &mut vs);
+                    for v in query::dedup(vs) {
+                        if v.is_nil() {
+                            continue;
+                        }
+                        let k = key_string(&v);
+                        let i = *at.entry(k.clone()).or_insert_with(|| {
+                            groups.push((k, Vec::new()));
+                            groups.len() - 1
+                        });
+                        groups[i].1.push(n.clone());
+                    }
+                }
+                groups.sort_by(|a, b| crate::json::cmp_utf16(&a.0, &b.0));
+                let skip = match query::prop(&args, b"skip") {
+                    Val::Num(x) => x,
+                    _ => 0.0,
+                };
+                let limit = query::prop(&args, b"limit");
+                let mut field = Vec::new();
+                for (i, p) in path.iter().enumerate() {
+                    if i > 0 {
+                        field.push(b'.');
+                    }
+                    field.extend_from_slice(p);
+                }
+                let field: Str = field.into();
+                Some(Val::List(
+                    groups
+                        .into_iter()
+                        .map(|(k, nodes)| {
+                            Val::Conn(Rc::new(Conn {
+                                items: paginate_slice(&nodes, skip, &limit).into(),
+                                total: nodes.len(),
+                                skip,
+                                limit: limit.clone(),
+                                group: Some((field.clone(), k.into())),
+                            }))
+                        })
+                        .collect(),
+                ))
+            }
+        }
+    }
+
+    // ---- completion ------------------------------------------------------------------------
+
+    fn field_label(&self, ctx: &Ctx) -> String {
+        let g = &ctx.group;
+        let pt = self.schema.ty(g.parent);
+        let fname = g
+            .field
+            .map(|f| String::from_utf8_lossy(&pt.fields[f as usize].name).into_owned())
+            .unwrap_or_else(|| "__typename".into());
+        format!("{}.{}", String::from_utf8_lossy(&pt.name), fname)
+    }
+
+    /// completes `src` as `ty` into `slot` (false: an error was recorded)
+    fn complete(&mut self, env: &mut Env, slot: u32, ty: &TypeRef, src: Src, ctx: &Ctx) -> bool {
+        if let Val::Error(h) = &src.v {
+            self.fail(slot, ErrMsg::Js(h.clone()), ctx);
+            return false;
+        }
+        match ty {
+            TypeRef::NonNull(inner) => {
+                let inner = inner.clone();
+                if !self.complete(env, slot, &inner, src, ctx) {
+                    return false;
+                }
+                if matches!(self.slots[slot as usize].v, SV::Null) {
+                    let m = format!(
+                        "Cannot return null for non-nullable field {}.",
+                        self.field_label(ctx)
+                    );
+                    self.fail(slot, ErrMsg::Text(m), ctx);
+                    return false;
+                }
+                true
+            }
+            _ if src.v.is_nil() => {
+                self.set(slot, SV::Null);
+                true
+            }
+            TypeRef::List(item) => {
+                // (a JS iterable: read item by item, each completed as it is read)
+                if let Val::Js(_) = &src.v {
+                    let mut w = Writer::new();
+                    w.val(&src.v);
+                    let iter = host::call_val(Op::Items, &w);
+                    if let Val::Js(_) = iter {
+                        let item: TypeRef = (**item).clone();
+                        return self.complete_iter(env, slot, &item, iter, ctx);
+                    }
+                    let m = format!(
+                        "Expected Iterable, but did not find one for field \"{}\".",
+                        self.field_label(ctx)
+                    );
+                    self.fail(slot, ErrMsg::Text(m), ctx);
+                    return false;
+                }
+                let items = match &src.v {
+                    Val::List(l) => l.clone(),
+                    _ => {
+                        let m = format!(
+                            "Expected Iterable, but did not find one for field \"{}\".",
+                            self.field_label(ctx)
+                        );
+                        self.fail(slot, ErrMsg::Text(m), ctx);
+                        return false;
+                    }
+                };
+                let item: TypeRef = (**item).clone();
+                let nullable = !item.is_non_null();
+                self.set(slot, SV::List(Vec::with_capacity(items.len())));
+                for (i, it) in items.iter().enumerate() {
+                    self.complete_item(env, slot, &item, nullable, i, it.clone(), &src, ctx);
+                    if self.dead(slot) {
+                        return false;
+                    }
+                }
+                true
+            }
+            TypeRef::Named(t) => {
+                let t = *t;
+                let kind = self.schema.ty(t).kind;
+                match kind {
+                    Kind::Scalar | Kind::Enum => self.serialize(slot, t, &src.v, ctx),
+                    Kind::Object => self.complete_object(env, slot, t, src, ctx),
+                    Kind::Interface | Kind::Union => match self.resolve_type(t, &src, ctx) {
+                        Ok(rt) => self.complete_object(env, slot, rt, src, ctx),
+                        Err(e) => {
+                            self.fail(slot, e, ctx);
+                            false
+                        }
+                    },
+                    Kind::Input => {
+                        self.set(slot, SV::Null);
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    /// a list item into a new slot of the list `slot`
+    #[allow(clippy::too_many_arguments)]
+    fn complete_item(
+        &mut self,
+        env: &mut Env,
+        slot: u32,
+        item: &TypeRef,
+        nullable: bool,
+        i: usize,
+        it: Val,
+        src: &Src,
+        ctx: &Ctx,
+    ) {
+        let child = self.new_slot(slot, nullable);
+        if let SV::List(v) = &mut self.slots[slot as usize].v {
+            v.push(child);
+        }
+        let ictx = Ctx {
+            group: ctx.group.clone(),
+            path: Rc::new(Path {
+                prev: Some(ctx.path.clone()),
+                key: PKey::Index(i as u32),
+                typename: None,
+            }),
+        };
+        if let Val::Promise(p) = it {
+            self.tasks.insert(
+                p,
+                Task::Complete {
+                    slot: child,
+                    ty: item.clone(),
+                    ctx: ictx,
+                    src_prov: None,
+                },
+            );
+            return;
+        }
+        let prov = if it.is_object_like() && !matches!(it, Val::Node(_)) {
+            src.child(PKey::Index(i as u32))
+        } else {
+            None
+        };
+        self.complete(env, child, item, Src { v: it, prov }, &ictx);
+    }
+
+    /// the items of a JS iterator, completed while it is read
+    fn complete_iter(&mut self, env: &mut Env, slot: u32, item: &TypeRef, iter: Val, ctx: &Ctx) -> bool {
+        let nullable = !item.is_non_null();
+        self.set(slot, SV::List(Vec::new()));
+        let src = Src::plain(Val::Undef);
+        let mut i = 0;
+        loop {
+            let mut w = Writer::new();
+            w.num(self.id as f64);
+            w.val(&iter);
+            let next = host::call_val(Op::Next, &w);
+            let (done, value) = match next {
+                Val::List(l) if l.len() == 2 => (matches!(l[0], Val::Bool(true)), l[1].clone()),
+                Val::Error(h) => {
+                    self.fail(slot, ErrMsg::Js(h), ctx);
+                    return false;
+                }
+                _ => (true, Val::Undef),
+            };
+            if done {
+                return true;
+            }
+            self.complete_item(env, slot, item, nullable, i, value, &src, ctx);
+            if self.dead(slot) {
+                return false;
+            }
+            i += 1;
+        }
+    }
+
+    fn resolve_type(&mut self, abs: u32, src: &Src, ctx: &Ctx) -> Result<u32, ErrMsg> {
+        let schema = self.schema.clone();
+        let at = schema.ty(abs);
+        if at.resolve_type == ResolveType::Node {
+            let name = match &src.v {
+                Val::Node(n) => Some(n.ty.clone()),
+                Val::Obj(o) => match o.get(b"internal") {
+                    Some(Val::Obj(i)) => i.get(b"type").and_then(|v| v.as_str()).map(s),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = name {
+                if let Some(t) = schema.type_named(&name) {
+                    if schema.ty(t).kind == Kind::Object && schema.is_possible(abs, t) {
+                        return Ok(t);
+                    }
+                }
+            }
+        }
+        let mut w = Writer::new();
+        w.num(self.id as f64).num(ctx.group.id as f64).num(abs as f64);
+        Self::write_src(&mut w, src);
+        Self::write_path(&mut w, &ctx.path, &schema);
+        match host::call_val(Op::ResolveType, &w) {
+            Val::Num(x) if x >= 0.0 => Ok(x as u32),
+            Val::Error(h) | Val::Js(h) => Err(ErrMsg::Js(h)),
+            _ => Err(ErrMsg::Text("goatly engine: no runtime type".into())),
+        }
+    }
+
+    fn complete_object(&mut self, env: &mut Env, slot: u32, t: u32, src: Src, ctx: &Ctx) -> bool {
+        if self.schema.ty(t).is_type_of {
+            let mut w = Writer::new();
+            w.num(self.id as f64).num(ctx.group.id as f64).num(t as f64);
+            Self::write_src(&mut w, &src);
+            Self::write_path(&mut w, &ctx.path, &self.schema);
+            match host::call_val(Op::IsTypeOf, &w) {
+                Val::Bool(true) => {}
+                Val::Error(h) | Val::Js(h) => {
+                    self.fail(slot, ErrMsg::Js(h), ctx);
+                    return false;
+                }
+                _ => {
+                    self.fail(slot, ErrMsg::Text("goatly engine: isTypeOf".into()), ctx);
+                    return false;
+                }
+            }
+        }
+        let subs = ctx.group.subs.clone();
+        self.exec_fields(env, slot, t, &src, &subs, Some(ctx.path.clone()));
+        !self.dead(slot)
+    }
+
+    /// a leaf: the built-in scalars' common cases here, the rest by the type's serialize in JS
+    fn serialize(&mut self, slot: u32, t: u32, v: &Val, ctx: &Ctx) -> bool {
+        let schema = self.schema.clone();
+        let ty = schema.ty(t);
+        let mut buf = Vec::new();
+        let native: Option<Val> = match (ty.kind, ty.scalar, v) {
+            (Kind::Enum, _, v) => ty.enum_vals.as_ref().and_then(|vals| {
+                vals.iter()
+                    .find(|(x, _)| jsv::same_value_zero(x, v))
+                    .map(|(_, n)| Val::Str(n.clone()))
+            }),
+            (_, Scalar::String | Scalar::Date, Val::Str(_)) => Some(v.clone()),
+            (_, Scalar::Id, Val::Str(_)) => Some(v.clone()),
+            (_, Scalar::String | Scalar::Date, Val::Bool(b)) => {
+                Some(Val::str(if *b { b"true" } else { b"false" }))
+            }
+            (_, Scalar::String | Scalar::Date, Val::Num(x)) if x.is_finite() => {
+                number_to_string(*x, &mut buf);
+                Some(Val::str(&buf))
+            }
+            (_, Scalar::Id, Val::Num(x)) if x.fract() == 0.0 && x.is_finite() => {
+                number_to_string(*x, &mut buf);
+                Some(Val::str(&buf))
+            }
+            (_, Scalar::Date, Val::Date(time)) => {
+                if crate::date::iso_string(*time, &mut buf) {
+                    Some(Val::str(&buf[1..buf.len() - 1]))
+                } else {
+                    None
+                }
+            }
+            (_, Scalar::Int, Val::Num(x))
+                if x.fract() == 0.0 && *x <= 2147483647.0 && *x >= -2147483648.0 =>
+            {
+                Some(v.clone())
+            }
+            (_, Scalar::Float, Val::Num(x)) if x.is_finite() => Some(v.clone()),
+            (_, Scalar::Boolean, Val::Bool(_)) => Some(v.clone()),
+            _ => None,
+        };
+        if let Some(x) = native {
+            self.set(slot, SV::Leaf(x));
+            return true;
+        }
+        let mut w = Writer::new();
+        w.num(self.id as f64).num(t as f64);
+        Self::write_src(&mut w, &Src::plain(v.clone()));
+        let out = host::call(Op::Serialize, &w.b);
+        let mut r = Reader::new(&out);
+        match out.first().copied() {
+            Some(gv::JSON) => {
+                r.p = 1;
+                match r.bytes() {
+                    Ok(b) => self.set(slot, SV::Json(b.to_vec())),
+                    Err(_) => self.set(slot, SV::Null),
+                }
+                true
+            }
+            Some(gv::OMIT) => {
+                self.set(slot, SV::Omit);
+                true
+            }
+            _ => match r.val(&mut env_intern()) {
+                Ok(Val::Error(h)) => {
+                    self.fail(slot, ErrMsg::Js(h), ctx);
+                    false
+                }
+                Ok(Val::Js(h)) => {
+                    self.set(slot, SV::Js(h));
+                    true
+                }
+                Ok(Val::Null) | Ok(Val::Undef) => {
+                    self.set(slot, SV::Null);
+                    true
+                }
+                Ok(x) => {
+                    self.set(slot, SV::Leaf(x));
+                    true
+                }
+                Err(_) => {
+                    self.set(slot, SV::Null);
+                    true
+                }
+            },
+        }
+    }
+
+    // ---- the result ------------------------------------------------------------------------
+
+    fn write_json(&self, slot: u32, out: &mut Vec<u8>) {
+        match &self.slots[slot as usize].v {
+            SV::Pending | SV::Null | SV::Omit | SV::Js(_) => out.extend_from_slice(b"null"),
+            SV::Leaf(v) => match v {
+                Val::Str(s) => escape_str(s, out),
+                Val::Num(x) if x.is_finite() => number_to_string(*x, out),
+                Val::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+                _ => out.extend_from_slice(b"null"),
+            },
+            SV::Json(b) => out.extend_from_slice(b),
+            SV::Obj(fields) => {
+                out.push(b'{');
+                let mut first = true;
+                for (k, c) in fields {
+                    if matches!(self.slots[*c as usize].v, SV::Omit) {
+                        continue;
+                    }
+                    if !first {
+                        out.push(b',');
+                    }
+                    first = false;
+                    escape_str(k, out);
+                    out.push(b':');
+                    self.write_json(*c, out);
+                }
+                out.push(b'}');
+            }
+            SV::List(items) => {
+                out.push(b'[');
+                for (i, c) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    self.write_json(*c, out);
+                }
+                out.push(b']');
+            }
+        }
+    }
+
+    fn write_gv(&self, slot: u32, w: &mut Writer) {
+        match &self.slots[slot as usize].v {
+            SV::Pending | SV::Null => {
+                w.tag(gv::NULL);
+            }
+            SV::Omit => {
+                w.tag(gv::UNDEF);
+            }
+            SV::Leaf(v) => w.val(v),
+            SV::Json(b) => {
+                w.tag(gv::JSON).u32(b.len() as u32);
+                w.b.extend_from_slice(b);
+            }
+            SV::Js(h) => {
+                w.tag(gv::HANDLE).u32(h.0);
+            }
+            SV::Obj(fields) => {
+                w.obj(fields.len());
+                for (k, c) in fields {
+                    w.str(k);
+                    self.write_gv(*c, w);
+                }
+            }
+            SV::List(items) => {
+                w.list(items.len());
+                for c in items {
+                    self.write_gv(*c, w);
+                }
+            }
+        }
+    }
+
+    /// `[data, errors, nodes, connections]`: data as JSON text (a string) or GV; errors as
+    /// `[message | handle, path, group]`
+    pub fn finish(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        if self.json {
+            let mut j = Vec::new();
+            self.write_json(0, &mut j);
+            w.str(&j);
+        } else {
+            self.write_gv(0, &mut w);
+        }
+        w.list(self.errors.len());
+        for e in &self.errors {
+            w.list(3);
+            match &e.msg {
+                ErrMsg::Text(t) => {
+                    w.str(t.as_bytes());
+                }
+                ErrMsg::Js(h) => {
+                    w.tag(gv::HANDLE).u32(h.0);
+                }
+            }
+            Self::write_path(&mut w, &e.path, &self.schema);
+            w.num(e.group as f64);
+        }
+        w.list(self.deps_nodes.len());
+        for n in &self.deps_nodes {
+            w.str(n);
+        }
+        w.list(self.deps_conns.len());
+        for c in &self.deps_conns {
+            w.str(c);
+        }
+        w.b
     }
 }
 
-/// `\n`-joined; an id containing `\n` can't cross the boundary, so the page runs in JS
-fn join(items: &[Vec<u8>], out: &mut Vec<u8>) -> R<()> {
-    for (i, x) in items.iter().enumerate() {
-        if x.contains(&b'\n') {
-            return Err(Fb(reason::SHAPE));
-        }
-        if i > 0 {
-            out.push(b'\n');
-        }
-        out.extend_from_slice(x);
+thread_local! {
+    static INTERN: RefCell<Option<crate::gv::Interner>> = const { RefCell::new(None) };
+}
+
+/// an interner for values JS answers with (not node keys: dropped at once)
+fn env_intern() -> crate::gv::Interner {
+    crate::gv::Interner::default()
+}
+
+/// unused helper kept for symmetry with `Obj` building
+#[allow(dead_code)]
+fn obj_of(pairs: Vec<(&[u8], Val)>) -> Val {
+    let mut o = Obj::default();
+    for (k, v) in pairs {
+        o.push(k, v);
     }
-    Ok(())
+    Val::Obj(Rc::new(o))
 }

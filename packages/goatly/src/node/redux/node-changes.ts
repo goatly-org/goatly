@@ -67,6 +67,11 @@ function bumpAllTypes() {
   allTypesTick = ++typeTick
 }
 
+/** the latest change tick of any node (the engine's caches are current while it is unchanged) */
+export function getTypeTick(): number {
+  return typeTick
+}
+
 /** the latest change tick of nodes of these types */
 export function getTypesTick(typeNames: readonly string[]): number {
   let tick = allTypesTick

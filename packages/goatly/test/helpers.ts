@@ -4,7 +4,7 @@ import path from "node:path"
 import { resetStore, store } from "../src/node/redux"
 import { setDataStore, LogFileDataStore } from "../src/node/datastore"
 import { resetActionCaches, getActionsForApi, clearBoundActionCache } from "../src/node/actions"
-import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
+import { clearEngineCaches } from "../src/node/engine"
 import { reporter } from "../src/node/reporter"
 import type { FlattenedPlugin } from "../src/node/types"
 import { resetInlineRootsNeeded } from "../src/node/schema/inline-objects"
@@ -29,7 +29,7 @@ export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
   setDataStore(freshDataStore())
   resetActionCaches()
   clearBoundActionCache()
-  clearQueryEngineCaches()
+  clearEngineCaches()
   resetInlineRootsNeeded()
   reporter.throwOnPanic = true
   reporter.silent = true

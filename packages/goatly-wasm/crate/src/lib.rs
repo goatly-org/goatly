@@ -1,32 +1,34 @@
-//! goatly-data: the data side of goatly's page queries in WASM (see README.md and
-//! docs/architecture-wasm-data.md in the repository).
+//! goatly-engine: goatly's GraphQL engine in WASM (see ../README.md and
+//! docs/architecture-engine.md in the repository).
 //!
-//! The main thread builds a node store from the logfile datastore's segment files (a projection of
-//! the fields the registered plans read; long strings stay on disk), builds the indexes the plans
-//! use and seals it in one shared memory. Every thread that runs page queries (the main thread, the
-//! query workers) attaches to that memory and runs a
-//! batch of pages per call: one crossing returns each page's finished `data` JSON and its
-//! dependencies.
+//! It executes every GraphQL operation of a goatly site – page, static and API queries, in builds
+//! and in develop – from a schema description and documents goatly compiles (graphql-js parses
+//! and validates them): field collection, goatly's own resolvers, the node query engine (filters,
+//! sorts, indexes, caches), completion with graphql-js' errors and null propagation, the result
+//! JSON and the query's data dependencies. Resolvers written in JS (plugins, `createResolvers`,
+//! introspection) are calls into JS; a resolver's promise suspends its field until JS resumes it.
+//! Nodes are loaded from goatly's datastore through JS and kept per type.
 //!
-//! Built as a cdylib for wasm32-wasip1-threads (../scripts/build-wasm.mjs) and natively for
+//! Built as a cdylib for wasm32-unknown-unknown (../scripts/build-wasm.mjs) and natively for
 //! `cargo test`.
 
 pub mod abi;
 pub mod date;
 pub mod exec;
-pub mod ids;
-pub mod index;
-pub mod io;
+pub mod gv;
+pub mod host;
 pub mod json;
-pub mod msgpackr;
-pub mod plan;
+pub mod jsv;
+pub mod query;
+pub mod schema;
 pub mod store;
+pub mod timsort;
 pub mod val;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Counts live bytes on top of the system allocator (`goatly_bytes_in_use`, the build stats).
+/// Counts live bytes on top of the system allocator (`goatly_memory`, the memory governor).
 pub struct CountingAlloc;
 
 pub static IN_USE: AtomicUsize = AtomicUsize::new(0);

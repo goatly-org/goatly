@@ -23,6 +23,7 @@ export {
   getNodeChangeCount,
   getNodeChanges,
   getStoreEpoch,
+  getTypeTick,
   getTypesTick,
   takeNodeChanges,
 } from "./node-changes"

@@ -12,7 +12,7 @@ import {
   setDataStore,
   type DataStore,
 } from "../src/node/datastore"
-import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
+import { clearEngineCaches } from "../src/node/engine"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { SqliteDataStore } from "../../goatly-datastore-sqlite/src/index"
@@ -263,7 +263,7 @@ async function scenario(
     await sqlite.load()
     setDataStore(sqlite as any)
   } else if (storeKind === "eager") setDataStore(asEager(getDataStore()))
-  clearQueryEngineCaches()
+  clearEngineCaches()
   if (sitePages === "up front") readSitePageNodes("the queries")
   const r = rng(seed)
   const { createNode, deleteNode, createParentChildLink } = actionsFor("src")
@@ -380,7 +380,7 @@ async function scenario(
     if (step === 12) schema = await buildSchema()
     for (const [q, [query]] of QUERIES.entries()) {
       const vars = stepVars[q]!
-      if (fresh) clearQueryEngineCaches()
+      if (fresh) clearEngineCaches()
       const dependencies = new QueryDependencies()
       const result = await exec(query, vars, dependencies)
       if (result.errors) throw new Error(result.errors.map((e) => e.message).join("\n"))

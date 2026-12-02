@@ -7,7 +7,7 @@ import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { getDataStore, getNode as readNode, setDataStore } from "../src/node/datastore"
-import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
+import { clearEngineCaches } from "../src/node/engine"
 import { emitter, getNodeChanges } from "../src/node/redux"
 import { nodeDigest } from "../src/node/build/incremental"
 import { QueryDependencies } from "../src/node/query/dependencies"
@@ -65,7 +65,7 @@ async function openStore(store: "eager" | LazyStore): Promise<Store> {
   await ds.load()
   if (store === "eager") ds = asEager(ds)
   setDataStore(ds as any)
-  clearQueryEngineCaches()
+  clearEngineCaches()
   return ds
 }
 
@@ -173,16 +173,16 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
       const expected = await runAll(eager.schema)
       await eager.ds!.close()
       const lazy = await setup(lazyStore)
-      const calls = { ids: 0, batch: 0 }
+      const calls = { loads: 0, batch: 0 }
       const ds = lazy.ds as any
-      const idsByType = ds.getNodeIdsByType.bind(ds)
+      const byType = ds.iterateNodesByType.bind(ds)
       const byIds = ds.getNodesByIds.bind(ds)
-      ds.getNodeIdsByType = (t: string) => (calls.ids++, idsByType(t))
+      ds.iterateNodesByType = (t: string) => (calls.loads++, byType(t))
       ds.getNodesByIds = (ids: string[]) => (calls.batch++, byIds(ids))
       const actual = await runAll(lazy.schema)
       expect(actual).toEqual(expected)
-      // the lazy path ran (ids, batched lookups)
-      expect(calls.ids).toBeGreaterThan(0)
+      // the engine loaded the types from the store, results were looked up in batches
+      expect(calls.loads).toBeGreaterThan(0)
       expect(calls.batch).toBeGreaterThan(0)
       expect(ds.countNodes()).toBe(POSTS + 2)
       // ... with bounded memory: the store never cached more than its limit
@@ -298,21 +298,21 @@ describe.each<LazyStore>(["logfile", "sqlite"])(
         }
         expect(scans).toEqual([])
         // the same results as a fresh engine
-        clearQueryEngineCaches()
+        clearEngineCaches()
         for (let i = 1; i < 20; i++) {
-          clearQueryEngineCaches()
+          clearEngineCaches()
           expect(await runQueries(i)).toEqual(results[i - 1])
         }
         await ds!.close()
       },
     )
 
-    it("lists the ids of a type once per change of the type", async () => {
+    it("loads the nodes of a type once per change of the type", async () => {
       const { ds, schema } = await setup(lazyStore)
       const store = ds as any
       let lists = 0
-      const idsByType = store.getNodeIdsByType.bind(store)
-      store.getNodeIdsByType = (t: string) => (t === "Post" && lists++, idsByType(t))
+      const byType = store.iterateNodesByType.bind(store)
+      store.iterateNodesByType = (t: string) => (t === "Post" && lists++, byType(t))
       const count = async () => {
         const result = await graphql({
           schema,
@@ -567,7 +567,7 @@ describe("result cache keys", () => {
         await ids(first)
         const warm = await ids(second)
         expect(warm).toHaveLength(count)
-        clearQueryEngineCaches()
+        clearEngineCaches()
         expect(warm).toEqual(await ids(second))
       }
       // (JSON cannot write a bigint at all)
@@ -602,7 +602,7 @@ describe.each<LazyStore>(["logfile", "sqlite"])("parents of many children (%s)",
     const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
     ;(raw as any).getNodeForUpdate = (id: string) => (updates++, forUpdate(id))
     setDataStore((workingCopies ? raw : copyPerLink(raw)) as any)
-    clearQueryEngineCaches()
+    clearEngineCaches()
     const { createNode, createParentChildLink, deleteNode } = actionsFor("transformer")
     const ds = getDataStore()
     const file = (id: string, v = 1) => node("File", id, { v })

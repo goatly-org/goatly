@@ -1,282 +1,234 @@
-//! The store's own value encoding (rows, cold values): msgpack-like, written only by `msgpackr.rs`
-//! and read only by this crate, so it carries exactly the JS values a node can hold:
-//!
-//! | bytes | value |
-//! |---|---|
-//! | `00`-`7f`, `e0`-`ff` | fixint |
-//! | `d0`/`d1`/`d2`/`d3` + i8/i16/i32/i64 LE | integer |
-//! | `cb` + f64 LE | number (non-integer, -0, or one msgpackr wrote as a float) |
-//! | `a0`-`bf`, `d9` u8, `da` u16 LE, `db` u32 LE + UTF-8 | string (well-formed) |
-//! | `90`-`9f`, `dc` u16 LE, `dd` u32 LE + items | array |
-//! | `c0` / `c2` / `c3` | null / false / true |
-//! | `d4 00 00` | undefined (also: a key the object lacks) |
-//! | `d4 01 00` | a cold value (read again from the data file) |
-//! | `d4 02 00` | an unrenderable value (Set, Map, RegExp, BigInt, …): plans reading it are rejected |
-//! | `d7 ff` + f64 LE | a valid Date (its time value in ms) |
-//! | `c1` + u32 LE shape + values | a plain object: the keys are `shapes[shape]` (JS key order) |
+//! Runtime values: what nodes hold (decoded from what JS sent), what resolvers return, and what
+//! the executor completes. A string is WTF-8 bytes (JS strings may hold lone surrogates). A value
+//! that only JS can hold (a class instance, a function, a Map, …) is a `Js` handle into the JS
+//! side's handle table; dropping the last reference releases the handle there.
 
-pub const UNDEF: [u8; 3] = [0xd4, 0, 0];
-pub const COLD: [u8; 3] = [0xd4, 1, 0];
-pub const UNREND: [u8; 3] = [0xd4, 2, 0];
+use std::cell::RefCell;
+use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum V<'a> {
-    Nil,
+pub type Str = Rc<[u8]>;
+
+pub fn s(b: &[u8]) -> Str {
+    Rc::from(b)
+}
+
+thread_local! {
+    /// handles dropped since JS last asked (`goatly_released`)
+    pub static RELEASED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// a value in the JS side's handle table (released when dropped)
+#[derive(Debug)]
+pub struct Handle(pub u32);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let id = self.0;
+        RELEASED.with(|r| r.borrow_mut().push(id));
+    }
+}
+
+/// a plain object: keys in JS order
+#[derive(Debug, Default)]
+pub struct Obj {
+    pub keys: Vec<Str>,
+    pub vals: Vec<Val>,
+}
+
+impl Obj {
+    pub fn get(&self, k: &[u8]) -> Option<&Val> {
+        self.keys
+            .iter()
+            .position(|x| &x[..] == k)
+            .map(|i| &self.vals[i])
+    }
+    pub fn push(&mut self, k: &[u8], v: Val) {
+        self.keys.push(s(k));
+        self.vals.push(v);
+    }
+}
+
+/// a node of the store
+#[derive(Debug)]
+pub struct NodeRec {
+    pub id: Str,
+    pub ty: Str,
+    pub obj: Rc<Obj>,
+    /// `internal.counter` (NaN: none)
+    pub counter: f64,
+    /// the change tick of its type when it was loaded
+    pub stamp: f64,
+}
+
+/// a page of a connection (`paginate` / `paginateIds`), read lazily
+#[derive(Debug)]
+pub struct Conn {
+    /// the page's nodes
+    pub items: Rc<[Rc<NodeRec>]>,
+    pub total: usize,
+    /// `skip ?? 0`
+    pub skip: f64,
+    /// `limit` as given (undefined, null or a number)
+    pub limit: Val,
+    /// a group of `group(field)`: (field, fieldValue)
+    pub group: Option<(Str, Str)>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Val {
     Undef,
-    Cold,
-    Unrend,
+    Null,
     Bool(bool),
     Num(f64),
-    Str(&'a [u8]),
+    Str(Str),
+    /// a Date (its time value: NaN for an invalid date)
     Date(f64),
-    /// an array of n items (the cursor is at the first one)
-    Arr(u32),
-    /// an object of shape id (the cursor is at its first value)
-    Obj(u32),
+    /// a BigInt (its decimal digits, with a leading "-" when negative)
+    BigInt(Str),
+    List(Rc<[Val]>),
+    Obj(Rc<Obj>),
+    Node(Rc<NodeRec>),
+    Conn(Rc<Conn>),
+    Js(Rc<Handle>),
+    /// a pending promise (a list item a resolver returned): its handle
+    Promise(u32),
+    /// an Error instance (a list item, or what a resolver returned or threw)
+    Error(Rc<Handle>),
 }
 
-impl V<'_> {
-    /// null or undefined
+impl Val {
     #[inline]
     pub fn is_nil(&self) -> bool {
-        matches!(self, V::Nil | V::Undef)
+        matches!(self, Val::Null | Val::Undef)
     }
-}
-
-#[inline]
-fn le(b: &[u8], p: usize, n: usize) -> u64 {
-    let mut v = 0u64;
-    for i in (0..n).rev() {
-        v = (v << 8) | b[p + i] as u64;
+    pub fn str(b: &[u8]) -> Val {
+        Val::Str(s(b))
     }
-    v
-}
-
-/// Reads the value at `*p` and moves the cursor past it (past the header for arrays/objects).
-#[inline]
-pub fn read<'a>(b: &'a [u8], p: &mut usize) -> V<'a> {
-    let t = b[*p];
-    *p += 1;
-    match t {
-        0x00..=0x7f => V::Num(t as f64),
-        0xe0..=0xff => V::Num((t as i8) as f64),
-        0x90..=0x9f => V::Arr((t & 15) as u32),
-        0xa0..=0xbf => str_at(b, p, (t & 31) as usize),
-        0xc0 => V::Nil,
-        0xc2 => V::Bool(false),
-        0xc3 => V::Bool(true),
-        0xcb => {
-            let v = f64::from_bits(le(b, *p, 8));
-            *p += 8;
-            V::Num(v)
-        }
-        0xd0 => {
-            let v = b[*p] as i8;
-            *p += 1;
-            V::Num(v as f64)
-        }
-        0xd1 => {
-            let v = le(b, *p, 2) as u16 as i16;
-            *p += 2;
-            V::Num(v as f64)
-        }
-        0xd2 => {
-            let v = le(b, *p, 4) as u32 as i32;
-            *p += 4;
-            V::Num(v as f64)
-        }
-        0xd3 => {
-            let v = le(b, *p, 8) as i64;
-            *p += 8;
-            V::Num(v as f64)
-        }
-        0xd9 => {
-            let n = b[*p] as usize;
-            *p += 1;
-            str_at(b, p, n)
-        }
-        0xda => {
-            let n = le(b, *p, 2) as usize;
-            *p += 2;
-            str_at(b, p, n)
-        }
-        0xdb => {
-            let n = le(b, *p, 4) as usize;
-            *p += 4;
-            str_at(b, p, n)
-        }
-        0xdc => {
-            let n = le(b, *p, 2) as u32;
-            *p += 2;
-            V::Arr(n)
-        }
-        0xdd => {
-            let n = le(b, *p, 4) as u32;
-            *p += 4;
-            V::Arr(n)
-        }
-        0xd4 => {
-            let k = b[*p];
-            *p += 2;
-            match k {
-                0 => V::Undef,
-                1 => V::Cold,
-                _ => V::Unrend,
-            }
-        }
-        0xd7 => {
-            // (d7 ff: a Date)
-            let v = f64::from_bits(le(b, *p + 1, 8));
-            *p += 9;
-            V::Date(v)
-        }
-        0xc1 => {
-            let s = le(b, *p, 4) as u32;
-            *p += 4;
-            V::Obj(s)
-        }
-        _ => V::Unrend,
+    /// whether JS `typeof v === "object" && v !== null` (or a function)
+    pub fn is_object_like(&self) -> bool {
+        matches!(
+            self,
+            Val::Date(_) | Val::List(_) | Val::Obj(_) | Val::Node(_) | Val::Conn(_) | Val::Js(_)
+        )
     }
-}
-
-#[inline]
-fn str_at<'a>(b: &'a [u8], p: &mut usize, n: usize) -> V<'a> {
-    let s = &b[*p..*p + n];
-    *p += n;
-    V::Str(s)
-}
-
-/// Skips the value at `*p` (`shape_len(id)`: the number of values of an object shape).
-pub fn skip(b: &[u8], p: &mut usize, shape_len: &dyn Fn(u32) -> usize) {
-    let mut pending = 1usize;
-    while pending > 0 {
-        pending -= 1;
-        match read(b, p) {
-            V::Arr(n) => pending += n as usize,
-            V::Obj(s) => pending += shape_len(s),
-            _ => {}
+    pub fn as_str(&self) -> Option<&[u8]> {
+        match self {
+            Val::Str(s) => Some(s),
+            _ => None,
         }
     }
 }
 
-// ---- writing ------------------------------------------------------------------------------------
+/// a node's own property (`node[name]`), with `id` from the record
+pub fn node_get(n: &NodeRec, name: &[u8]) -> Val {
+    n.obj.get(name).cloned().unwrap_or(Val::Undef)
+}
 
-pub fn write_num(x: f64, out: &mut Vec<u8>) {
-    if x.fract() == 0.0 && x.abs() < 9.2e18 && !(x == 0.0 && x.is_sign_negative()) {
-        write_int(x as i64, out)
-    } else {
-        out.push(0xcb);
-        out.extend_from_slice(&x.to_bits().to_le_bytes());
+/// `source[name]` of a value held in Rust (None: a JS value, read through JS)
+pub fn get_own(v: &Val, name: &[u8]) -> Option<Val> {
+    Some(match v {
+        Val::Obj(o) => o.get(name).cloned().unwrap_or(Val::Undef),
+        Val::Node(n) => node_get(n, name),
+        Val::Conn(c) => conn_get(c, name),
+        Val::Js(_) => return None,
+        _ => Val::Undef,
+    })
+}
+
+/// the fields of a connection object as `paginate` builds them
+pub fn conn_get(c: &Rc<Conn>, name: &[u8]) -> Val {
+    match name {
+        b"totalCount" => Val::Num(c.total as f64),
+        b"nodes" => Val::List(c.items.iter().map(|n| Val::Node(n.clone())).collect()),
+        b"edges" => Val::List(edges(&c.items)),
+        b"pageInfo" => Val::Obj(Rc::new(page_info(c))),
+        b"field" => match &c.group {
+            Some((f, _)) => Val::Str(f.clone()),
+            None => Val::Undef,
+        },
+        b"fieldValue" => match &c.group {
+            Some((_, v)) => Val::Str(v.clone()),
+            None => Val::Undef,
+        },
+        _ => Val::Undef,
     }
 }
 
-pub fn write_int(v: i64, out: &mut Vec<u8>) {
-    if (0..=0x7f).contains(&v) {
-        out.push(v as u8);
-    } else if (-32..0).contains(&v) {
-        out.push(v as i8 as u8);
-    } else if (i8::MIN as i64..=i8::MAX as i64).contains(&v) {
-        out.extend_from_slice(&[0xd0, v as i8 as u8]);
-    } else if (i16::MIN as i64..=i16::MAX as i64).contains(&v) {
-        out.push(0xd1);
-        out.extend_from_slice(&(v as i16).to_le_bytes());
-    } else if (i32::MIN as i64..=i32::MAX as i64).contains(&v) {
-        out.push(0xd2);
-        out.extend_from_slice(&(v as i32).to_le_bytes());
-    } else {
-        out.push(0xd3);
-        out.extend_from_slice(&v.to_le_bytes());
+pub fn edges(items: &[Rc<NodeRec>]) -> Rc<[Val]> {
+    let at = |i: usize| match items.get(i) {
+        Some(n) => Val::Node(n.clone()),
+        None => Val::Undef,
+    };
+    (0..items.len())
+        .map(|i| {
+            let mut o = Obj::default();
+            o.push(b"node", at(i));
+            o.push(b"next", at(i + 1));
+            o.push(
+                b"previous",
+                if i == 0 { Val::Undef } else { at(i - 1) },
+            );
+            Val::Obj(Rc::new(o))
+        })
+        .collect()
+}
+
+/// `paginate`'s pageInfo
+pub fn page_info(c: &Conn) -> Obj {
+    let total = c.total as f64;
+    let skip = c.skip;
+    // (`limit ? … : …`: 0, null and undefined count as none)
+    let limit = match c.limit {
+        Val::Num(l) if l != 0.0 && !l.is_nan() => Some(l),
+        _ => None,
+    };
+    let (current, page_count) = match limit {
+        Some(l) => (
+            (skip / l).ceil() + 1.0,
+            (skip / l).ceil() + ((total - skip) / l).ceil(),
+        ),
+        None if skip != 0.0 => (2.0, 2.0),
+        None => (1.0, 1.0),
+    };
+    let mut o = Obj::default();
+    o.push(b"currentPage", Val::Num(current));
+    o.push(b"hasPreviousPage", Val::Bool(current > 1.0));
+    o.push(
+        b"hasNextPage",
+        Val::Bool(match limit {
+            Some(l) => skip + l < total,
+            None => false,
+        }),
+    );
+    o.push(b"itemCount", Val::Num(c.items.len() as f64));
+    o.push(b"pageCount", Val::Num(page_count));
+    o.push(b"perPage", c.limit.clone());
+    o.push(b"totalCount", Val::Num(total));
+    o
+}
+
+/// `all.slice(skip, limit != null ? skip + limit : undefined)` when `skip || limit != null`
+pub fn paginate_slice<T: Clone>(all: &[T], skip: f64, limit: &Val) -> Vec<T> {
+    let lim = match limit {
+        Val::Num(l) => Some(*l),
+        _ => None,
+    };
+    if skip == 0.0 && lim.is_none() && !matches!(limit, Val::Num(_)) {
+        return all.to_vec();
     }
-}
-
-pub fn write_str(s: &[u8], out: &mut Vec<u8>) {
-    let n = s.len();
-    if n < 32 {
-        out.push(0xa0 | n as u8);
-    } else if n < 256 {
-        out.extend_from_slice(&[0xd9, n as u8]);
-    } else if n < 65536 {
-        out.push(0xda);
-        out.extend_from_slice(&(n as u16).to_le_bytes());
-    } else {
-        out.push(0xdb);
-        out.extend_from_slice(&(n as u32).to_le_bytes());
+    let len = all.len() as f64;
+    let rel = |x: f64| -> usize {
+        let x = if x.is_nan() { 0.0 } else { x.trunc() };
+        let r = if x < 0.0 { (len + x).max(0.0) } else { x.min(len) };
+        r as usize
+    };
+    let from = rel(skip);
+    let to = match lim {
+        Some(l) => rel(skip + l),
+        None => all.len(),
+    };
+    if to <= from {
+        return Vec::new();
     }
-    out.extend_from_slice(s);
-}
-
-pub fn write_arr(n: usize, out: &mut Vec<u8>) {
-    if n < 16 {
-        out.push(0x90 | n as u8);
-    } else if n < 65536 {
-        out.push(0xdc);
-        out.extend_from_slice(&(n as u16).to_le_bytes());
-    } else {
-        out.push(0xdd);
-        out.extend_from_slice(&(n as u32).to_le_bytes());
-    }
-}
-
-pub fn write_date(ms: f64, out: &mut Vec<u8>) {
-    out.extend_from_slice(&[0xd7, 0xff]);
-    out.extend_from_slice(&ms.to_bits().to_le_bytes());
-}
-
-pub fn write_obj(shape: u32, out: &mut Vec<u8>) {
-    out.push(0xc1);
-    out.extend_from_slice(&shape.to_le_bytes());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trip() {
-        let mut b = Vec::new();
-        for x in [
-            0.0,
-            1.0,
-            127.0,
-            128.0,
-            -1.0,
-            -32.0,
-            -33.0,
-            -129.0,
-            40000.0,
-            -40000.0,
-            3e9,
-            1.5,
-            -0.0,
-            2f64.powi(60),
-        ] {
-            write_num(x, &mut b);
-        }
-        write_str(b"hi", &mut b);
-        write_str(&[b'x'; 300], &mut b);
-        write_arr(20, &mut b);
-        write_date(1234.0, &mut b);
-        write_obj(7, &mut b);
-        b.extend_from_slice(&UNDEF);
-        b.extend_from_slice(&COLD);
-        let mut p = 0;
-        for x in [
-            0.0, 1.0, 127.0, 128.0, -1.0, -32.0, -33.0, -129.0, 40000.0, -40000.0, 3e9, 1.5,
-        ] {
-            assert_eq!(read(&b, &mut p), V::Num(x));
-        }
-        match read(&b, &mut p) {
-            V::Num(z) => assert!(z == 0.0 && z.is_sign_negative()),
-            v => panic!("{v:?}"),
-        }
-        assert_eq!(read(&b, &mut p), V::Num(2f64.powi(60)));
-        assert_eq!(read(&b, &mut p), V::Str(b"hi"));
-        assert_eq!(read(&b, &mut p), V::Str(&[b'x'; 300]));
-        assert_eq!(read(&b, &mut p), V::Arr(20));
-        assert_eq!(read(&b, &mut p), V::Date(1234.0));
-        assert_eq!(read(&b, &mut p), V::Obj(7));
-        assert_eq!(read(&b, &mut p), V::Undef);
-        assert_eq!(read(&b, &mut p), V::Cold);
-        assert_eq!(p, b.len());
-    }
+    all[from..to].to_vec()
 }

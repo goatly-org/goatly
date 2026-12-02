@@ -26,14 +26,13 @@
  * below it the build stops workers.
  *
  * What a worker needs, N, sets how many fit (one more starts when P / (n + 1) ≥ N, workers retire
- * when P / n < N). Until the workers report, it is a prior: 512 MB when the page queries run in
- * JS (a worker's heap holds the nodes and caches its queries read), 256 MB when they run in WASM
- * (the nodes are in the main thread's shared store: a worker holds its renderer and its pages'
- * results). In WASM it then follows the reports, once a ready worker reported for 5 s with the
- * bundles built (its renderer loaded): 1.25 × the decaying peak of a ready worker's live heap and
- * WASM memory, plus what a worker takes beside them (its thread, V8's young generation and code:
- * ~32 MB), at least 64 MB – about 75–135 MB for 20k–100k pages (Bun: 1.7 × plus 64 MB, never below
- * the prior). In JS the reports only raise it (1.25 × a worker's live heap).
+ * when P / n < N). Until the workers report, it is a prior: 512 MB (a worker's heap and engine hold
+ * the nodes and caches its queries read). The reports only raise it (1.25 × a worker's live heap
+ * and engine memory). With `setNeed(…, true)` it follows the reports instead, once a ready worker
+ * reported for 5 s with the bundles built (its renderer loaded): 1.25 × the decaying peak of a
+ * ready worker's live heap and engine memory, plus what a worker takes beside them (its thread,
+ * V8's young generation and code: ~32 MB), at least 64 MB (Bun: 1.7 × plus 64 MB, never below the
+ * prior).
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -43,10 +42,10 @@
  * bytes): BUDGET (MB) is written by the main thread (0: the worker's `heapBudgetMb`), HEAP (MB,
  * after every query and render chunk), LIVE (MB after its last heap check) and BEAT (a counter) by
  * the worker. A lower budget takes effect at the worker's next heap check, without a message.
- * WASM (MB) is the worker's private WASM memory (the WASM data side of the page queries: its input
- * and output buffers; the shared store is the main thread's), counted with its heap.
+ * ENGINE (MB) is the memory of the worker's GraphQL engine (@goatly/wasm: the nodes its queries
+ * read and the engine's caches), counted with its heap.
  */
-export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, WASM: 4 } as const
+export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4 } as const
 export const CONTROL_SLOTS = 5
 
 export type Zone = "green" | "yellow" | "red"
@@ -80,7 +79,7 @@ export interface WorkerView {
   /** heap (MB) it published last (0 while starting) */
   heapMb: number
   /**
-   * its heap and WASM memory (MB) after its last heap check (garbage collected, maybe caches
+   * its heap and engine memory (MB) after its last heap check (garbage collected, maybe caches
    * dropped)
    */
   liveMb: number
@@ -140,8 +139,8 @@ export interface GovernorOptions {
    */
   needMb: number
   /**
-   * the need follows the workers' reports, also below `needMb` (the page queries run in WASM: a
-   * worker's heap doesn't hold the nodes); otherwise the reports only raise it
+   * the need follows the workers' reports, also below `needMb`; otherwise the reports only raise
+   * it
    */
   learnNeed?: boolean
   /** memory (MB) always left free (default: 3% of the limit, 512–1536 MB) */
@@ -204,7 +203,7 @@ const PROBE_HOLD = 20
 const PROBE_RECOVER = 30
 /**
  * the need a worker learned (learnNeed): NEED_MARGIN × the peak of a ready worker's live heap and
- * WASM memory (half-life NEED_HALF_LIFE s) plus WORKER_OVERHEAD MB for what the reports don't
+ * engine memory (half-life NEED_HALF_LIFE s) plus WORKER_OVERHEAD MB for what the reports don't
  * count – its thread's stack, V8's young generation and code space (measured on Node: a worker adds
  * ~90 MB of RSS next to ~60 MB of heap) – at least NEED_FLOOR MB. It replaces the prior once a ready
  * worker reported for NEED_LEARN s after the bundles were built (before, the higher of both: until
@@ -360,7 +359,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       }
       heaps += w.heapMb
       const x = live.get(w.id)
-      // (in WASM the peak of the reports is the need)
+      // (following the reports: their peak is the need)
       if (x !== undefined && !learn) need = Math.max(need, 1.25 * x)
     }
     // (the heaps filling their budgets leave F free: the build stays green on its own)
@@ -403,7 +402,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
 
     /**
      * the prior of what a worker needs (MB), and whether the need follows the workers' reports also
-     * below it (the page queries of the next run run in WASM) – the reports so far are kept
+     * below it – the reports so far are kept
      */
     setNeed(needMb: number, learnNeed: boolean) {
       prior = needMb
@@ -453,7 +452,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const rate = fallRate(t, c)
       peak = Math.max(rate, peak * Math.pow(0.5, dt / PEAK_HALF_LIFE))
       // live sizes (without buffered results: elastic) of ready workers, smoothed – and their
-      // decaying peak, what a worker needs in WASM
+      // decaying peak, what a worker needs when following the reports
       let reported = 0
       let any = false
       for (const w of input.workers) {

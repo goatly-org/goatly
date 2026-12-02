@@ -1,442 +1,358 @@
-//! The exports (raw extern "C", i32/f64 only) and the state behind them.
-//!
-//! Main thread (in this order): `goatly_init` → `goatly_set_structures` → `goatly_ingest_type` per type →
-//! `goatly_register_plan` per plan → `goatly_finish` → `goatly_seal`. Each worker: `goatly_scratch` +
-//! `goatly_run_batch`, any number of times, after the seal. See README.md for the byte formats.
-//!
-//! State: the store being built lives behind a Mutex (main thread only); the sealed store is
-//! published through an `AtomicPtr` (Release / Acquire) and never written again. Per-thread
-//! buffers (input scratch, output arena) are reached through a thread-local `Cell` holding a raw
-//! pointer: no `thread_local!` with a destructor (one hung a worker thread on wasm32-wasip1-threads)
-//! and no `static mut`. The main thread can free the buffers of a worker that is gone
-//! (`goatly_thread_slot` + `goatly_release_thread_at`).
+//! The module's exports (`src/engine.ts` in the package calls them). Inputs are GV bytes JS wrote
+//! into memory it got from `goatly_alloc`; outputs are left in one buffer (`goatly_out_ptr` /
+//! `goatly_out_len`) until the next call. Each entry passes goatly's global node change tick.
 
-use crate::exec::{reason, Page};
-use crate::store::{self, Store};
-use std::cell::Cell;
-use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::Mutex;
-
-static BUILDER: Mutex<Option<Box<Store>>> = Mutex::new(None);
-static SEALED: AtomicPtr<Store> = AtomicPtr::new(core::ptr::null_mut());
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-static LAST_ERROR: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+use crate::exec::{Doc, Env, Exec};
+use crate::gv::{Interner, Reader, Writer};
+use crate::query::{self, Deps, Outcome, Query, Request};
+use crate::schema::{self, Schema};
+use crate::store::Store;
+use crate::val::{Str, Val, RELEASED};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 #[derive(Default)]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-struct ThreadBufs {
-    input: Vec<u8>,
-    output: Vec<u8>,
-    msg: Vec<u8>,
+struct State {
+    schema: Option<Rc<Schema>>,
+    docs: HashMap<u32, Rc<Doc>>,
+    execs: HashMap<u32, Exec>,
+    store: Store,
+    q: query::Engine,
+    next_doc: u32,
+    out: Vec<u8>,
 }
 
 thread_local! {
-    static BUFS: Cell<*mut ThreadBufs> = const { Cell::new(core::ptr::null_mut()) };
+    static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn bufs() -> &'static mut ThreadBufs {
-    BUFS.with(|c| {
-        if c.get().is_null() {
-            c.set(Box::into_raw(Box::default()));
+fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
+    STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
+fn input<'a>(p: *const u8, n: u32) -> &'a [u8] {
+    if n == 0 || p.is_null() {
+        return &[];
+    }
+    unsafe { std::slice::from_raw_parts(p, n as usize) }
+}
+
+fn decode(b: &[u8]) -> Option<Val> {
+    Reader::new(b).val(&mut Interner::default()).ok()
+}
+
+fn decode_all(b: &[u8]) -> Vec<Val> {
+    let mut r = Reader::new(b);
+    let mut i = Interner::default();
+    let mut out = Vec::new();
+    while !r.done() {
+        match r.val(&mut i) {
+            Ok(v) => out.push(v),
+            Err(_) => break,
         }
-        // SAFETY: this thread's leaked buffers; only this thread's export calls use them, one at
-        // a time (JS is single-threaded per instance).
-        unsafe { &mut *c.get() }
-    })
+    }
+    out
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn set_error(m: &str) {
-    let mut e = LAST_ERROR.lock().unwrap();
-    e.clear();
-    e.extend_from_slice(m.as_bytes());
+#[no_mangle]
+pub extern "C" fn goatly_alloc(n: u32) -> *mut u8 {
+    let mut v = Vec::<u8>::with_capacity(n.max(1) as usize);
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
 }
 
-fn with_builder<T>(f: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
-    let mut g = BUILDER.lock().unwrap();
-    match g.as_mut() {
-        Some(s) => f(s),
-        None => Err("goatly_init was not called".into()),
+/// # Safety
+/// `p` must come from `goatly_alloc(n)`.
+#[no_mangle]
+pub unsafe extern "C" fn goatly_free(p: *mut u8, n: u32) {
+    if !p.is_null() {
+        drop(Vec::from_raw_parts(p, 0, n.max(1) as usize));
     }
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn status(r: Result<(), String>) -> u32 {
-    match r {
-        Ok(()) => 0,
-        Err(e) => {
-            set_error(&e);
-            1
-        }
-    }
+#[no_mangle]
+pub extern "C" fn goatly_out_ptr() -> *const u8 {
+    with(|s| s.out.as_ptr())
 }
 
-// ---- the safe API (natively: what the tests call) -----------------------------------------------
-
-/// starts a new store from the config JSON (see README.md)
-pub fn init(cfg: &[u8]) -> Result<(), String> {
-    let (types, cold_min, sample, window) = store::parse_config(cfg)?;
-    let mut s = Box::<Store>::default();
-    s.configure(types, cold_min, sample, window);
-    *BUILDER.lock().unwrap() = Some(s);
-    Ok(())
+#[no_mangle]
+pub extern "C" fn goatly_out_len() -> u32 {
+    with(|s| s.out.len() as u32)
 }
 
-pub fn set_structures(json: &[u8]) -> Result<(), String> {
-    let st = crate::msgpackr::Structures::from_json(json).map_err(|e| e.0)?;
-    with_builder(|s| {
-        s.structures = st;
-        Ok(())
-    })
-}
-
-pub fn ingest_type(type_index: u32, addresses: &[f64]) -> Result<(), String> {
-    with_builder(|s| s.ingest_type(type_index, addresses))
-}
-
-/// parses a plan; Err: rejected now (Rust may still reject it in `finish`)
-pub fn register_plan(id: u32, ir: &[u8]) -> Result<(), String> {
-    with_builder(|s| {
-        let id = id as usize;
-        if s.plans.len() <= id {
-            s.plans.resize_with(id + 1, || None);
-            s.plan_errors.resize(id + 1, None);
-        }
-        match crate::plan::parse(ir) {
-            Ok(p) => {
-                s.plans[id] = Some(p);
-                s.plan_errors[id] = None;
-                Ok(())
+/// 0: done, 1: an error (its message in the output)
+#[no_mangle]
+pub extern "C" fn goatly_set_schema(p: *const u8, n: u32) -> u32 {
+    let v = decode(input(p, n));
+    with(|s| {
+        let r = v
+            .ok_or_else(|| "schema: bad encoding".to_string())
+            .and_then(|v| schema::decode(&v));
+        match r {
+            Ok(sc) => {
+                s.schema = Some(Rc::new(sc));
+                s.docs.clear();
+                s.q.clear();
+                0
             }
             Err(e) => {
-                s.plans[id] = None;
-                s.plan_errors[id] = Some(e.clone());
-                Err(e)
+                s.out = e.into_bytes();
+                1
             }
         }
     })
 }
 
-/// resolves the plans and builds their indexes; the stats JSON
-pub fn finish() -> Result<Vec<u8>, String> {
-    with_builder(|s| {
-        let t = store::now();
-        for i in 0..s.plans.len() {
-            let Some(mut p) = s.plans[i].take() else {
-                continue;
-            };
-            match crate::index::prepare(s, &mut p) {
-                Ok(()) => s.plans[i] = Some(p),
-                Err(e) => s.plan_errors[i] = Some(e),
-            }
-        }
-        s.stats.index_ms = store::now() - t;
-        Ok(stats_json(s))
-    })
-}
-
-fn stats_json(s: &Store) -> Vec<u8> {
-    use serde_json::json;
-    let types: Vec<_> = s
-        .types
-        .iter()
-        .map(|t| {
-            let fields: Vec<String> =
-                t.fields.iter().flatten().map(|f| String::from_utf8_lossy(f).into_owned()).collect();
-            let pick = |flags: &[bool]| -> Vec<String> {
-                fields.iter().zip(flags).filter(|(_, &c)| c).map(|(f, _)| f.clone()).collect()
-            };
-            json!({
-                "name": t.name, "index": t.index, "count": t.count, "projected": t.fields.is_some(),
-                "fields": fields, "cold": pick(&t.cold), "unrenderable": pick(&t.unrend), "error": t.error,
-            })
-        })
-        .collect();
-    let plans: Vec<_> = (0..s.plans.len().max(s.plan_errors.len()))
-        .map(|i| {
-            let ok = s.plans.get(i).is_some_and(|p| p.is_some());
-            json!({ "id": i, "ok": ok, "reason": s.plan_errors.get(i).cloned().flatten() })
-        })
-        .collect();
-    let v = json!({
-        "types": types,
-        "plans": plans,
-        "nodes": s.ids.len(),
-        "bytes": {
-            "rows": s.row_bytes(), "ids": s.ids.bytes(), "index": s.index.bytes(), "shapes": s.shapes.bytes(),
-            "inUse": crate::IN_USE.load(Ordering::Relaxed), "committed": bytes_committed(),
-        },
-        "ms": {
-            "read": s.stats.read_ms, "decode": s.stats.decode_ms, "index": s.stats.index_ms,
-            "orders": s.stats.order_ms, "postings": s.stats.postings_ms, "refs": s.stats.refs_ms,
-        },
-        "readBytes": s.stats.read_bytes,
-        "records": s.stats.records,
-        "orders": s.index.orders.len(), "postings": s.index.postings.len(), "refs": s.index.refs.len(),
-    });
-    serde_json::to_vec(&v).unwrap()
-}
-
-/// publishes the store to every thread (nothing writes it afterwards)
-pub fn seal() -> Result<(), String> {
-    let s = BUILDER.lock().unwrap().take().ok_or("nothing to seal")?;
-    let old = SEALED.swap(Box::into_raw(s), Ordering::AcqRel);
-    // (a previous generation: kept, a worker may still read it – one per build in practice)
-    let _ = old;
-    Ok(())
-}
-
-pub fn sealed() -> Option<&'static Store> {
-    let p = SEALED.load(Ordering::Acquire);
-    // SAFETY: a sealed store is never freed or written.
-    (!p.is_null()).then(|| unsafe { &*p })
-}
-
-/// Runs a batch: `input` = u32 count, then per page `u32 planId | u32 varsLen | vars JSON`.
-/// Appends to `out`: u32 count, then per page `u8 status | u8 reason | u16 0 | u32 dataLen |
-/// u32 nLen | u32 cLen | data | n | c`.
-pub fn run_batch(st: Option<&Store>, input: &[u8], out: &mut Vec<u8>) {
-    out.clear();
-    let rd = |p: usize| -> Option<u32> {
-        input
-            .get(p..p + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-    };
-    let count = rd(0).unwrap_or(0);
-    out.extend_from_slice(&count.to_le_bytes());
-    let mut p = 4;
-    for _ in 0..count {
-        let (plan_id, vars) = match (rd(p), rd(p + 4)) {
-            (Some(id), Some(len)) if input.len() >= p + 8 + len as usize => {
-                let v = &input[p + 8..p + 8 + len as usize];
-                p += 8 + len as usize;
-                (id, Some(v))
-            }
-            _ => (u32::MAX, None),
-        };
-        let result = match (st, vars) {
-            (None, _) => Err(reason::NOT_READY),
-            (_, None) => Err(reason::INPUT),
-            (Some(st), Some(vars)) => match st.plans.get(plan_id as usize).and_then(|p| p.as_ref())
-            {
-                None => Err(reason::NO_PLAN),
-                Some(plan) => Page::new(st, plan).run(vars).map_err(|f| f.0),
-            },
-        };
-        match result {
+/// a document's id (0: an error, its message in the output)
+#[no_mangle]
+pub extern "C" fn goatly_add_doc(p: *const u8, n: u32) -> u32 {
+    let v = decode(input(p, n));
+    with(|s| {
+        s.next_doc += 1;
+        let id = s.next_doc;
+        match v
+            .ok_or_else(|| "document: bad encoding".to_string())
+            .and_then(|v| Doc::decode(id, &v))
+        {
             Ok(d) => {
-                out.extend_from_slice(&[0, 0, 0, 0]);
-                for len in [d.data.len(), d.n.len(), d.c.len()] {
-                    out.extend_from_slice(&(len as u32).to_le_bytes());
-                }
-                out.extend_from_slice(&d.data);
-                out.extend_from_slice(&d.n);
-                out.extend_from_slice(&d.c);
+                s.docs.insert(id, Rc::new(d));
+                id
             }
-            Err(r) => {
-                out.extend_from_slice(&[1, r, 0, 0]);
-                out.extend_from_slice(&[0; 12]);
-            }
-        }
-    }
-}
-
-pub fn bytes_committed() -> f64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (core::arch::wasm32::memory_size(0) * 65536) as f64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::IN_USE.load(Ordering::Relaxed) as f64
-    }
-}
-
-// ---- the exports ------------------------------------------------------------------------------------
-
-#[cfg(target_arch = "wasm32")]
-mod exports {
-    use super::*;
-
-    /// # Safety
-    /// ptr..ptr+len is a live region of this memory
-    unsafe fn sl<'a>(ptr: u32, len: u32) -> &'a [u8] {
-        if len == 0 {
-            return &[];
-        }
-        core::slice::from_raw_parts(ptr as usize as *const u8, len as usize)
-    }
-
-    fn ptr_of(v: &[u8]) -> u32 {
-        v.as_ptr() as usize as u32
-    }
-
-    /// `[u32 len][bytes]` in this thread's message buffer: its address
-    fn message(bytes: &[u8]) -> u32 {
-        let b = bufs();
-        b.msg.clear();
-        b.msg.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-        b.msg.extend_from_slice(bytes);
-        ptr_of(&b.msg)
-    }
-
-    #[no_mangle]
-    pub extern "C" fn goatly_init(ptr: u32, len: u32) -> u32 {
-        status(init(unsafe { sl(ptr, len) }))
-    }
-
-    #[no_mangle]
-    pub extern "C" fn goatly_set_structures(ptr: u32, len: u32) -> u32 {
-        status(set_structures(unsafe { sl(ptr, len) }))
-    }
-
-    /// `count` f64 addresses at `ptr` (list order)
-    #[no_mangle]
-    pub extern "C" fn goatly_ingest_type(type_index: u32, ptr: u32, count: u32) -> u32 {
-        let bytes = unsafe { sl(ptr, count * 8) };
-        let addrs: Vec<f64> = bytes
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
-            .collect();
-        status(ingest_type(type_index, &addrs))
-    }
-
-    #[no_mangle]
-    pub extern "C" fn goatly_register_plan(id: u32, ptr: u32, len: u32) -> u32 {
-        status(register_plan(id, unsafe { sl(ptr, len) }))
-    }
-
-    /// the stats JSON as `[u32 len][utf8]` (0: an error, see goatly_error)
-    #[no_mangle]
-    pub extern "C" fn goatly_finish() -> u32 {
-        match finish() {
-            Ok(j) => message(&j),
             Err(e) => {
-                set_error(&e);
+                s.out = e.into_bytes();
                 0
             }
         }
-    }
+    })
+}
 
-    #[no_mangle]
-    pub extern "C" fn goatly_seal() -> u32 {
-        status(seal())
-    }
+#[no_mangle]
+pub extern "C" fn goatly_drop_doc(id: u32) {
+    with(|s| {
+        s.docs.remove(&id);
+    })
+}
 
-    /// the last error of a main-thread call as `[u32 len][utf8]`
-    #[no_mangle]
-    pub extern "C" fn goatly_error() -> u32 {
-        let e = LAST_ERROR.lock().unwrap().clone();
-        message(&e)
-    }
-
-    /// this thread's input buffer of at least `len` bytes (valid until the next goatly_scratch)
-    #[no_mangle]
-    pub extern "C" fn goatly_scratch(len: u32) -> u32 {
-        let b = bufs();
-        if b.input.len() < len as usize {
-            b.input.resize(len as usize, 0);
+fn write_requests(out: &mut Vec<u8>, reqs: &[Request]) {
+    let mut w = Writer::new();
+    w.list(reqs.len());
+    for r in reqs {
+        w.list(5);
+        w.num(r.id as f64).str(&r.ty);
+        w.list(r.types.len());
+        for t in r.types.iter() {
+            w.str(t);
         }
-        ptr_of(&b.input)
+        w.val(&r.filter);
+        w.val(&r.sort);
     }
+    *out = w.b;
+}
 
-    /// runs a batch (input at ptr..ptr+len, see run_batch); the output's address, valid until
-    /// this thread's next call
-    #[no_mangle]
-    pub extern "C" fn goatly_run_batch(ptr: u32, len: u32) -> u32 {
-        let b = bufs();
-        let input = unsafe { sl(ptr, len) };
-        let mut out = core::mem::take(&mut b.output);
-        run_batch(sealed(), input, &mut out);
-        b.output = out;
-        ptr_of(&b.output)
+/// runs `f` on an execution taken out of the state (JS can't call in meanwhile)
+fn on_exec(id: u32, tick: f64, f: impl FnOnce(&mut Exec, &mut Env)) -> u32 {
+    with(|s| {
+        let mut ex = match s.execs.remove(&id) {
+            Some(e) => e,
+            None => return u32::MAX,
+        };
+        s.store.enter(tick);
+        {
+            let mut env = Env {
+                store: &mut s.store,
+                q: &mut s.q,
+            };
+            f(&mut ex, &mut env);
+        }
+        let reqs = std::mem::take(&mut ex.requests);
+        write_requests(&mut s.out, &reqs);
+        let pending = ex.pending() as u32;
+        s.execs.insert(id, ex);
+        pending
+    })
+}
+
+/// starts execution `id` (chosen by JS) of a document: 0 when there is no such document or
+/// schema, else 1; the output holds the requests it is blocked on. `flags`: 1 JSON result, 2
+/// strict (every resolver in JS)
+#[no_mangle]
+pub extern "C" fn goatly_exec_start(tick: f64, id: u32, doc: u32, flags: u32) -> u32 {
+    let ok = with(|s| {
+        let (d, sc) = match (s.docs.get(&doc), &s.schema) {
+            (Some(d), Some(sc)) => (d.clone(), sc.clone()),
+            _ => return false,
+        };
+        s.execs.insert(id, Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0));
+        true
+    });
+    if !ok {
+        return 0;
     }
+    on_exec(id, tick, |ex, env| ex.start(env));
+    1
+}
 
-    /// `len` bytes (align 16) of the shared heap: a worker's stack and TLS block (main thread)
-    #[no_mangle]
-    pub extern "C" fn goatly_alloc(len: u32) -> u32 {
-        let layout = std::alloc::Layout::from_size_align(len.max(1) as usize, 16).unwrap();
-        // SAFETY: a non-zero size layout; freed with goatly_free(ptr, len).
-        unsafe { std::alloc::alloc(layout) as usize as u32 }
+/// the number of pending slots (u32::MAX: no such execution)
+#[no_mangle]
+pub extern "C" fn goatly_exec_pending(exec: u32) -> u32 {
+    with(|s| s.execs.get(&exec).map(|e| e.pending() as u32).unwrap_or(u32::MAX))
+}
+
+/// a promise of the execution settled (`ok`: fulfilled with the value, else rejected with it)
+#[no_mangle]
+pub extern "C" fn goatly_exec_resume(
+    tick: f64,
+    exec: u32,
+    promise: u32,
+    ok: u32,
+    p: *const u8,
+    n: u32,
+) -> u32 {
+    let v = decode(input(p, n)).unwrap_or(Val::Undef);
+    on_exec(exec, tick, |ex, env| ex.resume(env, promise, ok != 0, v))
+}
+
+/// the views a request of the execution waited for are there
+#[no_mangle]
+pub extern "C" fn goatly_exec_retry(tick: f64, exec: u32, req: u32) -> u32 {
+    on_exec(exec, tick, |ex, env| ex.retry(env, req))
+}
+
+/// the result (see `Exec::finish`); the execution is dropped
+#[no_mangle]
+pub extern "C" fn goatly_exec_finish(exec: u32) -> u32 {
+    with(|s| match s.execs.remove(&exec) {
+        Some(ex) => {
+            s.out = ex.finish();
+            1
+        }
+        None => 0,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn goatly_exec_drop(exec: u32) {
+    with(|s| {
+        s.execs.remove(&exec);
+    })
+}
+
+fn strs(v: &Val) -> Vec<Str> {
+    match v {
+        Val::List(l) => l.iter().filter_map(|x| x.as_str().map(crate::val::s)).collect(),
+        _ => Vec::new(),
     }
+}
 
-    #[no_mangle]
-    pub extern "C" fn goatly_free(ptr: u32, len: u32) {
-        let layout = std::alloc::Layout::from_size_align(len.max(1) as usize, 16).unwrap();
-        // SAFETY: ptr came from goatly_alloc(len).
-        unsafe { std::alloc::dealloc(ptr as usize as *mut u8, layout) }
-    }
+/// `[tick, ids, views, dependency node ids, dependency types]` of a request
+#[no_mangle]
+pub extern "C" fn goatly_views_put(req: u32, p: *const u8, n: u32) {
+    let vals = decode_all(input(p, n));
+    let get = |i: usize| vals.get(i).cloned().unwrap_or(Val::Undef);
+    let tick = match get(0) {
+        Val::Num(t) => t,
+        _ => f64::NAN,
+    };
+    let list = |v: Val| match v {
+        Val::List(l) => l.to_vec(),
+        _ => Vec::new(),
+    };
+    let deps = Deps {
+        nodes: strs(&get(3)),
+        conns: strs(&get(4)),
+    };
+    with(|s| s.q.put_views(req, tick, &list(get(1)), &list(get(2)), deps));
+}
 
-    #[no_mangle]
-    pub extern "C" fn goatly_bytes_in_use() -> f64 {
-        crate::IN_USE.load(Ordering::Relaxed) as f64
-    }
-
-    /// this thread's private buffers (input, output arena): what a worker reports as its WASM bytes.
-    /// Never allocates (0 before the first batch): it is called outside the call gates, where a
-    /// thread must not take the allocator's lock (see goatly's wasm-data/host.ts)
-    #[no_mangle]
-    pub extern "C" fn goatly_thread_bytes() -> f64 {
-        BUFS.with(|c| {
-            let p = c.get();
-            if p.is_null() {
-                return 0.0;
+/// `nodeModel` queries: `[type, types, filter, sort, firstOnly]` → 0 and `[ids, dependency
+/// node ids, dependency types]`, or 1 and the request it is blocked on
+#[no_mangle]
+pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
+    let vals = decode_all(input(p, n));
+    let get = |i: usize| vals.get(i).cloned().unwrap_or(Val::Undef);
+    with(|s| {
+        let schema = match &s.schema {
+            Some(sc) => sc.clone(),
+            None => return 2,
+        };
+        s.store.enter(tick);
+        let types: Rc<[Str]> = strs(&get(1)).into();
+        let q = Query {
+            ty: get(0).as_str().map(crate::val::s).unwrap_or_else(|| crate::val::s(b"")),
+            types: types.clone(),
+            filter: get(2),
+            sort: get(3),
+            first_only: matches!(get(4), Val::Bool(true)),
+        };
+        match s.q.run(&mut s.store, &schema, &q) {
+            Outcome::Blocked(r) => {
+                write_requests(&mut s.out, &[r]);
+                1
             }
-            // SAFETY: this thread's buffers (see bufs()), only read here.
-            let b = unsafe { &*p };
-            (b.input.capacity() + b.output.capacity() + b.msg.capacity()) as f64
-        })
-    }
-
-    /// frees this thread's buffers (before a worker exits; the next call allocates them again)
-    #[no_mangle]
-    pub extern "C" fn goatly_thread_release() {
-        BUFS.with(|c| {
-            let p = c.replace(core::ptr::null_mut());
-            if !p.is_null() {
-                drop(unsafe { Box::from_raw(p) });
-            }
-        })
-    }
-
-    /// the address of this thread's buffer slot (in its TLS block): minus `__tls_base`, the slot's
-    /// offset in every thread's TLS block (`goatly_release_thread_at`)
-    #[no_mangle]
-    pub extern "C" fn goatly_thread_slot() -> u32 {
-        BUFS.with(|c| c as *const Cell<*mut ThreadBufs> as usize as u32)
-    }
-
-    /// Frees the buffers of another thread, by the address of its slot (its TLS block plus the
-    /// offset `goatly_thread_slot` gives): for a worker that exited or was terminated without
-    /// `goatly_thread_release`. The caller guarantees that thread is gone and was not in a call.
-    #[no_mangle]
-    pub extern "C" fn goatly_release_thread_at(slot: u32) {
-        // SAFETY: `slot` is the BUFS cell of a thread that makes no call any more (see above): no
-        // one else reads or writes it, and its pointer came from Box::into_raw in bufs().
-        unsafe {
-            let cell = &*(slot as usize as *const Cell<*mut ThreadBufs>);
-            let p = cell.replace(core::ptr::null_mut());
-            if !p.is_null() {
-                drop(Box::from_raw(p));
+            Outcome::Found(f) => {
+                let mut w = Writer::new();
+                let ids: Vec<&Str> = if q.first_only {
+                    f.nodes.iter().take(1).map(|n| &n.id).collect()
+                } else {
+                    f.nodes.iter().map(|n| &n.id).collect()
+                };
+                w.list(ids.len());
+                for id in &ids {
+                    w.str(id);
+                }
+                let mut nodes: Vec<Str> = f.deps.as_ref().map(|d| d.nodes.clone()).unwrap_or_default();
+                let mut conns: Vec<Str> = f.deps.as_ref().map(|d| d.conns.clone()).unwrap_or_default();
+                match f.nodes.first() {
+                    Some(n) if q.first_only && !f.sorted => nodes.push(n.id.clone()),
+                    _ => conns.extend(types.iter().cloned()),
+                }
+                w.list(nodes.len());
+                for x in &nodes {
+                    w.str(x);
+                }
+                w.list(conns.len());
+                for x in &conns {
+                    w.str(x);
+                }
+                s.out = w.b;
+                0
             }
         }
-    }
+    })
+}
 
-    /// shrinks this thread's buffers to `max` bytes each when they grew past it
-    #[no_mangle]
-    pub extern "C" fn goatly_thread_trim(max: u32) {
-        let p = BUFS.with(|c| c.get());
-        if p.is_null() {
-            return;
+/// drops the nodes and caches (another datastore)
+#[no_mangle]
+pub extern "C" fn goatly_reset() {
+    with(|s| {
+        s.store.clear();
+        s.q.clear();
+    })
+}
+
+/// the handles released since the last call (u32 LE each, in the output)
+#[no_mangle]
+pub extern "C" fn goatly_released() -> u32 {
+    let ids = RELEASED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    with(|s| {
+        s.out.clear();
+        for id in &ids {
+            s.out.extend_from_slice(&id.to_le_bytes());
         }
-        // SAFETY: this thread's buffers (see bufs()).
-        let b = unsafe { &mut *p };
-        for v in [&mut b.input, &mut b.output] {
-            if v.capacity() > max as usize {
-                v.clear();
-                v.shrink_to(max as usize);
-            }
-        }
-    }
+        ids.len() as u32
+    })
+}
+
+/// bytes allocated by the engine
+#[no_mangle]
+pub extern "C" fn goatly_memory() -> f64 {
+    crate::IN_USE.load(std::sync::atomic::Ordering::Relaxed) as f64
+}
+
+/// nodes the engine holds
+#[no_mangle]
+pub extern "C" fn goatly_node_count() -> u32 {
+    with(|s| s.store.node_count() as u32)
 }

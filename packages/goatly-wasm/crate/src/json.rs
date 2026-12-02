@@ -22,13 +22,28 @@ static NEEDS: [bool; 256] = {
 };
 
 /// Appends `"s"` with JSON.stringify's escaping: `\"`, `\\`, `\b \f \n \r \t`, other controls as
-/// `\u00xx` (lowercase hex); everything else (also `/`, U+2028/9 and non-ASCII) raw.
+/// `\u00xx` (lowercase hex), lone surrogates (WTF-8 `ED A0..BF xx`) as `\udxxx`; everything else
+/// (also `/`, U+2028/9 and non-ASCII) raw.
 pub fn escape_str(s: &[u8], out: &mut Vec<u8>) {
     out.reserve(s.len() + 2);
     out.push(b'"');
     let mut start = 0;
-    for (i, &b) in s.iter().enumerate() {
+    let mut i = 0;
+    while i < s.len() {
+        let b = s[i];
+        if b == 0xed && i + 2 < s.len() && (0xa0..=0xbf).contains(&s[i + 1]) {
+            out.extend_from_slice(&s[start..i]);
+            let u = 0xd000u32 | ((s[i + 1] as u32 & 0x3f) << 6) | (s[i + 2] as u32 & 0x3f);
+            out.extend_from_slice(b"\\u");
+            for sh in [12, 8, 4, 0] {
+                out.push(HEX[((u >> sh) & 15) as usize]);
+            }
+            i += 3;
+            start = i;
+            continue;
+        }
         if !NEEDS[b as usize] {
+            i += 1;
             continue;
         }
         out.extend_from_slice(&s[start..i]);
@@ -46,7 +61,8 @@ pub fn escape_str(s: &[u8], out: &mut Vec<u8>) {
                 out.push(HEX[(b & 15) as usize]);
             }
         }
-        start = i + 1;
+        i += 1;
+        start = i;
     }
     out.extend_from_slice(&s[start..]);
     out.push(b'"');
@@ -208,6 +224,13 @@ mod tests {
             e("/\u{2028}\u{2029}é😀\u{7f}"),
             "\"/\u{2028}\u{2029}é😀\u{7f}\""
         );
+    }
+
+    #[test]
+    fn lone_surrogates() {
+        let mut v = Vec::new();
+        escape_str(&[b'a', 0xed, 0xa0, 0x80, b'b'], &mut v);
+        assert_eq!(v, br#""a\ud800b""#);
     }
 
     #[test]

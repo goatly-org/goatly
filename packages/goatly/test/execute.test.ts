@@ -3,16 +3,15 @@ import { execute, parse, responsePathAsArray, validate, type GraphQLSchema } fro
 import { actionsFor, freshState } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { buildObjectType, buildUnionType } from "../src/node/schema/type-builders"
-import { executeQuery, executeStats } from "../src/node/query/execute"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { runGraphQL } from "../src/node/query/graphql-runner"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { getNode } from "../src/node/datastore"
 
 /**
- * The query executor (query/execute.ts) gives exactly what graphql-js' execute gives: data (key
- * order included), errors, recorded dependencies, and the resolver calls – arguments, resolve
- * info paths and their order. Queries it does not plan, and queries with errors, run on graphql-js.
+ * The engine (@goatly/wasm, run by runGraphQL) gives exactly what graphql-js' execute gives on the
+ * same schema: data (key order included), errors (messages, locations, paths), recorded
+ * dependencies, and the resolver calls – arguments, resolve info paths and their order.
  */
 
 /** what the custom resolvers of the schema were called with, in call order */
@@ -197,23 +196,25 @@ interface Outcome {
 }
 
 async function run(
-  how: "plan" | "graphql-js",
+  how: "engine" | "graphql-js",
   schema: GraphQLSchema,
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<Outcome> {
-  const document = parse(query)
   const deps = new QueryDependencies()
   calls = []
-  const args = {
-    schema,
-    document,
-    variableValues: variables,
-    contextValue: createGraphQLContext("/page/", deps),
-  }
-  const result = await (how === "plan" ? executeQuery(args) : execute(args))
+  let result: { data?: unknown; errors?: readonly unknown[] }
+  if (how === "engine") result = await runGraphQL(query, variables, "/page/", deps)
+  else
+    result = await execute({
+      schema,
+      document: parse(query),
+      variableValues: variables,
+      // (runGraphQL's context: the query's variables, then goatly's)
+      contextValue: { ...variables, ...createGraphQLContext("/page/", deps) },
+    })
   return {
-    json: JSON.stringify(result),
+    json: JSON.stringify({ errors: result.errors, data: result.data }),
     deps: JSON.stringify([[...deps.nodes].sort(), [...deps.connections].sort()]),
     calls,
   }
@@ -280,8 +281,8 @@ const PLANNED: Array<[string, Record<string, unknown>?]> = [
   [`{ nothing: post(id: { eq: "none" }) { id } allAuthor { nodes { name posts { id } } } }`],
 ]
 
-/** documents graphql-js runs: unsupported by the plan or with errors */
-const FALLBACKS: Array<[string, Record<string, unknown>?]> = [
+/** documents with introspection, variable conditions, errors */
+const SPECIAL: Array<[string, Record<string, unknown>?]> = [
   [`query($s: Boolean!) { post(id: { eq: "p1" }) { title @skip(if: $s) n } }`, { s: true }],
   [`{ __schema { queryType { name } } post(id: { eq: "p1" }) { id } }`],
   [`{ __type(name: "Post") { name } }`],
@@ -298,7 +299,7 @@ const FALLBACKS: Array<[string, Record<string, unknown>?]> = [
   [`{ probe(id: { eq: "probe1" }) { plain mixed { title } } }`],
 ]
 
-describe("query executor", () => {
+describe("engine", () => {
   let schema: GraphQLSchema
   beforeEach(async () => {
     schema = await setup()
@@ -307,10 +308,7 @@ describe("query executor", () => {
   it("gives graphql-js' results, dependencies and resolver calls", async () => {
     for (const [query, variables] of PLANNED) {
       expect(validate(schema, parse(query)), query).toEqual([])
-      const before = { ...executeStats }
-      const planned = await run("plan", schema, query, variables)
-      expect(executeStats.fallbacks, query).toBe(before.fallbacks)
-      expect(executeStats.planned, query).toBe(before.planned + 1)
+      const planned = await run("engine", schema, query, variables)
       const reference = await run("graphql-js", schema, query, variables)
       expect(planned.json, query).toBe(reference.json)
       expect(planned.json).not.toContain('"errors"')
@@ -320,24 +318,21 @@ describe("query executor", () => {
     }
   })
 
-  it("leaves unsupported documents and queries with errors to graphql-js", async () => {
-    for (const [query, variables] of FALLBACKS) {
-      const before = executeStats.fallbacks
-      const planned = await run("plan", schema, query, variables)
-      expect(executeStats.fallbacks, query).toBe(before + 1)
+  it("gives graphql-js' results for introspection, variable conditions and errors", async () => {
+    for (const [query, variables] of SPECIAL) {
+      const planned = await run("engine", schema, query, variables)
       const reference = await run("graphql-js", schema, query, variables)
       expect(planned.json, query).toBe(reference.json)
       expect(planned.deps, query).toBe(reference.deps)
     }
   })
 
-  it("is what runGraphQL executes", async () => {
-    const before = executeStats.planned
+  it("records a lookup by id as a dependency on the node", async () => {
     const deps = new QueryDependencies()
     const result = await runGraphQL(`{ post(id: { eq: "p2" }) { title } }`, {}, "/x/", deps)
     expect(result).toEqual({ data: { post: { title: "Post 2" } } })
-    expect(executeStats.planned).toBe(before + 1)
     expect([...deps.nodes]).toEqual(["p2"])
+    expect([...deps.connections]).toEqual([])
   })
 
   it("gives resolvers the query's variables in their context (a page query's page), like Gatsby", async () => {
@@ -376,14 +371,14 @@ describe("query executor", () => {
       await createNode(node("Page", `bulk${i}`, { title: `Bulk ${i}` }))
     schema = await buildSchema()
     const query = `{ allPage { totalCount nodes { id } edges { node { title } previous { id } } } }`
-    const planned = await run("plan", schema, query)
+    const planned = await run("engine", schema, query)
     const reference = await run("graphql-js", schema, query)
     expect(planned.json).toBe(reference.json)
     expect(JSON.parse(planned.json).data.allPage.totalCount).toBe(1101)
   })
 })
 
-describe("query executor: what plugins and callers see", () => {
+describe("engine: what plugins and callers see", () => {
   async function site(plugins: any[] = []) {
     freshState(plugins)
     actionsFor("contracts", "createSchemaCustomization").createFieldExtension({
@@ -483,12 +478,15 @@ describe("query executor: what plugins and callers see", () => {
 
   it("rejects what graphql-js rejects: variables that are not an object, malformed sorts", async () => {
     const schema = await site()
-    const document = parse(`query($id: String) { p(id: { eq: $id }) { id } }`)
+    const query = `query($id: String) { p(id: { eq: $id }) { id } }`
+    const document = parse(query)
     const args = { schema, document, variableValues: '{"id":"p1"}' as any }
     expect(() => execute(args)).toThrow(/Variables must be provided as an Object/)
-    expect(() => executeQuery(args)).toThrow(/Variables must be provided as an Object/)
+    await expect(runGraphQL(query, '{"id":"p1"}' as any)).rejects.toThrow(
+      /Variables must be provided as an Object/,
+    )
     const nodeModel = createGraphQLContext("/").nodeModel
-    const query = { filter: { id: { eq: "p1" } }, sort: { fields: [null] } }
-    await expect(nodeModel.findOne({ type: "P", query })).rejects.toThrow(TypeError)
+    const malformed = { filter: { id: { eq: "p1" } }, sort: { fields: [null] } }
+    await expect(nodeModel.findOne({ type: "P", query: malformed })).rejects.toThrow(TypeError)
   })
 })

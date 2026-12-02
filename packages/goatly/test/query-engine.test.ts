@@ -1,9 +1,8 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
-import { isBun } from "../src/node/utils/runtime"
 import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
 import {
@@ -16,14 +15,8 @@ import {
 import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { resetStore } from "../src/node/redux"
-import {
-  compileFilter,
-  fieldSelectorToPath,
-  getValueAt,
-  normalizeSort,
-  clearQueryEngineCaches,
-  setSlimNodesBudget,
-} from "../src/node/schema/query-engine"
+import { fieldSelectorToPath, getValueAt, normalizeSort } from "../src/node/engine/materialize"
+import { clearEngineCaches } from "../src/node/engine"
 import { buildObjectType } from "../src/node/schema/type-builders"
 
 const nodes = [
@@ -38,28 +31,43 @@ const nodes = [
   { id: "2", title: "Beta", n: 5, tags: ["c"], meta: { draft: true }, list: [{ k: "z" }] },
   { id: "3", title: "Gamma", n: 10, tags: [], meta: {}, list: [] },
 ]
-const run = (filter: any) => nodes.filter(compileFilter(filter)).map((n) => n.id)
+/**
+ * The query engine (Rust, @goatly/wasm) with the semantics of goatly's former JS engine: filters,
+ * sorts, caches per node type, and what resolvers and callers see.
+ */
+
+/** the ids of the nodes of `nodes` (type Q) a filter matches, by nodeModel.findAll */
+const run = async (filter: any) =>
+  (
+    await createGraphQLContext("/").nodeModel.findAll({ type: "Q", query: { filter } })
+  ).entries.map((n: any) => n.id)
 
 describe("filters", () => {
-  it("supports all Gatsby operators", () => {
-    expect(run({ title: { eq: "Beta" } })).toEqual(["2"])
-    expect(run({ title: { ne: "Beta" } })).toEqual(["1", "3"])
-    expect(run({ n: { gt: 1, lte: 10 } })).toEqual(["2", "3"])
-    expect(run({ n: { in: [1, 10] } })).toEqual(["1", "3"])
-    expect(run({ n: { nin: [1, 10] } })).toEqual(["2"])
-    expect(run({ title: { regex: "/^(a|g)/i" } })).toEqual(["1", "3"])
-    expect(run({ title: { glob: "*ta" } })).toEqual(["2"])
+  beforeEach(async () => {
+    freshState()
+    const { createNode } = actionsFor("src")
+    for (const { id, ...data } of nodes) await createNode(node("Q", id, data))
+    await buildSchema()
   })
-  it("matches array fields element-wise", () => {
-    expect(run({ tags: { eq: "a" } })).toEqual(["1"])
-    expect(run({ tags: { in: ["b", "c"] } })).toEqual(["1", "2"])
-    expect(run({ tags: { nin: ["a"] } })).toEqual(["2", "3"])
+  it("supports all Gatsby operators", async () => {
+    expect(await run({ title: { eq: "Beta" } })).toEqual(["2"])
+    expect(await run({ title: { ne: "Beta" } })).toEqual(["1", "3"])
+    expect(await run({ n: { gt: 1, lte: 10 } })).toEqual(["2", "3"])
+    expect(await run({ n: { in: [1, 10] } })).toEqual(["1", "3"])
+    expect(await run({ n: { nin: [1, 10] } })).toEqual(["2"])
+    expect(await run({ title: { regex: "/^(a|g)/i" } })).toEqual(["1", "3"])
+    expect(await run({ title: { glob: "*ta" } })).toEqual(["2"])
   })
-  it("handles nested objects, null checks and elemMatch", () => {
-    expect(run({ meta: { draft: { eq: true } } })).toEqual(["2"])
-    expect(run({ meta: { draft: { ne: true } } })).toEqual(["1", "3"])
-    expect(run({ meta: { draft: { eq: null } } })).toEqual(["3"])
-    expect(run({ list: { elemMatch: { k: { eq: "y" } } } })).toEqual(["1"])
+  it("matches array fields element-wise", async () => {
+    expect(await run({ tags: { eq: "a" } })).toEqual(["1"])
+    expect(await run({ tags: { in: ["b", "c"] } })).toEqual(["1", "2"])
+    expect(await run({ tags: { nin: ["a"] } })).toEqual(["2", "3"])
+  })
+  it("handles nested objects, null checks and elemMatch", async () => {
+    expect(await run({ meta: { draft: { eq: true } } })).toEqual(["2"])
+    expect(await run({ meta: { draft: { ne: true } } })).toEqual(["1", "3"])
+    expect(await run({ meta: { draft: { eq: null } } })).toEqual(["3"])
+    expect(await run({ list: { elemMatch: { k: { eq: "y" } } } })).toEqual(["1"])
   })
 })
 
@@ -238,7 +246,7 @@ describe("@link(by) lists", () => {
   })
 })
 
-describe("slim nodes (one scan per type for all filter and sort shapes)", () => {
+describe("queries on large nodes (one load per type for all filter and sort shapes)", () => {
   const body = (i: number) => `<p>${"x".repeat(2000)} ${i}</p>`
   beforeEach(async () => {
     freshState()
@@ -304,7 +312,8 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
       { id: "p-0", body: body(0) },
     ])
     expect(grace.nodes).toEqual(["a1", "a2"])
-    expect(scans.filter((t) => t === "P")).toEqual(["P"])
+    // (the engine loads P once; the link filter's values are materialized in JS: one read more)
+    expect(scans.filter((t) => t === "P")).toEqual(["P", "P"])
   })
 
   it("reads whole nodes where a filter or sort needs a large field", async () => {
@@ -336,55 +345,29 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     ])
   })
 
-  it("keeps the slim nodes of unchanged types across a cache clear that asks for it", async () => {
+  it("loads a type once, and again after a cache clear", async () => {
     expect(await ids(`{ allP(sort: { n: DESC }, limit: 1) { nodes { id } } }`)).toEqual(["p-5"])
-    clearQueryEngineCaches({ keepSlimNodes: true })
     const scans = countScans()
     expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
     expect(scans).toEqual([])
-    clearQueryEngineCaches()
+    clearEngineCaches()
     expect(await ids(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
     expect(scans).toEqual(["P"])
   })
 
-  it("frees the memory of changed types for others, and tries again", async () => {
-    const shapes = (type: string) => [
-      `{ ${type}(sort: { n: DESC }, limit: 1) { nodes { id } } }`,
-      `{ ${type}(sort: { n: ASC }, limit: 1) { nodes { id } } }`,
-    ]
-    // (room for the slim nodes of one of the two types, about 3 KB each)
-    setSlimNodesBudget(5_000)
-    try {
-      for (const query of shapes("allP")) await runGql(query)
-      const { createNode } = actionsFor("src")
-      await createNode(node("P", "p-9", { n: 9, tag: "t1", body: body(9), author: "a1" }))
-      // P changed: its slim nodes no longer count, Q gets the memory
-      const scans = countScans()
-      for (const query of shapes("allQ")) await runGql(query)
-      expect(scans.filter((t) => t === "Q")).toEqual(["Q"])
-    } finally {
-      setSlimNodesBudget(128 * 1024 * 1024)
-    }
-  })
-
-  it("returns slim nodes to queries that read none of their left-out fields", async () => {
+  it("returns whole nodes, whatever fields a query reads", async () => {
     // (the slim nodes of P and Q)
     await runGql(
       `{ allP(sort: { n: DESC }) { nodes { id } } allQ(sort: { n: DESC }) { nodes { id } } }`,
     )
-    const ds = getDataStore()
-    const reads = vi.spyOn(ds, "getNode")
-    try {
+    {
       const list = await runGql(`{ allP(sort: { n: ASC }, limit: 2) { nodes { id n tag } } }`)
       expect(list.data.allP.nodes).toEqual([
         { id: "p-0", n: 0, tag: "t0" },
         { id: "p-1", n: 1, tag: "t1" },
       ])
-      expect(reads).not.toHaveBeenCalled()
       const withBody = await runGql(`{ allP(sort: { n: ASC }, limit: 1) { nodes { id body } } }`)
       expect(withBody.data.allP.nodes).toEqual([{ id: "p-0", body: body(0) }])
-      expect(reads.mock.calls.map(([id]) => id)).toEqual(["p-0"])
-      reads.mockClear()
       const q = await runGql(
         `{ allQ(sort: { n: ASC }, limit: 3) { nodes { id bodyLength keys copy } } }`,
       )
@@ -396,11 +379,8 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
         copy: `${body(0).length} changed`,
       })
       expect(q.data.allQ.nodes[2]).toMatchObject({ id: "q-2", bodyLength: 5 })
-    } finally {
-      reads.mockRestore()
     }
     // aggregations, fragments, edges and variables
-    reads.mockClear()
     const agg = await runGql(
       `query($f: PFieldSelector!) {
         allP(sort: { n: ASC }) {
@@ -419,7 +399,6 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     ])
     expect(agg.data.allP.group[0].nodes[0]).toEqual({ id: "p-0", author: { name: "Grace" } })
     expect(agg.data.allP.edges[0]).toEqual({ node: { id: "p-0" }, next: { n: 1 } })
-    expect(reads.mock.calls.filter(([id]) => String(id).startsWith("p-"))).toEqual([])
     // an aggregation of a left-out field: whole nodes
     const bodies = await runGql(`{ allP(sort: { n: ASC }) { distinct(field: { body: SELECT }) } }`)
     expect(bodies.data.allP.distinct).toEqual([0, 1, 2, 3, 4, 5].map(body).sort())
@@ -485,7 +464,7 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
     expect(await ids(`{ allP(sort: { n: ASC }) { nodes { id } } }`)).toEqual(["p-1"])
   })
 
-  it("follows node changes, and scans per shape when over the memory budget", async () => {
+  it("follows node changes", async () => {
     const byN = `{ allP(sort: { n: DESC }, limit: 1) { nodes { id } } }`
     expect(await ids(byN)).toEqual(["p-5"])
     const { createNode } = actionsFor("src")
@@ -497,98 +476,10 @@ describe("slim nodes (one scan per type for all filter and sort shapes)", () => 
       "p-5",
       "p-9",
     ])
-    setSlimNodesBudget(100)
-    try {
-      const scans = countScans()
-      // (shapes no query used before: their views are not cached)
-      expect(await ids(`{ allP(sort: { date: ASC }, limit: 1) { nodes { id } } }`)).toEqual(["p-0"])
-      expect(await ids(`{ allP(filter: { tag: { in: ["t0"] } }) { nodes { id } } }`)).toEqual([
-        "p-0",
-        "p-2",
-        "p-4",
-      ])
-      // (the slim set given up after its first node: its scan goes on for that shape's view, then
-      // one scan for the other shape)
-      expect(scans.filter((t) => t === "P").length).toBe(2)
-    } finally {
-      setSlimNodesBudget(128 * 1024 * 1024)
-    }
   })
 })
 
-describe("slim node estimates", () => {
-  // (V8 keeps strings of Latin-1 characters at one byte per character; Bun's estimate stays at two)
-  it.skipIf(isBun)("count V8's one-byte strings at about their size", async () => {
-    freshState()
-    actionsFor("src", "createSchemaCustomization").createTypes(`
-      type Latin implements Node @dontInfer { n: Int, m: Int, text: String }
-      type Wide implements Node @dontInfer { n: Int, m: Int, text: String }
-    `)
-    const { createNode } = actionsFor("src")
-    for (let i = 0; i < 8; i++) {
-      await createNode(node("Latin", `l-${i}`, { n: i, m: -i, text: "a".repeat(900) }))
-      await createNode(node("Wide", `w-${i}`, { n: i, m: -i, text: "\u8a9e".repeat(900) }))
-    }
-    await buildSchema()
-    // (room for 8 slim nodes with 900 one-byte characters each, not for 8 with two-byte ones)
-    setSlimNodesBudget(14_000)
-    try {
-      for (const type of ["Latin", "Wide"]) {
-        const scans = countScans()
-        for (const field of ["n", "m"])
-          await runGql(`{ all${type}(sort: { ${field}: DESC }, limit: 1) { nodes { id } } }`)
-        // (one scan for the slim nodes of both shapes, else one per shape)
-        const count = scans.filter((t) => t === type).length
-        if (type === "Latin") expect(count).toBe(1)
-        else expect(count).toBeGreaterThan(1)
-      }
-    } finally {
-      setSlimNodesBudget(128 * 1024 * 1024)
-    }
-  })
-})
-
-describe("slim sets given up during their scan", () => {
-  it("decode no node twice: the scan goes on for its view", async () => {
-    // (Latin-1 texts first, then CJK ones: the sample of the first nodes fits the budget, the
-    // whole set does not – it is given up close to the end of its scan)
-    freshState()
-    actionsFor("src", "createSchemaCustomization").createTypes(
-      `type Mixed implements Node @dontInfer { n: Int, text: String }`,
-    )
-    const { createNode } = actionsFor("src")
-    for (let i = 0; i < 600; i++)
-      await createNode(
-        node("Mixed", `m-${i}`, { n: i, text: (i < 300 ? "a" : "\u8a9e").repeat(900) }),
-      )
-    await buildSchema()
-    setSlimNodesBudget(1_000_000)
-    try {
-      const ds = getDataStore() as any
-      let decoded = 0
-      const iterate = ds.iterateNodesByType.bind(ds)
-      ds.iterateNodesByType = function* (t: string) {
-        for (const n of iterate(t)) {
-          decoded++
-          yield n
-        }
-      }
-      const desc = await runGql(`{ allMixed(sort: { n: DESC }, limit: 2) { nodes { id } } }`)
-      expect(desc.data.allMixed.nodes).toEqual([{ id: "m-599" }, { id: "m-598" }])
-      expect(decoded).toBe(600)
-      // (the type's other shapes: a scan each)
-      const byText = await runGql(
-        `{ allMixed(filter: { text: { regex: "/^a/" } }, sort: { n: DESC }, limit: 1) { totalCount nodes { id } } }`,
-      )
-      expect(byText.data.allMixed).toEqual({ totalCount: 300, nodes: [{ id: "m-299" }] })
-      expect(decoded).toBe(1200)
-    } finally {
-      setSlimNodesBudget(128 * 1024 * 1024)
-    }
-  })
-})
-
-describe("slim nodes leave out large nested values", () => {
+describe("large nested values", () => {
   // (rich text as JSON: no long string at the top level, about 7 KB per node)
   const blocks = (i: number) =>
     Array.from({ length: 40 }, (_, k) => ({
@@ -607,23 +498,16 @@ describe("slim nodes leave out large nested values", () => {
     await buildSchema()
   })
 
-  it("reads the whole node only for queries that read such a value", async () => {
+  it("are returned whole", async () => {
     await runGql(`{ allR(sort: { n: DESC }) { nodes { id } } }`)
-    const reads = vi.spyOn(getDataStore(), "getNode")
-    try {
-      const list = await runGql(`{ allR(sort: { n: ASC }, limit: 2) { nodes { id title } } }`)
-      expect(list.data.allR.nodes).toEqual([
-        { id: "r-0", title: "R 0" },
-        { id: "r-1", title: "R 1" },
-      ])
-      expect(reads).not.toHaveBeenCalled()
-      const whole = await runGql(
-        `{ allR(sort: { n: ASC }, limit: 1) { nodes { id content { text } } } }`,
-      )
-      expect(whole.data.allR.nodes[0].content).toEqual(blocks(0).map(({ text }) => ({ text })))
-      expect(reads.mock.calls.map(([id]) => id)).toEqual(["r-0"])
-    } finally {
-      reads.mockRestore()
-    }
+    const list = await runGql(`{ allR(sort: { n: ASC }, limit: 2) { nodes { id title } } }`)
+    expect(list.data.allR.nodes).toEqual([
+      { id: "r-0", title: "R 0" },
+      { id: "r-1", title: "R 1" },
+    ])
+    const whole = await runGql(
+      `{ allR(sort: { n: ASC }, limit: 1) { nodes { id content { text } } } }`,
+    )
+    expect(whole.data.allR.nodes[0].content).toEqual(blocks(0).map(({ text }) => ({ text })))
   })
 })

@@ -1,7 +1,7 @@
 {
   "name": "@goatly/wasm",
   "version": "0.1.1",
-  "description": "The Rust/WebAssembly side of goatly's page queries: goatly-data.wasm (a sealed node store in one shared memory that runs batches of lowered page queries) and its loader",
+  "description": "goatly's GraphQL engine in Rust/WebAssembly: goatly-engine.wasm (executes every query: fields, fragments, errors, the node query engine, with calls into JS for JS resolvers) and its loader",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -20,7 +20,7 @@
       "types": "./types/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./goatly-data.wasm": "./dist/goatly-data.wasm",
+    "./goatly-engine.wasm": "./dist/goatly-engine.wasm",
     "./package.json": "./package.json"
   },
   "publishConfig": {

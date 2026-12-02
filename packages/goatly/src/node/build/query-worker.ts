@@ -5,7 +5,6 @@ import type { Manifest } from "./assets"
 import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RendererDescriptor } from "../renderer"
 import { WorkerControl } from "./memory-governor"
-import type { WasmWorkerOptions } from "../wasm-data/host"
 import type { JobInput, JobPlugin } from "../actions/jobs"
 
 export interface QueryWorkerData {
@@ -36,8 +35,6 @@ export interface QueryWorkerData {
    * writes this worker's budget into it, the worker its heap
    */
   control?: SharedArrayBuffer
-  /** the WASM data side of the page queries (see wasm-data/host.ts) */
-  wasmData?: WasmWorkerOptions
 }
 
 export interface WorkerRenderJob {
@@ -171,7 +168,7 @@ async function main(data: QueryWorkerData) {
   const port = parentPort!
   try {
     const { bootstrapWorker } = await import("../bootstrap")
-    const { runGraphQL } = await import("../query/graphql-runner")
+    const { runGraphQL, pageResultJson } = await import("../query/graphql-runner")
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
     const { createRenderer } = await import("./render-worker")
@@ -214,7 +211,7 @@ async function main(data: QueryWorkerData) {
       if (msg.reported) waiting.promise.catch(() => {})
       waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
-    const { clearQueryEngineCaches, setSlimNodesHeap } = await import("../schema/query-engine")
+    const { clearEngineCaches, engineMemory } = await import("../engine")
     const { createHeapGuard, heapRatio, heapUsedMb } = await import("../utils/memory")
     const { reporter } = await import("../reporter")
     const { QueryDependencies } = await import("../query/dependencies")
@@ -226,10 +223,6 @@ async function main(data: QueryWorkerData) {
       serializeDependencies,
     } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
-    // (the WASM data side, see wasm-data/host.ts: loaded only when the main thread offers it)
-    const wasmModule = data.wasmData ? await import("../wasm-data/worker") : undefined
-    const wasm =
-      wasmModule && data.wasmData ? wasmModule.createWasmRunner(data.wasmData) : undefined
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
@@ -242,17 +235,11 @@ async function main(data: QueryWorkerData) {
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
     const budget = () =>
       (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
-    // (only without a budget – on Bun the statistics walk the whole heap)
-    const v8 = await import("node:v8")
-    let limitMb: number | undefined
-    const heapLimitMb = () => (limitMb ??= v8.getHeapStatistics().heap_size_limit / 1048576)
-    let slimFor = budget() ?? heapLimitMb()
-    setSlimNodesHeap(slimFor)
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
       if (!control) return
       Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
-      if (wasm) Atomics.store(control, WorkerControl.WASM, Math.round(wasm.threadBytes() / 1048576))
+      Atomics.store(control, WorkerControl.ENGINE, Math.round(engineMemory().memory / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -281,7 +268,7 @@ async function main(data: QueryWorkerData) {
     const guard = createHeapGuard({
       ratio,
       release() {
-        clearQueryEngineCaches()
+        clearEngineCaches()
         releaseCaches()
         getDataStore().trimCache?.()
       },
@@ -291,7 +278,7 @@ async function main(data: QueryWorkerData) {
     let guardBudget = budget()
     /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: a budget cut
-     * by the adaptive pool – also step by step – is checked at once; the slim nodes follow it, too
+     * by the adaptive pool – also step by step – is checked at once
      */
     const checkHeap = () => {
       const now = budget()
@@ -300,8 +287,6 @@ async function main(data: QueryWorkerData) {
         guard.rebase()
         rebased = true
       }
-      const forSlim = now ?? heapLimitMb()
-      if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
       guard.afterBatch()
       const checked = guard.checks !== checks
@@ -339,7 +324,7 @@ async function main(data: QueryWorkerData) {
     async function runQuery(page: Page, out: QueryOutput) {
       const index = data.componentQueries[page.componentPath]
       const query = index === undefined ? undefined : data.queryTexts[index]
-      let resultData: unknown
+      let resultData: string | undefined
       let error: QueryError | undefined
       const deps = new QueryDependencies()
       if (query) {
@@ -349,8 +334,8 @@ async function main(data: QueryWorkerData) {
         }
         const start = deferrals.start()
         const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
-          // (only serialized)
-          plainObjects: true,
+          // (only serialized: the engine writes the JSON)
+          json: true,
         })
         if (deferrals.missed(start, index!)) {
           out.deferred.push(page.path)
@@ -362,83 +347,16 @@ async function main(data: QueryWorkerData) {
             message: res.errors.map((e) => e.message).join("\n"),
           }
         }
-        resultData = res.data
+        resultData = res.json
       }
       if (error) out.errors.push(error)
-      const resultJson = JSON.stringify({ data: resultData, pageContext: page.context })
+      const resultJson = pageResultJson(resultData, page.context)
       const resultHash = hashString(resultJson)
       const { n, c } = serializeDependencies(deps, nodeTypeOf)
       out.queries.push([page.path, resultHash, n, c])
       return { page, resultHash, resultJson }
     }
 
-    /**
-     * Runs the pages of `items` whose queries the WASM data side supports, WASM_BATCH per call,
-     * into `ran` (pages it can't answer stay unset: they run in JS). Verify mode: their queries
-     * run in JS, too, the JS result is used and a different WASM result is reported.
-     */
-    async function runWasm(
-      runner: NonNullable<typeof wasm>,
-      { WASM_BATCH, resultJsonOf, sameResult }: NonNullable<typeof wasmModule>,
-      items: WorkItem[],
-      ran: Array<Item | undefined>,
-      out: QueryOutput,
-    ) {
-      /** the items handled here */
-      const done = new Set<number>()
-      const pending: Array<{ i: number; page: NonNullable<ReturnType<typeof runner.page>> }> = []
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]!
-        if (item.resultHash !== undefined) continue
-        const index = data.componentQueries[item.page.componentPath]
-        if (index === undefined || deferrals.skip(index)) continue
-        const page = runner.page(item.page, index)
-        if (page) pending.push({ i, page })
-      }
-      for (let from = 0; from < pending.length; from += WASM_BATCH) {
-        const chunk = pending.slice(from, from + WASM_BATCH)
-        const results = runner.run(chunk.map((p) => p.page))
-        if (!results) break
-        for (let k = 0; k < chunk.length; k++) {
-          const r = results[k]!
-          if (r.status !== 0) continue
-          const { i } = chunk[k]!
-          done.add(i)
-          const item = items[i]!
-          const { page } = item
-          const resultJson = resultJsonOf(page, r.data)
-          if (runner.verify) {
-            // (the JS result is the one used)
-            const js = queryOutput()
-            const result = await runQuery(page, js)
-            out.queries.push(...js.queries)
-            out.errors.push(...js.errors)
-            out.deferred.push(...js.deferred)
-            ran[i] = result && { ...result, previous: item.previous }
-            if (!result) continue
-            const record = js.queries[0]
-            const jsResult = {
-              resultJson: result.resultJson,
-              n: record?.[2],
-              c: record?.[3],
-              errors: js.errors.length,
-            }
-            if (!sameResult({ resultJson, n: r.n, c: r.c }, jsResult))
-              runner.mismatch({
-                path: page.path,
-                wasm: { resultJson, n: r.n, c: r.c },
-                js: jsResult,
-              })
-            continue
-          }
-          const resultHash = hashString(resultJson)
-          out.queries.push([page.path, resultHash, r.n, r.c])
-          ran[i] = { page, resultHash, resultJson, previous: item.previous }
-        }
-        publish()
-      }
-      return done
-    }
 
     async function render(items: Item[], queryOut: QueryOutput): Promise<WorkerRenderResult> {
       const out = emptyResult()
@@ -553,14 +471,10 @@ async function main(data: QueryWorkerData) {
         const tQuery = clock()
         // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
         const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
-        // the pages the WASM data side answers (a batch per call), before the others
-        const done =
-          wasm && wasmModule ? await runWasm(wasm, wasmModule, msg.items, ran, out) : undefined
         let next = 0
         const runNext = async () => {
           while (next < msg.items.length) {
             const i = next++
-            if (done?.has(i)) continue
             const item = msg.items[i]!
             if (item.resultHash !== undefined) {
               ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
@@ -632,8 +546,6 @@ async function main(data: QueryWorkerData) {
         return
       }
       if (msg.type === "finish") {
-        // (no more batches: its buffers in the shared memory are freed now)
-        wasm?.detach()
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()
         finishCaches()

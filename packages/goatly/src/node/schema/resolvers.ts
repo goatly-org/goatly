@@ -1,20 +1,21 @@
 import type { GraphQLResolveInfo } from "graphql"
 import type { Node } from "../types"
+import { queryNodeIds } from "../engine"
 import {
   fieldSelectorToPath,
+  getNodeTypeNames,
   getValueAt,
-  isLazyStore,
-  connectionReadFields,
-  queryResultNode,
-  queryResultNodes,
   resolveFieldPath,
-  runIdQuery,
-  runQuery,
-  runQueryIds,
-  type RunQueryArgs,
-} from "./query-engine"
-import { rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
+} from "../engine/materialize"
+import { nodesOf } from "./node-model"
+import { rootFree, sharedArgs } from "./inline-objects"
 import { tagResolver } from "./resolver-kinds"
+
+/**
+ * goatly's root resolvers as JS functions. The engine runs these fields itself; the functions
+ * run when JS calls them: a resolver wrapping one (`createResolvers`' `originalResolver`, a
+ * plugin calling it).
+ */
 
 export interface PaginationArgs {
   skip?: number
@@ -52,57 +53,47 @@ export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
   }
 }
 
+/** the ids of a query on `typeName` with the dependencies recorded in the context's node model */
+async function idsOf(
+  typeName: string,
+  query: { filter?: unknown; sort?: unknown },
+  firstOnly: boolean,
+  context: any,
+  info: GraphQLResolveInfo,
+): Promise<string[]> {
+  const type = info.schema.getType(typeName)
+  if (!type) throw new Error(`Unknown type "${typeName}"`)
+  return queryNodeIds(
+    typeName,
+    getNodeTypeNames(type, info.schema),
+    query,
+    firstOnly,
+    context?.nodeModel?.dependencies,
+  )
+}
+
 export function findOneResolver(typeName: string) {
-  const query = (args: Record<string, any>, info: GraphQLResolveInfo): RunQueryArgs => ({
-    type: info.schema.getType(typeName)!,
-    query: { filter: Object.keys(args).length ? args : undefined },
-    firstOnly: true,
-  })
-  const found = (result: Node[], context: any) => {
-    const node = result[0] ?? null
-    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
-    return node
-  }
   const resolveFindOne = async function resolveFindOne(
     _source: unknown,
     args: Record<string, any>,
     context: any,
     info: GraphQLResolveInfo,
   ) {
-    return found(await runQuery(query(args, info), { schema: info.schema, context }), context)
+    const filter = Object.keys(args).length ? args : undefined
+    const [id] = await idsOf(typeName, { filter }, true, context, info)
+    return id === undefined ? null : (nodesOf([id])[0] ?? null)
   }
-  tagResolver(resolveFindOne, { k: "findOne", type: typeName })
-  // (a lookup by id answers without a promise)
-  return withSyncVariant(
-    resolveFindOne,
-    function resolveFindOneSync(
-      _source: unknown,
-      args: Record<string, any>,
-      context: any,
-      info: GraphQLResolveInfo,
-    ): Node | null | Promise<Node | null> {
-      const q = query(args, info)
-      const rc = { schema: info.schema, context }
-      const byId = runIdQuery(q, rc)
-      return byId ? found(byId, context) : runQuery(q, rc).then((result) => found(result, context))
-    },
-  )
+  return tagResolver(resolveFindOne, { k: "findOne", type: typeName })
 }
 
-/** connections with more nodes than this are resolved node by node (lazy datastores) */
+/** connections with more nodes than this are resolved node by node */
 const LAZY_LIST_THRESHOLD = 1000
 
 /**
- * `paginate` for node ids (lazy datastores): only the returned page of nodes is loaded, large
- * pages are resolved one node at a time while GraphQL consumes the list.
+ * `paginate` for node ids: only the returned page of nodes is loaded, large pages are resolved
+ * one node at a time while the list is read.
  */
-export function paginateIds(
-  ids: readonly string[],
-  { skip = 0, limit }: PaginationArgs,
-  context: any,
-  /** the top-level fields the query reads of the nodes (connectionReadFields), if known */
-  reads?: ReadonlySet<string>,
-) {
+export function paginateIds(ids: readonly string[], { skip = 0, limit }: PaginationArgs) {
   const totalCount = ids.length
   const pageIds =
     skip || (limit !== undefined && limit !== null)
@@ -120,12 +111,8 @@ export function paginateIds(
         : 1,
     totalCount,
   }
-  const track = (node: Node) => {
-    context?.nodeModel?.trackInlineObjectsInRootNode?.(node)
-    return node
-  }
   if (pageIds.length <= LAZY_LIST_THRESHOLD) {
-    const items = queryResultNodes(pageIds, reads).map(track)
+    const items = nodesOf(pageIds)
     return {
       totalCount,
       edges: items.map((node, i, arr) => ({ node, next: arr[i + 1], previous: arr[i - 1] })),
@@ -135,8 +122,7 @@ export function paginateIds(
   }
   const nodeAt = (i: number) => {
     const id = pageIds[i]
-    const node = id === undefined ? undefined : queryResultNode(id, reads)
-    return node ? track(node) : undefined
+    return id === undefined ? undefined : nodesOf([id])[0]
   }
   return {
     totalCount,
@@ -170,42 +156,18 @@ export function paginateIds(
 }
 
 export function findManyPaginatedResolver(typeName: string) {
-  return tagResolver(resolveFindManyOf(typeName), { k: "findMany", type: typeName })
-}
-
-function resolveFindManyOf(typeName: string) {
-  return async function resolveFindMany(
-    _source: unknown,
-    args: { filter?: any; sort?: any; skip?: number; limit?: number },
-    context: any,
-    info: GraphQLResolveInfo,
-  ) {
-    if (isLazyStore()) {
-      const ids = await runQueryIds(
-        { type: info.schema.getType(typeName)!, query: { filter: args.filter, sort: args.sort } },
-        { schema: info.schema, context },
-      )
-      // (slim nodes only when this resolver answers the field itself: a resolver wrapping it,
-      // e.g. of createResolvers, may read any field of the nodes)
-      const direct: boolean =
-        info.parentType.getFields()[info.fieldName]?.resolve === resolveFindMany
-      return paginateIds(
-        ids,
-        { skip: args.skip ?? 0, limit: args.limit },
-        context,
-        direct ? connectionReadFields(info, typeName) : undefined,
-      )
-    }
-    const type = info.schema.getType(typeName)!
-    const all = await runQuery(
-      { type, query: { filter: args.filter, sort: args.sort } },
-      { schema: info.schema, context },
-    )
-    const result = paginate(all, { skip: args.skip ?? 0, limit: args.limit })
-    if (context.nodeModel?.trackInlineObjectsInRootNode)
-      for (const n of result.nodes) context.nodeModel.trackInlineObjectsInRootNode(n)
-    return result
-  }
+  return tagResolver(
+    async function resolveFindMany(
+      _source: unknown,
+      args: { filter?: any; sort?: any; skip?: number; limit?: number },
+      context: any,
+      info: GraphQLResolveInfo,
+    ) {
+      const ids = await idsOf(typeName, { filter: args.filter, sort: args.sort }, false, context, info)
+      return paginateIds(ids, { skip: args.skip ?? 0, limit: args.limit })
+    },
+    { k: "findMany", type: typeName },
+  )
 }
 
 async function valueFor(node: Node, field: any, info: GraphQLResolveInfo, context: any) {
@@ -281,10 +243,13 @@ export function createChildrenField(typeName: string) {
   return {
     type: () => `[${typeName}]`,
     description: `Returns all children nodes filtered by type ${typeName}`,
-    resolve: sharedArgs(
-      rootFree((source: Node, _args: unknown, context: any) =>
-        context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+    resolve: tagResolver(
+      sharedArgs(
+        rootFree((source: Node, _args: unknown, context: any) =>
+          context.nodeModel.getNodesByIds({ ids: source.children, type: typeName }),
+        ),
       ),
+      { k: "childrenOf", type: typeName },
     ),
   }
 }
@@ -293,11 +258,14 @@ export function createChildField(typeName: string) {
   return {
     type: () => typeName,
     description: `Returns the first child node of type ${typeName} or null if there are no children of given type on this node`,
-    resolve: sharedArgs(
-      rootFree((source: Node, _args: unknown, context: any) => {
-        const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
-        return result.length ? result[0] : null
-      }),
+    resolve: tagResolver(
+      sharedArgs(
+        rootFree((source: Node, _args: unknown, context: any) => {
+          const result = context.nodeModel.getNodesByIds({ ids: source.children, type: typeName })
+          return result.length ? result[0] : null
+        }),
+      ),
+      { k: "child", type: typeName },
     ),
   }
 }

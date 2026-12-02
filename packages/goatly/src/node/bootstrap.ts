@@ -33,7 +33,7 @@ import {
   setInferenceSnapshot,
 } from "./schema"
 import type { TypeMetadata } from "./schema/infer"
-import { clearQueryEngineCaches } from "./schema/query-engine"
+import { clearEngineCaches } from "./engine"
 import { deleteNode } from "./actions"
 import { pruneCompletedJobs } from "./actions/job-store"
 import {
@@ -485,8 +485,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     reporter.info("No nodes were restored from the cache – deleting the plugin caches")
     deleteCaches(cacheDir)
   }
-  // (load() fills the store without node actions)
-  clearQueryEngineCaches()
+  // (load() fills the store without node actions: nothing the engine loaded is current)
+  clearEngineCaches()
   datastoreRestored = cacheRestored
   restoredGeneration = undefined
   if (cacheRestored) {
@@ -639,7 +639,7 @@ export async function bootstrapWorker(options: {
     if (!ds.load || !(await ds.load()))
       throw new Error("query worker: could not load the node snapshot")
     startWorkerSitePageNodes({ available: options.sitePageNodes !== false })
-    clearQueryEngineCaches()
+    clearEngineCaches()
     // (with the sourced nodes restored – the main thread runs createSchemaCustomization before
     // sourcing; like Gatsby's query workers, which run it on the sourced nodes too)
     await apiRunnerNode("onPluginInit", {})

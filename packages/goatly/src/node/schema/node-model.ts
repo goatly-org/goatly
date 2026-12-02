@@ -2,16 +2,23 @@ import { isAbstractType, type GraphQLNamedType, type GraphQLSchema } from "../gq
 import { getDataStore, getNode, readingAllNodes, readingNodesOfTypes } from "../datastore"
 import { withSitePageType } from "../site-page-nodes"
 import type { Node } from "../types"
-import {
-  getNodeTypeNames,
-  isLazyStore,
-  nodesByIds,
-  resolveFieldPath,
-  runQuery,
-  runQueryIds,
-} from "./query-engine"
+import { queryNodeIds } from "../engine"
+import { getNodeTypeNames, resolveFieldPath } from "../engine/materialize"
 import { ALL_TYPES, QueryDependencies } from "../query/dependencies"
 import { inlineObjectRoots, trackInlineObjects } from "./inline-objects"
+
+/** the nodes of ids found by a query (inline objects tracked: resolvers may look up their roots) */
+export function nodesOf(ids: readonly string[]): Node[] {
+  const ds = getDataStore()
+  const nodes = ds.getNodesByIds ? ds.getNodesByIds(ids) : ids.map((id) => ds.getNode(id))
+  const out: Node[] = []
+  for (const n of nodes)
+    if (n) {
+      trackInlineObjects(n)
+      out.push(n)
+    }
+  return out
+}
 
 export interface NodeModelOptions {
   schema: () => GraphQLSchema
@@ -133,32 +140,22 @@ export class LocalNodeModel {
   ): Promise<{ entries: Node[]; totalCount: () => Promise<number> }> {
     const type = this.resolveType(args.type)
     if (!type) return { entries: [], totalCount: async () => 0 }
-    if (isLazyStore()) {
-      // only load the nodes that are returned
-      const ids = await runQueryIds(
-        { type, query: args.query },
-        { schema: this.schema, context: this.createResolverContext() },
-      )
-      const skip = args.query?.skip ?? 0
-      const limit = args.query?.limit
-      const pageIds =
-        skip || limit !== undefined
-          ? ids.slice(skip, limit !== undefined ? skip + limit : undefined)
-          : ids
-      const entries = nodesByIds(pageIds)
-      for (const n of entries) trackInlineObjects(n)
-      return { entries, totalCount: async () => ids.length }
-    }
-    const all = await runQuery(
-      { type, query: args.query },
-      { schema: this.schema, context: this.createResolverContext() },
+    const ids = await queryNodeIds(
+      type.name,
+      getNodeTypeNames(type, this.schema),
+      { filter: args.query?.filter, sort: args.query?.sort },
+      false,
+      this.dependencies,
     )
     const skip = args.query?.skip ?? 0
     const limit = args.query?.limit
-    // (a copy: the query engine's result arrays are shared cache entries callers might mutate)
-    const entries = all.slice(skip, limit !== undefined ? skip + limit : undefined)
-    for (const n of entries) trackInlineObjects(n)
-    return { entries, totalCount: async () => all.length }
+    // only the returned nodes are loaded
+    const pageIds =
+      skip || limit !== undefined
+        ? ids.slice(skip, limit !== undefined ? skip + limit : undefined)
+        : ids
+    const entries = nodesOf(pageIds)
+    return { entries, totalCount: async () => ids.length }
   }
 
   async findOne(
@@ -167,13 +164,14 @@ export class LocalNodeModel {
   ): Promise<Node | null> {
     const type = this.resolveType(args.type)
     if (!type) return null
-    const result = await runQuery(
-      { type, query: args.query, firstOnly: true },
-      { schema: this.schema, context: this.createResolverContext() },
+    const [id] = await queryNodeIds(
+      type.name,
+      getNodeTypeNames(type, this.schema),
+      { filter: args.query?.filter, sort: args.query?.sort },
+      true,
+      this.dependencies,
     )
-    const node = result[0] ?? null
-    if (node) trackInlineObjects(node)
-    return node
+    return id === undefined ? null : (nodesOf([id])[0] ?? null)
   }
 
   /** @deprecated Gatsby 4 API */

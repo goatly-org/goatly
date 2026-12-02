@@ -43,6 +43,7 @@ import {
 } from "./infer"
 import { isRootFree, rootFree, sharedArgs, updateInlineRootsNeeded } from "./inline-objects"
 import { fieldNames } from "./naming"
+import { nodeTypeResolver, tagResolver } from "./resolver-kinds"
 import { LocalNodeModel } from "./node-model"
 import {
   createChildField,
@@ -125,22 +126,20 @@ function rootFreeShared<F extends Function>(resolve: F): F {
 }
 
 /** the default resolveType of abstract types: the node's type */
-const nodeTypeOfValue = rootFree((value: any) => value?.internal?.type)
+const nodeTypeOfValue = nodeTypeResolver(rootFree((value: any) => value?.internal?.type))
 
-const parentResolver = rootFreeShared(function parentResolver(
-  source: any,
-  _args: unknown,
-  context: any,
-) {
-  return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
-})
-const childrenResolver = rootFreeShared(function childrenResolver(
-  source: any,
-  _args: unknown,
-  context: any,
-) {
-  return context.nodeModel.getNodesByIds({ ids: source.children ?? [] })
-})
+const parentResolver = tagResolver(
+  rootFreeShared(function parentResolver(source: any, _args: unknown, context: any) {
+    return source.parent ? context.nodeModel.getNodeById({ id: source.parent }) : null
+  }),
+  { k: "parent" },
+)
+const childrenResolver = tagResolver(
+  rootFreeShared(function childrenResolver(source: any, _args: unknown, context: any) {
+    return context.nodeModel.getNodesByIds({ ids: source.children ?? [] })
+  }),
+  { k: "children" },
+)
 
 function applyTypeDirectives(tc: any) {
   if (!(tc instanceof ObjectTypeComposer) && !(tc instanceof InterfaceTypeComposer)) return
