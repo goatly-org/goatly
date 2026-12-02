@@ -1023,7 +1023,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[ignore = "the messages print the value node: needs gql::printer::print_value"]
     fn arguments_invalid_values() {
         run_arguments(true);
     }

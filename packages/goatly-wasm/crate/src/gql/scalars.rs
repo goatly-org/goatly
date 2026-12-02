@@ -350,7 +350,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "the messages print the literal: needs gql::printer::print_value"]
     fn parse_literal_errors() {
         run(b"parseLiteral", true, true);
     }

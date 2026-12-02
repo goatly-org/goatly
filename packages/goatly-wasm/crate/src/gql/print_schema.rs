@@ -308,7 +308,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "descriptions and reasons: needs gql::printer::print_block_string / print_string"]
     fn with_descriptions() {
         run(true);
     }
