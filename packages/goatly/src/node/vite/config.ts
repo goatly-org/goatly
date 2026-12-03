@@ -59,6 +59,7 @@ interface WebpackCompat {
   nullRules: NullRule[]
 }
 
+/** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
 let webpackCompatQueue: Promise<unknown> = Promise.resolve()
 
 /**
@@ -67,7 +68,7 @@ let webpackCompatQueue: Promise<unknown> = Promise.resolve()
  * DefinePlugin definitions, module.rules with the null loader) are translated. Everything else
  * is ignored.
  */
-function runWebpackCompat(stage: ViteStage | "develop-html"): Promise<WebpackCompat> {
+export function runWebpackCompat(stage: ViteStage | "develop-html"): Promise<WebpackCompat> {
   // One stage at a time: the stages share the webpack config in the store, and the build creates
   // the configs of build-javascript and build-html concurrently (one stage's rules would end up
   // in the other's config)

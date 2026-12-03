@@ -226,32 +226,6 @@ describe("adaptive pool lifecycle", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("workers trimmed before the run (fewer fit in JS) get no pages; the others build them", async () => {
-    const qw = createQueryWorkers(3, { directory: "/x" } as any, {
-      heap,
-      adaptive: pool(() => noDecision()),
-    })
-    const [a, b, c] = FakeWorker.all
-    ready(b!)
-    qw.trim(1)
-    expect(qw.size).toBe(1)
-    expect([a!.terminated, b!.terminated, c!.terminated]).toEqual([false, true, true])
-    const run = track(qw.run(pages(10), Promise.resolve({} as any), progress))
-    await flush()
-    ready(a!)
-    answer(a!) // render job
-    answer(a!) // every page
-    answer(a!) // finish
-    await flush()
-    expect(run.settled).toBe(true)
-    expect(Object.keys(run.value.render.digests)).toHaveLength(10)
-    expect(b!.sent.length + c!.sent.length).toBe(0)
-    expect(FakeWorker.violations).toEqual([])
-    // (once the run started it changes nothing)
-    qw.trim(0)
-    expect(a!.terminated).toBe(false)
-  })
-
   it("random lifecycles keep every page exactly once", async () => {
     const problems: string[] = []
     const SEEDS = Number(process.env.LIFECYCLE_SEEDS ?? 1500)

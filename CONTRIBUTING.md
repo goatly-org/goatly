@@ -6,12 +6,6 @@ Thanks for contributing to goatly!
 
 Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
-For the WebAssembly side of the page queries ([`@goatly/wasm`](packages/goatly-wasm)):
-Rust (stable, [rustup](https://rustup.rs)) and its `wasm32-wasip1-threads` target
-(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `goatly-data.wasm` with a
-warning and builds run every page query in JS; CI builds and tests it (`cargo fmt --check` and
-`cargo test` in `packages/goatly-wasm/crate`).
-
 ```bash
 pnpm install
 pnpm build          # build the packages
@@ -50,22 +44,32 @@ trusted publishing); the first release is `0.1.1`.
 
 ### Releases
 
-1. In a pull request, set the new `version` in the `package.json` of each package to release.
-   `goatly` depends on `@goatly/wasm` at its exact version (`workspace:*`, which packing turns into
-   that version), so the two move together. goatly's version is also in `GOATLY_VERSION`
+1. Run the [Version workflow](.github/workflows/version.yml) from the Actions tab, on the default
+   branch: pick the bump (`patch`, `minor`, `major` or `prerelease`) or type an exact version, and
+   optionally the packages (all by default). It opens a pull request `chore(release): <version>`
+   that sets the new `version` in each package's `package.json`, and goatly's in `GOATLY_VERSION`
    (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
+   Its description lists the other files that mention the old version (install instructions in the
+   READMEs): update those that should name the new one on its branch, then merge it. GitHub starts
+   no workflows for a pull request the workflow opened; the Publish workflow runs CI. The same script runs locally, with Node only:
+
+   ```bash
+   node scripts/version.mjs patch --dry-run                   # what it would change
+   node scripts/version.mjs minor --only @goatly/redact       # one package
+   node scripts/version.mjs prerelease --preid rc             # 0.1.1 → 0.1.2-rc.0 → 0.1.2-rc.1
+   node scripts/version.mjs 1.0.0                             # an exact version
+   ```
+
 2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
-   "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages
-   with Rust (the published `@goatly/wasm` ships `dist/goatly-data.wasm`, so people who install
-   goatly need no Rust), stages every package whose version isn't on npm yet
+   "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages,
+   stages every package whose version isn't on npm yet
    ([staged publishing](https://docs.npmjs.com/staged-publishing): not public yet), and tags each
-   one `<name>@<version>` (e.g. `@goatly/wasm@0.1.1`). Prereleases (`1.0.0-beta.1`) get the
+   one `<name>@<version>` (e.g. `@goatly/redact@0.1.1`). Prereleases (`1.0.0-beta.1`) get the
    dist-tag `next` instead of `latest`.
 3. Approve the staged versions with 2FA, which publishes them: on npmjs.com (Staged Packages, in
    your account; several at once in a batch), or with `npm stage list` and
-   `npm stage approve <id>`. Approve `@goatly/wasm` before `goatly`, or both together:
-   `goatly` depends on its exact version. To drop a staged version, reject it
-   (`npm stage reject <id>`) and delete its tag (`git push --delete origin <name>@<version>`).
+   `npm stage approve <id>`. To drop a staged version, reject it (`npm stage reject <id>`) and
+   delete its tag (`git push --delete origin <name>@<version>`).
 
 If a run fails partway, re-run its failed jobs: they skip what is on npm, and a version the first
 attempt staged fails again with "already staged" (approve it).

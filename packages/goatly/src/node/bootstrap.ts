@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
+import { performance } from "node:perf_hooks"
 import { isMainThread } from "node:worker_threads"
 import { compatEnv } from "./utils/env"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
@@ -64,9 +65,35 @@ export interface BootstrapOptions {
 export interface BootstrapResult {
   queries: CompiledQueries
   cacheRestored: boolean
+  /**
+   * when the phases of the bootstrap ran ([start, end] in `performance.now()` ms; missing when a
+   * phase did not run): for the build's timing breakdown. They follow one another without gaps,
+   * from the start of `bootstrap()` to its end.
+   */
+  phases: Partial<Record<BootstrapPhase, [number, number]>>
 }
 
-const GOATLY_VERSION = "0.1.1"
+/** the phases of the bootstrap, in order (see `BootstrapResult.phases`) */
+export const BOOTSTRAP_PHASES = [
+  /** .env files, gatsby-config, the plugins and onPreInit */
+  "config",
+  /** cache invalidation, restoring the datastore */
+  "cache",
+  /** onPluginInit and onPreBootstrap */
+  "preBootstrap",
+  "schemaCustomization",
+  /** sourceNodes with the nodes it creates, and the stale node GC */
+  "sourcing",
+  "schema",
+  /** createPages and createPagesStatefully */
+  "createPages",
+  "extractQueries",
+  "postBootstrap",
+] as const
+
+export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
+
+const GOATLY_VERSION = "0.2.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
@@ -394,6 +421,14 @@ async function loadSiteAndPlugins(
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+  // (each phase runs from the end of the previous one)
+  const phases: BootstrapResult["phases"] = {}
+  let phaseStart = performance.now()
+  const phaseDone = (phase: BootstrapPhase) => {
+    const end = performance.now()
+    phases[phase] = [phaseStart, end]
+    phaseStart = end
+  }
   const directory = path.resolve(options.directory)
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
@@ -441,6 +476,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     .getState()
     .flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`)
   await apiRunnerNode("onPreInit", {})
+  phaseDone("config")
 
   // cache invalidation when plugins / config / gatsby-node changed or public/ is missing or empty
   activity = reporter.activityTimer("initialize cache")
@@ -515,11 +551,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const prunedJobs = await pruneCompletedJobs()
   if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
   activity.end()
+  phaseDone("cache")
 
   // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read
   // values about to be deleted, and what they write would be deleted with them.
   await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
+  phaseDone("preBootstrap")
 
   // Like Gatsby: before sourcing, so plugins define their types (createTypes, field extensions,
   // third-party schemas) before any node is created – e.g. a source plugin reading them in
@@ -531,6 +569,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   activity.start()
   await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
   activity.end()
+  phaseDone("schemaCustomization")
 
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
@@ -543,11 +582,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   deleteStaleNodes()
   activity.setStatus(`${ds.countNodes()} nodes`)
   activity.end()
+  phaseDone("sourcing")
 
   activity = reporter.activityTimer("building schema")
   activity.start()
   await buildSchema()
   activity.end()
+  phaseDone("schema")
 
   let queries: CompiledQueries = {
     pageQueries: new Map(),
@@ -580,18 +621,21 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     deleteOrphanSitePages()
     activity.setStatus(`${store.getState().pages.size} pages`)
     activity.end()
+    phaseDone("createPages")
     reportNotFoundPages()
 
     activity = reporter.activityTimer("extract queries from components")
     activity.start()
     queries = await extractAndCompileQueries()
     activity.end()
+    phaseDone("extractQueries")
   }
 
   await apiRunnerNode("onPostBootstrap", {})
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
-  return { queries, cacheRestored }
+  phaseDone("postBootstrap")
+  return { queries, cacheRestored, phases }
 }
 
 /**
