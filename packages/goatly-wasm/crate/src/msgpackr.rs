@@ -210,6 +210,11 @@ pub fn structures_encoded() -> Vec<u8> {
     LAST.with(|l| l.borrow().clone())
 }
 
+/// Forgets the structures of a shared table this thread let go of (its pages are reused).
+pub fn forget_structures(structures: &[u8]) {
+    let _ = BLOBS.try_with(|b| b.borrow_mut().remove(&(structures.as_ptr() as usize)));
+}
+
 /// a shared node's record, decoded with the structures it was published with
 pub fn decode_shared(bytes: &[u8], structures: &'static [u8]) -> R<Val> {
     BLOBS.with(|b| {

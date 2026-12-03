@@ -538,9 +538,10 @@ export function engineMemory(): {
   allocated: number
   memory: number
   shared: number
+  free: number
   nodes: number
 } {
-  if (!engine) return { allocated: 0, memory: 0, shared: 0, nodes: 0 }
+  if (!engine) return { allocated: 0, memory: 0, shared: 0, free: 0, nodes: 0 }
   return { ...engine.usage(), nodes: engine.nodeCount() }
 }
 

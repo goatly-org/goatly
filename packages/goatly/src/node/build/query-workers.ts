@@ -172,6 +172,8 @@ interface Unit {
 interface Slot {
   /** worker id (a replacement takes over the id: plugin caches are per worker id) */
   id: number
+  /** the memory its engine runs on, with the number of live workers on it */
+  engineMemory: { memory: WebAssembly.Memory; users: number }
   /** 0: started with the first heap limit, 1, 2: a replacement with a higher one */
   rung: number
   limitMb?: number
@@ -460,6 +462,7 @@ export function createQueryWorkers(
     })
     const slot: Slot = {
       id,
+      engineMemory: mem,
       rung,
       limitMb,
       budgetMb,
@@ -828,8 +831,12 @@ export function createQueryWorkers(
         }
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
-          // (with its engine's memory: the nodes and caches of its queries)
-          const engineMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.ENGINE) : 0
+          // (with its engine's memory: the nodes and caches of its queries, and its share of the
+          // node store of the memory it runs on)
+          const engineMb = s.ctl
+            ? Atomics.load(s.ctl, WorkerControl.ENGINE) +
+              Atomics.load(s.ctl, WorkerControl.SHARED) / Math.max(1, s.engineMemory.users)
+            : 0
           const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) + engineMb : 0
           // (its heap after its last heap check, with its engine's memory too)
           const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0

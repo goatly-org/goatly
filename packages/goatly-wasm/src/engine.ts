@@ -178,6 +178,7 @@ interface Exports {
   goatly_thread_init(stackBase: number, stackLen: number): number
   goatly_heap_bytes(): number
   goatly_shared_bytes(): number
+  goatly_free_bytes(): number
   goatly_set_shared(epoch: number, baseline: number): void
   goatly_init(): void
   goatly_alloc(n: number): number
@@ -1232,12 +1233,14 @@ export class Engine {
 
   /**
    * Bytes the engine allocated, and its memory: all of it on a memory of its own, its heap's part
-   * on one shared with engines of other threads (`shared`: the shared node store's part, for all
-   * of them).
+   * on one shared with engines of other threads (`shared`: the shared node store's tables, for all
+   * of them; `free`: pages of freed tables, which the next tables and the engines' heaps take
+   * before the memory grows).
    */
-  usage(): { allocated: number; memory: number; shared: number } {
-    if (this.broken) return { allocated: 0, memory: 0, shared: 0 }
+  usage(): { allocated: number; memory: number; shared: number; free: number } {
+    if (this.broken) return { allocated: 0, memory: 0, shared: 0, free: 0 }
     return {
+      free: this.x.goatly_free_bytes(),
       allocated: this.x.goatly_memory(),
       memory: this.ownMemory
         ? this.memory.buffer.byteLength

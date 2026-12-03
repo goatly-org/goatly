@@ -301,7 +301,9 @@ async function main(data: QueryWorkerData) {
     const publish = () => {
       if (!control) return
       Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
-      Atomics.store(control, WorkerControl.ENGINE, Math.round(engineMemory().memory / 1048576))
+      const engine = engineMemory()
+      Atomics.store(control, WorkerControl.ENGINE, Math.round(engine.memory / 1048576))
+      Atomics.store(control, WorkerControl.SHARED, Math.round(engine.shared / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -721,7 +723,7 @@ async function main(data: QueryWorkerData) {
           const m = engineMemory()
           const h = (await import("node:v8")).getHeapStatistics()
           reporter.verbose(
-            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${m.shared ? `, shared node store ${(m.shared / 1048576).toFixed(0)} MB` : ""}), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
+            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${m.shared || m.free ? `, shared node store ${(m.shared / 1048576).toFixed(0)} MB, free ${(m.free / 1048576).toFixed(0)} MB` : ""}), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
           )
         }
         await renderThread?.close()

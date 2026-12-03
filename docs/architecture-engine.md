@@ -186,6 +186,15 @@ the same table (`Node::Shared`) and decode a node's fields when a query reads th
 cache of decoded objects is each engine's own). A worker that reads a type another one is loading
 waits for it (`Atomics.wait`); when the loading worker is gone, a waiting one takes the load over.
 
+A table is freed when no engine holds it any more. An entry records which threads hold its table
+(a bit per thread slot); a thread holds it while any of its values – the type's node list, a
+cached query result – refers to one of its nodes (`shared::Held`, counted by `Rc`). An engine lets
+go when it drops its caches (the memory governor's `clearEngineCaches` under memory pressure, a
+reset), when it is released, or when a type it changed itself replaces the shared one; a worker
+that exits lets go when another engine notices its slot is gone (`shared::sweep` on every entry
+into an engine). A freed table's pages go to the memory's free spans (`threads::give_free`),
+which the next tables and the engines' heaps take before they grow the memory.
+
 Each thread's heap is its own (talc in thread-local storage, growing the memory with
 `memory.grow`, which is atomic: no locks). The threads' slots (`threads.rs`, statics on the
 memory) record what memory each owns; when a worker exits, the main thread marks its slot gone and
@@ -202,9 +211,10 @@ before the workers start_ (the WASM data side's way): only the fields of queries
 and a resolver's query can read any field; the shared store loads whole types when a query first
 reads them.
 
-**Consequences.** The memory governor counts a worker's heap and stack (`WorkerControl.ENGINE`),
-not the shared store, which `--verbose` logs with each worker's engine memory when it finishes. A
-WebAssembly memory never shrinks: the main thread drops its engine (and with it its memory) before
+**Consequences.** The memory governor counts a worker's heap and stack (`WorkerControl.ENGINE`)
+and its share of the shared store's tables (`WorkerControl.SHARED`, divided among the workers on
+the memory); `--verbose` logs both, and the free pages, when a worker finishes. A WebAssembly
+memory never shrinks – freed pages are reused within it, not returned to the system: the main thread drops its engine (and with it its memory) before
 the query workers start; a worker's engine memory goes to the next worker started. The allocator
 grows a heap by an eighth (at least 1 MiB) at a time – growing it page by page made every large
 allocation a `memory.grow` – and serves blocks up to 256 bytes from size classes of their own (talc
@@ -305,7 +315,10 @@ rows ran one after the other):
 - Custom stores without `getRawNode` / `iterateRawNodesByType` / `getNodeStructures` send decoded
   nodes, which JS encodes again for the engine.
 - The main thread's engine has its own copy of the nodes (it runs while nodes change); so has a
-  query worker for a type it changed itself. The shared node store is never freed during a build.
+  query worker for a type it changed itself.
+- A shared table is freed only when every worker on the memory let go of it: a worker holds every
+  type its queries read until it drops its caches. Freed pages are reused within the memory; the
+  memory itself never shrinks while its workers run.
 - Asynchronous `resolveType` and `isTypeOf` (a promise) are not supported: the field errors.
 - A nullable field whose resolver fails after an error of a sibling nulled the object they are in
   is reported; graphql-js drops that error when it comes after the null. Which comes first depends

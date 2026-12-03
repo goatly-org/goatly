@@ -40,11 +40,13 @@
  * bytes): BUDGET (MB) is written by the main thread (0: the worker's `heapBudgetMb`), HEAP (MB,
  * after every query and render chunk), LIVE (MB after its last heap check) and BEAT (a counter) by
  * the worker. A lower budget takes effect at the worker's next heap check, without a message.
- * ENGINE (MB) is the memory of the worker's GraphQL engine (@goatly/wasm: the nodes its queries
- * read and the engine's caches), counted with its heap.
+ * ENGINE (MB) is the memory of the worker's GraphQL engine (@goatly/wasm: its heap, with the nodes
+ * of types it loaded for itself and the engine's caches), counted with its heap. SHARED (MB) is
+ * the shared node store of the memory its engine runs on (the tables of all nodes of a type, one
+ * for the workers on that memory): each worker is counted with its share of it.
  */
-export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4 } as const
-export const CONTROL_SLOTS = 5
+export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4, SHARED: 5 } as const
+export const CONTROL_SLOTS = 6
 
 export type Zone = "green" | "yellow" | "red"
 export type Runtime = "node" | "bun"

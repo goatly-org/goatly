@@ -3,7 +3,7 @@
 //! that only JS can hold (a class instance, a function, a Map, …) is a `Js` handle into the JS
 //! side's handle table; dropping the last reference releases the handle there.
 
-use crate::shared::SharedNode;
+use crate::shared::Held;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -130,28 +130,29 @@ impl NodeRec {
 #[derive(Debug, Clone)]
 pub enum Node {
     Local(Rc<NodeRec>),
-    Shared(&'static SharedNode),
+    /// a node of a shared table (this thread holds it while the node is alive) and its index
+    Shared(Rc<Held>, u32),
 }
 
 impl Node {
     pub fn id(&self) -> &[u8] {
         match self {
             Node::Local(n) => &n.id,
-            Node::Shared(n) => n.id,
+            Node::Shared(t, i) => t.node(*i).id,
         }
     }
     /// its id as a string value
     pub fn id_str(&self) -> Str {
         match self {
             Node::Local(n) => n.id.clone(),
-            Node::Shared(n) => s(n.id),
+            Node::Shared(t, i) => s(t.node(*i).id),
         }
     }
     /// its type's name
     pub fn ty(&self) -> &[u8] {
         match self {
             Node::Local(n) => &n.ty,
-            Node::Shared(n) => n.typ.name,
+            Node::Shared(t, _) => t.table().name,
         }
     }
     /// whether it is of one of these types
@@ -163,14 +164,14 @@ impl Node {
     pub fn counter(&self) -> f64 {
         match self {
             Node::Local(n) => n.counter,
-            Node::Shared(n) => n.counter,
+            Node::Shared(t, i) => t.node(*i).counter,
         }
     }
     /// the change tick of its type when it was loaded
     pub fn stamp(&self) -> f64 {
         match self {
             Node::Local(n) => n.stamp,
-            Node::Shared(n) => n.typ.stamp,
+            Node::Shared(t, _) => t.table().stamp,
         }
     }
     /// its fields (a slim node's large ones `Cold`)
@@ -178,17 +179,23 @@ impl Node {
         match self {
             Node::Local(n) => n.obj(),
             // (keys of their own: serials of local nodes stay far below)
-            Node::Shared(n) => decoded(1 << 63 | *n as *const SharedNode as u64, || match n.kind {
-                crate::shared::GV => crate::gv::Reader::new(n.rec).val().map_err(|_| ()),
-                _ => crate::msgpackr::decode_shared(n.rec, n.typ.structures).map_err(|_| ()),
-            }),
+            Node::Shared(t, i) => {
+                let n = t.node(*i);
+                let key = 1 << 63 | (t.table().serial as u64) << 32 | *i as u64;
+                decoded(key, || match n.kind {
+                    crate::shared::GV => crate::gv::Reader::new(n.rec).val().map_err(|_| ()),
+                    _ => {
+                        crate::msgpackr::decode_shared(n.rec, t.table().structures).map_err(|_| ())
+                    }
+                })
+            }
         }
     }
     /// the same node object
     pub fn same(&self, other: &Node) -> bool {
         match (self, other) {
             (Node::Local(a), Node::Local(b)) => Rc::ptr_eq(a, b),
-            (Node::Shared(a), Node::Shared(b)) => std::ptr::eq(*a, *b),
+            (Node::Shared(a, i), Node::Shared(b, j)) => Rc::ptr_eq(a, b) && i == j,
             _ => false,
         }
     }

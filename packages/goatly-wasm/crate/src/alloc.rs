@@ -1,8 +1,9 @@
 //! The engine's allocator: a heap per thread. On wasm, engines of several threads can run on one
 //! shared memory (`threads.rs`); each allocates from talc heaps of its own, grown with
-//! `memory.grow` (atomic: no two threads get the same pages), without locks. Nothing a thread
-//! allocates is freed by another one: values never cross threads, and what threads share (the
-//! shared node store) lives in pages taken for it (`threads::Arena`) and is never freed.
+//! `memory.grow` (atomic: no two threads get the same pages) or with free pages of freed shared
+//! tables (`threads::take_free`), without locks. Nothing a thread allocates is freed by another
+//! one: values never cross threads, and what threads share (the shared node store) lives in
+//! pages of its own (`threads::pages`).
 //! Natively the system allocator.
 
 use std::alloc::{GlobalAlloc, Layout};
@@ -83,17 +84,23 @@ mod heap {
         fn handle_oom(talc: &mut Talc<Self>, layout: Layout) -> Result<(), ()> {
             let required = (layout.size() + 8).max(layout.align() * 2).div_ceil(PAGE);
             let mut delta = required.max(heap_bytes() / PAGE / 8).max(16);
-            let prev = loop {
-                let r = core::arch::wasm32::memory_grow::<0>(delta);
-                if r != usize::MAX {
-                    break r;
-                }
-                if delta == required {
-                    return Err(());
-                }
-                delta = (delta / 2).max(required);
+            // (free pages first: a freed table's, whole)
+            let base = if let Some((base, len)) = crate::threads::take_free(required * PAGE) {
+                delta = len / PAGE;
+                base as *mut u8
+            } else {
+                let prev = loop {
+                    let r = core::arch::wasm32::memory_grow::<0>(delta);
+                    if r != usize::MAX {
+                        break r;
+                    }
+                    if delta == required {
+                        return Err(());
+                    }
+                    delta = (delta / 2).max(required);
+                };
+                (prev * PAGE) as *mut u8
             };
-            let base = (prev * PAGE) as *mut u8;
             let acme = base.wrapping_add(delta * PAGE);
             crate::threads::own(base as usize, delta * PAGE);
             OWNED.with(|o| o.set(o.get() + delta * PAGE));

@@ -182,9 +182,11 @@ export class Engine {
   reset(): void
   /**
    * Bytes the engine allocated, and its memory: all of it on a memory of its own, its heap's part
-   * on one shared with engines of other threads (`shared`: the shared node store's part).
+   * on one shared with engines of other threads (`shared`: the shared node store's tables, for all
+   * of them; `free`: pages of freed tables, which the next tables and the engines' heaps take
+   * before the memory grows).
    */
-  usage(): { allocated: number; memory: number; shared: number }
+  usage(): { allocated: number; memory: number; shared: number; free: number }
   nodeCount(): number
   /** whether a call into JS is in progress (the host must not call the engine then) */
   get busy(): boolean

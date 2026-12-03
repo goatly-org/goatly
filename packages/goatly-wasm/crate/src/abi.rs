@@ -406,10 +406,10 @@ pub extern "C" fn goatly_heap_bytes() -> f64 {
     0.0
 }
 
-/// bytes of memory taken for the shared node store, by all threads
+/// bytes of the shared node store's tables, for all threads
 #[no_mangle]
 pub extern "C" fn goatly_shared_bytes() -> f64 {
-    crate::threads::ARENA_BYTES.load(std::sync::atomic::Ordering::SeqCst) as f64
+    crate::shared::TABLE_BYTES.load(std::sync::atomic::Ordering::SeqCst) as f64
 }
 
 /// Makes this engine read types from the shared node store (on a memory shared with engines that
@@ -418,6 +418,13 @@ pub extern "C" fn goatly_shared_bytes() -> f64 {
 #[no_mangle]
 pub extern "C" fn goatly_set_shared(epoch: f64, baseline: f64) {
     crate::shared::set(epoch, baseline);
+}
+
+/// bytes of free pages of the memory (freed tables of the shared node store: the next tables
+/// and the threads' heaps take them before they grow the memory)
+#[no_mangle]
+pub extern "C" fn goatly_free_bytes() -> f64 {
+    crate::threads::FREE_BYTES.load(std::sync::atomic::Ordering::SeqCst) as f64
 }
 
 /// nodes the engine holds

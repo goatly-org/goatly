@@ -43,7 +43,7 @@ pub struct Store {
     /// nodes loaded by id (whole), oldest out first
     loose: crate::lru::Bounded<NodeEntry>,
     /// the types read from the shared node store (`shared.rs`): their nodes are found by id there
-    shared: HashMap<Str, &'static crate::shared::SharedType>,
+    shared: HashMap<Str, Rc<crate::shared::Held>>,
 }
 
 impl Default for Store {
@@ -301,6 +301,9 @@ impl Store {
             self.tick = tick;
             self.checked.clear();
         }
+        if crate::shared::enabled() {
+            crate::shared::sweep();
+        }
     }
 
     /// drops everything (another datastore, a reset)
@@ -362,7 +365,9 @@ impl Store {
         }
         if crate::shared::shares(stamp) {
             if let Some(t) = crate::shared::get_or_load(ty, || load_shared(ty)) {
-                let nodes: Rc<[Node]> = t.nodes.iter().map(Node::Shared).collect();
+                let nodes: Rc<[Node]> = (0..t.table().nodes.len() as u32)
+                    .map(|i| Node::Shared(t.clone(), i))
+                    .collect();
                 self.shared.insert(ty.clone(), t);
                 self.types.insert(
                     ty.clone(),
@@ -374,6 +379,8 @@ impl Store {
                 return nodes;
             }
         }
+        // (a shared table of the type, if any, is let go of once nothing refers to it)
+        self.shared.remove(ty);
         let mut out = Vec::new();
         let (loaded_stamp, complete) = load_type(ty, |stamp, v, raw| {
             out.extend(node_of(v, raw, stamp));
@@ -469,10 +476,14 @@ impl Store {
         // (a node of a type read from the shared store, current while its type is)
         if !self.shared.is_empty() {
             let h = crate::shared::hash(id);
-            let found: Vec<_> = self.shared.values().filter_map(|t| t.get(id, h)).collect();
-            for n in found {
-                if crate::shared::shares(self.type_stamp_of(n.typ.name)) {
-                    return Some(Node::Shared(n));
+            let found: Vec<_> = self
+                .shared
+                .values()
+                .filter_map(|t| t.table().get(id, h).map(|i| (t.clone(), i)))
+                .collect();
+            for (t, i) in found {
+                if crate::shared::shares(self.type_stamp_of(t.table().name)) {
+                    return Some(Node::Shared(t, i));
                 }
             }
         }
@@ -521,6 +532,10 @@ impl Store {
     pub fn node_count(&self) -> usize {
         self.nodes.len()
             + self.loose.len()
-            + self.shared.values().map(|t| t.nodes.len()).sum::<usize>()
+            + self
+                .shared
+                .values()
+                .map(|t| t.table().nodes.len())
+                .sum::<usize>()
     }
 }
