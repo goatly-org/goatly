@@ -143,6 +143,29 @@ flowchart LR
   back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same
   (40.8 s and 44.6 s of page queries, 2.3 GB peak).
 
+  What a memory limit costs, with the workers counted by what their engines load and by what the
+  first one measured ("after"), against a count by the heap a worker may fill, and a fixed pool
+  that always ran its number ("before"): the step "run page queries and build static HTML" of two
+  builds each on 4 CPUs (Node 22, real cgroup limits; no build was killed) – the 8,000-post
+  [benchmark-api](benchmarks.md) site, and the same site with 400,000 more nodes that every page
+  query filters and sorts (an engine of 640 MB per thread).
+
+  | Site            | Memory                       | Before                                        | After                          |
+  | --------------- | ---------------------------- | --------------------------------------------- | ------------------------------ |
+  | 8,000 posts     | free (13 GB)                 | 9.4 s, 11.1 s – 3 workers                     | 10.7 s, 10.8 s – 3 workers     |
+  |                 | 2,000 MB                     | 19.6 s, 20.6 s – 1 worker                     | 11.9 s, 12.2 s – 3 workers     |
+  |                 | 1,000 MB                     | 21.2 s, 22.0 s – 1 worker                     | 15.5 s, 16.3 s – 1 → 2 workers |
+  | + 400,000 nodes | free (13 GB)                 | 21.4 s, 22.5 s – 3 workers                    | 20.2 s, 24.2 s – 3 workers     |
+  |                 | 6,000 MB                     | 20.2 s, 25.6 s – 3 workers, caches dropped 3× | 20.2 s, 20.7 s – 3 workers     |
+  |                 | 3,500 MB                     | 21.8 s, 25.0 s – 2 workers, caches dropped 2× | 18.6 s, 19.3 s – 1 → 2 workers |
+  |                 | 3,500 MB, `GOATLY_WORKERS=3` | 33.6 s, 34.4 s – 3 workers, caches dropped 9× | 22.3 s, 22.9 s – 1 worker      |
+
+  With memory to spare nothing changes. With a limit, the build runs the workers that fit instead
+  of one (2,000 MB), starts the second once the first has shown what one takes (1,000 MB and
+  3,500 MB), and no worker dropped its caches for its heap budget. The fixed pool's three workers
+  peaked at 3.0 GB of the 3.5 GB and kept dropping their caches; the one worker that fits by the
+  estimate is faster, at 1.4 GB.
+
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit (query workers: of what their estimated engines
   leave of it), never less than Node's default (half the memory,
