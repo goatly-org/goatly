@@ -71,6 +71,7 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toMatch(/<html lang="en">/)
     const head = html.slice(0, html.indexOf("</head>"))
     expect(head).toContain("<title>About | goatly blog</title>")
+    expect(head).toMatch(/<meta name="generator" content="goatly [^"]+"\/>/)
     expect(head).toContain(`<meta name="description" content="About page at /about/"/>`)
   })
 

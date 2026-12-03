@@ -358,7 +358,7 @@ export async function develop(options: DevelopOptions) {
           headHtml: DEV_CSS_MARKER,
           inlinePageData: true,
           buildHash: "develop",
-          generator: "goatly (develop)",
+          generator: config.generatorMeta !== false && "goatly (develop)",
         })
         // the page's CSS, collected once the page has rendered: the render loads the page
         // component and the components it imports lazily, and only then are their CSS imports in

@@ -346,6 +346,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
+          generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
         }) +
@@ -360,7 +361,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlinePageData: !!config.inlinePageData,
       inlineCss: !!config.inlineCss,
       publicDir,
-      generator: GENERATOR,
+      generator: config.generatorMeta !== false && GENERATOR,
       renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
