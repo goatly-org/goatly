@@ -22,3 +22,164 @@
     @apply bg-cream text-charcoal antialiased dark:bg-charcoal dark:text-cream;
   }
 }
+
+/*
+ * The climb (see components/goat.tsx and layout.tsx). `--climb` goes from 0 to 1 while the
+ * homepage is scrolled, in three phases:
+ *   a (0 … 0.3):    the hero goat's shadow opens into a hole, and a hole opens in the header tile
+ *   b (0.3 … 0.85): the hero goat climbs into its hole, the header goat climbs out of its hole
+ *   c (0.85 … 1):   the hero hole closes, the header hole shrinks back to the goat's shadow
+ */
+@property --climb {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.goat-scene {
+  --a: clamp(0, var(--climb) / 0.3, 1);
+  --b: clamp(0, (var(--climb) - 0.3) / 0.55, 1);
+  --c: clamp(0, (var(--climb) - 0.85) / 0.15, 1);
+  --shadow: var(--color-shadow);
+  --hole: #0b0d10;
+}
+
+.goat-scene .hole,
+.goat-scene .climber {
+  transform-box: view-box;
+}
+
+.goat-scene .hole {
+  transform-origin: 100px 171px;
+  fill: var(--shadow);
+}
+
+/* the hooves */
+.goat-scene .climber {
+  transform-origin: 100px 168px;
+}
+
+/* the hero goat stands on the page, not on the tile */
+.goat-scene[data-variant="sink"] {
+  --shadow: var(--color-ear);
+}
+
+@media (prefers-color-scheme: dark) {
+  .goat-scene[data-variant="sink"] {
+    --shadow: var(--color-shadow);
+  }
+}
+
+.goat-scene[data-variant="sink"] .hole {
+  fill: color-mix(in oklab, var(--shadow), var(--hole) calc(var(--a) * 100%));
+  stroke: color-mix(in oklab, transparent, var(--color-horn) calc(var(--a) * 60%));
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  transform: scale(
+    calc((1 + 0.15 * var(--a)) * (1 - var(--c))),
+    calc((1 + 1.6 * var(--a)) * (1 - var(--c)))
+  );
+}
+
+/* tips forward (head first) and wriggles on its way down */
+.goat-scene[data-variant="sink"] .climber {
+  transform: translate(calc(var(--b) * -22px), calc(var(--b) * 160px))
+    rotate(calc(min(var(--b) * 4, 1) * 12deg + sin(var(--b) * 18.85rad) * 3deg));
+}
+
+.goat-scene[data-variant="rise"] .hole {
+  fill: color-mix(in oklab, var(--shadow), var(--hole) calc((1 - var(--c)) * 100%));
+  /* a lighter rim, so the hole stands out on the charcoal tile */
+  stroke: color-mix(in oklab, transparent, var(--color-horn) calc((1 - var(--c)) * 60%));
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  transform: scale(
+    calc(var(--a) * (1.15 - 0.15 * var(--c))),
+    calc(var(--a) * (2.6 - 1.6 * var(--c)))
+  );
+}
+
+/* head first out of the hole, wriggling, then levels out */
+.goat-scene[data-variant="rise"] .climber {
+  transform: translate(calc((1 - var(--b)) * -22px), calc((1 - var(--b)) * 160px))
+    rotate(calc(min((1 - var(--b)) * 4, 1) * -12deg + sin(var(--b) * 18.85rad) * 3deg));
+}
+
+/* the hat drop of assets/brand/motion/goatly-hat-drop.svg, once on load */
+@media (prefers-reduced-motion: no-preference) {
+  .hat-drop .head {
+    transform-origin: 146px 64px;
+    animation: goatly-hd-head 2.7s ease-in-out both;
+  }
+  .hat-drop .hat {
+    transform-origin: 159px 39px;
+    animation: goatly-hd-hat 2.7s ease-in-out both;
+  }
+}
+
+@keyframes goatly-hd-hat {
+  0% {
+    transform: translate(-110px, -70px) rotate(-240deg) scale(1, 1);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.25, 0.7, 0.4, 1);
+  }
+  5.88235% {
+    opacity: 1;
+  }
+  23.5294% {
+    transform: translate(-45px, -38px) rotate(-120deg) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.6);
+  }
+  38.2353% {
+    transform: translate(0px, 0px) rotate(10deg) scale(1.1, 0.85);
+  }
+  45.5882% {
+    transform: translate(0px, -3px) rotate(-6deg) scale(0.96, 1.06);
+  }
+  52.9412% {
+    transform: translate(0px, 0px) rotate(3deg) scale(1, 1);
+  }
+  60.2941% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+  }
+  73.5294% {
+    transform: translate(1px, -1px) rotate(5deg) scale(1, 1);
+  }
+  83.8235% {
+    transform: translate(0px, 0px) rotate(-2deg) scale(1, 1);
+  }
+  91.1765%,
+  100% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+    opacity: 1;
+  }
+}
+
+@keyframes goatly-hd-head {
+  0%,
+  11.7647% {
+    transform: rotate(0deg);
+  }
+  23.5294% {
+    transform: rotate(-7deg);
+  }
+  35.2941% {
+    transform: rotate(-5deg);
+  }
+  41.1765% {
+    transform: rotate(7deg);
+  }
+  50% {
+    transform: rotate(-2deg);
+  }
+  64.7059%,
+  79.4118% {
+    transform: rotate(-9deg);
+  }
+  91.1765% {
+    transform: rotate(1deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
