@@ -231,9 +231,9 @@ describe("adaptive query workers", () => {
   })
 
   it("a fixed number that does not fit runs the workers that do – one at least – and says so", () => {
-    // (700 MB more than the build uses: none or one worker fits by the estimate next to what the
+    // (600 MB more than the build uses: none or one worker fits by the estimate next to what the
     // plan leaves free – one runs either way, not the main thread)
-    const r = build(dir, { GOATLY_TEST_MEMORY: `0:${own + 700}`, GOATLY_WORKERS: "3" })
+    const r = build(dir, { GOATLY_TEST_MEMORY: `0:${own + 600}`, GOATLY_WORKERS: "3" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(
       /Not enough memory for 3 query workers \(about \d+ MB each, estimated from the site's nodes\) – using 1\. Without GOATLY_WORKERS their number follows what they take\./,
@@ -265,7 +265,7 @@ describe("adaptive query workers on a site with many nodes its page queries neve
     // room; what the first worker holds after a page of the page query is a fifth of it: both
     // others fit then – started in one step, where the estimate alone adds one at a time, each
     // after memory stayed free for a while
-    const r = build(dir, { ...site, GOATLY_TEST_MEMORY: `0:${own + 3100}`, QUERY_MS: "12" })
+    const r = build(dir, { ...site, GOATLY_TEST_MEMORY: `0:${own + 3200}`, QUERY_MS: "12" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/query workers follow the free memory: 1 of at most 3 to start/)
     expect(r.counts[0], r.trace).toBe(1)
