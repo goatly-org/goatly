@@ -155,11 +155,58 @@ export interface BundleProcess {
 /** how long (ms) the child may take to exit once it is done */
 const EXIT_GRACE_MS = 10_000
 
+/** a short-flag cluster (`-e`, `-p`, `-pe`, `-i`, `-c`) that is an entry point, not an option */
+const ENTRY_SHORT_FLAGS = /^-[eipc]+$/
+/** long flags that are an entry point, with the ones that take a value (`--eval code`) */
+const ENTRY_LONG_FLAGS = new Set(["--interactive", "--check", "--test", "--watch"])
+const ENTRY_LONG_FLAGS_WITH_VALUE = new Set([
+  "--eval",
+  "--print",
+  "--input-type",
+  "--watch-path",
+  "--run",
+])
+
+/**
+ * The parent's runtime flags the child starts with: without those that pick what Node (or Bun)
+ * runs. With `node -e "…"` (or `-p`, `--test`, `--watch`) the child would run that code or those
+ * tests instead of bundle-child.js – a build started from `node -e` would start another build in its
+ * child, and so on without end. Also without the debugger and profiler flags: a second process on
+ * the same port fails.
+ */
+export function childExecArgv(execArgv: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < execArgv.length; i++) {
+    const arg = execArgv[i]!
+    if (/^--(inspect|debug|cpu-prof|heap-prof)/.test(arg)) continue
+    if (ENTRY_SHORT_FLAGS.test(arg)) {
+      // (`-e`, `-p` and a cluster with them take the code as the next argument)
+      if (/[ep]/.test(arg)) i++
+      continue
+    }
+    const eq = arg.indexOf("=")
+    const name = eq === -1 ? arg : arg.slice(0, eq)
+    if (ENTRY_LONG_FLAGS_WITH_VALUE.has(name)) {
+      if (eq === -1) i++
+      continue
+    }
+    if (ENTRY_LONG_FLAGS.has(name)) continue
+    out.push(arg)
+  }
+  return out
+}
+
 /**
  * Starts the bundler's child process: it loads the config and plugins while the main process runs
  * the config hooks (see above).
  */
 export function startBundleProcess(init: BundlerInit): BundleProcess {
+  // (a bundler's process never starts another: if it got here, it ran a build instead of
+  // bundle-child.js – it would start builds without end)
+  if (process.env.GOATLY_BUNDLE_CHILD === "1")
+    throw new Error(
+      "The bundler's process (GOATLY_BUNDLE_CHILD=1) started a build: it would start another bundler's process, and so on without end.",
+    )
   const child: ChildProcess = fork(childFile, [], {
     cwd: init.directory,
     env: {
@@ -168,8 +215,7 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
       GOATLY_BUNDLE_CHILD: "1",
       NODE_ENV: "production",
     },
-    // (not the main process's debugger or profiler flags: a second process on the same port fails)
-    execArgv: process.execArgv.filter((a) => !/^--(inspect|debug|cpu-prof|heap-prof)/.test(a)),
+    execArgv: childExecArgv(process.execArgv),
     serialization: "advanced",
     stdio: ["ignore", "inherit", "inherit", "ipc"],
   })

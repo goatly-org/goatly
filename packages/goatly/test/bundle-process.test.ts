@@ -1,6 +1,11 @@
 import crypto from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
-import { bundleInput, serializeError } from "../src/node/build/bundle-process"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  bundleInput,
+  childExecArgv,
+  serializeError,
+  startBundleProcess,
+} from "../src/node/build/bundle-process"
 import { markPreprocessed } from "../src/node/query/compile"
 import { resetStore, store } from "../src/node/redux"
 import { overlayPlainData, overlayPlainDataInto, plainData } from "../src/node/utils/plain-data"
@@ -181,5 +186,57 @@ describe("serializeError", () => {
       plugin: "vite:resolve",
     })
     expect(serializeError("plain")).toEqual({ name: "Error", message: "plain" })
+  })
+})
+
+describe("childExecArgv", () => {
+  it("leaves out the flags that pick what runs: the child would run them, not bundle-child.js", () => {
+    const code = "import('goatly/node').then((m) => m.build({ directory: '.' }))"
+    expect(childExecArgv(["-e", code])).toEqual([])
+    expect(childExecArgv(["--input-type=module", "-e", code])).toEqual([])
+    expect(childExecArgv(["--input-type", "module", "--eval", code])).toEqual([])
+    expect(childExecArgv([`--eval=${code}`])).toEqual([])
+    expect(childExecArgv(["-p", code])).toEqual([])
+    expect(childExecArgv(["-pe", code])).toEqual([])
+    expect(childExecArgv(["--print", code])).toEqual([])
+    expect(childExecArgv(["-i"])).toEqual([])
+    expect(childExecArgv(["--test", "--test-reporter=dot"])).toEqual(["--test-reporter=dot"])
+    expect(childExecArgv(["--watch", "--watch-path", "src", "--watch-path=lib"])).toEqual([])
+    expect(childExecArgv(["--run", "build"])).toEqual([])
+    // Bun's
+    expect(childExecArgv(["--smol", "-e", code])).toEqual(["--smol"])
+  })
+
+  it("keeps the other flags, but not the debugger's and profiler's", () => {
+    expect(
+      childExecArgv([
+        "--max-old-space-size=4096",
+        "--import",
+        "tsx",
+        "--conditions=development",
+        "--inspect=9229",
+        "--cpu-prof",
+        "-e",
+        "code",
+        "--enable-source-maps",
+      ]),
+    ).toEqual([
+      "--max-old-space-size=4096",
+      "--import",
+      "tsx",
+      "--conditions=development",
+      "--enable-source-maps",
+    ])
+  })
+})
+
+describe("startBundleProcess", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("refuses to start in a bundler's process: it would start bundlers without end", () => {
+    vi.stubEnv("GOATLY_BUNDLE_CHILD", "1")
+    expect(() =>
+      startBundleProcess({ directory: process.cwd(), renderer: null, pluginOptions: [] }),
+    ).toThrow(/without end/)
   })
 })
