@@ -16,7 +16,13 @@ import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { resetStore } from "../src/node/redux"
 import { fieldSelectorToPath, getValueAt, normalizeSort } from "../src/node/engine/materialize"
-import { clearEngineCaches, onEngineLoad } from "../src/node/engine"
+import {
+  clearEngineCaches,
+  engineMemorySize,
+  onEngineLoad,
+  releaseEngine,
+} from "../src/node/engine"
+import { engineLoadAheadBytes } from "../src/node/utils/memory"
 import { buildObjectType } from "../src/node/schema/type-builders"
 
 const nodes = [
@@ -279,6 +285,73 @@ describe("reports while the engine loads a type (onEngineLoad)", () => {
     clearEngineCaches()
     expect(await last("Big")).toBe("big-4499")
     expect(reports.at(-1)).toBe(0)
+  })
+})
+
+describe("what a load reports is the projection of what it will still take (onEngineLoad)", () => {
+  beforeEach(async () => {
+    freshState()
+    // (a new engine: the memory of one that held these nodes before would not grow for them)
+    releaseEngine()
+    const { createNode } = actionsFor("src")
+    for (let i = 0; i < 6000; i++) await createNode(node("First", `first-${i}`, { n: i }))
+    // (nodes of 3.2 KB: their type takes more than the step the engine's memory grows by)
+    for (let i = 0; i < 4500; i++) {
+      const text = (k: number) => `${i}-${k}-`.padEnd(400, "abcdefghij")
+      const fields = Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`t${k}`, text(k)]))
+      await createNode(node("Wide", `wide-${i}`, { n: i, ...fields }))
+    }
+    await buildSchema()
+  })
+  afterEach(() => onEngineLoad(undefined))
+  const last = (type: string) =>
+    runGql(`{ all${type}(sort: { n: DESC }, limit: 1) { nodes { id } } }`).then(
+      (r) => r.data[`all${type}`].nodes[0].id,
+    )
+  /**
+   * loads a second type into an engine that holds one already: the engine's memory before, and
+   * with every report what it told and the memory then (the listener may read that, see
+   * onEngineLoad)
+   */
+  const loadWide = async () => {
+    expect(await last("First")).toBe("first-5999")
+    const before = engineMemorySize()
+    const reports: Array<{ aheadBytes: number; now: number }> = []
+    onEngineLoad((aheadBytes) => reports.push({ aheadBytes, now: engineMemorySize() }))
+    expect(await last("Wide")).toBe("wide-4499")
+    return { before, reports }
+  }
+  /** what the reports have to be: the projection after 2000 and 4000 of 4500 nodes, then 0 */
+  const projected = ({ before, reports }: Awaited<ReturnType<typeof loadWide>>) => [
+    engineLoadAheadBytes({ before, now: reports[0]!.now, read: 2000, total: 4500 }),
+    engineLoadAheadBytes({ before, now: reports[1]!.now, read: 4000, total: 4500 }),
+    0,
+  ]
+
+  it("by the memory this type took so far and the nodes it has – not by what the engine held before", async () => {
+    const load = await loadWide()
+    expect(load.before).toBeGreaterThan(0)
+    expect(load.reports).toHaveLength(3)
+    expect(load.reports.map((r) => r.aheadBytes)).toEqual(projected(load))
+    // (2500 of these nodes are still to come after the first report: megabytes)
+    expect(load.reports[0]!.aheadBytes).toBeGreaterThan(1024 * 1024)
+  })
+
+  it("also when the store hands out decoded nodes only", async () => {
+    const target = getDataStore()
+    setDataStore(
+      new Proxy(target, {
+        get: (t, key) => {
+          if (key === "iterateRawNodesByType") return undefined
+          const value = Reflect.get(t, key, t)
+          return typeof value === "function" ? value.bind(t) : value
+        },
+      }),
+    )
+    const load = await loadWide()
+    expect(load.reports).toHaveLength(3)
+    expect(load.reports.map((r) => r.aheadBytes)).toEqual(projected(load))
+    expect(load.reports[0]!.aheadBytes).toBeGreaterThan(1024 * 1024)
   })
 })
 

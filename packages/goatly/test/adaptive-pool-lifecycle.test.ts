@@ -28,6 +28,8 @@ class FakeWorker extends EventEmitter {
    */
   bufferedBytes = 0
   heapRatio = 0.1
+  /** told with the answer to a request to collect: how long the collection took (ms) */
+  collectMs = 0
   workerId: number
   constructor(
     public file: string,
@@ -103,6 +105,7 @@ function answer(w: FakeWorker, deferred: Set<string> = new Set()) {
     sitePagesRead: false,
   }
   if (msg.type === "query") {
+    if (msg.check) Object.assign(reply, { collectMs: w.collectMs })
     for (const it of msg.items) {
       const by = answerers.get(it.page.path) ?? new Set()
       answerers.set(it.page.path, by.add(w))
@@ -389,8 +392,13 @@ describe("adaptive pool lifecycle", () => {
     // beyond them
     expect(paths(a!.last)).toEqual(pilot.slice(0, 10))
     expect(paths(b!.last)).toEqual(Array.from({ length: 10 }, (_, i) => `/p${i + 50}/`))
+    // (the pilot pages' queries run one at a time: one that reads SitePage nodes next to the
+    // first page of every other page query had the worker leave all their pages to a second pass)
+    expect(a!.last.serial).toBe(true)
+    expect(b!.last.serial).toBeUndefined()
     answer(a!)
     expect(paths(a!.last)).toEqual(pilot.slice(10))
+    expect(a!.last.serial).toBe(true)
     vi.advanceTimersByTime(250)
     expect(inputs.at(-1).sampled).toBe(false)
     // (answered: that is the measurement – it does not wait for those ten)
@@ -407,7 +415,8 @@ describe("adaptive pool lifecycle", () => {
       heap,
       adaptive: pool((input) => (inputs.push(input), noDecision())),
     })
-    const run = track(qw.run(templated(130, 13), Promise.resolve({} as any), progress))
+    const work = templated(130, 13)
+    const run = track(qw.run(work, Promise.resolve({} as any), progress))
     const [a, b] = FakeWorker.all
     await flush()
     ready(a!)
@@ -430,6 +439,10 @@ describe("adaptive pool lifecycle", () => {
     expect(Object.keys(run.value.render.digests)).toHaveLength(130)
     expect(inputs.length).toBeGreaterThan(3)
     expect(inputs.some((input) => input.sampled)).toBe(false)
+    // (the pilot pages that were not handed out yet go to any worker now – still as a batch
+    // whose queries run one at a time: it is one page of every page query)
+    const serial = FakeWorker.all.flatMap((w) => w.sent).filter((msg) => msg.serial)
+    expect(serial.flatMap(paths)).toEqual(pilotOf(work, componentQueries))
     expect(FakeWorker.violations).toEqual([])
   })
 
@@ -649,6 +662,53 @@ describe("adaptive pool lifecycle", () => {
     tells(a!, { heap: 810, live: 810 })
     answer(a!)
     expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: a worker is asked to collect again only once the last collection's time is 5% of the time since – it waits meanwhile", async () => {
+    // (whole milliseconds: the sums below are exact)
+    let now = Math.round(performance.now())
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    const passes = (ms: number) => {
+      for (let t = 0; t < ms; t += 250) {
+        now += 250
+        vi.advanceTimersByTime(250)
+      }
+    }
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // 780 MB of its own in a budget of 1024 MB: asked to collect at 1040 MB
+    tells(a!, { heap: 800, live: 780 })
+    ready(a!)
+    tells(a!, { heap: 1040, live: 780 })
+    answer(a!)
+    expect(collects(a!)).toHaveLength(1)
+    // the collection takes 400 ms, as the worker tells – its answer is read a second later (the
+    // main thread bundles), which is no time the worker collected – and leaves 800 MB: pages again
+    now += 1000
+    a!.collectMs = 400
+    tells(a!, { heap: 800, live: 800 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // their garbage fills the heap again, and the buffer's share is not full: close to its end
+    // every batch does that, and a collection per batch took a worker 6 s for pages whose
+    // queries take half a second. The next request waits until those 400 ms are 5% of the time
+    // since: 8 s
+    tells(a!, { heap: 1070, live: 800 })
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    passes(7750)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toHaveLength(1)
+    passes(250)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    expect(collects(a!)).toHaveLength(2)
     expect(run.settled).toBe(false)
     expect(FakeWorker.violations).toEqual([])
   })

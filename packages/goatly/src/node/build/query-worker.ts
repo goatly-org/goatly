@@ -123,7 +123,20 @@ export type QueryError = { pagePath: string; message: string }
  * - finish: save the caches
  */
 export type ToWorker =
-  | { type: "query"; id: number; items: WorkItem[]; release?: boolean; check?: boolean }
+  | {
+      type: "query"
+      id: number
+      items: WorkItem[]
+      release?: boolean
+      check?: boolean
+      /**
+       * the queries run one at a time: the first pages of every page query (see PILOT_BATCH in
+       * query-workers.ts). Next to each other, a query that reads SitePage nodes had this worker
+       * leave every page of the other queries to a second pass (see createSitePageDeferrals: a
+       * query that never ran without such a read beside it is taken for one that reads them)
+       */
+      serial?: boolean
+    }
   | { type: "render"; id: number; job: WorkerRenderJob }
   | { type: "flush"; id: number; paths: string[] }
   | { type: "finish"; id: number }
@@ -169,6 +182,8 @@ export type FromWorker =
       deferred: string[]
       /** SitePage nodes were read in this worker (so far) */
       sitePagesRead: boolean
+      /** the answer to a `check`: how long the collection took (ms) */
+      collectMs?: number
     }
   | { type: "finished"; id: number; timings: WorkerTimings }
 
@@ -478,6 +493,8 @@ async function main(data: QueryWorkerData) {
 
     /** drops the engine between two batches once it is too large */
     const checkEngineSize = createEngineSizeGuard(ENGINE_MAX_MB * 1048576)
+    /** the collections the pool asked for before this worker waited for its heap, and their time */
+    const asked = { count: 0, ms: 0 }
     /** what the guard measured against at its last check */
     let guardBudget = measuredAgainst()
     /**
@@ -491,7 +508,7 @@ async function main(data: QueryWorkerData) {
       guardBudget = now
       const checks = guard.checks
       guard.afterBatch()
-      timings.guard = { ms: guard.forcedMs, releases: guard.releases }
+      timings.guard = { ms: guard.forcedMs + asked.ms, releases: guard.releases }
       // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
       if (guard.checks !== checks) publishLive(usedMb())
       // (nothing else evicts the nodes of the types a worker's queries read)
@@ -685,11 +702,16 @@ async function main(data: QueryWorkerData) {
         if (msg.check) {
           // (a worker that waits allocates nothing, so nothing collects its garbage – and the
           // guard's check only collects a heap that fills its budget)
+          const start = performance.now()
           collectGarbage(false)
+          const collectMs = performance.now() - start
+          asked.count++
+          asked.ms += collectMs
+          timings.guard = { ms: guard.forcedMs + asked.ms, releases: guard.releases }
           publishLive(usedMb())
           publish()
           // (no pages: nothing was rendered, nothing is to be counted)
-          reply(msg.id, { buffered: true })
+          reply(msg.id, { buffered: true, collectMs })
           return
         }
         if (msg.release) dropEngine()
@@ -713,7 +735,10 @@ async function main(data: QueryWorkerData) {
             }
           }
           await Promise.all(
-            Array.from({ length: Math.min(QUERY_CONCURRENCY, msg.items.length) }, runNext),
+            Array.from(
+              { length: Math.min(msg.serial ? 1 : QUERY_CONCURRENCY, msg.items.length) },
+              runNext,
+            ),
           )
         } finally {
           // (a batch without a query – pages that are only rendered – is no query time)
@@ -782,13 +807,13 @@ async function main(data: QueryWorkerData) {
       if (msg.type === "finish") {
         {
           const m = engineMemory()
-          const h = (await import("node:v8")).getHeapStatistics()
-          // (Bun counts the engine's memory in these statistics, see bunHeapBytes: the heap in
-          // use as the pool counts it)
-          const heap =
-            RUNTIME === "bun"
-              ? `heap in use ${usedMb().toFixed(0)} MB`
-              : `heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`
+          // (Bun counts the engine's memory in V8's statistics, see bunHeapBytes, and walks the
+          // whole heap for them: the heap in use as the pool counts it)
+          const heapText = () => {
+            const h = v8.getHeapStatistics()
+            return `heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`
+          }
+          const heap = RUNTIME === "bun" ? `heap in use ${usedMb().toFixed(0)} MB` : heapText()
           reporter.verbose(
             `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${engineDrops ? `, dropped ${engineDrops} time(s)` : ""}), ${heap}`,
           )
@@ -798,7 +823,7 @@ async function main(data: QueryWorkerData) {
         persistCaches()
         finishCaches()
         gcWatch.close()
-        if (guard.checks) {
+        if (guard.checks || asked.count) {
           const budgetText = budget()
             ? ` (budget ${data.heapBudgetMb && data.heapBudgetMb !== budget() ? `${data.heapBudgetMb} → ` : ""}${budget()} MB)`
             : ""
@@ -806,7 +831,7 @@ async function main(data: QueryWorkerData) {
             ? `, ${guard.skipped} left out (they had taken their share of its time)`
             : ""
           reporter.verbose(
-            `query worker ${data.workerId} ${guard.releases ? `dropped its caches ${guard.releases} time(s): its heap was full` : "checked its heap"}${budgetText} – ${guard.checks} forced collection(s), ${(guard.forcedMs / 1000).toFixed(3)}s${skipped}`,
+            `query worker ${data.workerId} ${guard.releases ? `dropped its caches ${guard.releases} time(s): its heap was full` : "checked its heap"}${budgetText} – ${guard.checks} forced collection(s), ${(guard.forcedMs / 1000).toFixed(3)}s${skipped}${asked.count ? `; ${asked.count} more before it waited for its heap, ${(asked.ms / 1000).toFixed(3)}s` : ""}`,
           )
         }
         port.postMessage({ type: "finished", id: msg.id, timings } satisfies FromWorker)

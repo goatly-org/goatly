@@ -261,6 +261,10 @@ describe("SitePage nodes in builds", () => {
     expect(lazy[0]!.out).toMatch(LEFT_TO_MAIN)
     // (the pages left to the main thread are counted there)
     const left = Number(/(\d+) left to the main thread/.exec(lazy[0]!.out)![1])
+    // the menu pages and the few whose queries ran beside one of theirs – not the posts a worker
+    // got after its first post's query had run beside a menu page's (the first worker's first
+    // pages are one of every page query: their queries run one at a time)
+    expect(left).toBeLessThan(PAGES / 2)
     expect(lazy[0]!.out).toMatch(
       new RegExp(`run page queries and build static HTML - .* - ${PAGES - left}/${PAGES - left} `),
     )

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url"
 import path from "node:path"
 import {
   availableMemoryMb,
+  FORCED_GC_SHARE,
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
@@ -177,6 +178,8 @@ interface Unit {
   /** adaptive pool: the worker's heap and budget (MB) when it was sent */
   heapMb?: number
   budgetMb?: number
+  /** a request to collect its garbage (see `Slot.heapAsked`) */
+  collect?: boolean
 }
 
 interface Slot {
@@ -212,9 +215,14 @@ interface Slot {
   heapRatio: number
   /**
    * (adaptive pool) it was asked to collect its garbage since it last got pages: it waits for the
-   * bundles with a heap that reads full
+   * bundles with a heap that reads full. When it answered the last such request, and how long
+   * the collection took (ms, as the worker measured it – not the time to its answer, which the
+   * main thread may read late while it bundles): a further one waits until that is 5% of the
+   * time since, the share its heap guard's forced collections get (each on its own)
    */
   heapAsked?: boolean
+  collectedAt?: number
+  collectMs?: number
   /** the worker's query and render time so far (also counted when it dies later) */
   timings?: WorkerTimings
 }
@@ -638,8 +646,13 @@ export function createQueryWorkers(
         const pilotStops = (s: Slot) => {
           if (s === pilotOwner && !sampled) pilotLost = true
         }
-        /** the last batch `take` returned is of the pilot pages, for their worker */
+        /**
+         * the last batch `take` returned is of the pilot pages, for their worker – and whether
+         * it is of the pilot pages at all (also when their worker stopped and they go out as any
+         * page: one page of every page query still)
+         */
         let tookPilot = false
+        let fromPilotQueue = false
 
         const heapBytes = (s: Slot) => (s.budgetMb ?? s.limitMb ?? UNLIMITED_HEAP_MB) * MB
         const stats: WorkerStats = {
@@ -695,11 +708,13 @@ export function createQueryWorkers(
         const allowed = (s: Slot, i: number) => s.jobSent || items[i]!.resultHash === undefined
         const take = (s: Slot): number[] | undefined => {
           tookPilot = false
+          fromPilotQueue = false
           if (pilotQueue.length && (pilotLost || !pilotOwner || pilotOwner === s)) {
             if (!pilotLost) {
               pilotOwner = s
               tookPilot = true
             }
+            fromPilotQueue = true
             return pilotQueue.splice(0, batchSize(s, 0))
           }
           // pages built again first – by a worker with a higher limit than the one they failed in
@@ -783,10 +798,20 @@ export function createQueryWorkers(
           ) {
             // (a worker that waits allocates nothing, so nothing collects its garbage and its
             // heap would read full until the bundles exist: it is asked to collect, and tells
-            // what is left – once, until it got pages again: a second collection finds nothing)
-            if (s.ctl && s.bufferedBytes < heapBytes(s) * BUFFER_SHARE && !s.heapAsked) {
+            // what is left – once, until it got pages again: a second collection finds nothing.
+            // And not for every batch: close to the end of its buffer's share the garbage of one
+            // batch fills the heap again, so a request waits until the last one's time is 5% of
+            // the time since – the worker waits meanwhile, the tick asks again)
+            if (
+              s.ctl &&
+              s.bufferedBytes < heapBytes(s) * BUFFER_SHARE &&
+              !s.heapAsked &&
+              performance.now() - (s.collectedAt ?? -Infinity) >=
+                (s.collectMs ?? 0) / FORCED_GC_SHARE
+            ) {
               s.heapAsked = true
               post(s, "query", [], { type: "query", id, items: [], check: true })
+              s.unit!.collect = true
             }
             return
           }
@@ -797,6 +822,8 @@ export function createQueryWorkers(
               type: "query",
               id,
               items: batch.map((i) => items[i]!),
+              // (one page of every page query: not next to each other, see ToWorker)
+              ...(fromPilotQueue ? { serial: true } : {}),
             })
             if (tookPilot) s.unit!.pilot = true
             return
@@ -1176,6 +1203,10 @@ export function createQueryWorkers(
             }
             s.bufferedBytes = msg.bufferedBytes
             s.heapRatio = msg.heapRatio
+            if (unit.collect) {
+              s.collectedAt = performance.now()
+              s.collectMs = msg.collectMs ?? 0
+            }
             if (unit.kind === "query") {
               if (unit.items.length) {
                 s.answered = true

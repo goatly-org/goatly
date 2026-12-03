@@ -1115,9 +1115,14 @@ describe("memory governor: after a start that was too many", () => {
     return undefined
   }
   /** the system slows down for memory from `from` on: steps until workers retire */
-  const untilRetire = (g: ReturnType<typeof createMemoryGovernor>, from: number, n: number) => {
+  const untilRetire = (
+    g: ReturnType<typeof createMemoryGovernor>,
+    from: number,
+    n: number,
+    availMb = 9000,
+  ) => {
     for (let t = from; t <= from + 10_000; t += 250) {
-      const d = g.step(input(t, 9000, ws(n), { sample: psi((t - from) * 500) }))
+      const d = g.step(input(t, availMb, ws(n), { sample: psi((t - from) * 500, availMb) }))
       if (d.retire.length) return { t, retired: d.retire.length }
     }
     return undefined
@@ -1210,7 +1215,7 @@ describe("memory governor: after a start that was too many", () => {
     expect(later.g.initialCount(sample, true)).toBe(5)
   })
 
-  it("counts the two minutes from the last stop, whatever that worker stopped for", () => {
+  it("counts the two minutes from the last stop soon after a start – a stall long after it does not begin them again", () => {
     // 3 workers, the 2 the start left out follow; 10 s later the system slows down and one
     // retires: 4 may run
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
@@ -1218,11 +1223,42 @@ describe("memory governor: after a start that was too many", () => {
     const stop = untilRetire(g, 10_000, 5)!
     expect(untilSpawn(g, stop.t + 250, 99_750, 4)).toBeUndefined()
     // it slows down once more, 100 s after the start: that stop is not put down to the start
-    // (the next start waits 40 s as before, not 80 s) – but the two minutes begin again
+    // (the next start waits 40 s as before, not 80 s), and it says nothing about a fifth worker
+    // either. The fourth is back 40 s later – the two minutes are over by then, the fifth
+    // follows at once. (With any stop beginning them again it came 80 s later, and a machine
+    // that stalls every two minutes for other reasons never got its last worker back.)
     const next = untilRetire(g, 100_000, 4)!
     expect(g.cooldown).toBe(40)
+    expect(next.t + 40_000).toBeGreaterThan(stop.t + 120_000)
     expect(untilSpawn(g, next.t + 250, 400_000, 3)).toEqual({ t: next.t + 40_000, added: 1 })
-    expect(untilSpawn(g, next.t + 40_250, 400_000, 4)).toEqual({ t: next.t + 120_000, added: 1 })
+    expect(untilSpawn(g, next.t + 40_250, 400_000, 4)).toEqual({ t: next.t + 40_250, added: 1 })
+    // a stall that stops a second worker 5 s after the first: one start that went wrong (4 may
+    // run still), and the two minutes count from the second stop
+    const h = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
+    untilSpawn(h, 0, 10_000, 3)
+    const stops: number[] = []
+    for (let t = 10_000, n = 5; n > 3; t += 250) {
+      const d = h.step(input(t, 9000, ws(n), { sample: psi((t - 10_000) * 500) }))
+      n -= d.retire.length
+      if (d.retire.length) stops.push(t)
+    }
+    expect(stops[1] - stops[0]).toBe(5000)
+    // (the fourth after the 80 s a start waits now, the fifth when the two minutes are over)
+    expect(untilSpawn(h, stops[1] + 250, 400_000, 3)).toEqual({ t: stops[1] + 80_000, added: 1 })
+    expect(untilSpawn(h, stops[1] + 80_250, 400_000, 4)).toEqual({
+      t: stops[1] + 120_000,
+      added: 1,
+    })
+    // the same for a stall of its own 45 s after the start: within the minute after it
+    const k = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
+    untilSpawn(k, 0, 10_000, 3)
+    untilRetire(k, 10_000, 5)
+    const second = untilRetire(k, 45_000, 4)!
+    expect(untilSpawn(k, second.t + 250, 400_000, 3)).toEqual({ t: second.t + 80_000, added: 1 })
+    expect(untilSpawn(k, second.t + 80_250, 400_000, 4)).toEqual({
+      t: second.t + 120_000,
+      added: 1,
+    })
   })
 
   it("waits twice as long after every further start that ends so, 32 minutes at most", () => {
@@ -1253,6 +1289,25 @@ describe("memory governor: after a start that was too many", () => {
       t: stop + 120_000,
       added: 1,
     })
+    // memory that was there for the start already is not freed memory: a start made with 400 MB
+    // more free than when its worker had to stop gets no second try for the same 400 MB (other
+    // processes whose memory comes and goes every minute had the build try, and stop, a worker
+    // each time) – only for what one takes on top of them. Nor is memory that was free when the
+    // worker had to stop. (Seconds after the stop at which the second worker starts again, for
+    // the MB free at the start, at the stop and afterwards.)
+    const again = (atStart: number, atStop: number, after: number) => {
+      const c = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+      const first = untilRetire(c, 0, 2)!
+      const start = untilSpawn(c, first.t + 250, first.t + 60_000, 1, atStart)!
+      const starting = worker(1, { starting: true, heapMb: 0, liveMb: 0 })
+      c.step(input(start.t + 250, atStop, [...ws(1), starting], { sampled: true }))
+      const stopped = untilRetire(c, start.t + 500, 2, atStop)!
+      return (untilSpawn(c, stopped.t + 250, 400_000, 1, after)!.t - stopped.t) / 1000
+    }
+    expect(again(9400, 9000, 9400)).toBe(120)
+    expect(again(9400, 9000, 9800)).toBe(40)
+    expect(again(9000, 9400, 9400)).toBe(120)
+    expect(again(9000, 9400, 9800)).toBe(40)
   })
 
   it("keeps to the workers a stop left, at least to those that ran before the start", () => {

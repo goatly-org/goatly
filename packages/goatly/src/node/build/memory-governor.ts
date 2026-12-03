@@ -224,9 +224,10 @@ const COOLDOWN_MAX = 320
 const FLAP_WINDOW = 60
 const CALM = 120
 /**
- * after such a stop the build runs no more workers than ran before that start, for this long (s)
- * – twice as long after every further start that ends so (at most) – unless other processes free
- * the memory of a worker
+ * after such a stop the build runs no more workers than were left – at least those that ran
+ * before that start – until this long (s) passed without another such stop: twice as long after
+ * every further start that ends so (at most), or one more as soon as other processes free the
+ * memory of a worker
  */
 const CEILING_HOLD = 120
 const CEILING_HOLD_MAX = 1920
@@ -362,18 +363,25 @@ export function createMemoryGovernor(options: GovernorOptions) {
    * the most workers the build runs, once a worker had to stop soon after a start: that start
    * made too many for this machine, whatever its free memory says (e.g. it slows down before the
    * memory is gone). As many as were left then – at least those that ran before the start (a
-   * stall may stop more than the start added); the capacity (MB) then, how long it holds (from
-   * the last stop), and how many starts ended so
+   * stall may stop more than the start added); the capacity (MB) one more worker is measured
+   * from (that of the stop, or of the start when it had more: memory that only comes and goes
+   * was there for the start that failed, too); how long it holds, from when (the last stop soon
+   * after a start: a stall more than a minute after the last start is not put down to it – a
+   * machine that stalls for other reasons every two minutes never got its last worker back –
+   * also when that start's worker is its cause), and how many starts ended so
    */
   let ceiling = Infinity
   let ceilingCapacity = 0
   let ceilingHold = CEILING_HOLD
+  let ceilingFrom = -Infinity
   let startsUndone = 0
   /**
-   * the last start: the workers before it – and whether a stop was put down to it already (a
-   * start is one mistake, however many workers a stall stops after it)
+   * the last start: the workers before it, the capacity (MB) it was made at – and whether a stop
+   * was put down to it already (a start is one mistake, however many workers a stall stops after
+   * it)
    */
   let spawnFrom = 0
+  let spawnCapacity = 0
   let spawnJudged = true
   /** the workers' live heaps (MB, without their engines), smoothed */
   const live = new Map<number, number>()
@@ -505,7 +513,6 @@ export function createMemoryGovernor(options: GovernorOptions) {
      */
     initialCount(sample: GovernorSample, bundlesReady = false): number {
       lastSpawn = -Infinity
-      spawnJudged = true
       const room =
         sample.availMb - 2 * reserveFor(sample.limitMb) - mainRoomMb(sample.limitMb, bundlesReady)
       const each = measuredNeed === undefined ? workerMb : measuredNeed + WORKER_BASE_MB
@@ -590,10 +597,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
             spawnJudged = true
             if (startsUndone++) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
             ceiling = Math.max(1, spawnFrom, left)
-            ceilingCapacity = s.capacityMb
+            ceilingCapacity = Math.max(s.capacityMb, spawnCapacity)
           }
+          // (what the ceiling's hold counts from: any stop that may be a start's doing)
+          ceilingFrom = t
         }
-        // (also what the ceiling's hold counts from: any stop starts it again)
         lastDown = t
       }
 
@@ -733,13 +741,15 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const recentPool = Math.min(...history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p))
       const count = active.length
       const startingNow = active.filter((w) => w.starting).length
-      // (the count a start was too many for ends once it held without a stop – the workers above
-      // it then start one at a time, as after any stop, and the first that has to stop soon sets
-      // it again, for twice as long – and takes one more as soon as other processes freed what a
-      // worker takes)
+      // (the count a start was too many for ends once its hold passed without a stop soon after
+      // a start – the workers above it then start one at a time, as after any stop, seconds
+      // apart: a stop soon after sets a ceiling again, for twice as long, at the workers that ran
+      // before the last of these starts (one below where it stopped: a single worker on trial
+      // took a machine that stalls for other reasons minutes longer to get its workers back) –
+      // and takes one more as soon as other processes freed what a worker takes)
       if (ceiling < options.maxWorkers) {
         const takes = s.needMb + WORKER_BASE_MB
-        if (t - lastDown >= ceilingHold - 1e-9) ceiling = Infinity
+        if (t - ceilingFrom >= ceilingHold - 1e-9) ceiling = Infinity
         else if (s.capacityMb - ceilingCapacity >= takes) {
           ceiling++
           ceilingCapacity += takes
@@ -780,6 +790,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
           spawns += k
           lastSpawn = t
           spawnFrom = count
+          spawnCapacity = s.capacityMb
           spawnJudged = false
           notes.push(k === 1 ? "starting a worker" : `starting ${k} workers`)
         }

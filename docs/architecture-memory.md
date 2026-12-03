@@ -74,10 +74,12 @@ flowchart LR
     at once as fit; once a worker had to stop for memory, one at a time, when memory stayed free
     for 2 s. A worker stopped soon after it started makes the next one wait longer (20 s up to
     5 min), and the build then runs no more workers than were left – at least those that ran
-    before the start – until 2 minutes passed without a stop (twice as long after every further
-    start that ends so, up to 32 minutes), or one more as soon as other processes free the memory
-    a worker takes: a machine that slows down before its free memory is used up would otherwise
-    get the same worker started and retired every few minutes. A start counts once, however many
+    before the start – until 2 minutes passed without another stop soon after a start (twice as
+    long after every further start that ends so, up to 32 minutes; a stall more than a minute
+    after the last start does not begin them again, whatever caused it), or one more as soon as
+    other processes free the memory a worker takes, on top of what was free at that start and at
+    the stop: a machine that slows down before its free memory is used up would otherwise get
+    the same worker started and retired every few minutes. A start counts once, however many
     workers a stall stops after it, and a later run of the same build keeps to that number while
     it holds.
 
@@ -98,7 +100,9 @@ flowchart LR
   `createPages` plus 1.5 KB for every node it had not loaded, × 1.5; for the heap 96 MB plus 1 MB
   per 4,096 nodes (a custom store that is not shared between threads: about 1.25 × the main
   thread's heap plus 256 MB); and 128 MB for the thread itself. The first worker starts with one
-  page of every page query (at most 50). Once it answered them, what a worker needs is measured –
+  page of every page query (at most 50, their queries one at a time: next to each other, one
+  that reads `SitePage` nodes the workers don't have had that worker leave every page of the
+  others to a second pass). Once it answered them, what a worker needs is measured –
   the largest engine of the run plus 1.25 × the largest live heap, at least 96 MB – and the
   workers the start left out follow at once, as many as fit by that (each takes its 128 MB
   beside); when that worker stops before, the estimate stays what a worker needs for this build.
@@ -162,7 +166,8 @@ flowchart LR
   quarter of their heap budget, or until 60% of it is in use, then they wait (with a budget the
   worker's own heap nearly fills – the adaptive pool's when memory is short – until a quarter of
   it is in use on top of that heap as it was last collected, without the results it held then;
-  before a worker of the adaptive pool waits for its heap, it collects its garbage once; the
+  before a worker of the adaptive pool waits for its heap, it collects its garbage once – again
+  only once the last such collection's time is 5% of the time since, it waits meanwhile; the
   first worker's pages of every page query are never held back). Their first
   query batches are small, later ones follow the size of the results, and pages are rendered in
   chunks of at most 64 pages or 8 million characters of page data.
@@ -311,7 +316,9 @@ worker threads):
   (as on Node, where V8 counts none of it): JavaScriptCore counts a WebAssembly memory in the
   heap in use – twice once its buffer was read, as of the last full collection (while the memory
   grows, anything from none of it to about three times its size: a worker's heap reads too low or
-  too high during a load, until its next heap check collects). With it, a worker
+  too high during a load, until the next full collection – JavaScriptCore's own, the one the
+  adaptive pool asks for before the worker waits for its heap, or the one its heap check forces
+  from 70% of its budget on). With it, a worker
   with an engine of 642 MB read as 1.4–1.6 GB of heap, and the pool ran 1 worker in a 4.5 GB
   cgroup (13.5 s for the queries and the HTML); without it the heaps read 130–160 MB and 3
   workers run (11.6 s), as on Node.

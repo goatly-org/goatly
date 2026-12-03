@@ -538,7 +538,7 @@ const REBOUND_WINDOW = 64
  * and what they may take in any case (ms: a worker that just started has no time to take a share
  * of)
  */
-const FORCED_GC_SHARE = 0.05
+export const FORCED_GC_SHARE = 0.05
 const FORCED_GC_GRACE_MS = 250
 /**
  * a budget is a worker's heap limit, for its heap guard, when the limit is less than this multiple
