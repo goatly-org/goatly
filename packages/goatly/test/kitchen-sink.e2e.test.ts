@@ -281,10 +281,11 @@ describe("e2e: kitchen sink incremental builds", () => {
         "m",
       ),
     )
-    // the page-data.json files, written between the pages: over the same time as the HTML
+    // the page-data.json files, written between the pages: over the same time as the HTML (some
+    // in the background while a thread renders on, depending on the timing)
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, workers busy [\\d.]+s in total${where}$`,
+        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, (?:\\d+ in the background, )?workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )
