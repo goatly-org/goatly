@@ -6,7 +6,6 @@ import type { RendererOptions, RenderTask } from "./render-worker"
 import type { RenderThread } from "./render-thread"
 import type { RendererDescriptor } from "../renderer"
 import { WorkerControl } from "./memory-governor"
-import type { WasmWorkerOptions } from "../wasm-data/host"
 import type { JobInput, JobPlugin } from "../actions/jobs"
 
 export interface QueryWorkerData {
@@ -37,8 +36,6 @@ export interface QueryWorkerData {
    * writes this worker's budget into it, the worker its heap
    */
   control?: SharedArrayBuffer
-  /** the WASM data side of the page queries (see wasm-data/host.ts) */
-  wasmData?: WasmWorkerOptions
 }
 
 export interface WorkerRenderJob {
@@ -196,8 +193,7 @@ const QUERY_CONCURRENCY = 8
  * is collected in: next to the node data of page queries that ran in JS (slim nodes, views,
  * indexes), in a heap of 750 MB, rendering took 2.5 ms a page instead of 2.0 ms in a thread of its
  * own. That thread costs about 55 MB, and handing it the results a little time: with a heap of
- * 220 MB it was the slower way (2.4 instead of 2.1 ms a page). A worker whose queries run in WASM
- * keeps a small heap (35–140 MB).
+ * 220 MB it was the slower way (2.4 instead of 2.1 ms a page).
  * (GOATLY_RENDER_THREAD=on|off|later: internal, for tests – "later": after the first batch)
  */
 const RENDER_THREAD_HEAP_MB = 512
@@ -272,10 +268,6 @@ async function main(data: QueryWorkerData) {
       serializeDependencies,
     } = await import("./incremental")
     const { createSitePageDeferrals, sitePageNodesWereRead } = await import("../site-page-nodes")
-    // (the WASM data side, see wasm-data/host.ts: loaded only when the main thread offers it)
-    const wasmModule = data.wasmData ? await import("../wasm-data/worker") : undefined
-    const wasm =
-      wasmModule && data.wasmData ? wasmModule.createWasmRunner(data.wasmData) : undefined
     await bootstrapWorker({
       directory: data.directory,
       prefixPaths: data.prefixPaths,
@@ -298,7 +290,6 @@ async function main(data: QueryWorkerData) {
     const publish = () => {
       if (!control) return
       Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
-      if (wasm) Atomics.store(control, WorkerControl.WASM, Math.round(wasm.threadBytes() / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -491,74 +482,6 @@ async function main(data: QueryWorkerData) {
       return { page, resultHash, resultJson }
     }
 
-    /**
-     * Runs the pages of `items` whose queries the WASM data side supports, WASM_BATCH per call,
-     * into `ran` (pages it can't answer stay unset: they run in JS). Verify mode: their queries
-     * run in JS, too, the JS result is used and a different WASM result is reported.
-     */
-    async function runWasm(
-      runner: NonNullable<typeof wasm>,
-      { WASM_BATCH, resultJsonOf, sameResult }: NonNullable<typeof wasmModule>,
-      items: WorkItem[],
-      ran: Array<Item | undefined>,
-      out: QueryOutput,
-    ) {
-      /** the items handled here */
-      const done = new Set<number>()
-      const pending: Array<{ i: number; page: NonNullable<ReturnType<typeof runner.page>> }> = []
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]!
-        if (item.resultHash !== undefined) continue
-        const index = data.componentQueries[item.page.componentPath]
-        if (index === undefined || deferrals.skip(index)) continue
-        const page = runner.page(item.page, index)
-        if (page) pending.push({ i, page })
-      }
-      for (let from = 0; from < pending.length; from += WASM_BATCH) {
-        const chunk = pending.slice(from, from + WASM_BATCH)
-        const results = runner.run(chunk.map((p) => p.page))
-        if (!results) break
-        for (let k = 0; k < chunk.length; k++) {
-          const r = results[k]!
-          if (r.status !== 0) continue
-          const { i } = chunk[k]!
-          done.add(i)
-          const item = items[i]!
-          const { page } = item
-          const resultJson = resultJsonOf(page, r.data)
-          if (runner.verify) {
-            // (the JS result is the one used)
-            const js = queryOutput()
-            const result = await runQuery(page, js)
-            out.queries.push(...js.queries)
-            out.errors.push(...js.errors)
-            out.deferred.push(...js.deferred)
-            ran[i] = result && { ...result, previous: item.previous }
-            if (!result) continue
-            const record = js.queries[0]
-            const jsResult = {
-              resultJson: result.resultJson,
-              n: record?.[2],
-              c: record?.[3],
-              errors: js.errors.length,
-            }
-            if (!sameResult({ resultJson, n: r.n, c: r.c }, jsResult))
-              runner.mismatch({
-                path: page.path,
-                wasm: { resultJson, n: r.n, c: r.c },
-                js: jsResult,
-              })
-            continue
-          }
-          const resultHash = hashString(resultJson)
-          out.queries.push([page.path, resultHash, r.n, r.c])
-          ran[i] = { page, resultHash, resultJson, previous: item.previous }
-        }
-        publish()
-      }
-      return done
-    }
-
     async function render(items: Item[], queryOut: QueryOutput): Promise<WorkerRenderResult> {
       const out = emptyResult()
       if (!job || !items.length) return out
@@ -686,14 +609,10 @@ async function main(data: QueryWorkerData) {
         // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
         const ran: Array<Item | undefined> = Array.from({ length: msg.items.length })
         try {
-          // the pages the WASM data side answers (a batch per call), before the others
-          const done =
-            wasm && wasmModule ? await runWasm(wasm, wasmModule, msg.items, ran, out) : undefined
           let next = 0
           const runNext = async () => {
             while (next < msg.items.length) {
               const i = next++
-              if (done?.has(i)) continue
               const item = msg.items[i]!
               if (item.resultHash !== undefined) {
                 ran[i] = { page: item.page, resultHash: item.resultHash, previous: item.previous }
@@ -772,8 +691,6 @@ async function main(data: QueryWorkerData) {
         return
       }
       if (msg.type === "finish") {
-        // (no more batches: its buffers in the shared memory are freed now)
-        wasm?.detach()
         await renderThread?.close()
         // keep expensive plugin results (e.g. remark ASTs/HTML) for the next build
         persistCaches()

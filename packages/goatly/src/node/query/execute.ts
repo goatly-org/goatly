@@ -324,24 +324,6 @@ function collect(
   }
 }
 
-/**
- * The fields of `selectionSets` on `type`, by response key, collected as the executor collects
- * them (literal `@skip`/`@include`, fragments on the type): for the WASM data side's lowering
- * (`wasm-data/lower.ts`), whose key order and fragment merging must be the executor's.
- */
-export function collectFields(
-  schema: GraphQLSchema,
-  fragments: Record<string, FragmentDefinitionNode>,
-  type: GraphQLObjectType,
-  selectionSets: readonly SelectionSetNode[],
-): Map<string, FieldNode[]> {
-  const plan = { schema, fragments } as Plan
-  const fields = new Map<string, FieldNode[]>()
-  const visited = new Set<string>()
-  for (const set of selectionSets) collect(plan, type, set, fields, visited)
-  return fields
-}
-
 /** whether the executor plans the document itself (else graphql-js executes it) */
 export function documentSupported(document: DocumentNode): boolean {
   return supported(document)

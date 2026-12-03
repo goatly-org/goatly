@@ -13,7 +13,6 @@ import {
   syncVariantOf,
   withSyncVariant,
 } from "./inline-objects"
-import { tagResolver } from "./resolver-kinds"
 
 /** Gatsby's default field resolver – supports `info.from` / `info.fromNode` set by `@proxy`. */
 export const defaultFieldResolver: GraphQLFieldResolver<any, any> = function defaultFieldResolver(
@@ -124,14 +123,6 @@ export function linkResolver(
     },
   )
   sharedArgsIf(resolveLink, fieldConfig.resolve)
-  tagResolver(resolveLink, {
-    k: "link",
-    by,
-    from: options.from,
-    fromNode: options.fromNode,
-    on: options.type,
-    inner: fieldConfig.resolve,
-  })
   // (a root node lookup only with `fromNode`, or in the field's own resolver)
   if (!options.from && !fieldConfig.resolve) ownField(resolveLink)
   return options.from && options.fromNode ? resolveLink : rootFreeIf(resolveLink, fieldConfig)
@@ -196,12 +187,6 @@ function dateResolver(options: any, prevFieldConfig: any) {
     },
   )
   sharedArgsIf(resolve, prevFieldConfig.resolve)
-  tagResolver(resolve, {
-    k: "date",
-    from: options.from,
-    fromNode: options.fromNode,
-    inner: prevFieldConfig.resolve,
-  })
   // Without formatting arguments the resolver returns the raw value -> no need to resolve for filter/sort
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)
     resolve.__goatlyPassthrough = true

@@ -145,9 +145,6 @@ importers:
 
   packages/goatly:
     dependencies:
-      '@goatly/wasm':
-        specifier: workspace:*
-        version: link:../goatly-wasm
       '@sindresorhus/slugify':
         specifier: ^1.1.2
         version: 1.1.2
@@ -351,12 +348,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
-
-  packages/goatly-wasm:
-    devDependencies:
-      tsdown:
-        specifier: ^0.23.7
-        version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
 
   packages/goatly/test/fixtures/kitchen-sink:
     dependencies:
