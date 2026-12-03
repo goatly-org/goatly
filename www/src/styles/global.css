@@ -26,9 +26,12 @@
 /*
  * The climb (see components/goat.tsx and layout.tsx). `--climb` goes from 0 to 1 while the
  * homepage is scrolled, in three phases:
- *   a (0 … 0.3):    the hero goat's shadow opens into a hole, and a hole opens in the header tile
- *   b (0.3 … 0.85): the hero goat climbs into its hole, the header goat climbs out of its hole
+ *   a (0 … 0.25):   the hero goat's shadow opens into a hole; the header tile appears with a hole
+ *   b (0.25 … 0.85): the hero goat climbs into its hole, the header goat climbs out of its hole
  *   c (0.85 … 1):   the hero hole closes, the header hole shrinks back to the goat's shadow
+ *
+ * The hole opens wider than the goat, and the goat gets a little smaller as it goes in or out, so
+ * it never crosses the ground outside the hole.
  */
 @property --climb {
   syntax: "<number>";
@@ -37,13 +40,14 @@
 }
 
 .goat-scene {
-  --a: clamp(0, var(--climb) / 0.3, 1);
-  --b: clamp(0, (var(--climb) - 0.3) / 0.55, 1);
+  --a: clamp(0, var(--climb) / 0.25, 1);
+  --b: clamp(0, (var(--climb) - 0.25) / 0.6, 1);
   --c: clamp(0, (var(--climb) - 0.85) / 0.15, 1);
   --shadow: var(--color-shadow);
   --hole: #0b0d10;
 }
 
+.goat-scene .tile,
 .goat-scene .hole,
 .goat-scene .climber {
   transform-box: view-box;
@@ -76,15 +80,15 @@
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
   transform: scale(
-    calc((1 + 0.15 * var(--a)) * (1 - var(--c))),
+    calc((1 + 0.4 * var(--a)) * (1 - var(--c))),
     calc((1 + 1.6 * var(--a)) * (1 - var(--c)))
   );
 }
 
-/* tips forward (head first) and wriggles on its way down */
+/* tips forward (head first), shrinks a little and wriggles on its way down */
 .goat-scene[data-variant="sink"] .climber {
-  transform: translate(calc(var(--b) * -22px), calc(var(--b) * 160px))
-    rotate(calc(min(var(--b) * 4, 1) * 12deg + sin(var(--b) * 18.85rad) * 3deg));
+  transform: translateY(calc(var(--b) * 140px)) scale(calc(1 - 0.18 * min(var(--b) * 3, 1)))
+    rotate(calc(min(var(--b) * 4, 1) * 8deg + sin(var(--b) * 18.85rad) * 2.5deg));
 }
 
 .goat-scene[data-variant="rise"] .hole {
@@ -94,15 +98,46 @@
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
   transform: scale(
-    calc(var(--a) * (1.15 - 0.15 * var(--c))),
+    calc(var(--a) * (1.4 - 0.4 * var(--c))),
     calc(var(--a) * (2.6 - 1.6 * var(--c)))
   );
 }
 
-/* head first out of the hole, wriggling, then levels out */
+/* head first out of the hole, wriggling, then grows back to full size and levels out */
 .goat-scene[data-variant="rise"] .climber {
-  transform: translate(calc((1 - var(--b)) * -22px), calc((1 - var(--b)) * 160px))
-    rotate(calc(min((1 - var(--b)) * 4, 1) * -12deg + sin(var(--b) * 18.85rad) * 3deg));
+  transform: translateY(calc((1 - var(--b)) * 140px))
+    scale(calc(1 - 0.18 * min((1 - var(--b)) * 3, 1)))
+    rotate(calc(min((1 - var(--b)) * 4, 1) * -8deg + sin(var(--b) * 18.85rad) * 2.5deg));
+}
+
+/* on the homepage the header tile appears with its hole, before the goat climbs out */
+.goat-scene[data-variant="rise"] .tile {
+  transform-origin: 100px 100px;
+  opacity: var(--a);
+  transform: scale(calc(0.6 + 0.4 * var(--a)));
+}
+
+/* the headline drifts up a little while the hero is pinned */
+.hero-parallax {
+  translate: 0 calc(var(--climb) * -32px);
+}
+
+/* the hero text below the goat slides in and fades in as it scrolls into view */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 10% cover 30%;
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    translate: 0 3rem;
+  }
 }
 
 /* the hat drop of assets/brand/motion/goatly-hat-drop.svg, once on load */

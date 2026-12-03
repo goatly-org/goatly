@@ -65,7 +65,7 @@ export function GoatScene({
   const outlineFilter = `${id}-outline`
   return (
     <g className="goat-scene" data-variant={variant}>
-      {tile && <rect width="200" height="200" rx="46" fill="#1E2227" />}
+      {tile && <rect className="tile" width="200" height="200" rx="46" fill="#1E2227" />}
       <defs>
         {/* everything below the middle of the hole is inside it */}
         <clipPath id={clip}>

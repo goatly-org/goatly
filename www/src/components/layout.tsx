@@ -7,8 +7,14 @@ export const GITHUB = "https://github.com/goatly-org/goatly"
 export const link =
   "underline underline-offset-3 hover:decoration-hat focus-visible:outline-2 focus-visible:outline-hat"
 
-/** scroll distance (px) over which the hero goat climbs into its hole and the header goat out */
-const CLIMB_DISTANCE = 360
+/**
+ * Scroll distance (px) over which the hero goat climbs into its hole and the header goat out. The
+ * homepage hero stays pinned for this distance.
+ */
+export const CLIMB_DISTANCE = 640
+
+/** height of the fixed header (pt-17) */
+export const HEADER_HEIGHT = "4.25rem"
 
 /**
  * Sets `--climb` on the root element: 0 at the top of the page, 1 once the page is scrolled by
@@ -70,7 +76,7 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
 
       <div className="mx-auto max-w-5xl px-6 pt-17">
         {children}
-        <footer className="border-t border-ear pt-6 pb-10 text-sm text-slate dark:border-edge dark:text-horn">
+        <footer className="border-t border-ear pt-6 pb-10 text-center text-sm text-slate dark:border-edge dark:text-horn">
           <a href={GITHUB} className={link}>
             goatly-org/goatly
           </a>{" "}

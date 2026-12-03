@@ -1,6 +1,6 @@
 import type { HeadFC } from "goatly"
 import { GoatScene } from "../components/goat"
-import { GITHUB, link } from "../components/layout"
+import { CLIMB_DISTANCE, GITHUB, HEADER_HEIGHT, link } from "../components/layout"
 
 const commands = ["npm install goatly react react-dom", "npx goatly develop"]
 
@@ -22,28 +22,37 @@ const points = [
 export default function IndexPage() {
   return (
     <main>
-      <section className="mx-auto flex max-w-2xl flex-col items-center pt-10 pb-12 text-center">
-        <svg
-          viewBox="20 20 160 170"
-          className="hat-drop mb-4 w-64 sm:w-80"
-          role="img"
-          aria-label="goatly: a goat in a yellow hard hat"
+      {/* the goat and the headline stay pinned while the goat climbs into the header */}
+      <section style={{ height: `calc(100svh - ${HEADER_HEIGHT} + ${CLIMB_DISTANCE}px)` }}>
+        <div
+          className="sticky flex flex-col items-center justify-center pb-8 text-center"
+          style={{ top: HEADER_HEIGHT, height: `calc(100svh - ${HEADER_HEIGHT})` }}
         >
-          <GoatScene variant="sink" outline />
-        </svg>
-        <h1 className="mb-5 text-4xl leading-[1.05] font-extrabold tracking-tighter sm:text-6xl">
-          Your Gatsby site has{" "}
-          <span className="bg-linear-to-b from-transparent from-60% to-hat to-60% px-[0.1em] dark:to-hat-shade">
-            more years
-          </span>{" "}
-          in it.
-        </h1>
-        <p className="mb-8 text-xl/relaxed text-slate dark:text-horn">
+          <svg
+            viewBox="20 20 160 170"
+            className="hat-drop mb-4 w-[min(20rem,70vw,40svh)] overflow-visible"
+            role="img"
+            aria-label="goatly: a goat in a yellow hard hat"
+          >
+            <GoatScene variant="sink" outline />
+          </svg>
+          <h1 className="hero-parallax max-w-2xl text-4xl text-balance leading-[1.05] font-extrabold tracking-tighter sm:text-6xl">
+            Your Gatsby site has{" "}
+            <span className="bg-linear-to-b from-transparent from-60% to-hat to-60% px-[0.1em] dark:to-hat-shade">
+              more years
+            </span>{" "}
+            in it.
+          </h1>
+        </div>
+      </section>
+
+      <section className="mx-auto flex max-w-2xl flex-col items-center pb-16 text-center">
+        <p className="reveal mb-8 text-xl/relaxed text-slate dark:text-horn">
           goatly is a Gatsby-compatible static site generator on a modern toolchain. Swap the engine
           under your existing site, keep shipping, and choose your next framework on your own
           schedule.
         </p>
-        <pre className="mb-8 w-full max-w-md overflow-x-auto rounded-xl border border-ear bg-charcoal px-5 py-4 text-left text-[0.95rem] text-cream dark:border-edge">
+        <pre className="reveal mb-8 w-full max-w-md overflow-x-auto rounded-xl border border-ear bg-charcoal px-5 py-4 text-left text-[0.95rem] text-cream dark:border-edge">
           <code>
             {commands.map((c) => (
               <span key={c} className="block">
@@ -53,7 +62,7 @@ export default function IndexPage() {
             ))}
           </code>
         </pre>
-        <p className="flex flex-wrap items-center justify-center gap-6">
+        <p className="reveal flex flex-wrap items-center justify-center gap-6">
           <a
             href={GITHUB}
             className="rounded-full bg-hat px-6 py-3 font-bold text-charcoal shadow-[inset_0_-3px_0_var(--color-hat-shade)] hover:bg-hat-shade focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat"
