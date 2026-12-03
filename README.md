@@ -87,9 +87,9 @@ On large sites, query workers follow the memory that is free now (an adaptive po
 ### Why it is faster
 
 Rolldown builds the bundles **while** page queries run, parallel query workers render the pages
-they queried, a compiled query engine (and **page queries in WebAssembly**) replaces graphql-js'
-`execute`, and incremental query running and incremental HTML skip what didn't change. How each of
-them works: [Architecture: the build pipeline](docs/architecture-build-pipeline.md#why-it-is-faster).
+they queried, a compiled query engine replaces graphql-js' `execute`, and incremental query
+running and incremental HTML skip what didn't change. How each of them works:
+[Architecture: the build pipeline](docs/architecture-build-pipeline.md#why-it-is-faster).
 
 ## Setup
 
@@ -187,8 +187,13 @@ well, and their Gatsby name keeps working, so a site moved from Gatsby needs no 
 | ------------------------------------ | ------------------------------------ | -------------------------------------------------------- |
 | `GOATLY_ACTIVE_ENV`                  | `GATSBY_ACTIVE_ENV`                  | which `.env.<mode>` file is loaded (default: `NODE_ENV`) |
 | `GOATLY_VERBOSE`                     | `GATSBY_VERBOSE`                     | verbose output, like `--verbose`                         |
+| `GOATLY_CPU_COUNT`                   | `GATSBY_CPU_COUNT`                   | the CPUs a build counts its workers by (see below)       |
 | `ENABLE_GOATLY_REFRESH_ENDPOINT`     | `ENABLE_GATSBY_REFRESH_ENDPOINT`     | `POST /__refresh` in develop re-sources the data         |
 | `GOATLY_EXPERIMENTAL_ENABLE_REFRESH` | `GATSBY_EXPERIMENTAL_ENABLE_REFRESH` | the same                                                 |
+
+`GOATLY_CPU_COUNT` is a number, `logical_cores` or `physical_cores`, as in Gatsby: a build
+starts one worker thread less (at most 16). Without it the CPUs are those the process may run on,
+within the CPU quota of its container.
 
 When both names are set, the `GOATLY_` one wins. The mapping goes one way: goatly's own options are
 not read under a `GATSBY_` name (`GATSBY_WORKERS` does nothing). As in Gatsby, `GATSBY_*` variables
@@ -890,8 +895,6 @@ again. More in [`docs/`](docs/README.md).
 - Packages: [`packages/goatly`](packages/goatly) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
-  [`@goatly/wasm`](packages/goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
-  queries, and its loader),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
@@ -905,18 +908,13 @@ again. More in [`docs/`](docs/README.md).
 
 ```bash
 pnpm install
-pnpm build          # build the packages (tsdown; goatly-data.wasm with Rust, see below)
+pnpm build          # build the packages (tsdown)
 pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
-
-`pnpm build` compiles `goatly-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
-are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
-every page query in JS (CI requires them). The published `@goatly/wasm` package contains the
-compiled module.
 
 ## License
 

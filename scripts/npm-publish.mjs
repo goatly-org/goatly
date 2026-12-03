@@ -7,7 +7,7 @@
 //   node scripts/npm-publish.mjs bootstrap [--dry-run]       a new package, on a maintainer's machine
 //
 // `pack` packs each package whose version (package.json) isn't on npm yet into <dir>, with
-// <dir>/release.json listing them in dependency order (@goatly/wasm before goatly). `publish` runs
+// <dir>/release.json listing them in dependency order. `publish` runs
 // npm stage publish of those tarballs (npm 11.15.0 or later), in a job that installs, builds and
 // runs nothing else: nothing but npm runs where the OIDC token can be requested. A maintainer then
 // approves the staged versions with 2FA, which publishes them. In GitHub Actions, `publish` writes
@@ -164,8 +164,7 @@ async function pack() {
 }
 
 // npm stage publish of the release's tarballs: npm keeps each version out of public access until a
-// maintainer approves it with 2FA. Staging isn't public, so a failure doesn't stop the others
-// (approval has the order: @goatly/wasm before goatly).
+// maintainer approves it with 2FA. Staging isn't public, so a failure doesn't stop the others.
 async function publish() {
   if (!dirArg) usage()
   requireNpm("11.15.0", "Staged publishing")
@@ -197,8 +196,7 @@ async function publish() {
         (dryRun
           ? ""
           : "Approve them on npmjs.com (Staged Packages, in your account) or with " +
-            "`npm stage list` and `npm stage approve <id>`: @goatly/wasm before goatly, or " +
-            "together. Until then they aren't public.\n"),
+            "`npm stage list` and `npm stage approve <id>`. Until then they aren't public.\n"),
     onNpm.length > 0 && `### Already on npm\n\n${list(onNpm)}\n`,
     failed.length > 0 &&
       `### Failed\n\n${list(failed)}\n\n` +

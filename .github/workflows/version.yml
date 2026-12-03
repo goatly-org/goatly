@@ -1,0 +1,97 @@
+name: Version
+
+# Opens the pull request that sets the next version of the packages, the first step of a release
+# ("Releases" in CONTRIBUTING.md): run it from the Actions tab on the default branch, review and
+# merge its pull request, then run the Publish workflow (publish.yml).
+#
+# It runs scripts/version.mjs (Node only: nothing is installed, so no dependency's code runs with
+# this workflow's write permissions), commits on a branch release/<version> and opens a pull request
+# from it. It needs "Allow GitHub Actions to create and approve pull requests" (the repository's
+# Settings, Actions, General). GitHub starts no workflows for a pull request the workflow token
+# opened: CI runs again in the Publish workflow, on the commit it releases.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump (each package moves from its own version)
+        type: choice
+        options: [patch, minor, major, prerelease]
+        default: patch
+      version:
+        description: Or an exact version (e.g. 1.0.0-beta.1), instead of the bump
+        type: string
+        required: false
+      only:
+        description: Only these packages, comma-separated (empty for all)
+        type: string
+        required: false
+      preid:
+        description: Prerelease identifier (prerelease bump)
+        type: string
+        default: beta
+
+permissions: {}
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Open the version pull request
+    # only from the default branch
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # (inputs through the environment, never into the script's text)
+      - id: version
+        name: Set the versions
+        env:
+          BUMP: ${{ inputs.version || inputs.bump }}
+          ONLY: ${{ inputs.only }}
+          PREID: ${{ inputs.preid }}
+        run: |
+          args=("$BUMP" --preid "${PREID:-beta}")
+          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          node scripts/version.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit, push and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.version.outputs.title }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          BODY: ${{ steps.version.outputs.body }}
+          BASE: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" > /dev/null; then
+            echo "::error::$BRANCH exists already: merge or close its pull request, delete the branch, and run this again"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -a -m "$TITLE"
+          git push origin "$BRANCH"
+          body="$BODY
+
+          After merging it, run the [Publish workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/publish.yml) on \`$BASE\` (\"Releases\" in CONTRIBUTING.md).
+
+          Opened by the [Version workflow]($RUN_URL). GitHub starts no workflows for this pull request; the Publish workflow runs CI on the commit it releases."
+          # (without the pull request, the branch would only block the next run)
+          if ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url); then
+            git push --delete origin "$BRANCH"
+            echo "::error::Couldn't open the pull request (deleted $BRANCH again). Check \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General"
+            exit 1
+          fi
+          echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"
