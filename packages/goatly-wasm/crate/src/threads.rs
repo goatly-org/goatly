@@ -58,6 +58,28 @@ pub fn me() -> (u32, u32) {
     ME.with(|m| m.get())
 }
 
+/// This thread's token for an owner word: its slot and generation (`UNKNOWN`: it has no slot).
+pub fn token() -> u32 {
+    let (slot, state) = me();
+    if slot == NONE {
+        UNKNOWN
+    } else {
+        ((state >> 2) & 0xFF_FFFF) << 6 | slot
+    }
+}
+
+/// the token of a thread without a slot (always taken as alive)
+pub const UNKNOWN: u32 = 0x3FFF_FFFF;
+
+/// whether the thread of a token is still alive
+pub fn token_alive(token: u32) -> bool {
+    if token == UNKNOWN {
+        return true;
+    }
+    let state = TABLE[(token & 63) as usize].state.load(SeqCst);
+    state & 3 == ALIVE && (state >> 2) & 0xFF_FFFF == token >> 6
+}
+
 /// whether the thread whose slot and state these are is still alive
 pub fn alive(slot: u32, state: u32) -> bool {
     match TABLE.get(slot as usize) {

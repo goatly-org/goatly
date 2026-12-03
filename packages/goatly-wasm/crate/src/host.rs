@@ -52,6 +52,26 @@ pub enum Op {
     DateProgram = 18,
     /// a panic's message (before the module traps: JS adds it to the trap's error)
     Panic = 19,
+    /// address, value, milliseconds → waits while the i32 at the address is the value (Atomics.wait)
+    Wait = 20,
+    /// address → wakes the threads waiting at the address (Atomics.notify)
+    Notify = 21,
+}
+
+/// waits (at most `ms`) while the i32 at `at` is `value` (another thread changes it and notifies)
+pub fn wait(at: &std::sync::atomic::AtomicU32, value: u32, ms: f64) {
+    let mut w = Writer::new();
+    w.num(at as *const _ as usize as f64)
+        .num(value as i32 as f64)
+        .num(ms);
+    call(Op::Wait, &w.b);
+}
+
+/// wakes the threads waiting at `at`
+pub fn notify(at: &std::sync::atomic::AtomicU32) {
+    let mut w = Writer::new();
+    w.num(at as *const _ as usize as f64);
+    call(Op::Notify, &w.b);
 }
 
 #[cfg(target_arch = "wasm32")]

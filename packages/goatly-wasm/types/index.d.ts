@@ -12,6 +12,22 @@ export function engineModule(file?: string): WebAssembly.Module
  */
 export function createEngineMemory(): WebAssembly.Memory
 
+/**
+ * Sharing nodes with the engines of other threads: those of one `epoch` read the same data (all
+ * nodes of the types with a change tick up to `baseline`, as `EngineHost.typeStamp` answers, are
+ * the epoch's).
+ */
+export interface SharedNodes {
+  epoch: number
+  baseline: number
+}
+
+/**
+ * Marks the thread slot of an engine whose thread ended without `dispose()` (a terminated worker:
+ * `slot` is its engine's `threadSlot`): its memory goes to the next engine started on `memory`.
+ */
+export function markThreadGone(memory: WebAssembly.Memory, slot: number): void
+
 /** graphql-js' Path */
 export interface Path {
   readonly prev: Path | undefined
@@ -129,8 +145,15 @@ export class Engine {
   readonly host: EngineHost
   /** the memory it runs on (shared, maybe with engines of other threads) */
   readonly memory: WebAssembly.Memory
-  /** `memory`: one to share with engines of other threads (`createEngineMemory()`) */
-  constructor(host: EngineHost, options?: { memory?: WebAssembly.Memory })
+  /**
+   * `memory`: one to share with engines of other threads (`createEngineMemory()`). `shared`: the
+   * engine reads all nodes of a type from the memory's shared node store, loaded once for all
+   * engines on it of the same epoch – only in threads that may block (an engine waits while
+   * another one loads a type).
+   */
+  constructor(host: EngineHost, options?: { memory?: WebAssembly.Memory; shared?: SharedNodes })
+  /** the address of its thread slot's state in `memory` (for `markThreadGone`; 0: none) */
+  readonly threadSlot: number
   /** the engine is not used any more: its heap goes to the next engine started on its memory */
   dispose(): void
   /** a value as data (nodes, filters, IRs) */

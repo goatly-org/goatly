@@ -26,6 +26,7 @@ pub mod lru;
 pub mod msgpackr;
 pub mod query;
 pub mod schema;
+pub mod shared;
 pub mod store;
 pub mod threads;
 pub mod timsort;

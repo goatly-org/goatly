@@ -3,6 +3,7 @@
 //! that only JS can hold (a class instance, a function, a Map, …) is a `Js` handle into the JS
 //! side's handle table; dropping the last reference releases the handle there.
 
+use crate::shared::SharedNode;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -118,7 +119,77 @@ impl NodeRec {
                 at,
                 len,
                 serial,
-            } => decoded(*serial, &buf[*at as usize..(*at + *len) as usize]),
+            } => decoded(*serial, || {
+                crate::msgpackr::decode_node(&buf[*at as usize..(*at + *len) as usize], false)
+            }),
+        }
+    }
+}
+
+/// a node: one this thread loaded, or one of the shared node store (`shared.rs`)
+#[derive(Debug, Clone)]
+pub enum Node {
+    Local(Rc<NodeRec>),
+    Shared(&'static SharedNode),
+}
+
+impl Node {
+    pub fn id(&self) -> &[u8] {
+        match self {
+            Node::Local(n) => &n.id,
+            Node::Shared(n) => n.id,
+        }
+    }
+    /// its id as a string value
+    pub fn id_str(&self) -> Str {
+        match self {
+            Node::Local(n) => n.id.clone(),
+            Node::Shared(n) => s(n.id),
+        }
+    }
+    /// its type's name
+    pub fn ty(&self) -> &[u8] {
+        match self {
+            Node::Local(n) => &n.ty,
+            Node::Shared(n) => n.typ.name,
+        }
+    }
+    /// whether it is of one of these types
+    pub fn of(&self, types: &[Str]) -> bool {
+        let ty = self.ty();
+        types.iter().any(|t| &t[..] == ty)
+    }
+    /// `internal.counter` (NaN: none)
+    pub fn counter(&self) -> f64 {
+        match self {
+            Node::Local(n) => n.counter,
+            Node::Shared(n) => n.counter,
+        }
+    }
+    /// the change tick of its type when it was loaded
+    pub fn stamp(&self) -> f64 {
+        match self {
+            Node::Local(n) => n.stamp,
+            Node::Shared(n) => n.typ.stamp,
+        }
+    }
+    /// its fields (a slim node's large ones `Cold`)
+    pub fn obj(&self) -> Rc<Obj> {
+        match self {
+            Node::Local(n) => n.obj(),
+            // (keys of their own: serials of local nodes stay far below)
+            Node::Shared(n) => decoded(1 << 63 | *n as *const SharedNode as u64, || match n.kind {
+                crate::shared::GV => crate::gv::Reader::new(n.rec).val().map_err(|_| ()),
+                _ => crate::msgpackr::decode_shared(n.rec, n.typ.structures).map_err(|_| ()),
+            }),
+        }
+    }
+    /// the same node object
+    pub fn same(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::Local(a), Node::Local(b)) => Rc::ptr_eq(a, b),
+            (Node::Shared(a), Node::Shared(b)) => std::ptr::eq(*a, *b),
+            _ => false,
         }
     }
 }
@@ -138,17 +209,17 @@ thread_local! {
     static DECODED: crate::NoDrop<RefCell<Decoded>> = crate::NoDrop::new(RefCell::new(Decoded::default()));
 }
 
-fn decoded(serial: u64, bytes: &[u8]) -> Rc<Obj> {
+fn decoded<E>(serial: u64, decode: impl FnOnce() -> Result<Val, E>) -> Rc<Obj> {
     if let Some(o) = DECODED.with(|d| d.borrow().objs.get(&serial).cloned()) {
         return o;
     }
     // (it was decoded when it was loaded, with the same record structures)
-    let o = match crate::msgpackr::decode_node(bytes, false) {
+    let o = match decode() {
         Ok(Val::Obj(o)) => o,
         _ => Rc::new(Obj::default()),
     };
-    // (a decoded object takes about 4 times its record)
-    let size = bytes.len() * 4 + 64;
+    // (a decoded object takes about 4 times its record; estimated from its fields' count)
+    let size = o.keys.len() * 48 + 64;
     DECODED.with(|d| {
         let mut d = d.borrow_mut();
         d.objs.insert(serial, o.clone());
@@ -174,7 +245,7 @@ pub fn clear_decoded() {
 #[derive(Debug)]
 pub struct Conn {
     /// the page's nodes
-    pub items: Rc<[Rc<NodeRec>]>,
+    pub items: Rc<[Node]>,
     pub total: usize,
     /// `skip ?? 0`
     pub skip: f64,
@@ -197,7 +268,7 @@ pub enum Val {
     BigInt(Str),
     List(Rc<[Val]>),
     Obj(Rc<Obj>),
-    Node(Rc<NodeRec>),
+    Node(Node),
     Conn(Rc<Conn>),
     Js(Rc<Handle>),
     /// a pending promise (a list item a resolver returned): its handle
@@ -232,7 +303,7 @@ impl Val {
 }
 
 /// a node's own property (`node[name]`): a cold one from the whole node
-pub fn node_get(n: &NodeRec, name: &[u8]) -> Val {
+pub fn node_get(n: &Node, name: &[u8]) -> Val {
     match n.obj().get(name) {
         Some(Val::Cold) => full_obj(n).get(name).cloned().unwrap_or(Val::Undef),
         Some(v) => v.clone(),
@@ -247,14 +318,14 @@ thread_local! {
 }
 
 /// the whole node of a slim one (from goatly's datastore, kept in a bounded cache)
-fn full_obj(n: &NodeRec) -> Rc<Obj> {
-    if let Some((stamp, o)) = WHOLE.with(|w| w.borrow().get(&n.id)) {
-        if stamp == n.stamp {
+fn full_obj(n: &Node) -> Rc<Obj> {
+    if let Some((stamp, o)) = WHOLE.with(|w| w.borrow().get(n.id())) {
+        if stamp == n.stamp() {
             return o;
         }
     }
     // (a read that failed is not cached: the field fails, see `host::failed`)
-    let Some((_, v, len)) = crate::store::load_node(&n.id, false) else {
+    let Some((_, v, len)) = crate::store::load_node(n.id(), false) else {
         return Rc::new(Obj::default());
     };
     let obj = match v {
@@ -263,7 +334,7 @@ fn full_obj(n: &NodeRec) -> Rc<Obj> {
     };
     WHOLE.with(|w| {
         w.borrow_mut()
-            .insert(n.id.clone(), (n.stamp, obj.clone()), len)
+            .insert(n.id_str(), (n.stamp(), obj.clone()), len)
     });
     obj
 }
@@ -303,7 +374,7 @@ pub fn conn_get(c: &Rc<Conn>, name: &[u8]) -> Val {
     }
 }
 
-pub fn edges(items: &[Rc<NodeRec>]) -> Rc<[Val]> {
+pub fn edges(items: &[Node]) -> Rc<[Val]> {
     let at = |i: usize| match items.get(i) {
         Some(n) => Val::Node(n.clone()),
         None => Val::Undef,

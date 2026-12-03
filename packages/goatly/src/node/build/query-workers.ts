@@ -13,6 +13,8 @@ import {
   type MemoryGovernor,
   type WorkerView,
 } from "./memory-governor"
+import { createEngineMemory, markThreadGone } from "@goatly/wasm"
+import { getTypeTick } from "../redux"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import {
@@ -337,6 +339,9 @@ export function createAdaptivePool(
 }
 
 /** Spawns query/render workers (parallel query running). */
+/** the most live workers whose engines run on one memory (see `createQueryWorkers`) */
+const ENGINES_PER_MEMORY = 8
+
 export function createQueryWorkers(
   count: number,
   data: Omit<QueryWorkerData, "__goatlyQueryWorker" | "workerId" | "heapBudgetMb">,
@@ -348,6 +353,18 @@ export function createQueryWorkers(
 ): QueryWorkers {
   const { heap, adaptive } = options
   const top = heap.ladder.length - 1
+  /**
+   * The memories the workers' engines run on: those of one memory share its node store (all nodes
+   * of a type, loaded once for them). At most ENGINES_PER_MEMORY live workers each – one memory
+   * holds 4 GB for all their engines.
+   */
+  const engineMemories: { memory: WebAssembly.Memory; users: number }[] = []
+  const engineMemory = () => {
+    let m = engineMemories.find((m) => m.users < ENGINES_PER_MEMORY)
+    if (!m) engineMemories.push((m = { memory: createEngineMemory(), users: 0 }))
+    m.users++
+    return m
+  }
   reporter.receiveWorkerOutput()
   const slots: Slot[] = []
   const live = () => slots.filter((s) => !s.dead)
@@ -423,10 +440,14 @@ export function createQueryWorkers(
       )
       Atomics.store(ctl, WorkerControl.BUDGET, budgetMb)
     }
+    const mem = engineMemory()
+    const engineSlot = new SharedArrayBuffer(4)
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
         workerId: id,
+        // (the data the workers read: the main thread's nodes, as of now)
+        engine: { memory: mem.memory, epoch: getTypeTick(), slot: engineSlot },
         // (the heap its guard and buffer measure against: Bun's budget, or on Node a share of the
         // free memory below its limit)
         heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
@@ -476,6 +497,11 @@ export function createQueryWorkers(
       else hooks?.onMessage(slot, msg)
     })
     worker.on("error", (e) => die(slot, e instanceof Error ? e : new Error(String(e))))
+    // (its engine's memory goes to the next engine started on the shared memory)
+    worker.once("exit", () => {
+      markThreadGone(mem.memory, Atomics.load(new Int32Array(engineSlot), 0))
+      mem.users--
+    })
     // e.g. process.exit() in a plugin (no error event); any exit before "finished" is a failure
     worker.on("exit", (code) => die(slot, new Error(`query worker exited with code ${code}`)))
     slots.push(slot)

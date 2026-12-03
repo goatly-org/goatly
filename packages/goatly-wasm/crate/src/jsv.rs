@@ -33,7 +33,7 @@ pub fn same_object(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::List(x), Val::List(y)) => Rc::ptr_eq(x, y),
         (Val::Obj(x), Val::Obj(y)) => Rc::ptr_eq(x, y),
-        (Val::Node(x), Val::Node(y)) => Rc::ptr_eq(x, y),
+        (Val::Node(x), Val::Node(y)) => x.same(y),
         (Val::Js(x), Val::Js(y)) => x.0 == y.0,
         _ => false,
     }

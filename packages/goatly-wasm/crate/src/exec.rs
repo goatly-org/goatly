@@ -15,7 +15,7 @@ use crate::jsv;
 use crate::query::{self, Deps, Outcome, Query, Request};
 use crate::schema::{num, Agg, Kind, ResolveType, Resolver, Scalar, Schema, TypeRef};
 use crate::store::Store;
-use crate::val::{paginate_slice, s, Conn, Handle, NodeRec, Str, Val};
+use crate::val::{paginate_slice, s, Conn, Handle, Node, Str, Val};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -226,7 +226,7 @@ struct Path {
 
 /// where a value inside a node came from (so JS can hand resolvers the real object)
 struct Prov {
-    node: Rc<NodeRec>,
+    node: Node,
     path: Option<Rc<PSeg>>,
 }
 
@@ -749,7 +749,7 @@ impl Exec {
         match (&src.v, &src.prov) {
             (Val::Node(_), _) | (Val::Js(_), _) => w.val(&src.v),
             (v, Some(p)) if v.is_object_like() => {
-                w.tag(gv::SUB).str(&p.node.id);
+                w.tag(gv::SUB).str(p.node.id());
                 let mut segs = Vec::new();
                 let mut s = p.path.clone();
                 while let Some(x) = s {
@@ -864,18 +864,13 @@ impl Exec {
             _ => None,
         };
         match node {
-            Some(n) if types.is_none_or(|t| t.contains(&n.ty)) => Val::Node(n),
+            Some(n) if types.is_none_or(|t| n.of(t)) => Val::Node(n),
             _ => Val::Null,
         }
     }
 
     /// `getNodesByIds({ ids, type })`
-    fn nodes_by_ids(
-        &mut self,
-        env: &mut Env,
-        ids: &Val,
-        types: Option<&[Str]>,
-    ) -> Vec<Rc<NodeRec>> {
+    fn nodes_by_ids(&mut self, env: &mut Env, ids: &Val, types: Option<&[Str]>) -> Vec<Node> {
         let ids = match ids {
             Val::List(l) => l.clone(),
             _ => return Vec::new(),
@@ -886,7 +881,7 @@ impl Exec {
             self.reading(env, id);
             if let Val::Str(s) = id {
                 if let Some(n) = env.store.node(s) {
-                    if types.is_none_or(|t| t.contains(&n.ty)) {
+                    if types.is_none_or(|t| n.of(t)) {
                         out.push(n);
                     }
                 }
@@ -960,7 +955,7 @@ impl Exec {
                         let node = f.nodes.first().cloned();
                         match &node {
                             Some(n) if !f.sorted => {
-                                self.deps_nodes.insert(n.id.clone());
+                                self.deps_nodes.insert(n.id_str());
                             }
                             _ => {
                                 for t in types.iter() {
@@ -1148,14 +1143,14 @@ impl Exec {
         let mut tree = query::Tree::default();
         tree.add_path(&path);
         for n in c.items.iter() {
-            if let Some(t) = schema.type_named(&n.ty) {
+            if let Some(t) = schema.type_named(n.ty()) {
                 if query::tree_needs_resolve(&schema, &tree, t, &mut HashSet::default()) {
                     return None;
                 }
             }
         }
         let _ = env;
-        let values = |n: &Rc<NodeRec>| query::value_at(&Val::Node(n.clone()), &path);
+        let values = |n: &Node| query::value_at(&Val::Node(n.clone()), &path);
         let flat = |v: Val, deep: bool, out: &mut Vec<Val>| {
             fn rec(v: Val, deep: bool, out: &mut Vec<Val>, top: bool) {
                 match v {
@@ -1233,7 +1228,7 @@ impl Exec {
                 }))
             }
             Agg::Group => {
-                let mut groups: Vec<(Vec<u8>, Vec<Rc<NodeRec>>)> = Vec::new();
+                let mut groups: Vec<(Vec<u8>, Vec<Node>)> = Vec::new();
                 let mut at: HashMap<Vec<u8>, usize> = HashMap::default();
                 for n in c.items.iter() {
                     let mut vs = Vec::new();
@@ -1268,7 +1263,7 @@ impl Exec {
                     groups
                         .into_iter()
                         .map(|(k, nodes)| {
-                            let nodes: Rc<[Rc<NodeRec>]> = nodes.into();
+                            let nodes: Rc<[Node]> = nodes.into();
                             Val::Conn(Rc::new(Conn {
                                 items: paginate_slice(&nodes, skip, &limit),
                                 total: nodes.len(),
@@ -1465,7 +1460,7 @@ impl Exec {
         let at = schema.ty(abs);
         if at.resolve_type == ResolveType::Node {
             let name = match &src.v {
-                Val::Node(n) => Some(n.ty.clone()),
+                Val::Node(n) => Some(crate::gv::intern(n.ty())),
                 Val::Obj(o) => match o.get(b"internal") {
                     Some(Val::Obj(i)) => i.get(b"type").and_then(|v| v.as_str()).map(s),
                     _ => None,

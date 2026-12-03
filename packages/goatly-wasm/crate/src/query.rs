@@ -12,7 +12,7 @@ use crate::host::{self, Op};
 use crate::jsv::{self, compare_ascending, same_value_zero, strict_eq};
 use crate::schema::Schema;
 use crate::store::Store;
-use crate::val::{s, NodeRec, Obj, Str, Val};
+use crate::val::{s, Node, Obj, Str, Val};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -44,7 +44,7 @@ pub struct Query {
 }
 
 pub struct Found {
-    pub nodes: Rc<[Rc<NodeRec>]>,
+    pub nodes: Rc<[Node]>,
     /// nodes and types read by resolvers to filter or sort
     pub deps: Option<Rc<Deps>>,
     pub sorted: bool,
@@ -73,7 +73,7 @@ struct ViewSet {
 
 struct Cached {
     stamp: Vec<f64>,
-    nodes: Rc<[Rc<NodeRec>]>,
+    nodes: Rc<[Node]>,
     deps: Option<Rc<Deps>>,
 }
 
@@ -459,12 +459,12 @@ fn tree_native(schema: &Schema, tree: &Tree, ty: u32, seen: &mut HashSet<Vec<u8>
 
 /// `getNodeById` / `getNodesByIds` of a link (the ids read go to `deps`)
 fn link_value(st: &mut Store, v: &Val, types: &[Str], deps: &mut HashSet<Str>) -> Val {
-    let lookup = |st: &mut Store, id: &Val, deps: &mut HashSet<Str>| -> Option<Rc<NodeRec>> {
+    let lookup = |st: &mut Store, id: &Val, deps: &mut HashSet<Str>| -> Option<Node> {
         let id = id.as_str()?;
         if !id.is_empty() {
             deps.insert(s(id));
         }
-        st.node(id).filter(|n| types.contains(&n.ty))
+        st.node(id).filter(|n| n.of(types))
     };
     match v {
         v if v.is_nil() => Val::Null,
@@ -527,7 +527,7 @@ fn native_view(
                     return Some(named);
                 }
                 match x {
-                    Val::Node(n) => schema.type_named(&n.ty),
+                    Val::Node(n) => schema.type_named(n.ty()),
                     x => match prop(x, b"internal") {
                         i @ Val::Obj(_) => prop(&i, b"type")
                             .as_str()
@@ -1023,12 +1023,12 @@ impl Engine {
     }
 
     /// the views of a view set in the order of `all`
-    fn aligned(&mut self, key: &[u8], all: &Rc<[Rc<NodeRec>]>) -> Rc<[Val]> {
+    fn aligned(&mut self, key: &[u8], all: &Rc<[Node]>) -> Rc<[Val]> {
         let vs = match self.views.get_mut(key) {
             Some(v) => v,
             None => return Rc::from(Vec::new()),
         };
-        let id = (Rc::as_ptr(all) as *const Rc<NodeRec> as usize, all.len());
+        let id = (Rc::as_ptr(all) as *const Node as usize, all.len());
         if let Some((p, n, v)) = &vs.aligned {
             if (*p, *n) == id {
                 return v.clone();
@@ -1036,7 +1036,7 @@ impl Engine {
         }
         let v: Rc<[Val]> = all
             .iter()
-            .map(|n| vs.views.get(&n.id).cloned().unwrap_or(Val::Undef))
+            .map(|n| vs.views.get(n.id()).cloned().unwrap_or(Val::Undef))
             .collect();
         vs.aligned = Some((id.0, id.1, v.clone()));
         v
@@ -1045,7 +1045,7 @@ impl Engine {
     /// Runs a query: the complete (unpaginated) result list.
     pub fn run(&mut self, st: &mut Store, schema: &Schema, q: &Query) -> Outcome {
         let sorts = normalize_sort(&q.sort);
-        let found = |nodes: Vec<Rc<NodeRec>>, deps, sorted| {
+        let found = |nodes: Vec<Node>, deps, sorted| {
             Outcome::Found(Found {
                 nodes: nodes.into(),
                 deps,
@@ -1053,7 +1053,7 @@ impl Engine {
             })
         };
         if let Some(id) = id_eq(&q.filter) {
-            let node = st.node(&id).filter(|n| q.types.contains(&n.ty));
+            let node = st.node(&id).filter(|n| n.of(&q.types));
             return found(node.into_iter().collect(), None, !sorts.is_empty());
         }
         let sorted = !sorts.is_empty();
@@ -1098,7 +1098,7 @@ impl Engine {
                 let mut map = HashMap::with_capacity_and_hasher(all.len(), Default::default());
                 for n in all.iter() {
                     let concrete = if schema.ty(t).is_abstract() {
-                        schema.type_named(&n.ty)
+                        schema.type_named(n.ty())
                     } else {
                         Some(t)
                     };
@@ -1110,7 +1110,7 @@ impl Engine {
                         &tree,
                         &mut seen,
                     );
-                    map.insert(n.id.clone(), v);
+                    map.insert(n.id_str(), v);
                 }
                 let mut deps = Deps::default();
                 deps.nodes = seen.into_iter().collect();
@@ -1264,7 +1264,7 @@ impl Engine {
             });
             hits = keyed.into_iter().map(|(k, _)| hits[k]).collect();
         }
-        let nodes: Rc<[Rc<NodeRec>]> = hits.into_iter().map(|i| all[i].clone()).collect();
+        let nodes: Rc<[Node]> = hits.into_iter().map(|i| all[i].clone()).collect();
         if let Some(k) = cache_key {
             self.cache_put(
                 k,
@@ -1297,7 +1297,7 @@ pub fn dedup(values: Vec<Val>) -> Vec<Val> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::val::Obj;
+    use crate::val::{NodeRec, Obj};
 
     fn obj(pairs: Vec<(&str, Val)>) -> Val {
         let mut o = Obj::default();
@@ -1309,14 +1309,14 @@ mod tests {
 
     #[test]
     fn result_cache_bounds_the_nodes_it_keeps() {
-        let n = Rc::new(NodeRec {
+        let n = Node::Local(Rc::new(NodeRec {
             id: crate::val::s(b"n"),
             ty: crate::val::s(b"T"),
             counter: f64::NAN,
             stamp: 0.0,
             body: crate::val::Body::Obj(Rc::new(Obj::default())),
-        });
-        let list = |len: usize| -> Rc<[Rc<NodeRec>]> { vec![n.clone(); len].into() };
+        }));
+        let list = |len: usize| -> Rc<[Node]> { vec![n.clone(); len].into() };
         let cached = |len: usize| Cached {
             stamp: vec![],
             nodes: list(len),

@@ -36,6 +36,11 @@ export interface QueryWorkerData {
    * writes this worker's budget into it, the worker its heap
    */
   control?: SharedArrayBuffer
+  /**
+   * The engine memory this worker shares with others (see `useSharedEngineMemory`): `slot` holds
+   * its engine's thread slot
+   */
+  engine?: { memory: WebAssembly.Memory; epoch: number; slot: SharedArrayBuffer }
 }
 
 export interface WorkerRenderJob {
@@ -250,7 +255,14 @@ async function main(data: QueryWorkerData) {
       if (msg.reported) waiting.promise.catch(() => {})
       waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
-    const { clearEngineCaches, engineMemory, releaseEngine } = await import("../engine")
+    const { clearEngineCaches, engineMemory, releaseEngine, useSharedEngineMemory } =
+      await import("../engine")
+    if (data.engine)
+      useSharedEngineMemory({
+        memory: data.engine.memory,
+        epoch: data.engine.epoch,
+        slot: new Int32Array(data.engine.slot),
+      })
     const {
       createHeapGuard,
       heapRatio,
@@ -709,7 +721,7 @@ async function main(data: QueryWorkerData) {
           const m = engineMemory()
           const h = (await import("node:v8")).getHeapStatistics()
           reporter.verbose(
-            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
+            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${m.shared ? `, shared node store ${(m.shared / 1048576).toFixed(0)} MB` : ""}), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
           )
         }
         await renderThread?.close()

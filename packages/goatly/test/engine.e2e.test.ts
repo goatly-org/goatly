@@ -206,7 +206,8 @@ describe("the engine in builds", () => {
   it("builds the same pages in query workers and in the main thread, incrementally too", () => {
     const workers = createSite()
     const main = createSite()
-    build(workers, {}, { clean: true })
+    // (the workers' engines read the nodes from the node store they share)
+    expect(build(workers, {}, { clean: true })).toMatch(/shared node store \d+ MB/)
     build(main, {}, { clean: true, workers: false })
     expectSameOutput(workers, main)
     expect(queryState(workers)).toEqual(queryState(main))
@@ -256,7 +257,7 @@ describe("the engine in builds", () => {
     () => {
       const workers = createSite()
       const main = createSite()
-      build(workers, {}, { clean: true, bun: true })
+      expect(build(workers, {}, { clean: true, bun: true })).toMatch(/shared node store \d+ MB/)
       build(main, {}, { clean: true, workers: false, bun: true })
       expectSameOutput(workers, main)
       expect(queryState(workers)).toEqual(queryState(main))

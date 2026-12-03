@@ -61,6 +61,8 @@ const enum Op {
   Next = 17,
   DateProgram = 18,
   Panic = 19,
+  Wait = 20,
+  Notify = 21,
 }
 
 /** graphql-js' Path */
@@ -176,6 +178,7 @@ interface Exports {
   goatly_thread_init(stackBase: number, stackLen: number): number
   goatly_heap_bytes(): number
   goatly_shared_bytes(): number
+  goatly_set_shared(epoch: number, baseline: number): void
   goatly_init(): void
   goatly_alloc(n: number): number
   goatly_free(p: number, n: number): void
@@ -231,6 +234,7 @@ const PAGE = 65536
 /** an engine instance's stack (Rust's default for wasm) */
 const STACK_BYTES = 1 << 20
 /** the status bits of a thread's slot (crate/src/threads.rs) */
+const SLOT_ALIVE = 1
 const SLOT_GONE = 2
 const SLOT_BROKEN = 3
 
@@ -346,6 +350,29 @@ if (trace)
   process.on("exit", () => process.stderr.write(`engine calls: ${JSON.stringify(trace)}\n`))
 const PATH_SEGMENT_TYPES = 2
 
+/**
+ * Sharing nodes with the engines of other threads: those of one `epoch` read the same data (all
+ * nodes of the types with a change tick up to `baseline`, as `EngineHost.typeStamp` answers, are
+ * the epoch's).
+ */
+export interface SharedNodes {
+  epoch: number
+  baseline: number
+}
+
+/**
+ * Marks the thread slot of an engine whose thread ended without `dispose()` (a terminated worker:
+ * `slot` is its engine's `threadSlot`) – its memory goes to the next engine started on `memory`.
+ */
+export function markThreadGone(memory: WebAssembly.Memory, slot: number) {
+  if (!slot) return
+  const i32 = new Int32Array(memory.buffer)
+  const at = slot >>> 2
+  const state = Atomics.load(i32, at)
+  // (only one that is still alive: a trapped engine's slot is never adopted)
+  if ((state & 3) === SLOT_ALIVE) Atomics.compareExchange(i32, at, state, (state & ~3) | SLOT_GONE)
+}
+
 export class Engine {
   private x!: Exports
   private generation = 0
@@ -374,14 +401,31 @@ export class Engine {
   private readonly ownMemory: boolean
   /** the address of this instance's thread slot's state (0: none) */
   private slotState = 0
+  /** how it reads types from the shared node store (none: it doesn't) */
+  private readonly shared: SharedNodes | undefined
 
+  /**
+   * `memory`: one shared with engines of other threads (`createEngineMemory`). `shared`: the
+   * engine reads all nodes of a type from the memory's shared node store, loaded once for all
+   * engines on it of the same epoch – only in threads that may block (an engine waits while
+   * another one loads a type).
+   */
   constructor(
     readonly host: EngineHost,
-    options: { memory?: WebAssembly.Memory } = {},
+    options: { memory?: WebAssembly.Memory; shared?: SharedNodes } = {},
   ) {
     this.ownMemory = !options.memory
     this.memory = options.memory ?? createEngineMemory()
+    this.shared = this.ownMemory ? undefined : options.shared
     this.instantiate()
+  }
+
+  /**
+   * The address (in `memory`) of the state of this engine's thread slot: another thread marks it
+   * gone with `markThreadGone` when this one ended without `dispose()` (a terminated worker).
+   */
+  get threadSlot(): number {
+    return this.slotState
   }
 
   /** marks this instance's thread slot (its memory is adopted by the next engine started) */
@@ -429,6 +473,7 @@ export class Engine {
     this.slotState = this.x.goatly_thread_init(base, len) >>> 0
     this.panicMessage = undefined
     this.x.goatly_init()
+    if (this.shared) this.x.goatly_set_shared(this.shared.epoch, this.shared.baseline)
     this.generation = ++generations
     this.broken = false
     this.handles.clear()
@@ -946,6 +991,16 @@ export class Engine {
         return
       case Op.Panic:
         this.panicMessage = this.decode(r) as string
+        return
+      case Op.Wait: {
+        // (another engine loads a type into the shared node store)
+        const at = this.num(r) >>> 2
+        const value = this.num(r)
+        Atomics.wait(new Int32Array(this.memory.buffer), at, value, this.num(r))
+        return
+      }
+      case Op.Notify:
+        Atomics.notify(new Int32Array(this.memory.buffer), this.num(r) >>> 2)
         return
       default:
         throw new Error(`goatly engine: unknown call ${op}`)

@@ -173,22 +173,44 @@ were computed at and the nodes and types their resolvers read (the query's depen
 of the same shape at the same time – the author pages of a site – are computed once and sent to
 the engine once.
 
-### 7. An engine per thread, with memory of its own
+### 7. An engine per thread; the query workers share one memory and its node store
 
-**Decision.** Each thread that runs queries (the main thread, every query worker) instantiates the
-engine on its own memory and loads the nodes its queries read. No shared memory, no threads in
-WASM, no locks: the module targets `wasm32-unknown-unknown` and imports two functions.
+**Decision.** Each thread that runs queries (the main thread, every query worker) has an engine of
+its own: its own instance, stack, TLS block and heap, its own caches and executions. The module
+targets `wasm32-wasip1-threads` and imports its memory: the main thread's engine runs on a memory of
+its own, the query workers' engines on one shared memory (`createEngineMemory`, at most eight live
+workers per memory – one holds 4 GiB for all of them). On that memory, all nodes of a type are
+loaded once, by the first worker whose query reads them, into the shared node store (`shared.rs`):
+the datastore's records copied to pages no heap holds, with an index by id. The other workers read
+the same table (`Node::Shared`) and decode a node's fields when a query reads them (the bounded
+cache of decoded objects is each engine's own). A worker that reads a type another one is loading
+waits for it (`Atomics.wait`); when the loading worker is gone, a waiting one takes the load over.
 
-**Alternatives.** _One store in shared memory for all threads_ (the WASM data side's way): the nodes
-once instead of per worker, but a sealed store built before the workers start, which can only hold
-the fields of queries known up front – and a resolver's query can read any field.
+Each thread's heap is its own (talc in thread-local storage, growing the memory with
+`memory.grow`, which is atomic: no locks). The threads' slots (`threads.rs`, statics on the
+memory) record what memory each owns; when a worker exits, the main thread marks its slot gone and
+the next engine started adopts that memory into its heap. A trapped engine's slot is never adopted.
 
-**Consequences.** Query workers each hold the nodes their queries read (slim) and their caches; the
-memory governor counts a worker's engine memory with its heap (`WorkerControl.ENGINE`), and
-`--verbose` logs it when a worker finishes. A WebAssembly memory never shrinks: the main thread
-drops its engine (and with it its memory) before the query workers start. The allocator is talc,
-growing the memory by a sixteenth (at least 1 MiB) at a time: growing it page by page, as dlmalloc
-did, made every large allocation a `memory.grow`, which cost a fifth of the engine's time.
+Change ticks are each thread's own, so tables are by epoch – the main thread's change tick when it
+started the worker: workers of one epoch read the same persisted nodes. A worker uses the store
+only for types it changed no node of since its engine started; a type it changed it loads for
+itself, as the main thread always does.
+
+**Alternatives.** _A memory per engine_ (this engine's first version): each query worker loaded the
+nodes its queries read – with 400,000 nodes of one type, 200 MB per worker. _A sealed store built
+before the workers start_ (the WASM data side's way): only the fields of queries known up front,
+and a resolver's query can read any field; the shared store loads whole types when a query first
+reads them.
+
+**Consequences.** The memory governor counts a worker's heap and stack (`WorkerControl.ENGINE`),
+not the shared store, which `--verbose` logs with each worker's engine memory when it finishes. A
+WebAssembly memory never shrinks: the main thread drops its engine (and with it its memory) before
+the query workers start; a worker's engine memory goes to the next worker started. The allocator
+grows a heap by an eighth (at least 1 MiB) at a time – growing it page by page made every large
+allocation a `memory.grow` – and serves blocks up to 256 bytes from size classes of their own (talc
+alone scanned for aligned blocks: 5 s of a build with 400,000 nodes). Thread-locals with
+destructors are wrapped in `ManuallyDrop` (`NoDrop`): registering a TLS destructor deadlocks in
+this target's libc.
 
 ### 8. The semantics of the JS engine, exactly
 
@@ -262,17 +284,28 @@ builds, the runs alternating; the step "run page queries and build static HTML")
 (Build memory is the peak PSS of the process tree, in the review's rows its peak RSS.) Results and
 recorded dependencies are the same (the query benchmark compares a digest of them; the CI job
 "Engine vs. the JS engine" builds a site with the goatly before the engine and compares the files
-and the query state). Builds use more memory than before: each query worker holds an engine with
-the nodes it read, where the WASM data side shared one store between all threads – with 408,237
-nodes 642 MB per worker next to a heap of 140 MB (instead of 300–340 MB), 1.2 GB more for three
-workers. Where memory is short, the adaptive pool then fits fewer workers.
+and the query state). These builds used more memory than before: each query worker held an engine
+with the nodes it read, where the WASM data side shared one store between all threads – with
+408,237 nodes 642 MB per worker next to a heap of 140 MB (instead of 300–340 MB).
+
+Since then the engine keeps nodes as the datastore's records (decoded when a query reads them),
+and the query workers share one memory and its node store. The same site with 408,237 nodes (8,439
+pages, 3 workers, one run each on the noisy 4-core VM, the step "run page queries"; the last two
+rows ran one after the other):
+
+|                                        | engine memory, 3 workers               | peak RSS | page queries |
+| -------------------------------------- | -------------------------------------- | -------: | -----------: |
+| engine on a memory per worker          | 1,038 MB (900 MB in use)               |        – |        6.9 s |
+| raw records                            | 657 MB (588 MB in use)                 |        – |        7.8 s |
+| shared memory, a node store per worker | 720 MB (610 MB in use)                 | 1,731 MB |        8.1 s |
+| shared memory and node store           | 371 MB (212 MB in use) + 103 MB shared | 1,505 MB |        6.2 s |
 
 ## Known limits
 
 - Custom stores without `getRawNode` / `iterateRawNodesByType` / `getNodeStructures` send decoded
   nodes, which JS encodes again for the engine.
-- Each query worker has an engine of its own: the nodes of a type a worker's queries read are
-  loaded in every worker that reads them.
+- The main thread's engine has its own copy of the nodes (it runs while nodes change); so has a
+  query worker for a type it changed itself. The shared node store is never freed during a build.
 - Asynchronous `resolveType` and `isTypeOf` (a promise) are not supported: the field errors.
 - A nullable field whose resolver fails after an error of a sibling nulled the object they are in
   is reported; graphql-js drops that error when it comes after the null. Which comes first depends
@@ -281,15 +314,18 @@ workers. Where memory is short, the adaptive pool then fits fewer workers.
 - The engine's copy of a node follows node actions (change ticks): a plugin that changes a node
   object in place without an action is not seen until the type changes – as with goatly's logfile
   store, and Gatsby's LMDB, which store nodes serialized too.
-- The memory is at most 4 GiB per thread (wasm32), in practice far less: nodes are slim and the
-  caches of whole nodes are bounded.
+- A memory is at most 4 GiB (wasm32): the main thread's engine, or up to eight query workers'
+  engines and their shared node store. In practice far less: nodes are records, slim, and the
+  caches of decoded and whole nodes are bounded.
 
 ## Where the code is
 
 - `packages/goatly-wasm/crate/src`: `exec.rs` (the executor), `query.rs` (filters, sorts, indexes,
   views, result cache), `store.rs` (nodes and their freshness), `msgpackr.rs` (the datastore's
   records), `schema.rs`, `val.rs`, `gv.rs` (the value encoding), `host.rs` (the calls into JS),
-  `abi.rs` (the exports), `jsv.rs` (JS semantics), `timsort.rs`, `json.rs`, `date.rs`
+  `abi.rs` (the exports), `shared.rs` (the query workers' node store), `threads.rs` (thread slots,
+  the arena), `alloc.rs` (the per-thread allocator), `jsv.rs` (JS semantics), `timsort.rs`,
+  `json.rs`, `date.rs`
   (`@dateformat`'s English programs), `lru.rs`, `fx.rs`.
 - `packages/goatly-wasm/src`: `engine.ts` (the loader), `gv.ts`.
 - `packages/goatly/src/node/engine`: `index.ts` (the host, `executeDocument`, `queryNodeIds`),

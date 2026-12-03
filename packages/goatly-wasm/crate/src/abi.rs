@@ -337,10 +337,10 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
             }
             Outcome::Found(f) => {
                 let mut w = Writer::new();
-                let ids: Vec<&Str> = if q.first_only {
-                    f.nodes.iter().take(1).map(|n| &n.id).collect()
+                let ids: Vec<&[u8]> = if q.first_only {
+                    f.nodes.iter().take(1).map(|n| n.id()).collect()
                 } else {
-                    f.nodes.iter().map(|n| &n.id).collect()
+                    f.nodes.iter().map(|n| n.id()).collect()
                 };
                 w.list(ids.len());
                 for id in &ids {
@@ -351,7 +351,7 @@ pub extern "C" fn goatly_query(tick: f64, p: *const u8, n: u32) -> u32 {
                 let mut conns: Vec<Str> =
                     f.deps.as_ref().map(|d| d.conns.clone()).unwrap_or_default();
                 match f.nodes.first() {
-                    Some(n) if q.first_only && !f.sorted => nodes.push(n.id.clone()),
+                    Some(n) if q.first_only && !f.sorted => nodes.push(n.id_str()),
                     _ => conns.extend(types.iter().cloned()),
                 }
                 w.list(nodes.len());
@@ -410,6 +410,14 @@ pub extern "C" fn goatly_heap_bytes() -> f64 {
 #[no_mangle]
 pub extern "C" fn goatly_shared_bytes() -> f64 {
     crate::threads::ARENA_BYTES.load(std::sync::atomic::Ordering::SeqCst) as f64
+}
+
+/// Makes this engine read types from the shared node store (on a memory shared with engines that
+/// read the same data: the query workers'): `epoch` names the data (NaN: no sharing), `baseline`
+/// is goatly's change tick now (a type changed after it is loaded by the engine for itself).
+#[no_mangle]
+pub extern "C" fn goatly_set_shared(epoch: f64, baseline: f64) {
+    crate::shared::set(epoch, baseline);
 }
 
 /// nodes the engine holds

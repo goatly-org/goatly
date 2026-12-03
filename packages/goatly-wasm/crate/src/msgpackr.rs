@@ -185,6 +185,44 @@ pub fn set_structures(list: &Val) {
 
 pub fn clear_structures() {
     SHARED.with(|s| *s.borrow_mut() = Structures::default());
+    LAST.with(|l| l.borrow_mut().clear());
+}
+
+thread_local! {
+    /// the structures of shared nodes, by the address of their encoding (`shared.rs`)
+    static BLOBS: crate::NoDrop<std::cell::RefCell<crate::fx::Map<usize, Structures>>> =
+        crate::NoDrop::new(std::cell::RefCell::new(crate::fx::Map::default()));
+    /// the encoding (GV) of the structures last set, for a shared type loaded with them
+    static LAST: crate::NoDrop<std::cell::RefCell<Vec<u8>>> =
+        const { crate::NoDrop::new(std::cell::RefCell::new(Vec::new())) };
+}
+
+/// sets the structures from their encoding (GV) as JS sent them
+pub fn set_structures_encoded(gv: &[u8]) -> Result<(), crate::gv::Bad> {
+    let v = crate::gv::Reader::new(gv).val()?;
+    set_structures(&v);
+    LAST.with(|l| *l.borrow_mut() = gv.to_vec());
+    Ok(())
+}
+
+/// the encoding of the structures last set (empty: none)
+pub fn structures_encoded() -> Vec<u8> {
+    LAST.with(|l| l.borrow().clone())
+}
+
+/// a shared node's record, decoded with the structures it was published with
+pub fn decode_shared(bytes: &[u8], structures: &'static [u8]) -> R<Val> {
+    BLOBS.with(|b| {
+        let mut b = b.borrow_mut();
+        let st = b.entry(structures.as_ptr() as usize).or_insert_with(|| {
+            let mut st = Structures::default();
+            if let Ok(v) = crate::gv::Reader::new(structures).val() {
+                st.set(&v);
+            }
+            st
+        });
+        Decoder::new(bytes, st).node(false)
+    })
 }
 
 /// a node record (`slim`: top-level values over 1 KB left out)

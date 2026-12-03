@@ -9,24 +9,24 @@
 use crate::fx::Map as HashMap;
 use crate::gv::Writer;
 use crate::host::{self, Op};
-use crate::val::{Body, NodeRec, Str, Val};
+use crate::val::{Body, Node, NodeRec, Str, Val};
 use std::rc::Rc;
 
 struct TypeData {
     stamp: f64,
-    nodes: Rc<[Rc<NodeRec>]>,
+    nodes: Rc<[Node]>,
 }
 
 #[derive(Clone)]
 struct NodeEntry {
-    rec: Option<Rc<NodeRec>>,
+    rec: Option<Node>,
     /// the global tick it was last known current at
     tick: f64,
 }
 
 struct SetData {
     stamps: Vec<f64>,
-    nodes: Rc<[Rc<NodeRec>]>,
+    nodes: Rc<[Node]>,
 }
 
 /// nodes loaded by id (slim, not with their type): at most this many bytes (as encoded)
@@ -42,6 +42,8 @@ pub struct Store {
     sets: HashMap<Vec<Str>, SetData>,
     /// nodes loaded by id (whole), oldest out first
     loose: crate::lru::Bounded<NodeEntry>,
+    /// the types read from the shared node store (`shared.rs`): their nodes are found by id there
+    shared: HashMap<Str, &'static crate::shared::SharedType>,
 }
 
 impl Default for Store {
@@ -53,17 +55,34 @@ impl Default for Store {
             nodes: HashMap::default(),
             sets: HashMap::default(),
             loose: crate::lru::Bounded::new(LOOSE_BYTES),
+            shared: HashMap::default(),
         }
     }
 }
 
 /// A node of an answer. `raw`: the record it was decoded from (in the answer's records), kept
 /// instead of the decoded object.
-pub fn node_of(v: Val, raw: Option<(&Rc<[u8]>, Raw)>, stamp: f64) -> Option<Rc<NodeRec>> {
+pub fn node_of(v: Val, raw: Option<(&Rc<[u8]>, Raw)>, stamp: f64) -> Option<Node> {
     let o = match v {
         Val::Obj(o) => o,
         _ => return None,
     };
+    let (id, ty, counter) = meta(&o)?;
+    let body = match raw {
+        Some((buf, (at, len))) => Body::raw(buf.clone(), at, len),
+        None => Body::Obj(o),
+    };
+    Some(Node::Local(Rc::new(NodeRec {
+        id,
+        ty,
+        counter,
+        stamp,
+        body,
+    })))
+}
+
+/// a node's id, type and `internal.counter` (NaN: none)
+fn meta(o: &crate::val::Obj) -> Option<(Str, Str, f64)> {
     let id = match o.get(b"id") {
         Some(Val::Str(s)) => s.clone(),
         _ => return None,
@@ -81,17 +100,7 @@ pub fn node_of(v: Val, raw: Option<(&Rc<[u8]>, Raw)>, stamp: f64) -> Option<Rc<N
         ),
         _ => return None,
     };
-    let body = match raw {
-        Some((buf, (at, len))) => Body::raw(buf.clone(), at, len),
-        None => Body::Obj(o),
-    };
-    Some(Rc::new(NodeRec {
-        id,
-        ty,
-        counter,
-        stamp,
-        body,
-    }))
+    Some((id, ty, counter))
 }
 
 /// where a node's record is in the records of its answer
@@ -113,9 +122,11 @@ pub fn read_items(r: &mut crate::gv::Reader, slim: bool, records: &mut Vec<u8>) 
         match r.b[r.p] {
             crate::gv::STRUCTS => {
                 r.p += 1;
-                match r.val() {
-                    Ok(v) => crate::msgpackr::set_structures(&v),
-                    Err(_) => break,
+                let at = r.p;
+                if r.val().is_err()
+                    || crate::msgpackr::set_structures_encoded(&r.b[at..r.p]).is_err()
+                {
+                    break;
                 }
             }
             crate::gv::RAW => {
@@ -202,6 +213,87 @@ fn stamp_of(v: Option<&Val>) -> f64 {
     }
 }
 
+/// All nodes of a type, each passed to `each` with its record (in its chunk's records) where it
+/// is kept, and the stamp of the first chunk. Returns the stamp of its first chunk, and whether all were read (a read that failed:
+/// what was read must not be cached; the field fails, see `host::failed`).
+fn load_type(ty: &[u8], mut each: impl FnMut(f64, Val, Option<(&Rc<[u8]>, Raw)>)) -> (f64, bool) {
+    let mut loaded_stamp = f64::NAN;
+    let mut chunk = 0u32;
+    loop {
+        let mut w = Writer::new();
+        w.str(ty).num(chunk as f64);
+        let mut records = Vec::new();
+        let answer = host::call_with(Op::LoadType, &w.b, |answer| {
+            let mut r = crate::gv::Reader::new(answer);
+            let stamp = stamp_or_failure(&mut r)?;
+            let done = !matches!(r.val(), Ok(Val::Bool(false)));
+            Some((stamp, done, read_items(&mut r, true, &mut records)))
+        });
+        let records: Rc<[u8]> = records.into();
+        let Some((stamp, done, items)) = answer else {
+            return (loaded_stamp, false);
+        };
+        if chunk == 0 {
+            loaded_stamp = stamp;
+        }
+        for item in items {
+            match item {
+                Item::Node(v, raw) => each(loaded_stamp, v, raw.map(|r| (&records, r))),
+                Item::Js(id) => match load_node_value(&id, true) {
+                    Some((_, Some(v))) => each(loaded_stamp, v, None),
+                    Some((_, None)) => {}
+                    None => return (loaded_stamp, false),
+                },
+            }
+        }
+        if done {
+            return (loaded_stamp, true);
+        }
+        chunk += 1;
+    }
+}
+
+/// All nodes of a type, loaded for the shared node store. None: they can't be shared (a read
+/// failed, a node holds a JS handle or is of another type, the memory can't grow).
+fn load_shared(ty: &[u8]) -> Option<&'static crate::shared::SharedType> {
+    use crate::shared::{self, Loaded as L};
+    let mut w = Writer::new();
+    let mut nodes = Vec::new();
+    let mut ok = true;
+    let (_, complete) = load_type(ty, |_, v, raw| {
+        if !ok {
+            return;
+        }
+        let Val::Obj(o) = &v else { return };
+        let Some((id, node_ty, counter)) = meta(o) else {
+            return;
+        };
+        let at = w.b.len() as u32;
+        let kind = match raw {
+            Some((buf, (a, len))) => {
+                w.b.extend_from_slice(&buf[a as usize..(a + len) as usize]);
+                shared::MSGPACKR
+            }
+            None => {
+                ok &= shared::encode(&v, &mut w).is_some();
+                shared::GV
+            }
+        };
+        ok &= &node_ty[..] == ty;
+        nodes.push(L {
+            id,
+            counter,
+            kind,
+            at,
+            len: w.b.len() as u32 - at,
+        });
+    });
+    if !complete || !ok {
+        return None;
+    }
+    shared::build(ty, &w.b, &nodes, &crate::msgpackr::structures_encoded())
+}
+
 impl Store {
     /// a new entry into the engine, at goatly's global change tick
     pub fn enter(&mut self, tick: f64) {
@@ -224,6 +316,7 @@ impl Store {
         self.nodes.clear();
         self.sets.clear();
         self.loose.clear();
+        self.shared.clear();
         crate::val::clear_whole();
         crate::val::clear_decoded();
     }
@@ -246,79 +339,59 @@ impl Store {
         s
     }
 
+    /// the change tick of a type (by name), now
+    pub fn type_stamp_of(&mut self, ty: &[u8]) -> f64 {
+        match self.checked.get(ty) {
+            Some(&s) => s,
+            None => self.type_stamp(&crate::gv::intern(ty)),
+        }
+    }
+
     /// the stamps of types, for caches of values of their nodes
     pub fn stamps(&mut self, types: &[Str]) -> Vec<f64> {
         types.iter().map(|t| self.type_stamp(t)).collect()
     }
 
     /// all nodes of a type, in the datastore's order
-    pub fn type_nodes(&mut self, ty: &Str) -> Rc<[Rc<NodeRec>]> {
+    pub fn type_nodes(&mut self, ty: &Str) -> Rc<[Node]> {
         let stamp = self.type_stamp(ty);
         if let Some(t) = self.types.get(ty) {
             if t.stamp == stamp {
                 return t.nodes.clone();
             }
         }
-        let mut out = Vec::new();
-        let mut loaded_stamp = stamp;
-        let mut chunk = 0u32;
-        // (a read that failed: what was read is returned, not cached; the field fails, see
-        // `host::failed`)
-        let mut complete = true;
-        loop {
-            let mut w = Writer::new();
-            w.str(ty).num(chunk as f64);
-            let mut records = Vec::new();
-            let answer = host::call_with(Op::LoadType, &w.b, |answer| {
-                let mut r = crate::gv::Reader::new(answer);
-                let stamp = stamp_or_failure(&mut r)?;
-                let done = !matches!(r.val(), Ok(Val::Bool(false)));
-                Some((stamp, done, read_items(&mut r, true, &mut records)))
-            });
-            let records: Rc<[u8]> = records.into();
-            let Some((stamp, done, items)) = answer else {
-                complete = false;
-                break;
-            };
-            if chunk == 0 {
-                loaded_stamp = stamp;
-            }
-            for item in items {
-                let v = match item {
-                    Item::Node(v, raw) => Some((v, raw)),
-                    Item::Js(id) => match load_node_value(&id, true) {
-                        Some((_, v)) => v.map(|v| (v, None)),
-                        None => {
-                            complete = false;
-                            None
-                        }
+        if crate::shared::shares(stamp) {
+            if let Some(t) = crate::shared::get_or_load(ty, || load_shared(ty)) {
+                let nodes: Rc<[Node]> = t.nodes.iter().map(Node::Shared).collect();
+                self.shared.insert(ty.clone(), t);
+                self.types.insert(
+                    ty.clone(),
+                    TypeData {
+                        stamp,
+                        nodes: nodes.clone(),
                     },
-                };
-                if let Some(n) =
-                    v.and_then(|(v, raw)| node_of(v, raw.map(|r| (&records, r)), loaded_stamp))
-                {
-                    out.push(n);
-                }
+                );
+                return nodes;
             }
-            if done {
-                break;
-            }
-            chunk += 1;
         }
+        let mut out = Vec::new();
+        let (loaded_stamp, complete) = load_type(ty, |stamp, v, raw| {
+            out.extend(node_of(v, raw, stamp));
+        });
         if !complete {
             return out.into();
         }
         let tick = self.tick;
         for n in &out {
             self.nodes.insert(
-                n.id.clone(),
+                n.id_str(),
                 NodeEntry {
                     rec: Some(n.clone()),
                     tick,
                 },
             );
         }
-        let nodes: Rc<[Rc<NodeRec>]> = out.into();
+        let nodes: Rc<[Node]> = out.into();
         self.checked.insert(ty.clone(), loaded_stamp);
         self.types.insert(
             ty.clone(),
@@ -332,7 +405,7 @@ impl Store {
 
     /// The nodes of types (an interface's or union's): in the datastore's order for one type,
     /// else by `internal.counter`.
-    pub fn set_nodes(&mut self, types: &[Str]) -> Rc<[Rc<NodeRec>]> {
+    pub fn set_nodes(&mut self, types: &[Str]) -> Rc<[Node]> {
         if types.len() == 1 {
             return self.type_nodes(&types[0]);
         }
@@ -342,12 +415,18 @@ impl Store {
                 return s.nodes.clone();
             }
         }
-        let mut all: Vec<Rc<NodeRec>> = Vec::new();
+        let mut all: Vec<Node> = Vec::new();
         for t in types {
             all.extend(self.type_nodes(t).iter().cloned());
         }
         // (`(a.internal.counter ?? 0) - (b.internal.counter ?? 0)`, V8's sort)
-        let counter = |n: &Rc<NodeRec>| if n.counter.is_nan() { 0.0 } else { n.counter };
+        let counter = |n: &Node| {
+            if n.counter().is_nan() {
+                0.0
+            } else {
+                n.counter()
+            }
+        };
         crate::timsort::sort(&mut all, |a, b| {
             let d = counter(a) - counter(b);
             if d < 0.0 {
@@ -358,7 +437,7 @@ impl Store {
                 0
             }
         });
-        let nodes: Rc<[Rc<NodeRec>]> = all.into();
+        let nodes: Rc<[Node]> = all.into();
         let stamps = self.stamps(types);
         if self.sets.len() > 256 {
             self.sets.clear();
@@ -374,16 +453,26 @@ impl Store {
     }
 
     /// a node by id (`getNode(id)`): of a loaded type (slim), or loaded by id (whole)
-    pub fn node(&mut self, id: &[u8]) -> Option<Rc<NodeRec>> {
+    pub fn node(&mut self, id: &[u8]) -> Option<Node> {
         let tick = self.tick;
         // (a node of a loaded type, current while its type is)
         if let Some(e) = self.nodes.get(id) {
             if let Some(r) = e.rec.clone() {
-                if e.tick == tick || self.type_stamp(&r.ty) == r.stamp {
+                if e.tick == tick || self.type_stamp_of(r.ty()) == r.stamp() {
                     if let Some(e) = self.nodes.get_mut(id) {
                         e.tick = tick;
                     }
                     return Some(r);
+                }
+            }
+        }
+        // (a node of a type read from the shared store, current while its type is)
+        if !self.shared.is_empty() {
+            let h = crate::shared::hash(id);
+            let found: Vec<_> = self.shared.values().filter_map(|t| t.get(id, h)).collect();
+            for n in found {
+                if crate::shared::shares(self.type_stamp_of(n.typ.name)) {
+                    return Some(Node::Shared(n));
                 }
             }
         }
@@ -392,7 +481,7 @@ impl Store {
                 return e.rec;
             }
             if let Some(r) = e.rec.clone() {
-                if self.type_stamp(&r.ty) == r.stamp {
+                if self.type_stamp_of(r.ty()) == r.stamp() {
                     self.loose.insert(
                         Rc::from(id),
                         NodeEntry {
@@ -414,7 +503,9 @@ impl Store {
         });
         let out_len = bytes;
         if let Some(rec) = &rec {
-            self.checked.entry(rec.ty.clone()).or_insert(stamp);
+            self.checked
+                .entry(crate::gv::intern(rec.ty()))
+                .or_insert(stamp);
         }
         self.loose.insert(
             Rc::from(id),
@@ -428,6 +519,8 @@ impl Store {
     }
 
     pub fn node_count(&self) -> usize {
-        self.nodes.len() + self.loose.len()
+        self.nodes.len()
+            + self.loose.len()
+            + self.shared.values().map(|t| t.nodes.len()).sum::<usize>()
     }
 }

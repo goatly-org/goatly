@@ -66,6 +66,8 @@ interface ExecState {
 }
 
 let engine: Engine | undefined
+/** a memory shared with the engines of other threads (`useSharedEngineMemory`) */
+let sharedMemory: SharedEngineMemory | undefined
 let ir: SchemaIR | undefined
 let irSchema: GraphQLSchema | undefined
 let generation = getDataStoreGeneration()
@@ -370,10 +372,39 @@ function runtimeTypeIndex(
   return e.ir.index.get(runtime.name)!
 }
 
+/**
+ * The query workers' engine memory: their engines run on one memory and read all nodes of a type
+ * from its shared node store, loaded once for all of them – those of one `epoch` read the same
+ * data (the main thread's change tick when it started the worker). `slot`: where this thread's
+ * engine publishes its thread slot, for the main thread to mark it gone when the worker exits.
+ */
+export interface SharedEngineMemory {
+  memory: WebAssembly.Memory
+  epoch: number
+  slot: Int32Array
+}
+
+/** this thread's engines run on a memory shared with other threads' (before the first query) */
+export function useSharedEngineMemory(shared: SharedEngineMemory) {
+  sharedMemory = shared
+}
+
+/** publishes this thread's engine's slot (it changes when a trapped engine restarts) */
+function publishSlot() {
+  if (sharedMemory) Atomics.store(sharedMemory.slot, 0, engine?.threadSlot ?? 0)
+}
+
 /** this thread's engine, with the schema's IR */
 function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR } {
   if (!engine) {
-    engine = new Engine(host)
+    engine = sharedMemory
+      ? new Engine(host, {
+          memory: sharedMemory.memory,
+          // (nodes of types this thread changed after now are its own)
+          shared: { epoch: sharedMemory.epoch, baseline: getTypeTick() },
+        })
+      : new Engine(host)
+    publishSlot()
     if (process.env.GOATLY_ENGINE_TRACE)
       process.on("exit", () =>
         process.stderr.write(`engine memory: ${JSON.stringify(engineMemory())}\n`),
@@ -442,6 +473,7 @@ export async function executeDocument(
       })
     } finally {
       execs.delete(id)
+      publishSlot()
     }
   }
   let result = await run(false)
@@ -523,6 +555,7 @@ export function releaseEngine(): number {
   const bytes = engine.usage().memory
   engine.dispose()
   engine = undefined
+  publishSlot()
   ir = undefined
   irSchema = undefined
   compiledDocs = new WeakMap()

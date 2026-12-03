@@ -241,7 +241,7 @@ impl Writer {
                 }
             }
             Val::Node(n) => {
-                self.tag(NODE).str(&n.id);
+                self.tag(NODE).str(n.id());
             }
             Val::Conn(c) => {
                 let mut keys: Vec<&[u8]> = vec![b"totalCount", b"edges", b"nodes", b"pageInfo"];
