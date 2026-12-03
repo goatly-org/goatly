@@ -17,7 +17,7 @@ jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
   lint:
     name: Lint and format
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -31,7 +31,7 @@ jobs:
 
   test:
     name: Node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-latest }
+          - { name: Linux, os: starsling-ubuntu-26.04 }
           # Bun on Windows: its own fs layer (a libuv fork), worker_threads
           - { name: Windows, os: windows-latest }
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
