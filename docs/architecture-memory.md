@@ -73,10 +73,12 @@ flowchart LR
     the workers the start left out as soon as what a worker needs is measured (see below), as many
     at once as fit; once a worker had to stop for memory, one at a time, when memory stayed free
     for 2 s. A worker stopped soon after it started makes the next one wait longer (20 s up to
-    5 min), and the build then runs no more workers than were left for 2 minutes (twice as long
-    after every further such stop) – unless other processes free the memory a worker takes: a
+    5 min), and the build then runs fewer workers than that start made for 2 minutes – those
+    that were left, at least those that ran before the start (twice as long after every further
+    start that ends so) – unless other processes free the memory a worker takes: a
     machine that slows down before its free memory is used up would otherwise get the same
-    worker started and retired every few minutes.
+    worker started and retired every few minutes. A start counts once, however many workers a
+    stall stops after it, and a later run of the same build keeps to that number.
 
   The CPUs are those the process may run on, on Linux at most the CPU quota of its cgroups,
   rounded down (`docker run --cpus=2`, a Kubernetes CPU limit: 2 CPUs, however many cores the host

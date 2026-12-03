@@ -640,10 +640,15 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     const r = at(900)
     expect(r.oom).toBe(0)
     expect(r.sheds).toBe(0)
-    // (the first workers, then one more try after 2, 4, 8 minutes: not one every minute or two)
-    expect(r.spawns).toBeLessThanOrEqual(7)
-    expect(r.spawns - at(300).spawns).toBeLessThanOrEqual(2)
-    expect(r.stalled / 4).toBeLessThan(45)
+    // (3 workers run without trouble, the fourth makes the system thrash: it is tried again
+    // after 2, 4, 8 minutes – not every minute or two, which were 12 starts in 15 minutes)
+    expect(r.spawns).toBeLessThanOrEqual(9)
+    expect(at(3600).spawns - r.spawns).toBeLessThanOrEqual(3)
+    expect(r.stalled / 4).toBeLessThan(35)
+    // …and the 3 that fit keep running: a stop takes none of those that ran before the start
+    const seconds = (n: number) => r.counts.filter((c) => c >= n).length / 4
+    expect(seconds(3)).toBeGreaterThan(0.8 * 900)
+    expect(seconds(4)).toBeLessThan(60)
   })
 
   it("follows memory that comes and goes, noise and a quiet machine the same with a measured need", () => {
@@ -677,6 +682,24 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     expect(r.counts[89 * 4]).toBe(1)
     expect(r.counts.at(-1)).toBe(5)
     expect(r.oom + r.sheds).toBe(0)
+    // the same when the fifth worker had started half a minute before the stall (4 fit at the
+    // start): the stall stops four workers, but it is one start that was followed by a stop –
+    // not four, each of which would halve the workers the build runs and double the wait
+    for (const sampledFrom of [undefined, 3]) {
+      const late = simulate({
+        limit: 30000,
+        others: () => 24000,
+        psi: (t) => (t >= 30 && t < 60 ? 0.4 : 0),
+        seconds: 600,
+        sampledFrom,
+      })
+      expect(late.n0).toBe(4)
+      expect(late.counts[29 * 4]).toBe(5)
+      expect(late.counts[59 * 4]).toBe(1)
+      expect(late.counts[300 * 4]).toBe(5)
+      expect(late.counts.at(-1)).toBe(5)
+      expect(late.oom + late.sheds).toBe(0)
+    }
   })
 
   it("gives way down to one worker when others take almost everything", () => {
@@ -822,44 +845,87 @@ describe("memory governor: engines", () => {
     expect(low.shed?.loadingMb).toBeUndefined()
   })
 
-  it("runs no more workers than were left when one had to stop soon after a start – for a while", () => {
-    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+  it("runs fewer workers than a start made when one had to stop soon after it – for a while", () => {
     const ws = (n: number) =>
       Array.from({ length: n }, (_, id) => worker(id, { answered: true, unit: "query" }))
-    const run = (from: number, to: number, n: number, availMb = 9000, more = {}) => {
-      let first: number | undefined
-      for (let t = from; t <= to && first === undefined; t += 250)
-        if (g.step(input(t, availMb, ws(n), { sampled: true, ...more })).spawn) first = t
-      return first
-    }
-    // a third worker starts; 10 s later the system slows down for memory: one retires
-    expect(run(0, 10_000, 2)).toBeDefined()
-    const psi = (t: number) => ({
-      availMb: 9000,
+    const psi = (us: number, availMb = 9000) => ({
+      availMb,
       ownMb: 2000,
       limitMb: 30000,
       ageMs: 0,
-      psiSomeUs: t,
+      psiSomeUs: us,
     })
-    let retired = 0
-    for (let t = 10_000; t <= 20_000 && !retired; t += 250)
-      retired = g.step(input(t, 9000, ws(3), { sample: psi((t - 10_000) * 500) })).retire.length
-    expect(retired).toBe(1)
-    // memory is free again, as it was before that start: no third worker for two minutes
-    const again = run(20_250, 400_000, 2)
-    expect(again).toBeGreaterThanOrEqual(20_000 + 120_000 - 10_000)
+    /** steps with `n` workers until one starts: when, and how many */
+    const untilSpawn = (
+      g: ReturnType<typeof createMemoryGovernor>,
+      from: number,
+      to: number,
+      n: number,
+      availMb = 9000,
+    ) => {
+      for (let t = from; t <= to; t += 250) {
+        const d = g.step(input(t, availMb, ws(n), { sampled: true }))
+        if (d.spawn) return { t, added: d.spawn }
+      }
+      return undefined
+    }
+    /** the system slows down for memory from `from` on: steps until workers retire */
+    const untilRetire = (g: ReturnType<typeof createMemoryGovernor>, from: number, n: number) => {
+      for (let t = from; t <= from + 10_000; t += 250) {
+        const d = g.step(input(t, 9000, ws(n), { sample: psi((t - from) * 500) }))
+        if (d.retire.length) return { t, retired: d.retire.length }
+      }
+      return undefined
+    }
+    // 2 workers, the 2 the start left out follow; 10 s later the system slows down: one retires
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    expect(untilSpawn(g, 0, 10_000, 2)).toEqual({ t: 0, added: 2 })
+    const stop = untilRetire(g, 10_000, 4)!
+    expect(stop.retired).toBe(1)
+    // memory is free again, as it was before that start: no fourth worker for two minutes
+    const again = untilSpawn(g, stop.t + 250, 400_000, 3)!
+    expect(again.t).toBeGreaterThanOrEqual(stop.t + 120_000)
+    expect(again.added).toBe(1)
     // … unless other processes free what a worker takes: then at once (after the cooldown)
     const g2 = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
-    const step2 = (t: number, n: number, availMb: number, sample?: GovernorSample) =>
-      g2.step(input(t, availMb, ws(n), { sampled: true, ...(sample ? { sample } : {}) }))
-    let t = 0
-    for (; t <= 10_000 && !step2(t, 2, 9000).spawn; t += 250);
-    for (let k = 0, r = 0; k < 40 && !r; k++, t += 250)
-      r = step2(t, 3, 9000, psi(k * 125_000)).retire.length
-    let freed: number | undefined
-    for (const end = t + 100_000; t <= end && freed === undefined; t += 250)
-      if (step2(t, 2, 12_000).spawn) freed = t
-    expect(freed).toBeLessThan(20_000 + 60_000)
+    untilSpawn(g2, 0, 10_000, 2)
+    const stop2 = untilRetire(g2, 10_000, 4)!
+    const freed = untilSpawn(g2, stop2.t + 250, 400_000, 3, 12_000)!
+    expect(freed.t).toBeLessThan(stop2.t + 60_000)
+    // a stall stops one worker every 5 s – more than the start added: it is one start that went
+    // wrong, however many workers stop after it, and the workers that ran before it are not
+    // what was too many. They are all back once the wait after the stops (160 s) is over – a
+    // ceiling at the workers left, held twice as long with every stop, kept the build at one
+    // worker for 16 minutes
+    const g3 = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
+    expect(untilSpawn(g3, 0, 10_000, 3)).toEqual({ t: 0, added: 2 })
+    let n = 5
+    let last = 0
+    for (let t = 10_000; t <= 40_000; t += 250) {
+      const d = g3.step(input(t, 9000, ws(n), { sample: psi((t - 10_000) * 500) }))
+      n -= d.retire.length
+      if (d.retire.length) last = t
+    }
+    expect(n).toBe(1)
+    const times: number[] = []
+    for (let t = 40_250; t <= 400_000 && n < 5; t += 250) {
+      const d = g3.step(input(t, 9000, ws(n), { sampled: true, sample: psi(15_000_000) }))
+      if (d.spawn) times.push(t)
+      n += d.spawn
+    }
+    expect(n).toBe(5)
+    expect(times[0]).toBeGreaterThanOrEqual(last + 160_000)
+    expect(times.at(-1)).toBeLessThan(last + 200_000)
+    // a later run of the same build starts no more workers than that either
+    const g4 = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    const sample = { availMb: 9000, ownMb: 2000, limitMb: 30000, ageMs: 0 }
+    expect(g4.initialCount(sample, true)).toBe(4)
+    untilSpawn(g4, 0, 10_000, 2)
+    const stop4 = untilRetire(g4, 10_000, 4)!
+    expect(g4.initialCount(sample, true)).toBe(3)
+    // (and all of them again once the wait is over)
+    untilSpawn(g4, stop4.t + 250, 400_000, 3)
+    expect(g4.initialCount(sample, true)).toBe(4)
   })
 
   it("starts one at a time again, after a wait, once a worker had to stop for memory", () => {

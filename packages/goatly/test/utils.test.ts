@@ -1250,6 +1250,16 @@ describe("a query worker's engine", () => {
     ])
     // a batch that needs less afterwards: 3 GiB again
     expect(run([3.2, 3.2, 3.7, 1, 3.1])).toEqual([true, false, true, false, true])
+    // batches that only render in between (no engine: its size is 0) tell nothing
+    expect(run([3.2, 0, 0, 3.2, 0, 3.2, 3.6])).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
     // an engine that could not be dropped (a query runs) is tried again
     const check = createEngineSizeGuard(3 * GB)
     expect(check(3.1 * GB, () => false)).toBe(false)

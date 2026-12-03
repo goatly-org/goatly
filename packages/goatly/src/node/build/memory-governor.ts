@@ -214,8 +214,9 @@ const COOLDOWN_MAX = 320
 const FLAP_WINDOW = 60
 const CALM = 120
 /**
- * after such a stop the build runs no more workers than were left, for this long (s) – twice as
- * long after every further one (at most) – unless other processes free the memory of a worker
+ * after such a stop the build runs fewer workers than that start made, for this long (s) – twice
+ * as long after every further start that ends so (at most) – unless other processes free the
+ * memory of a worker
  */
 const CEILING_HOLD = 120
 const CEILING_HOLD_MAX = 1920
@@ -348,14 +349,23 @@ export function createMemoryGovernor(options: GovernorOptions) {
   /** the need (MB) as measured, once it was (a later run starts by it) */
   let measuredNeed: number | undefined
   /**
-   * the most workers the build runs: as many as were left when a worker had to stop soon after a
-   * start (one too many for this machine, whatever its free memory says – e.g. it slows down
-   * before the memory is gone); the capacity (MB) then, when that was, and how long it holds
+   * the most workers the build runs, once a worker had to stop soon after a start: that start
+   * made too many for this machine, whatever its free memory says (e.g. it slows down before the
+   * memory is gone). As many as were left then – at least those that ran before the start (a
+   * stall may stop more than the start added), at most one less than it made; the capacity (MB)
+   * then, when that was, and how long it holds
    */
   let ceiling = Infinity
   let ceilingCapacity = 0
   let ceilingAt = -Infinity
   let ceilingHold = CEILING_HOLD
+  /**
+   * the last start: the workers before it and those it added – and whether a stop was put down
+   * to it already (a start is one mistake, however many workers a stall stops after it)
+   */
+  let spawnFrom = 0
+  let spawnAdded = 0
+  let spawnJudged = true
   /** the workers' live heaps (MB, without their engines), smoothed */
   const live = new Map<number, number>()
   const lastSqueeze = new Map<number, number>()
@@ -487,7 +497,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const room =
         sample.availMb - 2 * reserveFor(sample.limitMb) - mainRoomMb(sample.limitMb, bundlesReady)
       const each = measuredNeed === undefined ? workerMb : measuredNeed + WORKER_BASE_MB
-      return clamp(Math.floor(room / each), 0, options.maxWorkers)
+      // (a later run of this build: no more workers than its machine took, see `ceiling`)
+      return clamp(Math.floor(room / each), 0, Math.min(options.maxWorkers, ceiling))
     },
 
     /** the heap budget (MB) of a worker that starts now as one of `workers` */
@@ -560,12 +571,15 @@ export function createMemoryGovernor(options: GovernorOptions) {
       /** a worker stops for memory: `left` keep working */
       const down = (left: number) => {
         // (a stop soon after a start: the start was a mistake – wait longer for the next, and
-        // run no more workers than are left until that held for a while)
+        // run fewer workers than it made until that held for a while)
         if (t - lastSpawn < FLAP_WINDOW) {
           cooldown = Math.min(COOLDOWN_MAX, cooldown * 2)
-          if (ceiling < Infinity) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
-          ceiling = Math.max(1, left)
-          ceilingCapacity = s.capacityMb
+          if (!spawnJudged) {
+            spawnJudged = true
+            if (ceiling < Infinity) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
+            ceiling = Math.max(1, spawnFrom, Math.min(left, spawnFrom + spawnAdded - 1))
+            ceilingCapacity = s.capacityMb
+          }
           ceilingAt = t
         }
         lastDown = t
@@ -752,6 +766,9 @@ export function createMemoryGovernor(options: GovernorOptions) {
           decision.spawn = k
           spawns += k
           lastSpawn = t
+          spawnFrom = count
+          spawnAdded = k
+          spawnJudged = false
           notes.push(k === 1 ? "starting a worker" : `starting ${k} workers`)
         }
       }

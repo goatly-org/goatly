@@ -410,8 +410,9 @@ export function engineLoadAheadBytes(load: {
 /**
  * When a query worker drops its engine for its size (see ENGINE_MAX_MB in query-worker.ts): from
  * `maxBytes` on, checked after every batch. Right after a drop the engine holds what one batch
- * reads. When that alone is as much, dropping it again would only load it again: then from half
- * of what is left to the end of its memory on.
+ * reads (the first one that runs a query: a batch that only renders creates no engine). When that
+ * alone is as much, dropping it again would only load it again: then from half of what is left to
+ * the end of its memory on.
  *
  * Returns the check: `size` is the engine's memory now, `drop` drops it (false: it could not).
  */
@@ -422,6 +423,8 @@ export function createEngineSizeGuard(
   let mark = maxBytes
   let dropped = false
   return (size, drop) => {
+    // (no engine since the drop: the next batch that loads one tells)
+    if (dropped && size === 0) return false
     if (dropped) mark = Math.max(maxBytes, (size + endBytes) / 2)
     dropped = size >= mark && drop()
     return dropped
