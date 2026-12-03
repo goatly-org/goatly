@@ -290,6 +290,8 @@ export async function develop(options: DevelopOptions) {
   )
 
   const clientWarmed = new Set<string>()
+  /** Where renderPage puts the head HTML, replaced with the page's CSS after the render. */
+  const DEV_CSS_MARKER = "<!--goatly-develop-css-->"
   async function collectCss(componentPath: string): Promise<string> {
     const seen = new Set<string>()
     const cssIds: string[] = []
@@ -345,10 +347,6 @@ export async function develop(options: DevelopOptions) {
     if (devSSR) {
       try {
         const mod = await ssrRunner.import(ssrEntry)
-        // load the page component (renderPage would load it lazily) so that its CSS imports are
-        // in the module graph before collectCss looks: otherwise the first render of a page has
-        // none of its CSS, and the page shows unstyled until the client bundle has loaded
-        await mod.components[pageData.componentChunkName]?.()
         const rendered = await mod.renderPage({
           pagePath: page.path,
           url: url.split("?")[0],
@@ -357,12 +355,18 @@ export async function develop(options: DevelopOptions) {
           notFound: status === 404 && isNotFoundPage(page.path),
           pageData,
           scripts: [clientScript],
-          headHtml: await collectCss(page.componentPath),
+          headHtml: DEV_CSS_MARKER,
           inlinePageData: true,
           buildHash: "develop",
           generator: "goatly (develop)",
         })
-        html = rendered.html
+        // the page's CSS, collected once the page has rendered: the render loads the page
+        // component and the components it imports lazily, and only then are their CSS imports in
+        // the module graph (collected before, the first render of a page had none of its CSS and
+        // showed unstyled until the client bundle had loaded). The marker is in <head>, before
+        // the body: the first occurrence is it.
+        const css = await collectCss(page.componentPath)
+        html = rendered.html.replace(DEV_CSS_MARKER, () => css)
       } catch (e) {
         if (e instanceof Error) {
           // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)

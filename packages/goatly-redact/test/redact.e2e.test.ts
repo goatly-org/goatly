@@ -611,13 +611,20 @@ describe("e2e: Redact", () => {
     })
 
     it("server-renders the CSS of a page on its first request (no flash of unstyled content)", async () => {
-      // (no other test requests this page: its component is not loaded yet)
-      const { head } = split(await (await fetch(`${base}/page-css/`)).text())
+      // (keep it the only request of this page – in develop and before it: the test only checks
+      // the first render while the page's component and its lazy component are not loaded yet)
+      const { head, body } = split(await (await fetch(`${base}/page-css/`)).text())
       expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*page-css\.css">[^<]*rgb\(1, 2, 3\)/)
       expect(head).toMatch(
         /<style[^>]* data-vite-dev-id="[^"]*page-css\.module\.css">[^<]*rgb\(9, 8, 7\)/,
       )
+      // the CSS of a component the page imports lazily, rendered on the server
+      expect(body).toContain('class="lazy-styled"')
+      expect(head).toMatch(
+        /<style[^>]* data-vite-dev-id="[^"]*lazy-styled\.css">[^<]*rgb\(4, 5, 6\)/,
+      )
       expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*global\.css">/)
+      expect(head).not.toContain("goatly-develop-css")
     })
 
     it("redirects to the trailingSlash form of existing pages, keeping the query", async () => {
