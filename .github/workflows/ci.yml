@@ -74,7 +74,7 @@ jobs:
   # runs when the workflow is started by hand with its input (inputs.windows and inputs.macos
   # are empty on push and pull_request, so the job is skipped there).
   os:
-    name: ${{ matrix.os == 'macos-latest' && 'macOS' || 'Windows' }}
+    name: Windows / macOS
     if: inputs.windows || inputs.macos
     runs-on: ${{ matrix.os }}
     strategy:
