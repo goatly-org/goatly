@@ -291,7 +291,7 @@ export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): 
 export interface QueryWorkerPlan {
   /** query workers that fit into memory (0 or 1: run queries in the main thread) */
   count: number
-  /** estimated memory of one query worker (MB) whose page queries run in JS */
+  /** estimated memory of one query worker (MB) */
   perWorkerMb: number
   /** heap limits of the workers */
   heap: WorkerHeap

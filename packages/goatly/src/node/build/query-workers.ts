@@ -321,11 +321,8 @@ export function createAdaptivePool(
     pool,
     initialCount,
     /** the count to start a later run with (the memory free now) */
-    countNow: (bundlesReady = true) =>
-      Math.max(
-        1,
-        Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), bundlesReady)),
-      ),
+    countNow: () =>
+      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
     close: () => sampler.close(),
   }

@@ -324,11 +324,6 @@ function collect(
   }
 }
 
-/** whether the executor plans the document itself (else graphql-js executes it) */
-export function documentSupported(document: DocumentNode): boolean {
-  return supported(document)
-}
-
 function fieldPlans(
   plan: Plan,
   type: GraphQLObjectType,

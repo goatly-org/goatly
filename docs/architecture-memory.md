@@ -76,19 +76,11 @@ flowchart LR
   Gatsby's worker pool has one process less than its CPU count, too – with 2 CPUs that is one
   worker process there, and the main thread alone here (as on any machine with 2 CPUs).
 
-  The build starts as many workers as fit, at least one. What a worker needs depends on where its
-  page queries run: in JS about 512 MB (a custom store that is not shared between threads: about
-  1.25 × the main thread's heap plus 256 MB), more when a worker's live heap is larger; in WASM
-  (every query of the run, the default for the logfile store) 256 MB until a worker reported for 5 s
-  after the bundles were built (until then a worker hasn't loaded its renderer; before, the higher
-  of both), then 1.25 × the recent peak of a worker's live heap and WASM memory plus 32 MB for its
-  thread and what V8 keeps beside the heap, at least 64 MB – about 75–135 MB per worker for
-  20k–100k posts (a worker measured 35–80 MB of heap there, and added about 90 MB of RSS at 100k;
-  the governor settled at 86–134 MB). On Bun (not measured) 1.7 × the peak plus 64 MB, never less
-  than 256 MB. If the store takes fewer queries than were lowered, the workers started beyond the
-  JS count stop before they get pages, and the need is the JS one again – also when the WASM data
-  side is given up during the run. It keeps
-  a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
+  The build starts as many workers as fit, at least one. What a worker needs is about 512 MB (its
+  heap holds the nodes and caches its page queries read; a custom store that is not shared between
+  threads: about 1.25 × the main thread's heap plus 256 MB). The workers' reports only raise it, to
+  1.25 × a worker's live heap.
+  It keeps a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
   compresses or swaps out idle memory, other programs drop caches). So while the build could use
@@ -202,9 +194,9 @@ fills:
 - **Rendering doesn't run in the heap that holds the node data** (see above).
 
 The 8,652 pages of the API benchmark site with 400,000 more nodes that every page query sorts,
-page queries in JS and room for their slim nodes (`GOATLY_WASM_DATA=0`,
-`GOATLY_SLIM_NODES_MB=1024`: a live heap of 750–870 MB per worker), 3 workers on 4 cores, Node
-22.23 – the step "run page queries and build static HTML":
+room for the slim nodes of the page queries (`GOATLY_SLIM_NODES_MB=1024`: a live heap of
+750–870 MB per worker), 3 workers on 4 cores, Node 22.23 – the step "run page queries and build
+static HTML":
 
 | Workers' heap budget                            | Before                           | Now                  |
 | ----------------------------------------------- | -------------------------------- | -------------------- |

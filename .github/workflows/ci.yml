@@ -55,20 +55,12 @@ jobs:
           npm install --global playwright@1.63.0
           npx playwright install --with-deps chromium
           echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
-      # goatly-data.wasm (packages/goatly-wasm) is compiled by `pnpm build`: in CI it fails
-      # without Rust and the wasm32-wasip1-threads target
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/goatly-wasm/crate
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
-  # deletion of open datastore files, positional reads from worker threads, paths, the WASM build
+  # deletion of open datastore files, positional reads from worker threads, paths
   os:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -89,37 +81,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/goatly-wasm/crate
       - run: pnpm build
-      # the crate's native tests (its positional reads differ per platform: see src/io.rs), before
-      # the vitest suite so a failure there still shows the crate result
-      - run: cargo test --locked
-        working-directory: packages/goatly-wasm/crate
       - run: pnpm test
-
-  # the Rust side of the page queries (packages/goatly-wasm/crate): formatting and its
-  # native parity tests (the JS parity and e2e tests run with the WASM module in the jobs above)
-  rust:
-    name: Rust (goatly-data)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/goatly-wasm/crate
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/goatly-wasm/crate
-      - run: cargo fmt --check
-      - run: cargo test --locked
 
   bun:
     name: Bun (${{ matrix.name }})
@@ -129,8 +92,7 @@ jobs:
       matrix:
         include:
           - { name: Linux, os: ubuntu-latest }
-          # Bun on Windows: its own fs layer (a libuv fork), JavaScriptCore's shared WASM
-          # memory and threads for the page queries, worker_threads
+          # Bun on Windows: its own fs layer (a libuv fork), worker_threads
           - { name: Windows, os: windows-latest }
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
@@ -145,14 +107,6 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
-      # goatly-data.wasm (packages/goatly-wasm) is compiled by `pnpm build`: in CI it fails
-      # without Rust and the wasm32-wasip1-threads target
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/goatly-wasm/crate
       - run: pnpm build
       - name: Build the example site with Bun
         working-directory: examples/blog
@@ -194,9 +148,6 @@ jobs:
           bun --bun ../../packages/goatly/bin/goatly.js build --verbose | tee build.log
           grep -q "query workers: 2, heap budget 16 MB (GOATLY_WORKER_HEAP_MB)" build.log
           grep -q "dropped its caches" build.log
-      # page queries in goatly-data.wasm (query workers and the main thread) with Bun
-      - name: WASM page queries with Bun
-        run: pnpm vitest run packages/goatly/test/wasm-data.e2e.test.ts -t Bun
       - name: info with Bun
         run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)

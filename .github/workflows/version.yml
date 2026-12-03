@@ -23,7 +23,7 @@ on:
         type: string
         required: false
       only:
-        description: Only these packages, comma-separated (empty for all; goatly and @goatly/wasm move together)
+        description: Only these packages, comma-separated (empty for all)
         type: string
         required: false
       preid:

@@ -190,7 +190,7 @@ const QUERY_CONCURRENCY = 8
  * A query worker with this much heap in use (MB) renders its pages in a thread of its own
  * (render-thread.ts), which holds the SSR bundle and one batch of pages. Rendering is mostly
  * garbage – parsed results, elements, HTML – and what collecting it costs depends on the heap it
- * is collected in: next to the node data of page queries that ran in JS (slim nodes, views,
+ * is collected in: next to the node data the page queries read (slim nodes, views,
  * indexes), in a heap of 750 MB, rendering took 2.5 ms a page instead of 2.0 ms in a thread of its
  * own. That thread costs about 55 MB, and handing it the results a little time: with a heap of
  * 220 MB it was the slower way (2.4 instead of 2.1 ms a page).

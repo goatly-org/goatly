@@ -47,11 +47,6 @@ function prepare(query: string, schema: GraphQLSchema) {
   return entry
 }
 
-/** the parsed and validated document of a query (cached, as runGraphQL uses it) */
-export function preparedDocument(query: string, schema: GraphQLSchema = getSchema()) {
-  return prepare(query, schema)
-}
-
 export interface QueryResult {
   data?: Record<string, any> | null
   errors?: readonly GraphQLError[]

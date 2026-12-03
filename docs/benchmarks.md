@@ -279,9 +279,10 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 
 The chart in the [README](../README.md): a fresh `npm install` into an empty project (`npm init -y`)
 on 29 November 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.1.1.
-goatly 0.1.1 is not on npm yet: it and `@goatly/wasm` were built and packed from this repository
-(`pnpm build`, then `pnpm pack` in `packages/goatly-wasm` and `packages/goatly`). Both installs
-include `react@18` and `react-dom@18`:
+goatly 0.1.1 is not on npm yet: it was built and packed from this repository (`pnpm build`, then
+`pnpm pack` in `packages/goatly-wasm` and `packages/goatly`), together with `@goatly/wasm`, the
+WebAssembly side of the page queries goatly depended on then; goatly no longer has that package,
+and the numbers below include it. Both installs include `react@18` and `react-dom@18`:
 
 |                                            |                                                       Gatsby 5.16.1 |       goatly 0.1.1 |
 | ------------------------------------------ | ------------------------------------------------------------------: | -----------------: |
@@ -305,10 +306,11 @@ include `react@18` and `react-dom@18`:
   npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
   ```
 
-  and, with goatly's two tarballs (or `goatly` from npm once 0.1.1 is published):
+  and, with goatly's tarball (`pnpm pack` in `packages/goatly`, or `goatly` from npm once 0.1.1 is
+  published; the numbers above also include the `goatly-wasm-0.1.1.tgz` of that time):
 
   ```bash
-  npm init -y && npm install ./goatly-wasm-0.1.1.tgz ./goatly-0.1.1.tgz react@18 react-dom@18 && npm audit
+  npm init -y && npm install ./goatly-0.1.1.tgz react@18 react-dom@18 && npm audit
   ```
 
   The package count is npm's `added … packages`, the sizes are `du -sb --apparent-size node_modules`

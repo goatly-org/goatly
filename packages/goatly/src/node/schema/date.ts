@@ -367,9 +367,6 @@ function resolveLocale(locale: string | undefined): string {
   return name
 }
 
-/** the dayjs locale `@dateformat` formats with for a `locale` argument (English: "en") */
-export const dateFormatLocale = (locale: string | undefined) => resolveLocale(locale)
-
 export interface DateFormatArgs {
   formatString?: string
   fromNow?: boolean
