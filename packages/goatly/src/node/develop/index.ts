@@ -345,6 +345,10 @@ export async function develop(options: DevelopOptions) {
     if (devSSR) {
       try {
         const mod = await ssrRunner.import(ssrEntry)
+        // load the page component (renderPage would load it lazily) so that its CSS imports are
+        // in the module graph before collectCss looks: otherwise the first render of a page has
+        // none of its CSS, and the page shows unstyled until the client bundle has loaded
+        await mod.components[pageData.componentChunkName]?.()
         const rendered = await mod.renderPage({
           pagePath: page.path,
           url: url.split("?")[0],

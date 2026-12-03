@@ -610,6 +610,16 @@ describe("e2e: Redact", () => {
       expect(html).toContain('window.__comment="<!-- c -->"')
     })
 
+    it("server-renders the CSS of a page on its first request (no flash of unstyled content)", async () => {
+      // (no other test requests this page: its component is not loaded yet)
+      const { head } = split(await (await fetch(`${base}/page-css/`)).text())
+      expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*page-css\.css">[^<]*rgb\(1, 2, 3\)/)
+      expect(head).toMatch(
+        /<style[^>]* data-vite-dev-id="[^"]*page-css\.module\.css">[^<]*rgb\(9, 8, 7\)/,
+      )
+      expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*global\.css">/)
+    })
+
     it("redirects to the trailingSlash form of existing pages, keeping the query", async () => {
       const get = (p: string) => fetch(`${base}${p}`, { redirect: "manual" })
       const about = await get("/about?x=1")
