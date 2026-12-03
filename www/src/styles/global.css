@@ -1,0 +1,175 @@
+/* brand colours, see assets/brand/README.md */
+:root {
+  --charcoal: #1e2227;
+  --shadow: #2e333a;
+  --cream: #f3ede2;
+  --hat: #ffb800;
+  --hat-shade: #e59e00;
+  --horn: #c9b79c;
+
+  --bg: var(--cream);
+  --fg: var(--charcoal);
+  --muted: #5a5f66;
+  --card: #fbf8f2;
+  --line: #e2d6c3;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--charcoal);
+    --fg: var(--cream);
+    --muted: var(--horn);
+    --card: var(--shadow);
+    --line: #3b4048;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    17px/1.6 system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+#___gatsby > div {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-color: var(--hat);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.25rem 0;
+}
+
+.bar img {
+  display: block;
+}
+
+.hero {
+  padding: 4rem 0 3rem;
+  max-width: 44rem;
+}
+
+.goat {
+  display: block;
+  margin-bottom: 1.5rem;
+}
+
+h1 {
+  font-size: clamp(2.25rem, 6vw, 3.5rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  margin: 0 0 1.25rem;
+}
+
+h1 span {
+  background: linear-gradient(transparent 62%, var(--hat) 62%);
+  padding: 0 0.1em;
+}
+
+.lede {
+  font-size: 1.2rem;
+  color: var(--muted);
+  margin: 0 0 2rem;
+}
+
+pre {
+  margin: 0 0 2rem;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  background: var(--charcoal);
+  color: var(--cream);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  font-size: 0.95rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+  margin: 0;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.75rem 1.4rem;
+  border-radius: 999px;
+  background: var(--hat);
+  color: var(--charcoal);
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: inset 0 -3px 0 var(--hat-shade);
+}
+
+.button:hover {
+  background: var(--hat-shade);
+}
+
+.points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1.25rem;
+  padding: 1rem 0 2rem;
+}
+
+.points article {
+  padding: 1.5rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.points h2 {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 0.5rem;
+}
+
+.points p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.note {
+  color: var(--muted);
+  font-size: 0.95rem;
+  margin: 0 0 3rem;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  padding: 1.5rem 0 2.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  h1 span {
+    background: linear-gradient(transparent 62%, var(--hat-shade) 62%);
+  }
+}
