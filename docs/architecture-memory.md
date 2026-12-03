@@ -125,6 +125,28 @@ flowchart LR
 - Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
+- Production builds bundle in a child process (Node and Bun). Vite and Rolldown allocate their native
+  memory with mimalloc, which keeps it after the build. Measured on macOS, that was about 750–850 MB
+  of a site with 2,200 pages, about 40% of the build's peak. On Linux, the benchmark with 2,200 posts
+  peaked lower with the child:
+  - Node: the main process at 600 instead of 740 MB.
+  - Bun: the main process at 680 instead of 835 MB, the whole process tree at 670–715 instead of
+    810–850 MB.
+
+  The child gives the memory back when it exits.
+  - The main process runs onCreateWebpackConfig and onCreateBabelConfig one stage after the other
+    (plugins may use what they set up in onPreInit). It sends their results to the child, with the
+    pages, components and static query results. Babel settings that hold code make the child run
+    onCreateBabelConfig itself.
+  - The child loads the config and plugins and runs onPluginInit, like a query worker. Before and
+    after onPluginInit, it applies the plain data of the main process's plugin options (e.g. what
+    onPreBootstrap computed) in place.
+  - The child runs onCreateViteConfig and the builds, because Vite configs and plugins are code and
+    can't be sent. It has no nodes. Its plugin cache writes are logged under the main process's run.
+
+  The cost is that the HTML waits 0.5–1 s longer for the bundles, because the child loads the config
+  and plugins again. The total build time stayed the same.
+
 - Until the bundles are built, query workers only run page queries (pages whose query result is
   still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
   quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
