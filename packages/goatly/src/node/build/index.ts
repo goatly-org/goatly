@@ -77,13 +77,6 @@ import {
 } from "../utils/memory"
 import type { Page } from "../types"
 import {
-  indexQueries,
-  prepareMainThreadWasm,
-  prepareWorkerWasm,
-  resetWasmMismatches,
-  type WasmPageResult,
-} from "../wasm-data/host"
-import {
   guardText,
   pipelinedRenderStart,
   pageDataText,
@@ -291,8 +284,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     : ""
   const base = `${pagePrefix}/`
   const buildState = openBuildState(program.cacheDir)
-  // (verify mode: the mismatches of this build only – each run of WASM page queries appends)
-  resetWasmMismatches(program.cacheDir)
   const previous = buildState.readHtml()
   // Like Gatsby, the HTML state is trusted as the record of the files written: whether they still
   // exist in public/ is not checked (two stats a page). Not when public/ was missing or empty,
@@ -605,42 +596,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       let startedWorkers = 0
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-        // the WASM data side for the pages to query (its store, of the nodes persisted for this
-        // run, is built while the workers start)
-        const wasm = await prepareWorkerWasm({
-          ds,
-          schema: getSchema(),
-          queryTexts,
-          componentQueries: workerQueries,
-          components: work.flatMap((item) =>
-            item.resultHash === undefined ? [item.page.componentPath] : [],
-          ),
-          cacheDir: program.cacheDir,
-        })
-        // what a worker needs: less when every query of the run goes to WASM (the nodes are in its
-        // shared store, not in the workers' heaps) – a run that starts more workers then
-        const queriesInWasm = () =>
-          !!wasm &&
-          !!ds.sharedAcrossThreads &&
-          work.every(
-            (item) => item.resultHash !== undefined || wasm.covers(item.page.componentPath),
-          )
-        const inWasm = queriesInWasm()
-        // the count by the JS path's need (a later run: as many as the memory free now allows – at
-        // least one)
-        adaptive?.queriesInWasm(false)
-        const jsCount = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
-        // in WASM as many as fit by its need – before the store took the plans (see build below)
-        adaptive?.queriesInWasm(inWasm)
-        const count =
-          adaptive && inWasm ? Math.max(jsCount, adaptive.countNow(!!startedWorkers)) : jsCount
-        if (count > jsCount)
-          reporter.verbose(
-            `query workers: the page queries run in WASM – ${count} to start (of at most ${workerCount})`,
-          )
+        // (a later run: as many as the memory free now allows – at least one)
+        const count = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
-        // (the host's segment files and shared memory are closed also when starting the workers fails)
         try {
           const queryWorkers: QueryWorkers = (started = createQueryWorkers(
             count,
@@ -659,29 +618,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               heap: workerPlan.heap,
               minFreeMb: workerPlan.perWorkerMb,
               adaptive: adaptive?.pool,
-              wasm: wasm && {
-                options: () => wasm.workerOptions(),
-                stop: (o) => wasm.stopWorker(o),
-                exited: (o) => wasm.workerExited(o),
-              },
             },
           ))
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
-          // (synchronous: the workers get their first pages once it is sealed – the store may take
-          // fewer queries than were lowered: then workers need what they need in JS, and those
-          // started for WASM's need beyond the JS path's count stop before they get pages; so does
-          // the need when the data side is given up during the run)
-          wasm?.build()
-          const stillInWasm = queriesInWasm()
-          adaptive?.queriesInWasm(stillInWasm)
-          if (!stillInWasm && count > jsCount) {
-            queryWorkers.trim(jsCount)
-            reporter.verbose(
-              `query workers: the store took fewer page queries than were lowered – ${queryWorkers.size} to start`,
-            )
-          }
-          wasm?.onGiveUp(() => adaptive?.queriesInWasm(false))
           startedWorkers ||= queryWorkers.size
           result = await queryWorkers.run(work, renderJob, {
             onQueried: (n) => {
@@ -693,10 +633,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           })
         } finally {
           await started?.close()
-          wasm?.close()
         }
-        // (its line in the log; verify mode: the mismatches)
-        wasm?.finish()
         return result
       }
       let res = await runWorkers(items, sitePageNodes)
@@ -804,42 +741,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     const progress = reporter.createProgress("run page queries", queryPages.length)
     progress.start()
     const results = new Map<string, string>()
-    // the WASM data side (wasm-data/host.ts): the pages whose queries it runs, a batch per call,
-    // before the others run in JS (its store holds the nodes as they are now)
-    const wasm = await prepareMainThreadWasm({
-      ds,
-      schema: getSchema(),
-      componentQueries,
-      components: [
-        ...queryPages.map((page) => page.componentPath),
-        ...renderPages.flatMap((page) => (queriedLater.has(page.path) ? [page.componentPath] : [])),
-      ],
-      cacheDir: program.cacheDir,
-    })
-    const wasmResults = wasm?.run(queryPages) ?? new Map<string, WasmPageResult>()
-    /** the pages WASM ran (or fell back on) above */
-    const triedInWasm = wasm && new Set(queryPages.map((page) => page.path))
     const runPageQuery = async (page: Page) => {
       const query = componentQueries[page.componentPath]
-      // (a page queried later, or whose cached result is gone: a batch of its own)
-      let wasmResult = wasmResults.get(page.path)
-      if (wasmResult) wasmResults.delete(page.path)
-      else if (wasm && query && !triedInWasm!.has(page.path))
-        wasmResult = wasm.run([page]).get(page.path)
-      if (wasmResult && wasm!.mode !== "verify") {
-        recordQuery([page.path, hashString(wasmResult.resultJson), wasmResult.n, wasmResult.c])
-        return wasmResult.resultJson
-      }
       const deps = new QueryDependencies()
       let data: unknown
-      let errors = 0
       if (query) {
         const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
           // (only serialized)
           plainObjects: true,
         })
         if (res.errors?.length) {
-          errors = res.errors.length
           reportQueryErrors([
             { pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") },
           ])
@@ -848,8 +759,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
       const resultJson = JSON.stringify({ data, pageContext: page.context })
       const { n, c } = serializeDependencies(deps, nodeTypeOf)
-      // (verify mode: the JS result is the one used)
-      if (wasmResult) wasm!.compare(page, wasmResult, { resultJson, n, c, errors })
       recordQuery([page.path, hashString(resultJson), n, c])
       return resultJson
     }
@@ -978,8 +887,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     renderProgress.end()
     timings.render = (parallel ? timings.render! : 0) + performance.now() - tRender
-    // (its line in the log; verify mode: the mismatches)
-    wasm?.finish()
     segments.until("render")
     // (the HTML's own time is not measured here: in the main thread and render workers)
     addPageDataStats(work.pageData, pageDataStats)
@@ -1139,4 +1046,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     timings,
     breakdown: segments.totals(),
   }
+}
+
+/** each query text once, and each component's index in them */
+function indexQueries(componentQueries: Record<string, string>) {
+  const queryTexts: string[] = []
+  const indexes = new Map<string, number>()
+  const components: Record<string, number> = {}
+  for (const [componentPath, query] of Object.entries(componentQueries)) {
+    let index = indexes.get(query)
+    if (index === undefined) indexes.set(query, (index = queryTexts.push(query) - 1))
+    components[componentPath] = index
+  }
+  return { queryTexts, components }
 }

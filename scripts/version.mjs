@@ -11,9 +11,9 @@
 // 0.1.2-beta.0 → 0.1.2-beta.1 (--preid names the identifier, beta by default; another one starts
 // over at .0).
 //
-// Every public package moves, or those --only names. goatly depends on @goatly/wasm at its exact
-// version, so naming one of them moves both. goatly's version is also written to GOATLY_VERSION
-// (packages/goatly/src/node/bootstrap.ts) and GENERATOR (packages/goatly/src/node/build/index.ts).
+// Every public package moves, or those --only names. goatly's version is also written to
+// GOATLY_VERSION (packages/goatly/src/node/bootstrap.ts) and GENERATOR
+// (packages/goatly/src/node/build/index.ts).
 //
 // In GitHub Actions it writes to the step's outputs: `title` (the commit message and pull request
 // title, chore(release): ...), `branch` (release/...) and `body` (a Markdown list of the changes).
@@ -23,8 +23,6 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
 const root = path.join(import.meta.dirname, "..")
-// packages that move together: goatly depends on @goatly/wasm at its exact version (workspace:*)
-const lockstep = [["goatly", "@goatly/wasm"]]
 // where goatly's version is in its source, besides its package.json
 const goatlyVersionFiles = [
   {
@@ -163,9 +161,6 @@ function main(argv) {
         )
       }
     }
-    for (const group of lockstep) {
-      if (group.some((name) => names.has(name))) for (const name of group) names.add(name)
-    }
     selected = all.filter((p) => names.has(p.name))
   }
 
@@ -178,13 +173,6 @@ function main(argv) {
     }))
   } catch (error) {
     usage(error.message)
-  }
-  // the lockstep packages have to end up at one version (they are released together)
-  for (const group of lockstep) {
-    const versions = new Set(changes.filter((c) => group.includes(c.name)).map((c) => c.to))
-    if (versions.size > 1) {
-      usage(`${group.join(" and ")} move together, but would get ${[...versions].join(" and ")}`)
-    }
   }
 
   const writes = []
