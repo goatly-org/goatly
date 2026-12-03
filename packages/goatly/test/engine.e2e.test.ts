@@ -170,7 +170,11 @@ function publicFiles(dir: string): Map<string, string> {
       const rel = path.relative(root, file)
       if (entry.isDirectory()) {
         if (rel !== "assets") walk(file)
-      } else files.set(rel, fs.readFileSync(file, "utf8"))
+      } else {
+        // (the reference build is another goatly version: its generator tag says so)
+        const text = fs.readFileSync(file, "utf8")
+        files.set(rel, text.replace(/content="goatly [^"]*"/g, 'content="goatly"'))
+      }
     }
   }
   walk(root)

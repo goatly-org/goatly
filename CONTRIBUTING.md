@@ -50,10 +50,24 @@ trusted publishing); the first release is `0.1.1`.
 
 ### Releases
 
-1. In a pull request, set the new `version` in the `package.json` of each package to release.
-   `goatly` depends on `@goatly/wasm` at its exact version (`workspace:*`, which packing turns into
-   that version), so the two move together. goatly's version is also in `GOATLY_VERSION`
+1. Run the [Version workflow](.github/workflows/version.yml) from the Actions tab, on the default
+   branch: pick the bump (`patch`, `minor`, `major` or `prerelease`) or type an exact version, and
+   optionally the packages (all by default). It opens a pull request `chore(release): <version>`
+   that sets the new `version` in each package's `package.json`, and goatly's in `GOATLY_VERSION`
    (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
+   `goatly` depends on `@goatly/wasm` at its exact version (`workspace:*`, which packing turns into
+   that version), so the two move together. Its description lists the other files that mention the
+   old version (install instructions in the READMEs): update those that should name the new one on
+   its branch, then merge it. GitHub starts no workflows for a pull request the workflow opened; the
+   Publish workflow runs CI. The same script runs locally, with Node only:
+
+   ```bash
+   node scripts/version.mjs patch --dry-run                   # what it would change
+   node scripts/version.mjs minor --only @goatly/redact       # one package
+   node scripts/version.mjs prerelease --preid rc             # 0.1.1 → 0.1.2-rc.0 → 0.1.2-rc.1
+   node scripts/version.mjs 1.0.0                             # an exact version
+   ```
+
 2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
    "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages
    with Rust (the published `@goatly/wasm` ships `dist/goatly-engine.wasm`, so people who install

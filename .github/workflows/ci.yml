@@ -84,9 +84,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # (the reference builds its data module for wasm32-wasip1-threads)
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/goatly-wasm/crate

@@ -1,6 +1,6 @@
 {
   "name": "@goatly/wasm",
-  "version": "0.2.0",
+  "version": "0.1.2",
   "description": "goatly's GraphQL engine in Rust/WebAssembly: goatly-engine.wasm (executes every query: fields, fragments, errors, the node query engine, with calls into JS for JS resolvers) and its loader",
   "license": "MIT",
   "repository": {
