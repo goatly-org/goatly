@@ -4,10 +4,14 @@ on:
   push:
     branches: [develop]
   pull_request:
-  # run by hand (Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch> -f macos=true)
-  # to add the macOS leg, which push and pull_request runs skip
+  # run by hand (Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch> -f windows=true
+  # -f macos=true) to add the Windows and macOS legs, which push and pull_request runs skip
   workflow_dispatch:
     inputs:
+      windows:
+        description: Also run the build and tests (Node and Bun) on Windows
+        type: boolean
+        default: true
       macos:
         description: Also run the build and tests on macOS
         type: boolean
@@ -66,16 +70,17 @@ jobs:
       - run: pnpm test
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
-  # deletion of open datastore files, positional reads from worker threads, paths. macOS only
-  # runs when the workflow is started by hand with the macos input (inputs.macos is empty on
-  # push and pull_request).
+  # deletion of open datastore files, positional reads from worker threads, paths. Each only
+  # runs when the workflow is started by hand with its input (inputs.windows and inputs.macos
+  # are empty on push and pull_request, so the job is skipped there).
   os:
     name: ${{ matrix.os == 'macos-latest' && 'macOS' || 'Windows' }}
+    if: inputs.windows || inputs.macos
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.macos && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
+        os: ${{ fromJSON(inputs.windows && inputs.macos && '["windows-latest", "macos-latest"]' || inputs.windows && '["windows-latest"]' || '["macos-latest"]') }}
     steps:
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.
@@ -96,10 +101,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: starsling-ubuntu-26.04 }
-          # Bun on Windows: its own fs layer (a libuv fork), worker_threads
-          - { name: Windows, os: windows-latest }
+        # Linux always; Windows (Bun's own fs layer, a libuv fork, and worker_threads) only when
+        # the workflow is started by hand with the windows input
+        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"windows-latest"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
       run:
