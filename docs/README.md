@@ -33,6 +33,9 @@ Decisions:
   and the alternatives that were measured.
 - [Incremental queries on referenced content](decisions-incremental-queries.md): the query engine
   changes the large benchmark profile led to.
+- [One query engine, in JS](decisions-query-engine.md): why the Rust/WebAssembly side of the page
+  queries was removed instead of extended to every query, with the measurements of the three
+  options.
 
 Experiments:
 
