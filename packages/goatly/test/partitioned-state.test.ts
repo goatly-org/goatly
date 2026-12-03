@@ -16,6 +16,7 @@ import {
   writePartitions,
 } from "../src/node/build/partitioned-state"
 import { openBuildState } from "../src/node/build/state"
+import { TEMP_MODULE } from "../src/node/loader/import-module"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-partitioned-state-"))
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -492,7 +493,10 @@ describe("e2e: build state", () => {
     fs.cpSync(fixture, site, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (src) => ![".cache", "public"].includes(path.relative(fixture, src)),
+      // (not the temp modules goatly writes next to gatsby-config while kitchen-sink.e2e.test.ts
+      // runs it in the fixture: one removed between the listing and the copy fails cpSync)
+      filter: (src) =>
+        ![".cache", "public"].includes(path.relative(fixture, src)) && !TEMP_MODULE.test(src),
     })
     buildSite()
   })

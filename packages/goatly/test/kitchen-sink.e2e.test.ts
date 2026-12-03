@@ -574,6 +574,13 @@ describe("e2e: kitchen sink in develop", () => {
     expect(pageData.result.data.product.priceLabel).toBe("$10")
   })
 
+  it("server-renders the CSS of a page on its first request (no flash of unstyled content)", async () => {
+    // (the first request of /scripts in develop: the browser test below loads it later)
+    const html = await (await fetch(`http://localhost:${port}/scripts`)).text()
+    const head = html.slice(0, html.indexOf("</head>"))
+    expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*scripts\.css">[^<]*rgb\(7, 8, 9\)/)
+  })
+
   it("serves files in public/, also ones written while it runs (not HTML or page-data)", async () => {
     const get = (p: string, accept = "*/*") =>
       fetch(`http://localhost:${port}${p}`, { headers: { accept } })
