@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events"
+import { performance } from "node:perf_hooks"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /**
@@ -6,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
  * governor's decisions (retire, stop, start, budgets) come from a script or at random, the workers
  * answer, run out of memory or crash at random. Every page must end up exactly once – built, left
  * to the main thread or deferred –, the run must settle without a tick holding it, and no message
- * may reach a stopped or finished worker.
+ * may reach a stopped or finished worker. Also: which worker gets pages before the bundles exist,
+ * by what it tells of its heap and of the results it keeps, and what the pool tells the governor
+ * and the user of the workers.
  */
 
 class FakeWorker extends EventEmitter {
@@ -19,6 +22,12 @@ class FakeWorker extends EventEmitter {
   isReady = false
   /** id of the message not answered yet */
   inflight: number | undefined
+  /**
+   * told with every reply: the results it keeps for rendering (bytes, as it estimates them), and
+   * the share of its heap in use
+   */
+  bufferedBytes = 0
+  heapRatio = 0.1
   workerId: number
   constructor(
     public file: string,
@@ -59,6 +68,9 @@ vi.mock("../src/node/reporter", async (orig) => {
 
 const { createQueryWorkers } = await import("../src/node/build/query-workers")
 const { WorkerControl } = await import("../src/node/build/memory-governor")
+const { reporter } = await import("../src/node/reporter")
+
+const MB = 1024 * 1024
 
 const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
 /** the workers that answered a page's query batch, by page path */
@@ -81,8 +93,8 @@ function answer(w: FakeWorker, deferred: Set<string> = new Set()) {
     id: msg.id,
     buffered: false,
     bytes: 0,
-    bufferedBytes: 0,
-    heapRatio: 0.1,
+    bufferedBytes: w.bufferedBytes,
+    heapRatio: w.heapRatio,
     timings: { query: span(), render: span() },
     queries: [] as any[],
     queryErrors: [],
@@ -159,6 +171,31 @@ const pilotOf = (work: any[], componentQueries: Record<string, number>) => {
   return paths
 }
 const paths = (msg: any): string[] => msg.items.map((it: any) => it.page.path)
+/**
+ * what a worker tells in its control word (MB): its heap in use, that heap as last collected
+ * (`live`) and how much of it was not results kept for rendering then (`own`: all of it, unless
+ * given), its engine's memory and what the type the engine loads right now will still take
+ */
+const tells = (
+  w: FakeWorker,
+  told: { heap?: number; live?: number; own?: number; engine?: number; ahead?: number },
+) => {
+  const ctl = new Int32Array(w.opts.workerData.control)
+  const { heap, live, own = live, engine, ahead } = told
+  if (heap !== undefined) Atomics.store(ctl, WorkerControl.HEAP, heap)
+  if (live !== undefined) Atomics.store(ctl, WorkerControl.LIVE, live)
+  if (own !== undefined) Atomics.store(ctl, WorkerControl.OWN, own)
+  if (engine !== undefined) Atomics.store(ctl, WorkerControl.ENGINE, engine)
+  if (ahead !== undefined) Atomics.store(ctl, WorkerControl.AHEAD, ahead)
+}
+/** the heap budget (MB) the pool wrote into a worker's control word */
+const budgetOf = (w: FakeWorker) =>
+  Atomics.load(new Int32Array(w.opts.workerData.control), WorkerControl.BUDGET)
+/** the pages a worker was sent and has not answered (0: it waits, or was asked something else) */
+const pagesInFlight = (w: FakeWorker): number =>
+  w.inflight !== undefined && w.last.type === "query" ? w.last.items.length : 0
+/** the requests to collect its garbage a worker was sent */
+const collects = (w: FakeWorker) => w.sent.filter((msg) => msg.check)
 const flush = () => new Promise((r) => setImmediate(r))
 const progress = { onQueried() {}, onRendered() {} }
 
@@ -193,7 +230,10 @@ beforeEach(() => {
   answerers.clear()
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe("adaptive pool lifecycle", () => {
   it("a retiring worker that dies while saving its caches: the main thread builds the rest at once", async () => {
@@ -328,6 +368,39 @@ describe("adaptive pool lifecycle", () => {
     expect(FakeWorker.violations).toEqual([])
   })
 
+  it("there are at most 50 pilot pages: the first pages of further page queries go out like any other page", async () => {
+    const inputs: any[] = []
+    // 60 templates with a page query each
+    const queries = Object.fromEntries(Array.from({ length: 60 }, (_, t) => [`t${t}`, t]))
+    const qw = createQueryWorkers(2, { directory: "/x", componentQueries: queries } as any, {
+      heap,
+      adaptive: pool((input) => (inputs.push(input), noDecision())),
+    })
+    const work = templated(180, 60)
+    const pilot = pilotOf(work, queries)
+    expect(pilot).toEqual(Array.from({ length: 50 }, (_, i) => `/p${i}/`))
+    const run = track(qw.run(work, new Promise(() => {}), progress))
+    const [a, b] = FakeWorker.all
+    await flush()
+    ready(a!)
+    ready(b!)
+    // the first worker's batches – of 10 pages, then of the 40 left (a batch holds up to 50) –
+    // are the pilot pages; the other worker starts with the first pages of the ten page queries
+    // beyond them
+    expect(paths(a!.last)).toEqual(pilot.slice(0, 10))
+    expect(paths(b!.last)).toEqual(Array.from({ length: 10 }, (_, i) => `/p${i + 50}/`))
+    answer(a!)
+    expect(paths(a!.last)).toEqual(pilot.slice(10))
+    vi.advanceTimersByTime(250)
+    expect(inputs.at(-1).sampled).toBe(false)
+    // (answered: that is the measurement – it does not wait for those ten)
+    answer(a!)
+    vi.advanceTimersByTime(250)
+    expect(inputs.at(-1).sampled).toBe(true)
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
   it("the worker with the pilot pages stops: the run measures nothing, and builds every page", async () => {
     const inputs: any[] = []
     const qw = createQueryWorkers(2, { directory: "/x", componentQueries } as any, {
@@ -381,7 +454,206 @@ describe("adaptive pool lifecycle", () => {
     expect(run.settled).toBe(false)
   })
 
-  it("before the bundles exist: a budget the worker's own heap fills keeps no pages from it, a full buffer does", async () => {
+  it("before the bundles exist: a worker gets the pages that fit into the buffer's quarter of its budget – none once its results fill it, and no request to collect", async () => {
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // a budget of 1024 MB: 256 MB of it are the buffer's. (The heap is not what keeps pages from
+    // this worker: 500 MB in use, 150 MB as last collected – 60% of the budget are 614 MB.)
+    expect(budgetOf(a!)).toBe(1024)
+    tells(a!, { heap: 500, live: 150 })
+    ready(a!)
+    expect(pagesInFlight(a!)).toBe(10)
+    // 20,000 bytes short of the 256 MB: 20 pages, by the 1000 bytes a page its first reply told
+    a!.bufferedBytes = 256 * MB - 20_000
+    answer(a!)
+    expect(pagesInFlight(a!)).toBe(20)
+    // (a byte short of them: a page)
+    a!.bufferedBytes = 256 * MB - 1
+    answer(a!)
+    expect(pagesInFlight(a!)).toBe(1)
+    a!.bufferedBytes = 256 * MB
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    // it waits for the bundles, not for its heap – a collection frees no results: none is asked
+    // for, also not when the heap reads full as well (900 MB)
+    vi.advanceTimersByTime(1000)
+    tells(a!, { heap: 900, live: 150 })
+    vi.advanceTimersByTime(1000)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toEqual([])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: a worker waits once its heap holds a quarter of its budget on top of its own heap – and 60% of the budget at least", async () => {
+    const qw = createQueryWorkers(2, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    const run = track(qw.run(pages(1300), new Promise(() => {}), progress))
+    const [a, b] = FakeWorker.all
+    await flush()
+    // budgets of 1024 MB. a's own heap nearly fills its: 780 MB as last collected. With 800 MB
+    // in use it gets pages: its heap is its own, not buffered results – a quarter of the budget
+    // is the buffer's (256 MB on top of the 780 MB)
+    expect(budgetOf(a!)).toBe(1024)
+    tells(a!, { heap: 800, live: 780 })
+    tells(b!, { heap: 100, live: 90 })
+    ready(a!)
+    ready(b!)
+    expect(pagesInFlight(a!)).toBe(10)
+    tells(a!, { heap: 1030, live: 780 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // 1040 MB: that is more than its heap and the buffer's share – it waits for the bundles.
+    // (It is asked to collect its garbage, once: nothing else collects it while it waits.)
+    tells(a!, { heap: 1040, live: 780 })
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    // (garbage it was, collected later: with what is left it gets pages again)
+    tells(a!, { heap: 800, live: 790 })
+    vi.advanceTimersByTime(250)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // b's heap is far below its budget: by the share of the budget in use, as before (60%:
+    // 614 MB, not the 346 MB a quarter of the budget on top of its 90 MB would be)
+    tells(b!, { heap: 610, live: 90 })
+    answer(b!)
+    expect(pagesInFlight(b!)).toBeGreaterThan(0)
+    tells(b!, { heap: 620, live: 90 })
+    answer(b!)
+    expect(b!.last).toMatchObject({ type: "query", items: [], check: true })
+    answer(b!)
+    expect(b!.inflight).toBeUndefined()
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: a worker's own heap is its heap as last collected without the results it held then – results buffered since are not taken off it", async () => {
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // a budget of 1024 MB; collected before it kept any result: all 780 MB are its own, it
+    // waits from 1036 MB on
+    tells(a!, { heap: 800, live: 780 })
+    ready(a!)
+    expect(pagesInFlight(a!)).toBe(10)
+    // 200 MB of results since (the buffer's share is 256 MB): they are in the 1000 MB in use,
+    // not in the 780 MB – taken off those, it would wait from 836 MB on
+    a!.bufferedBytes = 200 * MB
+    tells(a!, { heap: 1000, live: 780 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // collected again, with these results: 980 MB, 780 MB of them its own – still from 1036 MB
+    // on (not from 1236 MB)
+    tells(a!, { heap: 1030, live: 980, own: 780 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    tells(a!, { heap: 1040, live: 980, own: 780 })
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: a heap never collected, or smaller than when it last was, is the worker's own but for its results – it gets pages until its buffer is full", async () => {
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // nothing tells how much of its 700 MB (of a budget of 1024 MB) is garbage: no page is kept
+    // from it for them, nor for 1000 MB with 100 MB of results
+    tells(a!, { heap: 700 })
+    ready(a!)
+    expect(pagesInFlight(a!)).toBe(10)
+    a!.bufferedBytes = 100 * MB
+    tells(a!, { heap: 1000 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // 900 MB, less than when it was last collected (950 MB): what it told then is not what it
+    // holds now. (To show it, 600 MB of the 950 MB were its own here – more results than it has
+    // now, which no worker tells: going by that it would wait from 856 MB on.)
+    tells(a!, { heap: 900, live: 950, own: 600 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    a!.bufferedBytes = 256 * MB
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toEqual([])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: a worker that waits for its heap is asked to collect its garbage once – again only when it got pages since", async () => {
+    // (the pool's clock, so that time passes with the ticks)
+    let now = performance.now()
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    const passes = (ms: number) => {
+      for (let t = 0; t < ms; t += 250) {
+        now += 250
+        vi.advanceTimersByTime(250)
+      }
+    }
+    const decisions: any[] = []
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => decisions.shift() ?? noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // 780 MB of its own in a budget of 1024 MB: it waits from 1036 MB on
+    tells(a!, { heap: 800, live: 780 })
+    ready(a!)
+    expect(pagesInFlight(a!)).toBe(10)
+    tells(a!, { heap: 1040, live: 780 })
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    // it had no garbage (the same 1040 MB with its answer): a second collection would find
+    // none either – nothing more is asked of it, however long it waits
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    passes(10_000)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toHaveLength(1)
+    // (nor is the governor's empty batch for an idle worker – its budget, to apply now – such a
+    // request: the worker's heap guard decides what to do for that one)
+    decisions.push(noDecision({ ping: [0] }))
+    passes(250)
+    expect(a!.last).toEqual({ type: "query", id: a!.inflight, items: [] })
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    // (V8 collects an idle heap after a while: pages again, at the next tick)
+    tells(a!, { heap: 800, live: 790 })
+    passes(250)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // full again with their results: asked again – and what that collection leaves (810 MB)
+    // has room for pages, with its answer
+    tells(a!, { heap: 1050, live: 790 })
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    expect(collects(a!)).toHaveLength(2)
+    tells(a!, { heap: 810, live: 810 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: the pilot pages go to their worker whatever its heap holds – a worker that is not theirs waits for its heap meanwhile, and theirs after them", async () => {
     const qw = createQueryWorkers(2, { directory: "/x", componentQueries } as any, {
       heap,
       adaptive: pool(() => noDecision()),
@@ -391,59 +663,246 @@ describe("adaptive pool lifecycle", () => {
     const run = track(qw.run(work, new Promise(() => {}), progress))
     const [a, b] = FakeWorker.all
     await flush()
-    /**
-     * what a worker tells of its heap (MB): in use, as last collected, and how much of that was
-     * not results it keeps for rendering
-     */
-    const tells = (w: FakeWorker, heapMb: number, liveMb: number, ownMb = liveMb) => {
-      const ctl = new Int32Array(w.opts.workerData.control)
-      Atomics.store(ctl, WorkerControl.HEAP, heapMb)
-      Atomics.store(ctl, WorkerControl.LIVE, liveMb)
-      Atomics.store(ctl, WorkerControl.OWN, ownMb)
-    }
-    // budgets of 1024 MB: a's heap reads 1100 MB (780 MB as last collected) before it ran a
-    // query. The pilot pages are its in any case: the other workers wait for their answer.
-    expect(Atomics.load(new Int32Array(a!.opts.workerData.control), WorkerControl.BUDGET)).toBe(
-      1024,
-    )
-    tells(a!, 1100, 780)
-    tells(b!, 100, 90)
+    // budgets of 1024 MB: both heaps read full before the workers ran a query – a's 1100 MB
+    // (780 MB as last collected), b's 700 MB (90 MB). The pilot pages are a's in any case: the
+    // workers the start left out wait for their answer.
+    tells(a!, { heap: 1100, live: 780 })
+    tells(b!, { heap: 700, live: 90 })
     ready(a!)
     ready(b!)
     expect(paths(a!.last)).toEqual(pilot.slice(0, 10))
-    answer(a!)
-    expect(paths(a!.last)).toEqual(pilot.slice(10))
-    // then other pages, with 800 MB in use: its heap is its own, not buffered results – a
-    // quarter of the budget is the buffer's (256 MB on top of the 780 MB)
-    tells(a!, 800, 780)
-    answer(a!)
-    expect(a!.last.items.length).toBeGreaterThan(0)
-    expect(paths(a!.last).some((path) => pilot.includes(path))).toBe(false)
-    tells(a!, 1030, 780)
-    answer(a!)
-    expect(a!.last.items.length).toBeGreaterThan(0)
-    // 1040 MB: that is more than its heap and the buffer's share – it waits for the bundles.
-    // (It is asked to collect its garbage, once: nothing else collects it while it waits.)
-    tells(a!, 1040, 780)
-    answer(a!)
-    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
-    answer(a!)
-    expect(a!.inflight).toBeUndefined()
-    // (garbage it was: with what is left it gets pages again)
-    tells(a!, 800, 790)
-    vi.advanceTimersByTime(250)
-    expect(a!.last.items.length).toBeGreaterThan(0)
-    // a heap far below its budget: by the share of the budget in use, as before (60%)
-    tells(b!, 610, 90)
-    answer(b!)
-    expect(b!.last.items.length).toBeGreaterThan(0)
-    tells(b!, 620, 90)
-    answer(b!)
+    // (b is not their worker: no pages for it while the last pilot page waits – it is asked to
+    // collect, like any worker that waits for its heap)
     expect(b!.last).toMatchObject({ type: "query", items: [], check: true })
     answer(b!)
     expect(b!.inflight).toBeUndefined()
+    answer(a!)
+    expect(paths(a!.last)).toEqual(pilot.slice(10))
+    // the pilot pages are answered: now a waits for its heap like any worker
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    // then other pages, with 800 MB in use: its heap is its own, not buffered results
+    tells(a!, { heap: 800, live: 780 })
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    expect(paths(a!.last).some((path) => pilot.includes(path))).toBe(false)
+    expect(b!.inflight).toBeUndefined()
     expect(run.settled).toBe(false)
     expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("before the bundles exist: the budget a worker's results are measured against is the one the governor gave it last", async () => {
+    const decisions: any[] = []
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => decisions.shift() ?? noDecision()),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // 128 MB of results: half the buffer's quarter of its 1024 MB. (Its heap keeps no pages from
+    // it with either budget: 250 MB in use, 100 MB as last collected.)
+    tells(a!, { heap: 250, live: 100 })
+    ready(a!)
+    a!.bufferedBytes = 128 * MB
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // the governor halves the budget: of 512 MB they are the whole quarter
+    decisions.push(noDecision({ budgets: new Map([[0, 512]]) }))
+    vi.advanceTimersByTime(250)
+    expect(budgetOf(a!)).toBe(512)
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toEqual([])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("once the bundles exist a worker renders what it kept, then gets pages whatever its heap holds", async () => {
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool(() => noDecision()),
+    })
+    let resolveJob!: (j: any) => void
+    const run = track(qw.run(pages(300), new Promise((r) => (resolveJob = r)), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // it waits with a full buffer (256 MB of a budget of 1024 MB) and a heap that reads full,
+    // too: 900 MB, 150 MB as last collected
+    tells(a!, { heap: 500, live: 150 })
+    ready(a!)
+    a!.bufferedBytes = 256 * MB
+    tells(a!, { heap: 900, live: 150 })
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    resolveJob({})
+    await flush()
+    expect(a!.last.type).toBe("render")
+    answer(a!)
+    expect(a!.last).toMatchObject({ type: "flush", paths: paths(a!.sent[0]) })
+    // (rendered, its results are gone; the heap still reads 900 MB – but a page's results now
+    // stay only until the page is rendered: nothing waits for the heap any more)
+    a!.bufferedBytes = 0
+    answer(a!)
+    expect(pagesInFlight(a!)).toBe(50)
+    expect(collects(a!)).toEqual([])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("an answered request to collect is no answered query batch: the governor sees a worker that answered none, and the run has measured nothing", async () => {
+    const inputs: any[] = []
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool((input) => (inputs.push(input), noDecision())),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    // its heap reads full before it ran a query (700 MB of a budget of 1024 MB, 120 MB as last
+    // collected): the first thing it is sent is the request to collect
+    tells(a!, { heap: 700, live: 120 })
+    ready(a!)
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
+    answer(a!)
+    vi.advanceTimersByTime(250)
+    expect(inputs.at(-1)).toMatchObject({
+      sampled: false,
+      pending: 300,
+      queriedPerSec: 0,
+      workers: [{ answered: false }],
+    })
+    // (garbage it was: the pages it gets then are a batch, and without a page query to run the
+    // measurement)
+    tells(a!, { heap: 300, live: 120 })
+    vi.advanceTimersByTime(250)
+    expect(pagesInFlight(a!)).toBe(10)
+    answer(a!)
+    vi.advanceTimersByTime(250)
+    expect(inputs.at(-1)).toMatchObject({ sampled: true, workers: [{ answered: true }] })
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("the governor sees what a worker tells of its heap, its engine and its buffered results, and what heap and budget it had when its batch was sent", async () => {
+    const inputs: any[] = []
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive: pool((input) => (inputs.push(input), noDecision())),
+    })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    /** the worker as the governor sees it at the next tick */
+    const seen = () => {
+      vi.advanceTimersByTime(250)
+      return inputs.at(-1).workers[0]
+    }
+    expect(seen()).toMatchObject({ id: 0, starting: true, budgetMb: 1024, capMb: 1024 })
+    // its first queries: the engine loads a type – 640 MB so far, about 200 MB to come
+    ready(a!)
+    tells(a!, { heap: 300, live: 120, engine: 640, ahead: 200 })
+    expect(seen()).toMatchObject({
+      starting: false,
+      heapMb: 300,
+      liveMb: 120,
+      engineMb: 640,
+      aheadMb: 200,
+      bufferedMb: 0,
+      unit: "query",
+    })
+    // loaded – and 64 MB of results kept for rendering, as its reply says. Its next batch is sent
+    // with 400 MB in use and a budget of 1024 MB (by them the governor tells whether a batch is
+    // what filled a heap)
+    tells(a!, { heap: 400, engine: 840, ahead: 0 })
+    a!.bufferedBytes = 64 * MB
+    answer(a!)
+    expect(seen()).toMatchObject({
+      heapMb: 400,
+      liveMb: 120,
+      engineMb: 840,
+      aheadMb: 0,
+      bufferedMb: 64,
+      unitHeapMb: 400,
+      unitBudgetMb: 1024,
+    })
+    // a heap smaller than when it was last collected, or never collected: all of it may be live
+    tells(a!, { heap: 100 })
+    expect(seen()).toMatchObject({ heapMb: 100, liveMb: 100, unitHeapMb: 400 })
+    tells(a!, { heap: 300, live: 0 })
+    expect(seen()).toMatchObject({ heapMb: 300, liveMb: 300, unitHeapMb: 400 })
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("workers started together get the budget of a pool with the workers there will be – without one that retires", async () => {
+    const inputs: any[] = []
+    const decisions: any[] = []
+    const adaptive = pool((input) => (inputs.push(input), decisions.shift() ?? noDecision()))
+    // (the governor's share of the free memory: here 1200 MB among the workers it is asked for)
+    const initialBudget = vi.fn((_sample: unknown, workers: number) => 1200 / workers)
+    adaptive.governor.initialBudget = initialBudget
+    const qw = createQueryWorkers(2, { directory: "/x", componentQueries: {} } as any, {
+      heap,
+      adaptive,
+    })
+    const run = track(qw.run(pages(600), new Promise(() => {}), progress))
+    const [a, b] = FakeWorker.all
+    await flush()
+    ready(a!)
+    ready(b!)
+    // a retires – it still has its first batch to answer and to render – then two workers
+    // start: with b that is 3 workers, each asked for with that count, the most a worker may
+    // get (1024 MB) and that the bundles do not exist
+    decisions.push(noDecision({ retire: [0] }), noDecision({ spawn: 2 }))
+    vi.advanceTimersByTime(500)
+    expect(FakeWorker.all).toHaveLength(4)
+    expect(a!.terminated).toBe(false)
+    // (what the governor saw when it decided the start: a as a worker that retires)
+    expect(inputs.at(-1).workers).toMatchObject([
+      { id: 0, retiring: true },
+      { id: 1, retiring: false },
+    ])
+    expect(initialBudget.mock.calls.map(([, ...rest]) => rest)).toEqual([
+      [3, 1024, false],
+      [3, 1024, false],
+    ])
+    expect(FakeWorker.all.slice(2).map(budgetOf)).toEqual([400, 400])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
+  })
+
+  it("the warning for a stopped worker says what takes the memory: the nodes the workers load right now, else that it is nearly exhausted", async () => {
+    const warn = vi.spyOn(reporter, "warn")
+    /** the warnings of a run whose first worker is stopped – with its first 10 pages – by `shed` */
+    const stopped = async (availMb: number, shed: object) => {
+      FakeWorker.all.length = 0
+      warn.mockClear()
+      const decisions: any[] = []
+      const adaptive = pool(() => decisions.shift() ?? noDecision())
+      adaptive.sample = () => ({ availMb, ownMb: 500, limitMb: 16000, ageMs: 0 })
+      const qw = createQueryWorkers(2, { directory: "/x", componentQueries: {} } as any, {
+        heap,
+        adaptive,
+      })
+      track(qw.run(pages(100), new Promise(() => {}), progress))
+      const [a, b] = FakeWorker.all
+      await flush()
+      ready(a!)
+      ready(b!)
+      decisions.push(noDecision({ zone: "red", shed: { id: 0, own: false, ...shed } }))
+      vi.advanceTimersByTime(250)
+      expect(a!.terminated).toBe(true)
+      await qw.close()
+      return warn.mock.calls.map(([text]) => text)
+    }
+    // (memory is still free then – but not for what the engines are about to take)
+    expect(await stopped(1500, { loadingMb: 1200 })).toEqual([
+      "The nodes the query workers load right now would leave too little memory free (1.5 GB free, about 1.2 GB still to load): stopped a query worker – its 10 page(s) are built again.",
+    ])
+    expect(await stopped(300, {})).toEqual([
+      "Memory is nearly exhausted (300 MB free): stopped a query worker – its 10 page(s) are built again.",
+    ])
   })
 
   it("a retiring worker with results to render drops its engine once; one that has its engine is kept working", async () => {
@@ -630,5 +1089,28 @@ describe("adaptive pool lifecycle", () => {
       if (vi.getTimerCount() !== 0) problems.push(`seed ${seed}: ${vi.getTimerCount()} timers left`)
     }
     expect(problems.slice(0, 20)).toEqual([])
+  })
+})
+
+// (for contrast: what the adaptive pool does not go by, and does not do)
+describe("fixed pool", () => {
+  it("before the bundles exist: a worker waits once its reply tells 60% of its heap in use, and is not asked to collect", async () => {
+    const qw = createQueryWorkers(1, { directory: "/x", componentQueries: {} } as any, { heap })
+    const run = track(qw.run(pages(300), new Promise(() => {}), progress))
+    const [a] = FakeWorker.all
+    await flush()
+    ready(a!)
+    expect(pagesInFlight(a!)).toBe(10)
+    a!.heapRatio = 0.59
+    answer(a!)
+    expect(pagesInFlight(a!)).toBeGreaterThan(0)
+    // (no control word: its heap is what its last reply told, as a share of its limit of
+    // 2048 MB – and nothing is asked of a worker that waits for it)
+    a!.heapRatio = 0.6
+    answer(a!)
+    expect(a!.inflight).toBeUndefined()
+    expect(collects(a!)).toEqual([])
+    expect(run.settled).toBe(false)
+    expect(FakeWorker.violations).toEqual([])
   })
 })

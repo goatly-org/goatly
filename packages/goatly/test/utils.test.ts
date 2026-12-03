@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -28,6 +28,7 @@ import {
   heapRatio,
   heapReleaseAt,
   heapText,
+  heapUsedMb,
   maxOldSpaceSizeArg,
   nodeDefaultHeapMb,
   outOfMemoryHint,
@@ -36,6 +37,8 @@ import {
   planRenderWorkers,
   planWorkerHeap,
   releaseDropsEngine,
+  releaseForHeap,
+  type ReleaseRule,
   threadCpuMs,
   totalMemoryMb,
   userHeapLimit,
@@ -550,7 +553,8 @@ describe("planQueryWorkers", () => {
     })
     expect(copy).toMatchObject({ count: 2, engineMb: 1139, needMb: 5145, perWorkerMb: 5273 })
     // an engine that held more nodes than the store counts now (deleted since): nothing is taken
-    // off what it held
+    // off what it held – 1.5 × 48 MB, not 1.5 × (48 MB − 91,300 nodes × 1.5 KB), which is less
+    // than no engine at all (−128 MB)
     const held = planQueryWorkers({
       ...machine,
       wanted: 3,
@@ -559,7 +563,7 @@ describe("planQueryWorkers", () => {
       availableMb: 13107,
       limitMb: 16384,
       nodes: 8700,
-      engine: { memoryMb: 48, nodes: 9000 },
+      engine: { memoryMb: 48, nodes: 100000 },
     })
     expect(held.engineMb).toBe(72)
   })
@@ -806,6 +810,31 @@ describe("worker heap budgets on Bun", () => {
     expect(heapRatio(1e9, "node", usage(1e6, 1e6))).toBeLessThan(1)
     // (1 MB: any thread uses more)
     expect(heapRatio(1, "node", usage(1e6, 1e6))).toBeGreaterThan(1)
+  })
+
+  it("tells a worker's heap without its engine's memory, never less than the heap's own blocks", () => {
+    // (heapUsedMb reads the process itself: the worker above, with an engine of 600 MB)
+    const usage = vi.spyOn(process, "memoryUsage").mockReturnValue({
+      rss: 2000 * MB,
+      heapTotal: 150 * MB,
+      heapUsed: 1400 * MB,
+      external: 0,
+      arrayBuffers: 0,
+    })
+    try {
+      // what the worker tells the pool as its heap: 1,400 MB less the engine's 600 MB twice –
+      // told with them, the pool ran 1 worker where 3 fit
+      expect(heapUsedMb("bun", 600 * MB)).toBe(200)
+      // (no engine: all of it is the heap's)
+      expect(heapUsedMb("bun")).toBe(1400)
+      // an engine that Bun has not counted twice yet (700 MB twice would leave no heap at all):
+      // the heap's blocks are the least it holds
+      expect(heapUsedMb("bun", 700 * MB)).toBe(150)
+      // (Node: V8's used heap, which counts none of the engine – nothing is taken off)
+      expect(heapUsedMb("node", 600 * MB)).toBeGreaterThan(0)
+    } finally {
+      usage.mockRestore()
+    }
   })
 
   it("drops a Bun worker's caches when its heap stays above 70% of the budget", () => {
@@ -1207,6 +1236,36 @@ describe("query workers' heap guard", () => {
 
 describe("a query worker's engine", () => {
   const MB = 1024 * 1024
+  const GB = 1024 * MB
+  /** what the size check does after batches that leave the engine at these `sizes` (GiB): dropped? */
+  const run = (sizes: number[]) => {
+    const check = createEngineSizeGuard(3 * GB)
+    return sizes.map((size) => check(size * GB, () => true))
+  }
+  /**
+   * a release of the worker's heap guard by `rule` for an engine that holds `handles` JS values:
+   * whether it tells that the engine was dropped, and what it called (by name: their order is no
+   * rule). `inUse`: a query runs, the engine can't be dropped
+   */
+  const release = (rule: ReleaseRule, handles: number, runtime: "node" | "bun", inUse = false) => {
+    const calls: string[] = []
+    const dropped = releaseForHeap(
+      rule,
+      {
+        handles,
+        // (like the worker's: the bytes that are back, 0 when it could not)
+        dropEngine: () => {
+          calls.push("dropEngine")
+          return inUse ? 0 : 64 * MB
+        },
+        clearEngineCaches: () => calls.push("clearEngineCaches"),
+        releaseCaches: () => calls.push("releaseCaches"),
+        trimStore: () => calls.push("trimStore"),
+      },
+      runtime,
+    )
+    return { dropped, calls: calls.sort() }
+  }
 
   it("projects what a load will still take without the memory's last step: it grows in steps", () => {
     /** an engine's memory that grows like its allocator's: by a sixteenth, at least 1 MiB */
@@ -1251,11 +1310,6 @@ describe("a query worker's engine", () => {
   })
 
   it("is dropped for its size at 3 GiB – not again after every batch when one batch fills it", () => {
-    const GB = 1024 * MB
-    const run = (sizes: number[]) => {
-      const check = createEngineSizeGuard(3 * GB)
-      return sizes.map((size) => check(size * GB, () => true))
-    }
     // types pile up over the batches: dropped at 3 GiB, and at 3 GiB again
     expect(run([1, 2, 3.1, 0.5, 1.5, 3, 0.4])).toEqual([
       false,
@@ -1278,7 +1332,8 @@ describe("a query worker's engine", () => {
       false,
       false,
     ])
-    // a batch that needs less afterwards: 3 GiB again
+    // a batch that needs less afterwards (1 GiB): the mark comes down from 3.6 GiB again – an
+    // engine of 3.1 GiB is dropped (how far down it comes: see the next test)
     expect(run([3.2, 3.2, 3.7, 1, 3.1])).toEqual([true, false, true, false, true])
     // batches that only render in between (no engine: its size is 0) tell nothing
     expect(run([3.2, 0, 0, 3.2, 0, 3.2, 3.6])).toEqual([
@@ -1296,6 +1351,18 @@ describe("a query worker's engine", () => {
     expect(check(3.1 * GB, () => true)).toBe(true)
   })
 
+  it("is never dropped below 3 GiB: after a drop the mark is halfway to 4 GiB only where that is more", () => {
+    // 0.5 GiB loaded again after a drop: halfway to 4 GiB is 2.25 GiB – an engine of 2.5 and of
+    // 2.9 GiB stays, it has room for a batch yet
+    expect(run([3.1, 0.5, 2.5, 2.9, 3])).toEqual([true, false, false, false, true])
+    // the same after a drop at a mark that had moved up (3.6 GiB): with 1 GiB loaded again it is
+    // back at 3 GiB, not at 2.5 GiB
+    expect(run([3.2, 3.2, 3.7, 1, 2.8, 3])).toEqual([true, false, true, false, false, true])
+    // (2.5 GiB loaded again: halfway is 3.25 GiB – the mark moves up for an engine that one batch
+    // fills to more than 2 GiB, not only from 3 GiB on)
+    expect(run([3.1, 2.5, 3.1, 3.2, 3.25])).toEqual([true, false, false, false, true])
+  })
+
   it("is dropped with a release only where the heap itself runs out, never for a budget", () => {
     expect(releaseDropsEngine("budget", 5000, "node")).toBe(false)
     expect(releaseDropsEngine("limit", 999, "node")).toBe(false)
@@ -1304,6 +1371,46 @@ describe("a query worker's engine", () => {
     expect(releaseDropsEngine("limit", 5000, "bun")).toBe(false)
     expect(releaseDropsEngine("always", 0, "node")).toBe(true)
     expect(releaseDropsEngine("always", 0, "bun")).toBe(true)
+  })
+
+  it("is not even asked for by a release for a budget, whatever it holds: the caches and the store go", () => {
+    // (its nodes are not in the heap, and the next query would load them again: workers that
+    // dropped it for their budgets took 28.6 s for a step of 16.2 s)
+    for (const runtime of ["node", "bun"] as const)
+      for (const handles of [0, 999, 1000, 5000, 1e6])
+        expect(release("budget", handles, runtime)).toEqual({
+          dropped: false,
+          calls: ["releaseCaches", "trimStore"],
+        })
+  })
+
+  it("is dropped by a release at the heap limit from 1000 JS values on (Node), and by the test mode's", () => {
+    // (the caches and the store are released with or without it)
+    const kept = { dropped: false, calls: ["releaseCaches", "trimStore"] }
+    const gone = { dropped: true, calls: ["dropEngine", "releaseCaches", "trimStore"] }
+    expect(release("limit", 999, "node")).toEqual(kept)
+    expect(release("limit", 1000, "node")).toEqual(gone)
+    // (Bun's "limit" is its budget: a thread has no heap limit there)
+    expect(release("limit", 5000, "bun")).toEqual(kept)
+    // GOATLY_HEAP_GUARD=always drops everything, on either runtime
+    expect(release("always", 0, "node")).toEqual(gone)
+    expect(release("always", 0, "bun")).toEqual(gone)
+  })
+
+  it("counts as dropped only when it could be: the test mode clears the caches of one in use instead", () => {
+    const asked = ["dropEngine", "releaseCaches", "trimStore"]
+    // at the heap limit an engine in use stays as it is – and the worker counts no drop
+    expect(release("limit", 1000, "node", true)).toEqual({ dropped: false, calls: asked })
+    // the test mode drops everything: of an engine in use its caches at least
+    expect(release("always", 0, "node", true)).toEqual({
+      dropped: false,
+      calls: ["clearEngineCaches", ...asked],
+    })
+    // (for a budget it is not touched, in use or not)
+    expect(release("budget", 5000, "node", true)).toEqual({
+      dropped: false,
+      calls: ["releaseCaches", "trimStore"],
+    })
   })
 })
 
