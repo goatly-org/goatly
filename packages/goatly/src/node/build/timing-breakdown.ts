@@ -30,8 +30,6 @@ export const BUILD_SEGMENTS = [
   { key: "pageQueries", label: "run page queries" },
   { key: "bundle", label: "wait for JavaScript bundles" },
   { key: "render", label: "build static HTML" },
-  // (written between the pages, by the threads that render them: a share of the HTML's time)
-  { key: "pageData", label: "write page-data.json" },
   { key: "postBuild", label: "onPostBuild" },
   { key: "finalize", label: "save caches and state" },
 ] as const
@@ -39,11 +37,26 @@ export const BUILD_SEGMENTS = [
 export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]
 
 /**
+ * Segments shown as one row of the breakdown (in the place of the first one): the page queries and
+ * the HTML – with the page-data.json files, written between the pages – run together in the query
+ * workers, so their times are not apart on the timeline. The row's time is the time either of them
+ * ran.
+ */
+export const COMBINED_SEGMENTS = [
+  {
+    key: "queriesAndRender",
+    label: "run page queries and build static HTML",
+    of: ["pageQueries", "render"] as BuildSegment[],
+  },
+] as const
+
+export type CombinedSegment = (typeof COMBINED_SEGMENTS)[number]["key"]
+
+/**
  * Splits the build's wall-clock time into the predefined segments: each `until()` attributes the
  * time since the previous checkpoint to a segment, so the segments cover the whole build. A
- * segment that began earlier, alongside the previous ones, passes `from`. Work that ran
- * interleaved with another segment's (page-data.json files between the pages' HTML) gets its share
- * of that time with `share()`; `note()` adds a note to a segment's row (e.g. its CPU time).
+ * segment that began earlier, alongside the previous ones, passes `from`. `note()` adds a note to
+ * a row of the breakdown (e.g. CPU times).
  */
 export class SegmentClock {
   private last: number
@@ -52,9 +65,7 @@ export class SegmentClock {
   private readonly spans = Object.fromEntries(
     BUILD_SEGMENTS.map((s) => [s.key, []]),
   ) as unknown as Record<BuildSegment, Array<[number, number]>>
-  /** time (ms) moved between segments by share(), on top of their spans */
-  private readonly moved: Partial<Record<BuildSegment, number>> = {}
-  private readonly notes: Partial<Record<BuildSegment, string>> = {}
+  private readonly notes: Partial<Record<BuildSegment | CombinedSegment, string>> = {}
 
   constructor(start = performance.now()) {
     this.start = this.last = start
@@ -69,30 +80,6 @@ export class SegmentClock {
     const begin = from === undefined ? this.last : Math.min(this.last, Math.max(this.start, from))
     this.last = end
     if (end <= begin) return
-    this.addSpan(segment, begin, end)
-  }
-
-  /**
-   * `ms` of `from`'s time between `start` and `end` (on the clock of until()) belong to `to`: work
-   * that ran interleaved with `from`'s in that time. `to` is drawn over that time, with `ms` as its
-   * time; `from` keeps the rest.
-   */
-  share(from: BuildSegment, to: BuildSegment, ms: number, start: number, end: number) {
-    const begin = Math.max(this.start, start)
-    if (end <= begin) return
-    const window = end - begin
-    const moved = Math.min(window, Math.max(0, ms))
-    this.addSpan(to, begin, end)
-    this.moved[to] = (this.moved[to] ?? 0) + moved - window
-    this.moved[from] = (this.moved[from] ?? 0) - moved
-  }
-
-  /** a note shown after the segment's bar (replaces an earlier one) */
-  note(segment: BuildSegment, text: string) {
-    this.notes[segment] = text
-  }
-
-  private addSpan(segment: BuildSegment, begin: number, end: number) {
     const spans = this.spans[segment]
     const previous = spans.at(-1)
     const span: [number, number] = [begin - this.start, end - this.start]
@@ -101,30 +88,55 @@ export class SegmentClock {
     else spans.push(span)
   }
 
+  /** a note shown after the row's bar (replaces an earlier one) */
+  note(row: BuildSegment | CombinedSegment, text: string) {
+    this.notes[row] = text
+  }
+
   /** milliseconds per segment (segments that ran at the same time both count that time) */
   totals(): Record<BuildSegment, number> {
     return Object.fromEntries(
-      BUILD_SEGMENTS.map((s) => [
-        s.key,
-        Math.max(
-          0,
-          this.spans[s.key].reduce((ms, [a, b]) => ms + b - a, 0) + (this.moved[s.key] ?? 0),
-        ),
-      ]),
+      BUILD_SEGMENTS.map((s) => [s.key, spanMs(this.spans[s.key])]),
     ) as Record<BuildSegment, number>
   }
 
-  /** all predefined segments (also the empty ones), in order, with when they ran */
+  /**
+   * the rows of the breakdown: all predefined segments (also the empty ones), in order, with when
+   * they ran – those of COMBINED_SEGMENTS as one row
+   */
   segments(): TimingSegment[] {
-    const totals = this.totals()
-    return BUILD_SEGMENTS.map((s) => ({
-      key: s.key,
-      label: s.label,
-      ms: totals[s.key],
-      spans: this.spans[s.key].map(([a, b]): [number, number] => [a, b]),
-      ...(this.notes[s.key] ? { note: this.notes[s.key] } : {}),
-    }))
+    const rows: TimingSegment[] = []
+    const note = (key: BuildSegment | CombinedSegment) =>
+      this.notes[key] ? { note: this.notes[key] } : {}
+    for (const s of BUILD_SEGMENTS) {
+      const combined = COMBINED_SEGMENTS.find((c) => c.of.includes(s.key))
+      if (combined && combined.of[0] !== s.key) continue
+      const spans = combined
+        ? union(combined.of.flatMap((key) => this.spans[key]))
+        : this.spans[s.key].map(([a, b]): [number, number] => [a, b])
+      rows.push({
+        key: combined?.key ?? s.key,
+        label: combined?.label ?? s.label,
+        ms: spanMs(spans),
+        spans,
+        ...note(combined?.key ?? s.key),
+      })
+    }
+    return rows
   }
+}
+
+const spanMs = (spans: Array<[number, number]>) => spans.reduce((ms, [a, b]) => ms + b - a, 0)
+
+/** the time covered by any of the spans, as spans that don't overlap (in order) */
+function union(spans: Array<[number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const previous = out.at(-1)
+    if (previous && previous[1] >= a) previous[1] = Math.max(previous[1], b)
+    else out.push([a, b])
+  }
+  return out
 }
 
 /** garbage collection shows in a part's status from this share of the workers' busy time (and 1 s) */
@@ -290,7 +302,26 @@ export function pageDataText(stats: PageDataStats): string {
   return `page-data.json ${seconds(stats.ms)}${cpu}`
 }
 
-/** "busy 23.851s, CPU 21.048s": the threads' busy time for a segment of the build's breakdown */
-export function busyNote(ms: number, cpuMs: number | undefined): string {
-  return `busy ${seconds(ms)}${cpuMs === undefined ? "" : `, CPU ${seconds(cpuMs)}`}`
+/**
+ * "CPU: queries 16.822s, HTML 2.443s, page-data.json 0.066s" – the threads' CPU time for each kind
+ * of work of the combined row of the build's breakdown (without CPU times per thread, e.g. on Bun:
+ * their busy times, "busy: …"). Empty when there was none.
+ */
+export function workNote(work: {
+  query?: WorkSpan
+  render?: WorkSpan
+  /** the page-data.json files of `render` (its HTML's own time is without them) */
+  renderPageData?: PageDataStats
+  /** all page-data.json files */
+  pageData?: PageDataStats
+}): string {
+  const html = work.render && htmlSpan(work.render, work.renderPageData)
+  const parts: Array<[string, { ms: number; cpuMs?: number }]> = []
+  if (work.query?.ms) parts.push(["queries", work.query])
+  if (html?.ms) parts.push(["HTML", html])
+  if (work.pageData?.files) parts.push(["page-data.json", work.pageData])
+  if (!parts.length) return ""
+  const cpu = parts.every(([, p]) => p.cpuMs !== undefined)
+  const text = parts.map(([name, p]) => `${name} ${seconds(cpu ? p.cpuMs! : p.ms)}`).join(", ")
+  return `${cpu ? "CPU" : "busy"}: ${text}`
 }

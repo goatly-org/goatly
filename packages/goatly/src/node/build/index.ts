@@ -35,6 +35,7 @@ import {
 import {
   addPageDataStats,
   emptyPageDataStats,
+  type PageDataStats,
   type RendererOptions,
   type RenderTask,
 } from "./render-worker"
@@ -48,7 +49,7 @@ import {
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
-import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
+import type { QueryRecord, WorkerRenderJob, WorkItem, WorkSpan } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
   applyNodeChanges,
@@ -85,11 +86,10 @@ import {
 import {
   guardText,
   pipelinedRenderStart,
-  busyNote,
-  htmlSpan,
   pageDataText,
   pipelineParts,
   SegmentClock,
+  workNote,
   type BuildSegment,
 } from "./timing-breakdown"
 import {
@@ -181,8 +181,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
-  /** page-data.json files written in the build (query workers and the main thread) */
-  const pageDataTotal = emptyPageDataStats()
+  /**
+   * the page queries, HTML and page-data.json files of the build: the query workers' (busy and CPU
+   * time), and the page-data.json files of the main thread's render step, for the breakdown
+   */
+  const work: {
+    query?: WorkSpan
+    render?: WorkSpan
+    renderPageData?: PageDataStats
+    pageData: PageDataStats
+  } = { pageData: emptyPageDataStats() }
   process.env.NODE_ENV = "production"
   // (the CLI did this before anything used the thread pool; a caller of build() may still be in time)
   const threads = ioThreads(logicalCpus())
@@ -763,21 +771,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       segments.until("pageQueries", toLocal(queriesDone))
       if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
       const renderStart = pipelinedRenderStart(workerTimings)
-      const renderEnd = performance.now()
-      segments.until("render", renderEnd, renderStart && toLocal(renderStart))
-      const { query, render, pageData } = workerTimings
-      if (pageData?.files && renderStart !== undefined && render.ms > 0) {
-        // (its share of the workers' rendering time, of the time rendering took)
-        const from = toLocal(renderStart)
-        const share = Math.min(1, pageData.ms / render.ms)
-        segments.share("render", "pageData", share * (renderEnd - from), from, renderEnd)
-      }
-      addPageDataStats(pageDataTotal, pageData)
-      if (query.ms > 0) segments.note("pageQueries", busyNote(query.ms, query.cpuMs))
-      if (render.ms > 0) {
-        const html = htmlSpan(render, pageData)
-        segments.note("render", busyNote(html.ms, html.cpuMs))
-      }
+      segments.until("render", undefined, renderStart && toLocal(renderStart))
+      work.query = workerTimings.query
+      work.render = workerTimings.render
+      work.renderPageData = workerTimings.pageData
+      addPageDataStats(work.pageData, workerTimings.pageData)
       timings.queryWorkers = workerTimings.ready - start
       timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
       timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
@@ -871,8 +869,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     }
 
     const tRender = performance.now()
-    /** threads that rendered the pages (page-data.json: its share of the time, see below) */
-    let renderThreads = 1
     const renderProgress = reporter.createProgress(
       "build static HTML for pages",
       renderPages.length,
@@ -974,7 +970,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         await pool.close()
       }
       status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
-      renderThreads = pool.size
     }
     renderProgress.setStatus(
       [status, skippedHere && `${skippedHere} unchanged`, pageDataText(pageDataStats)]
@@ -985,18 +980,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     timings.render = (parallel ? timings.render! : 0) + performance.now() - tRender
     // (its line in the log; verify mode: the mismatches)
     wasm?.finish()
-    const renderEnd = performance.now()
-    segments.until("render", renderEnd)
-    if (pageDataStats.files) {
-      // (the time of the threads that wrote them, spread over the threads that rendered)
-      const ms = pageDataStats.ms / renderThreads
-      segments.share("render", "pageData", ms, tRender, renderEnd)
-      addPageDataStats(pageDataTotal, pageDataStats)
-    }
+    segments.until("render")
+    // (the HTML's own time is not measured here: in the main thread and render workers)
+    addPageDataStats(work.pageData, pageDataStats)
     panicOnQueryErrors()
   }
-  if (pageDataTotal.files)
-    segments.note("pageData", busyNote(pageDataTotal.ms, pageDataTotal.cpuMs))
+  // (with query workers: in the main thread only the page-data.json files are measured – its
+  // render step's line says that)
+  const note = work.query || work.render ? workNote(work) : ""
+  if (note) segments.note("queriesAndRender", note)
   nextState.ssrHash = setup.ssrHash
 
   if (renderErrors.length) {
