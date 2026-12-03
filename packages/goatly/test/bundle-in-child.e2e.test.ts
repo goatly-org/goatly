@@ -82,12 +82,12 @@ function createSite(): string {
   return dir
 }
 
-/** every file of a directory, by relative path */
+/** every file of a directory, by relative path (with "/" on every platform) */
 function readTree(dir: string, base = dir, out: Record<string, string> = {}) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name)
     if (entry.isDirectory()) readTree(file, base, out)
-    else out[path.relative(base, file)] = fs.readFileSync(file, "latin1")
+    else out[path.relative(base, file).split(path.sep).join("/")] = fs.readFileSync(file, "latin1")
   }
   return out
 }
