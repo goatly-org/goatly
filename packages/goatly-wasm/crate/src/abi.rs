@@ -210,6 +210,8 @@ pub extern "C" fn goatly_exec_start(tick: f64, id: u32, doc: u32, flags: u32) ->
         };
         s.execs
             .insert(id, Exec::new(id, d, sc, flags & 1 != 0, flags & 2 != 0));
+        let idle = s.store.let_go_idle();
+        s.q.forget_shared(&idle);
         true
     });
     if !ok {

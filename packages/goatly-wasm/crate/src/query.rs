@@ -920,6 +920,29 @@ impl Engine {
         program
     }
 
+    /// Drops the cached results with nodes of these shared tables (the engine lets go of them),
+    /// and the views (they may hold such nodes too).
+    pub fn forget_shared(&mut self, tables: &[Rc<crate::shared::Held>]) {
+        if tables.is_empty() {
+            return;
+        }
+        let of =
+            |n: &Node| matches!(n, Node::Shared(t, _) if tables.iter().any(|h| Rc::ptr_eq(h, t)));
+        let gone: Vec<Vec<u8>> = self
+            .results
+            .iter()
+            .filter(|(_, c)| c.nodes.iter().any(of))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in gone {
+            if let Some(c) = self.results.remove(&k) {
+                self.result_items -= c.nodes.len();
+            }
+        }
+        self.order.retain(|k| self.results.contains_key(k));
+        self.views.clear();
+    }
+
     pub fn clear(&mut self) {
         self.indexes.clear();
         self.results.clear();

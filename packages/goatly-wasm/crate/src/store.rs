@@ -44,7 +44,14 @@ pub struct Store {
     loose: crate::lru::Bounded<NodeEntry>,
     /// the types read from the shared node store (`shared.rs`): their nodes are found by id there
     shared: HashMap<Str, Rc<crate::shared::Held>>,
+    /// executions started (the clock of `let_go_idle`)
+    clock: u64,
+    /// per type read from the shared store: the clock when it was last read
+    read_at: HashMap<Str, u64>,
 }
+
+/// a shared type no execution read during this many executions is let go of (`let_go_idle`)
+const IDLE_EXECUTIONS: u64 = 1000;
 
 impl Default for Store {
     fn default() -> Self {
@@ -56,6 +63,8 @@ impl Default for Store {
             sets: HashMap::default(),
             loose: crate::lru::Bounded::new(LOOSE_BYTES),
             shared: HashMap::default(),
+            clock: 0,
+            read_at: HashMap::default(),
         }
     }
 }
@@ -320,6 +329,7 @@ impl Store {
         self.sets.clear();
         self.loose.clear();
         self.shared.clear();
+        self.read_at.clear();
         crate::val::clear_whole();
         crate::val::clear_decoded();
     }
@@ -357,6 +367,7 @@ impl Store {
 
     /// all nodes of a type, in the datastore's order
     pub fn type_nodes(&mut self, ty: &Str) -> Rc<[Node]> {
+        self.mark_read(ty);
         let stamp = self.type_stamp(ty);
         if let Some(t) = self.types.get(ty) {
             if t.stamp == stamp {
@@ -369,6 +380,7 @@ impl Store {
                     .map(|i| Node::Shared(t.clone(), i))
                     .collect();
                 self.shared.insert(ty.clone(), t);
+                self.read_at.insert(ty.clone(), self.clock);
                 self.types.insert(
                     ty.clone(),
                     TypeData {
@@ -415,6 +427,9 @@ impl Store {
     pub fn set_nodes(&mut self, types: &[Str]) -> Rc<[Node]> {
         if types.len() == 1 {
             return self.type_nodes(&types[0]);
+        }
+        for t in types {
+            self.mark_read(t);
         }
         let stamps = self.stamps(types);
         if let Some(s) = self.sets.get(types) {
@@ -483,6 +498,9 @@ impl Store {
                 .collect();
             for (t, i) in found {
                 if crate::shared::shares(self.type_stamp_of(t.table().name)) {
+                    if let Some(at) = self.read_at.get_mut(t.table().name) {
+                        *at = self.clock;
+                    }
                     return Some(Node::Shared(t, i));
                 }
             }
@@ -527,6 +545,39 @@ impl Store {
             out_len + 64,
         );
         rec
+    }
+
+    fn mark_read(&mut self, ty: &Str) {
+        if let Some(at) = self.read_at.get_mut(ty) {
+            *at = self.clock;
+        } else if self.shared.contains_key(ty) {
+            self.read_at.insert(ty.clone(), self.clock);
+        }
+    }
+
+    /// An execution starts. Every so often, the shared types no execution read during the last
+    /// `IDLE_EXECUTIONS` are dropped from the engine's lists: returned, for the query engine to
+    /// drop its cached results of their nodes – the table is freed once no engine holds it.
+    pub fn let_go_idle(&mut self) -> Vec<Rc<crate::shared::Held>> {
+        self.clock += 1;
+        if self.shared.is_empty() || self.clock % 64 != 0 {
+            return Vec::new();
+        }
+        let clock = self.clock;
+        let idle: Vec<Str> = self
+            .shared
+            .keys()
+            .filter(|t| clock - self.read_at.get(*t).copied().unwrap_or(0) > IDLE_EXECUTIONS)
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        for ty in idle {
+            self.types.remove(&ty);
+            self.read_at.remove(&ty);
+            self.sets.retain(|types, _| !types.contains(&ty));
+            out.extend(self.shared.remove(&ty));
+        }
+        out
     }
 
     pub fn node_count(&self) -> usize {

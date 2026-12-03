@@ -189,7 +189,9 @@ waits for it (`Atomics.wait`); when the loading worker is gone, a waiting one ta
 A table is freed when no engine holds it any more. An entry records which threads hold its table
 (a bit per thread slot); a thread holds it while any of its values – the type's node list, a
 cached query result – refers to one of its nodes (`shared::Held`, counted by `Rc`). An engine lets
-go when it drops its caches (the memory governor's `clearEngineCaches` under memory pressure, a
+go of a type no execution read during its last 1,000 (`Store::let_go_idle`: the type's node
+lists and the cached query results with its nodes are dropped; a later query loads it again),
+when it drops its caches (the memory governor's `clearEngineCaches` under memory pressure, a
 reset), when it is released, or when a type it changed itself replaces the shared one; a worker
 that exits lets go when another engine notices its slot is gone (`shared::sweep` on every entry
 into an engine). A freed table's pages go to the memory's free spans (`threads::give_free`),
@@ -316,9 +318,10 @@ rows ran one after the other):
   nodes, which JS encodes again for the engine.
 - The main thread's engine has its own copy of the nodes (it runs while nodes change); so has a
   query worker for a type it changed itself.
-- A shared table is freed only when every worker on the memory let go of it: a worker holds every
-  type its queries read until it drops its caches. Freed pages are reused within the memory; the
-  memory itself never shrinks while its workers run.
+- A shared table is freed only when every worker on the memory let go of it: a type idle for 1,000
+  executions in each of them, or their caches dropped. A type read again after that is loaded
+  again. Freed pages are reused within the memory; the memory itself never shrinks while its
+  workers run.
 - Asynchronous `resolveType` and `isTypeOf` (a promise) are not supported: the field errors.
 - A nullable field whose resolver fails after an error of a sibling nulled the object they are in
   is reported; graphql-js drops that error when it comes after the null. Which comes first depends
