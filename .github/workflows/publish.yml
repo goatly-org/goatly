@@ -5,12 +5,12 @@ name: Publish
 # renaming the file breaks publishing until every package's trusted publisher is recreated on
 # npmjs.com.
 #
-# Run it from the Actions tab on the default branch once a version bump is merged ("Releases" in
-# CONTRIBUTING.md). It stages every package whose version (package.json) isn't on npm yet
-# (scripts/npm-publish.mjs); a maintainer then approves the staged versions on npmjs.com with 2FA,
-# @goatly/wasm before goatly, which publishes them:
+# Run it from the Actions tab on the default branch once a version bump is merged (the Version
+# workflow, version.yml, opens its pull request; "Releases" in CONTRIBUTING.md). It stages every
+# package whose version (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer
+# then approves the staged versions on npmjs.com with 2FA, which publishes them:
 #   ci       the CI workflow on this commit (pushes to the default branch don't run it)
-#   pack     builds the packages (goatly-data.wasm too) and packs them, without the OIDC permission
+#   pack     builds the packages and packs them, without the OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
 #   tag      a git tag <name>@<version> on this commit for each version it staged
@@ -58,13 +58,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1-threads
-      # fails instead of skipping goatly-data.wasm
       - run: pnpm build
-        env:
-          GOATLY_WASM_REQUIRED: "1"
       - run: node scripts/npm-publish.mjs pack release
       - uses: actions/upload-artifact@v7
         with:

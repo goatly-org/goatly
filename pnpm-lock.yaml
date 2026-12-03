@@ -145,9 +145,6 @@ importers:
 
   packages/goatly:
     dependencies:
-      '@goatly/wasm':
-        specifier: workspace:*
-        version: link:../goatly-wasm
       '@sindresorhus/slugify':
         specifier: ^1.1.2
         version: 1.1.2
@@ -351,12 +348,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.0)
-
-  packages/goatly-wasm:
-    devDependencies:
-      tsdown:
-        specifier: ^0.23.7
-        version: 0.23.7(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs3)(typescript@6.0.3)
 
   packages/goatly/test/fixtures/contentful:
     dependencies:
@@ -1614,8 +1605,8 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
-  '@rollup/rollup-linux-x64-gnu@4.68.9':
-    resolution: {integrity: sha512-oagkVYyesngXT4SmFKcGigT1rOZm/uYYowzg7JPP2k9wngF8cw8Kaunzn+HjejJl+Ec2ZD1F68hiXw2FB4cHYA==}
+  '@rollup/rollup-linux-x64-gnu@4.69.3':
+    resolution: {integrity: sha512-uBpTadP1uQZZvVe+AV4dsTwNfs1H92Ra231OcHW2PVOYdW83PS899Wr3bXGbJO5erxWVfiZ70oPnhCPJ5utL3A==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -4986,7 +4977,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
-  '@rollup/rollup-linux-x64-gnu@4.68.9':
+  '@rollup/rollup-linux-x64-gnu@4.69.3':
     optional: true
 
   '@sideway/address@4.1.5':
@@ -5482,7 +5473,7 @@ snapshots:
       process: 0.11.10
       qs: 6.17.1
     optionalDependencies:
-      '@rollup/rollup-linux-x64-gnu': 4.68.9
+      '@rollup/rollup-linux-x64-gnu': 4.69.3
 
   contentful@11.12.10:
     dependencies:
