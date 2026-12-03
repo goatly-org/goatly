@@ -39,7 +39,7 @@ jobs:
     name: Build and pack
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -96,7 +96,7 @@ jobs:
     needs: publish
     # (also when staging some failed: tags what was staged)
     if: ${{ !cancelled() && needs.publish.outputs.released != '' }}
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     permissions:
       contents: write
     steps:

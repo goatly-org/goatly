@@ -42,7 +42,7 @@ jobs:
     name: Open the version pull request
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
