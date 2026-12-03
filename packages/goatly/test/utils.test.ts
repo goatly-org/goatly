@@ -441,6 +441,27 @@ describe("planQueryWorkers", () => {
     expect(shared.count).toBe(3)
     expect(shared.perWorkerMb).toBe(512)
     expect(shared.heap.limitMb).toBeGreaterThanOrEqual(2096)
+    // what the site's workers needed in the last build replaces the default
+    const learned = planQueryWorkers({
+      ...machine,
+      wanted: 8,
+      heapUsedMb: 3000,
+      sharedDatastore: true,
+      learnedNeedMb: 300,
+      availableMb: 3500,
+    })
+    expect(learned.perWorkerMb).toBe(300)
+    expect(learned.count).toBe(8)
+    // (not with a store every worker copies: its estimate is the data layer's size)
+    const copied = planQueryWorkers({
+      ...machine,
+      wanted: 3,
+      heapUsedMb: 3000,
+      sharedDatastore: false,
+      learnedNeedMb: 300,
+      availableMb: 10000,
+    })
+    expect(copied.perWorkerMb).toBe(copy.perWorkerMb)
   })
 
   it("takes the worker heap limit from GOATLY_WORKER_HEAP_MB", () => {

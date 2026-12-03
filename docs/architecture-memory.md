@@ -76,10 +76,13 @@ flowchart LR
   Gatsby's worker pool has one process less than its CPU count, too – with 2 CPUs that is one
   worker process there, and the main thread alone here (as on any machine with 2 CPUs).
 
-  The build starts as many workers as fit, at least one. What a worker needs is about 512 MB (its
-  heap holds the nodes and caches its page queries read; a custom store that is not shared between
-  threads: about 1.25 × the main thread's heap plus 256 MB). The workers' reports only raise it, to
-  1.25 × a worker's live heap.
+  The build starts as many workers as fit, at least one. What a worker needs depends on the site
+  (its heap holds the nodes and caches its page queries read): the build keeps 1.25 × the highest
+  live heap of a worker (at least 256 MB) in `.cache/worker-need.json`, and the next build plans
+  with that – 512 MB when there is none yet (a custom store that is not shared between threads:
+  about 1.25 × the main thread's heap plus 256 MB). Within a build the workers' reports only raise
+  it, to 1.25 × a worker's live heap. One more worker starts during the run once at least 3 s of
+  work is left (a start takes about a second).
   It keeps a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it

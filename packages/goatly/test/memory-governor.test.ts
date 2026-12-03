@@ -161,6 +161,17 @@ describe("memory governor rules", () => {
     let few = false
     for (let t = 0; t <= 10_000; t += 250) few ||= k.step(input(t, 9000, ws, { pending: 50 })).spawn
     expect(few).toBe(false)
+    // (less than 3 s of work left at the current rate: a start, about a second, doesn't pay)
+    const r = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    let short = false
+    for (let t = 0; t <= 10_000; t += 250)
+      short ||= r.step(input(t, 9000, ws, { pending: 2500, queriedPerSec: 1000 })).spawn
+    expect(short).toBe(false)
+    const l = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    let enough = false
+    for (let t = 0; t <= 10_000; t += 250)
+      enough ||= l.step(input(t, 9000, ws, { pending: 4000, queriedPerSec: 1000 })).spawn
+    expect(enough).toBe(true)
   })
 
   it("doesn't start one under memory pressure (PSI, macOS's level)", () => {
@@ -670,5 +681,28 @@ describe("memory governor: what a worker needs", () => {
     const { run } = stepped({ needMb: 512 })
     expect(run(10, 60)).toBe(512)
     expect(run(10, 600)).toBeGreaterThan(700)
+  })
+
+  it("learns what a worker of the site needs: 1.25 × the peak live size, at least the least budget", () => {
+    const { g, run } = stepped({ needMb: 512 })
+    expect(g.learnedNeedMb).toBeUndefined()
+    run(10, 240)
+    // (smoothed, so at the end of 10 s of 240 MB: 1.25 × 240 = 300)
+    expect(g.learnedNeedMb).toBe(300)
+    // a lower live size later doesn't lower it – the peak counts
+    run(10, 100)
+    expect(g.learnedNeedMb).toBe(300)
+    const small = stepped({ needMb: 512 })
+    small.run(10, 60)
+    expect(small.g.learnedNeedMb).toBe(MIN_BUDGET)
+  })
+
+  it("starts more workers with a learned prior below 512 MB", () => {
+    const sample = { availMb: 4600, ownMb: 600, limitMb: 24000, ageMs: 0 }
+    const prior = createMemoryGovernor({ runtime: "node", maxWorkers: 8, needMb: 512 })
+    const learned = createMemoryGovernor({ runtime: "node", maxWorkers: 8, needMb: 384 })
+    // (4600 − 2 × 720 − 512) / (1.25 × need)
+    expect(prior.initialCount(sample)).toBe(4)
+    expect(learned.initialCount(sample)).toBe(5)
   })
 })
