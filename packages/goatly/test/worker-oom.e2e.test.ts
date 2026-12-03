@@ -234,6 +234,10 @@ const QUERY_WORKERS = {
   GOATLY_PARALLEL_QUERY_THRESHOLD: "1",
   GOATLY_RENDER_WORKERS: "2",
 }
+// …each rendering in a thread of its own, as query workers with large heaps do (here: any) –
+// from the start, or (as when the heap grows) once the worker loaded the renderer itself
+const RENDER_THREADS = { ...QUERY_WORKERS, GOATLY_RENDER_THREAD: "on" }
+const RENDER_THREADS_LATER = { ...QUERY_WORKERS, GOATLY_RENDER_THREAD: "later" }
 // queries in the main thread, HTML in a pool of two render workers
 const RENDER_POOL = { GOATLY_PARALLEL_QUERIES: "false", GOATLY_RENDER_WORKERS: "2" }
 // a small starting heap limit for workers: running out of it costs ~300 MB, not ~2 GB
@@ -303,6 +307,52 @@ describe("worker heap limits", () => {
     expect(r.code, r.out).toBe(0)
     expect(field(read(dir, "p5/index.html"), "render-heap-limit")).toBe(workerLimitFor(700))
   })
+
+  it.each([
+    ["from the start", RENDER_THREADS],
+    ["started when the worker's heap has grown", RENDER_THREADS_LATER],
+  ])(
+    "query workers' render threads (%s) get what the worker's heap leaves of its limit",
+    (_, mode) => {
+      const r = build(dir, { ...mode, GOATLY_WORKER_HEAP_MB: "700", GOATLY_VERBOSE: "1" })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toMatch(/query worker \d renders in a thread of its own/)
+      const html = read(dir, "p5/index.html")
+      // the page was rendered in another thread than its query ran in, with a lower limit – the two
+      // heaps together stay within the worker's
+      expect(field(html, "query-heap-limit")).toBe(workerLimitFor(700))
+      expect(field(html, "render-heap-limit")).toBeLessThan(workerLimitFor(700))
+      expect(field(html, "render-heap-limit")).toBeGreaterThanOrEqual(workerLimitFor(256))
+      expectAllPages(dir)
+    },
+  )
+})
+
+describe("writing the pages on a disk that is slow to write to", () => {
+  let dir: string
+  beforeAll(() => {
+    dir = createSite()
+  })
+
+  // (GOATLY_PAGE_WRITES=overlap: the files of several pages are written at a time, as when the
+  // writer finds the disk slow)
+  it.each([
+    ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
+    ["render workers", RENDER_POOL],
+    ["the main thread", { GOATLY_RENDER_WORKERS: "1" }],
+  ])("%s write every page, and the next build finds them", (_, mode) => {
+    const env = { ...mode, GOATLY_PAGE_WRITES: "overlap" }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(0)
+    expectAllPages(dir)
+    for (const i of [1, 77, PAGES])
+      expect(
+        JSON.parse(read(dir, `page-data/p${i}/page-data.json`)).result.pageContext.i,
+        `/p${i}/`,
+      ).toBe(i)
+    expectNothingToDoNext(dir, env)
+  })
 })
 
 describe("recovering from a worker that ran out of memory", () => {
@@ -313,6 +363,11 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["while rendering in a query worker", { ...QUERY_WORKERS, HOG_RENDER: "5" }],
+    ["while rendering in a query worker's render thread", { ...RENDER_THREADS, HOG_RENDER: "5" }],
+    [
+      "while rendering in a render thread that was started later",
+      { ...RENDER_THREADS_LATER, HOG_RENDER: "5" },
+    ],
     ["while running a page query in a query worker", { ...QUERY_WORKERS, HOG_QUERY: "5" }],
     ["while rendering in a render worker", { ...RENDER_POOL, HOG_RENDER: "5", HOG_MB: "400" }],
   ])("retries the pages of a worker that ran out of memory %s", (name, mode) => {
@@ -330,6 +385,7 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])(
     "%s: retries with more memory: a page that needs more than the first limit still renders",
@@ -350,6 +406,7 @@ describe("recovering from a worker that ran out of memory", () => {
 
   it.each([
     ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
     ["render workers", RENDER_POOL],
   ])(
     "%s: fails with a clear error when the page runs out of memory on every attempt",
@@ -447,11 +504,39 @@ describe("recovering from a worker that ran out of memory", () => {
     expect(r.out).toMatch(/boom after loading/)
   })
 
-  it("query workers: every page fails when the renderer can't be loaded", () => {
-    const r = build(dir, { ...QUERY_WORKERS, FAIL_LOAD: "1" })
+  it.each([
+    ["query workers", QUERY_WORKERS],
+    ["query workers' render threads", RENDER_THREADS],
+  ])("%s: every page fails when the renderer can't be loaded", (_, mode) => {
+    const r = build(dir, { ...mode, FAIL_LOAD: "1" })
     expect(r.code, r.out).toBe(1)
     expect(r.out).toMatch(/the SSR bundle failed to load on purpose/)
     expect(r.out).toMatch(new RegExp(`Building static HTML failed for ${PAGES} page\\(s\\)`))
+  })
+
+  it("query workers' render threads: running out of memory while loading the SSR bundle costs no page a try", () => {
+    const env = {
+      ...RENDER_THREADS,
+      ...SMALL,
+      HOG_LOAD: "2",
+      HOG_LOAD_MARKER: marker(dir, "load-thread"),
+    }
+    const r = build(dir, env)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(
+      /The render thread of a query worker ran out of memory \(heap limit 256 MB\)/,
+    )
+    expect(r.out).not.toMatch(/while building/)
+    expectAllPages(dir)
+  })
+
+  it("query workers' render threads: fails (no hang) when the thread exits without an error", () => {
+    const t = Date.now()
+    const r = build(dir, { ...RENDER_THREADS, HOG_EXIT: "5" })
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/render thread exited with code 0/)
+    expect(r.out).toMatch(/\/p5\//)
+    expect(Date.now() - t).toBeLessThan(30_000)
   })
 
   it("render pool: fails (no hang) when a render worker exits without an error", () => {
