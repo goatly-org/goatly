@@ -389,10 +389,12 @@ const ENGINE_MEMORY_END = 4096 * MB
 
 /**
  * What an engine's load of a type will still take (bytes): by what the `read` of its `total` nodes
- * took so far – the engine's memory was `before` bytes when the load began and is `now`. A lower
- * bound: the memory grows in steps (ENGINE_GROWTH_MIN), and the last one may be all free. Counted,
- * the first step of an engine that holds 600 MB already – 40 MB after 2000 of 300,000 nodes – would
- * be 6 GB to come.
+ * took so far – the engine's memory was `before` bytes when the load began and is `now`. An
+ * estimate: the nodes left may be smaller or larger than those read (it is above what the load
+ * takes when a type's first nodes are its largest, and by about a tenth at the first reports of an
+ * even type). The memory's last step is left out: it grows in steps (ENGINE_GROWTH_MIN), and the
+ * last one may be all free – counted, the first step of an engine that holds 600 MB already (40 MB
+ * after 2000 of 300,000 nodes) would be 6 GB to come.
  */
 export function engineLoadAheadBytes(load: {
   before: number
@@ -410,9 +412,11 @@ export function engineLoadAheadBytes(load: {
 /**
  * When a query worker drops its engine for its size (see ENGINE_MAX_MB in query-worker.ts): from
  * `maxBytes` on, checked after every batch. Right after a drop the engine holds what one batch
- * reads (the first one that runs a query: a batch that only renders creates no engine). When that
- * alone is as much, dropping it again would only load it again: then from half of what is left to
- * the end of its memory on.
+ * reads (the first one that runs a query: a batch that only renders creates no engine). Dropping
+ * it at that size again would only load it again, so after a drop the mark is halfway between
+ * that size and the end of the memory – never below `maxBytes` (it moves for an engine that one
+ * batch fills to more than 2 GiB). The rule does not help a batch that needs more than what is
+ * left of the memory: its queries fail, as without the rule.
  *
  * Returns the check: `size` is the engine's memory now, `drop` drops it (false: it could not).
  */
@@ -495,10 +499,12 @@ export function heapRatio(
 
 /**
  * Bun's heap in use (bytes), see heapRatio. JavaScriptCore counts a WebAssembly memory in
- * `heapUsed` – twice once its buffer was read, as of its last collection (measured, Bun 1.4: a
- * memory of 500 MB reads as 1,018 MB of heap; V8 counts none of it). `wasmBytes` of such memory
- * are taken out – never below `heapTotal`, the heap's own blocks, which hold none of it (a memory
- * that grew since the last collection is not all in `heapUsed` yet).
+ * `heapUsed` – twice once its buffer was read, as of its last full collection (measured, Bun 1.4:
+ * a memory of 500 MB reads as 1,018 MB of heap; V8 counts none of it). `wasmBytes` of such memory
+ * are taken out – never below `heapTotal`, the heap's own blocks, which hold none of it. While
+ * the memory grows `heapUsed` holds anything from none of it to about three times its size: the
+ * result is then between `heapTotal` and the heap plus most of the memory's size, until the next
+ * full collection (the worker's heap check forces one where that reads as a full heap).
  */
 export function bunHeapBytes(
   usage: { heapUsed: number; heapTotal: number },
@@ -637,6 +643,31 @@ export function releaseDropsEngine(
   runtime: Runtime = RUNTIME,
 ): boolean {
   return rule === "always" || (rule === "limit" && runtime !== "bun" && handles >= ENGINE_HANDLES)
+}
+
+/**
+ * A release of a query worker's heap guard (see createHeapGuard): the caches that are only kept
+ * for reuse – and the engine where releaseDropsEngine says so (`dropEngine` returns whether it
+ * could: not while a query runs). Returns whether the engine was dropped.
+ */
+export function releaseForHeap(
+  rule: ReleaseRule,
+  worker: {
+    /** JS values held for the engine */
+    handles: number
+    dropEngine(): unknown
+    clearEngineCaches(): void
+    releaseCaches(): void
+    trimStore(): void
+  },
+  runtime: Runtime = RUNTIME,
+): boolean {
+  const dropped = releaseDropsEngine(rule, worker.handles, runtime) && !!worker.dropEngine()
+  // (the test mode drops everything: where the engine is in use, its caches at least)
+  if (!dropped && rule === "always") worker.clearEngineCaches()
+  worker.releaseCaches()
+  worker.trimStore()
+  return dropped
 }
 
 /**

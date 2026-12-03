@@ -116,13 +116,14 @@ export type QueryError = { pagePath: string; message: string }
  * it always knows which pages a worker holds – e.g. to build them again when the worker died.
  * - query: run the queries of these pages; render them when the renderer is set up, else buffer them
  *   (`release`: the worker gets no more queries – it drops its engine, whose memory is back at once
- *   instead of when the worker stops)
+ *   instead of when the worker stops; `check`, without pages: the pool holds pages back for this
+ *   worker's heap – it collects its garbage and tells what is left)
  * - render: set up the renderer (the bundles exist)
  * - flush: render these buffered pages
  * - finish: save the caches
  */
 export type ToWorker =
-  | { type: "query"; id: number; items: WorkItem[]; release?: boolean }
+  | { type: "query"; id: number; items: WorkItem[]; release?: boolean; check?: boolean }
   | { type: "render"; id: number; job: WorkerRenderJob }
   | { type: "flush"; id: number; paths: string[] }
   | { type: "finish"; id: number }
@@ -273,7 +274,7 @@ async function main(data: QueryWorkerData) {
       createHeapGuard,
       heapRatio,
       heapUsedMb,
-      releaseDropsEngine,
+      releaseForHeap,
       RUNTIME,
       threadCpuMs,
       watchGarbageCollections,
@@ -419,13 +420,27 @@ async function main(data: QueryWorkerData) {
     // of the old generation – at most that much is live, which the guard would otherwise force a
     // collection to learn
     let collectedMb: number | undefined
+    /**
+     * publishes the heap (MB) right after a collection of the old generation: at most that much is
+     * live – and how much of it is not results kept for rendering (the pool lets a worker buffer
+     * results on top of that)
+     */
+    const publishLive = (mb: number) => {
+      if (!control) return
+      Atomics.store(control, WorkerControl.LIVE, Math.round(mb))
+      Atomics.store(
+        control,
+        WorkerControl.OWN,
+        Math.max(0, Math.round(mb - bufferedBytes / 1048576)),
+      )
+    }
     const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
       work.collected(start, ms)
       if (!major) return
       collectedMb = usedMb()
       // (the adaptive pool sizes what a worker needs by its live heap: a heap far below its
       // budget is never checked by the guard, V8's own collections tell)
-      if (control) Atomics.store(control, WorkerControl.LIVE, Math.round(collectedMb))
+      publishLive(collectedMb)
     })
     /**
      * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
@@ -450,11 +465,14 @@ async function main(data: QueryWorkerData) {
       // gives it a larger one, or retires a worker)
       hold: control ? undefined : () => 1.25,
       release(rule) {
-        // (the engine: only where the heap itself runs out, see releaseDropsEngine)
-        if (releaseDropsEngine(rule, engineHandles()) && releaseEngine()) engineDrops++
-        else if (rule === "always") clearEngineCaches()
-        releaseCaches()
-        getDataStore().trimCache?.()
+        const dropped = releaseForHeap(rule, {
+          handles: engineHandles(),
+          dropEngine: releaseEngine,
+          clearEngineCaches,
+          releaseCaches,
+          trimStore: () => getDataStore().trimCache?.(),
+        })
+        if (dropped) engineDrops++
       },
     })
 
@@ -475,8 +493,7 @@ async function main(data: QueryWorkerData) {
       guard.afterBatch()
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
       // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
-      if (control && guard.checks !== checks)
-        Atomics.store(control, WorkerControl.LIVE, Math.round(usedMb()))
+      if (guard.checks !== checks) publishLive(usedMb())
       // (nothing else evicts the nodes of the types a worker's queries read)
       checkEngineSize(engineMemorySize(), dropEngine)
       publish()
@@ -665,6 +682,16 @@ async function main(data: QueryWorkerData) {
 
     async function handle(msg: ToWorker) {
       if (msg.type === "query") {
+        if (msg.check) {
+          // (a worker that waits allocates nothing, so nothing collects its garbage – and the
+          // guard's check only collects a heap that fills its budget)
+          collectGarbage(false)
+          publishLive(usedMb())
+          publish()
+          // (no pages: nothing was rendered, nothing is to be counted)
+          reply(msg.id, { buffered: true })
+          return
+        }
         if (msg.release) dropEngine()
         const out = queryOutput()
         const querying = work.begin(timings.query)
@@ -756,8 +783,14 @@ async function main(data: QueryWorkerData) {
         {
           const m = engineMemory()
           const h = (await import("node:v8")).getHeapStatistics()
+          // (Bun counts the engine's memory in these statistics, see bunHeapBytes: the heap in
+          // use as the pool counts it)
+          const heap =
+            RUNTIME === "bun"
+              ? `heap in use ${usedMb().toFixed(0)} MB`
+              : `heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`
           reporter.verbose(
-            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${engineDrops ? `, dropped ${engineDrops} time(s)` : ""}), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
+            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${engineDrops ? `, dropped ${engineDrops} time(s)` : ""}), ${heap}`,
           )
         }
         await renderThread?.close()

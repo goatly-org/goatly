@@ -61,8 +61,8 @@ flowchart LR
     and stop;
   - when memory runs out faster than that – another process takes gigabytes within seconds, or
     the types the workers' engines load right now will take it (a worker tells every 2,000 nodes
-    what its load will still take, by the nodes loaded so far and those the type has – a lower
-    bound: an engine's memory grows in steps, and the last one may still be free) –, a
+    what its load will still take, by the nodes loaded so far and those the type has – an
+    estimate, without the last step its memory grew by, which may still be free) –, a
     worker is stopped at once and its pages are built again (that is no try of theirs): one that
     has not answered a query batch yet – it holds the least work, and may still load its nodes –,
     else the one with the largest heap and engine;
@@ -73,12 +73,13 @@ flowchart LR
     the workers the start left out as soon as what a worker needs is measured (see below), as many
     at once as fit; once a worker had to stop for memory, one at a time, when memory stayed free
     for 2 s. A worker stopped soon after it started makes the next one wait longer (20 s up to
-    5 min), and the build then runs fewer workers than that start made for 2 minutes – those
-    that were left, at least those that ran before the start (twice as long after every further
-    start that ends so) – unless other processes free the memory a worker takes: a
-    machine that slows down before its free memory is used up would otherwise get the same
-    worker started and retired every few minutes. A start counts once, however many workers a
-    stall stops after it, and a later run of the same build keeps to that number.
+    5 min), and the build then runs no more workers than were left – at least those that ran
+    before the start – until 2 minutes passed without a stop (twice as long after every further
+    start that ends so, up to 32 minutes), or one more as soon as other processes free the memory
+    a worker takes: a machine that slows down before its free memory is used up would otherwise
+    get the same worker started and retired every few minutes. A start counts once, however many
+    workers a stall stops after it, and a later run of the same build keeps to that number while
+    it holds.
 
   The CPUs are those the process may run on, on Linux at most the CPU quota of its cgroups,
   rounded down (`docker run --cpus=2`, a Kubernetes CPU limit: 2 CPUs, however many cores the host
@@ -139,7 +140,8 @@ flowchart LR
   (40.8 s and 44.6 s of page queries, 2.3 GB peak).
 
 - Worker threads (query workers and render workers) get an equal share of the free memory among
-  them and the main thread as their heap limit, never less than Node's default (half the memory,
+  them and the main thread as their heap limit (query workers: of what their estimated engines
+  leave of it), never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
   limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
   `NODE_OPTIONS` or the node arguments, or `GOATLY_HEAP_LIMIT=<MB>`) applies to every worker
@@ -148,7 +150,8 @@ flowchart LR
 - Together these limits can be far more than the free memory (5 workers × 4 GB, or × the 6 GB of a
   `--max-old-space-size=6144`, on a machine with 10 GB free). They are fixed when a worker starts and
   stay its ceiling; the query workers' budgets stay below them (90%; `GOATLY_WORKER_HEAP_MB`
-  caps them, too). With a fixed pool a worker's budget is its share of the free memory at the start.
+  caps them, too). With a fixed pool a worker's budget is its share of what the estimated engines
+  leave of the free memory at the start (at least 256 MB).
   In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post large profile with
   3.2 GB of peak memory; without budgets the build ran out of memory at 4.8 GB.
 - Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
@@ -158,8 +161,9 @@ flowchart LR
   still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
   quarter of their heap budget, or until 60% of it is in use, then they wait (with a budget the
   worker's own heap nearly fills – the adaptive pool's when memory is short – until a quarter of
-  it is in use on top of that heap; the first worker's pages of every page query are never held
-  back). Their first
+  it is in use on top of that heap as it was last collected, without the results it held then;
+  before a worker of the adaptive pool waits for its heap, it collects its garbage once; the
+  first worker's pages of every page query are never held back). Their first
   query batches are small, later ones follow the size of the results, and pages are rendered in
   chunks of at most 64 pages or 8 million characters of page data.
 - A query worker whose live heap fills 70% of its budget drops its caches (plugin caches, decoded
@@ -191,9 +195,11 @@ flowchart LR
   workers that dropped theirs 9 times took 28.6 s for a step that takes 16.2 s. A worker drops
   its engine only where that helps: when it retires with results to render (the rendering doesn't
   need the nodes), when the engine reaches 3 GiB between two batches (its memory ends at 4 GiB;
-  when one batch alone fills it that far again, only once half of what was left is used – else
-  it would load the same nodes after every batch), and at the V8 heap limit when the engine holds
-  1,000 or more JS values for the heap (Node).
+  after such a drop only once it is halfway between the size the next batch loads it to and
+  4 GiB, never below 3 GiB – else an engine one batch fills that far would load the same nodes
+  after every batch), and at the V8 heap limit when the engine holds 1,000 or more JS values for
+  the heap (Node). A batch whose queries need more than what is left of the 4 GiB fails, with or
+  without that rule.
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
@@ -295,14 +301,17 @@ worker threads):
 - Worker threads get budgets instead: a query worker measures its heap against its budget, so it
   waits for the bundles and drops its caches at the same shares of it as of a heap limit on Node. The adaptive pool
   sets them as on Node, up to `GOATLY_WORKER_HEAP_MB=<MB>` or `GOATLY_HEAP_LIMIT=<MB>`
-  (else up to 4 GB); a fixed pool's budget is one of those or an equal share of the free memory.
+  (else up to 4 GB); a fixed pool's budget is one of those or an equal share of what the
+  estimated engines leave of the free memory (at least 256 MB).
   V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
   no worker runs out of memory on its own: the adaptive pool stops workers before the system has no
   memory left; when it runs out anyway, the kernel kills the whole build (or another process).
   Fewer worker threads (`renderWorkers`) need less memory.
 - A query worker's heap is measured without its engine's memory, which the pool counts beside
   (as on Node, where V8 counts none of it): JavaScriptCore counts a WebAssembly memory in the
-  heap in use – twice once its buffer was read, as of the last collection. With it, a worker
+  heap in use – twice once its buffer was read, as of the last full collection (while the memory
+  grows, anything from none of it to about three times its size: a worker's heap reads too low or
+  too high during a load, until its next heap check collects). With it, a worker
   with an engine of 642 MB read as 1.4–1.6 GB of heap, and the pool ran 1 worker in a 4.5 GB
   cgroup (13.5 s for the queries and the HTML); without it the heaps read 130–160 MB and 3
   workers run (11.6 s), as on Node.

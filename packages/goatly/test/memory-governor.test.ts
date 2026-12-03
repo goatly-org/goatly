@@ -645,7 +645,8 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     expect(r.spawns).toBeLessThanOrEqual(9)
     expect(at(3600).spawns - r.spawns).toBeLessThanOrEqual(3)
     expect(r.stalled / 4).toBeLessThan(35)
-    // …and the 3 that fit keep running: a stop takes none of those that ran before the start
+    // …and the ceiling stays at the 3 that ran before the start: each stop takes two of the
+    // four workers (half of them at a time), a third is back after the cooldown, 40 s later
     const seconds = (n: number) => r.counts.filter((c) => c >= n).length / 4
     expect(seconds(3)).toBeGreaterThan(0.8 * 900)
     expect(seconds(4)).toBeLessThan(60)
@@ -684,7 +685,7 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     expect(r.oom + r.sheds).toBe(0)
     // the same when the fifth worker had started half a minute before the stall (4 fit at the
     // start): the stall stops four workers, but it is one start that was followed by a stop –
-    // not four, each of which would halve the workers the build runs and double the wait
+    // not four, each of which would lower the ceiling to the workers left and double the wait
     for (const sampledFrom of [undefined, 3]) {
       const late = simulate({
         limit: 30000,

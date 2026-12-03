@@ -1208,7 +1208,7 @@ describe("query workers' heap guard", () => {
 describe("a query worker's engine", () => {
   const MB = 1024 * 1024
 
-  it("projects what a load will still take from below: the memory grows in steps", () => {
+  it("projects what a load will still take without the memory's last step: it grows in steps", () => {
     /** an engine's memory that grows like its allocator's: by a sixteenth, at least 1 MiB */
     const load = (startMb: number, freeMb: number, nodeKb: number, total: number) => {
       const before = startMb * MB

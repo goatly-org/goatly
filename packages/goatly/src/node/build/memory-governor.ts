@@ -49,10 +49,20 @@
  * the worker. A lower budget takes effect at the worker's next heap check, without a message.
  * ENGINE (MB) is the memory of the worker's GraphQL engine (@goatly/wasm: the nodes its queries
  * read and the engine's caches), counted beside its heap – no heap budget frees it. AHEAD (MB) is
- * what the engine will still take for the type it loads right now (0: it loads none).
+ * what the engine will still take for the type it loads right now (0: it loads none). OWN (MB) is
+ * LIVE without the results the worker kept for rendering when LIVE was written (before the
+ * bundles exist: its heap without what the pool lets it buffer).
  */
-export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4, AHEAD: 5 } as const
-export const CONTROL_SLOTS = 6
+export const WorkerControl = {
+  BUDGET: 0,
+  HEAP: 1,
+  LIVE: 2,
+  BEAT: 3,
+  ENGINE: 4,
+  AHEAD: 5,
+  OWN: 6,
+} as const
+export const CONTROL_SLOTS = 7
 
 export type Zone = "green" | "yellow" | "red"
 export type Runtime = "node" | "bun"
@@ -214,9 +224,9 @@ const COOLDOWN_MAX = 320
 const FLAP_WINDOW = 60
 const CALM = 120
 /**
- * after such a stop the build runs fewer workers than that start made, for this long (s) – twice
- * as long after every further start that ends so (at most) – unless other processes free the
- * memory of a worker
+ * after such a stop the build runs no more workers than ran before that start, for this long (s)
+ * – twice as long after every further start that ends so (at most) – unless other processes free
+ * the memory of a worker
  */
 const CEILING_HOLD = 120
 const CEILING_HOLD_MAX = 1920
@@ -352,19 +362,18 @@ export function createMemoryGovernor(options: GovernorOptions) {
    * the most workers the build runs, once a worker had to stop soon after a start: that start
    * made too many for this machine, whatever its free memory says (e.g. it slows down before the
    * memory is gone). As many as were left then – at least those that ran before the start (a
-   * stall may stop more than the start added), at most one less than it made; the capacity (MB)
-   * then, when that was, and how long it holds
+   * stall may stop more than the start added); the capacity (MB) then, how long it holds (from
+   * the last stop), and how many starts ended so
    */
   let ceiling = Infinity
   let ceilingCapacity = 0
-  let ceilingAt = -Infinity
   let ceilingHold = CEILING_HOLD
+  let startsUndone = 0
   /**
-   * the last start: the workers before it and those it added – and whether a stop was put down
-   * to it already (a start is one mistake, however many workers a stall stops after it)
+   * the last start: the workers before it – and whether a stop was put down to it already (a
+   * start is one mistake, however many workers a stall stops after it)
    */
   let spawnFrom = 0
-  let spawnAdded = 0
   let spawnJudged = true
   /** the workers' live heaps (MB, without their engines), smoothed */
   const live = new Map<number, number>()
@@ -491,9 +500,12 @@ export function createMemoryGovernor(options: GovernorOptions) {
      * how many workers to start with (0: none fits – the caller decides): those that fit into the
      * free memory now by the estimate of what one takes – by what the workers of an earlier run of
      * this build needed, when they told. The others start during the run, once they fit by what
-     * was measured
+     * was measured. Asked when a run starts: its first workers are no start of `step` – a stop in
+     * its first minute is not put down to the last start of the run before
      */
     initialCount(sample: GovernorSample, bundlesReady = false): number {
+      lastSpawn = -Infinity
+      spawnJudged = true
       const room =
         sample.availMb - 2 * reserveFor(sample.limitMb) - mainRoomMb(sample.limitMb, bundlesReady)
       const each = measuredNeed === undefined ? workerMb : measuredNeed + WORKER_BASE_MB
@@ -576,12 +588,12 @@ export function createMemoryGovernor(options: GovernorOptions) {
           cooldown = Math.min(COOLDOWN_MAX, cooldown * 2)
           if (!spawnJudged) {
             spawnJudged = true
-            if (ceiling < Infinity) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
-            ceiling = Math.max(1, spawnFrom, Math.min(left, spawnFrom + spawnAdded - 1))
+            if (startsUndone++) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
+            ceiling = Math.max(1, spawnFrom, left)
             ceilingCapacity = s.capacityMb
           }
-          ceilingAt = t
         }
+        // (also what the ceiling's hold counts from: any stop starts it again)
         lastDown = t
       }
 
@@ -721,15 +733,16 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const recentPool = Math.min(...history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p))
       const count = active.length
       const startingNow = active.filter((w) => w.starting).length
-      // (the count a start was one too many for: one more after it held, or once other processes
-      // freed what a worker takes)
+      // (the count a start was too many for ends once it held without a stop – the workers above
+      // it then start one at a time, as after any stop, and the first that has to stop soon sets
+      // it again, for twice as long – and takes one more as soon as other processes freed what a
+      // worker takes)
       if (ceiling < options.maxWorkers) {
         const takes = s.needMb + WORKER_BASE_MB
-        const freed = s.capacityMb - ceilingCapacity >= takes
-        if (freed || t - Math.max(ceilingAt, lastDown) >= ceilingHold - 1e-9) {
+        if (t - lastDown >= ceilingHold - 1e-9) ceiling = Infinity
+        else if (s.capacityMb - ceilingCapacity >= takes) {
           ceiling++
-          ceilingCapacity = freed ? ceilingCapacity + takes : s.capacityMb
-          ceilingAt = t
+          ceilingCapacity += takes
         }
       }
       const worth = (k: number) =>
@@ -767,7 +780,6 @@ export function createMemoryGovernor(options: GovernorOptions) {
           spawns += k
           lastSpawn = t
           spawnFrom = count
-          spawnAdded = k
           spawnJudged = false
           notes.push(k === 1 ? "starting a worker" : `starting ${k} workers`)
         }

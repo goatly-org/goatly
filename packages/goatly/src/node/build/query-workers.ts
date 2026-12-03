@@ -67,11 +67,11 @@ const FIRST_BATCH = 10
 const PILOT_BATCH = 50
 /**
  * Before the bundles exist a worker also gets no more pages once this share of its heap is in use
- * (measured – the buffer's size is only estimated; it includes garbage not collected yet)
+ * (measured – the buffer's size is only estimated; it includes garbage not collected yet). The
+ * adaptive pool counts the buffer's share on top of the worker's own heap where that is more, and
+ * has the worker collect its garbage before it waits (see heapFull).
  */
 const HEAP_PARK_RATIO = 0.6
-/** a worker that waits for that reason is asked to check its heap this often (ms) */
-const HEAP_ASK_EVERY = 2000
 /** heap assumed for budgets when workers have no limit (on Bun: their budget, see planWorkerHeap) */
 const UNLIMITED_HEAP_MB = 2048
 const OOM = "ERR_WORKER_OUT_OF_MEMORY"
@@ -210,8 +210,11 @@ interface Slot {
   bufferedBytes: number
   /** used heap / heap limit after its last reply */
   heapRatio: number
-  /** (adaptive pool) when it was last asked to check its heap while it waited for the bundles */
-  heapAsked?: number
+  /**
+   * (adaptive pool) it was asked to collect its garbage since it last got pages: it waits for the
+   * bundles with a heap that reads full
+   */
+  heapAsked?: boolean
   /** the worker's query and render time so far (also counted when it dies later) */
   timings?: WorkerTimings
 }
@@ -779,21 +782,17 @@ export function createQueryWorkers(
             (s.bufferedBytes >= heapBytes(s) * BUFFER_SHARE || heapFull(s))
           ) {
             // (a worker that waits allocates nothing, so nothing collects its garbage and its
-            // heap would read full until the bundles exist: it checks its heap – an empty batch,
-            // every 2 s at most – and tells what is left)
-            const now = performance.now()
-            if (
-              s.ctl &&
-              s.bufferedBytes < heapBytes(s) * BUFFER_SHARE &&
-              now - (s.heapAsked ?? -Infinity) >= HEAP_ASK_EVERY
-            ) {
-              s.heapAsked = now
-              post(s, "query", [], { type: "query", id, items: [] })
+            // heap would read full until the bundles exist: it is asked to collect, and tells
+            // what is left – once, until it got pages again: a second collection finds nothing)
+            if (s.ctl && s.bufferedBytes < heapBytes(s) * BUFFER_SHARE && !s.heapAsked) {
+              s.heapAsked = true
+              post(s, "query", [], { type: "query", id, items: [], check: true })
             }
             return
           }
           const batch = take(s)
           if (batch) {
+            s.heapAsked = false
             post(s, "query", batch, {
               type: "query",
               id,
@@ -826,19 +825,22 @@ export function createQueryWorkers(
           keep.retiring = false
           keep.released = false
         }
-        /** used heap / budget: published by the worker (adaptive pool), else from its last reply */
         /**
          * (before the bundles exist) its heap has no room for more results: HEAP_PARK_RATIO of its
-         * budget is in use. The adaptive pool's budgets may be little more than what a worker's
-         * heap holds anyway (when memory is short, it starts as many workers as just fit): that
-         * alone must not keep the worker waiting for the bundles – then once the buffer's share is
-         * in use on top of its heap without the results (its heap as last collected).
+         * budget is in use (a fixed pool: by its last reply). The adaptive pool's budgets may be
+         * little more than what a worker's heap holds anyway (when memory is short, it starts as
+         * many workers as just fit): that alone must not keep the worker waiting for the bundles –
+         * then once the buffer's share is in use on top of its heap without the results: as it
+         * was last collected (OWN: without the results it held then), else as it is now.
          */
         const heapFull = (s: Slot) => {
           if (!s.ctl) return s.heapRatio >= HEAP_PARK_RATIO
           const heap = Atomics.load(s.ctl, WorkerControl.HEAP) * MB
-          const checked = Atomics.load(s.ctl, WorkerControl.LIVE) * MB
-          const own = Math.max(0, (checked && checked < heap ? checked : heap) - s.bufferedBytes)
+          const live = Atomics.load(s.ctl, WorkerControl.LIVE) * MB
+          const own =
+            live && live < heap
+              ? Atomics.load(s.ctl, WorkerControl.OWN) * MB
+              : Math.max(0, heap - s.bufferedBytes)
           const budget = heapBytes(s)
           return heap >= Math.max(HEAP_PARK_RATIO * budget, own + BUFFER_SHARE * budget)
         }
@@ -991,7 +993,7 @@ export function createQueryWorkers(
           settleStarting(s)
           // (stopped for what the engines are about to take: memory is still free then)
           const why = loadingMb
-            ? `The nodes the query workers load right now need more memory than is free (${mb(sample.availMb)} free, about ${mb(loadingMb)} still to load)`
+            ? `The nodes the query workers load right now would leave too little memory free (${mb(sample.availMb)} free, about ${mb(loadingMb)} still to load)`
             : `Memory is nearly exhausted (${mb(sample.availMb)} free)`
           const message = `${why}: stopped a query worker${held ? ` – its ${held} page(s) are built again` : ""}.`
           const now = performance.now()

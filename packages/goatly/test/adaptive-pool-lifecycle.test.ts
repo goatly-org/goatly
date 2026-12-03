@@ -391,11 +391,15 @@ describe("adaptive pool lifecycle", () => {
     const run = track(qw.run(work, new Promise(() => {}), progress))
     const [a, b] = FakeWorker.all
     await flush()
-    /** what a worker tells of its heap (MB): in use, and as last collected */
-    const tells = (w: FakeWorker, heapMb: number, liveMb: number) => {
+    /**
+     * what a worker tells of its heap (MB): in use, as last collected, and how much of that was
+     * not results it keeps for rendering
+     */
+    const tells = (w: FakeWorker, heapMb: number, liveMb: number, ownMb = liveMb) => {
       const ctl = new Int32Array(w.opts.workerData.control)
       Atomics.store(ctl, WorkerControl.HEAP, heapMb)
       Atomics.store(ctl, WorkerControl.LIVE, liveMb)
+      Atomics.store(ctl, WorkerControl.OWN, ownMb)
     }
     // budgets of 1024 MB: a's heap reads 1100 MB (780 MB as last collected) before it ran a
     // query. The pilot pages are its in any case: the other workers wait for their answer.
@@ -419,11 +423,10 @@ describe("adaptive pool lifecycle", () => {
     answer(a!)
     expect(a!.last.items.length).toBeGreaterThan(0)
     // 1040 MB: that is more than its heap and the buffer's share – it waits for the bundles.
-    // (It is asked to check its heap, once: what it reads may be garbage nothing collects while
-    // it waits.)
+    // (It is asked to collect its garbage, once: nothing else collects it while it waits.)
     tells(a!, 1040, 780)
     answer(a!)
-    expect(a!.last).toMatchObject({ type: "query", items: [] })
+    expect(a!.last).toMatchObject({ type: "query", items: [], check: true })
     answer(a!)
     expect(a!.inflight).toBeUndefined()
     // (garbage it was: with what is left it gets pages again)
@@ -436,7 +439,7 @@ describe("adaptive pool lifecycle", () => {
     expect(b!.last.items.length).toBeGreaterThan(0)
     tells(b!, 620, 90)
     answer(b!)
-    expect(b!.last).toMatchObject({ type: "query", items: [] })
+    expect(b!.last).toMatchObject({ type: "query", items: [], check: true })
     answer(b!)
     expect(b!.inflight).toBeUndefined()
     expect(run.settled).toBe(false)

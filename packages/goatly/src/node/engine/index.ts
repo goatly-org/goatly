@@ -526,8 +526,8 @@ let loadListener: ((aheadBytes: number) => void) | undefined
  * `listener` is called every 2000 nodes while the engine loads a type – one call into the engine,
  * which may take seconds and hundreds of MB: a query worker publishes its memory meanwhile
  * (engineMemorySize; the engine itself must not be called). `aheadBytes` is what the engine will
- * still take for this type, by what the nodes loaded so far took and how many the type has – a
- * lower bound, see engineLoadAheadBytes (0 once it is loaded).
+ * still take for this type, by what the nodes loaded so far took and how many the type has – an
+ * estimate, see engineLoadAheadBytes (0 once it is loaded).
  */
 export function onEngineLoad(listener: ((aheadBytes: number) => void) | undefined) {
   loadListener = listener
