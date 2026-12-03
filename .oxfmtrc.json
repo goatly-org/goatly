@@ -12,6 +12,7 @@
     "pnpm-lock.yaml",
     "examples/benchmark/content/**",
     "examples/benchmark-api/data/**",
-    "examples/benchmark-api/bench-logs/**"
+    "examples/benchmark-api/bench-logs/**",
+    "packages/goatly-wasm/crate/src/gql/fixtures/**"
   ]
 }

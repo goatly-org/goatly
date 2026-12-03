@@ -243,7 +243,8 @@ export async function compileFiles(
     const defs = tag.definitions!
     const needed = new Set<string>()
     const ownFragments = new Set(defs.filter((d) => d.kind === "fragment").map((d) => d.name!))
-    for (const d of defs) if (d.kind === "operation" || d.kind === "fragment") for (const n of d.spreads) needed.add(n)
+    for (const d of defs)
+      if (d.kind === "operation" || d.kind === "fragment") for (const n of d.spreads) needed.add(n)
     // transitive closure
     const queue = [...needed]
     while (queue.length) {
@@ -267,9 +268,7 @@ export async function compileFiles(
     const prepared = prepareDocument(schema, query, { validate: true, sitePages: true })
     if (prepared.kind !== "valid") {
       const messages =
-        prepared.kind === "invalid"
-          ? prepared.errors.map((e) => e.message)
-          : [prepared.message]
+        prepared.kind === "invalid" ? prepared.errors.map((e) => e.message) : [prepared.message]
       reporter.panicOnBuild({
         id: "85923",
         context: {

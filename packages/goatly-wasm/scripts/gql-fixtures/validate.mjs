@@ -31,7 +31,8 @@ const SEED = opt("--seed", 20261202)
 const schemas = buildSchemas()
 const goatlyRules = g.specifiedRules.filter((r) => r !== g.NoUnusedFragmentsRule)
 
-const errs = (errors) => errors.map((e) => [e.message, (e.nodes ?? []).map((n) => [n.loc.start, n.loc.end])])
+const errs = (errors) =>
+  errors.map((e) => [e.message, (e.nodes ?? []).map((n) => [n.loc.start, n.loc.end])])
 
 function run(schemaName, query) {
   let doc
@@ -86,7 +87,10 @@ const dir = new URL("../../crate/src/gql/fixtures/validate/", import.meta.url)
 mkdirSync(dir, { recursive: true })
 const ir = Object.fromEntries(Object.entries(schemas).map(([k, s]) => [k, irOf(s)]))
 writeFileSync(new URL("schemas.json", dir), JSON.stringify(ir))
-writeFileSync(new URL("cases.json", dir), "[\n" + cases.map((c) => JSON.stringify(c)).join(",\n") + "\n]\n")
+writeFileSync(
+  new URL("cases.json", dir),
+  "[\n" + cases.map((c) => JSON.stringify(c)).join(",\n") + "\n]\n",
+)
 
 if (process.env.VALIDATE_AST) {
   const strip = (n) => {
@@ -101,8 +105,13 @@ if (process.env.VALIDATE_AST) {
     }
     return n
   }
-  writeFileSync(process.env.VALIDATE_AST, "[\n" + docs.map((d) => JSON.stringify(strip(d))).join(",\n") + "\n]\n")
+  writeFileSync(
+    process.env.VALIDATE_AST,
+    "[\n" + docs.map((d) => JSON.stringify(strip(d))).join(",\n") + "\n]\n",
+  )
 }
 
 const withErrors = cases.filter((c) => c.t || c.e.length).length
-console.log(`${cases.length} cases (${CASES.length - unparsable} hand-written, ${made} random), ${withErrors} with errors`)
+console.log(
+  `${cases.length} cases (${CASES.length - unparsable} hand-written, ${made} random), ${withErrors} with errors`,
+)

@@ -60,7 +60,9 @@ export function randomDocument(schema, random) {
     a === b ||
     (g.isAbstractType(a) && schema.isSubType(a, b)) ||
     (g.isAbstractType(b) && schema.isSubType(b, a)) ||
-    (g.isAbstractType(a) && g.isAbstractType(b) && schema.getPossibleTypes(a).some((t) => schema.isSubType(b, t)))
+    (g.isAbstractType(a) &&
+      g.isAbstractType(b) &&
+      schema.getPossibleTypes(a).some((t) => schema.isSubType(b, t)))
   const variable = (t) => {
     if (chance(0.3) && vars.length) return "$" + pick(vars).name
     const name = "v" + vars.length
@@ -73,7 +75,23 @@ export function randomDocument(schema, random) {
     return "$" + name
   }
   const randomLiteral = () =>
-    pick(['"s"', "1", "1.5", "true", "null", "RED", "SIT", "[1]", "{a: 1}", '"""b"""', "[]", "{}", "-3", "BROWN", "[null]"])
+    pick([
+      '"s"',
+      "1",
+      "1.5",
+      "true",
+      "null",
+      "RED",
+      "SIT",
+      "[1]",
+      "{a: 1}",
+      '"""b"""',
+      "[]",
+      "{}",
+      "-3",
+      "BROWN",
+      "[null]",
+    ])
   function value(t, depth, constant = false) {
     if (depth > 4) return "null"
     if (!constant && chance(0.08)) return variable(t)
@@ -93,11 +111,16 @@ export function randomDocument(schema, random) {
       const fields = Object.values(t.getFields())
       let parts = []
       for (const f of fields) {
-        if (g.isRequiredInputField(f) ? !bad(0.15) : chance(0.35)) parts.push(`${f.name}: ${value(f.type, depth + 1, constant)}`)
+        if (g.isRequiredInputField(f) ? !bad(0.15) : chance(0.35))
+          parts.push(`${f.name}: ${value(f.type, depth + 1, constant)}`)
       }
       if (t.isOneOf && !bad(0.5)) {
         const f = pick(fields)
-        parts = [parts.length ? parts[0] : `${f.name}: ${value(g.getNullableType(f.type), depth + 1, constant)}`]
+        parts = [
+          parts.length
+            ? parts[0]
+            : `${f.name}: ${value(g.getNullableType(f.type), depth + 1, constant)}`,
+        ]
       }
       if (bad(0.1)) parts.push(`${typo(pick(fields).name)}: 1`)
       if (bad(0.05) && parts.length) parts.push(pick(parts))
@@ -121,9 +144,13 @@ export function randomDocument(schema, random) {
   function args(defs) {
     const parts = []
     for (const a of defs) {
-      if (g.isRequiredArgument(a) ? !bad(0.1) : chance(0.4)) parts.push(`${a.name}: ${value(a.type, 0)}`)
+      if (g.isRequiredArgument(a) ? !bad(0.1) : chance(0.4))
+        parts.push(`${a.name}: ${value(a.type, 0)}`)
     }
-    if (bad(0.08)) parts.push(`${defs.length && chance(0.7) ? typo(pick(defs).name) : "unknown"}: ${randomLiteral()}`)
+    if (bad(0.08))
+      parts.push(
+        `${defs.length && chance(0.7) ? typo(pick(defs).name) : "unknown"}: ${randomLiteral()}`,
+      )
     if (bad(0.05) && parts.length) parts.push(pick(parts))
     return parts.length ? `(${parts.join(", ")})` : ""
   }
@@ -160,24 +187,37 @@ export function randomDocument(schema, random) {
           ? ""
           : ` on ${bad(0.1) ? pick(typeNames) : bad(0.3) || !fitting.length ? pick(composite).name : pick(fitting).name}`
         const t = cond ? schema.getType(cond.slice(4)) : type
-        out.push(`...${cond}${dirs("INLINE_FRAGMENT")} { ${selections(g.isCompositeType(t) ? t : type, depth + 1)} }`)
+        out.push(
+          `...${cond}${dirs("INLINE_FRAGMENT")} { ${selections(g.isCompositeType(t) ? t : type, depth + 1)} }`,
+        )
       } else {
-        const fitting = frags.filter((f) => f.index > current && g.isCompositeType(f.type) && overlaps(f.type, type))
+        const fitting = frags.filter(
+          (f) => f.index > current && g.isCompositeType(f.type) && overlaps(f.type, type),
+        )
         if (!fitting.length && !bad(0.5)) {
           out.push(field(type, depth))
           continue
         }
-        const name = bad(0.1) || !frags.length ? "Nope" : bad(0.3) || !fitting.length ? pick(frags).name : pick(fitting).name
+        const name =
+          bad(0.1) || !frags.length
+            ? "Nope"
+            : bad(0.3) || !fitting.length
+              ? pick(frags).name
+              : pick(fitting).name
         out.push(`...${name}${dirs("FRAGMENT_SPREAD")}`)
       }
     }
     return out.join(" ")
   }
   function field(type, depth) {
-    const fields = type && (g.isObjectType(type) || g.isInterfaceType(type)) ? Object.values(type.getFields()) : []
+    const fields =
+      type && (g.isObjectType(type) || g.isInterfaceType(type))
+        ? Object.values(type.getFields())
+        : []
     let name
     let def
-    if (!fields.length || chance(0.08)) name = !fields.length || !bad(0.5) ? "__typename" : pick(["unknown", "name", "id"])
+    if (!fields.length || chance(0.08))
+      name = !fields.length || !bad(0.5) ? "__typename" : pick(["unknown", "name", "id"])
     else if (type === schema.getQueryType() && chance(0.04)) {
       def = chance(0.5) ? g.SchemaMetaFieldDef : g.TypeMetaFieldDef
       name = def.name
@@ -204,10 +244,15 @@ export function randomDocument(schema, random) {
     current = -1
     const kind = pick(["query", "query", "query", "mutation", "subscription"])
     const root =
-      kind === "query" ? schema.getQueryType() : kind === "mutation" ? schema.getMutationType() : schema.getSubscriptionType()
+      kind === "query"
+        ? schema.getQueryType()
+        : kind === "mutation"
+          ? schema.getMutationType()
+          : schema.getSubscriptionType()
     const body = selections(root ?? schema.getQueryType(), 0)
     const name = nOps > 1 || chance(0.5) ? ` Op${bad(0.1) ? 0 : i}` : ""
-    if (bad(0.15)) vars.push({ name: "unused" + i, type: pick(["Int", "String!", "[ID]", "Dog", "Nope"]) })
+    if (bad(0.15))
+      vars.push({ name: "unused" + i, type: pick(["Int", "String!", "[ID]", "Dog", "Nope"]) })
     const varDefs = vars.length
       ? `(${vars.map((v) => `$${v.name}: ${v.type}${v.default !== undefined ? ` = ${v.default}` : ""}${dirs("VARIABLE_DEFINITION")}`).join(", ")})`
       : ""

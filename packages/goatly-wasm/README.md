@@ -1,7 +1,8 @@
 # @goatly/wasm
 
 [goatly](../goatly)'s GraphQL engine: `goatly-engine.wasm`, a Rust crate compiled to WebAssembly
-that executes every query – field collection, goatly's own resolvers, the node query engine
+that parses, validates and executes every query – a port of graphql-js' parser, validation and
+coercion, field collection, goatly's own resolvers, the node query engine
 (filters, sorts, indexes, caches), completion with graphql-js' errors, the result JSON and the
 query's dependencies – and the JavaScript loader that knows its ABI.
 
@@ -25,13 +26,19 @@ its calls (`src/node/engine/` there).
 ## API
 
 ```ts
-import { Engine, EngineDoc, type EngineHost } from "@goatly/wasm"
+import { Engine, type EngineHost } from "@goatly/wasm"
 
-const engine = new Engine(host) // host: EngineHost – resolvers, arguments, nodes, …
-engine.setSchema(schemaIR) // types, fields, resolver kinds (goatly's engine/schema-ir.ts)
-const doc = new EngineDoc(documentIR) // selections (goatly's engine/document.ts)
+const engine = new Engine(host) // host: EngineHost – resolvers, custom scalars, nodes, …
+engine.setSchema(schemaIR) // the type system and resolver kinds (goatly's engine/schema-ir.ts)
+const prepared = engine.prepare(source, { validate: true, register: true })
+// prepared.kind: "syntax" (an error with its position), "invalid" (errors), "valid" (doc: EngineDoc)
+const doc = prepared.doc
 const exec = engine.reserveExec() // the host prepares its state for this id
-const { data, errors, nodes, connections } = await engine.execute(doc, { json: true, exec })
+const { data, errors, nodes, connections } = await engine.execute(doc, {
+  json: true,
+  exec,
+  variables,
+})
 const { ids } = await engine.query({ type, types, filter, sort, firstOnly: false })
 ```
 

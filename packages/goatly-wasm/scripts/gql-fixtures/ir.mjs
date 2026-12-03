@@ -43,7 +43,8 @@ export function irOf(schema) {
   const query = schema.getQueryType()
   const introspectionResolvers = new Set()
   for (const t of g.introspectionTypes)
-    if (g.isObjectType(t)) for (const f of Object.values(t.getFields())) introspectionResolvers.add(f.resolve)
+    if (g.isObjectType(t))
+      for (const f of Object.values(t.getFields())) introspectionResolvers.add(f.resolve)
   introspectionResolvers.add(g.SchemaMetaFieldDef.resolve)
   introspectionResolvers.add(g.TypeMetaFieldDef.resolve)
   const data = types.map((t) => {

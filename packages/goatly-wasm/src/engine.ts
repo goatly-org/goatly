@@ -1066,7 +1066,13 @@ export class Engine {
         return { kind: "syntax" as const, message, position: this.num(r) }
       }
       return (this.decode(r) as Array<[any, any, any, string, string[]]>).map(
-        ([kind, name, operation, printed, spreads]) => ({ kind, name, operation, printed, spreads }),
+        ([kind, name, operation, printed, spreads]) => ({
+          kind,
+          name,
+          operation,
+          printed,
+          spreads,
+        }),
       )
     })
   }
@@ -1138,7 +1144,13 @@ export class Engine {
             )
             st.done = true
             this.execs.delete(id)
-            resolve({ data: undefined, errors: [], nodes: [], connections: [], variableErrors: errors })
+            resolve({
+              data: undefined,
+              errors: [],
+              nodes: [],
+              connections: [],
+              variableErrors: errors,
+            })
             return
           }
           const coerced = this.decode(r, false) as Record<string, unknown>

@@ -31,7 +31,9 @@ import {
  */
 
 const errorsOf = (errors: readonly GraphQLError[] | undefined) =>
-  JSON.stringify((errors ?? []).map((e) => ({ message: e.message, locations: e.locations, path: e.path })))
+  JSON.stringify(
+    (errors ?? []).map((e) => ({ message: e.message, locations: e.locations, path: e.path })),
+  )
 
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
 
@@ -97,7 +99,7 @@ describe("parsing", () => {
     `notakeyword { a }`,
     `{ a(b: """ unterminated `,
     `{ a } extend`,
-    "{ a(b: \"\uD800\") }",
+    '{ a(b: "\uD800") }',
   ]
   it("gives graphql-js' syntax errors", () => {
     for (const text of INVALID) {
@@ -177,7 +179,11 @@ const echoSchema: GraphQLSchema = (() => {
     return { wrapped: v }
   }
   json.parseLiteral = (node: any, vars: any) =>
-    node.kind === Kind.STRING ? { literal: node.value } : node.kind === Kind.VARIABLE ? vars?.[node.name.value] : undefined
+    node.kind === Kind.STRING
+      ? { literal: node.value }
+      : node.kind === Kind.VARIABLE
+        ? vars?.[node.name.value]
+        : undefined
   json.serialize = (v: unknown) => v
   ;(query.getFields().json as any).resolve = (_: unknown, args: any) => args.v
   return s
@@ -185,7 +191,10 @@ const echoSchema: GraphQLSchema = (() => {
 
 describe("variables and arguments", () => {
   const CASES: Array<[string, Record<string, unknown>]> = [
-    [`query($s: String, $i: Int, $f: Float, $b: Boolean, $id: ID, $u: Unit) { echo(s: $s, i: $i, f: $f, b: $b, id: $id, u: $u) }`, { s: "x", i: 3, f: 1.5, b: true, id: 7, u: "DAYS" }],
+    [
+      `query($s: String, $i: Int, $f: Float, $b: Boolean, $id: ID, $u: Unit) { echo(s: $s, i: $i, f: $f, b: $b, id: $id, u: $u) }`,
+      { s: "x", i: 3, f: 1.5, b: true, id: 7, u: "DAYS" },
+    ],
     [`query($i: Int) { echo(i: $i) }`, { i: 2 ** 31 }],
     [`query($i: Int) { echo(i: $i) }`, { i: 1.5 }],
     [`query($i: Int) { echo(i: $i) }`, { i: "1" }],
@@ -209,8 +218,14 @@ describe("variables and arguments", () => {
     [`query($x: Json) { json(v: $x) }`, { x: 4 }],
     [`{ json(v: "lit") }`, {}],
     [`{ echo(o: {}) e2: echo(l: [[1], [2, 3]]) e3: echo(u: MONTHS, id: 12, f: 3) }`, {}],
-    [`query($s: String) { echo(s: $s) @include(if: false) a: echo(s: "a") @skip(if: false) }`, { s: "x" }],
-    [`query($b: Boolean!) { a: echo(s: "a") @include(if: $b) b: echo(s: "b") @skip(if: $b) }`, { b: true }],
+    [
+      `query($s: String) { echo(s: $s) @include(if: false) a: echo(s: "a") @skip(if: false) }`,
+      { s: "x" },
+    ],
+    [
+      `query($b: Boolean!) { a: echo(s: "a") @include(if: $b) b: echo(s: "b") @skip(if: $b) }`,
+      { b: true },
+    ],
     [`query($i: Int, $j: Int) { echo(l: [[$i], [$j]]) }`, { i: 1 }],
     [`query($o: Filter = { eq: 3 }) { echo(o: $o) }`, {}],
     [
@@ -220,7 +235,11 @@ describe("variables and arguments", () => {
   ]
   it("coerces them like graphql-js (values and errors)", async () => {
     for (const [text, variables] of CASES) {
-      const expected = await execute({ schema: echoSchema, document: parse(text), variableValues: variables })
+      const expected = await execute({
+        schema: echoSchema,
+        document: parse(text),
+        variableValues: variables,
+      })
       const prepared = prepareDocument(echoSchema, text)
       expect(prepared.kind, text).toBe("valid")
       const actual = await executeDocument(
@@ -231,9 +250,10 @@ describe("variables and arguments", () => {
         undefined,
         { plainObjects: true },
       )
-      expect(JSON.stringify({ errors: JSON.parse(errorsOf(actual.errors)), data: actual.data }), text).toBe(
-        JSON.stringify({ errors: JSON.parse(errorsOf(expected.errors)), data: expected.data }),
-      )
+      expect(
+        JSON.stringify({ errors: JSON.parse(errorsOf(actual.errors)), data: actual.data }),
+        text,
+      ).toBe(JSON.stringify({ errors: JSON.parse(errorsOf(expected.errors)), data: expected.data }))
     }
   })
 })

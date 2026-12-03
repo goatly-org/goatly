@@ -199,8 +199,7 @@ function locatedError(
   nodes: readonly FieldNode[] | undefined,
   path: ReadonlyArray<string | number> | undefined,
 ): GraphQLError {
-  const original =
-    raw instanceof Error ? raw : new Error("Unexpected error value: " + inspect(raw))
+  const original = raw instanceof Error ? raw : new Error("Unexpected error value: " + inspect(raw))
   if (Array.isArray((original as any).path)) return original as GraphQLError
   return new GraphQLError(original.message, {
     nodes: (original as any).nodes ?? nodes,
@@ -214,7 +213,9 @@ function locatedError(
 /** an error of the front end as graphql-js' GraphQLError (its nodes from the document's AST) */
 export function frontError(e: EngineError, astNodes: () => any[]): GraphQLError {
   const all = e.nodes.length ? astNodes() : []
-  return new GraphQLError(e.message, { nodes: e.nodes.length ? e.nodes.map((id) => all[id]) : undefined })
+  return new GraphQLError(e.message, {
+    nodes: e.nodes.length ? e.nodes.map((id) => all[id]) : undefined,
+  })
 }
 
 const exec = (id: number): ExecState => {
@@ -455,7 +456,10 @@ function runtimeTypeIndex(
 /** this thread's engine, with the schema's IR (no schema: an engine to parse with) */
 function engineFor(schema: GraphQLSchema): { engine: Engine; ir: SchemaIR }
 function engineFor(schema: GraphQLSchema | undefined): { engine: Engine; ir: SchemaIR | undefined }
-function engineFor(schema: GraphQLSchema | undefined): { engine: Engine; ir: SchemaIR | undefined } {
+function engineFor(schema: GraphQLSchema | undefined): {
+  engine: Engine
+  ir: SchemaIR | undefined
+} {
   if (!engine) {
     engine = new Engine(host)
     if (process.env.GOATLY_ENGINE_TRACE)
@@ -510,7 +514,8 @@ export function preparedErrors(prepared: Prepared): GraphQLError[] {
         positions: [prepared.position],
       }),
     ]
-  if (prepared.kind === "invalid") return prepared.errors.map((e) => frontError(e, () => prepared.ast.nodes))
+  if (prepared.kind === "invalid")
+    return prepared.errors.map((e) => frontError(e, () => prepared.ast.nodes))
   return []
 }
 

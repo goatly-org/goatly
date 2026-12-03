@@ -22,6 +22,8 @@ const write = (name, data, compact) =>
   writeFileSync(new URL(name, out), JSON.stringify(data, null, compact ? undefined : 1) + "\n")
 
 // ---- values only JS has ------------------------------------------------------------------------
+// (a class instance: inspect shows its constructor's name)
+// oxlint-disable-next-line no-extraneous-class
 class Box {
   constructor(v) {
     this.v = v
@@ -128,9 +130,34 @@ schema.getType("Defaults").getFields().h.defaultValue = jsValues[1]
 const nums = Array.from({ length: 12 }, (_, i) => i + 1)
 const V = (vars, inputs, maxErrors) => ({ vars, inputs, maxErrors })
 const variableCases = [
-  ...[1, 1.5, "1", 2147483647, 2147483648, -2147483648, -2147483649, NaN, Infinity, -Infinity, -0, null, true, [1], { a: 1 }, 10n, new Date(0), new Date(NaN), nums, { a: { b: { c: {} } } }, { a: { b: { c: { d: 1 } } } }, [[[1]]], [[[]]], jsValues[2], jsValues[0], "quote\"\n é😀"].map((i) =>
-    V("$i: Int", { i }),
-  ),
+  ...[
+    1,
+    1.5,
+    "1",
+    2147483647,
+    2147483648,
+    -2147483648,
+    -2147483649,
+    NaN,
+    Infinity,
+    -Infinity,
+    -0,
+    null,
+    true,
+    [1],
+    { a: 1 },
+    10n,
+    new Date(0),
+    new Date(NaN),
+    nums,
+    { a: { b: { c: {} } } },
+    { a: { b: { c: { d: 1 } } } },
+    [[[1]]],
+    [[[]]],
+    jsValues[2],
+    jsValues[0],
+    'quote"\n é😀',
+  ].map((i) => V("$i: Int", { i })),
   V("$i: Int", {}),
   V("$i: Int", { i: undefined }),
   V("$i: Int", { other: 1 }),
@@ -142,23 +169,56 @@ const variableCases = [
   ...[1.5, "1.5", NaN, Infinity, 1, -0, 1e300].map((fl) => V("$fl: Float", { fl })),
   ...[1, true, "true", 0].map((b) => V("$b: Boolean", { b })),
   ...["1", 1, 1.5, 1e21, true, -0, 2 ** 53 + 2, 123n, -12].map((id) => V("$id: ID", { id })),
-  ...["RED", "red", "BLU", 1, "BLUE", {}, "GREEN", null, ["RED"], "ZZZZZZZ"].map((c) => V("$c: Color", { c })),
+  ...["RED", "red", "BLU", 1, "BLUE", {}, "GREEN", null, ["RED"], "ZZZZZZZ"].map((c) =>
+    V("$c: Color", { c }),
+  ),
   ...["ALPHA", "ALHPA", 2, "beta", "DELTA"].map((big) => V("$big: Big", { big })),
   ...[[1, 2], 1, [1, "a", null], null, [[1]], [], "x"].map((l) => V("$l: [Int]", { l })),
-  ...[[[1], [2, null]], 1, [1, [2]], [[null]], [["a", 1.5]]].map((ll) => V("$ll: [[Int!]]", { ll })),
+  ...[[[1], [2, null]], 1, [1, [2]], [[null]], [["a", 1.5]]].map((ll) =>
+    V("$ll: [[Int!]]", { ll }),
+  ),
   ...[[], [null], null, [1, null, 2]].map((nl) => V("$nl: [Int!]!", { nl })),
   V("$nl: [Int!]!", {}),
-  ...[{ x: 1 }, { y: 1 }, { x: 1, z: 2 }, { x: 1, lable: "a" }, "str", [{ x: 1 }], { x: null }, { x: "1", y: "2" }, { x: 1, y: undefined }, { x: 1, y: null }, new Date(0), { x: 1, X: 2, xx: 3 }, {}, jsValues[1]].map((p) =>
-    V("$p: Point", { p }),
-  ),
-  V("$n: Nested", { n: { p: { x: 1 }, ps: [{ x: 1 }, { y: 2 }, { x: "a" }], tags: [["a", null], "b"], n: { p: {} } } }),
+  ...[
+    { x: 1 },
+    { y: 1 },
+    { x: 1, z: 2 },
+    { x: 1, lable: "a" },
+    "str",
+    [{ x: 1 }],
+    { x: null },
+    { x: "1", y: "2" },
+    { x: 1, y: undefined },
+    { x: 1, y: null },
+    new Date(0),
+    { x: 1, X: 2, xx: 3 },
+    {},
+    jsValues[1],
+  ].map((p) => V("$p: Point", { p })),
+  V("$n: Nested", {
+    n: {
+      p: { x: 1 },
+      ps: [{ x: 1 }, { y: 2 }, { x: "a" }],
+      tags: [["a", null], "b"],
+      n: { p: {} },
+    },
+  }),
   V("$n: Nested", { n: { p: { x: 1 }, ps: { x: 5 }, tags: "t", color: "BLUE" } }),
   V("$n: Nested", { n: { p: { x: 1 }, tags: null, color: null, n: null } }),
   V("$d: Defaults", { d: {} }),
   V("$d: Defaults", { d: { a: null, b: 3, c: { x: 1 }, d: "GREEN", h: 5 } }),
-  ...[{ a: 1 }, {}, { a: 1, b: "x" }, { a: null }, { a: null, b: null }, { c: { x: 1 } }, { d: 1 }, { a: "x" }, { a: undefined }, { c: {} }].map((o) =>
-    V("$o: One", { o }),
-  ),
+  ...[
+    { a: 1 },
+    {},
+    { a: 1, b: "x" },
+    { a: null },
+    { a: null, b: null },
+    { c: { x: 1 } },
+    { d: 1 },
+    { a: "x" },
+    { a: undefined },
+    { c: {} },
+  ].map((o) => V("$o: One", { o })),
   V("$o: [One!]", { o: [{ a: 1 }, { b: null }] }),
   V("$j: JSON", { j: { k: [1, { x: null }] } }),
   V("$j: JSON", { j: null }),
@@ -169,7 +229,10 @@ const variableCases = [
   V("$q: [Query!]", {}),
   V("$x: Nope", { x: 1 }),
   V("$x: [[Nope]!]", {}),
-  V('$i: Int = 5, $c: Color = GREEN, $p: Point = {x: 1}, $bad: Int = "x", $l: [Color] = RED, $n: Int = null, $o: One = {a: 1}', {}),
+  V(
+    '$i: Int = 5, $c: Color = GREEN, $p: Point = {x: 1}, $bad: Int = "x", $l: [Color] = RED, $n: Int = null, $o: One = {a: 1}',
+    {},
+  ),
   V("$i: Int = 5", { i: null }),
   V("$i: Int! = 5", {}),
   V("$a: Int!, $b: Int!, $c: Int!, $d: Int!", {}, 2),
@@ -178,7 +241,12 @@ const variableCases = [
   V("$a: Int!, $b: Int!", {}, 0),
   V("$l: [Int]", { l: ["a", "b", "c"] }, 2),
   V("$l: [Int], $i: Int!", { l: ["a", "b"] }, 2),
-  V("$i: Int, $s: String!, $c: Color, $p: Point!", { i: 1, s: "s", c: "BLUE", p: { x: 1, y: 2, label: null } }),
+  V("$i: Int, $s: String!, $c: Color, $p: Point!", {
+    i: 1,
+    s: "s",
+    c: "BLUE",
+    p: { x: 1, y: 2, label: null },
+  }),
   V("$i: Int, $s: String!, $c: Color, $p: Point!", { i: "1", s: 2, c: "PINK", p: { y: 2 } }),
 ]
 const variables = variableCases.map(({ vars, inputs, maxErrors }) => {
@@ -213,7 +281,9 @@ const argumentCases = [
   A("{ a(ni: 1, ni: 2) }"),
   A("{ a(ni: 1, i: null, dflt: null) }"),
   A("query($v: Int) { a(ni: 1, i: $v) }", { v: undefined }),
-  A('{ all(i: -0, s: "s", b: true, fl: 1, id: 12, c: RED, big: ALPHA, l: 1, ll: [[1]], nl: [1, 2], dc: BLUE) }'),
+  A(
+    '{ all(i: -0, s: "s", b: true, fl: 1, id: 12, c: RED, big: ALPHA, l: 1, ll: [[1]], nl: [1, 2], dc: BLUE) }',
+  ),
   A('{ all(id: "x", fl: 1e400, l: [1, null], c: GREEN, big: BETA) }'),
   A("query($x: Int) { all(ll: [[1, $x]]) }"),
   A("query($x: Int) { all(l: [1, $x]) }"),
@@ -226,7 +296,7 @@ const argumentCases = [
   A("{ all(o: {a: null}) }"),
   A("{ all(o: {c: {x: 1}}) }"),
   A("{ all(n: {p: {x: 1}, ps: {x: 2}}) }"),
-  A("{ all(n: {p: {x: 1}, ps: [{x: 2}, {x: 3, y: 4}], tags: [\"a\", [\"b\"]], color: BLUE}) }"),
+  A('{ all(n: {p: {x: 1}, ps: [{x: 2}, {x: 3, y: 4}], tags: ["a", ["b"]], color: BLUE}) }'),
   A("{ all(p: {x: 1, z: 1}) }"),
   A("{ all(d: {}) }"),
   A("{ all(d: {a: 3, b: null, i: BLUE}) }"),
@@ -235,7 +305,7 @@ const argumentCases = [
   A("{ all(c: PINK) }"),
   A("query($p: Point) { all(p: $p) }", { p: { x: 1, y: 2 } }),
   A("query($c: Color) { all(c: $c) }", { c: 1 }),
-  A("{ all(j: {k: [1, null, \"x\"]}) }", {}, true),
+  A('{ all(j: {k: [1, null, "x"]}) }', {}, true),
   A("{ all(odd: 3) }", {}, true),
   A("query($j: JSON) { all(j: $j) }", { j: { a: 1 } }),
   A("{ all }"),
@@ -312,7 +382,7 @@ const fromAstCases = [
   F("[1]", "Point"),
   F("{a: 1}", "One"),
   F("{a: null}", "One"),
-  F("{a: 1, b: \"x\"}", "One"),
+  F('{a: 1, b: "x"}', "One"),
   F("{}", "One"),
   F("{a: $v}", "One", {}),
   F("2147483648", "Int"),
@@ -347,7 +417,36 @@ const valueFromAst = fromAstCases.map(({ value, type, variables: vars, lit }) =>
 })
 
 // ---- scalars: parseValue / parseLiteral --------------------------------------------------------
-const scalarValues = [1, -0, 1.5, 2147483647, 2147483648, -2147483649, 1e21, 2 ** 53 + 2, NaN, Infinity, -Infinity, "1", "", "x", "RED", "red", true, false, null, undefined, [], [1], {}, { a: 1 }, 10n, new Date(0), new Date(NaN), "Bluе"]
+const scalarValues = [
+  1,
+  -0,
+  1.5,
+  2147483647,
+  2147483648,
+  -2147483649,
+  1e21,
+  2 ** 53 + 2,
+  NaN,
+  Infinity,
+  -Infinity,
+  "1",
+  "",
+  "x",
+  "RED",
+  "red",
+  true,
+  false,
+  null,
+  undefined,
+  [],
+  [1],
+  {},
+  { a: 1 },
+  10n,
+  new Date(0),
+  new Date(NaN),
+  "Bluе",
+]
 const parseValue = []
 for (const type of ["Int", "Float", "String", "Boolean", "ID", "Color", "Big"])
   for (const v of scalarValues) {
@@ -359,7 +458,27 @@ for (const type of ["Int", "Float", "String", "Boolean", "ID", "Color", "Big"])
     }
     parseValue.push({ type, input: enc(v), result: r })
   }
-const literals = ["1", "-0", "1.5", "2147483648", "-2147483649", "1e3", '"s"', '""', "true", "null", "RED", "PINK", "red", "[1]", "{a: 1}", '"""b"""', "$v", "BLU", "ALPHA"]
+const literals = [
+  "1",
+  "-0",
+  "1.5",
+  "2147483648",
+  "-2147483649",
+  "1e3",
+  '"s"',
+  '""',
+  "true",
+  "null",
+  "RED",
+  "PINK",
+  "red",
+  "[1]",
+  "{a: 1}",
+  '"""b"""',
+  "$v",
+  "BLU",
+  "ALPHA",
+]
 const parseLiteral = []
 for (const type of ["Int", "Float", "String", "Boolean", "ID", "Color", "Big"])
   for (const text of literals) {
@@ -386,13 +505,58 @@ write("values.json", {
 // ---- inspect -----------------------------------------------------------------------------------
 const nullProto = Object.assign(Object.create(null), { a: 1 })
 const inspectValues = [
-  undefined, null, true, false, 0, -0, 1.5, -1e-7, 1e21, 123456789012, NaN, Infinity, -Infinity,
-  "", "x", 'q"\\', "\n\t\r\b\f\u0001\u001f\u007f", "é😀  ", "\ud800", "a\udc00b",
-  10n, -10n, new Date(0), new Date(NaN), new Date(8.64e15), new Date(-1e14),
-  [], [1], [undefined, null], nums, Array.from({ length: 11 }, (_, i) => i), [[[]]], [[[1]]], [[[{}]]], [[{ a: 1 }]],
-  {}, { a: 1 }, { a: undefined, b: "x" }, { a: { b: {} } }, { a: { b: { c: 1 } } }, { a: { b: [] } }, { a: { b: [1] } },
-  { a: [{ b: 1 }] }, { "": 1, "a b": 2, "é": 3 }, nullProto, { d: new Date(0) }, [new Date(0)], { n: 10n },
-  jsValues[0], jsValues[1], [jsValues[1]], { x: jsValues[1] },
+  undefined,
+  null,
+  true,
+  false,
+  0,
+  -0,
+  1.5,
+  -1e-7,
+  1e21,
+  123456789012,
+  NaN,
+  Infinity,
+  -Infinity,
+  "",
+  "x",
+  'q"\\',
+  "\n\t\r\b\f\u0001\u001f\u007f",
+  "é😀  ",
+  "\ud800",
+  "a\udc00b",
+  10n,
+  -10n,
+  new Date(0),
+  new Date(NaN),
+  new Date(8.64e15),
+  new Date(-1e14),
+  [],
+  [1],
+  [undefined, null],
+  nums,
+  Array.from({ length: 11 }, (_, i) => i),
+  [[[]]],
+  [[[1]]],
+  [[[{}]]],
+  [[{ a: 1 }]],
+  {},
+  { a: 1 },
+  { a: undefined, b: "x" },
+  { a: { b: {} } },
+  { a: { b: { c: 1 } } },
+  { a: { b: [] } },
+  { a: { b: [1] } },
+  { a: [{ b: 1 }] },
+  { "": 1, "a b": 2, é: 3 },
+  nullProto,
+  { d: new Date(0) },
+  [new Date(0)],
+  { n: 10n },
+  jsValues[0],
+  jsValues[1],
+  [jsValues[1]],
+  { x: jsValues[1] },
 ]
 write("inspect.json", {
   jsInspect,
@@ -409,7 +573,10 @@ const deprecatedDirective = (base) =>
         name: "old",
         description: "an old one",
         locations: ["FIELD", "QUERY"],
-        args: { x: { type: g.GraphQLInt, defaultValue: 3 }, y: { type: g.GraphQLString, deprecationReason: "no y" } },
+        args: {
+          x: { type: g.GraphQLInt, defaultValue: 3 },
+          y: { type: g.GraphQLString, deprecationReason: "no y" },
+        },
         deprecationReason: "use new",
       }),
     ],
@@ -501,7 +668,8 @@ const introspectionQuery = g.getIntrospectionQuery({
 // every field of the introspection types, without and with includeDeprecated
 const everything = (dep) => {
   const a = dep ? "(includeDeprecated: true)" : ""
-  const tr = "kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } }"
+  const tr =
+    "kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } }"
   const iv = `name description type { ${tr} } defaultValue isDeprecated deprecationReason`
   return `{
     __schema {
@@ -552,7 +720,8 @@ for (const [name, entry] of Object.entries(schemas)) {
   const uses = []
   const visit = (x) => {
     if (x.description != null) uses.push(x)
-    if (x.deprecationReason != null && x.deprecationReason !== g.DEFAULT_DEPRECATION_REASON) uses.push(x)
+    if (x.deprecationReason != null && x.deprecationReason !== g.DEFAULT_DEPRECATION_REASON)
+      uses.push(x)
     if (x.specifiedByURL != null) uses.push(x)
   }
   if (s.description != null) uses.push(s)
@@ -562,7 +731,11 @@ for (const [name, entry] of Object.entries(schemas)) {
   }
   for (const t of Object.values(s.getTypeMap()).filter(custom)) {
     visit(t)
-    if (t.getFields) for (const f of Object.values(t.getFields())) (visit(f), (f.args ?? []).forEach(visit))
+    if (t.getFields)
+      for (const f of Object.values(t.getFields())) {
+        visit(f)
+        ;(f.args ?? []).forEach(visit)
+      }
     if (g.isEnumType(t)) t.getValues().forEach(visit)
   }
   printed.push({ name, ir: sir, needsPrinter: uses.length > 0, text: g.printSchema(s) })

@@ -278,9 +278,9 @@ export function buildSchemaIR(schema: GraphQLSchema): SchemaIR {
       })
     } else {
       out.kind = "N"
-      out.inputFields = Object.values((t as any).getFields() as Record<string, GraphQLInputField>).map(
-        inputValue,
-      )
+      out.inputFields = Object.values(
+        (t as any).getFields() as Record<string, GraphQLInputField>,
+      ).map(inputValue)
       if ((t as any).isOneOf) out.oneOf = true
     }
     if (isInterfaceType(t) || isUnionType(t)) {

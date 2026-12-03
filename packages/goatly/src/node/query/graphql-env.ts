@@ -192,9 +192,7 @@ async function schemaType(schema: GraphQLSchema): Promise<string> {
  * a cycle, or spread a fragment that does not exist (both are GraphQL validation errors reported by
  * query compilation), are left out: gql.tada resolves the spreads recursively.
  */
-function fragmentEntries(
-  fragments: Map<string, { printed: string; spreads: string[] }>,
-): string[] {
+function fragmentEntries(fragments: Map<string, { printed: string; spreads: string[] }>): string[] {
   const deps = new Map<string, string[]>()
   for (const [name, { spreads }] of fragments) deps.set(name, [...new Set(spreads)].sort())
   const valid = new Map<string, boolean>()

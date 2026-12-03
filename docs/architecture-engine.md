@@ -2,10 +2,12 @@
 
 Every GraphQL query goatly runs – page queries, static queries, the `graphql` of `createPages` and
 other APIs, develop's GraphiQL, `nodeModel.findAll/findOne` – executes in `goatly-engine.wasm`, a
-Rust crate compiled to WebAssembly (package [`@goatly/wasm`](../packages/goatly-wasm)). It replaced
+Rust crate compiled to WebAssembly (package [`@goatly/wasm`](../packages/goatly-wasm)), from the
+document's text to its result: the engine parses, validates and executes it and coerces its
+variables and arguments. It replaced
 goatly's JS query executor (`query/execute.ts` with graphql-js' `execute` as its fallback), its JS
 query engine (`schema/query-engine.ts`) and the WASM data side of the page queries that ran
-alongside them. This page records the decisions behind it as architecture decision records: the
+alongside them, and graphql-js' parser, validation and coercion. This page records the decisions behind it as architecture decision records: the
 context, what was decided, and the alternatives that were considered.
 
 ## Contents
@@ -13,7 +15,7 @@ context, what was decided, and the alternatives that were considered.
 - [Context](#context)
 - [Overview](#overview)
 - [Decisions](#decisions)
-  1. [One engine for every query; graphql-js parses and validates](#1-one-engine-for-every-query-graphql-js-parses-and-validates)
+  1. [One engine for every query, with its own GraphQL front end](#1-one-engine-for-every-query-with-its-own-graphql-front-end)
   2. [goatly's own resolvers in Rust, every other resolver a call into JS](#2-goatlys-own-resolvers-in-rust-every-other-resolver-a-call-into-js)
   3. [A resolver's promise suspends its field](#3-a-resolvers-promise-suspends-its-field)
   4. [graphql-js' errors: a query with errors runs again with every resolver in JS](#4-graphql-js-errors-a-query-with-errors-runs-again-with-every-resolver-in-js)
@@ -47,18 +49,19 @@ instead of a reason to run the whole query elsewhere.
 goatly (JS)                                              goatly-engine.wasm (Rust), per thread
 ───────────                                              ─────────────────────────────────────
 GraphQLSchema ── schema-ir.ts ──► types, fields, resolver kinds ──► Schema
-document ── graphql-js parse + validate ── document.ts ──► selections ──► Doc
-runGraphQL: variables coerced (graphql-js) ──────────────────────► Exec: collect fields,
+document text ───────────────────────────────────────────────► parse, validate ──► Doc
+runGraphQL: raw variables ───────────────────────────────────────► coerce variables, Exec:
+                                                                    collect fields, arguments,
                                                                     resolve, complete, errors
-            ◄── host calls: JS resolvers, arguments, @skip/@include,
-                abstract types, custom scalars, regex/glob, nodes ──┘
+            ◄── host calls: JS resolvers, abstract types, custom scalars
+                (serialize, parseValue, parseLiteral), regex/glob, nodes ──┘
             ◄── result: JSON text (page queries) or data, errors, dependencies
 nodeModel.findAll/findOne ──────────────────────────────────────► query engine (filters, sorts,
                                                                     indexes, result cache)
 ```
 
-- `src/node/engine/` in goatly is the engine's host: the schema IR, the document compiler, the
-  answers to the engine's calls, `executeDocument` (what `runGraphQL` runs) and `queryNodeIds`
+- `src/node/engine/` in goatly is the engine's host: the schema IR, the JS form of documents
+  (`info.fieldNodes`, `info.operation`, … built from the AST the engine sends), the answers to the engine's calls, `executeDocument` (what `runGraphQL` runs) and `queryNodeIds`
   (what `nodeModel` and the JS variants of goatly's root resolvers run).
 - `@goatly/wasm` holds the crate (`crate/`), its build script and the loader (`src/engine.ts`,
   `src/gv.ts`): instantiation, the value encoding between the two sides (GV), the calls into JS,
@@ -66,20 +69,41 @@ nodeModel.findAll/findOne ──────────────────
 
 ## Decisions
 
-### 1. One engine for every query; graphql-js parses and validates
+### 1. One engine for every query, with its own GraphQL front end
 
 **Decision.** The engine executes every operation: field collection with fragments and type
 conditions, `@skip`/`@include`, aliases, `__typename`, abstract types, completion of lists and
 non-null types, errors and null propagation, the result (JSON text for page queries, which are only
 serialized; prototype-less objects for API callers, like graphql-js') and the query's data
-dependencies. graphql-js still parses and validates documents and coerces variables and arguments:
-the schema lives in JS (graphql-compose, plugins' type builders, inference), and its validation and
-coercion rules are graphql-js'.
+dependencies. It also is the GraphQL front end (`crate/src/gql/`): a port of graphql-js 16.15's
+lexer and parser, its 26 validation rules (`specifiedRules`, goatly leaving out
+`NoUnusedFragmentsRule`), the coercion of variables and arguments (`getVariableValues`,
+`getArgumentValues`, `valueFromAST`, `coerceInputValue`), introspection, `printSchema` and `print`.
+graphql-js is left as the type system only: the schema is built in JS (graphql-compose, plugins'
+type builders, inference) as graphql-js objects, and `schema-ir.ts` describes all of it to the
+engine – types, fields, arguments, input types, enum values, directives, default values,
+descriptions and deprecations. Values only JS holds (a default value or an enum value that is not
+plain data) stay in JS and are referred to by index; custom scalars' `parseValue` and
+`parseLiteral` are calls into JS.
 
-**Alternatives.** _A GraphQL front end in Rust_ (parser, validation, coercion): a second schema to
-keep in sync with what plugins build in JS, for work that is cached per document (validation) or
-small per execution (coercion). _Keeping the JS executor next to the engine as a fallback_: two
-paths with their own coverage gaps, which is what this replaces.
+Messages, locations and their order are graphql-js': the port is checked against graphql-js on
+fixtures (the parser's on 30,000 documents, validation on 2,287 documents over five schemas with
+16,000 errors, coercion on hand-written and random values). Resolvers get graphql-js' `info`: the
+engine sends the document's AST once, and JS builds the nodes from it (with `loc` and `toJSON`)
+when a resolver first asks for them.
+
+**Alternatives.** _graphql-js parsing and validating, the engine executing_ (the first version):
+each document parsed twice (by graphql-js, then compiled into the engine's selections from its AST),
+variables and arguments coerced in JS with a call into JS per field with arguments, and a JS
+dependency in every query worker for that. Parsing and validating in the engine is about three times
+faster (80 µs a document against 240 µs for a typical page query), arguments are coerced natively,
+and documents are cached as the engine's own. _Keeping the JS executor next to the engine as a
+fallback_: two paths with their own coverage gaps, which is what this replaces.
+
+**Consequences.** The schema IR is the type system's full description, and the engine is a second
+implementation of graphql-js' rules that has to follow graphql-js' versions; the fixtures are
+generated from graphql-js (`packages/goatly-wasm/scripts/gql-fixtures/`) and show where it
+changes.
 
 ### 2. goatly's own resolvers in Rust, every other resolver a call into JS
 
@@ -217,6 +241,13 @@ don't – the published package ships the module, which runs wherever Node 22 or
 
 ## How it is checked
 
+- The crate's tests (`pnpm --filter @goatly/wasm test:crate`): the front end against fixtures
+  generated from graphql-js – the parser's ASTs and syntax errors, the printer, validation errors
+  (messages, node locations, order) for every rule, variable and argument coercion.
+- `test/front-end.test.ts`: the engine against graphql-js on one schema – the JS form of the AST,
+  syntax and validation errors, variables and arguments with custom scalars, introspection and the
+  printed schema.
+
 - `test/execute.test.ts`: the engine against graphql-js' `execute` on the same schema – data with
   key order, errors with messages, locations and paths, recorded dependencies, and the resolver
   calls with their arguments, paths and order – for queries with links, dates, aggregates, groups,
@@ -281,6 +312,11 @@ workers. Where memory is short, the adaptive pool then fits fewer workers.
 - The engine's copy of a node follows node actions (change ticks): a plugin that changes a node
   object in place without an action is not seen until the type changes – as with goatly's logfile
   store, and Gatsby's LMDB, which store nodes serialized too.
+- Front end: a lone surrogate in a message is U+FFFD (strings are WTF-8); a document nested more
+  than 1,000 levels deep is "Document is nested too deeply" (the parser and validation recurse, as
+  graphql-js does); a custom scalar's `parseLiteral` that throws a GraphQLError is reported at the
+  value node, not at the error's own nodes; input objects that only JS holds read as having no
+  fields; graphql-js' `hideSuggestions` is not implemented.
 - The memory is at most 4 GiB per thread (wasm32), in practice far less: nodes are slim and the
   caches of whole nodes are bounded.
 
@@ -289,11 +325,13 @@ workers. Where memory is short, the adaptive pool then fits fewer workers.
 - `packages/goatly-wasm/crate/src`: `exec.rs` (the executor), `query.rs` (filters, sorts, indexes,
   views, result cache), `store.rs` (nodes and their freshness), `msgpackr.rs` (the datastore's
   records), `schema.rs`, `val.rs`, `gv.rs` (the value encoding), `host.rs` (the calls into JS),
-  `abi.rs` (the exports), `jsv.rs` (JS semantics), `timsort.rs`, `json.rs`, `date.rs`
+  `abi.rs` (the exports), `gql/` (the front end: `lexer.rs`, `parser.rs`, `ast.rs`, `validate/`,
+  `values.rs` and `scalars.rs` (coercion), `introspect.rs`, `printer.rs`, `print_schema.rs`,
+  `emit.rs` (the AST for JS), `front.rs` (what goatly asks of it)), `jsv.rs` (JS semantics), `timsort.rs`, `json.rs`, `date.rs`
   (`@dateformat`'s English programs), `lru.rs`, `fx.rs`.
 - `packages/goatly-wasm/src`: `engine.ts` (the loader), `gv.ts`.
 - `packages/goatly/src/node/engine`: `index.ts` (the host, `executeDocument`, `queryNodeIds`),
-  `schema-ir.ts`, `document.ts`, `materialize.ts`.
+  `schema-ir.ts`, `inspect.ts` (graphql-js' `inspect`, for messages), `materialize.ts`.
 - Debugging: `GOATLY_ENGINE_TRACE=1` prints the engine's calls into JS (count and bytes by kind)
   and its memory at exit; `GOATLY_ENGINE_FILE` loads another `goatly-engine.wasm`;
   `GOATLY_ENGINE_RAW=0` sends nodes decoded instead of as the datastore's records.
