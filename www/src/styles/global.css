@@ -135,9 +135,16 @@
   transform: scale(calc(0.6 + 0.4 * var(--a)));
 }
 
-/* the headline drifts up a little while the hero is pinned */
-.hero-parallax {
-  translate: 0 calc(var(--climb) * -32px);
+/*
+ * The pinned hero centres the goat and the headline between two spacers. The one below shrinks to
+ * nothing while the goat climbs, so the headline ends at the bottom of the pinned area and the text
+ * after it follows with the usual gap.
+ */
+.hero-spacer-top {
+  flex-grow: 1;
+}
+.hero-spacer-bottom {
+  flex-grow: calc(1 - var(--climb));
 }
 
 /* the hero text below the goat slides in and fades in as it scrolls into view */
@@ -158,15 +165,127 @@
   }
 }
 
-/* the hat drop of assets/brand/motion/goatly-hat-drop.svg, once on load */
+/*
+ * The hero goat: the hat drop of assets/brand/motion/goatly-hat-drop.svg once on load, then the
+ * idle loops of assets/brand/motion/goatly-idle.svg (breathing, blinking, ear and tail flicks and
+ * a look up, each at its own pace).
+ */
+.goat-idle .head {
+  transform-origin: 146px 64px;
+}
+.goat-idle .hat {
+  transform-origin: 159px 39px;
+}
+.goat-idle .ear {
+  transform-origin: 149px 48px;
+}
+.goat-idle .eye {
+  transform-origin: 162px 45px;
+}
+.goat-idle .tail {
+  transform-origin: 101px 59px;
+}
+.goat-idle .body {
+  transform-origin: 122px 80px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .hat-drop .head {
-    transform-origin: 146px 64px;
-    animation: goatly-hd-head 2.7s ease-in-out both;
-  }
-  .hat-drop .hat {
-    transform-origin: 159px 39px;
+  .goat-idle .hat {
     animation: goatly-hd-hat 2.7s ease-in-out both;
+  }
+  /* the look up starts once the hat has landed */
+  .goat-idle .head {
+    animation:
+      goatly-hd-head 2.7s ease-in-out both,
+      goatly-look 11s ease-in-out 2.7s infinite;
+  }
+  .goat-idle .body {
+    animation: goatly-breathe 4.5s ease-in-out infinite;
+  }
+  .goat-idle .eye {
+    animation: goatly-blink 5.3s infinite;
+  }
+  .goat-idle .ear {
+    animation: goatly-earflick 7.7s infinite;
+  }
+  .goat-idle .tail {
+    animation: goatly-tailflick 6.4s infinite;
+  }
+}
+
+@keyframes goatly-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.015, 1.045);
+  }
+}
+
+@keyframes goatly-blink {
+  0%,
+  92% {
+    transform: scale(1, 1);
+  }
+  94% {
+    transform: scale(1, 0.1);
+  }
+  96%,
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes goatly-earflick {
+  0%,
+  84% {
+    transform: rotate(0deg);
+  }
+  87% {
+    transform: rotate(-16deg);
+  }
+  90% {
+    transform: rotate(5deg);
+  }
+  93%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes goatly-tailflick {
+  0%,
+  80% {
+    transform: rotate(0deg);
+  }
+  83% {
+    transform: rotate(-22deg);
+  }
+  86% {
+    transform: rotate(6deg);
+  }
+  89% {
+    transform: rotate(-14deg);
+  }
+  92%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes goatly-look {
+  0%,
+  30% {
+    transform: rotate(0deg);
+  }
+  40%,
+  60% {
+    transform: rotate(-4deg);
+  }
+  70%,
+  100% {
+    transform: rotate(0deg);
   }
 }
 

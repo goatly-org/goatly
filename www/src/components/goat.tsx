@@ -1,18 +1,19 @@
 import { useId } from "react"
 
 // The goat of assets/brand/logo/goatly-icon.svg, in the 200 × 200 coordinates of the tile, with
-// the groups of assets/brand/motion (goat, head, hat) so the parts can be animated.
+// the class names of assets/brand/motion (head, hat, ear, eye, tail, body) so the parts can be
+// animated.
 const CREAM = "#F3EDE2"
 
 function GoatShapes({ filter }: { filter?: string }) {
   return (
     <g transform="translate(-128,10.6) scale(1.708)" filter={filter}>
-      <path d="M99 61 L89 50 L103 57 Z" fill={CREAM} />
+      <path className="tail" d="M99 61 L89 50 L103 57 Z" fill={CREAM} />
       <rect x="100" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect x="111" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect x="132" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect x="141" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
-      <rect x="96" y="56" width="52" height="24" rx="12" fill={CREAM} />
+      <rect className="body" x="96" y="56" width="52" height="24" rx="12" fill={CREAM} />
       <g className="head">
         <path
           d="M152 36 C146 22 136 16 124 20"
@@ -26,8 +27,8 @@ function GoatShapes({ filter }: { filter?: string }) {
           fill={CREAM}
         />
         <path d="M169 55 L167 67 L162 55 Z" fill={CREAM} />
-        <path d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3" />
-        <circle cx="162" cy="45" r="2.4" fill="#1E2227" />
+        <path className="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3" />
+        <circle className="eye" cx="162" cy="45" r="2.4" fill="#1E2227" />
         <g className="hat">
           <path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800" />
           <rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00" />
