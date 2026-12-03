@@ -5,7 +5,9 @@ import path from "node:path"
 import { cpuCount } from "../utils/cpus"
 import { outOfMemoryHint, planWorkerHeap, workerLimitMb, type WorkerHeap } from "../utils/memory"
 import {
+  addPageDataStats,
   createRenderer,
+  emptyPageDataStats,
   type RenderBatchResult,
   type RendererOptions,
   type RenderTask,
@@ -121,6 +123,7 @@ export function createWorkerPool(
     group.result.rendered += result.rendered
     group.result.errors.push(...result.errors)
     group.result.missing.push(...result.missing)
+    addPageDataStats(group.result.pageData, result.pageData)
     Object.assign(group.result.staticQueryHashes, result.staticQueryHashes)
     if (--group.pending === 0) {
       group.settled = true
@@ -279,7 +282,13 @@ export function createWorkerPool(
           settled: false,
           resolve,
           reject,
-          result: { rendered: 0, errors: [], staticQueryHashes: {}, missing: [] },
+          result: {
+            rendered: 0,
+            errors: [],
+            staticQueryHashes: {},
+            missing: [],
+            pageData: emptyPageDataStats(),
+          },
         }
         queue.push({ tasks, attempt: 0, group, tried: [] })
         dispatch()

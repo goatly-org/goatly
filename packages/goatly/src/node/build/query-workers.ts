@@ -39,6 +39,7 @@ import type {
   WorkItem,
   WorkSpan,
 } from "./query-worker"
+import { addPageDataStats, emptyPageDataStats } from "./render-worker"
 
 import type { WasmWorkerOptions } from "../wasm-data/host"
 
@@ -242,6 +243,9 @@ export function mergeRunResults(
     addSpan(sum, b)
     return sum
   }
+  const pageData = emptyPageDataStats()
+  addPageDataStats(pageData, first.timings.pageData)
+  addPageDataStats(pageData, second.timings.pageData)
   const guard: GuardStats = { ms: 0, releases: 0 }
   addGuard(guard, first.timings.guard)
   addGuard(guard, second.timings.guard)
@@ -257,6 +261,7 @@ export function mergeRunResults(
     timings: {
       query: span(first.timings.query, second.timings.query),
       render: span(first.timings.render, second.timings.render),
+      ...(first.timings.pageData || second.timings.pageData ? { pageData } : {}),
       ...(first.timings.guard || second.timings.guard ? { guard } : {}),
       ready: first.timings.ready,
       handled: Math.max(first.timings.handled, second.timings.handled),
@@ -638,6 +643,8 @@ export function createQueryWorkers(
           for (const slot of slots) {
             if (!slot.timings) continue
             for (const key of ["query", "render"] as const) addSpan(timings[key], slot.timings[key])
+            if (slot.timings.pageData)
+              addPageDataStats((timings.pageData ??= emptyPageDataStats()), slot.timings.pageData)
             addGuard(timings.guard!, slot.timings.guard)
           }
           resolve({

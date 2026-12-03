@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, resourceLimits, workerData } from "node:worker_threads"
 import type { Page } from "../types"
 import type { Manifest } from "./assets"
-import type { RendererOptions, RenderTask } from "./render-worker"
+import type { PageDataStats, RendererOptions, RenderTask } from "./render-worker"
 import type { RenderThread } from "./render-thread"
 import type { RendererDescriptor } from "../renderer"
 import { WorkerControl } from "./memory-governor"
@@ -94,6 +94,8 @@ export interface GuardStats {
 export interface WorkerTimings {
   query: WorkSpan
   render: WorkSpan
+  /** of `render`: writing the page-data.json files */
+  pageData?: PageDataStats
   guard?: GuardStats
 }
 
@@ -211,7 +213,7 @@ async function main(data: QueryWorkerData) {
     const { runGraphQL } = await import("../query/graphql-runner")
     const { generateHtmlPath, generatePageDataPath } = await import("../utils/paths")
     const { AssetResolver } = await import("./assets")
-    const { createRenderer } = await import("./render-worker")
+    const { addPageDataStats, createRenderer, emptyPageDataStats } = await import("./render-worker")
     const { createWorkClock } = await import("./work-clock")
     const { startRenderThread } = await import("./render-thread")
     const { createDirectoryMaker, outputDirs } = await import("./output-dirs")
@@ -587,6 +589,7 @@ async function main(data: QueryWorkerData) {
         // recursive mkdirs per page in the renderer)
         await dirs?.ensure(outputDirs(chunk))
         const res = await renderer!.renderBatch(chunk)
+        addPageDataStats((timings.pageData ??= emptyPageDataStats()), res.pageData)
         if (renderThread) {
           // (the thread's collections and CPU time are the rendering's)
           const { gcMs, cpuMs } = renderThread.takeStats()

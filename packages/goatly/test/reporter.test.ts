@@ -11,9 +11,11 @@ import { BOOTSTRAP_PHASES } from "../src/node/bootstrap"
 import {
   BUILD_SEGMENTS,
   busyText,
+  pageDataText,
   guardText,
   pipelineParts,
   SegmentClock,
+  workNote,
 } from "../src/node/build/timing-breakdown"
 import {
   activityEndText,
@@ -427,8 +429,17 @@ describe("timing breakdown", () => {
       finalize: 10,
     })
     expect(Object.values(totals).reduce((a, b) => a + b, 0)).toBe(110)
-    expect(clock.segments().map((s) => s.key)).toEqual(BUILD_SEGMENTS.map((s) => s.key))
-    expect(clock.segments().find((s) => s.key === "render")!.spans).toEqual([[70, 100]])
+    // (the page queries and the HTML: one row)
+    expect(clock.segments().map((s) => s.key)).toEqual(
+      BUILD_SEGMENTS.flatMap((s) =>
+        s.key === "pageQueries" ? ["queriesAndRender"] : s.key === "render" ? [] : [s.key],
+      ),
+    )
+    // (with the time they waited for the bundles in between: none)
+    expect(clock.segments().find((s) => s.key === "queriesAndRender")).toMatchObject({
+      ms: 50,
+      spans: [[50, 100]],
+    })
   })
 
   it("has a segment for each phase of the bootstrap, before the build's own", () => {
@@ -447,11 +458,67 @@ describe("timing breakdown", () => {
     const spans = Object.fromEntries(clock.segments().map((s) => [s.key, s.spans]))
     expect(spans).toMatchObject({
       queryWorkers: [[0, 10]],
-      pageQueries: [[10, 70]],
-      render: [[40, 80]],
+      // (the queries and the HTML: one row)
+      queriesAndRender: [[10, 80]],
       finalize: [[0, 90]],
     })
-    expect(clock.totals().render).toBe(40)
+    expect(clock.totals()).toMatchObject({ pageQueries: 60, render: 40 })
+  })
+
+  it("shows the page queries and the HTML as one row, with the CPU time of each", () => {
+    const clock = new SegmentClock(0)
+    clock.until("queryWorkers", 10)
+    clock.until("pageQueries", 70)
+    clock.until("bundle", 75)
+    // rendering began at 40, while the queries ran
+    clock.until("render", 100, 40)
+    clock.note(
+      "queriesAndRender",
+      workNote({
+        query: { ms: 20_049, start: 0, end: 1, cpuMs: 16_822 },
+        render: { ms: 3_802, start: 0, end: 1, cpuMs: 2_509 },
+        renderPageData: { files: 5, background: 0, ms: 426, cpuMs: 66 },
+        pageData: { files: 5, background: 0, ms: 426, cpuMs: 66 },
+      }),
+    )
+    // (the totals stay per segment)
+    expect(clock.totals()).toMatchObject({ pageQueries: 60, bundle: 5, render: 60 })
+    const rows = clock.segments()
+    expect(rows.map((r) => r.key)).not.toContain("pageQueries")
+    expect(rows.map((r) => r.key)).not.toContain("render")
+    // (in the place of the page queries; its time: when either ran)
+    const at = rows.findIndex((r) => r.key === "queriesAndRender")
+    expect(rows[at - 1]!.key).toBe("queryWorkers")
+    expect(rows[at + 1]!.key).toBe("bundle")
+    expect(rows[at]).toEqual({
+      key: "queriesAndRender",
+      label: "run page queries and build static HTML",
+      ms: 90,
+      spans: [[10, 100]],
+      note: "CPU: queries 16.822s, HTML 2.443s, page-data.json 0.066s",
+    })
+    // the console transport: the note after the bar
+    const text = formatTimingBreakdown(rows, { width: 10 })
+    expect(text).toMatch(
+      /run page queries and build static HTML .* {2}CPU: queries 16\.822s, HTML 2\.443s, page-data\.json 0\.066s$/m,
+    )
+  })
+
+  it("says what the threads' CPU time went to", () => {
+    expect(workNote({})).toBe("")
+    // the main thread's render step: only the page-data.json files are measured
+    expect(workNote({ pageData: { files: 3, background: 0, ms: 4, cpuMs: 1 } })).toBe(
+      "CPU: page-data.json 0.001s",
+    )
+    // (Bun: no CPU time per thread – the busy times)
+    expect(
+      workNote({
+        query: { ms: 2_000, start: 0, end: 1 },
+        render: { ms: 1_000, start: 0, end: 1 },
+        renderPageData: { files: 3, background: 0, ms: 200 },
+        pageData: { files: 3, background: 0, ms: 200 },
+      }),
+    ).toBe("busy: queries 2.000s, HTML 0.800s, page-data.json 0.200s")
   })
 
   it("shows a rough average speed", () => {
@@ -546,17 +613,18 @@ describe("timing breakdown", () => {
     })
     expect(busyText(span(481_633))).toBe("workers busy 481.633s in total")
     // garbage collection from 10% of the time (and a second)
-    expect(busyText(span(233_699, 114_458, 230_000))).toBe(
+    expect(busyText(span(233_699, 114_458))).toBe(
       "workers busy 233.699s in total, 114.458s of it collecting garbage",
     )
-    expect(busyText(span(20_000, 1_900, 20_000))).toBe("workers busy 20.000s in total")
-    expect(busyText(span(2_000, 900, 2_000))).toBe("workers busy 2.000s in total")
-    // the CPU time when the workers waited most of the time (for a CPU, or the disk)
+    expect(busyText(span(20_000, 1_900))).toBe("workers busy 20.000s in total")
+    expect(busyText(span(2_000, 900))).toBe("workers busy 2.000s in total")
+    // the CPU time, where it is measured
     expect(busyText(span(481_633, 20_000, 190_214))).toBe(
       "workers busy 481.633s in total, 190.214s of it on a CPU",
     )
-    expect(busyText(span(100_000, 0, 70_000))).toBe("workers busy 100.000s in total")
-    expect(busyText(span(1_500, 0, 600))).toBe("workers busy 1.500s in total")
+    expect(busyText(span(1_500, 0, 600))).toBe(
+      "workers busy 1.500s in total, 0.600s of it on a CPU",
+    )
     // in the parts of the step
     const parts = pipelineParts({
       start: 1000,
@@ -575,11 +643,54 @@ describe("timing breakdown", () => {
       },
     })
     expect(parts[2]!.status).toBe(
-      "1 query, 2/s, workers busy 9.000s in total, 4.000s of it collecting garbage",
+      "1 query, 2/s, workers busy 9.000s in total, 4.000s of it collecting garbage, 8.500s of it on a CPU",
     )
     expect(parts[3]!.status).toBe(
       "5 pages, 5.6/s, workers busy 15.000s in total, 3.000s of it on a CPU",
     )
+    expect(parts).toHaveLength(4)
+    // the page-data.json files: written between the pages, in the HTML's time – its busy and CPU
+    // time are without them
+    const withPageData = pipelineParts({
+      start: 1000,
+      end: 3000,
+      persistMs: 200,
+      workers: 2,
+      queries: 1,
+      rendered: 5,
+      skipped: 0,
+      timings: {
+        ready: 1500,
+        query: { start: 1500, end: 2000, ms: 9000, gcMs: 0, cpuMs: 8500 },
+        render: { start: 2000, end: 2900, ms: 15_000, gcMs: 0, cpuMs: 12_000 },
+        pageData: { files: 5, background: 2, ms: 4_000, cpuMs: 1_500 },
+        handled: 0,
+        renderJob: 1700,
+      },
+    })
+    expect(withPageData.slice(3)).toEqual([
+      {
+        text: "build static HTML for pages",
+        elapsed: 1,
+        offset: 1,
+        status: "5 pages, 5.6/s, workers busy 11.000s in total, 10.500s of it on a CPU",
+      },
+      {
+        text: "write page-data.json files",
+        elapsed: 1,
+        offset: 1,
+        status: "5 files, 2 in the background, workers busy 4.000s in total, 1.500s of it on a CPU",
+      },
+    ])
+  })
+
+  it("says what writing page-data.json took in the main thread's render step", () => {
+    expect(pageDataText({ files: 0, background: 0, ms: 0 })).toBe("")
+    expect(pageDataText({ files: 3, background: 0, ms: 3_210, cpuMs: 1_020 })).toBe(
+      "page-data.json 3.210s (1.020s on a CPU)",
+    )
+    // (Bun: no CPU time per thread)
+    expect(pageDataText({ files: 3, background: 0, ms: 3_210 })).toBe("page-data.json 3.210s")
   })
 
   it("says what the workers' heap guards did", () => {

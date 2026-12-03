@@ -32,7 +32,13 @@ import {
   fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
-import type { RendererOptions, RenderTask } from "./render-worker"
+import {
+  addPageDataStats,
+  emptyPageDataStats,
+  type PageDataStats,
+  type RendererOptions,
+  type RenderTask,
+} from "./render-worker"
 import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
@@ -43,7 +49,7 @@ import {
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
-import type { QueryRecord, WorkerRenderJob, WorkItem } from "./query-worker"
+import type { QueryRecord, WorkerRenderJob, WorkItem, WorkSpan } from "./query-worker"
 import { getRendererDescriptor, getRendererFingerprint } from "../renderer"
 import {
   applyNodeChanges,
@@ -80,8 +86,10 @@ import {
 import {
   guardText,
   pipelinedRenderStart,
+  pageDataText,
   pipelineParts,
   SegmentClock,
+  workNote,
   type BuildSegment,
 } from "./timing-breakdown"
 import {
@@ -173,6 +181,16 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
+  /**
+   * the page queries, HTML and page-data.json files of the build: the query workers' (busy and CPU
+   * time), and the page-data.json files of the main thread's render step, for the breakdown
+   */
+  const work: {
+    query?: WorkSpan
+    render?: WorkSpan
+    renderPageData?: PageDataStats
+    pageData: PageDataStats
+  } = { pageData: emptyPageDataStats() }
   process.env.NODE_ENV = "production"
   // (the CLI did this before anything used the thread pool; a caller of build() may still be in time)
   const threads = ioThreads(logicalCpus())
@@ -754,6 +772,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       if (workerTimings.renderJob) segments.until("bundle", toLocal(workerTimings.renderJob))
       const renderStart = pipelinedRenderStart(workerTimings)
       segments.until("render", undefined, renderStart && toLocal(renderStart))
+      work.query = workerTimings.query
+      work.render = workerTimings.render
+      work.renderPageData = workerTimings.pageData
+      addPageDataStats(work.pageData, workerTimings.pageData)
       timings.queryWorkers = workerTimings.ready - start
       timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
       timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
@@ -901,6 +923,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
     }
     let status = ""
+    const pageDataStats = emptyPageDataStats()
     if (outdated.length) {
       markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
@@ -931,6 +954,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             await dirs.ensure(outputDirs(tasks))
             const res = await pool.render(tasks)
             rendered += res.rendered
+            addPageDataStats(pageDataStats, res.pageData)
             renderProgress.tick(res.rendered)
             renderErrors = renderErrors.concat(res.errors)
             // (once: these tasks have their results)
@@ -948,15 +972,23 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
     }
     renderProgress.setStatus(
-      `${status}${skippedHere ? `${status ? ", " : ""}${skippedHere} unchanged` : ""}`,
+      [status, skippedHere && `${skippedHere} unchanged`, pageDataText(pageDataStats)]
+        .filter(Boolean)
+        .join(", "),
     )
     renderProgress.end()
     timings.render = (parallel ? timings.render! : 0) + performance.now() - tRender
     // (its line in the log; verify mode: the mismatches)
     wasm?.finish()
     segments.until("render")
+    // (the HTML's own time is not measured here: in the main thread and render workers)
+    addPageDataStats(work.pageData, pageDataStats)
     panicOnQueryErrors()
   }
+  // (with query workers: in the main thread only the page-data.json files are measured – its
+  // render step's line says that)
+  const note = work.query || work.render ? workNote(work) : ""
+  if (note) segments.note("queriesAndRender", note)
   nextState.ssrHash = setup.ssrHash
 
   if (renderErrors.length) {
