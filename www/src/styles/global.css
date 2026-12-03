@@ -39,6 +39,46 @@
   initial-value: 0;
 }
 
+/*
+ * Where the browser supports scroll-driven animations, --climb follows the scroll position
+ * natively: correct from the first frame (also when a reload restores the scroll position) and in
+ * sync with scrolling. Elsewhere layout.tsx sets it from a scroll listener. --climb-distance is
+ * CLIMB_DISTANCE of layout.tsx (set on <html> by gatsby-ssr.tsx).
+ */
+@supports (animation-timeline: scroll()) {
+  html:has([data-climb-hero]) {
+    animation: climb linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0px var(--climb-distance);
+  }
+  /* reduced motion: from the hero to the header halfway, without the motion in between */
+  @media (prefers-reduced-motion: reduce) {
+    html:has([data-climb-hero]) {
+      animation-name: climb-snap;
+    }
+  }
+}
+
+@keyframes climb {
+  from {
+    --climb: 0;
+  }
+  to {
+    --climb: 1;
+  }
+}
+
+@keyframes climb-snap {
+  0%,
+  49.99% {
+    --climb: 0;
+  }
+  50%,
+  100% {
+    --climb: 1;
+  }
+}
+
 .wordmark,
 .goat-scene {
   --a: clamp(0, var(--climb) / 0.25, 1);
@@ -136,11 +176,38 @@
 }
 
 /*
- * The pinned hero centres the goat and the headline between two spacers. In the first half of the
- * climb the one below shrinks to half, so the headline drifts down a little and then stays. The
- * rest of that space is overlapped by the text after the hero (see index.tsx), which so slides in
- * below the pinned headline and ends up right below it when the pin ends.
+ * The pinned hero. Its sizes are plain CSS, so the layout is final before any script runs (no jump
+ * when a reload restores the scroll position halfway down the page):
+ *
+ * - the section is as high as the screen below the header plus the climb distance, so the stage
+ *   (goat and headline) stays pinned while the page scrolls by that distance;
+ * - the stage centres the goat and the headline between two spacers. In the first half of the climb
+ *   the one below shrinks to half, so the headline drifts down a little and then stays;
+ * - the text after the hero is pulled up by the part of the free space still below the headline at
+ *   the end (a third of it: the spacers end up 1 : 0.5), so it slides in below the pinned headline
+ *   and follows it with its usual gap when the pin ends. The free space is calculated from the
+ *   goat's size and the headline, which always has two lines.
  */
+.hero {
+  --stage: calc(100svh - 4.25rem); /* below the fixed header */
+  --goat-width: min(20rem, 70vw, 40svh);
+  --goat-height: calc(var(--goat-width) * 170 / 160); /* the hero goat's viewBox: 160 × 170 */
+  --headline: clamp(1.75rem, 7.5vw, 3.75rem);
+  --content: calc(var(--goat-height) + 1rem + var(--headline) * 2 * 1.05);
+  height: calc(var(--stage) + var(--climb-distance));
+  margin-bottom: calc(max(0px, var(--stage) - var(--content)) / -3);
+}
+.hero-stage {
+  top: 4.25rem;
+  height: var(--stage);
+}
+.hero-goat {
+  width: var(--goat-width);
+}
+.hero-headline {
+  font-size: var(--headline);
+  line-height: 1.05;
+}
 .hero-spacer-top {
   flex-grow: 1;
 }
@@ -206,6 +273,16 @@
       goatly-hd-head 2.7s ease-in-out both,
       goatly-look 11s ease-in-out 2.7s infinite;
   }
+  /* a reload or back/forward navigation skips the hat drop (see gatsby-ssr.tsx) */
+  .is-restored .goat-hat-drop .hat {
+    animation: none;
+  }
+  .is-restored .goat-hat-drop .head {
+    animation: none;
+  }
+  .is-restored .goat-idle.goat-hat-drop .head {
+    animation: goatly-look 11s ease-in-out infinite;
+  }
   .goat-idle .body {
     animation: goatly-breathe 4.5s ease-in-out infinite;
   }
@@ -217,6 +294,74 @@
   }
   .goat-idle .tail {
     animation: goatly-tailflick 6.4s infinite;
+  }
+}
+
+/*
+ * Hat tip (assets/brand/motion/goatly-hat-tip.svg) on .goat-tip: the hat goes up while the pointer
+ * is over the goat (or the header link has keyboard focus), stays up, and comes down with a little
+ * overshoot when the pointer leaves. Transitions instead of keyframes, so leaving halfway lowers it
+ * from where it is. On touch screens layout.tsx sets data-tipped for a moment after a tap.
+ *
+ * Nod (goatly-nod.svg) on .head-nod: played by layout.tsx on every click.
+ */
+.goat-scene .head-nod,
+.goat-scene .head-tip {
+  transform-origin: 146px 64px;
+}
+.goat-scene .hat-tip {
+  transform-origin: 159px 39px;
+}
+.goat-scene .eye-wink {
+  transform-origin: 162px 45px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .goat-tip .hat-tip,
+  .goat-tip .head-tip {
+    /* lowering: like the end of goatly-hat-tip.svg, overshoots a little and settles */
+    transition: transform 0.65s cubic-bezier(0.3, 1.6, 0.55, 1);
+  }
+
+  .goat-tip[data-tipped] .hat-tip,
+  a:focus-visible .goat-tip .hat-tip {
+    transform: translate(-2px, -12px) rotate(-22deg);
+    transition: transform 0.45s ease-in-out 0.3s;
+  }
+  .goat-tip[data-tipped] .head-tip,
+  a:focus-visible .goat-tip .head-tip {
+    transform: rotate(-5deg);
+    transition: transform 0.45s ease-in-out 0.3s;
+  }
+  .goat-tip[data-tipped] .eye-wink,
+  a:focus-visible .goat-tip .eye-wink {
+    animation: goatly-wink 0.48s ease-in-out 0.82s both;
+  }
+
+  /* only where hovering is real (a mouse or trackpad); a tap would leave :hover stuck */
+  @media (hover: hover) {
+    .goat-tip:hover .hat-tip {
+      transform: translate(-2px, -12px) rotate(-22deg);
+      transition: transform 0.45s ease-in-out 0.3s;
+    }
+    .goat-tip:hover .head-tip {
+      transform: rotate(-5deg);
+      transition: transform 0.45s ease-in-out 0.3s;
+    }
+    .goat-tip:hover .eye-wink {
+      animation: goatly-wink 0.48s ease-in-out 0.82s both;
+    }
+  }
+}
+
+@keyframes goatly-wink {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  25%,
+  75% {
+    transform: scale(1, 0.15);
   }
 }
 

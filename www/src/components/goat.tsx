@@ -14,26 +14,35 @@ function GoatShapes({ filter }: { filter?: string }) {
       <rect x="132" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect x="141" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect className="body" x="96" y="56" width="52" height="24" rx="12" fill={CREAM} />
-      <g className="head">
-        <path
-          d="M152 36 C146 22 136 16 124 20"
-          stroke="#C9B79C"
-          strokeWidth="6"
-          strokeLinecap="round"
-          fill="none"
-        />
-        <path
-          d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z"
-          fill={CREAM}
-        />
-        <path d="M169 55 L167 67 L162 55 Z" fill={CREAM} />
-        <path className="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3" />
-        <circle className="eye" cx="162" cy="45" r="2.4" fill="#1E2227" />
-        <g className="hat">
-          <path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800" />
-          <rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00" />
-          <rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800" />
-          <rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00" />
+      {/* nod (on click) › hat tip head tilt (on hover) › idle look and hat drop */}
+      <g className="head-nod">
+        <g className="head-tip">
+          <g className="head">
+            <path
+              d="M152 36 C146 22 136 16 124 20"
+              stroke="#C9B79C"
+              strokeWidth="6"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M136 62 L150 38 C154 32 162 31 167 35 L177 49 C179 53 175 58 170 56 L159 52 L150 70 Z"
+              fill={CREAM}
+            />
+            <path d="M169 55 L167 67 L162 55 Z" fill={CREAM} />
+            <path className="ear" d="M150 45 L137 49 L148 52 Z" fill="#E2D6C3" />
+            <g className="eye-wink">
+              <circle className="eye" cx="162" cy="45" r="2.4" fill="#1E2227" />
+            </g>
+            <g className="hat-tip">
+              <g className="hat">
+                <path d="M144 37 C144 27 150 21 158.5 21 C167 21 173 27 173 37 Z" fill="#FFB800" />
+                <rect x="157" y="22" width="3" height="15" rx="1.5" fill="#E59E00" />
+                <rect x="141" y="35" width="37" height="5" rx="2.5" fill="#FFB800" />
+                <rect x="141" y="38.5" width="37" height="1.5" rx="0.75" fill="#E59E00" />
+              </g>
+            </g>
+          </g>
         </g>
       </g>
     </g>

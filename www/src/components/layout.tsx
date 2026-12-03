@@ -13,16 +13,14 @@ export const link =
  */
 export const CLIMB_DISTANCE = 640
 
-/** height of the fixed header (pt-17) */
-export const HEADER_HEIGHT = "4.25rem"
-
 /**
  * Sets `--climb` on the root element: 0 at the top of the page, 1 once the page is scrolled by
  * CLIMB_DISTANCE (or to its end, if it is shorter). With reduced motion it jumps from 0 to 1 halfway.
+ * Only a fallback: where scroll-driven animations are supported, global.css does it natively.
  */
 function useClimbProgress(enabled: boolean) {
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || CSS.supports("animation-timeline: scroll()")) return
     const root = document.documentElement
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     let frame = 0
@@ -50,10 +48,60 @@ function useClimbProgress(enabled: boolean) {
   }, [enabled])
 }
 
+/** the head nod of assets/brand/motion/goatly-nod.svg */
+const NOD: Keyframe[] = [
+  { transform: "rotate(0deg)", offset: 0 },
+  { transform: "rotate(0deg)", offset: 0.2 },
+  { transform: "rotate(9deg)", offset: 0.4 },
+  { transform: "rotate(-2deg)", offset: 0.6 },
+  { transform: "rotate(7deg)", offset: 0.8 },
+  { transform: "rotate(0deg)", offset: 1 },
+]
+
+/** how long a tap on a touch screen keeps the hat up */
+const TAP_TIP_MS = 1600
+
+/**
+ * Every click anywhere on the page (links and buttons included) makes the goats nod. A tap on a goat
+ * on a touch screen tips its hat for a moment (with a mouse, :hover does it, see global.css).
+ */
+function useGoatReactions() {
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const timers = new Map<Element, number>()
+    const onClick = () => {
+      if (reduceMotion.matches) return
+      for (const head of document.querySelectorAll(".goat-scene .head-nod")) {
+        head.animate(NOD, { duration: 1200, easing: "ease-in-out" })
+      }
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse") return
+      const goat = (event.target as Element | null)?.closest?.(".goat-tip")
+      if (!goat) return
+      goat.setAttribute("data-tipped", "")
+      window.clearTimeout(timers.get(goat))
+      timers.set(
+        goat,
+        window.setTimeout(() => goat.removeAttribute("data-tipped"), TAP_TIP_MS),
+      )
+    }
+    // capture: also clicks whose handlers stop propagation
+    document.addEventListener("click", onClick, { capture: true })
+    document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true })
+    return () => {
+      document.removeEventListener("click", onClick, { capture: true })
+      document.removeEventListener("pointerdown", onPointerDown, { capture: true })
+      for (const timer of timers.values()) window.clearTimeout(timer)
+    }
+  }, [])
+}
+
 export default function Layout({ children, pathname }: { children: ReactNode; pathname: string }) {
   // the homepage has the big goat, which climbs into the header while scrolling
   const isHome = pathname === "/"
   useClimbProgress(isHome)
+  useGoatReactions()
   return (
     <>
       <header className="fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">

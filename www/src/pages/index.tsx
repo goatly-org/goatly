@@ -1,7 +1,6 @@
-import { useEffect, useRef } from "react"
 import type { HeadFC } from "goatly"
 import { GoatScene } from "../components/goat"
-import { CLIMB_DISTANCE, GITHUB, HEADER_HEIGHT, link } from "../components/layout"
+import { GITHUB, link } from "../components/layout"
 
 const commands = ["npm install goatly react react-dom", "npx goatly develop"]
 
@@ -20,59 +19,31 @@ const points = [
   },
 ]
 
-/**
- * The free space of the pinned hero is split 1 : 0.5 above and below the goat and the headline at
- * the end of the climb (see .hero-spacer-* in global.css). The text after the hero is pulled up by
- * the part below, so it follows the headline with its usual gap when the pin ends.
- */
-function usePullUpBelowHero() {
-  const section = useRef<HTMLElement>(null)
-  const stage = useRef<HTMLDivElement>(null)
-  const content = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const update = () => {
-      if (!section.current || !stage.current || !content.current) return
-      const free = Math.max(0, stage.current.clientHeight - content.current.offsetHeight)
-      section.current.style.marginBottom = `${-free / 3}px`
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(stage.current!)
-    observer.observe(content.current!)
-    return () => observer.disconnect()
-  }, [])
-  return { section, stage, content }
-}
-
 export default function IndexPage() {
-  const { section, stage, content } = usePullUpBelowHero()
   return (
     <main>
-      {/* the goat and the headline stay pinned while the goat climbs into the header */}
-      <section
-        ref={section}
-        style={{ height: `calc(100svh - ${HEADER_HEIGHT} + ${CLIMB_DISTANCE}px)` }}
-      >
-        <div
-          ref={stage}
-          className="sticky flex flex-col items-center text-center"
-          style={{ top: HEADER_HEIGHT, height: `calc(100svh - ${HEADER_HEIGHT})` }}
-        >
+      {/* the goat and the headline stay pinned while the goat climbs into the header (global.css) */}
+      <section className="hero" data-climb-hero>
+        <div className="hero-stage sticky flex flex-col items-center text-center">
           <div className="hero-spacer-top" />
-          <div ref={content} className="flex flex-col items-center">
+          <div className="flex flex-col items-center">
             <svg
               viewBox="20 20 160 170"
-              className="goat-idle goat-hat-drop mb-4 w-[min(20rem,70vw,40svh)] overflow-visible"
+              className="hero-goat goat-idle goat-hat-drop goat-tip mb-4 overflow-visible"
               role="img"
               aria-label="goatly: a goat in a yellow hard hat"
             >
               <GoatScene variant="sink" outline />
             </svg>
-            <h1 className="max-w-2xl text-4xl text-balance leading-[1.05] font-extrabold tracking-tighter sm:text-6xl">
-              Your Gatsby site has{" "}
-              <span className="bg-linear-to-b from-transparent from-60% to-hat to-60% px-[0.1em] dark:to-hat-shade">
-                more years
-              </span>{" "}
-              in it.
+            {/* always two lines: the height of the hero is calculated from it (global.css) */}
+            <h1 className="hero-headline font-extrabold tracking-tighter">
+              <span className="block whitespace-nowrap">Your Gatsby site has</span>
+              <span className="block whitespace-nowrap">
+                <span className="bg-linear-to-b from-transparent from-60% to-hat to-60% px-[0.1em] dark:to-hat-shade">
+                  more years
+                </span>{" "}
+                in it.
+              </span>
             </h1>
           </div>
           <div className="hero-spacer-bottom" />

@@ -6,7 +6,7 @@ export function Wordmark({ variant, className }: { variant: GoatVariant; classNa
   return (
     <svg
       viewBox="0 0 410 104"
-      className={`wordmark goat-idle ${className ?? ""}`}
+      className={`wordmark goat-idle goat-tip ${className ?? ""}`}
       data-variant={variant}
       role="img"
       aria-label="goatly"
