@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { GatsbyNode } from "gatsby"
+import type { GatsbyNode } from "goatly"
 
 const favicons = path.join(import.meta.dirname, "..", "assets", "brand", "favicon")
 const staticDir = path.join(import.meta.dirname, "static")

@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "types": ["node"],
     "paths": {
-      "@reach/router": ["./node_modules/gatsby/types/router.d.ts"]
+      "@reach/router": ["./node_modules/goatly/types/router.d.ts"]
     }
   },
   "include": ["src", "gatsby-*.ts", "gatsby-*.tsx"]

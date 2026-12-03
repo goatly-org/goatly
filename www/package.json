@@ -3,16 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "develop": "gatsby develop",
-    "build": "gatsby build",
-    "serve": "gatsby serve",
-    "clean": "gatsby clean",
+    "develop": "goatly develop",
+    "build": "goatly build",
+    "serve": "goatly serve",
+    "clean": "goatly clean",
     "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
-    "gatsby": "workspace:goatly@*",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "@goatly/redact": "workspace:*",
+    "@tailwindcss/vite": "^4.1.0",
+    "@tanstack/redact": "0.3.1",
+    "goatly": "workspace:*",
+    "tailwindcss": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "~22.18.0",

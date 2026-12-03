@@ -1,4 +1,6 @@
-import type { GatsbyConfig } from "gatsby"
+import tailwindcss from "@tailwindcss/vite"
+import { redact } from "@goatly/redact"
+import type { GatsbyConfig } from "goatly"
 
 const config: GatsbyConfig = {
   siteMetadata: {
@@ -8,6 +10,9 @@ const config: GatsbyConfig = {
     siteUrl: "https://github.com/goatly-org/goatly",
   },
   trailingSlash: "always",
+  // render with TanStack Redact instead of react-dom
+  renderer: redact(),
+  vite: { plugins: [tailwindcss()] },
 }
 
 export default config
