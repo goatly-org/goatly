@@ -5,6 +5,7 @@ import { PanicError, REPORTER_PROCESS_BRIDGE_ENV, reporter } from "../reporter"
 import { store } from "../redux"
 import type { RendererDescriptor } from "../renderer"
 import type { ComponentState, Page, Redirect } from "../types"
+import { preprocessedSources } from "../query/compile"
 import { plainData } from "../utils/plain-data"
 import type { ViteStage } from "../vite/config"
 
@@ -77,6 +78,11 @@ export interface BundleInput {
   components: Array<Omit<ComponentState, "pages">>
   redirects: Redirect[]
   staticQueryResults: Array<[string, unknown]>
+  /**
+   * the files preprocessSource ran for, with their contents' digests: the child doesn't run it
+   * again for them (gatsby-plugin-image's would create its images' jobs again)
+   */
+  preprocessed: Array<[string, string]>
 }
 
 export interface SerializedError {
@@ -133,6 +139,7 @@ export function bundleInput(
     components: [...state.components.values()].map(({ pages: _pages, ...c }) => c),
     redirects: state.redirects,
     staticQueryResults: [...staticQueryResults],
+    preprocessed: preprocessedSources(),
   }
 }
 

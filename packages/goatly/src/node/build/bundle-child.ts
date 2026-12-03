@@ -67,6 +67,8 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string }> {
   )
   state.redirects = input.redirects
   if (input.babel) state.babelrc.stages = input.babel
+  const { markPreprocessed } = await import("../query/compile")
+  markPreprocessed(input.preprocessed)
   const staticResults = new Map(input.staticQueryResults)
   const ctx = {
     command: "build" as const,
@@ -85,6 +87,10 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string }> {
     })
   const [clientConfig, ssrConfig] = await Promise.all(BUILD_STAGES.map(configFor))
   await Promise.all([viteBuild(clientConfig!), viteBuild(ssrConfig!)])
+  // jobs the builds created (e.g. preprocessSource of a file the main process didn't extract
+  // queries from): done before the child exits
+  const { waitUntilAllJobsComplete } = await import("../actions/jobs")
+  await waitUntilAllJobsComplete()
   return { ssrOutDir: ssrConfig!.build?.outDir }
 }
 

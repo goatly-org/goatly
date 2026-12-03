@@ -1,5 +1,7 @@
+import crypto from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import { bundleInput, serializeError } from "../src/node/build/bundle-process"
+import { markPreprocessed } from "../src/node/query/compile"
 import { resetStore, store } from "../src/node/redux"
 import { overlayPlainData, overlayPlainDataInto, plainData } from "../src/node/utils/plain-data"
 
@@ -139,6 +141,12 @@ describe("bundleInput", () => {
     expect(input.components[0]).not.toHaveProperty("pages")
     expect(input.staticQueryResults).toEqual([["123", { site: { title: "t" } }]])
     expect(input.hooks["build-html"].webpackCompat.alias).toEqual({ a: "/b" })
+  })
+
+  it("sends the files preprocessSource ran for: the child doesn't run them again", () => {
+    const digest = crypto.createHash("sha1").update("contents").digest("hex")
+    markPreprocessed([["/site/src/a.js", digest]])
+    expect(bundleInput(hooks, new Map()).preprocessed).toContainEqual(["/site/src/a.js", digest])
   })
 
   it("sends the Babel settings, unless they hold code", () => {
