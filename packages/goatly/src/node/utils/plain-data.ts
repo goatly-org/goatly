@@ -78,3 +78,27 @@ export function overlayPlainData(own: unknown, sent: unknown): unknown {
   if (structured && !(sent instanceof RegExp) && ownIsCode) return own
   return sent
 }
+
+/**
+ * overlayPlainData, in place: `target`'s objects and arrays are changed, not replaced – code that
+ * holds them (e.g. a plugin that kept its options object in onPluginInit) sees the sent values
+ */
+export function overlayPlainDataInto(target: object, sent: unknown): void {
+  const merge = (own: unknown, item: unknown) =>
+    (isPlainObject(own) && isPlainObject(item)) || (Array.isArray(own) && Array.isArray(item))
+  if (isPlainObject(target) && isPlainObject(sent)) {
+    for (const [key, item] of Object.entries(sent)) {
+      const own = target[key]
+      if (merge(own, item)) overlayPlainDataInto(own as object, item)
+      else target[key] = overlayPlainData(own, item)
+    }
+  } else if (Array.isArray(target) && Array.isArray(sent)) {
+    sent.forEach((item, i) => {
+      const own: unknown = target[i]
+      if (merge(own, item)) overlayPlainDataInto(own as object, item)
+      else target[i] = overlayPlainData(own, item)
+    })
+    // (the sender has fewer: it removed some)
+    target.length = sent.length
+  }
+}

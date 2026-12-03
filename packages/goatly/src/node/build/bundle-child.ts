@@ -57,7 +57,6 @@ async function boot(init: BundlerInit) {
 async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string }> {
   const { build: viteBuild } = await import("vite")
   const { store } = await import("../redux")
-  const { overlayPlainData } = await import("../utils/plain-data")
   const { createViteConfig } = await import("../vite/config")
   const { BUILD_STAGES } = await import("./bundle-process")
   // the main process's state (the reducers' kind of change: in place)
@@ -68,20 +67,6 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string }> {
   )
   state.redirects = input.redirects
   if (input.babel) state.babelrc.stages = input.babel
-  // the main process's plugin options over the child's own: their code stays (see overlayPlainData)
-  const plugins = state.flattenedPlugins
-  if (plugins.length === input.pluginOptions.length)
-    store.dispatch({
-      type: "SET_SITE_FLATTENED_PLUGINS",
-      payload: plugins.map((p, i) => {
-        const sent = input.pluginOptions[i]!
-        if (sent.name !== p.name) return p
-        return {
-          ...p,
-          pluginOptions: overlayPlainData(p.pluginOptions, sent.options) as typeof p.pluginOptions,
-        }
-      }),
-    })
   const staticResults = new Map(input.staticQueryResults)
   const ctx = {
     command: "build" as const,

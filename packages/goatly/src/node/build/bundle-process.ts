@@ -6,7 +6,6 @@ import { store } from "../redux"
 import type { RendererDescriptor } from "../renderer"
 import type { ComponentState, Page, Redirect } from "../types"
 import { plainData } from "../utils/plain-data"
-import { isBun } from "../utils/runtime"
 import type { ViteStage } from "../vite/config"
 
 /**
@@ -22,30 +21,12 @@ import type { ViteStage } from "../vite/config"
  * plugin options (their plain data: e.g. what onPreBootstrap computed) and runs onCreateViteConfig
  * and the builds: Vite configs and plugins are code, which can't be sent. It has no nodes.
  *
- * GOATLY_BUNDLE_IN_CHILD=1|0 bundles in a child process or in the main process; by default a child
- * process bundles on Node for sites of BUNDLE_IN_CHILD_PAGES pages or more (on smaller sites the
- * memory doesn't matter, and the child's start – its config and plugins load again – would make
- * the HTML wait 0.5–1 s longer for the bundles).
+ * Every production build bundles this way (Node and Bun): the child's start – its config and plugins
+ * load again – makes the HTML wait 0.5–1 s longer for the bundles, the total build time stays about
+ * the same.
  */
 
-/** the pages from which a child process bundles by default */
-export const BUNDLE_IN_CHILD_PAGES = 1000
-
 const childFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "bundle-child.js")
-
-/** whether this build bundles in a child process (see above) */
-export function shouldBundleInChild(pageCount: number, env: NodeJS.ProcessEnv = process.env) {
-  const setting = env.GOATLY_BUNDLE_IN_CHILD?.trim().toLowerCase()
-  // (Bun: not yet – its child processes' IPC isn't tested with goatly's messages)
-  if (isBun) {
-    if (setting === "1" || setting === "true")
-      reporter.verbose("GOATLY_BUNDLE_IN_CHILD: not on Bun – bundling in the main process")
-    return false
-  }
-  if (setting === "1" || setting === "true") return true
-  if (setting === "0" || setting === "false") return false
-  return pageCount >= BUNDLE_IN_CHILD_PAGES
-}
 
 /** what the child needs to load the site (sent at once: it loads while the main process goes on) */
 export interface BundlerInit {
@@ -54,6 +35,21 @@ export interface BundlerInit {
   verbose?: boolean
   renderer: RendererDescriptor | null
   cacheRun?: number
+  /**
+   * the plain data of each plugin's options, by its place in the flattened plugins: applied before
+   * and after the child's onPluginInit (see bootstrapBundler)
+   */
+  pluginOptions: PluginOptionsData
+}
+
+export type PluginOptionsData = Array<{ name: string; options: unknown }>
+
+/** the plain data of the plugins' options as bootstrap left them (e.g. what onPreBootstrap computed) */
+export function pluginOptionsData(): PluginOptionsData {
+  return store.getState().flattenedPlugins.map((p) => ({
+    name: p.name,
+    options: plainData(p.pluginOptions).value,
+  }))
 }
 
 export type BuildStage = Extract<ViteStage, "build-javascript" | "build-html">
@@ -81,8 +77,6 @@ export interface BundleInput {
   components: Array<Omit<ComponentState, "pages">>
   redirects: Redirect[]
   staticQueryResults: Array<[string, unknown]>
-  /** the plain data of each plugin's options, by its place in the flattened plugins */
-  pluginOptions: Array<{ name: string; options: unknown }>
 }
 
 export interface SerializedError {
@@ -139,10 +133,6 @@ export function bundleInput(
     components: [...state.components.values()].map(({ pages: _pages, ...c }) => c),
     redirects: state.redirects,
     staticQueryResults: [...staticQueryResults],
-    pluginOptions: state.flattenedPlugins.map((p) => ({
-      name: p.name,
-      options: plainData(p.pluginOptions).value,
-    })),
   }
 }
 
@@ -208,7 +198,7 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
         if (failure) throw failure
         if (!done)
           throw new Error(
-            `The bundler's process (Vite + Rolldown) exited with ${code === null ? "a signal" : `code ${code}`} before the bundles were built. GOATLY_BUNDLE_IN_CHILD=0 bundles in the main process.`,
+            `The bundler's process (Vite + Rolldown) exited with ${code === null ? "a signal" : `code ${code}`} before the bundles were built.`,
           )
         return done
       })

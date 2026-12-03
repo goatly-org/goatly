@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
-import {
-  BUNDLE_IN_CHILD_PAGES,
-  bundleInput,
-  serializeError,
-  shouldBundleInChild,
-} from "../src/node/build/bundle-process"
+import { bundleInput, serializeError } from "../src/node/build/bundle-process"
 import { resetStore, store } from "../src/node/redux"
-import { overlayPlainData, plainData } from "../src/node/utils/plain-data"
+import { overlayPlainData, overlayPlainDataInto, plainData } from "../src/node/utils/plain-data"
 
 describe("plainData", () => {
   it("copies plain data and leaves code out", () => {
@@ -94,14 +89,23 @@ describe("overlayPlainData", () => {
   })
 })
 
-describe("shouldBundleInChild", () => {
-  it("bundles in a child process for large sites, unless set", () => {
-    expect(shouldBundleInChild(BUNDLE_IN_CHILD_PAGES, {})).toBe(true)
-    expect(shouldBundleInChild(BUNDLE_IN_CHILD_PAGES - 1, {})).toBe(false)
-    expect(shouldBundleInChild(10, { GOATLY_BUNDLE_IN_CHILD: "1" })).toBe(true)
-    expect(shouldBundleInChild(10, { GOATLY_BUNDLE_IN_CHILD: "true" })).toBe(true)
-    expect(shouldBundleInChild(50_000, { GOATLY_BUNDLE_IN_CHILD: "0" })).toBe(false)
-    expect(shouldBundleInChild(50_000, { GOATLY_BUNDLE_IN_CHILD: "false" })).toBe(false)
+describe("overlayPlainDataInto", () => {
+  it("changes the own objects in place: code that holds them sees the sent values", () => {
+    const fn = () => 1
+    const nested = { change: 1, fn }
+    const list = [{ a: 1 }, fn, 3]
+    const options = { nested, list, keep: "own" }
+    overlayPlainDataInto(options, {
+      nested: { change: 2 },
+      list: [{ a: 2 }, undefined],
+      digest: "computed in bootstrap",
+    })
+    expect(options.nested).toBe(nested)
+    expect(nested).toEqual({ change: 2, fn })
+    expect(options.list).toBe(list)
+    // (the sender's array is shorter: it removed an element)
+    expect(list).toEqual([{ a: 2 }, fn])
+    expect(options).toMatchObject({ keep: "own", digest: "computed in bootstrap" })
   })
 })
 

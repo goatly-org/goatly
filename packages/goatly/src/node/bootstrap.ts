@@ -48,6 +48,7 @@ import {
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
+import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
@@ -721,6 +722,8 @@ export async function bootstrapBundler(options: {
   renderer?: RendererDescriptor | null
   /** the main process's plugin cache run: the child's writes become permanent with it */
   cacheRun?: number
+  /** the plain data of the main process's plugin options, by place (see pluginOptionsData) */
+  pluginOptions: Array<{ name: string; options: unknown }>
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -742,8 +745,21 @@ export async function bootstrapBundler(options: {
       { cacheDir, publicDir },
       options.renderer,
     )
+    // the main process's plugin options as bootstrap left them (e.g. gatsby-plugin-manifest's icon
+    // digest) over the child's own, in place – their code stays (see overlayPlainDataInto): before
+    // onPluginInit, which may read them, and after it, which may have changed them differently here
+    const plugins = store.getState().flattenedPlugins
+    const applyMainOptions = () => {
+      if (plugins.length !== options.pluginOptions.length) return
+      plugins.forEach((plugin, i) => {
+        const sent = options.pluginOptions[i]!
+        if (sent.name === plugin.name) overlayPlainDataInto(plugin.pluginOptions, sent.options)
+      })
+    }
+    applyMainOptions()
     // (like Gatsby's workers: e.g. gatsby-plugin-sharp sets itself up here)
     await apiRunnerNode("onPluginInit", {})
+    applyMainOptions()
   } finally {
     reporter.silent = quiet
   }
