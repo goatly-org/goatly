@@ -277,9 +277,23 @@ describe("e2e: kitchen sink incremental builds", () => {
     )
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total${where}$`,
+        `^ {8}├─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
+    )
+    // the page-data.json files, written between the pages: over the same time as the HTML
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, workers busy [\\d.]+s in total${where}$`,
+        "m",
+      ),
+    )
+    // …and in the build's breakdown: their share of the HTML's time, with the threads' busy time
+    expect(plain).toMatch(
+      /^ {8}├─ build static HTML +[\d.]+s .*[█-]{40} {2}busy [\d.]+s(?:, CPU [\d.]+s)?$/m,
+    )
+    expect(plain).toMatch(
+      /^ {8}├─ write page-data\.json +[\d.]+s .*[█-]{40} {2}busy [\d.]+s(?:, CPU [\d.]+s)?$/m,
     )
     // no part takes longer than the step
     const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(plain)![1])

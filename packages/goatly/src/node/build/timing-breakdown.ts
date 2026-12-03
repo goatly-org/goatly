@@ -30,6 +30,8 @@ export const BUILD_SEGMENTS = [
   { key: "pageQueries", label: "run page queries" },
   { key: "bundle", label: "wait for JavaScript bundles" },
   { key: "render", label: "build static HTML" },
+  // (written between the pages, by the threads that render them: a share of the HTML's time)
+  { key: "pageData", label: "write page-data.json" },
   { key: "postBuild", label: "onPostBuild" },
   { key: "finalize", label: "save caches and state" },
 ] as const
@@ -39,7 +41,9 @@ export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]
 /**
  * Splits the build's wall-clock time into the predefined segments: each `until()` attributes the
  * time since the previous checkpoint to a segment, so the segments cover the whole build. A
- * segment that began earlier, alongside the previous ones, passes `from`.
+ * segment that began earlier, alongside the previous ones, passes `from`. Work that ran
+ * interleaved with another segment's (page-data.json files between the pages' HTML) gets its share
+ * of that time with `share()`; `note()` adds a note to a segment's row (e.g. its CPU time).
  */
 export class SegmentClock {
   private last: number
@@ -48,6 +52,9 @@ export class SegmentClock {
   private readonly spans = Object.fromEntries(
     BUILD_SEGMENTS.map((s) => [s.key, []]),
   ) as unknown as Record<BuildSegment, Array<[number, number]>>
+  /** time (ms) moved between segments by share(), on top of their spans */
+  private readonly moved: Partial<Record<BuildSegment, number>> = {}
+  private readonly notes: Partial<Record<BuildSegment, string>> = {}
 
   constructor(start = performance.now()) {
     this.start = this.last = start
@@ -62,6 +69,30 @@ export class SegmentClock {
     const begin = from === undefined ? this.last : Math.min(this.last, Math.max(this.start, from))
     this.last = end
     if (end <= begin) return
+    this.addSpan(segment, begin, end)
+  }
+
+  /**
+   * `ms` of `from`'s time between `start` and `end` (on the clock of until()) belong to `to`: work
+   * that ran interleaved with `from`'s in that time. `to` is drawn over that time, with `ms` as its
+   * time; `from` keeps the rest.
+   */
+  share(from: BuildSegment, to: BuildSegment, ms: number, start: number, end: number) {
+    const begin = Math.max(this.start, start)
+    if (end <= begin) return
+    const window = end - begin
+    const moved = Math.min(window, Math.max(0, ms))
+    this.addSpan(to, begin, end)
+    this.moved[to] = (this.moved[to] ?? 0) + moved - window
+    this.moved[from] = (this.moved[from] ?? 0) - moved
+  }
+
+  /** a note shown after the segment's bar (replaces an earlier one) */
+  note(segment: BuildSegment, text: string) {
+    this.notes[segment] = text
+  }
+
+  private addSpan(segment: BuildSegment, begin: number, end: number) {
     const spans = this.spans[segment]
     const previous = spans.at(-1)
     const span: [number, number] = [begin - this.start, end - this.start]
@@ -73,7 +104,13 @@ export class SegmentClock {
   /** milliseconds per segment (segments that ran at the same time both count that time) */
   totals(): Record<BuildSegment, number> {
     return Object.fromEntries(
-      BUILD_SEGMENTS.map((s) => [s.key, this.spans[s.key].reduce((ms, [a, b]) => ms + b - a, 0)]),
+      BUILD_SEGMENTS.map((s) => [
+        s.key,
+        Math.max(
+          0,
+          this.spans[s.key].reduce((ms, [a, b]) => ms + b - a, 0) + (this.moved[s.key] ?? 0),
+        ),
+      ]),
     ) as Record<BuildSegment, number>
   }
 
@@ -85,6 +122,7 @@ export class SegmentClock {
       label: s.label,
       ms: totals[s.key],
       spans: this.spans[s.key].map(([a, b]): [number, number] => [a, b]),
+      ...(this.notes[s.key] ? { note: this.notes[s.key] } : {}),
     }))
   }
 }
@@ -232,7 +270,7 @@ export function pipelineParts(o: {
 }
 
 /** the HTML rendering's own time: the render span without writing the page-data.json files */
-function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
+export function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
   if (!pageData) return render
   return {
     ...render,
@@ -250,4 +288,9 @@ export function pageDataText(stats: PageDataStats): string {
   if (!stats.files) return ""
   const cpu = stats.cpuMs === undefined ? "" : ` (${seconds(stats.cpuMs)} on a CPU)`
   return `page-data.json ${seconds(stats.ms)}${cpu}`
+}
+
+/** "busy 23.851s, CPU 21.048s": the threads' busy time for a segment of the build's breakdown */
+export function busyNote(ms: number, cpuMs: number | undefined): string {
+  return `busy ${seconds(ms)}${cpuMs === undefined ? "" : `, CPU ${seconds(cpuMs)}`}`
 }

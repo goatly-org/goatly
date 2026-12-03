@@ -22,7 +22,7 @@ export interface BuildResult {
    * wall-clock milliseconds of the predefined build segments (they add up to `timings.total`):
    * the bootstrap's phases (config, cache, preBootstrap, schemaCustomization, sourcing, schema,
    * createPages, extractQueries, postBootstrap), staticQueries, queryWorkers, pageQueries, bundle (time waited for it), render,
-   * postBuild, finalize
+   * pageData (writing page-data.json files: its share of the rendering's time), postBuild, finalize
    */
   breakdown: Record<
     | "config"
@@ -39,6 +39,7 @@ export interface BuildResult {
     | "pageQueries"
     | "bundle"
     | "render"
+    | "pageData"
     | "postBuild"
     | "finalize",
     number
