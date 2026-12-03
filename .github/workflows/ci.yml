@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # the Publish workflow (publish.yml) runs it on the commit it releases
-  workflow_call:
 
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check

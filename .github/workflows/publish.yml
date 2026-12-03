@@ -9,11 +9,13 @@ name: Publish
 # workflow, version.yml, opens its pull request; "Releases" in CONTRIBUTING.md). It stages every
 # package whose version (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer
 # then approves the staged versions on npmjs.com with 2FA, which publishes them:
-#   ci       the CI workflow on this commit (pushes to the default branch don't run it)
 #   pack     builds the packages and packs them, without the OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
 #   tag      a git tag <name>@<version> on this commit for each version it staged
+#
+# It doesn't run CI (the pull requests merged into the default branch passed it), so the version
+# bump itself goes untested: GitHub starts no workflows for the pull request the Version workflow opens.
 #
 # If it fails partway, re-run the failed jobs: they skip what is on npm (a version staged by the
 # first attempt fails again with "already staged": approve it).
@@ -33,17 +35,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    name: CI
-    # only from the default branch
-    if: github.ref_name == github.event.repository.default_branch
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-
   pack:
     name: Build and pack
-    needs: ci
+    # only from the default branch
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: read
