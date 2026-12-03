@@ -1312,9 +1312,9 @@ mod tests {
         let n = Rc::new(NodeRec {
             id: crate::val::s(b"n"),
             ty: crate::val::s(b"T"),
-            obj: Rc::new(Obj::default()),
             counter: f64::NAN,
             stamp: 0.0,
+            body: crate::val::Body::Obj(Rc::new(Obj::default())),
         });
         let list = |len: usize| -> Rc<[Rc<NodeRec>]> { vec![n.clone(); len].into() };
         let cached = |len: usize| Cached {

@@ -62,12 +62,111 @@ impl Obj {
 pub struct NodeRec {
     pub id: Str,
     pub ty: Str,
-    /// its fields; a slim node (loaded with all nodes of its type) has its large ones `Cold`
-    pub obj: Rc<Obj>,
     /// `internal.counter` (NaN: none)
     pub counter: f64,
     /// the change tick of its type when it was loaded
     pub stamp: f64,
+    pub body: Body,
+}
+
+/// what a node holds of its fields
+#[derive(Debug)]
+pub enum Body {
+    /// decoded: from a value JS sent, or a slim node (loaded with all nodes of its type) whose
+    /// large fields are `Cold`
+    Obj(Rc<Obj>),
+    /// the datastore's encoded record (msgpackr, a record without large fields): decoded when a
+    /// field is read, the decoded object kept in a bounded cache (`DECODED`). Encoded, a node
+    /// takes a fraction of its decoded size.
+    Raw {
+        /// the records of the answer it came in (one allocation for all of them)
+        buf: Rc<[u8]>,
+        at: u32,
+        len: u32,
+        serial: u64,
+    },
+}
+
+thread_local! {
+    static NEXT_SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+impl Body {
+    pub fn raw(buf: Rc<[u8]>, at: u32, len: u32) -> Body {
+        let serial = NEXT_SERIAL.with(|n| {
+            let s = n.get();
+            n.set(s + 1);
+            s
+        });
+        Body::Raw {
+            buf,
+            at,
+            len,
+            serial,
+        }
+    }
+}
+
+impl NodeRec {
+    /// its fields (a slim node's large ones `Cold`)
+    pub fn obj(&self) -> Rc<Obj> {
+        match &self.body {
+            Body::Obj(o) => o.clone(),
+            Body::Raw {
+                buf,
+                at,
+                len,
+                serial,
+            } => decoded(*serial, &buf[*at as usize..(*at + *len) as usize]),
+        }
+    }
+}
+
+/// the decoded objects of raw nodes, by serial: at most this many bytes (estimated)
+const DECODED_BYTES: usize = 24 << 20;
+
+#[derive(Default)]
+struct Decoded {
+    objs: crate::fx::Map<u64, Rc<Obj>>,
+    /// serials and their estimated sizes, oldest first
+    order: std::collections::VecDeque<(u64, usize)>,
+    bytes: usize,
+}
+
+thread_local! {
+    static DECODED: RefCell<Decoded> = RefCell::new(Decoded::default());
+}
+
+fn decoded(serial: u64, bytes: &[u8]) -> Rc<Obj> {
+    if let Some(o) = DECODED.with(|d| d.borrow().objs.get(&serial).cloned()) {
+        return o;
+    }
+    // (it was decoded when it was loaded, with the same record structures)
+    let o = match crate::msgpackr::decode_node(bytes, false) {
+        Ok(Val::Obj(o)) => o,
+        _ => Rc::new(Obj::default()),
+    };
+    // (a decoded object takes about 4 times its record)
+    let size = bytes.len() * 4 + 64;
+    DECODED.with(|d| {
+        let mut d = d.borrow_mut();
+        d.objs.insert(serial, o.clone());
+        d.order.push_back((serial, size));
+        d.bytes += size;
+        while d.bytes > DECODED_BYTES {
+            let Some((s, n)) = d.order.pop_front() else {
+                break;
+            };
+            d.objs.remove(&s);
+            d.bytes -= n;
+        }
+    });
+    o
+}
+
+/// drops the decoded objects of raw nodes
+pub fn clear_decoded() {
+    DECODED.with(|d| *d.borrow_mut() = Decoded::default());
 }
 
 /// a page of a connection (`paginate` / `paginateIds`), read lazily
@@ -133,7 +232,7 @@ impl Val {
 
 /// a node's own property (`node[name]`): a cold one from the whole node
 pub fn node_get(n: &NodeRec, name: &[u8]) -> Val {
-    match n.obj.get(name) {
+    match n.obj().get(name) {
         Some(Val::Cold) => full_obj(n).get(name).cloned().unwrap_or(Val::Undef),
         Some(v) => v.clone(),
         None => Val::Undef,
@@ -158,7 +257,7 @@ fn full_obj(n: &NodeRec) -> Rc<Obj> {
         return Rc::new(Obj::default());
     };
     let obj = match v {
-        Some(Val::Obj(o)) => o,
+        Some((Val::Obj(o), _)) => o,
         _ => Rc::new(Obj::default()),
     };
     WHOLE.with(|w| {

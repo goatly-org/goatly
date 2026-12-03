@@ -9,7 +9,7 @@
 use crate::fx::Map as HashMap;
 use crate::gv::Writer;
 use crate::host::{self, Op};
-use crate::val::{NodeRec, Str, Val};
+use crate::val::{Body, NodeRec, Str, Val};
 use std::rc::Rc;
 
 struct TypeData {
@@ -57,7 +57,9 @@ impl Default for Store {
     }
 }
 
-pub fn node_of(v: Val, stamp: f64) -> Option<Rc<NodeRec>> {
+/// A node of an answer. `raw`: the record it was decoded from (in the answer's records), kept
+/// instead of the decoded object.
+pub fn node_of(v: Val, raw: Option<(&Rc<[u8]>, Raw)>, stamp: f64) -> Option<Rc<NodeRec>> {
     let o = match v {
         Val::Obj(o) => o,
         _ => return None,
@@ -79,23 +81,33 @@ pub fn node_of(v: Val, stamp: f64) -> Option<Rc<NodeRec>> {
         ),
         _ => return None,
     };
+    let body = match raw {
+        Some((buf, (at, len))) => Body::raw(buf.clone(), at, len),
+        None => Body::Obj(o),
+    };
     Some(Rc::new(NodeRec {
         id,
         ty,
-        obj: o,
         counter,
         stamp,
+        body,
     }))
 }
 
-/// a node of an answer: decoded, or one JS must send encoded as a value (`msgpackr::Error`)
+/// where a node's record is in the records of its answer
+pub type Raw = (u32, u32);
+
+/// a node of an answer: decoded (with its record where it is kept), or one JS must send encoded
+/// as a value (`msgpackr::Error`)
 pub enum Item {
-    Node(Val),
+    Node(Val, Option<Raw>),
     Js(Str),
 }
 
 /// The nodes of an answer from `r` on: values, raw records (decoded here) and structure updates.
-pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
+/// The records of nodes without large fields (nothing left out of them) are copied to `records`:
+/// the nodes keep those instead of their decoded objects.
+pub fn read_items(r: &mut crate::gv::Reader, slim: bool, records: &mut Vec<u8>) -> Vec<Item> {
     let mut out = Vec::new();
     while !r.done() {
         match r.b[r.p] {
@@ -113,12 +125,23 @@ pub fn read_items(r: &mut crate::gv::Reader, slim: bool) -> Vec<Item> {
                     _ => break,
                 };
                 match crate::msgpackr::decode_node(bytes, slim) {
-                    Ok(v) => out.push(Item::Node(v)),
+                    Ok(v) => {
+                        let whole = match &v {
+                            Val::Obj(o) => !o.vals.iter().any(|v| matches!(v, Val::Cold)),
+                            _ => false,
+                        };
+                        let raw = whole.then(|| {
+                            let at = records.len() as u32;
+                            records.extend_from_slice(bytes);
+                            (at, bytes.len() as u32)
+                        });
+                        out.push(Item::Node(v, raw))
+                    }
                     Err(_) => out.push(Item::Js(Rc::from(id))),
                 }
             }
             _ => match r.val() {
-                Ok(v) => out.push(Item::Node(v)),
+                Ok(v) => out.push(Item::Node(v, None)),
                 Err(_) => break,
             },
         }
@@ -151,21 +174,22 @@ pub fn load_node_value(id: &[u8], slim: bool) -> Option<(f64, Option<Val>)> {
 
 /// a node by id (raw or as a value, as JS answers), its type's stamp and the answer's size; None:
 /// the read failed
-pub fn load_node(id: &[u8], slim: bool) -> Option<(f64, Option<Val>, usize)> {
+pub fn load_node(id: &[u8], slim: bool) -> Option<(f64, Option<(Val, Option<Rc<[u8]>>)>, usize)> {
     let mut w = Writer::new();
     w.str(id).bool(slim).bool(true);
+    let mut records = Vec::new();
     let (stamp, item, len) = host::call_with(Op::LoadNode, &w.b, |out| {
         let mut r = crate::gv::Reader::new(out);
         let stamp = stamp_or_failure(&mut r)?;
         Some((
             stamp,
-            read_items(&mut r, slim).into_iter().next(),
+            read_items(&mut r, slim, &mut records).into_iter().next(),
             out.len(),
         ))
     })?;
     let v = match item {
-        Some(Item::Node(v)) if !v.is_nil() => Some(v),
-        Some(Item::Js(id)) => load_node_value(&id, slim)?.1,
+        Some(Item::Node(v, raw)) if !v.is_nil() => Some((v, raw.map(|_| Rc::from(records)))),
+        Some(Item::Js(id)) => load_node_value(&id, slim)?.1.map(|v| (v, None)),
         _ => None,
     };
     Some((stamp, v, len))
@@ -201,6 +225,7 @@ impl Store {
         self.sets.clear();
         self.loose.clear();
         crate::val::clear_whole();
+        crate::val::clear_decoded();
     }
 
     /// the change tick of a type, now
@@ -243,12 +268,14 @@ impl Store {
         loop {
             let mut w = Writer::new();
             w.str(ty).num(chunk as f64);
+            let mut records = Vec::new();
             let answer = host::call_with(Op::LoadType, &w.b, |answer| {
                 let mut r = crate::gv::Reader::new(answer);
                 let stamp = stamp_or_failure(&mut r)?;
                 let done = !matches!(r.val(), Ok(Val::Bool(false)));
-                Some((stamp, done, read_items(&mut r, true)))
+                Some((stamp, done, read_items(&mut r, true, &mut records)))
             });
+            let records: Rc<[u8]> = records.into();
             let Some((stamp, done, items)) = answer else {
                 complete = false;
                 break;
@@ -258,16 +285,18 @@ impl Store {
             }
             for item in items {
                 let v = match item {
-                    Item::Node(v) => Some(v),
+                    Item::Node(v, raw) => Some((v, raw)),
                     Item::Js(id) => match load_node_value(&id, true) {
-                        Some((_, v)) => v,
+                        Some((_, v)) => v.map(|v| (v, None)),
                         None => {
                             complete = false;
                             None
                         }
                     },
                 };
-                if let Some(n) = v.and_then(|v| node_of(v, loaded_stamp)) {
+                if let Some(n) =
+                    v.and_then(|(v, raw)| node_of(v, raw.map(|r| (&records, r)), loaded_stamp))
+                {
                     out.push(n);
                 }
             }
@@ -379,7 +408,10 @@ impl Store {
         // (slim: a field it reads that was left out comes from the whole node, see `node_get`)
         // (a read that failed is not cached: the field fails, see `host::failed`)
         let (stamp, v, bytes) = load_node(id, true)?;
-        let rec = v.and_then(|v| node_of(v, stamp));
+        let rec = v.and_then(|(v, raw)| {
+            let len = raw.as_ref().map_or(0, |r| r.len() as u32);
+            node_of(v, raw.as_ref().map(|r| (r, (0, len))), stamp)
+        });
         let out_len = bytes;
         if let Some(rec) = &rec {
             self.checked.entry(rec.ty.clone()).or_insert(stamp);
