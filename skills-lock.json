@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "sling": {
+      "commit": "102101c640d7892234eecc567238d8da463cc010",
+      "computedHash": "b081fd1daffd0a48fd9d62c8dbd5f7906a5821b15313a8cc110037e2a5582af4",
+      "skillPath": "skills/sling/SKILL.md",
+      "source": "starslingdev/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
