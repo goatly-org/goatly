@@ -4,13 +4,24 @@
  * for. The host starts goatly with `develop({ embedded })` or `build({ hosted: true })`, in its
  * own process, and reads the data layer through these functions once that bootstrap ran.
  *
+ * What goatly knows stays here: where its pages are written, how a host's page is marked for the
+ * browser runtime, how a source file of the site is compiled. The host asks instead of copying it.
+ *
  * Experimental: may change between versions (`HOST_API_VERSION` increases when it does).
  */
+import fs from "node:fs"
+import path from "node:path"
 import { waitUntilAllJobsComplete } from "./actions/jobs"
-import { runGraphQL } from "./query/graphql-runner"
+import { loadEnvFiles } from "./bootstrap"
+import { HOST_PAGE_DATA } from "./build/page-data"
+import { runGraphQL, type QueryResult } from "./query/graphql-runner"
 import { store } from "./redux"
-import { routerIndex, runtimeDir } from "./vite/paths"
-import { VIRTUAL } from "./vite/plugin"
+import type { FlattenedPlugin } from "./types"
+import { generateHtmlPath, generatePageDataPath, slash } from "./utils/paths"
+import { runtimeDefines, type RuntimeValues } from "./vite/config"
+import { runtimeDir } from "./vite/paths"
+import { compileJsxInJs, mayHaveJsxInJs } from "./vite/plugin"
+import { isSourceFile, nodeModulesPluginDirs } from "./vite/source-files"
 import { transformGraphQLTags } from "./vite/transforms"
 
 /** increases when a function here changes incompatibly */
@@ -27,12 +38,8 @@ export interface HostQueryResult<TData = Record<string, any>> {
   errors?: HostQueryError[]
 }
 
-/** Runs a query against the site's GraphQL schema, like the `graphql` helper of `createPages`. */
-export async function runQuery<TData = Record<string, any>>(
-  query: string,
-  variables: Record<string, unknown> = {},
-): Promise<HostQueryResult<TData>> {
-  const result = await runGraphQL(query, variables, undefined)
+/** a query's result as plain data: the errors without their classes and stacks */
+function toHostResult<TData>(result: QueryResult): HostQueryResult<TData> {
   return {
     data: result.data as TData | null | undefined,
     ...(result.errors?.length
@@ -47,33 +54,12 @@ export async function runQuery<TData = Record<string, any>>(
   }
 }
 
-/**
- * What the host puts where goatly's browser runtime looks for the page-data of a page
- * (`<prefix>/page-data/<path>/page-data.json`, `index` for `/`) when the page is the host's own:
- * the runtime then loads the document instead of rendering a page, without a failed request.
- */
-export const HOST_PAGE_DATA = '{"hostPage":true}'
-
-/** the module a compiled static query imports its result from: `STATIC_QUERY_MODULE_PREFIX` + hash */
-export const STATIC_QUERY_MODULE_PREFIX = VIRTUAL.staticQueryPrefix
-
-/**
- * Compiles the `graphql` tags and `graphql()` calls of a module, as goatly's Vite plugin does:
- * a static query becomes an import of `STATIC_QUERY_MODULE_PREFIX + hash`, whose default export is
- * `{ hash, data }` (see `runStaticQuery`); page queries and fragments become their hash. `null` when
- * the module has none.
- */
-export function transformGraphQL(
-  code: string,
-  id: string,
-): {
-  code: string
-  map: unknown
-  /** the static queries the module imports the results of */
-  staticQueries: Array<{ hash: string; text: string }>
-} | null {
-  const result = transformGraphQLTags(code, id, { virtualPrefix: STATIC_QUERY_MODULE_PREFIX })
-  return result && { code: result.code, map: result.map, staticQueries: result.staticQueries }
+/** Runs a query against the site's GraphQL schema, like the `graphql` helper of `createPages`. */
+export async function runQuery<TData = Record<string, any>>(
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<HostQueryResult<TData>> {
+  return toHostResult(await runGraphQL(query, variables, undefined))
 }
 
 /**
@@ -87,13 +73,78 @@ export async function runStaticQuery(hash: string, text?: string): Promise<HostQ
   const query = extracted?.query ?? text
   if (query === undefined)
     return { errors: [{ message: `Unknown static query "${hash}": goatly did not extract it` }] }
-  const result = await runGraphQL(query, {}, `sq--${hash}`)
-  return {
-    data: result.data,
-    ...(result.errors?.length
-      ? { errors: result.errors.map((e) => ({ message: e.message, locations: e.locations })) }
-      : {}),
+  return toHostResult(await runGraphQL(query, {}, `sq--${hash}`))
+}
+
+/** the directories of the site's npm plugins (see `isSourceFile`), for the loaded plugins */
+let sourceDirs: { plugins: FlattenedPlugin[]; dirs: string[] } | undefined
+
+/**
+ * Compiles a source file of the site as goatly's own Vite plugin does, for a host that bundles
+ * components of the site itself: `graphql` tags and `graphql()` calls (a static query becomes an
+ * import of `modulePrefix + hash`, a module the host provides with `{ hash, data }` as its default
+ * export, see `runStaticQuery`; page queries and fragments become their hash), and JSX in `.js`
+ * files with the site's `jsxRuntime` and `jsxImportSource`. `null` for a file that is not a source
+ * of the site (dependencies in node_modules, but not themes and plugins) or that needs neither.
+ */
+export async function transformSource(
+  code: string,
+  id: string,
+  options: {
+    /** the module a compiled static query imports its result from: this prefix + its hash */
+    modulePrefix: string
+    /** the dev server (the development JSX runtime) */
+    dev: boolean
+    /** browser code: with React Fast Refresh in the dev server */
+    client: boolean
+  },
+): Promise<{
+  code: string
+  map?: any
+  /** the static queries the module imports the results of */
+  staticQueries: Array<{ hash: string; text: string }>
+} | null> {
+  const file = slash(id.split("?")[0]!)
+  const { flattenedPlugins, config } = store.getState()
+  if (sourceDirs?.plugins !== flattenedPlugins)
+    sourceDirs = { plugins: flattenedPlugins, dirs: nodeModulesPluginDirs() }
+  // (goatly's own runtime modules are compiled already, also when linked into a workspace)
+  if (file.startsWith(`${slash(runtimeDir)}/`) || !isSourceFile(file, sourceDirs.dirs)) return null
+  let result: { code: string; map?: any } | null = null
+  let staticQueries: Array<{ hash: string; text: string }> = []
+  if (code.includes("graphql")) {
+    const compiled = transformGraphQLTags(code, id, { virtualPrefix: options.modulePrefix })
+    if (compiled) {
+      ;({ staticQueries } = compiled)
+      code = compiled.code
+      result = { code, map: compiled.map }
+    }
   }
+  if (mayHaveJsxInJs(file, code))
+    result = await compileJsxInJs(code, file, {
+      jsxRuntime: config.jsxRuntime,
+      jsxImportSource: config.jsxImportSource,
+      dev: options.dev,
+      refresh: options.dev && options.client,
+      sourcemap: true,
+    })
+  return result && { ...result, staticQueries }
+}
+
+/**
+ * Loads the site's `.env.<mode>` file into `process.env`, as goatly does when it starts: for a host
+ * that needs the site's variables before that ({@link defines}).
+ */
+export function loadEnv(directory: string, command: "build" | "develop"): Promise<void> {
+  return loadEnvFiles(directory, command)
+}
+
+/**
+ * The globals goatly's runtime modules and the site's code read (`__PATH_PREFIX__`,
+ * `process.env.GATSBY_*`, …), as Vite `define` entries, for a host's own bundles of them.
+ */
+export function defines(values: RuntimeValues): Record<string, string> {
+  return runtimeDefines(values)
 }
 
 /**
@@ -105,61 +156,62 @@ export function waitForJobs(): Promise<void> {
 }
 
 export interface HostSite {
-  directory: string
   /** goatly's output: the pages (build) and the files plugins write */
   publicDir: string
-  cacheDir: string
   pathPrefix: string
-  assetPrefix: string
   /** whether the paths are prefixed (`--prefix-paths`; never in develop) */
   prefixPaths: boolean
-  trailingSlash: "always" | "never" | "ignore"
-  /** the directories of the page creators (the site's and its themes' `src/pages`, configured ones) */
-  pagesDirs: string[]
 }
 
 /** what the host needs to know about the site */
 export function getSite(): HostSite {
-  const { program, config, flattenedPlugins } = store.getState()
+  const { program, config } = store.getState()
   return {
-    directory: program.directory,
     publicDir: program.publicDir,
-    cacheDir: program.cacheDir,
     pathPrefix: config.pathPrefix,
-    assetPrefix: config.assetPrefix,
     prefixPaths: program.prefixPaths,
-    trailingSlash: config.trailingSlash,
-    pagesDirs: flattenedPlugins
-      .filter((p) => p.name === "gatsby-plugin-page-creator")
-      .map((p) => p.resolve),
   }
 }
 
 export interface HostPage {
   path: string
-  /** a client-only route: the page answers every URL the pattern matches */
-  matchPath?: string
-  /** absolute path of the page component */
-  component: string
+  /** its HTML file in goatly's output, relative to it (`about/index.html`) */
+  htmlFile: string
+  /** its page-data file in goatly's output, relative to it (`page-data/about/page-data.json`) */
+  pageDataFile: string
 }
 
-/** the pages goatly serves (develop) or built (build) */
+/** the pages goatly built, with the files it wrote for them */
 export function getPages(): HostPage[] {
-  return [...store.getState().pages.values()].map((page) => ({
-    path: page.path,
-    ...(page.matchPath ? { matchPath: page.matchPath } : {}),
-    component: page.componentPath,
+  return [...store.getState().pages.keys()].map((pagePath) => ({
+    path: pagePath,
+    htmlFile: slash(generateHtmlPath("", pagePath)),
+    pageDataFile: slash(generatePageDataPath("", pagePath)),
   }))
 }
 
 /**
- * The modules of goatly's browser runtime that work outside of its app (no page loader, no
- * router): what `import … from "gatsby"` and `@reach/router` give a component, for a host that
- * renders components of the site itself (e.g. as islands of its own pages).
+ * Marks pages of the host's in an output directory, for goatly's browser runtime: where the
+ * page-data of a page would be, a marker says that the page is the host's, so a `<Link>` to it (and
+ * its prefetching) loads the document without a failed request. A page that has page-data there is
+ * left as it is. Returns the number of markers written.
  */
-export const runtime = {
-  /** the directory of the runtime modules (`link.js`, `static-query.js`, `script.js`, …) */
-  dir: runtimeDir,
-  /** the `@reach/router` compatible module */
-  router: routerIndex,
-} as const
+export function writeHostPageMarkers(dir: string, pagePaths: Iterable<string>): number {
+  let written = 0
+  const made = new Set<string>()
+  for (const pagePath of pagePaths) {
+    const file = generatePageDataPath(dir, pagePath)
+    const parent = path.dirname(file)
+    if (!made.has(parent)) {
+      fs.mkdirSync(parent, { recursive: true })
+      made.add(parent)
+    }
+    try {
+      fs.writeFileSync(file, HOST_PAGE_DATA, { flag: "wx" })
+      written++
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+    }
+  }
+  return written
+}

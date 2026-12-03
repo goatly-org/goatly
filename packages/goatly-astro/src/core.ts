@@ -10,8 +10,6 @@ export type Core = typeof import("goatly/node")
 const HOST_API_VERSION = 1
 
 export interface CoreInstallation {
-  /** the name the site installed goatly under: "gatsby" (the drop-in alias) or "goatly" */
-  name: string
   version: string
   /** absolute path of its `node` entry */
   nodeEntry: string
@@ -23,14 +21,13 @@ export interface CoreInstallation {
  * goatly as the site installed it: as `gatsby` (the drop-in alias, `"gatsby": "npm:goatly@…"`) or
  * as `goatly`. A `gatsby` that is Gatsby itself is not it.
  */
-export function findCore(root: string): CoreInstallation | undefined {
+export function findCore(root: string): CoreInstallation {
   const require = createRequire(path.join(root, "package.json"))
   for (const name of ["gatsby", "goatly"]) {
     try {
       const manifest = JSON.parse(fs.readFileSync(require.resolve(`${name}/package.json`), "utf8"))
       if (manifest.name !== "goatly") continue
       return {
-        name,
         version: String(manifest.version),
         nodeEntry: require.resolve(`${name}/node`),
         // (through the package's exports, not its layout)
@@ -40,17 +37,10 @@ export function findCore(root: string): CoreInstallation | undefined {
       // not installed under this name
     }
   }
-  return undefined
-}
-
-export class CoreNotFoundError extends Error {
-  constructor(root: string) {
-    super(
-      `@goatly/astro: goatly is not installed in ${root}. Install it under the name "gatsby" ` +
-        '(`npm install gatsby@npm:goatly`, see the goatly README "Setup") or as "goatly".',
-    )
-    this.name = "CoreNotFoundError"
-  }
+  throw new Error(
+    `@goatly/astro: goatly is not installed in ${root}. Install it under the name "gatsby" ` +
+      '(`npm install gatsby@npm:goatly`, see the goatly README "Setup") or as "goatly".',
+  )
 }
 
 /** Loads the site's goatly. One instance per process: it holds the data layer. */

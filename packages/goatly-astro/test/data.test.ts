@@ -6,8 +6,6 @@ import { findEntries, goatlyLoader } from "../src/loader"
 function fakeBridge(result: Awaited<ReturnType<Bridge["query"]>>) {
   const listeners = new Set<() => void | Promise<void>>()
   const bridge = {
-    version: 1 as const,
-    ready: vi.fn(async () => {}),
     query: vi.fn(async () => result) as unknown as Bridge["query"],
     onDataUpdate(listener: () => void | Promise<void>) {
       listeners.add(listener)
@@ -21,11 +19,10 @@ function fakeBridge(result: Awaited<ReturnType<Bridge["query"]>>) {
 afterEach(() => registerBridge(undefined))
 
 describe("graphql() of @goatly/astro/data", () => {
-  it("resolves to the query's data, once goatly is ready", async () => {
+  it("resolves to the query's data", async () => {
     const { bridge } = fakeBridge({ data: { site: { siteMetadata: { title: "T" } } } })
     const data = await graphql("{ site { siteMetadata { title } } }", { a: 1 })
     expect(data).toEqual({ site: { siteMetadata: { title: "T" } } })
-    expect(bridge.ready).toHaveBeenCalled()
     expect(bridge.query).toHaveBeenCalledWith("{ site { siteMetadata { title } } }", { a: 1 })
   })
 
@@ -83,11 +80,12 @@ describe("goatlyLoader() of @goatly/astro/loader", () => {
     return {
       entries,
       store: {
+        get: (id: string) => entries.get(id),
         set: (entry: any) => entries.set(entry.id, entry),
         keys: () => [...entries.keys()],
         delete: (id: string) => entries.delete(id),
       },
-      parseData: async ({ data }: any) => data,
+      parseData: vi.fn(async ({ data }: any) => data),
       generateDigest: (data: unknown) => JSON.stringify(data).length.toString(),
       logger: { warn: vi.fn(), error: vi.fn() },
     }
@@ -113,10 +111,13 @@ describe("goatlyLoader() of @goatly/astro/loader", () => {
     })
     expect(ctx.entries.get("two").rendered).toBeUndefined()
 
-    // the data changed: an entry is gone
-    ;(bridge.query as any).mockResolvedValue({ data: { allPost: { nodes: [posts[1]] } } })
+    // the data changed: an entry is gone, one is new, and the one that stayed is not validated again
+    expect(ctx.parseData).toHaveBeenCalledTimes(2)
+    const added = { id: "a3", html: "<p>three</p>", fields: { slug: "three" } }
+    ;(bridge.query as any).mockResolvedValue({ data: { allPost: { nodes: [posts[1], added] } } })
     await Promise.all([...listeners].map((listener) => listener()))
-    expect([...ctx.entries.keys()]).toEqual(["two"])
+    expect([...ctx.entries.keys()]).toEqual(["two", "three"])
+    expect(ctx.parseData).toHaveBeenCalledTimes(3)
   })
 
   it("fails with the query's errors, and for results without entries or ids", async () => {

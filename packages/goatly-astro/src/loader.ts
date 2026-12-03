@@ -6,7 +6,7 @@
  */
 import type { Loader } from "astro/loaders"
 import { requireBridge } from "./bridge"
-import { GraphQLQueryError } from "./data"
+import { graphql } from "./data"
 
 export interface GoatlyLoaderOptions<TEntry = Record<string, any>> {
   /** the query whose result holds the entries, e.g. `{ allMarkdownRemark { nodes { id … } } }` */
@@ -77,13 +77,9 @@ export function goatlyLoader<TEntry extends Record<string, any> = Record<string,
   return {
     name: "goatly-loader",
     async load({ store, parseData, generateDigest, logger }) {
-      const bridge = requireBridge("goatlyLoader() of @goatly/astro/loader")
-      await bridge.ready()
-
       const sync = async () => {
-        const result = await bridge.query(query, variables)
-        if (result.errors?.length) throw new GraphQLQueryError(query, result.errors)
-        const entries = (options.entries ?? findEntries)(result.data ?? {}) as TEntry[] | undefined
+        const data = await graphql(query, variables)
+        const entries = (options.entries ?? findEntries)(data ?? {}) as TEntry[] | undefined
         if (!entries)
           throw new Error(
             "goatlyLoader: the query's data has no list of entries (a connection such as " +
@@ -103,12 +99,14 @@ export function goatlyLoader<TEntry extends Record<string, any> = Record<string,
             continue
           }
           seen.add(id)
-          const data = await parseData({ id, data: entry })
+          // (an entry that did not change since it was loaded is not validated again)
+          const digest = generateDigest(entry)
+          if (store.get(id)?.digest === digest) continue
           const html = htmlOf?.(entry)
           store.set({
             id,
-            data,
-            digest: generateDigest(entry),
+            data: await parseData({ id, data: entry }),
+            digest,
             ...(typeof html === "string" ? { rendered: { html } } : {}),
           })
         }
@@ -119,7 +117,7 @@ export function goatlyLoader<TEntry extends Record<string, any> = Record<string,
       // dev: the collection follows goatly's data (one subscription per loader, also after Astro
       // loads the collection again, e.g. when the content config changed)
       unsubscribe?.()
-      unsubscribe = bridge.onDataUpdate(() =>
+      unsubscribe = requireBridge("goatlyLoader() of @goatly/astro/loader").onDataUpdate(() =>
         sync().catch((error) => logger.error(String(error?.message ?? error))),
       )
     },

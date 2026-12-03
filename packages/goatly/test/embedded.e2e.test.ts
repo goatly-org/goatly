@@ -45,14 +45,20 @@ export default function Index() {
       <h1>index</h1>
       <Link to="/about/" id="to-about">about</Link>
       <Link to="/host-page/" id="to-host">the host's page</Link>
+      <Link to="/shared/" id="to-shared">a page both have</Link>
     </main>
   )
 }
 `,
   "src/pages/about.tsx": "export default function About() { return <h1>about</h1> }\n",
+  "src/pages/shared.tsx": "export default function Shared() { return <h1>goatly's shared</h1> }\n",
+  "src/pages/404.tsx": "export default function NotFound() { return <h1>goatly's 404</h1> }\n",
   "src/pages/app/[...].tsx": "export default function App() { return <h1>app</h1> }\n",
-  // the host: answers /host-page/ itself, and what goatly has nothing for
-  "host.mjs": `import http from "node:http"
+  // the host: answers /host-page/ and /shared/ (which goatly has too) itself, passes everything
+  // else to goatly, and decides whose 404 page an unknown URL gets
+  "host.mjs": `import fs from "node:fs"
+import http from "node:http"
+import path from "node:path"
 const { develop, host } = await import(${JSON.stringify(pathToFileURL(path.join(pkgDir, "dist/node/index.js")).href)})
 let dev
 const html = (res, status, body) => {
@@ -60,34 +66,56 @@ const html = (res, status, body) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8")
   res.end("<!doctype html><html><body>" + body + "</body></html>")
 }
+const own = { "/host-page/": "the host's page", "/shared/": "the host's shared" }
+const transformOptions = { modulePrefix: "virtual:host/sq/", dev: true, client: true }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost")
-  if (url.pathname === "/host-page/") return html(res, 200, "<h1>the host's page</h1>")
-  if (url.pathname === "/page-data/host-page/page-data.json") {
-    res.setHeader("Content-Type", "application/json")
-    return res.end(host.HOST_PAGE_DATA)
-  }
+  if (own[url.pathname]) return html(res, 200, "<h1>" + own[url.pathname] + "</h1>")
   if (url.pathname === "/__test") {
-    const hash = Object.keys(JSON.parse(url.searchParams.get("queries") ?? "{}"))[0]
+    const markers = fs.mkdtempSync(path.join(process.cwd(), ".markers-"))
     res.setHeader("Content-Type", "application/json")
     return res.end(
       JSON.stringify({
-        hasPage: Object.fromEntries(
-          ["/", "/about", "/about/", "/app/a/b", "/nope/", "/host-page/"].map((p) => [p, dev.hasPage(p)]),
-        ),
         query: await host.runQuery("query ($limit: Int) { allNote(limit: $limit) { nodes { text } } }", { limit: 1 }),
         badQuery: await host.runQuery("{ nope }"),
         site: host.getSite(),
-        pages: host.getPages().map((page) => page.path).sort(),
+        pages: host.getPages(),
         staticQueryOfUnknownHash: await host.runStaticQuery("0"),
         staticQueryByText: await host.runStaticQuery("0", "{ site { siteMetadata { title } } }"),
-        hash,
+        source: await host.transformSource(
+          'import { graphql, useStaticQuery } from "gatsby"\\nexport default function T() { return <b>{useStaticQuery(graphql\\\`{ site { buildTime } }\\\`).site.buildTime}</b> }',
+          path.join(process.cwd(), "src/components/t.js"),
+          transformOptions,
+        ),
+        dependency: await host.transformSource(
+          "export const a = <b />",
+          path.join(process.cwd(), "node_modules/some-dependency/index.js"),
+          transformOptions,
+        ),
+        defines: host.defines({
+          pathPrefix: "/p", basePath: "/p", assetPrefix: "", trailingSlash: "always",
+          prefetch: false, hosted: true, stage: "develop",
+        }),
+        markers: [
+          host.writeHostPageMarkers(markers, ["/", "/a/b/"]),
+          host.writeHostPageMarkers(markers, ["/", "/c"]),
+          fs.readFileSync(path.join(markers, "page-data/a/b/page-data.json"), "utf8"),
+          fs.existsSync(path.join(markers, "page-data/index/page-data.json")),
+          fs.existsSync(path.join(markers, "page-data/c/page-data.json")),
+        ],
       }),
     )
   }
-  dev.handle(req, res, () => html(res, 404, "<h1>the host's 404</h1>"))
+  dev.handle(req, res, () => {
+    // nothing of goatly's. An unknown URL a browser navigates to gets the site's 404 page
+    if (!String(req.headers.accept).includes("text/html")) return html(res, 404, "<h1>the host's 404</h1>")
+    dev.renderNotFound(req, res, () => html(res, 404, "<h1>the host's 404</h1>"))
+  })
 })
-dev = await develop({ directory: process.cwd(), embedded: { server } })
+dev = await develop({
+  directory: process.cwd(),
+  embedded: { server, isHostPage: (pathname) => pathname === "/shared" || pathname === "/shared/" },
+})
 let updates = 0
 dev.onDataUpdate(() => console.log("data update " + ++updates))
 server.listen(${PORT}, () => console.log("host ready"))
@@ -171,41 +199,86 @@ describe("e2e: develop embedded in a host server", () => {
     expect(module.headers.get("content-type")).toContain("javascript")
   })
 
-  it("passes on URLs without a page when the site has no 404 page", async () => {
-    const response = await get("/nope/")
-    expect(response.status).toBe(404)
-    expect(await response.text()).toContain("the host's 404")
-    expect((await get("/page-data/nope/page-data.json", "*/*")).status).toBe(404)
-    const pageData = await (await get("/page-data/about/page-data.json", "*/*")).json()
-    expect(pageData.path).toBe("/about/")
+  it("passes on URLs without a page: whose 404 page they get is the host's to decide", async () => {
+    // (the site has a 404 page: handle() does not answer with it by itself)
+    const fetched = await get("/nope/", "*/*")
+    expect(fetched.status).toBe(404)
+    expect(await fetched.text()).toContain("the host's 404")
+    // the host asked for it: renderNotFound()
+    const navigated = await get("/nope/")
+    expect(navigated.status).toBe(404)
+    expect(await navigated.text()).toContain("<h1>goatly&#x27;s 404</h1>")
   })
 
-  it("gives the host its pages and data layer", async () => {
+  it("answers page-data: its pages, and the marker for what is the host's", async () => {
+    const pageData = async (page: string) =>
+      (await get(`/page-data/${page}/page-data.json`, "*/*")).json()
+    expect((await pageData("about")).path).toBe("/about/")
+    // a page the host claims although goatly has it too (isHostPage), and URLs goatly has no page
+    // for (a page of the host's, or none at all): the browser runtime loads the document
+    for (const page of ["shared", "host-page", "nope"])
+      expect(await pageData(page), page).toEqual({ hostPage: true })
+  })
+
+  it("gives the host its data layer, its pages and their files", async () => {
     const state = await (await get("/__test", "*/*")).json()
-    expect(state.hasPage).toEqual({
-      "/": true,
-      "/about": true,
-      "/about/": true,
-      // (a client-only route)
-      "/app/a/b": true,
-      "/nope/": false,
-      "/host-page/": false,
-    })
     expect(state.query).toEqual({ data: { allNote: { nodes: [{ text: "first" }] } } })
     expect(state.badQuery.data).toBeUndefined()
     expect(state.badQuery.errors[0].message).toContain('Cannot query field "nope"')
-    expect(state.site).toMatchObject({
-      directory: fs.realpathSync(dir),
+    expect(state.site).toEqual({
       publicDir: path.join(fs.realpathSync(dir), "public"),
-      trailingSlash: "always",
+      pathPrefix: "",
       prefixPaths: false,
-      pagesDirs: [path.join(fs.realpathSync(dir), "src/pages")],
     })
-    expect(state.pages).toEqual(expect.arrayContaining(["/", "/about/", "/app/[...]/"]))
+    expect(state.pages).toEqual(
+      expect.arrayContaining([
+        { path: "/", htmlFile: "index.html", pageDataFile: "page-data/index/page-data.json" },
+        {
+          path: "/about/",
+          htmlFile: "about/index.html",
+          pageDataFile: "page-data/about/page-data.json",
+        },
+        {
+          path: "/404.html",
+          htmlFile: "404.html",
+          pageDataFile: "page-data/404.html/page-data.json",
+        },
+      ]),
+    )
     expect(state.staticQueryOfUnknownHash.errors[0].message).toContain("did not extract it")
     expect(state.staticQueryByText).toEqual({
       data: { site: { siteMetadata: { title: "Embedded" } } },
     })
+  })
+
+  it("compiles a source file of the site for the host's own bundles", async () => {
+    const state = await (await get("/__test", "*/*")).json()
+    // a static query: an import of the module the host provides, under the host's prefix
+    expect(state.source.staticQueries).toEqual([
+      { hash: expect.stringMatching(/^\d+$/), text: "{ site { buildTime } }" },
+    ])
+    expect(state.source.code).toContain(
+      `from "virtual:host/sq/${state.source.staticQueries[0].hash}"`,
+    )
+    // JSX in a .js file, with the development runtime and Fast Refresh of the dev server
+    expect(state.source.code).toContain("react/jsx-dev-runtime")
+    expect(state.source.code).toContain("$RefreshReg$")
+    expect(state.source.code).not.toContain("<b>")
+    // a dependency is not the site's source
+    expect(state.dependency).toBeNull()
+    expect(state.defines).toMatchObject({
+      __PATH_PREFIX__: '"/p"',
+      __BASE_PATH__: '"/p"',
+      __TRAILING_SLASH__: '"always"',
+      __PREFETCH__: "false",
+      __HOSTED__: "true",
+    })
+  })
+
+  it("marks the host's pages in an output directory, and leaves the page-data that is there", async () => {
+    const { markers } = await (await get("/__test", "*/*")).json()
+    // (two markers written, then one: `/` has its file already)
+    expect(markers).toEqual([2, 1, '{"hostPage":true}', true, true])
   })
 
   it.skipIf(!chromium)(
@@ -224,12 +297,19 @@ describe("e2e: develop embedded in a host server", () => {
       expect(await page.evaluate(() => (window as any).__sameDocument)).toBe(true)
       await page.goBack()
       await page.waitForFunction(() => document.querySelector("h1")?.textContent === "index")
-      // the host's page: its marker for page-data makes `<Link>` load the document
+      // the host's page: the marker for its page-data makes `<Link>` load the document
       await page.click("#to-host")
       await page.waitForFunction(
         () => document.querySelector("h1")?.textContent === "the host's page",
       )
       expect(await page.evaluate(() => (window as any).__sameDocument)).toBeUndefined()
+      // a page both have is the host's: not goatly's, rendered in place
+      await page.goBack()
+      await page.waitForFunction(() => typeof (window as any).___loader === "object")
+      await page.click("#to-shared")
+      await page.waitForFunction(
+        () => document.querySelector("h1")?.textContent === "the host's shared",
+      )
       expect(failed).toEqual([])
       expect(errors).toEqual([])
       await page.close()

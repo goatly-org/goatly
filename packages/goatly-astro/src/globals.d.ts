@@ -1,6 +1,5 @@
 // goatly's runtime modules (`goatly/runtime/*`, bundled by Vite through an alias: whatever name
-// the site installed goatly under) and the values Vite defines for them
-declare const __BASE_PATH__: string
+// the site installed goatly under)
 
 declare module "goatly/runtime/link" {
   export const Link: any
@@ -56,6 +55,20 @@ declare module "goatly/runtime/router/index" {
     to: string | number,
     options?: { state?: unknown; replace?: boolean },
   ) => Promise<void>
+  export function getLocation(source: {
+    location: {
+      pathname: string
+      search: string
+      hash: string
+      href?: string
+      origin?: string
+      protocol?: string
+      host?: string
+      hostname?: string
+      port?: string
+    }
+    history: { state: any }
+  }): HistoryLocation
   export function setAmbientLocation(fn: (() => HistoryLocation | undefined) | undefined): void
   export function setNavigateImplementation(fn: NavigateFn): void
 }

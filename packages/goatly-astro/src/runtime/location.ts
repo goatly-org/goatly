@@ -9,43 +9,33 @@
  *   target, through Astro's client router where the page uses it (`<ClientRouter />`).
  */
 import {
+  getLocation,
   setAmbientLocation,
   setNavigateImplementation,
   type HistoryLocation,
 } from "goatly/runtime/router/index"
+import { SERVER_LOCATION } from "./server-location"
 
-/** set by `middleware.ts` (an AsyncLocalStorage: not imported here, this module runs in browsers) */
-const SERVER_LOCATION = Symbol.for("@goatly/astro/location")
-
-function toLocation(url: URL, state: unknown = null): HistoryLocation {
-  return {
-    pathname: url.pathname,
-    search: url.search,
-    hash: url.hash,
-    href: url.href,
-    origin: url.origin,
-    protocol: url.protocol,
-    host: url.host,
-    hostname: url.hostname,
-    port: url.port,
-    state,
-    key: "initial",
-  }
-}
-
-let cached: { href: string; state: unknown; location: HistoryLocation } | undefined
+/** the browser's location, kept while the URL and the history state stay the same */
+let browser: { href: string; state: unknown; location: HistoryLocation } | undefined
+/** the location of each request Astro renders (the middleware stores one URL per request) */
+const server = new WeakMap<URL, HistoryLocation>()
 
 /** the location components render with (the same object while the URL stays the same) */
 export function currentLocation(): HistoryLocation | undefined {
   if (typeof window !== "undefined") {
     const { href } = window.location
     const state = window.history.state
-    if (cached?.href !== href || cached.state !== state)
-      cached = { href, state, location: toLocation(new URL(href), state) }
-    return cached.location
+    if (browser?.href !== href || browser.state !== state)
+      browser = { href, state, location: getLocation(window) }
+    return browser.location
   }
   const url: URL | undefined = (globalThis as any)[SERVER_LOCATION]?.getStore?.()
-  return url ? toLocation(url) : undefined
+  if (!url) return undefined
+  let location = server.get(url)
+  if (!location)
+    server.set(url, (location = getLocation({ location: url, history: { state: null } })))
+  return location
 }
 
 type NavigateOptions = { state?: unknown; replace?: boolean }

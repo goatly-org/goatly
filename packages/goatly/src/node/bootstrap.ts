@@ -100,7 +100,7 @@ export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 const GOATLY_VERSION = "0.2.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
-async function loadEnvFiles(directory: string, command: string) {
+export async function loadEnvFiles(directory: string, command: string) {
   const mode =
     compatEnv("GOATLY_ACTIVE_ENV") ||
     process.env.NODE_ENV ||

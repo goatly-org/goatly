@@ -21,16 +21,6 @@ export class GraphQLQueryError extends Error {
   }
 }
 
-function queryText(query: string | TemplateStringsArray, values: unknown[]): string {
-  if (typeof query === "string") return query
-  // a tagged template: graphql`{ site { siteMetadata { title } } }`
-  if (values.length)
-    throw new TypeError(
-      "graphql`…` does not take ${} placeholders: pass variables as the second argument of graphql(query, variables)",
-    )
-  return query.join("")
-}
-
 /**
  * Runs a query against the site's GraphQL schema and resolves to its `data`. Rejects with a
  * `GraphQLQueryError` when the query has errors.
@@ -51,12 +41,19 @@ export async function graphql<TData = Record<string, any>>(
   variables?: Record<string, unknown>,
   ...rest: unknown[]
 ): Promise<TData> {
-  const tagged = typeof query !== "string"
-  const text = queryText(query, tagged ? [variables, ...rest].filter((v) => v !== undefined) : [])
-  const bridge = requireBridge("graphql() of @goatly/astro/data")
-  await bridge.ready()
-  const result = await bridge.query<TData>(text, tagged ? undefined : variables)
-  if (result.errors?.length) throw new GraphQLQueryError(text, result.errors)
+  if (typeof query !== "string") {
+    // a tagged template: graphql`{ site { siteMetadata { title } } }`
+    if (variables !== undefined || rest.length)
+      throw new TypeError(
+        "graphql`…` does not take ${} placeholders: pass variables as the second argument of graphql(query, variables)",
+      )
+    query = query.join("")
+  }
+  const result = await requireBridge("graphql() of @goatly/astro/data").query<TData>(
+    query,
+    variables,
+  )
+  if (result.errors?.length) throw new GraphQLQueryError(query, result.errors)
   return result.data as TData
 }
 
@@ -68,7 +65,5 @@ export async function graphqlResult<TData = Record<string, any>>(
   query: string,
   variables?: Record<string, unknown>,
 ): Promise<{ data?: TData | null; errors?: HostQueryError[] }> {
-  const bridge = requireBridge("graphqlResult() of @goatly/astro/data")
-  await bridge.ready()
-  return bridge.query<TData>(query, variables)
+  return requireBridge("graphqlResult() of @goatly/astro/data").query<TData>(query, variables)
 }

@@ -1,12 +1,24 @@
 /**
- * Which URLs are Astro's. In `astro dev` the integration decides per request whether Astro or
- * goatly answers; the build decides by the files Astro generated (see `merge.ts`).
+ * Which URLs are Astro's.
+ *
+ * In `astro build` the files decide: goatly builds its pages, Astro its own, and a page both built
+ * is Astro's (see `merge.ts`). In `astro dev` the integration decides per request, to the same
+ * effect:
+ *
+ * 1. Astro, when one of its routes without parameters matches (`src/pages/about.astro` for
+ *    `/about/`),
+ * 2. goatly, for what it has: a page or client-only route for the URL, the page's data, the site's
+ *    dev middleware, a file its plugins wrote to public/,
+ * 3. Astro, for everything else: its routes with parameters (so a catch-all route does not take
+ *    goatly's pages), the modules of its Vite dev server, its public directory,
+ * 4. an unknown URL gets Astro's 404 page when the site has one, else goatly's (and when there is
+ *    none either, Astro's built-in one).
  */
 import type { IntegrationResolvedRoute } from "astro"
 
 export type AstroRoute = Pick<
   IntegrationResolvedRoute,
-  "pattern" | "patternRegex" | "type" | "origin" | "pathname" | "entrypoint"
+  "pattern" | "patternRegex" | "type" | "origin" | "pathname"
 >
 
 /** routes of the site (its pages, endpoints and redirects, and those integrations inject) */
@@ -14,14 +26,13 @@ function isSiteRoute(route: AstroRoute): boolean {
   return route.origin !== "internal" && route.type !== "fallback"
 }
 
-/** without the trailing slash (except "/"): Astro's route patterns have none */
-function withoutTrailingSlash(pathname: string): string {
-  return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
-}
-
+/** (Astro's route patterns have no trailing slash) */
 function matches(route: AstroRoute, pathname: string): boolean {
   return (
-    route.patternRegex.test(pathname) || route.patternRegex.test(withoutTrailingSlash(pathname))
+    route.patternRegex.test(pathname) ||
+    (pathname.length > 1 &&
+      pathname.endsWith("/") &&
+      route.patternRegex.test(pathname.slice(0, -1)))
   )
 }
 
@@ -58,44 +69,7 @@ export class AstroRoutes {
   hasNotFoundPage(): boolean {
     return this.routes.some(isNotFoundRoute)
   }
-
-  /** the entrypoints of the routes (relative to the root), e.g. `src/pages/about.astro` */
-  entrypoints(): string[] {
-    return this.routes.map((route) => route.entrypoint)
-  }
 }
-
-export type Owner = "astro" | "goatly"
-
-/**
- * Who answers a page request in `astro dev`:
- *
- * 1. Astro, when one of its routes without parameters matches,
- * 2. goatly, when it has a page (or client-only route) for the URL,
- * 3. Astro, when one of its routes with parameters matches,
- * 4. for an unknown URL: Astro's 404 page when the site has one, else goatly's (and when there is
- *    none either, Astro's built-in one).
- */
-export function pageOwner(
-  pathname: string,
-  routes: AstroRoutes,
-  goatlyHasPage: (pathname: string) => boolean,
-): Owner {
-  if (routes.hasStaticRoute(pathname)) return "astro"
-  if (goatlyHasPage(pathname)) return "goatly"
-  if (routes.hasDynamicRoute(pathname)) return "astro"
-  return routes.hasNotFoundPage() ? "astro" : "goatly"
-}
-
-/** `/about/` for `/page-data/about/page-data.json`, `/` for `/page-data/index/page-data.json` */
-export function pageOfPageDataUrl(pathname: string): string | undefined {
-  const match = /^\/page-data\/(.*)\/page-data\.json$/.exec(pathname)
-  if (!match) return undefined
-  return match[1] === "index" ? "/" : `/${match[1]}/`
-}
-
-/** who answers a request in `astro dev`: `"marker"` is the page-data of a page that is Astro's */
-export type DevTarget = "astro" | "goatly" | "marker"
 
 export interface DevRequest {
   method: string
@@ -104,59 +78,13 @@ export interface DevRequest {
   accept: string
 }
 
-export interface DevContext {
-  /** the base of goatly's Vite dev server, e.g. "/__goatly/" */
-  devBase: string
-  routes: AstroRoutes
-  /** goatly has a page (or client-only route) for the URL */
-  hasPage(pathname: string): boolean
-  /** goatly's public/ has the file (what its plugins wrote: processed images, a web manifest) */
-  hasPublicFile(pathname: string): boolean
-}
-
 /**
- * The requests goatly answers in `astro dev`; everything else is Astro's – its pages, the modules
- * of its Vite dev server, its public directory.
+ * goatly had nothing for a request in `astro dev` (rule 4 above): whether goatly's 404 page
+ * answers it. Only a navigation to a URL that no route of Astro's matches, in a site without a 404
+ * page in Astro: any other request is Astro's.
  */
-export function devTarget(req: DevRequest, ctx: DevContext): DevTarget {
-  const { pathname } = req
-  const { routes } = ctx
-
-  // goatly's Vite dev server: the modules, styles and assets of its pages
-  if (pathname === ctx.devBase.slice(0, -1) || pathname.startsWith(ctx.devBase)) return "goatly"
-  // GraphiQL and the refresh endpoint
-  if (pathname === "/___graphql" || pathname === "/__graphql" || pathname === "/__refresh")
-    return "goatly"
-
-  if (pathname.startsWith("/page-data/")) {
-    // goatly's browser runtime asks for the page-data of a page before it navigates to it (or
-    // prefetches it): for a page of Astro's it gets the marker that makes it load the document
-    const page = pageOfPageDataUrl(pathname)
-    const astroHasRoute =
-      page !== undefined &&
-      (routes.hasStaticRoute(page) || (!ctx.hasPage(page) && routes.hasDynamicRoute(page)))
-    return astroHasRoute ? "marker" : "goatly"
-  }
-
-  if (req.method !== "GET" && req.method !== "HEAD") return "astro"
-
-  const navigation = req.accept.includes("text/html")
-  const extension = pathname.endsWith("/") ? "" : /\.[^./]+$/.exec(pathname)?.[0]
-  if (extension && !/^\.html?$/i.test(extension)) {
-    // a file: Astro's routes (endpoints such as /rss.xml) and its public directory first, then
-    // what goatly's plugins wrote to public/
-    if (routes.hasStaticRoute(pathname) || routes.hasDynamicRoute(pathname)) return "astro"
-    if (ctx.hasPublicFile(pathname)) return "goatly"
-    // (a module of Astro's Vite dev server, a file of its public directory, or nothing)
-    if (!navigation) return "astro"
-  }
-  // Vite's and Astro's own URLs: /@vite/client, /@id/…, /_astro/…, /_image
-  if (/^\/[@_.]/.test(pathname)) return "astro"
-
-  // a page
-  if (pageOwner(pathname, routes, ctx.hasPage) === "astro") return "astro"
-  // goatly's page. For an unknown URL its 404 page, when the browser navigates there: other
-  // requests (a `fetch()`) for unknown URLs are Astro's to answer
-  if (!navigation && !ctx.hasPage(pathname)) return "astro"
-  return "goatly"
+export function wantsGoatlyNotFound(request: DevRequest, routes: AstroRoutes): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false
+  if (!request.accept.includes("text/html")) return false
+  return !routes.hasDynamicRoute(request.pathname) && !routes.hasNotFoundPage()
 }

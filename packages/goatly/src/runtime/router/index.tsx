@@ -20,6 +20,7 @@ import type * as React from "react"
 import {
   createHistory,
   createMemorySource,
+  getLocation,
   globalHistory,
   type HistoryLocation,
   type NavigateOptions,
@@ -27,6 +28,7 @@ import {
 import { match, pick, resolve, insertParams } from "./utils"
 
 export { createHistory, createMemorySource, globalHistory, match, pick, resolve, insertParams }
+export { getLocation }
 export type { HistoryLocation, NavigateOptions }
 export type WindowLocation<S = unknown> = HistoryLocation & { state: S }
 

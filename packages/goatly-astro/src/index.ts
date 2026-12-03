@@ -20,9 +20,9 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import type { AstroIntegration, AstroIntegrationLogger } from "astro"
 import type { DevServer } from "goatly/node"
 import { registerBridge, type Bridge } from "./bridge"
-import { CoreNotFoundError, findCore, loadCore, type Core, type CoreInstallation } from "./core"
+import { findCore, loadCore, type Core, type CoreInstallation } from "./core"
 import { mergeOutput } from "./merge"
-import { AstroRoutes, devTarget } from "./routes"
+import { AstroRoutes, wantsGoatlyNotFound } from "./routes"
 import { bridgeVitePlugin, runtimeDir } from "./vite"
 
 export interface GoatlyOptions {
@@ -49,15 +49,13 @@ interface Session {
   routes: AstroRoutes
   /** goatly once its data layer can be queried (its build ran, or its dev server started) */
   started?: Promise<Core>
-  /** dev: resolves `started` of a `ready()` that came before the dev server */
-  whenStarted: Array<(core: Promise<Core>) => void>
+  /** dev: what a `ready()` that came before the dev server waits for */
+  pending?: PromiseWithResolvers<Core>
   dev?: DevServer
-  /** `host.HOST_PAGE_DATA` of the site's goatly */
-  hostPageData: string
   /** dev: called when goatly's data changed (content collections load again) */
   dataListeners: Set<() => void | Promise<void>>
-  /** dev: called once the data listeners are done (Astro's pages load again) */
-  reloadListeners: Set<() => void>
+  /** dev: called once the data listeners are done (Astro's pages load again, see `vite.ts`) */
+  reloadPages?: () => void
 }
 
 const sessions = new Map<string, Session>()
@@ -79,16 +77,10 @@ function hasScriptFiles(dir: string): boolean {
   )
 }
 
-async function loadSessionCore(session: Session): Promise<Core> {
-  const core = await loadCore(session.installation)
-  session.hostPageData = core.host.HOST_PAGE_DATA
-  return core
-}
-
 /** Starts goatly for a command without a dev server: its build, or (sync) only its data layer. */
 function startWithoutServer(session: Session): Promise<Core> {
   session.started ??= (async () => {
-    const core = await loadSessionCore(session)
+    const core = await loadCore(session.installation)
     const { root, options } = session
     if (session.command === "build") {
       // like `gatsby build --prefix-paths` when Astro has a base (it has to be the pathPrefix)
@@ -112,9 +104,7 @@ function startWithoutServer(session: Session): Promise<Core> {
 function ready(session: Session): Promise<Core> {
   if (session.started) return session.started
   if (session.command !== "dev") return startWithoutServer(session)
-  return new Promise<Core>((resolve, reject) => {
-    session.whenStarted.push((core) => core.then(resolve, reject))
-  })
+  return (session.pending ??= Promise.withResolvers<Core>()).promise
 }
 
 /** What cannot work: the site's settings that have to agree with Astro's. */
@@ -130,10 +120,6 @@ function checkSite(session: Session, core: Core) {
 
 function createBridge(session: Session): Bridge {
   return {
-    version: 1,
-    async ready() {
-      await ready(session)
-    },
     async query(query, variables) {
       const core = await ready(session)
       return core.host.runQuery(query, variables)
@@ -154,60 +140,53 @@ function pathnameOf(url: string): string | undefined {
   }
 }
 
-/** The dev server: goatly answers the requests that are its own (see `devTarget`). */
-function createDevMiddleware(session: Session, devBase: string) {
-  const publicDir = path.join(session.root, "public")
+/** The dev server: who answers a request (the rules are in `routes.ts`). */
+function createDevMiddleware(session: Session) {
   return (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => {
     const dev = session.dev
     const pathname = pathnameOf(req.url ?? "/")
-    if (!dev || pathname === undefined) return next()
-    const target = devTarget(
-      { method: req.method ?? "GET", pathname, accept: String(req.headers.accept ?? "") },
-      {
-        devBase,
-        routes: session.routes,
-        hasPage: (p) => dev.hasPage(p),
-        hasPublicFile(p) {
-          const file = path.join(publicDir, p)
-          if (!file.startsWith(publicDir + path.sep)) return false
-          try {
-            return fs.statSync(file).isFile()
-          } catch {
-            return false
-          }
-        },
-      },
-    )
-    if (target === "astro") return next()
-    if (target === "goatly") return dev.handle(req, res, next)
-    res.statusCode = 200
-    res.setHeader("Content-Type", "application/json; charset=utf-8")
-    res.setHeader("Cache-Control", "no-store")
-    res.end(session.hostPageData)
+    // Astro's: a route without parameters answers the URL, whatever goatly has for it
+    if (!dev || pathname === undefined || session.routes.hasStaticRoute(pathname)) return next()
+    // goatly's, when it has something for it: a page, its data, the site's dev middleware, a file
+    // in public/, a module of its Vite dev server
+    dev.handle(req, res, (err) => {
+      // Astro's – except an unknown URL that the Gatsby site's 404 page answers
+      const request = {
+        method: req.method ?? "GET",
+        pathname,
+        accept: String(req.headers.accept ?? ""),
+      }
+      if (err || !wantsGoatlyNotFound(request, session.routes)) return next(err)
+      dev.renderNotFound(req, res, next)
+    })
   }
 }
 
-async function startDev(session: Session, httpServer: Server | undefined, devBase: string) {
+async function startDev(session: Session, httpServer: Server) {
   const start = (async () => {
-    const core = await loadSessionCore(session)
+    const core = await loadCore(session.installation)
     const dev = await core.develop({
       directory: session.root,
       verbose: session.options.verbose,
-      embedded: { base: devBase, server: httpServer },
+      embedded: {
+        base: session.options.devBase,
+        server: httpServer,
+        // (a page both have: its data is the marker that makes `<Link>` load Astro's document)
+        isHostPage: (pathname) => session.routes.hasStaticRoute(pathname),
+      },
     })
     session.dev = dev
     dev.onDataUpdate(() => {
       // first what reads the data (content collections), then the pages that show it
       void Promise.allSettled([...session.dataListeners].map(async (listener) => listener())).then(
-        () => {
-          for (const listener of session.reloadListeners) listener()
-        },
+        () => session.reloadPages?.(),
       )
     })
     return core
   })()
   session.started = start
-  for (const resolve of session.whenStarted.splice(0)) resolve(start)
+  session.pending?.resolve(start)
+  session.pending = undefined
   await start
 }
 
@@ -235,7 +214,6 @@ async function stopDev(session: Session) {
  */
 export default function goatly(options: GoatlyOptions = {}): AstroIntegration {
   let session: Session | undefined
-  const devBase = `/${(options.devBase ?? "/__goatly/").replace(/^\/+|\/+$/g, "")}/`
 
   return {
     name: "@goatly/astro",
@@ -243,28 +221,15 @@ export default function goatly(options: GoatlyOptions = {}): AstroIntegration {
       "astro:config:setup": ({ config, command, updateConfig, addMiddleware, logger }) => {
         const root = fileURLToPath(config.root)
         const installation = findCore(root)
-        if (!installation) throw new CoreNotFoundError(root)
         const base = config.base.replace(/\/+$/, "")
-        session = sessions.get(root) ?? {
-          root,
-          installation,
-          command,
-          logger,
-          options,
-          base,
-          routes: new AstroRoutes(),
-          whenStarted: [],
-          hostPageData: "{}",
-          dataListeners: new Set(),
-          reloadListeners: new Set(),
-        }
-        Object.assign(session, { installation, command, logger, options, base })
-        sessions.set(root, session)
-        const current = session
-        // (a restart of Astro's dev server: its new Vite server and content collections subscribe
-        // again, the ones of the server that is gone must not be called any more)
-        current.dataListeners.clear()
-        current.reloadListeners.clear()
+        // (the same session after a restart of Astro's dev server; its content collections
+        // subscribe again, the ones of the server that is gone are not called any more)
+        const current: Session = Object.assign(
+          sessions.get(root) ?? { root, routes: new AstroRoutes() },
+          { installation, command, logger, options, base, dataListeners: new Set<() => void>() },
+        )
+        sessions.set(root, current)
+        session = current
 
         // public/ is goatly's output directory (and where Gatsby plugins write their files): it
         // cannot be the directory Astro copies into its output. Gatsby's static/ is that directory.
@@ -288,23 +253,15 @@ export default function goatly(options: GoatlyOptions = {}): AstroIntegration {
             "Add @astrojs/react to use the site's React components in Astro pages (goatly's own pages don't need it).",
           )
 
-        updateConfig({
-          vite: {
-            plugins: [
-              bridgeVitePlugin({
-                root,
-                installation,
-                base,
-                trailingSlash: config.trailingSlash,
-                ready: () => ready(current),
-                onDataUpdate(listener) {
-                  current.reloadListeners.add(listener)
-                  return () => current.reloadListeners.delete(listener)
-                },
-              }),
-            ],
-          },
+        const { plugin, reloadPages } = bridgeVitePlugin({
+          root,
+          installation,
+          base,
+          trailingSlash: config.trailingSlash,
+          ready: () => ready(current),
         })
+        current.reloadPages = reloadPages
+        updateConfig({ vite: { plugins: [plugin] } })
         // the URL of the request, for components that ask for the location while Astro renders them
         addMiddleware({
           order: "pre",
@@ -337,9 +294,9 @@ export default function goatly(options: GoatlyOptions = {}): AstroIntegration {
         if (!session || session.command !== "dev" || !server.httpServer) return
         const current = session
         await stopDev(current)
-        await startDev(current, server.httpServer as Server, devBase)
+        await startDev(current, server.httpServer as Server)
         // before Vite's own middlewares and Astro's request handler
-        server.middlewares.use(createDevMiddleware(current, devBase))
+        server.middlewares.use(createDevMiddleware(current))
       },
 
       "astro:server:done": async () => {
@@ -354,18 +311,22 @@ export default function goatly(options: GoatlyOptions = {}): AstroIntegration {
 
       "astro:build:done": async ({ dir, pages: astroPages, logger }) => {
         if (!session?.started) return
-        const core = await session.started
+        const { host } = await session.started
         // images and other files that queries of Astro's pages asked for (gatsby-plugin-sharp)
-        await core.host.waitForJobs()
-        const site = core.host.getSite()
-        const pages = core.host.getPages().map((page) => page.path)
+        await host.waitForJobs()
+        const pages = host.getPages()
+        const astroDir = fileURLToPath(dir)
         const result = mergeOutput({
-          goatlyDir: site.publicDir,
-          astroDir: fileURLToPath(dir),
-          pagePaths: pages,
+          goatlyDir: host.getSite().publicDir,
+          astroDir,
+          pages,
           astroPages: astroPages.map((page) => page.pathname),
-          hostPageData: core.host.HOST_PAGE_DATA,
         })
+        // for goatly's browser runtime: Astro's pages are not its own
+        host.writeHostPageMarkers(
+          astroDir,
+          astroPages.map((page) => `/${page.pathname}`),
+        )
         logger.info(
           `goatly: ${pages.length - result.shadowed.length} pages (${result.copied} files) added to Astro's output`,
         )

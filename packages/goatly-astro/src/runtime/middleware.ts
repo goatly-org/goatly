@@ -4,8 +4,7 @@
  * `useLocation()`, the active state of `<Link>` (see `location.ts`).
  */
 import { AsyncLocalStorage } from "node:async_hooks"
-
-const SERVER_LOCATION = Symbol.for("@goatly/astro/location")
+import { SERVER_LOCATION } from "./server-location"
 
 const storage: AsyncLocalStorage<URL> = ((globalThis as any)[SERVER_LOCATION] ??=
   new AsyncLocalStorage<URL>())

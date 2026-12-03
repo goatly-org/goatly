@@ -26,6 +26,7 @@ import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
+import { HOST_PAGE_DATA } from "../build/page-data"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
@@ -76,6 +77,12 @@ export interface EmbeddedOptions {
    * socket listens on a port of its own (Vite's default for a server in middleware mode).
    */
   server?: http.Server
+  /**
+   * Whether the URL is a page of the host's, whatever goatly has for it. The browser runtime asks
+   * for a page's data before it navigates there: for such a page, and for every URL goatly has no
+   * page for, it gets the marker that makes it load the document instead.
+   */
+  isHostPage?(pathname: string): boolean
 }
 
 export interface DevServer {
@@ -84,13 +91,21 @@ export interface DevServer {
   vite: ViteDevServer
   port: number
   /**
-   * Answers a request like the dev server does: pages, page-data, GraphiQL, the files in public/
-   * and, under its base, Vite's modules. `next` is called for what goatly has nothing for – when
-   * embedded also for URLs without a page, unless the site has a 404 page.
+   * Answers a request like the dev server does: pages, page-data, GraphiQL, what the site's
+   * `onCreateDevServer` and `developMiddleware` added, the files in public/ and, under its base,
+   * Vite's modules. `next` is called for what goatly has nothing for – when embedded also for URLs
+   * without a page: whose 404 page they get is the host's to decide (see `renderNotFound`).
    */
   handle(req: http.IncomingMessage, res: http.ServerResponse, next?: (err?: unknown) => void): void
-  /** whether a page (or client-only route) answers the URL's path – not the 404 page */
-  hasPage(pathname: string): boolean
+  /**
+   * Answers with the site's 404 page for the request's URL (its section's, see `notFoundPages`),
+   * status 404. `next` is called when the site has none.
+   */
+  renderNotFound(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    next: (err?: unknown) => void,
+  ): void
   /** calls `listener` after data, pages or queries changed and the browsers were told */
   onDataUpdate(listener: () => void): () => void
   /** stops the server and persists nodes and caches */
@@ -98,7 +113,7 @@ export interface DevServer {
 }
 
 /** "/__goatly/" for "__goatly", "/__goatly" or "/__goatly/" */
-export function normalizeEmbeddedBase(base = "/__goatly/"): string {
+function normalizeEmbeddedBase(base = "/__goatly/"): string {
   const trimmed = base.replace(/^\/+|\/+$/g, "")
   if (!trimmed) throw new Error('embedded.base must not be "/": the host serves its modules there')
   return `/${trimmed}/`
@@ -135,6 +150,16 @@ function watchedDirForms(dir: string): string[] {
   return [...forms].map(comparablePath)
 }
 
+/**
+ * The client-only routes (pages with a matchPath), collected once per set of pages: a URL without
+ * a page of its own is matched against them, and embedded in a host that is most of its requests.
+ */
+let matchRoutes: Array<{ path: string; page: Page }> | undefined
+for (const type of ["CREATE_PAGE", "DELETE_PAGE"])
+  emitter.on(type, () => {
+    matchRoutes = undefined
+  })
+
 function findPageForPath(rawPath: string): Page | undefined {
   const { pages } = store.getState()
   let pathname = rawPath
@@ -146,13 +171,16 @@ function findPageForPath(rawPath: string): Page | undefined {
     const page = pages.get(c)
     if (page) return page
   }
-  // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
-  const notFound = notFoundPagePaths()
-  const routes = [...pages.values()]
-    .filter((p) => p.matchPath && !notFound.has(p.path))
-    .map((p) => ({ path: p.matchPath!, page: p }))
+  if (!matchRoutes) {
+    // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
+    const notFound = notFoundPagePaths()
+    matchRoutes = [...pages.values()]
+      .filter((p) => p.matchPath && !notFound.has(p.path))
+      .map((p) => ({ path: p.matchPath!, page: p }))
+  }
+  if (matchRoutes.length === 0) return undefined
   try {
-    return (pick(routes, pathname) as any)?.route.page
+    return (pick(matchRoutes, pathname) as any)?.route.page
   } catch {
     return undefined // (pick decodes again: a malformed %-escape matches no route)
   }
@@ -324,7 +352,7 @@ export async function develop(options: DevelopOptions) {
   // embedded: Vite's modules and its HMR socket under a base of their own – the host's Vite dev
   // server has the same URLs (/@vite/client, /@fs/…, /src/…) at "/"
   if (embeddedBase) viteConfig.base = embeddedBase
-  const hmrServer = embedded ? embedded.server : httpServer
+  const hmrServer = embedded?.server ?? httpServer
   viteConfig.server = { ...viteConfig.server, hmr: hmrServer ? { server: hmrServer } : true }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
@@ -497,9 +525,11 @@ export async function develop(options: DevelopOptions) {
         const m = /^\/page-data\/(.*)\/page-data\.json$/.exec(pathname)
         if (m) {
           const raw = m[1] === "index" ? "/" : `/${m[1]}`
-          const page = findPageForPath(raw)
-          if (!page) return res.status(404).json({})
           res.setHeader("Cache-Control", "no-store")
+          // embedded: a page of the host's (which may also be one of goatly's), or no page at all
+          const page = embedded?.isHostPage?.(raw) ? undefined : findPageForPath(raw)
+          if (!page && embedded) return res.type("json").send(HOST_PAGE_DATA)
+          if (!page) return res.status(404).json({})
           return res.json(await getPageData(page))
         }
       }
@@ -530,11 +560,8 @@ export async function develop(options: DevelopOptions) {
   if (embeddedBase) {
     // only what is under the base: in middleware mode Vite also answers URLs outside of it, which
     // are the host's here
-    const underBase = embeddedBase.slice(0, -1)
-    app.use((req: any, res: any, next: any) => {
+    app.use(embeddedBase.slice(0, -1), (req: any, res: any, next: any) => {
       const url: string = req.url ?? ""
-      const pathname = url.split("?")[0]!
-      if (pathname !== underBase && !pathname.startsWith(embeddedBase)) return next()
       vite.middlewares(req, res, (err?: unknown) => {
         // (Vite's base middleware removed the base from the URL)
         req.url = url
@@ -556,21 +583,36 @@ export async function develop(options: DevelopOptions) {
         const search = (req.url ?? "").slice(pathname.length)
         return res.redirect(301, `${canonical}${search}`)
       }
-      let page = findPageForPath(pathname)
-      let status = 200
-      if (!page) {
-        status = 404
-        page = notFoundPage(pathname)
-        // (embedded: the host's 404 page, when the site has none)
-        if (!page && embedded) return next()
-        if (!page) return res.status(404).type("html").send(dev404Html(pathname))
-      }
-      const { html } = await renderHtml(req.url ?? pathname, page, status)
-      res.status(status).type("html").send(html)
+      const page = findPageForPath(pathname)
+      // (embedded: whose 404 page an unknown URL gets is the host's to decide)
+      if (!page && embedded) return next()
+      if (!page)
+        return renderNotFound(req, res, (err) => {
+          if (err) return next(err)
+          res.status(404).type("html").send(dev404Html(pathname))
+        })
+      const { html } = await renderHtml(req.url ?? pathname, page)
+      res.status(200).type("html").send(html)
     } catch (e) {
       next(e)
     }
   })
+
+  /** the site's 404 page for the request's URL, with status 404; `next` when the site has none */
+  function renderNotFound(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    next: (err?: unknown) => void,
+  ) {
+    const pathname = (req.url ?? "/").split("?")[0]!
+    const page = notFoundPage(pathname)
+    if (!page) return next()
+    renderHtml(req.url ?? pathname, page, 404).then(({ html }) => {
+      res.statusCode = 404
+      res.setHeader("Content-Type", "text/html; charset=utf-8")
+      res.end(html)
+    }, next)
+  }
 
   // ---- watching & data refresh --------------------------------------------------------------
   let refreshing = false
@@ -853,7 +895,7 @@ export async function develop(options: DevelopOptions) {
     vite,
     port,
     handle: (req, res, next) => app(req, res, next),
-    hasPage: (pathname) => !!findPageForPath(pathname),
+    renderNotFound,
     onDataUpdate(listener) {
       dataUpdateListeners.add(listener)
       return () => dataUpdateListeners.delete(listener)

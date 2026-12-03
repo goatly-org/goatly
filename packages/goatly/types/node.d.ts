@@ -79,6 +79,12 @@ export interface EmbeddedOptions {
    * socket listens on a port of its own (Vite's default for a server in middleware mode).
    */
   server?: import("node:http").Server
+  /**
+   * Whether the URL is a page of the host's, whatever goatly has for it. The browser runtime asks
+   * for a page's data before it navigates there: for such a page, and for every URL goatly has no
+   * page for, it gets the marker that makes it load the document instead.
+   */
+  isHostPage?(pathname: string): boolean
 }
 export interface DevServer {
   /** the HTTP server; undefined when embedded */
@@ -87,17 +93,25 @@ export interface DevServer {
   vite: import("vite").ViteDevServer
   port: number
   /**
-   * Answers a request like the dev server does: pages, page-data, GraphiQL, the files in public/
-   * and, under its base, Vite's modules. `next` is called for what goatly has nothing for – when
-   * embedded also for URLs without a page, unless the site has a 404 page.
+   * Answers a request like the dev server does: pages, page-data, GraphiQL, what the site's
+   * `onCreateDevServer` and `developMiddleware` added, the files in public/ and, under its base,
+   * Vite's modules. `next` is called for what goatly has nothing for – when embedded also for URLs
+   * without a page: whose 404 page they get is the host's to decide (see `renderNotFound`).
    */
   handle(
     req: import("node:http").IncomingMessage,
     res: import("node:http").ServerResponse,
     next?: (err?: unknown) => void,
   ): void
-  /** whether a page (or client-only route) answers the URL's path – not the 404 page */
-  hasPage(pathname: string): boolean
+  /**
+   * Answers with the site's 404 page for the request's URL (its section's, see `notFoundPages`),
+   * status 404. `next` is called when the site has none.
+   */
+  renderNotFound(
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+    next: (err?: unknown) => void,
+  ): void
   /** calls `listener` after data, pages or queries changed and the browsers were told */
   onDataUpdate(listener: () => void): () => void
   /** stops the server and persists nodes and caches */
@@ -313,30 +327,39 @@ export interface HostQueryResult<TData = Record<string, any>> {
   errors?: HostQueryError[]
 }
 export interface HostSite {
-  directory: string
   /** goatly's output: the pages (build) and the files plugins write */
   publicDir: string
-  cacheDir: string
   pathPrefix: string
-  assetPrefix: string
   /** whether the paths are prefixed (`--prefix-paths`; never in develop) */
   prefixPaths: boolean
-  trailingSlash: "always" | "never" | "ignore"
-  /** the directories of the page creators (the site's and its themes' `src/pages`, configured ones) */
-  pagesDirs: string[]
 }
 export interface HostPage {
   path: string
-  /** a client-only route: the page answers every URL the pattern matches */
-  matchPath?: string
-  /** absolute path of the page component */
-  component: string
+  /** its HTML file in goatly's output, relative to it (`about/index.html`) */
+  htmlFile: string
+  /** its page-data file in goatly's output, relative to it (`page-data/about/page-data.json`) */
+  pageDataFile: string
+}
+/** what the defines of the runtime are made of (see `host.defines`) */
+export interface HostRuntimeValues {
+  /** the prefix of the site's assets: `assetPrefix` + `pathPrefix` */
+  pathPrefix: string
+  /** the prefix of the site's pages: `pathPrefix` */
+  basePath: string
+  assetPrefix: string
+  trailingSlash: "always" | "never" | "ignore"
+  prefetch: "viewport" | "intent" | false
+  /** goatly's pages are part of a host's site (see `BuildOptions.hosted`) */
+  hosted: boolean
+  stage: "develop" | "develop-html" | "build-javascript" | "build-html"
 }
 /**
  * For a server that hosts goatly: another framework's dev server and build (e.g. Astro, see
  * `@goatly/astro`) answer the site's URLs, and goatly serves and builds the pages the host has
  * none for. The host starts goatly with `develop({ embedded })` or `build({ hosted: true })` in its
- * own process, and reads the data layer through these functions once that bootstrap ran.
+ * own process, and reads the data layer through these functions once that bootstrap ran. What
+ * goatly knows stays here (where its pages are written, how a host's page is marked for the
+ * browser runtime, how a source file of the site is compiled): the host asks instead of copying it.
  */
 export declare const host: {
   /** increases when a function here changes incompatibly */
@@ -347,43 +370,55 @@ export declare const host: {
     variables?: Record<string, unknown>,
   ): Promise<HostQueryResult<TData>>
   /**
-   * What the host puts where goatly's browser runtime looks for the page-data of a page
-   * (`<prefix>/page-data/<path>/page-data.json`, `index` for `/`) when the page is the host's own:
-   * the runtime then loads the document instead of rendering a page, without a failed request.
-   */
-  readonly HOST_PAGE_DATA: string
-  /** the module a compiled static query imports its result from: the prefix + its hash */
-  readonly STATIC_QUERY_MODULE_PREFIX: string
-  /**
-   * Compiles the `graphql` tags and `graphql()` calls of a module, as goatly's Vite plugin does: a
-   * static query becomes an import of `STATIC_QUERY_MODULE_PREFIX + hash`, whose default export is
-   * `{ hash, data }` (see `runStaticQuery`). `null` when the module has none.
-   */
-  transformGraphQL(
-    code: string,
-    id: string,
-  ): {
-    code: string
-    map: unknown
-    staticQueries: Array<{ hash: string; text: string }>
-  } | null
-  /**
    * The result of a static query: by `hash` for the queries goatly extracted (the site's and its
    * plugins' `src/`), else of `text` as written (it can only spread fragments it defines itself).
    */
   runStaticQuery(hash: string, text?: string): Promise<HostQueryResult>
+  /**
+   * Compiles a source file of the site as goatly's own Vite plugin does, for a host that bundles
+   * components of the site itself: `graphql` tags and `graphql()` calls (a static query becomes an
+   * import of `modulePrefix + hash`, a module the host provides with `{ hash, data }` as its
+   * default export, see `runStaticQuery`), and JSX in `.js` files with the site's `jsxRuntime` and
+   * `jsxImportSource`. `null` for a file that is not a source of the site or that needs neither.
+   */
+  transformSource(
+    code: string,
+    id: string,
+    options: {
+      /** the module a compiled static query imports its result from: this prefix + its hash */
+      modulePrefix: string
+      /** the dev server (the development JSX runtime) */
+      dev: boolean
+      /** browser code: with React Fast Refresh in the dev server */
+      client: boolean
+    },
+  ): Promise<{
+    code: string
+    map?: any
+    staticQueries: Array<{ hash: string; text: string }>
+  } | null>
+  /**
+   * Loads the site's `.env.<mode>` file into `process.env`, as goatly does when it starts: for a
+   * host that needs the site's variables before that (`defines`).
+   */
+  loadEnv(directory: string, command: "build" | "develop"): Promise<void>
+  /**
+   * The globals goatly's runtime modules and the site's code read (`__PATH_PREFIX__`,
+   * `process.env.GATSBY_*`, …), as Vite `define` entries, for a host's own bundles of them.
+   */
+  defines(values: HostRuntimeValues): Record<string, string>
   /** Resolves once the jobs that queries created are done (e.g. gatsby-plugin-sharp's images). */
   waitForJobs(): Promise<void>
   getSite(): HostSite
-  /** the pages goatly serves (develop) or built (build) */
+  /** the pages goatly built, with the files it wrote for them */
   getPages(): HostPage[]
-  /** the modules of goatly's browser runtime that work outside of its app */
-  readonly runtime: {
-    /** the directory of the runtime modules (`link.js`, `static-query.js`, `script.js`, …) */
-    readonly dir: string
-    /** the `@reach/router` compatible module */
-    readonly router: string
-  }
+  /**
+   * Marks pages of the host's in an output directory, for goatly's browser runtime: where the
+   * page-data of a page would be, a marker says that the page is the host's, so a `<Link>` to it
+   * loads the document without a failed request. A page that has page-data there is left as it
+   * is. Returns the number of markers written.
+   */
+  writeHostPageMarkers(dir: string, pagePaths: Iterable<string>): number
 }
 
 // ---- renderers (gatsby-config `renderer`) – experimental, the interface may change ------------

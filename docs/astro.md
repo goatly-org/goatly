@@ -163,14 +163,13 @@ page still costs build time until it is removed.
 In **`astro dev`**, the integration decides per request, to the same effect:
 
 1. Astro, when one of its routes without parameters matches (`astro/pages/about.astro` for
-   `/about/`),
-2. goatly, when it has a page or client-only route for the URL,
-3. Astro, when one of its routes with parameters matches (`astro/pages/blog/[slug].astro`). So a
-   catch-all route in Astro does not take goatly's pages.
+   `/about/`, an endpoint such as `astro/pages/feed.json.ts`),
+2. goatly, for what it has: a page or client-only route for the URL, what the site's
+   `developMiddleware` and `onCreateDevServer` added, a file its plugins wrote to `public/`,
+3. Astro, for everything else: its routes with parameters (`astro/pages/blog/[slug].astro`; so a
+   catch-all route in Astro does not take goatly's pages) and `static/`.
 4. An unknown URL gets Astro's 404 page when the site has one (`astro/pages/404.astro`), else
    goatly's (`src/pages/404`).
-
-Files: Astro's endpoints and `static/` first, then what goatly's plugins wrote to `public/`.
 
 **Links.** On goatly's pages, `<Link>` and `navigate()` navigate on the client between goatly's
 pages, as before, and load the document when the target is one of Astro's pages (or unknown: the
@@ -274,8 +273,9 @@ import Search from "../../src/components/search"
 <Search client:load />
 ```
 
-In Astro's own pipeline, `gatsby`, `gatsby-link`, `gatsby-script` and `@reach/router` resolve to
-goatly's browser runtime without its app (there is no page loader and no router on an Astro page):
+In Astro's own pipeline, `gatsby` (and `goatly`), `gatsby-link`, `gatsby-script` and
+`@reach/router` resolve to goatly's browser runtime without its app (there is no page loader and
+no router on an Astro page):
 
 | Import                                                                         | In an Astro page                                                                                                                                                            |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -285,8 +285,9 @@ goatly's browser runtime without its app (there is no page loader and no router 
 | `Script`, `withPrefix`, `withAssetPrefix`, `parsePath`, `useScrollRestoration` | goatly's.                                                                                                                                                                   |
 | `useLocation`, `useNavigate`, `Router`, … of `@reach/router`                   | goatly's compatible router, with the location of the Astro page (also while Astro renders it on the server).                                                                |
 
-JSX in `.js` files is compiled, as in Gatsby. `process.env.GATSBY_*` variables are defined in
-browser code.
+The site's sources are compiled as on goatly's pages: JSX in `.js` files, with gatsby-config's
+`jsxRuntime` and `jsxImportSource`, also in themes and plugins. `process.env.GATSBY_*` variables
+(of the same `.env` files) are defined in browser code.
 
 What a component does not get in an Astro page:
 
@@ -356,18 +357,21 @@ sequenceDiagram
   page is not its own: `<Link>` and prefetching find it where they look for page-data, and load the
   document instead, without a failed request.
 - **Dev.** goatly's dev server runs embedded in Astro's
-  (`develop({ embedded })` of `goatly/node`): it does not listen itself, and Astro's dev server
-  passes it the requests that are goatly's. Both have a Vite dev server with the same URLs
+  (`develop({ embedded })` of `goatly/node`): it does not listen itself. Astro's dev server passes
+  it every request that no Astro route without parameters claims; goatly answers what it has and
+  passes the rest back. Both have a Vite dev server with the same URLs
   (`/@vite/client`, `/@fs/…`, `/src/…`), so goatly's serves its modules and its HMR socket under
   `/__goatly/`, on Astro's HTTP server. Editing a component updates the pages of both that use it.
 - **Components.** A Vite plugin in Astro's pipeline aliases the `gatsby` modules to the parts of
-  goatly's runtime that work without its app, compiles `graphql` tags with goatly's own transform,
-  and resolves the static query modules by running the queries in the data layer. An Astro
-  middleware keeps the URL of the request for components that ask for the location while Astro
-  renders them on the server.
-- **The host API.** What the integration uses of goatly is `host` of `goatly/node` (experimental):
-  `runQuery`, `runStaticQuery`, `transformGraphQL`, `getPages`, `getSite`, `waitForJobs`. Another
-  host than Astro can use it the same way.
+  goatly's runtime that work without its app, lets goatly compile the site's sources (`graphql`
+  tags, JSX in `.js` files), and resolves the static query modules by running the queries in the
+  data layer. An Astro middleware keeps the URL of the request for components that ask for the
+  location while Astro renders them on the server.
+- **The host API.** What goatly knows stays in goatly: where its pages are written, how a host's
+  page is marked for its browser runtime, how a source file of the site is compiled, which globals
+  its runtime reads. The integration asks for it through `host` of `goatly/node` (experimental):
+  `runQuery`, `runStaticQuery`, `transformSource`, `defines`, `loadEnv`, `getPages`, `getSite`,
+  `writeHostPageMarkers`, `waitForJobs`. Another host than Astro can use it the same way.
 
 ## Limits
 

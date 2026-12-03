@@ -412,7 +412,9 @@ describe.skipIf(!astroRunsHere)("e2e: astro dev of a Gatsby site with Astro page
       expect(marker.status, page).toBe(200)
       expect(await marker.json()).toEqual({ hostPage: true })
     }
-    expect((await get(base, "/page-data/nope/page-data.json", "*/*")).status).toBe(404)
+    // (a URL goatly has no page for is the host's to answer: no failed request)
+    const unknown = await get(base, "/page-data/nope/page-data.json", "*/*")
+    expect(await unknown.json()).toEqual({ hostPage: true })
     // GraphiQL, and queries against goatly's schema
     expect((await get(base, "/___graphql")).status).toBe(200)
     const result = await fetch(`${base}/___graphql`, {
