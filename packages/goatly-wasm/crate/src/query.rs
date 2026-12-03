@@ -727,9 +727,9 @@ fn compile(schema: &Schema, filter: &Val, ty: Option<u32>) -> Pred {
 
 fn empty_obj() -> Val {
     thread_local! {
-        static EMPTY: Val = Val::Obj(Rc::new(Obj::default()));
+        static EMPTY: crate::NoDrop<Val> = crate::NoDrop::new(Val::Obj(Rc::new(Obj::default())));
     }
-    EMPTY.with(|e| e.clone())
+    EMPTY.with(|e| Val::clone(e))
 }
 
 impl Pred {

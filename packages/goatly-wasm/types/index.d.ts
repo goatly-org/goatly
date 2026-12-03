@@ -6,6 +6,12 @@ export const wasmFile: string
 /** the compiled module (once per thread; GOATLY_ENGINE_FILE loads another file) */
 export function engineModule(file?: string): WebAssembly.Module
 
+/**
+ * A memory for engines: shared, so engines of several threads can run on one
+ * (`new Engine(host, { memory })`), each with a stack, TLS block and heap of its own.
+ */
+export function createEngineMemory(): WebAssembly.Memory
+
 /** graphql-js' Path */
 export interface Path {
   readonly prev: Path | undefined
@@ -121,7 +127,12 @@ export class EngineDoc {
 
 export class Engine {
   readonly host: EngineHost
-  constructor(host: EngineHost)
+  /** the memory it runs on (shared, maybe with engines of other threads) */
+  readonly memory: WebAssembly.Memory
+  /** `memory`: one to share with engines of other threads (`createEngineMemory()`) */
+  constructor(host: EngineHost, options?: { memory?: WebAssembly.Memory })
+  /** the engine is not used any more: its heap goes to the next engine started on its memory */
+  dispose(): void
   /** a value as data (nodes, filters, IRs) */
   encodeData(w: Writer, v: unknown, depth?: number): void
   /** a value from the engine */
@@ -146,8 +157,11 @@ export class Engine {
   }): Promise<QueryResult>
   /** drops the nodes and caches (another datastore) */
   reset(): void
-  /** bytes the engine allocated, and its memory's size */
-  memory(): { allocated: number; memory: number }
+  /**
+   * Bytes the engine allocated, and its memory: all of it on a memory of its own, its heap's part
+   * on one shared with engines of other threads (`shared`: the shared node store's part).
+   */
+  usage(): { allocated: number; memory: number; shared: number }
   nodeCount(): number
   /** whether a call into JS is in progress (the host must not call the engine then) */
   get busy(): boolean

@@ -867,7 +867,7 @@ cd examples/blog && pnpm develop
 ```
 
 `pnpm build` compiles `goatly-engine.wasm` (the GraphQL engine) with `cargo` when Rust and its
-`wasm32-unknown-unknown` target are installed (`rustup target add wasm32-unknown-unknown`). Without
+`wasm32-wasip1-threads` target are installed (`rustup target add wasm32-wasip1-threads`). Without
 them it warns, and queries can't run until it is built (CI requires them). The published
 `@goatly/wasm` package contains the compiled module.
 

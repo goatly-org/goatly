@@ -5,6 +5,7 @@
 export {
   Engine,
   EngineDoc,
+  createEngineMemory,
   engineModule,
   wasmFile,
   type EngineHost,

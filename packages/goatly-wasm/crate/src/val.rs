@@ -14,7 +14,8 @@ pub fn s(b: &[u8]) -> Str {
 
 thread_local! {
     /// handles dropped since JS last asked (`goatly_released`)
-    pub static RELEASED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    pub static RELEASED: crate::NoDrop<RefCell<Vec<u32>>> =
+        const { crate::NoDrop::new(RefCell::new(Vec::new())) };
 }
 
 /// a value in the JS side's handle table (released when dropped)
@@ -134,7 +135,7 @@ struct Decoded {
 }
 
 thread_local! {
-    static DECODED: RefCell<Decoded> = RefCell::new(Decoded::default());
+    static DECODED: crate::NoDrop<RefCell<Decoded>> = crate::NoDrop::new(RefCell::new(Decoded::default()));
 }
 
 fn decoded(serial: u64, bytes: &[u8]) -> Rc<Obj> {
@@ -241,8 +242,8 @@ pub fn node_get(n: &NodeRec, name: &[u8]) -> Val {
 
 thread_local! {
     /// whole nodes of slim ones whose cold fields were read, by id (with the slim node's stamp)
-    static WHOLE: RefCell<crate::lru::Bounded<(f64, Rc<Obj>)>> =
-        RefCell::new(crate::lru::Bounded::new(16 << 20));
+    static WHOLE: crate::NoDrop<RefCell<crate::lru::Bounded<(f64, Rc<Obj>)>>> =
+        crate::NoDrop::new(RefCell::new(crate::lru::Bounded::new(16 << 20)));
 }
 
 /// the whole node of a slim one (from goatly's datastore, kept in a bounded cache)

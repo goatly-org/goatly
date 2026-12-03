@@ -1,6 +1,6 @@
 # goatly's GraphQL engine (see ../README.md and docs/architecture-engine.md in the repository): a
 # standalone crate inside the npm package that ships it. `pnpm --filter @goatly/wasm build`
-# compiles it to dist/goatly-engine.wasm (wasm32-unknown-unknown, see ../scripts/build-wasm.mjs);
+# compiles it to dist/goatly-engine.wasm (wasm32-wasip1-threads, see ../scripts/build-wasm.mjs);
 # `cargo test` runs natively.
 [package]
 name = "goatly-engine"

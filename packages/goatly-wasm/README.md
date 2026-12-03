@@ -16,7 +16,7 @@ it calls JS resolvers and loads nodes, and what it costs:
 | `crate/`                 | The Rust crate `goatly-engine`: the executor, the query engine, the node store, the value encoding (GV) and JS semantics    |
 | `src/engine.ts`          | The loader: instantiation, the calls into JS (answered by an `EngineHost`), executions and the resuming of suspended fields |
 | `src/gv.ts`              | GV, the value encoding between JS and the engine (`crate/src/gv.rs` has its table)                                          |
-| `scripts/build-wasm.mjs` | Compiles the crate for `wasm32-unknown-unknown` to `dist/goatly-engine.wasm`                                                |
+| `scripts/build-wasm.mjs` | Compiles the crate for `wasm32-wasip1-threads` to `dist/goatly-engine.wasm`                                                 |
 | `types/index.d.ts`       | The types of the package                                                                                                    |
 
 It does not depend on goatly. goatly describes its schema and documents to the engine and answers
@@ -52,7 +52,7 @@ pnpm --filter @goatly/wasm test:crate
 ```
 
 The module is built in CI and when the package is published, and is not committed. Building it
-needs Rust and its `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`).
+needs Rust and its `wasm32-wasip1-threads` target (`rustup target add wasm32-wasip1-threads`).
 Without them `pnpm build` warns and skips it (in CI, with `CI=true` or `GOATLY_WASM_REQUIRED=1`,
 it fails); goatly can't run queries until it is built. `prepack` refuses to pack the package
 without the module.

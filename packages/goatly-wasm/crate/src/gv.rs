@@ -138,7 +138,8 @@ impl<'a> Reader<'a> {
 
 thread_local! {
     /// object keys and field names: one allocation per name, so lookups compare pointers first
-    static KEYS: std::cell::RefCell<HashMap<Str, ()>> = std::cell::RefCell::new(HashMap::default());
+    static KEYS: crate::NoDrop<std::cell::RefCell<HashMap<Str, ()>>> =
+        crate::NoDrop::new(std::cell::RefCell::new(HashMap::default()));
 }
 
 /// the shared allocation of a key (`Obj::get` finds it by its address)

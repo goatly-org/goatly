@@ -175,7 +175,8 @@ impl Structures {
 thread_local! {
     /// the structures of the datastore's encoded nodes (sent by JS with the first raw node after
     /// they changed)
-    static SHARED: std::cell::RefCell<Structures> = std::cell::RefCell::new(Structures::default());
+    static SHARED: crate::NoDrop<std::cell::RefCell<Structures>> =
+        crate::NoDrop::new(std::cell::RefCell::new(Structures::default()));
 }
 
 pub fn set_structures(list: &Val) {

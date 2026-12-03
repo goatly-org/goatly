@@ -169,7 +169,13 @@ export interface QueryResult {
 }
 
 interface Exports {
-  memory: WebAssembly.Memory
+  __stack_pointer: WebAssembly.Global
+  __tls_size: WebAssembly.Global
+  __tls_align: WebAssembly.Global
+  __wasm_init_tls(base: number): void
+  goatly_thread_init(stackBase: number, stackLen: number): number
+  goatly_heap_bytes(): number
+  goatly_shared_bytes(): number
   goatly_init(): void
   goatly_alloc(n: number): number
   goatly_free(p: number, n: number): void
@@ -221,6 +227,93 @@ export function engineModule(file: string = process.env.GOATLY_ENGINE_FILE || wa
   return compiled
 }
 
+const PAGE = 65536
+/** an engine instance's stack (Rust's default for wasm) */
+const STACK_BYTES = 1 << 20
+/** the status bits of a thread's slot (crate/src/threads.rs) */
+const SLOT_GONE = 2
+const SLOT_BROKEN = 3
+
+/** the memory the module imports at least, in pages (its import section) */
+let minPages: number | undefined
+function moduleMinPages(file: string = process.env.GOATLY_ENGINE_FILE || wasmFile): number {
+  if (minPages !== undefined) return minPages
+  const b = fs.readFileSync(file)
+  let p = 8
+  const leb = () => {
+    let v = 0
+    let shift = 0
+    for (;;) {
+      const x = b[p++]!
+      v += (x & 0x7f) * 2 ** shift
+      shift += 7
+      if (x < 0x80) return v
+    }
+  }
+  const name = () => {
+    const n = leb()
+    p += n
+    return b.toString("utf8", p - n, p)
+  }
+  while (p < b.length) {
+    const id = b[p++]!
+    const size = leb()
+    const end = p + size
+    if (id === 2) {
+      for (let count = leb(); count > 0; count--) {
+        const mod = name()
+        const field = name()
+        const kind = b[p++]!
+        if (kind === 0) leb()
+        else if (kind === 1) {
+          p++
+          const flags = leb()
+          leb()
+          if (flags & 1) leb()
+        } else if (kind === 2) {
+          const flags = leb()
+          const min = leb()
+          if (flags & 1) leb()
+          if (mod === "env" && field === "memory") return (minPages = min)
+        } else if (kind === 3) p += 2
+      }
+    }
+    p = end
+  }
+  throw new Error(`goatly: ${file} imports no memory`)
+}
+
+/**
+ * A memory for engines: shared (the module's memory is), so engines of several threads can run
+ * on one (`new Engine(host, { memory })`), each with a stack, TLS block and heap of its own.
+ */
+export function createEngineMemory(): WebAssembly.Memory {
+  return new WebAssembly.Memory({ initial: moduleMinPages(), maximum: 65536, shared: true })
+}
+
+/** the WASI functions Rust's standard library links: none is needed, all answer quietly */
+function wasiImports(mem: () => WebAssembly.Memory) {
+  const ENOSYS = 52
+  return {
+    environ_sizes_get: (count: number, size: number) => {
+      const v = new DataView(mem().buffer)
+      v.setUint32(count, 0, true)
+      v.setUint32(size, 0, true)
+      return 0
+    },
+    environ_get: () => 0,
+    clock_time_get: (_id: number, _precision: bigint, out: number) => {
+      new DataView(mem().buffer).setBigUint64(out, process.hrtime.bigint(), true)
+      return 0
+    },
+    fd_write: () => ENOSYS,
+    sched_yield: () => 0,
+    proc_exit: (code: number) => {
+      throw new WebAssembly.RuntimeError(`goatly engine: exit(${code})`)
+    },
+  }
+}
+
 /** a document registered with the engine (re-registered after a new instance) */
 export class EngineDoc {
   /** id per instance generation */
@@ -257,6 +350,7 @@ export class Engine {
   private x!: Exports
   private generation = 0
   private broken = false
+  private disposed = false
   /** the message of a panic, until the trap that follows it */
   private panicMessage: string | undefined
   /** handle id → JS value */
@@ -274,22 +368,65 @@ export class Engine {
   /** views the engine has (requests that share them are answered by the first put) */
   private putViewsOf = new WeakMap<Views, number>()
 
-  constructor(readonly host: EngineHost) {
+  /** the memory it runs on (shared, maybe with engines of other threads) */
+  readonly memory: WebAssembly.Memory
+  /** whether it created its memory (no other engine runs on it) */
+  private readonly ownMemory: boolean
+  /** the address of this instance's thread slot's state (0: none) */
+  private slotState = 0
+
+  constructor(
+    readonly host: EngineHost,
+    options: { memory?: WebAssembly.Memory } = {},
+  ) {
+    this.ownMemory = !options.memory
+    this.memory = options.memory ?? createEngineMemory()
     this.instantiate()
+  }
+
+  /** marks this instance's thread slot (its memory is adopted by the next engine started) */
+  private markSlot(status: number) {
+    if (!this.slotState) return
+    const i32 = new Int32Array(this.memory.buffer)
+    const at = this.slotState >>> 2
+    Atomics.store(i32, at, (Atomics.load(i32, at) & ~3) | status)
+    this.slotState = 0
+  }
+
+  /**
+   * The engine is not used any more: its heap goes to the next engine started on its memory
+   * (another engine of this thread, or of another one on a shared memory).
+   */
+  dispose() {
+    if (this.inCall) throw new Error("goatly engine: disposed during a call")
+    this.markSlot(this.broken ? SLOT_BROKEN : SLOT_GONE)
+    this.disposed = true
   }
 
   private instantiate() {
     const imports = {
+      env: { memory: this.memory },
       goatly: {
-        host_call: (op: number, ptr: number, len: number) => this.hostCall(op, ptr, len),
+        host_call: (op: number, ptr: number, len: number) => this.hostCall(op, ptr >>> 0, len),
         host_read: (dst: number) => {
           const out = this.response.bytes()
-          new Uint8Array(this.x.memory.buffer, dst, out.length).set(out)
+          new Uint8Array(this.memory.buffer, dst >>> 0, out.length).set(out)
         },
       },
+      wasi_snapshot_preview1: wasiImports(() => this.memory),
     }
+    // (a trapped instance's heap may be inconsistent: never adopted)
+    this.markSlot(SLOT_BROKEN)
     const instance = new WebAssembly.Instance(engineModule(), imports)
     this.x = instance.exports as unknown as Exports
+    // a stack and a TLS block of its own, in pages no other instance has
+    const tlsAlign = Math.max(16, this.x.__tls_align.value as number)
+    const len =
+      Math.ceil((STACK_BYTES + (this.x.__tls_size.value as number) + tlsAlign) / PAGE) * PAGE
+    const base = this.memory.grow(len / PAGE) * PAGE
+    this.x.__stack_pointer.value = base + STACK_BYTES
+    this.x.__wasm_init_tls(Math.ceil((base + STACK_BYTES) / tlsAlign) * tlsAlign)
+    this.slotState = this.x.goatly_thread_init(base, len) >>> 0
     this.panicMessage = undefined
     this.x.goatly_init()
     this.generation = ++generations
@@ -321,11 +458,16 @@ export class Engine {
   private ensure() {
     if (this.inCall)
       throw new Error("goatly engine: called from inside a resolver call (a re-entrant call)")
+    if (this.disposed) throw new Error("goatly engine: used after dispose()")
     if (this.broken) this.instantiate()
   }
 
   private out(): Uint8Array {
-    return new Uint8Array(this.x.memory.buffer, this.x.goatly_out_ptr(), this.x.goatly_out_len())
+    return new Uint8Array(
+      this.memory.buffer,
+      this.x.goatly_out_ptr() >>> 0,
+      this.x.goatly_out_len(),
+    )
   }
 
   /** the engine's error message (in its output) */
@@ -343,8 +485,8 @@ export class Engine {
   /** runs `f` with `bytes` in the engine's memory */
   private withInput<T>(bytes: Uint8Array, f: (p: number, n: number) => T): T {
     const n = bytes.length
-    const p = this.x.goatly_alloc(n)
-    new Uint8Array(this.x.memory.buffer, p, n).set(bytes)
+    const p = this.x.goatly_alloc(n) >>> 0
+    new Uint8Array(this.memory.buffer, p, n).set(bytes)
     try {
       return f(p, n)
     } finally {
@@ -607,7 +749,7 @@ export class Engine {
   private hostCall(op: number, ptr: number, len: number): number {
     const w = this.response
     w.reset()
-    const r = new Reader(new Uint8Array(this.x.memory.buffer, ptr, len))
+    const r = new Reader(new Uint8Array(this.memory.buffer, ptr, len))
     const was = this.inCall
     this.inCall = true
     try {
@@ -1033,10 +1175,20 @@ export class Engine {
     this.x.goatly_reset()
   }
 
-  /** bytes the engine allocated, and its memory's size */
-  memory(): { allocated: number; memory: number } {
-    if (this.broken) return { allocated: 0, memory: 0 }
-    return { allocated: this.x.goatly_memory(), memory: this.x.memory.buffer.byteLength }
+  /**
+   * Bytes the engine allocated, and its memory: all of it on a memory of its own, its heap's part
+   * on one shared with engines of other threads (`shared`: the shared node store's part, for all
+   * of them).
+   */
+  usage(): { allocated: number; memory: number; shared: number } {
+    if (this.broken) return { allocated: 0, memory: 0, shared: 0 }
+    return {
+      allocated: this.x.goatly_memory(),
+      memory: this.ownMemory
+        ? this.memory.buffer.byteLength
+        : this.x.goatly_heap_bytes() + STACK_BYTES,
+      shared: this.x.goatly_shared_bytes(),
+    }
   }
 
   nodeCount(): number {

@@ -205,7 +205,7 @@ that a comparator that is not transitive (mixed strings and numbers) gives V8's 
 
 **Decision.** goatly has one query engine: `goatly-engine.wasm`, built from the crate by
 `packages/goatly-wasm/scripts/build-wasm.mjs` as part of `pnpm build`, and shipped in
-`@goatly/wasm`'s `dist`. There is no JS fallback. Without Rust (or the `wasm32-unknown-unknown`
+`@goatly/wasm`'s `dist`. There is no JS fallback. Without Rust (or the `wasm32-wasip1-threads`
 target) a local build warns and skips the module; in CI (`CI=true`), at publish
 (`GOATLY_WASM_REQUIRED=1`) and before packing (`--check`) a missing module fails instead.
 

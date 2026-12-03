@@ -61,7 +61,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-wasip1-threads
       # fails instead of skipping goatly-engine.wasm
       - run: pnpm build
         env:

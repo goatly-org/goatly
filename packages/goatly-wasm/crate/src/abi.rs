@@ -9,6 +9,7 @@ use crate::query::{self, Deps, Outcome, Query, Request};
 use crate::schema::{self, Schema};
 use crate::store::Store;
 use crate::val::{Str, Val, RELEASED};
+use crate::NoDrop;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -24,7 +25,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::default());
+    static STATE: NoDrop<RefCell<State>> = NoDrop::new(RefCell::new(State::default()));
 }
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
@@ -58,11 +59,24 @@ fn decode_all(b: &[u8]) -> Vec<Val> {
 /// JS (`Op::Panic`) before the module traps (`panic = "abort"`), so the trap says what failed.
 #[no_mangle]
 pub extern "C" fn goatly_init() {
-    std::panic::set_hook(Box::new(|info| {
-        let mut w = Writer::new();
-        w.str(info.to_string().as_bytes());
-        crate::host::call(crate::host::Op::Panic, &w.b);
-    }));
+    // (once for all threads: the hook is global; it captures nothing, so its box allocates
+    // nothing in this thread's heap)
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let mut w = Writer::new();
+            w.str(info.to_string().as_bytes());
+            crate::host::call(crate::host::Op::Panic, &w.b);
+        }))
+    });
+}
+
+/// A thread's engine starts (before any other call): `stack` is its stack and TLS block. Returns
+/// the address of its slot's state (0: none), where JS marks it gone (`threads.rs`).
+#[no_mangle]
+pub extern "C" fn goatly_thread_init(stack_base: u32, stack_len: u32) -> u32 {
+    let slot = crate::threads::init(stack_base as usize, stack_len as usize);
+    crate::threads::state_ptr(slot) as u32
 }
 
 #[no_mangle]
@@ -380,7 +394,22 @@ pub extern "C" fn goatly_released() -> u32 {
 /// bytes allocated by the engine
 #[no_mangle]
 pub extern "C" fn goatly_memory() -> f64 {
-    crate::IN_USE.load(std::sync::atomic::Ordering::Relaxed) as f64
+    crate::alloc::in_use() as f64
+}
+
+/// bytes of the memory this thread's heap holds (on a memory of its own: about all of it)
+#[no_mangle]
+pub extern "C" fn goatly_heap_bytes() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    return crate::alloc::heap_bytes() as f64;
+    #[cfg(not(target_arch = "wasm32"))]
+    0.0
+}
+
+/// bytes of memory taken for the shared node store, by all threads
+#[no_mangle]
+pub extern "C" fn goatly_shared_bytes() -> f64 {
+    crate::threads::ARENA_BYTES.load(std::sync::atomic::Ordering::SeqCst) as f64
 }
 
 /// nodes the engine holds

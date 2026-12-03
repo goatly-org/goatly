@@ -76,7 +76,8 @@ pub fn set_native_host(f: impl FnMut(Op, &[u8]) -> Vec<u8> + 'static) {
 
 thread_local! {
     /// the first error a store or filter call into JS answered with since `take_failure`
-    static FAILURE: std::cell::RefCell<Option<Val>> = const { std::cell::RefCell::new(None) };
+    static FAILURE: crate::NoDrop<std::cell::RefCell<Option<Val>>> =
+        const { crate::NoDrop::new(std::cell::RefCell::new(None)) };
 }
 
 /// Whether an answer is an error JS threw (a datastore read, a `regex` pattern that doesn't
@@ -100,7 +101,8 @@ pub fn take_failure() -> Option<Val> {
 thread_local! {
     /// the answers of `call_with`, reused (a fresh Vec per large answer made the allocator grow
     /// the memory again and again)
-    static ANSWER: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ANSWER: crate::NoDrop<std::cell::RefCell<Vec<u8>>> =
+        const { crate::NoDrop::new(std::cell::RefCell::new(Vec::new())) };
 }
 
 /// A request: `f` reads its answer in a reused buffer. `f` must not call JS itself.

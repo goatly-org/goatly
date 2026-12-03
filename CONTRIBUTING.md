@@ -7,8 +7,8 @@ Thanks for contributing to goatly!
 Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the version is pinned in `package.json` via `packageManager`).
 
 For the GraphQL engine ([`@goatly/wasm`](packages/goatly-wasm)), which runs every query: Rust
-(stable, [rustup](https://rustup.rs)) and its `wasm32-unknown-unknown` target
-(`rustup target add wasm32-unknown-unknown`). Without them `pnpm build` skips `goatly-engine.wasm`
+(stable, [rustup](https://rustup.rs)) and its `wasm32-wasip1-threads` target
+(`rustup target add wasm32-wasip1-threads`). Without them `pnpm build` skips `goatly-engine.wasm`
 with a warning, and goatly can't run queries (or the tests that do) until it is built; CI builds and
 tests it (`cargo fmt --check` and `cargo test` in `packages/goatly-wasm/crate`).
 

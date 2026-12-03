@@ -56,10 +56,10 @@ jobs:
           npx playwright install --with-deps chromium
           echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
       # goatly-engine.wasm (packages/goatly-wasm), the GraphQL engine, is compiled by
-      # `pnpm build`: in CI it fails without Rust and the wasm32-unknown-unknown target
+      # `pnpm build`: in CI it fails without Rust and the wasm32-wasip1-threads target
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/goatly-wasm/crate
@@ -84,10 +84,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      # (the reference builds its data module for wasm32-wasip1-threads)
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown, wasm32-wasip1-threads
+          targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/goatly-wasm/crate
@@ -127,7 +126,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/goatly-wasm/crate
@@ -182,10 +181,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
       # goatly-engine.wasm (packages/goatly-wasm), the GraphQL engine, is compiled by
-      # `pnpm build`: in CI it fails without Rust and the wasm32-unknown-unknown target
+      # `pnpm build`: in CI it fails without Rust and the wasm32-wasip1-threads target
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/goatly-wasm/crate

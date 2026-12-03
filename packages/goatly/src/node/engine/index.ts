@@ -502,9 +502,14 @@ export async function queryNodeIds(
 export { getNodeTypeNames }
 
 /** the engine's memory (the memory governor, stats) */
-export function engineMemory(): { allocated: number; memory: number; nodes: number } {
-  if (!engine) return { allocated: 0, memory: 0, nodes: 0 }
-  return { ...engine.memory(), nodes: engine.nodeCount() }
+export function engineMemory(): {
+  allocated: number
+  memory: number
+  shared: number
+  nodes: number
+} {
+  if (!engine) return { allocated: 0, memory: 0, shared: 0, nodes: 0 }
+  return { ...engine.usage(), nodes: engine.nodeCount() }
 }
 
 /**
@@ -515,7 +520,8 @@ export function engineMemory(): { allocated: number; memory: number; nodes: numb
  */
 export function releaseEngine(): number {
   if (!engine || engine.busy || execs.size) return 0
-  const bytes = engine.memory().memory
+  const bytes = engine.usage().memory
+  engine.dispose()
   engine = undefined
   ir = undefined
   irSchema = undefined
