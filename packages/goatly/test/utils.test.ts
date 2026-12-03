@@ -534,6 +534,36 @@ describe("planQueryWorkers", () => {
     expect(plan(200, 1000, false).count).toBe(0)
   })
 
+  it("adds the engine to a copied store's workers, and counts no node twice", () => {
+    // a store that is copied: the copy (1.25 × the main thread's heap) and the engine – what the
+    // main thread's held (100 MB) and 1.5 KB for each of the 450,000 nodes it had not loaded,
+    // × 1.5
+    const copy = planQueryWorkers({
+      ...machine,
+      wanted: 3,
+      heapUsedMb: 3000,
+      sharedDatastore: false,
+      availableMb: 13107,
+      limitMb: 16384,
+      nodes: 500000,
+      engine: { memoryMb: 100, nodes: 50000 },
+    })
+    expect(copy).toMatchObject({ count: 2, engineMb: 1139, needMb: 5145, perWorkerMb: 5273 })
+    // an engine that held more nodes than the store counts now (deleted since): nothing is taken
+    // off what it held
+    const held = planQueryWorkers({
+      ...machine,
+      wanted: 3,
+      heapUsedMb: 300,
+      sharedDatastore: true,
+      availableMb: 13107,
+      limitMb: 16384,
+      nodes: 8700,
+      engine: { memoryMb: 48, nodes: 9000 },
+    })
+    expect(held.engineMb).toBe(72)
+  })
+
   it("takes the worker heap limit from GOATLY_WORKER_HEAP_MB", () => {
     const plan = planQueryWorkers({
       ...machine,

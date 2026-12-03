@@ -10,7 +10,9 @@ import { removeSite } from "./e2e-helpers"
  * is simulated (GOATLY_TEST_MEMORY: the capacity – free plus the build's own – by pages
  * queried), the governor runs ten times as fast (GOATLY_GOVERNOR_TIME_SCALE), every page
  * query takes a few milliseconds of CPU (QUERY_MS) and appends its page to a file (QUERY_LOG):
- * a page built again shows up twice.
+ * a page built again shows up twice. EXTRA_NODES creates that many nodes no page query reads (the
+ * estimate of what a worker takes counts them), QUERY_EXTRA makes createPages sort them (the main
+ * thread's engine then holds them, and the estimate is what that took).
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -22,6 +24,10 @@ const files: Record<string, string> = {
   "gatsby-config.mjs": `export default { siteMetadata: { title: "Adaptive" }, trailingSlash: "always" }\n`,
   "gatsby-node.mjs": `import fs from "node:fs"
 import path from "node:path"
+export const sourceNodes = ({ actions }) => {
+  for (let i = 0; i < (Number(process.env.EXTRA_NODES) || 0); i++)
+    actions.createNode({ id: "extra-" + i, n: i, internal: { type: "Extra", contentDigest: "d" + i } })
+}
 export const createSchemaCustomization = ({ actions }) => {
   actions.createTypes(\`type Query { slow(i: Int!): Int }\`)
 }
@@ -39,7 +45,8 @@ export const createResolvers = ({ createResolvers }) => {
     },
   })
 }
-export const createPages = ({ actions }) => {
+export const createPages = async ({ actions, graphql }) => {
+  if (process.env.QUERY_EXTRA) await graphql("{ allExtra(sort: { n: ASC }, limit: 1) { nodes { id } } }")
   for (let i = 1; i <= ${PAGES}; i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
 }
@@ -220,6 +227,63 @@ describe("adaptive query workers", () => {
     expect(r.out).not.toMatch(/follow the free memory/)
     expect(r.out).toMatch(/query workers: 2,/)
     expect(r.counts).toHaveLength(0)
+    expect(r.queried).toHaveLength(PAGES)
+  })
+
+  it("a fixed number that does not fit runs the workers that do – one at least – and says so", () => {
+    // (700 MB more than the build uses: none or one worker fits by the estimate next to what the
+    // plan leaves free – one runs either way, not the main thread)
+    const r = build(dir, { GOATLY_TEST_MEMORY: `0:${own + 700}`, GOATLY_WORKERS: "3" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(
+      /Not enough memory for 3 query workers \(about \d+ MB each, estimated from the site's nodes\) – using 1\. Without GOATLY_WORKERS their number follows what they take\./,
+    )
+    expect(r.out).toMatch(/query workers: 1,/)
+    expect(r.out).toMatch(/start query workers .* 1 worker\b/)
+    expect(r.out).not.toMatch(/follow the free memory/)
+    expect(r.counts).toHaveLength(0)
+    expect(r.queried).toHaveLength(PAGES)
+    expectAllPages(dir)
+  })
+})
+
+describe("adaptive query workers on a site with many nodes its page queries never read", () => {
+  const dir = createSite()
+  const site = { EXTRA_NODES: "100000" }
+  const mayTake = (out: string) => Number(/a worker may take (\d+) MB/.exec(out)?.[1])
+  let own = 0
+  let estimate = 0
+
+  it("start the workers the estimate left out at once, when the first one's pages showed what one takes", () => {
+    const free = build(dir, { ...site, GOATLY_TEST_MEMORY: "0:64000" })
+    expect(free.code, free.out).toBe(0)
+    own = Number(/this build uses (\d+) MB/.exec(free.out)?.[1])
+    estimate = mayTake(free.out)
+    // (every node may be loaded into a worker's engine: 1.5 × 1.5 KB each)
+    expect(estimate).toBeGreaterThan(400)
+    // by that estimate one worker fits next to twice the reserve of 1000 MB and the main thread's
+    // room; what the first worker holds after a page of the page query is a fifth of it: both
+    // others fit then – started in one step, where the estimate alone adds one at a time, each
+    // after memory stayed free for a while
+    const r = build(dir, { ...site, GOATLY_TEST_MEMORY: `0:${own + 3100}`, QUERY_MS: "12" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/query workers follow the free memory: 1 of at most 3 to start/)
+    expect(r.counts[0], r.trace).toBe(1)
+    expect(r.out, r.trace).toMatch(/query workers: 1 → 3 \(.*starting 2 workers/)
+    expect(Math.max(...r.counts), r.trace).toBe(3)
+    expect(r.out, r.trace).not.toMatch(/stopped a query worker/)
+    expect(new Set(r.queried).size).toBe(PAGES)
+    expect(r.queried).toHaveLength(PAGES)
+    expectAllPages(dir)
+  })
+
+  it("estimate a worker by what the main thread's engine held for createPages", () => {
+    // (createPages sorted the nodes: what they took in the main thread's engine is the estimate,
+    // not 1.5 KB a node – read before the main thread drops its engine for the workers)
+    const r = build(dir, { ...site, QUERY_EXTRA: "1", GOATLY_TEST_MEMORY: "0:64000" })
+    expect(r.code, r.out).toBe(0)
+    expect(mayTake(r.out)).toBeGreaterThan(0)
+    expect(mayTake(r.out)).toBeLessThan(estimate - 50)
     expect(r.queried).toHaveLength(PAGES)
   })
 })

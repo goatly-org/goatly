@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor, onTypeScan } from "./helpers"
 import { buildSchema, createGraphQLContext, getSchema } from "../src/node/schema"
@@ -16,7 +16,7 @@ import { QueryDependencies } from "../src/node/query/dependencies"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { resetStore } from "../src/node/redux"
 import { fieldSelectorToPath, getValueAt, normalizeSort } from "../src/node/engine/materialize"
-import { clearEngineCaches } from "../src/node/engine"
+import { clearEngineCaches, onEngineLoad } from "../src/node/engine"
 import { buildObjectType } from "../src/node/schema/type-builders"
 
 const nodes = [
@@ -212,6 +212,73 @@ describe("query caches per node type", () => {
     expect(await ids(query)).toEqual(["a-1", "a-3", "a-5"])
     await actionsFor("src").createNode(node("Author", "a1", { name: "Renamed" }))
     expect(await ids(query)).toEqual([])
+  })
+})
+
+describe("reports while the engine loads a type (onEngineLoad)", () => {
+  beforeEach(async () => {
+    freshState()
+    const { createNode } = actionsFor("src")
+    for (let i = 0; i < 4500; i++) await createNode(node("Big", `big-${i}`, { n: i }))
+    for (let i = 0; i < 1500; i++) await createNode(node("Small", `small-${i}`, { n: i }))
+    await buildSchema()
+  })
+  afterEach(() => onEngineLoad(undefined))
+  const last = (type: string) =>
+    runGql(`{ all${type}(sort: { n: DESC }, limit: 1) { nodes { id } } }`).then(
+      (r) => r.data[`all${type}`].nodes[0].id,
+    )
+
+  it("every 2000 nodes: what the load will still take, and 0 once it is done", async () => {
+    const reports: number[] = []
+    onEngineLoad((aheadBytes) => reports.push(aheadBytes))
+    expect(await last("Big")).toBe("big-4499")
+    // (after 2000 and 4000 of 4500 nodes, and at the end)
+    expect(reports).toHaveLength(3)
+    for (const aheadBytes of reports) expect(aheadBytes).toBeGreaterThanOrEqual(0)
+    expect(reports[2]).toBe(0)
+    // (a type that is loaded is not read again)
+    expect(await last("Big")).toBe("big-4499")
+    expect(reports).toHaveLength(3)
+    // a type of fewer nodes than a report's distance: nothing to tell
+    expect(await last("Small")).toBe("small-1499")
+    expect(reports).toHaveLength(3)
+    // no listener: the nodes are read as they are
+    onEngineLoad(undefined)
+    clearEngineCaches()
+    expect(await last("Big")).toBe("big-4499")
+    expect(reports).toHaveLength(3)
+  })
+
+  it("ends with 0 when the store fails while the type loads", async () => {
+    const target = getDataStore()
+    const failing = new Proxy(target, {
+      get: (t, key) => {
+        const value = Reflect.get(t, key, t)
+        if (key !== "iterateNodesByType" && key !== "iterateRawNodesByType")
+          return typeof value === "function" ? value.bind(t) : value
+        if (typeof value !== "function") return value
+        return function* (type: string) {
+          let n = 0
+          for (const item of value.call(t, type)) {
+            if (type === "Big" && n++ === 2500) throw new Error("the store failed")
+            yield item
+          }
+        }
+      },
+    })
+    setDataStore(failing)
+    const reports: number[] = []
+    onEngineLoad((aheadBytes) => reports.push(aheadBytes))
+    await expect(last("Big")).rejects.toThrow(/the store failed/)
+    // (after 2000 nodes, and the end of the load)
+    expect(reports).toHaveLength(2)
+    expect(reports[1]).toBe(0)
+    // the engine works on: with the store as it is, the type loads
+    setDataStore(target)
+    clearEngineCaches()
+    expect(await last("Big")).toBe("big-4499")
+    expect(reports.at(-1)).toBe(0)
   })
 })
 
