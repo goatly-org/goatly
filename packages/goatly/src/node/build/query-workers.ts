@@ -7,6 +7,7 @@ import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
   createMemoryGovernor,
+  MIN_BUDGET,
   WorkerControl,
   type GovernorInput,
   type GovernorSample,
@@ -20,13 +21,14 @@ import {
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
-  WASM_QUERY_WORKER_MB,
   workerBudgetMb,
   workerLimitMb,
   type WorkerHeap,
 } from "../utils/memory"
+import { writeFileIfChanged } from "../cache-layout"
 import type {
   FromWorker,
+  GuardStats,
   JobReply,
   QueryError,
   QueryRecord,
@@ -38,21 +40,7 @@ import type {
   WorkItem,
   WorkSpan,
 } from "./query-worker"
-
-import type { WasmWorkerOptions } from "../wasm-data/host"
-
-/**
- * The WASM data side's part in the worker lifecycle (see wasm-data/host.ts): each worker's
- * options (undefined: it runs its queries in JS); `stop` before a worker is terminated (a promise
- * while the worker is in a call into the shared memory, until it returns: a thread terminated
- * there could hold the allocator's lock, which would hang every other thread); `exited` once it
- * is gone.
- */
-export interface WasmWorkers {
-  options(): WasmWorkerOptions | undefined
-  stop(options: WasmWorkerOptions): Promise<void> | undefined
-  exited(options: WasmWorkerOptions): void
-}
+import { addPageDataStats, emptyPageDataStats } from "./render-worker"
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
 const MB = 1024 * 1024
@@ -144,11 +132,6 @@ export interface AdaptivePool {
 export interface QueryWorkers {
   size: number
   /**
-   * Stops the workers beyond the first `count` (the newest), before `run`: they hold nothing yet
-   * (e.g. the page queries that were to run in WASM run in JS after all, where fewer fit)
-   */
-  trim(count: number): void
-  /**
    * Runs the page queries (work stealing in batches) and renders the pages in the same workers.
    * Workers buffer results until `renderJob` resolves (i.e. the bundles are built) – up to a share
    * of their heap, then they wait – afterwards each batch is queried, rendered and written
@@ -211,8 +194,6 @@ interface Slot {
   heapRatio: number
   /** the worker's query and render time so far (also counted when it dies later) */
   timings?: WorkerTimings
-  /** its options of the WASM data side */
-  wasm?: WasmWorkerOptions
 }
 
 interface RunHooks {
@@ -235,11 +216,18 @@ export function mergeRunResults(
   first: QueryWorkersRunResult,
   second: QueryWorkersRunResult,
 ): QueryWorkersRunResult {
-  const span = (a: WorkSpan, b: WorkSpan): WorkSpan => ({
-    ms: a.ms + b.ms,
-    start: Math.min(a.start, b.start),
-    end: Math.max(a.end, b.end),
-  })
+  const span = (a: WorkSpan, b: WorkSpan): WorkSpan => {
+    const sum: WorkSpan = { ms: 0, start: Infinity, end: -Infinity }
+    addSpan(sum, a)
+    addSpan(sum, b)
+    return sum
+  }
+  const pageData = emptyPageDataStats()
+  addPageDataStats(pageData, first.timings.pageData)
+  addPageDataStats(pageData, second.timings.pageData)
+  const guard: GuardStats = { ms: 0, releases: 0 }
+  addGuard(guard, first.timings.guard)
+  addGuard(guard, second.timings.guard)
   return {
     queryErrors: [...first.queryErrors, ...second.queryErrors],
     queries: [...first.queries, ...second.queries],
@@ -252,6 +240,8 @@ export function mergeRunResults(
     timings: {
       query: span(first.timings.query, second.timings.query),
       render: span(first.timings.render, second.timings.render),
+      ...(first.timings.pageData || second.timings.pageData ? { pageData } : {}),
+      ...(first.timings.guard || second.timings.guard ? { guard } : {}),
       ready: first.timings.ready,
       handled: Math.max(first.timings.handled, second.timings.handled),
       renderJob: first.timings.renderJob || second.timings.renderJob,
@@ -271,19 +261,66 @@ export function mergeRunResults(
   }
 }
 
+/** adds a span to `sum`: busy times add up, the spans are merged */
+function addSpan(sum: WorkSpan, span: WorkSpan) {
+  sum.ms += span.ms
+  sum.start = Math.min(sum.start, span.start)
+  sum.end = Math.max(sum.end, span.end)
+  if (span.gcMs !== undefined) sum.gcMs = (sum.gcMs ?? 0) + span.gcMs
+  if (span.cpuMs !== undefined) sum.cpuMs = (sum.cpuMs ?? 0) + span.cpuMs
+}
+
+function addGuard(sum: GuardStats, guard: GuardStats | undefined) {
+  if (!guard) return
+  sum.ms += guard.ms
+  sum.releases += guard.releases
+}
+
 const formatMb = (n: number) =>
   n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.max(0, Math.round(n))} MB`
+
+/** the file in `cacheDir` with what the site's query workers needed in the last build */
+export const WORKER_NEED_FILE = "worker-need.json"
+/** a learned need above this (MB) is not trusted as a prior: the reports raise it in the run */
+const MAX_LEARNED_NEED_MB = 4096
+
+/**
+ * What the site's query workers needed in the last build (MB, see the governor's learnedNeedMb):
+ * the prior of this build's planning. Undefined when there is no (valid) measurement.
+ */
+export function readWorkerNeed(cacheDir: string): number | undefined {
+  try {
+    const { needMb } = JSON.parse(fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"))
+    if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
+    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(MIN_BUDGET, needMb)))
+  } catch {
+    return undefined
+  }
+}
+
+/** keeps what the site's query workers needed for the next build (see readWorkerNeed) */
+export function writeWorkerNeed(cacheDir: string, needMb: number) {
+  try {
+    writeFileIfChanged(
+      path.join(cacheDir, WORKER_NEED_FILE),
+      JSON.stringify({ needMb: Math.round(needMb) }) + "\n",
+      { atomic: true },
+    )
+  } catch {}
+}
 
 /**
  * The adaptive pool of a build (see AdaptivePool): `maxWorkers` is the most query workers, the
  * plan's heap limits stay their hard limits (budgets are kept below them).
  * GOATLY_MEMORY_RESERVE_MB: the memory always left free; internal (tests):
  * GOATLY_GOVERNOR_TIME_SCALE, GOATLY_GOVERNOR_TRACE=<file>, GOATLY_TEST_MEMORY.
+ * `cacheDir`: where what the workers needed is kept for the next build's plan (on close).
  */
 export function createAdaptivePool(
   maxWorkers: number,
   plan: QueryWorkerPlan,
   env: NodeJS.ProcessEnv = process.env,
+  cacheDir?: string,
 ) {
   const sampler = createMemorySampler({ env })
   const reserve = Number(env.GOATLY_MEMORY_RESERVE_MB)
@@ -319,28 +356,19 @@ export function createAdaptivePool(
     timeScale,
     traceFile: env.GOATLY_GOVERNOR_TRACE || undefined,
   }
-  let inWasm = false
   return {
     pool,
     initialCount,
     /** the count to start a later run with (the memory free now) */
-    countNow: (bundlesReady = true) =>
-      Math.max(
-        1,
-        Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), bundlesReady)),
-      ),
-    /**
-     * the next run's page queries run in WASM (or not): what a worker needs to start with, and
-     * whether it follows the workers' reports (see memory-governor.ts); true when it changed
-     */
-    queriesInWasm(wasm: boolean) {
-      if (wasm === inWasm) return false
-      inWasm = wasm
-      governor.setNeed(wasm ? WASM_QUERY_WORKER_MB : plan.perWorkerMb, wasm)
-      return true
-    },
+    countNow: () =>
+      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
-    close: () => sampler.close(),
+    close: () => {
+      sampler.close()
+      // (what the workers needed: the next build's prior – only when they reported)
+      const learned = governor.learnedNeedMb
+      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned)
+    },
   }
 }
 
@@ -352,8 +380,6 @@ export function createQueryWorkers(
     heap: WorkerHeap
     minFreeMb?: number
     adaptive?: AdaptivePool
-    /** the WASM data side of the page queries: see WasmWorkers */
-    wasm?: WasmWorkers
   },
 ): QueryWorkers {
   const { heap, adaptive } = options
@@ -382,12 +408,8 @@ export function createQueryWorkers(
       readyAt = lastReadyAt || clock()
   }
 
-  /** terminates a worker (with the WASM data side: once it is out of a call into it) */
-  const stop = async (s: Slot) => {
-    const out = s.wasm && options.wasm!.stop(s.wasm)
-    if (out) await out
-    return s.worker.terminate()
-  }
+  /** terminates a worker */
+  const stop = (s: Slot) => s.worker.terminate()
 
   /**
    * Runs a job a worker created (like Gatsby's worker-messaging): with the main thread's jobs –
@@ -440,7 +462,6 @@ export function createQueryWorkers(
       )
       Atomics.store(ctl, WorkerControl.BUDGET, budgetMb)
     }
-    const wasm = options.wasm?.options()
     const worker = new Worker(workerFile, {
       workerData: {
         ...data,
@@ -449,7 +470,6 @@ export function createQueryWorkers(
         // free memory below its limit)
         heapBudgetMb: budgetMb !== limitMb || heap.soft ? budgetMb : undefined,
         control,
-        wasmData: wasm,
         __goatlyQueryWorker: true,
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
@@ -470,10 +490,7 @@ export function createQueryWorkers(
       buffered: [],
       bufferedBytes: 0,
       heapRatio: 0,
-      wasm,
     }
-    // (before die(): a replacement must not get the shared memory a worker left in a call)
-    if (wasm) worker.on("exit", () => options.wasm!.exited(wasm))
     worker.on("message", (msg: FromWorker) => {
       // (also a dead worker's: the job runs – its pages run again elsewhere and share it)
       if (msg.type === "job") return runJob(slot, msg)
@@ -485,6 +502,16 @@ export function createQueryWorkers(
         hooks?.dispatch(slot)
       } else if (msg.type === "error")
         die(slot, new Error(`query worker failed to start:\n${msg.error}`))
+      else if (msg.type === "failed")
+        die(
+          slot,
+          Object.assign(
+            new Error(
+              msg.oom ? `query worker: ${msg.error}` : `query worker failed:\n${msg.error}`,
+            ),
+            msg.oom ? { code: OOM, renderThread: true } : {},
+          ),
+        )
       else hooks?.onMessage(slot, msg)
     })
     worker.on("error", (e) => die(slot, e instanceof Error ? e : new Error(String(e))))
@@ -540,20 +567,13 @@ export function createQueryWorkers(
     get size() {
       return live().filter((s) => !s.retiring).length
     },
-    trim(count) {
-      if (hooks) return
-      for (const s of live().slice(Math.max(1, count))) {
-        s.dead = true
-        void stop(s)
-        settleStarting(s)
-      }
-    },
     run(items, renderJob, progress) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
-        const span = () => ({ ms: 0, start: Infinity, end: -Infinity })
+        const span = (): WorkSpan => ({ ms: 0, start: Infinity, end: -Infinity })
         const timings: QueryWorkersTimings = {
           query: span(),
           render: span(),
+          guard: { ms: 0, releases: 0 },
           ready: 0,
           handled: 0,
           renderJob: 0,
@@ -605,11 +625,10 @@ export function createQueryWorkers(
           // (workers that died count, too: their time so far came with each reply)
           for (const slot of slots) {
             if (!slot.timings) continue
-            for (const key of ["query", "render"] as const) {
-              timings[key].ms += slot.timings[key].ms
-              timings[key].start = Math.min(timings[key].start, slot.timings[key].start)
-              timings[key].end = Math.max(timings[key].end, slot.timings[key].end)
-            }
+            for (const key of ["query", "render"] as const) addSpan(timings[key], slot.timings[key])
+            if (slot.timings.pageData)
+              addPageDataStats((timings.pageData ??= emptyPageDataStats()), slot.timings.pageData)
+            addGuard(timings.guard!, slot.timings.guard)
           }
           resolve({
             queryErrors: [...queryErrors.values()].flat(),
@@ -816,10 +835,8 @@ export function createQueryWorkers(
         }
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
-          // (with its private WASM memory: the WASM data side's buffers)
-          const wasmMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.WASM) : 0
-          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) + wasmMb : 0
-          // (its heap after its last heap check, with its WASM memory too)
+          const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) : 0
+          // (its heap after its last heap check)
           const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
           const unit = s.unit
           return {
@@ -827,7 +844,7 @@ export function createQueryWorkers(
             starting: !s.ready,
             retiring: !!s.retiring,
             heapMb,
-            liveMb: checkedMb ? checkedMb + wasmMb : heapMb,
+            liveMb: checkedMb || heapMb,
             bufferedMb: s.bufferedBytes / MB,
             budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
             capMb: adaptive!.capMb(s.limitMb),
@@ -1100,8 +1117,12 @@ export function createQueryWorkers(
                   ? " while loading the renderer"
                   : ""
             const inMainThread = !replacement && !live().length ? " in the main thread" : ""
+            // (its render thread has what the worker's heap left of that limit)
+            const who = (error as { renderThread?: boolean }).renderThread
+              ? "The render thread of a query worker"
+              : "A query worker"
             reporter.warn(
-              `A query worker ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
+              `${who} ran out of memory (heap limit ${limitText(s.limitMb)})${where}.` +
                 (lost ? ` ${lost} page(s) will be built again${inMainThread}.` : "") +
                 (replacement
                   ? ` Starting a new worker with a heap limit of ${limitText(replacement.limitMb)}.`

@@ -20,8 +20,6 @@ Architecture:
 
 - [The build pipeline](architecture-build-pipeline.md): the lifecycle of bootstrap, build and
   develop, how page queries, bundles and HTML overlap, incremental builds and why builds are fast.
-- [Page queries in WebAssembly](architecture-wasm-data.md): why and how page queries run in
-  `goatly-data.wasm` (@goatly/wasm), what falls back to JS, and the debugging switches.
 - [Memory and the worker pool](architecture-memory.md): heap limits, the adaptive pool of query
   workers, bounded caches, out-of-memory retries, Bun, and the settings.
 - [The logfile datastore](architecture-logfile-datastore.md): how the default store encodes, reads,
@@ -35,6 +33,9 @@ Decisions:
   and the alternatives that were measured.
 - [Incremental queries on referenced content](decisions-incremental-queries.md): the query engine
   changes the large benchmark profile led to.
+- [One query engine, in JS](decisions-query-engine.md): why the Rust/WebAssembly side of the page
+  queries was removed instead of extended to every query, with the measurements of the three
+  options.
 
 Experiments:
 

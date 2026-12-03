@@ -3,6 +3,14 @@ import os from "node:os"
 import v8 from "node:v8"
 import { spawn } from "node:child_process"
 
+// More threads for file operations than libuv's 4 (read when its pool is first used, and
+// inherited by the restarted process below): they let a build's file writes overlap on a
+// filesystem that is slow to write to (src/node/build/page-files.ts). 16 per CPU, 32 to 128.
+if (!process.env.UV_THREADPOOL_SIZE) {
+  const cpus = os.availableParallelism?.() ?? os.cpus().length
+  process.env.UV_THREADPOOL_SIZE = String(Math.min(128, Math.max(32, 16 * cpus)))
+}
+
 /** the heap limit Node gives every thread when nobody chose one (worker threads too) */
 const nodeHeapMb = v8.getHeapStatistics().heap_size_limit / 1048576
 

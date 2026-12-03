@@ -10,6 +10,7 @@ runs out of memory, and what is different on Bun. The measurements these numbers
 - [The adaptive worker pool](#the-adaptive-worker-pool)
 - [When a worker runs out of memory](#when-a-worker-runs-out-of-memory)
 - [Node](#node)
+- [Garbage collection in query workers](#garbage-collection-in-query-workers)
 - [Bun](#bun)
 - [Settings](#settings)
 
@@ -23,7 +24,7 @@ flowchart TD
   T["every 250 ms: sample the free memory"] --> A{"what changed?"}
   A -- "free for 2 s, nothing pushes back,<br/>enough pages left" --> G["start one more worker<br/>(up to the configured number)"]
   A -- "less memory the build may use" --> B["lower each worker's budget<br/>(after its current batch)"]
-  A -- "memory gets low" --> C["budgets = the workers' heaps<br/>(they drop their caches)"]
+  A -- "memory gets low" --> C["budgets = the workers' heaps<br/>(they drop the caches they can do without)"]
   A -- "too low for them" --> D["workers retire: render what they hold,<br/>save their caches and stop"]
   A -- "memory runs out faster than that" --> E["stop the largest worker at once,<br/>build its pages again"]
   A -- "the system stalls for memory<br/>(PSI 20% / macOS critical)" --> F["one worker retires every 5 s"]
@@ -50,7 +51,10 @@ flowchart LR
   - each worker's budget, an equal share of what the build may use: a worker measures its heap
     against it (it drops its caches, sizes its batches and buffers results by it), and a lower
     budget takes effect after the worker's current batch, without a message;
-  - when memory gets low, the workers' budgets are set to their heaps (they drop their caches);
+  - when memory gets low, the workers' budgets are set to their heaps: they drop their caches –
+    unless a worker dropped them before and had to build them again (it needs them, see
+    [Garbage collection in query workers](#garbage-collection-in-query-workers): what helps then
+    is the next step);
   - when it stays too low for them, workers retire: they render what they hold, save their caches
     and stop;
   - when memory runs out faster than that (another process takes gigabytes within seconds), the
@@ -59,22 +63,27 @@ flowchart LR
     memory pressure critical), one worker retires every 5 s;
   - when memory stayed free for 2 s, nothing pushes back and enough pages are left, one more worker
     starts, up to the configured number (`renderWorkers`, `GOATLY_RENDER_WORKERS`, or the
-    cores − 1). A worker stopped soon after it started makes the next one wait longer (20 s up to
-    5 min).
+    CPUs − 1, at most 16). A worker stopped soon after it started makes the next one wait longer
+    (20 s up to 5 min).
 
-  The build starts as many workers as fit, at least one. What a worker needs depends on where its
-  page queries run: in JS about 512 MB (a custom store that is not shared between threads: about
-  1.25 × the main thread's heap plus 256 MB), more when a worker's live heap is larger; in WASM
-  (every query of the run, the default for the logfile store) 256 MB until a worker reported for 5 s
-  after the bundles were built (until then a worker hasn't loaded its renderer; before, the higher
-  of both), then 1.25 × the recent peak of a worker's live heap and WASM memory plus 32 MB for its
-  thread and what V8 keeps beside the heap, at least 64 MB – about 75–135 MB per worker for
-  20k–100k posts (a worker measured 35–80 MB of heap there, and added about 90 MB of RSS at 100k;
-  the governor settled at 86–134 MB). On Bun (not measured) 1.7 × the peak plus 64 MB, never less
-  than 256 MB. If the store takes fewer queries than were lowered, the workers started beyond the
-  JS count stop before they get pages, and the need is the JS one again – also when the WASM data
-  side is given up during the run. It keeps
-  a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
+  The CPUs are those the process may run on, on Linux at most the CPU quota of its cgroups,
+  rounded down (`docker run --cpus=2`, a Kubernetes CPU limit: 2 CPUs, however many cores the host
+  has). Node's `os.availableParallelism()` knows the CPU affinity and the quota of cgroup v2, not
+  one of cgroup v1: with a quota of 1.5 CPUs there it counted all 4 CPUs of the machine (Node
+  22.23). `GOATLY_CPU_COUNT=<n>` sets the CPUs, like Gatsby's `GATSBY_CPU_COUNT`, which is read
+  as well: a number, `logical_cores` or `physical_cores` (Gatsby's default; here the default
+  counts SMT siblings, as rendering gains from them and the pool follows the memory anyway).
+  Gatsby's worker pool has one process less than its CPU count, too – with 2 CPUs that is one
+  worker process there, and the main thread alone here (as on any machine with 2 CPUs).
+
+  The build starts as many workers as fit, at least one. What a worker needs depends on the site
+  (its heap holds the nodes and caches its page queries read): the build keeps 1.25 × the highest
+  live heap of a worker (at least 256 MB) in `.cache/worker-need.json`, and the next build plans
+  with that – 512 MB when there is none yet (a custom store that is not shared between threads:
+  about 1.25 × the main thread's heap plus 256 MB). Within a build the workers' reports only raise
+  it, to 1.25 × a worker's live heap. One more worker starts during the run once at least 3 s of
+  work is left (a start takes about a second).
+  It keeps a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
   compresses or swaps out idle memory, other programs drop caches). So while the build could use
@@ -116,13 +125,43 @@ flowchart LR
 - Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
+- Production builds bundle in a child process (Node and Bun). Vite and Rolldown allocate their native
+  memory with mimalloc, which keeps it after the build. Measured on macOS, that was about 750–850 MB
+  of a site with 2,200 pages, about 40% of the build's peak. On Linux, the benchmark with 2,200 posts
+  peaked lower with the child:
+  - Node: the main process at 600 instead of 740 MB.
+  - Bun: the main process at 680 instead of 835 MB, the whole process tree at 670–715 instead of
+    810–850 MB.
+
+  The child gives the memory back when it exits.
+  - The main process runs onCreateWebpackConfig and onCreateBabelConfig one stage after the other
+    (plugins may use what they set up in onPreInit). It sends their results to the child, with the
+    pages, components and static query results. Babel settings that hold code make the child run
+    onCreateBabelConfig itself.
+  - The child loads the config and plugins and runs onPluginInit, like a query worker. Before and
+    after onPluginInit, it applies the plain data of the main process's plugin options (e.g. what
+    onPreBootstrap computed) in place.
+  - The child runs onCreateViteConfig and the builds, because Vite configs and plugins are code and
+    can't be sent. It has no nodes. Its plugin cache writes are logged under the main process's run.
+
+  The cost is that the HTML waits 0.5–1 s longer for the bundles, because the child loads the config
+  and plugins again. The total build time stayed the same.
+
 - Until the bundles are built, query workers only run page queries (pages whose query result is
   still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
   quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
   query batches are small, later ones follow the size of the results, and pages are rendered in
   chunks of at most 64 pages or 8 million characters of page data.
-- A query worker whose heap is 70% full drops its caches (query engine, plugin caches, decoded
-  nodes) and collects garbage.
+- A query worker whose live heap fills 70% of its budget drops its caches (query engine, plugin
+  caches, decoded nodes) and collects garbage, at most every 8 batches – and less often when that
+  doesn't help, see [Garbage collection in query workers](#garbage-collection-in-query-workers).
+- A query worker whose heap holds 512 MB or more beside the results it keeps for rendering (the
+  node data of page queries that run in JS) renders its pages in a thread of its own: that thread
+  holds the SSR bundle and one batch of pages (about 55 MB), so the garbage of rendering is not
+  collected in the heap that holds the node data. Its heap limit is what the worker's heap leaves
+  of the worker's limit (at least 256 MB). When it runs out of memory the worker is replaced like
+  one that ran out of memory itself; when it can't be started the worker renders itself (Node
+  only).
 - The caches are bounded by bytes, not only by entries, so large nodes (rich text, long bodies)
   don't multiply them: decoded nodes up to 64 MB of encoded nodes per query worker and 256 MB in
   the main thread (the logfile and SQLite stores' `cacheBytes` option), decoded plugin cache values
@@ -149,13 +188,91 @@ flowchart LR
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
   `GOATLY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
 
+## Garbage collection in query workers
+
+A query worker's heap holds what its page queries read – with queries in JS the slim nodes, views
+and indexes of the types they filter and sort, hundreds of MB for a large site – and V8 pays for
+every collection of the old generation by the live heap (about a third of a second per GB when it
+is forced, and a worker waits for it). What a worker's heap guard does depends on what its heap
+fills:
+
+- **The heap limit**, where V8 itself would run out of memory: at 70% of the limit in use – 15%
+  more than the last release left, at most 85% – the worker drops its caches, at most every 8
+  batches while that frees memory, at 85% at once. This is the only rule when the budget is the
+  limit or less than 25% below it (a limit you set, the adaptive pool's largest budget), and on
+  Bun, whose threads have no limit but their budget.
+- **A budget below the limit** – a worker's share of the free memory – is not where a worker runs
+  out of memory, and the guard keeps what it costs down:
+  - _It doesn't drop what a worker needs._ A release after which the heap is back where it was
+    (90% of it) dropped what the queries need: they built it again. From then on the caches stay
+    until the heap is 15% above what it came back to, and the next release waits twice as long
+    (16, 32, 64 batches; 8 again after a release that lasted 64 batches). The worker then stays
+    above its budget – up to 70% of its heap limit. The adaptive pool sees its heap, and gives it a
+    larger budget or retires a worker; in a fixed pool (`GOATLY_WORKERS`), where nothing does,
+    a worker keeps such caches up to 125% of its budget. Before, a worker whose data filled
+    70–100% of its budget dropped and rebuilt its caches every 8 batches.
+  - _Forced collections are bounded._ The heap in use includes garbage, and only a collection
+    tells how much. The guard takes what V8's own collections leave as the most that is live,
+    forces one only when garbage may be 15% of the budget or a quarter of the live heap – not for
+    what a few pages left – or when a release is due, and not while forced collections have taken
+    more than 5% of the worker's time.
+- **Rendering doesn't run in the heap that holds the node data** (see above).
+
+The 8,652 pages of the API benchmark site with 400,000 more nodes that every page query sorts,
+room for the slim nodes of the page queries (`GOATLY_SLIM_NODES_MB=1024`: a live heap of
+750–870 MB per worker), 3 workers on 4 cores, Node 22.23 – the step "run page queries and build
+static HTML":
+
+| Workers' heap budget                            | Before                           | Now                  |
+| ----------------------------------------------- | -------------------------------- | -------------------- |
+| 2.6 GB (16 GB of memory free)                   | 17.4–19.1 s                      | 17.9–19.8 s          |
+| 910 MB, a fixed pool (`GOATLY_WORKERS=3`)       | 110.7 s, caches dropped 38 times | 24.6–27.8 s, 3 times |
+| 910 MB, the adaptive pool                       | 131.7 s, 53 times                | 24.7–25.2 s, 3 times |
+| heap limit 900 MB (`GOATLY_WORKER_HEAP_MB=900`) | 63.2–79.8 s, 23–24 times         | 74.5 s, 23 times     |
+
+(A range is of 2 or 3 runs, which differ by 1–2 s on this machine; a single number is one run.)
+With the 910 MB budgets the
+build peaked at 4.4–4.5 GB instead of 3.3–3.4 GB: what the workers need was in memory all the
+time, not only between two releases (without a tight budget: 4.2–4.5 GB). The last row is the heap
+limit itself, where nothing changed: a higher limit, or fewer workers, is what helps there.
+
+Rendering in a thread of its own took 2.0 instead of 2.5 ms a page with these heaps (17.3 s
+instead of 21.9 s of the workers' time for the 8,652 pages); with heaps of 220 MB it was the
+slower way (2.4 instead of 2.1 ms a page), which is why only workers with large heaps do it.
+
+V8's default heap growth (`GOATLY_HEAP_GROWING_PERCENT=0`) made the tight budgets much slower
+before (294 s instead of 110.7 s: more garbage between two collections fills a budget sooner).
+With this guard it is the faster setting where memory allows it – 16.6 s with the 2.6 GB budgets
+and 24.5 s with the 910 MB ones, for 0.5–0.7 GB more peak memory (4.9 and 5.1 GB) – and builds
+keep limiting the growth by default: a large site's main thread and workers would otherwise grow
+to several times their live size before V8 collects.
+
+The step's line and its parts tell when this happens, without `--verbose`:
+
+```
+success run page queries and build static HTML - 110.730s - 8652/8652 78/s - 3 workers, 8652 queries, caches dropped 38 times for memory, 29.702s of forced garbage collection
+├─ run page queries - 107.990s (98%) - 8652 queries, 80/s, workers busy 233.699s in total, 114.458s of it collecting garbage
+└─ build static HTML for pages - 108.493s (98%) - 8652 pages, 80/s, workers busy 21.961s in total
+```
+
+- `caches dropped … times for memory`: the releases of all workers. A number that grows with the
+  pages means the workers' data doesn't fit their heap limit: fewer workers (`renderWorkers`,
+  `GOATLY_RENDER_WORKERS`), a higher limit, or more memory help.
+- `…s of forced garbage collection`: the time of all the collections the heap guards forced
+  (between batches: not part of the workers' busy times), from a second.
+- `…s of it collecting garbage`: the time V8's own collections paused the workers, shown from 10%
+  of their busy time (and 1 s).
+- `…s of it on a CPU`: the workers' CPU time, shown when it is less than 60% of their busy time.
+  The rest of the time they waited: for a CPU (more threads than CPUs, a CPU quota), for the disk,
+  or for work done elsewhere (jobs in the main thread, a plugin's native code or requests).
+
 ## Bun
 
 On Bun, whose JavaScriptCore has no heap limit per thread (Bun ignores the `resourceLimits` of
 worker threads):
 
 - Worker threads get budgets instead: a query worker measures its heap against its budget, so it
-  waits for the bundles and drops its caches at the same shares of it as on Node. The adaptive pool
+  waits for the bundles and drops its caches at the same shares of it as of a heap limit on Node. The adaptive pool
   sets them as on Node, up to `GOATLY_WORKER_HEAP_MB=<MB>` or `GOATLY_HEAP_LIMIT=<MB>`
   (else up to 4 GB); a fixed pool's budget is one of those or an equal share of the free memory.
   V8's flags in `NODE_OPTIONS` don't apply. Nothing stops a heap from growing beyond its budget, and
@@ -172,14 +289,15 @@ worker threads):
 
 ## Settings
 
-| Setting                                         | What it changes                                                                  |
-| ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| `GOATLY_HEAP_LIMIT=<MB>` (`off`)                | the main thread's heap limit (and the workers', as in plain Node)                |
-| `GOATLY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                             |
-| `GOATLY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                          |
-| `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                           |
-| `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: cores − 1); `1`: main thread |
-| `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                     |
-| `GOATLY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                 |
-| `cacheBytes` (logfile and SQLite stores)        | the encoded size of the decoded nodes each thread keeps                          |
-| `--verbose`                                     | logs every change the adaptive pool makes                                        |
+| Setting                                         | What it changes                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `GOATLY_HEAP_LIMIT=<MB>` (`off`)                | the main thread's heap limit (and the workers', as in plain Node)               |
+| `GOATLY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                            |
+| `GOATLY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                         |
+| `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                          |
+| `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: CPUs − 1); `1`: main thread |
+| `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`          | the CPUs that default counts: a number, `logical_cores` or `physical_cores`     |
+| `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                    |
+| `GOATLY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                |
+| `cacheBytes` (logfile and SQLite stores)        | the encoded size of the decoded nodes each thread keeps                         |
+| `--verbose`                                     | logs every change the adaptive pool makes                                       |
