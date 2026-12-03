@@ -297,21 +297,27 @@ export interface QueryWorkerPlan {
   heap: WorkerHeap
 }
 
+/** what a query worker is assumed to need (MB) with a shared datastore, before it was measured */
+export const DEFAULT_WORKER_NEED_MB = 512
+
 /**
  * How many query workers fit into the available memory. Every worker rebuilds the data layer –
  * about as large as the main thread's heap after bootstrap – unless the datastore is shared
- * between threads (`lazy` stores read nodes on demand).
+ * between threads (`lazy` stores read nodes on demand): then a worker's heap holds the nodes its
+ * queries read, so what it needs depends on the site – `learnedNeedMb`, what the site's workers
+ * needed in the previous build (see readWorkerNeed), replaces the default of 512 MB.
  */
 export function planQueryWorkers(
   options: HeapInputs & {
     wanted: number
     heapUsedMb: number
     sharedDatastore: boolean
+    learnedNeedMb?: number
   },
 ): QueryWorkerPlan {
   const perWorkerMb = options.sharedDatastore
-    ? 512
-    : Math.max(512, Math.ceil(options.heapUsedMb * 1.25 + 256))
+    ? (options.learnedNeedMb ?? DEFAULT_WORKER_NEED_MB)
+    : Math.max(DEFAULT_WORKER_NEED_MB, Math.ceil(options.heapUsedMb * 1.25 + 256))
   const availableMb = options.availableMb ?? availableMemoryMb()
   const fit = Math.max(0, Math.floor((availableMb - MAIN_RESERVE_MB) / perWorkerMb))
   const count = Math.min(options.wanted, fit)

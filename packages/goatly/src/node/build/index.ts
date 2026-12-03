@@ -46,6 +46,7 @@ import {
   createAdaptivePool,
   createQueryWorkers,
   mergeRunResults,
+  readWorkerNeed,
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
@@ -438,12 +439,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     wanted: workerCount,
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
+    // (what the site's workers needed in the last build, see createAdaptivePool)
+    learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
   })
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
   const adaptive =
     wantParallel && workerCount > 1 && fixedWorkers === undefined
-      ? createAdaptivePool(workerCount, workerPlan)
+      ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
   if (wantParallel)
