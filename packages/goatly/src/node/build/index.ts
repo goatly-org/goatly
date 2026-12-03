@@ -3,7 +3,6 @@ import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
-import { build as viteBuild } from "vite"
 import {
   BOOTSTRAP_PHASES,
   bootstrap,
@@ -17,7 +16,14 @@ import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
-import { createViteConfig } from "../vite/config"
+import { runViteStageHooks, type ViteStageHooks } from "../vite/config"
+import {
+  BUILD_STAGES,
+  bundleInput,
+  pluginOptionsData,
+  startBundleProcess,
+  type BuildStage,
+} from "./bundle-process"
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
@@ -41,11 +47,19 @@ import {
 } from "./render-worker"
 import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
+import {
+  commitCacheRun,
+  finishCaches,
+  getCacheRun,
+  openPluginCache,
+  persistCaches,
+  releaseCaches,
+} from "../cache"
 import {
   createAdaptivePool,
   createQueryWorkers,
   mergeRunResults,
+  readWorkerNeed,
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
@@ -249,27 +263,38 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   // ---- bundling (concurrently with page queries) ------------------------------------------
   // the bundles must be deterministic (incremental HTML builds) – the build hash is derived from the manifest later
-  const pluginCtx = {
-    command: "build" as const,
-    buildHash: "",
-    devSSR: false,
-    getStaticQueryResult: (hash: string) => staticResults.get(hash),
-  }
   fs.rmSync(path.join(publicDir, "assets"), { recursive: true, force: true })
   const tBundle = performance.now()
   const bundleActivity = reporter.activityTimer(
     "build JavaScript and HTML renderer (Vite + Rolldown)",
   )
   bundleActivity.start()
+  // in a child process (see bundle-process.ts): Vite's and Rolldown's memory goes with it. It
+  // loads the site while this process runs the config hooks; its plugins read what bootstrap wrote
+  // to the plugin cache (written now, not in up to 2 s)
+  persistCaches()
+  const bundleProcess = startBundleProcess({
+    directory: program.directory,
+    prefixPaths: program.prefixPaths,
+    verbose: reporter.isVerbose,
+    renderer: getRendererDescriptor() ?? null,
+    cacheRun: getCacheRun(),
+    pluginOptions: pluginOptionsData(),
+  })
   const bundlePromise = (async () => {
-    const [clientConfig, ssrConfig] = await Promise.all([
-      createViteConfig({ stage: "build-javascript", ctx: pluginCtx }),
-      createViteConfig({ stage: "build-html", ctx: pluginCtx }),
-    ])
-    await Promise.all([viteBuild(clientConfig), viteBuild(ssrConfig)])
+    const hooks = {} as Record<BuildStage, ViteStageHooks>
+    let input
+    try {
+      for (const stage of BUILD_STAGES) hooks[stage] = await runViteStageHooks(stage)
+      input = bundleInput(hooks, staticResults)
+    } catch (e) {
+      // (a hook failed: the child would wait for its input)
+      bundleProcess.kill()
+      throw e
+    }
+    const { ssrOutDir } = await bundleProcess.bundle(input)
     // (built next to page-ssr: a failed build leaves it as it was, and its unchanged files stay as
     // they are. Unless a site's Vite config builds to page-ssr itself)
-    const ssrOutDir = ssrConfig.build?.outDir
     const pageSsrDir = path.join(program.cacheDir, "page-ssr")
     if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
@@ -438,12 +463,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     wanted: workerCount,
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
+    // (what the site's workers needed in the last build, see createAdaptivePool)
+    learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
   })
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
   const adaptive =
     wantParallel && workerCount > 1 && fixedWorkers === undefined
-      ? createAdaptivePool(workerCount, workerPlan)
+      ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
   if (wantParallel)

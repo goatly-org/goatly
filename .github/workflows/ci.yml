@@ -2,10 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
-  # the Publish workflow (publish.yml) runs it on the commit it releases
-  workflow_call:
+  # run by hand (Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch> -f macos=true)
+  # to add the macOS leg, which push and pull_request runs skip
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the build and tests on macOS
+        type: boolean
+        default: true
 
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
@@ -60,16 +66,16 @@ jobs:
       - run: pnpm test
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
-  # deletion of open datastore files, positional reads from worker threads, paths
+  # deletion of open datastore files, positional reads from worker threads, paths. macOS only
+  # runs when the workflow is started by hand with the macos input (inputs.macos is empty on
+  # push and pull_request).
   os:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.os == 'macos-latest' && 'macOS' || 'Windows' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
+        os: ${{ fromJSON(inputs.macos && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     steps:
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.

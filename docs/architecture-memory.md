@@ -76,10 +76,13 @@ flowchart LR
   Gatsby's worker pool has one process less than its CPU count, too – with 2 CPUs that is one
   worker process there, and the main thread alone here (as on any machine with 2 CPUs).
 
-  The build starts as many workers as fit, at least one. What a worker needs is about 512 MB (its
-  heap holds the nodes and caches its page queries read; a custom store that is not shared between
-  threads: about 1.25 × the main thread's heap plus 256 MB). The workers' reports only raise it, to
-  1.25 × a worker's live heap.
+  The build starts as many workers as fit, at least one. What a worker needs depends on the site
+  (its heap holds the nodes and caches its page queries read): the build keeps 1.25 × the highest
+  live heap of a worker (at least 256 MB) in `.cache/worker-need.json`, and the next build plans
+  with that – 512 MB when there is none yet (a custom store that is not shared between threads:
+  about 1.25 × the main thread's heap plus 256 MB). Within a build the workers' reports only raise
+  it, to 1.25 × a worker's live heap. One more worker starts during the run once at least 3 s of
+  work is left (a start takes about a second).
   It keeps a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
   `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
   memory understates what the build can get: an OS frees more only once a process asks for it (it
@@ -122,6 +125,28 @@ flowchart LR
 - Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
+- Production builds bundle in a child process (Node and Bun). Vite and Rolldown allocate their native
+  memory with mimalloc, which keeps it after the build. Measured on macOS, that was about 750–850 MB
+  of a site with 2,200 pages, about 40% of the build's peak. On Linux, the benchmark with 2,200 posts
+  peaked lower with the child:
+  - Node: the main process at 600 instead of 740 MB.
+  - Bun: the main process at 680 instead of 835 MB, the whole process tree at 670–715 instead of
+    810–850 MB.
+
+  The child gives the memory back when it exits.
+  - The main process runs onCreateWebpackConfig and onCreateBabelConfig one stage after the other
+    (plugins may use what they set up in onPreInit). It sends their results to the child, with the
+    pages, components and static query results. Babel settings that hold code make the child run
+    onCreateBabelConfig itself.
+  - The child loads the config and plugins and runs onPluginInit, like a query worker. Before and
+    after onPluginInit, it applies the plain data of the main process's plugin options (e.g. what
+    onPreBootstrap computed) in place.
+  - The child runs onCreateViteConfig and the builds, because Vite configs and plugins are code and
+    can't be sent. It has no nodes. Its plugin cache writes are logged under the main process's run.
+
+  The cost is that the HTML waits 0.5–1 s longer for the bundles, because the child loads the config
+  and plugins again. The total build time stayed the same.
+
 - Until the bundles are built, query workers only run page queries (pages whose query result is
   still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
   quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
