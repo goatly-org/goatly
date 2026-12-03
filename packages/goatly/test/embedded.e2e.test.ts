@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { chromium, newPage, pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
 
@@ -263,5 +263,43 @@ describe("e2e: develop embedded in a host server", () => {
     await expect.poll(() => output, { timeout: 20_000 }).toContain("data update 1")
     const state = await (await get("/__test", "*/*")).json()
     expect(state.query).toEqual({ data: { allNote: { nodes: [{ text: "second" }] } } })
+  })
+})
+
+describe("e2e: a hosted build", () => {
+  let dir: string
+  /** builds the site and returns the text of its browser bundles */
+  const bundles = (hosted: boolean) => {
+    // (a script file, not `node -e`: the build's child processes inherit the flags of this one)
+    execFileSync(process.execPath, ["build.mjs", hosted ? "hosted" : "plain"], {
+      cwd: dir,
+      stdio: "pipe",
+    })
+    const assets = path.join(dir, "public/assets")
+    return fs
+      .readdirSync(assets)
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => fs.readFileSync(path.join(assets, file), "utf8"))
+      .join("\n")
+  }
+
+  beforeAll(() => {
+    dir = createSite()
+    fs.writeFileSync(
+      path.join(dir, "build.mjs"),
+      `const { build } = await import(${JSON.stringify(pathToFileURL(path.join(pkgDir, "dist/node/index.js")).href)})
+await build({ directory: process.cwd(), hosted: process.argv[2] === "hosted" })
+process.exit(0)
+`,
+    )
+  })
+  afterAll(() => removeSite(dir))
+
+  it("builds the browser runtime for a host, also in the bundler's process", () => {
+    // (the bundles are built in a child process, which loads the site itself: what the page loader
+    // does for a host's pages – reading the marker in place of page-data – is compiled in only
+    // when that process knows the build is hosted)
+    expect(bundles(true)).toContain("hostPage")
+    expect(bundles(false)).not.toContain("hostPage")
   })
 })

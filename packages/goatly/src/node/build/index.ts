@@ -283,6 +283,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     directory: program.directory,
     prefixPaths: program.prefixPaths,
     verbose: reporter.isVerbose,
+    hosted: program.hosted,
     renderer: getRendererDescriptor() ?? null,
     cacheRun: getCacheRun(),
     pluginOptions: pluginOptionsData(),

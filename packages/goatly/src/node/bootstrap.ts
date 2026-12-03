@@ -724,6 +724,8 @@ export async function bootstrapBundler(options: {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
+  /** the main process's build is hosted (see `ProgramState.hosted`): a value the bundles define */
+  hosted?: boolean
   /** the main process's resolved renderer (`null`: the built-in one) */
   renderer?: RendererDescriptor | null
   /** the main process's plugin cache run: the child's writes become permanent with it */
@@ -747,7 +749,7 @@ export async function bootstrapBundler(options: {
   try {
     await loadSiteAndPlugins(
       directory,
-      { command: "build", prefixPaths: options.prefixPaths },
+      { command: "build", prefixPaths: options.prefixPaths, hosted: options.hosted },
       { cacheDir, publicDir },
       options.renderer,
     )

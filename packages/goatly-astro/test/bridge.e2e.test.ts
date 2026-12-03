@@ -234,6 +234,44 @@ describe.skipIf(!astroRunsHere)("e2e: astro build of a Gatsby site with Astro pa
     expect(exists("page-data/feed.json/page-data.json")).toBe(false)
   })
 
+  it("builds goatly's browser runtime for a host", () => {
+    // (the bundles are built in a child process of goatly's build: it has to know the build is
+    // hosted. Without it the runtime is compiled without what reads the marker)
+    const assets = path.join(dist, "assets")
+    const bundles = fs.readdirSync(assets).filter((file) => file.endsWith(".js"))
+    expect(
+      bundles.some((file) => fs.readFileSync(path.join(assets, file), "utf8").includes("hostPage")),
+    ).toBe(true)
+  })
+
+  it.skipIf(!chromium)("goatly's browser runtime has no page for the host's URLs", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(`http://localhost:${STATIC_PORT}/legacy/`, { waitUntil: "networkidle" })
+    await goatlyStarted(page)
+    const loaded = await page.evaluate(async () => {
+      const loader = (window as any).___loader
+      const describe = async (pathname: string) => {
+        try {
+          const resources = await loader.loadPage(pathname)
+          return resources === null ? "no page" : `page ${resources.page.path}`
+        } catch (e) {
+          return `error: ${(e as Error).message}`
+        }
+      }
+      return {
+        own: await describe("/"),
+        astro: await describe("/about/"),
+        unknown: await describe("/nope/"),
+      }
+    })
+    // an Astro page (its marker) and a URL neither has: no page, so navigating there loads the
+    // document – not an error, and not goatly's 404 page rendered in place
+    expect(loaded).toEqual({ own: "page /", astro: "no page", unknown: "no page" })
+    // (the request for the page-data of the unknown URL is the only thing that fails)
+    expect(errors.filter((e) => !e.includes("404"))).toEqual([])
+    await page.close()
+  })
+
   it("Astro pages and endpoints query goatly's data layer", () => {
     const about = read("about/index.html")
     expect(about).toContain('data-testid="description">A Gatsby site on its way to Astro<')
