@@ -122,6 +122,20 @@ flowchart LR
 - Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
   default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
   2 GB or more grow to about 4× its live size before collecting.
+- Sites with 1,000 pages or more are bundled in a child process (Node only;
+  `GOATLY_BUNDLE_IN_CHILD=1|0` forces it either way). Vite and Rolldown allocate their native memory
+  with mimalloc, which keeps it after the build. Measured on macOS, that was about 750–850 MB of a
+  site with 2,200 pages, about 40% of the build's peak. On Linux, the main process of the benchmark
+  with 2,200 posts peaked about 130 MB lower (600 instead of 740 MB). The child gives the memory back
+  when it exits. The main process runs onCreateWebpackConfig and onCreateBabelConfig one stage after
+  the other (plugins may use what they set up in onPreInit) and sends their results to the child, with
+  the pages, components, static query results and the plain data of the plugin options (e.g. what
+  onPreBootstrap computed). Babel settings that hold code make the child run onCreateBabelConfig
+  itself. The child loads the config and plugins and runs onPluginInit, like a query worker. It then
+  runs onCreateViteConfig and the builds there, because Vite configs and plugins are code and can't be
+  sent. It has no nodes. Its plugin cache writes are logged under the main process's run. The cost is
+  that the HTML waits 0.5–1 s longer for the bundles, because the child loads the config and plugins
+  again. The total build time stayed the same.
 - Until the bundles are built, query workers only run page queries (pages whose query result is
   still valid wait for the bundles in the main thread) and keep the results for rendering: up to a
   quarter of their heap limit, or until 60% of their heap is in use, then they wait. Their first
@@ -270,6 +284,7 @@ worker threads):
 | `GOATLY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                            |
 | `GOATLY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                         |
 | `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                          |
+| `GOATLY_BUNDLE_IN_CHILD=1\|0`                   | bundles in a child process or in the main process (default: 1,000+ pages, Node) |
 | `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: CPUs − 1); `1`: main thread |
 | `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`          | the CPUs that default counts: a number, `logical_cores` or `physical_cores`     |
 | `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                    |

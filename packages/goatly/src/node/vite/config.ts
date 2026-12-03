@@ -146,22 +146,45 @@ function webpackAliases(
     .map(([find, replacement]) => ({ find, replacement }))
 }
 
+/** what a stage's config hooks gave (see runViteStageHooks) */
+export interface ViteStageHooks {
+  /** the aliases and definitions of onCreateWebpackConfig */
+  webpackCompat: { alias: Record<string, string>; define: Record<string, string> }
+  /** onCreateBabelConfig ran: its settings are in the store (`babelrc.stages[stage]`) */
+  babelConfigured: boolean
+}
+
+/**
+ * Runs a stage's config hooks: onCreateWebpackConfig (translated, see runWebpackCompat) and
+ * onCreateBabelConfig (its settings go to the store). The bundler's child process gets their
+ * results from the main process, where plugins have the state of bootstrap (e.g. what they set up
+ * in onPreInit).
+ */
+export async function runViteStageHooks(stage: ViteStage): Promise<ViteStageHooks> {
+  const webpackCompat = await runWebpackCompat(stage)
+  await apiRunnerNode("onCreateBabelConfig", { stage })
+  return { webpackCompat, babelConfigured: true }
+}
+
 export interface CreateViteConfigOptions {
   stage: ViteStage
   ctx: GoatlyPluginContext
+  /** the stage's config hooks ran already (else they run now, see runViteStageHooks) */
+  hooks?: ViteStageHooks
 }
 
 export async function createViteConfig({
   stage,
   ctx,
+  hooks,
 }: CreateViteConfigOptions): Promise<InlineConfig> {
   const { config, program } = store.getState()
   const directory = program.directory
   const isBuild = stage.startsWith("build")
   const isSSR = stage === "build-html" || stage === "develop-html"
   const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
-  const webpackCompat = await runWebpackCompat(stage)
-  await apiRunnerNode("onCreateBabelConfig", { stage })
+  const webpackCompat = hooks ? hooks.webpackCompat : await runWebpackCompat(stage)
+  if (!hooks?.babelConfigured) await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
   const staticImageBabel = findStaticImageBabelPlugin(stage)
 

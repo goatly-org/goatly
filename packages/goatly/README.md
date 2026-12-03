@@ -189,7 +189,12 @@ export default config
 ```
 
 Plugins can extend the Vite config with the `onCreateViteConfig({ stage, getConfig })` Node API. It
-returns a partial config that gets merged.
+returns a partial config that gets merged. Production builds of sites with 1,000 pages or more
+bundle in a child process, which gives Vite's and Rolldown's memory back once the bundles exist.
+`GOATLY_BUNDLE_IN_CHILD=1|0` forces it either way. There, `onCreateViteConfig` runs after the
+plugins' `onPluginInit`, like in Gatsby's workers, but without `onPreInit` and without the nodes.
+State it needs should come from `onPluginInit` or the plugin options. The plugin options arrive as
+bootstrap left them. `onCreateWebpackConfig` and `onCreateBabelConfig` run in the main process.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from

@@ -159,11 +159,13 @@ describe("e2e: plugin cache lifecycle", () => {
   const entry = (run: string, api: string) => trace(run).find((e) => e.api === api)
 
   it("runs onPluginInit after the cache was invalidated (like Gatsby)", () => {
-    build("1")
+    // (in the main process only: see below for the bundler's process)
+    const inProcess = { GOATLY_BUNDLE_IN_CHILD: "0" }
+    build("1", inProcess)
     expect(trace("1").find((e) => e.api === "sourceNodes").init).toBe("1")
     // a changed gatsby-config deletes the cache
     fs.appendFileSync(path.join(site, "gatsby-config.js"), "// changed\n")
-    build("2")
+    build("2", inProcess)
     // onPluginInit no longer reads the deleted cache of the previous config …
     expect(entry("2", "onPluginInit")).toEqual({ run: "2", api: "onPluginInit" })
     // … and what it writes is kept
@@ -174,6 +176,21 @@ describe("e2e: plugin cache lifecycle", () => {
       "sourceNodes",
       "createPages",
     ])
+  })
+
+  it("runs onPluginInit in the bundler's process with what this build wrote to the cache", () => {
+    build("2b", { GOATLY_BUNDLE_IN_CHILD: "1" })
+    expect(trace("2b").map((e) => e.api)).toEqual([
+      "onPreInit",
+      "onPluginInit",
+      "sourceNodes",
+      "createPages",
+      // the bundler's process (it has no nodes: no sourceNodes, no createPages)
+      "onPluginInit",
+    ])
+    // the main process's onPluginInit reads the previous build's token, the child's this build's
+    const inits = trace("2b").filter((e) => e.api === "onPluginInit")
+    expect(inits.map((e) => e.token)).toEqual(["2", "2b"])
   })
 
   it("deletes the plugin caches when no nodes were restored", async () => {
