@@ -162,9 +162,8 @@ flowchart LR
 ## Garbage collection in query workers
 
 A query worker's heap holds what its page queries leave in JS – the plugin caches, the nodes and
-values its JS resolvers read, and (with the former JS query engine) the slim nodes, views and
-indexes of the types they filter and sort, hundreds of MB for a large site; the engine keeps its
-nodes in its own WebAssembly memory, outside the heap – and V8 pays for every collection of the old generation by the live heap (about a third of a second per GB when it
+values its JS resolvers read; the engine keeps its nodes in its own WebAssembly memory, outside the
+heap – and V8 pays for every collection of the old generation by the live heap (about a third of a second per GB when it
 is forced, and a worker waits for it). What a worker's heap guard does depends on what its heap
 fills:
 
@@ -190,34 +189,12 @@ fills:
     more than 5% of the worker's time.
 - **Rendering doesn't run in the heap that holds the node data** (see above).
 
-The 8,652 pages of the API benchmark site with 400,000 more nodes that every page query sorts,
-page queries in the former JS query engine with room for their slim nodes (`GOATLY_WASM_DATA=0`,
-`GOATLY_SLIM_NODES_MB=1024`, settings it had: a live heap of 750–870 MB per worker), 3 workers on 4
-cores, Node
-22.23 – the step "run page queries and build static HTML":
+Rendering in a thread of its own took 2.0 instead of 2.5 ms a page with live heaps of 750–870 MB
+per worker (17.3 s instead of 21.9 s of the workers' time for the 8,652 pages of the API benchmark
+site); with heaps of 220 MB it was the slower way (2.4 instead of 2.1 ms a page), which is why only workers with large heaps do it.
 
-| Workers' heap budget                            | Before                           | Now                  |
-| ----------------------------------------------- | -------------------------------- | -------------------- |
-| 2.6 GB (16 GB of memory free)                   | 17.4–19.1 s                      | 17.9–19.8 s          |
-| 910 MB, a fixed pool (`GOATLY_WORKERS=3`)       | 110.7 s, caches dropped 38 times | 24.6–27.8 s, 3 times |
-| 910 MB, the adaptive pool                       | 131.7 s, 53 times                | 24.7–25.2 s, 3 times |
-| heap limit 900 MB (`GOATLY_WORKER_HEAP_MB=900`) | 63.2–79.8 s, 23–24 times         | 74.5 s, 23 times     |
-
-(A range is of 2 or 3 runs, which differ by 1–2 s on this machine; a single number is one run.)
-With the 910 MB budgets the
-build peaked at 4.4–4.5 GB instead of 3.3–3.4 GB: what the workers need was in memory all the
-time, not only between two releases (without a tight budget: 4.2–4.5 GB). The last row is the heap
-limit itself, where nothing changed: a higher limit, or fewer workers, is what helps there.
-
-Rendering in a thread of its own took 2.0 instead of 2.5 ms a page with these heaps (17.3 s
-instead of 21.9 s of the workers' time for the 8,652 pages); with heaps of 220 MB it was the
-slower way (2.4 instead of 2.1 ms a page), which is why only workers with large heaps do it.
-
-V8's default heap growth (`GOATLY_HEAP_GROWING_PERCENT=0`) made the tight budgets much slower
-before (294 s instead of 110.7 s: more garbage between two collections fills a budget sooner).
-With this guard it is the faster setting where memory allows it – 16.6 s with the 2.6 GB budgets
-and 24.5 s with the 910 MB ones, for 0.5–0.7 GB more peak memory (4.9 and 5.1 GB) – and builds
-keep limiting the growth by default: a large site's main thread and workers would otherwise grow
+V8's default heap growth (`GOATLY_HEAP_GROWING_PERCENT=0`) makes tight budgets slower: more garbage
+between two collections fills a budget sooner. Builds keep limiting the growth by default: a large site's main thread and workers would otherwise grow
 to several times their live size before V8 collects.
 
 The step's line and its parts tell when this happens, without `--verbose`:

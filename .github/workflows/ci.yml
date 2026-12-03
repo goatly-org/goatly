@@ -67,41 +67,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  # The engine's site and query state against what the last goatly before it builds (the JS query
-  # engine, 83d4fe8): the same files, result hashes and recorded dependencies, clean and after an
-  # edit (packages/goatly/test/engine.e2e.test.ts). Move the pin when the output changes on purpose.
-  reference:
-    name: Engine vs. the JS engine
-    runs-on: ubuntu-latest
-    env:
-      REFERENCE: 83d4fe86086f25aa2c3101f08cf72cae8a241412
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/goatly-wasm/crate
-      - name: Build the reference goatly
-        run: |
-          git worktree add "$RUNNER_TEMP/reference" "$REFERENCE"
-          cd "$RUNNER_TEMP/reference"
-          pnpm install --frozen-lockfile
-          pnpm build
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm exec vitest run packages/goatly/test/engine.e2e.test.ts -t "reference goatly"
-        env:
-          GOATLY_REFERENCE_BIN: ${{ runner.temp }}/reference/packages/goatly/bin/goatly.js
-
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths, the engine build
   os:

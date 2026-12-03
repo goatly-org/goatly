@@ -40,13 +40,9 @@ const DIST = path.resolve(
   option("--dist", path.join(import.meta.dirname, "../../packages/goatly/dist")),
 )
 const mod = (file) => import(pathToFileURL(path.join(DIST, "node", file)).href)
-/** drops the query engine's caches (the Rust engine's, or those of an older build's JS engine) */
+/** drops the query engine's caches */
 async function clearCaches() {
-  try {
-    ;(await mod("engine/index.js")).clearEngineCaches()
-  } catch {
-    ;(await mod("schema/query-engine.js")).clearQueryEngineCaches()
-  }
+  ;(await mod("engine/index.js")).clearEngineCaches()
 }
 const pagesWanted = Number(option("--pages", 10000))
 const phase = option("--phase", "driver")
@@ -373,12 +369,7 @@ async function query() {
   gc()
   const heapAfterGc = process.memoryUsage().heapUsed
   if (option("--snapshot")) (await import("node:v8")).writeHeapSnapshot(option("--snapshot"))
-  let stats
-  try {
-    stats = (await mod("query/execute.js")).executeStats
-  } catch {}
   const out = {
-    executor: stats ? `${stats.planned} planned, ${stats.fallbacks} fallbacks` : "graphql-js",
     runtime: isBun ? `bun ${Bun.version}` : `node ${process.versions.node}`,
     pages: pages.length,
     ms: Math.round(ms),

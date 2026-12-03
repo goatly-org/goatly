@@ -32,8 +32,6 @@ Decisions:
 
 - [Writing the pages](decisions-writing-pages.md): synchronous writes, files overwritten in place,
   and the alternatives that were measured.
-- [Incremental queries on referenced content](decisions-incremental-queries.md): the query engine
-  changes the large benchmark profile led to.
 
 Experiments:
 

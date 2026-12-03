@@ -77,7 +77,7 @@ Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on
 - [Data from an API](docs/benchmarks.md#data-from-an-api): the same posts from a REST API build cold
   in 11.7 s, and in 28 s with 33 KB pages that reference each other
   ([large profile](docs/benchmarks.md#bigger-pages-the-large-profile)).
-- [Page queries](docs/benchmarks.md#page-queries) alone, with the compiled query execution.
+- [Page queries](docs/benchmarks.md#page-queries) alone, in the GraphQL engine in Rust.
 
 On large sites, query workers follow the memory that is free now (an adaptive pool;
 `GOATLY_WORKERS=<n>` starts a fixed number). The heap limits, budgets and the

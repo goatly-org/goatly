@@ -235,10 +235,6 @@ logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.ca
   which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
   written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
   posts, and the list and category pages with one of its posts).
-- **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
-  1,021 of the small profile. The changes this profile led to took the query step of a post edit
-  from 8.0 s to about 1.1 s and halved the peak memory of warm builds:
-  [Decisions: incremental queries on referenced content](decisions-incremental-queries.md).
 
 - Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
 - Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
@@ -250,33 +246,15 @@ logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.ca
 
 ## Page queries
 
-> These numbers are of the JS query engine before the GraphQL engine in Rust replaced it; how the
-> engine compares is in [Architecture: the GraphQL engine in Rust](architecture-engine.md#measured-effect).
-
 The page queries alone, without bundling and rendering: every page of the API site's large profile
 (posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
 and tag, author and category pages that filter all posts), run the way a query worker runs them,
-with the default logfile store. Median of the runs of the code before the compiled query execution
-(cccf823) and of the current code, interleaved (5, 3 and 2 invocations of 3 runs each), on a 4-core /
-15 GB Linux VM that ran this benchmark slower than the builds above (compare within each table):
-
-| Pages   | Node 22.23 before |  after | speed-up | Bun 1.4.4 before |  after | speed-up |
-| ------- | ----------------: | -----: | -------: | ---------------: | -----: | -------: |
-| 10,001  |            3.89 s | 1.72 s |    2.27× |           3.40 s | 1.68 s |    2.02× |
-| 50,001  |            23.1 s | 7.43 s |    3.10× |           17.7 s | 8.56 s |    2.07× |
-| 200,000 |             114 s | 39.7 s |    2.86× |           86.6 s | 36.1 s |    2.40× |
-
-| Memory (MB): retained heap / peak RSS | Node before |       after |  Bun before |     after |
-| ------------------------------------- | ----------: | ----------: | ----------: | --------: |
-| 10,001 pages                          |    69 / 235 |    47 / 229 |    55 / 217 |  55 / 213 |
-| 50,001 pages                          |   136 / 650 |   156 / 424 |   118 / 417 | 116 / 362 |
-| 200,000 pages                         | 472 / 1,974 | 310 / 1,567 | 372 / 1,065 | 375 / 973 |
-
-The results and the recorded dependencies of all queries are the same (the benchmark compares a
-digest of them). In a build, the query workers render the pages of each batch right after
-querying it, so the "run page queries" step also contains rendering; its line shows the workers'
-query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
---pages 50000` (and `bun …`; `--dist <dir>` measures another build of goatly).
+with the default logfile store. The engine's numbers are in
+[Architecture: the GraphQL engine in Rust](architecture-engine.md#measured-effect). In a build, the
+query workers render the pages of each batch right after querying it, so the "run page queries"
+step also contains rendering; its line shows the workers' query time (`workers busy … in total`).
+Reproduce: `node examples/benchmark-api/query-bench.mjs --pages 50000` (and `bun …`; `--dist <dir>`
+measures another build of goatly).
 
 ## Install size
 

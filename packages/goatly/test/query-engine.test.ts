@@ -32,8 +32,8 @@ const nodes = [
   { id: "3", title: "Gamma", n: 10, tags: [], meta: {}, list: [] },
 ]
 /**
- * The query engine (Rust, @goatly/wasm) with the semantics of goatly's former JS engine: filters,
- * sorts, caches per node type, and what resolvers and callers see.
+ * The query engine (Rust, @goatly/wasm): filters, sorts, caches per node type, and what resolvers
+ * and callers see.
  */
 
 /** the ids of the nodes of `nodes` (type Q) a filter matches, by nodeModel.findAll */

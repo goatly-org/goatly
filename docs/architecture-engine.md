@@ -2,11 +2,9 @@
 
 Every GraphQL query goatly runs – page queries, static queries, the `graphql` of `createPages` and
 other APIs, develop's GraphiQL, `nodeModel.findAll/findOne` – executes in `goatly-engine.wasm`, a
-Rust crate compiled to WebAssembly (package [`@goatly/wasm`](../packages/goatly-wasm)). It replaced
-goatly's JS query executor (`query/execute.ts` with graphql-js' `execute` as its fallback), its JS
-query engine (`schema/query-engine.ts`) and the WASM data side of the page queries that ran
-alongside them. This page records the decisions behind it as architecture decision records: the
-context, what was decided, and the alternatives that were considered.
+Rust crate compiled to WebAssembly (package [`@goatly/wasm`](../packages/goatly-wasm)). This page
+records the decisions behind it as architecture decision records: the context, what was decided,
+and the alternatives that were considered.
 
 ## Contents
 
@@ -19,8 +17,8 @@ context, what was decided, and the alternatives that were considered.
   4. [graphql-js' errors: a query with errors runs again with every resolver in JS](#4-graphql-js-errors-a-query-with-errors-runs-again-with-every-resolver-in-js)
   5. [Nodes loaded from the datastore, decoded in Rust, slim, kept current by change ticks](#5-nodes-loaded-from-the-datastore-decoded-in-rust-slim-kept-current-by-change-ticks)
   6. [Filters and sorts on resolved fields: views of links in Rust, the others in JS](#6-filters-and-sorts-on-resolved-fields-views-of-links-in-rust-the-others-in-js)
-  7. [An engine per thread, with memory of its own](#7-an-engine-per-thread-with-memory-of-its-own)
-  8. [The semantics of the JS engine, exactly](#8-the-semantics-of-the-js-engine-exactly)
+  7. [An engine per thread; the query workers share one memory and its node store](#7-an-engine-per-thread-the-query-workers-share-one-memory-and-its-node-store)
+  8. [JS' semantics, exactly](#8-js-semantics-exactly)
   9. [A required module, built in CI and at publish](#9-a-required-module-built-in-ci-and-at-publish)
 - [How it is checked](#how-it-is-checked)
 - [Measured effect](#measured-effect)
@@ -29,17 +27,10 @@ context, what was decided, and the alternatives that were considered.
 
 ## Context
 
-goatly had three ways to run a query: graphql-js' `execute`, a compiled JS executor that gave the
-same results faster (falling back to graphql-js on errors and for documents it did not plan), and,
-for page queries of builds whose shapes it supported, a Rust/WASM data side with a projected node
-store shared by all threads (falling back to JS per query and per page). Three implementations of
-the same semantics, each with its own list of what it did not cover, and a JS query engine under
-the first two.
-
-The engine replaces all of them with one implementation in Rust that runs everything. What only JS
-can do – run resolvers written in JS (plugins, `createResolvers`, introspection), hold values that
-are not plain data, serialize custom scalars – is a call into JS from inside the engine, per field,
-instead of a reason to run the whole query elsewhere.
+One implementation in Rust runs every query. What only JS can do – run resolvers written in JS
+(plugins, `createResolvers`, introspection), hold values that are not plain data, serialize custom
+scalars – is a call into JS from inside the engine, per field, instead of a reason to run the whole
+query elsewhere.
 
 ## Overview
 
@@ -78,8 +69,7 @@ coercion rules are graphql-js'.
 
 **Alternatives.** _A GraphQL front end in Rust_ (parser, validation, coercion): a second schema to
 keep in sync with what plugins build in JS, for work that is cached per document (validation) or
-small per execution (coercion). _Keeping the JS executor next to the engine as a fallback_: two
-paths with their own coverage gaps, which is what this replaces.
+small per execution (coercion).
 
 ### 2. goatly's own resolvers in Rust, every other resolver a call into JS
 
@@ -96,9 +86,8 @@ Sources reach JS as the objects resolvers would get from graphql-js: a node by i
 datastore, a value inside a node by its path in that node (so `nodeModel.findRootNodeAncestor` finds
 it), values only JS holds by handle.
 
-**Alternatives.** _Lowering whole queries and running them in JS when one field is unsupported_
-(the WASM data side's approach): most real queries have one plugin field somewhere, and then the
-whole query ran in JS.
+**Alternatives.** _Lowering whole queries and running them in JS when one field is unsupported_:
+most real queries have one plugin field somewhere, and then the whole query would run in JS.
 
 ### 3. A resolver's promise suspends its field
 
@@ -155,8 +144,7 @@ creates SitePage nodes when they are first read, and query workers defer the pag
 read nodes they do not have.
 
 **Alternatives.** _Decoding nodes in JS and encoding them again for the engine_ (the first version):
-every node decoded twice, and the JS garbage of it. _Reading the segment files in Rust_ (the WASM
-data side's way): no copy through JS, but file descriptors to keep across compactions; handing the
+every node decoded twice, and the JS garbage of it. _Reading the segment files in Rust_: no copy through JS, but file descriptors to keep across compactions; handing the
 records over costs a copy and keeps the store's file handling in one place. _Projected stores_
 (only the fields known plans read): a query from a resolver can read any field.
 
@@ -167,8 +155,7 @@ every node ("views"). When every resolved field it reads is an `@link` by id –
 category pages of a CMS site – the engine computes the views itself, as materialization does:
 links resolved, nested fields read on the linked nodes, the ids read recorded as dependencies.
 Otherwise the engine answers the query `Blocked` on a request; JS materializes the
-views of all nodes of the types (`engine/materialize.ts`, the former JS engine's code, calling the
-resolvers), and the query runs again with them. Views are kept with the global change tick they
+views of all nodes of the types (`engine/materialize.ts`, calling the resolvers), and the query runs again with them. Views are kept with the global change tick they
 were computed at and the nodes and types their resolvers read (the query's dependencies). Requests
 of the same shape at the same time – the author pages of a site – are computed once and sent to
 the engine once.
@@ -209,14 +196,15 @@ itself, as the main thread always does.
 
 **Alternatives.** _A memory per engine_ (this engine's first version): each query worker loaded the
 nodes its queries read – with 400,000 nodes of one type, 200 MB per worker. _A sealed store built
-before the workers start_ (the WASM data side's way): only the fields of queries known up front,
+before the workers start_: only the fields of queries known up front,
 and a resolver's query can read any field; the shared store loads whole types when a query first
 reads them.
 
 **Consequences.** The memory governor counts a worker's heap and stack (`WorkerControl.ENGINE`)
 and its share of the shared store's tables (`WorkerControl.SHARED`, divided among the workers on
 the memory); `--verbose` logs both, and the free pages, when a worker finishes. A WebAssembly
-memory never shrinks – freed pages are reused within it, not returned to the system: the main thread drops its engine (and with it its memory) before
+memory never shrinks – freed pages are reused within it, not returned to the system: the main
+thread drops its engine (and with it its memory) before
 the query workers start; a worker's engine memory goes to the next worker started. The allocator
 grows a heap by an eighth (at least 1 MiB) at a time – growing it page by page made every large
 allocation a `memory.grow` – and serves blocks up to 256 bytes from size classes of their own (talc
@@ -224,11 +212,11 @@ alone scanned for aligned blocks: 5 s of a build with 400,000 nodes). Thread-loc
 destructors are wrapped in `ManuallyDrop` (`NoDrop`): registering a TLS destructor deadlocks in
 this target's libc.
 
-### 8. The semantics of the JS engine, exactly
+### 8. JS' semantics, exactly
 
-**Decision.** Results must be what the former JS path gave: incremental builds compare result
-hashes and recorded dependencies across builds. The engine reproduces JS' semantics where queries
-depend on them: `===` and SameValueZero, `ToNumber` and the relational operators for filters on
+**Decision.** Results must be stable and what Gatsby sites expect: incremental builds compare
+result hashes and recorded dependencies across builds, and filters, sorts and JSON follow JS. The
+engine reproduces JS' semantics where queries depend on them: `===` and SameValueZero, `ToNumber` and the relational operators for filters on
 mixed types, `compareAscending` for sorts – sorted with a port of V8's TimSort (`timsort.rs`), so
 that a comparator that is not transitive (mixed strings and numbers) gives V8's order –, `regex` and
 `glob` by JS' `RegExp` and picomatch (calls into JS), JSON text as `JSON.stringify` writes it
@@ -239,12 +227,9 @@ that a comparator that is not transitive (mixed strings and numbers) gives V8's 
 
 **Decision.** goatly has one query engine: `goatly-engine.wasm`, built from the crate by
 `packages/goatly-wasm/scripts/build-wasm.mjs` as part of `pnpm build`, and shipped in
-`@goatly/wasm`'s `dist`. There is no JS fallback. Without Rust (or the `wasm32-wasip1-threads`
-target) a local build warns and skips the module; in CI (`CI=true`), at publish
-(`GOATLY_WASM_REQUIRED=1`) and before packing (`--check`) a missing module fails instead.
-
-**Alternatives.** _Keep the JS engine as a fallback_: two engines whose results must match, every
-change made twice, and the slower one taken without notice where Rust is missing.
+`@goatly/wasm`'s `dist`. Without Rust (or the `wasm32-wasip1-threads` target) a local build
+warns and skips the module; in CI (`CI=true`), at publish (`GOATLY_WASM_REQUIRED=1`) and before
+packing (`--check`) a missing module fails instead.
 
 **Consequences.** Contributors need Rust to build goatly from source (see CONTRIBUTING.md); users
 don't – the published package ships the module, which runs wherever Node 22 or Bun runs.
@@ -255,55 +240,22 @@ don't – the published package ships the module, which runs wherever Node 22 or
   key order, errors with messages, locations and paths, recorded dependencies, and the resolver
   calls with their arguments, paths and order – for queries with links, dates, aggregates, groups,
   interfaces and unions, fragments, introspection, variable conditions and failing resolvers.
-- `test/query-engine-fuzz.test.ts`: the engine's filters and sorts against the former JS engine's
-  (`compileFilter`, `compareAscending`) on seeded random node values and filters.
 - `test/query-parity.test.ts`: random sequences of node writes and queries with warm caches give
   what a fresh engine gives, with the logfile and SQLite stores.
 - `test/engine.e2e.test.ts`: a site with edge cases built in query workers and in the main thread,
-  incrementally after edits and with Bun, must give the same output and query state; with
-  `GOATLY_REFERENCE_BIN` it is also compared with another goatly's build (byte-identical pages and
-  query state with the goatly before the engine).
+  incrementally after edits and with Bun, must give the same output and query state.
 
 ## Measured effect
 
-On a 4-core VM (noisy: compare within a row), Node 22.23, the logfile store, the code before the
-engine (the JS engine and the WASM data side) and the engine:
-
-|                                                                |        before |        engine |
-| -------------------------------------------------------------- | ------------: | ------------: |
-| Page queries alone, 10,001 pages (`query-bench.mjs`)           |        1.73 s |        1.40 s |
-| Page queries alone, 50,001 pages                               |         7.6 s |         7.5 s |
-| … peak RSS of the 50,001 pages                                 |        424 MB |        550 MB |
-| API site, large profile, 5,502 pages (`bench.mjs`): cold build | 8.4 s, 688 MB | 7.3 s, 860 MB |
-| … warm build, nothing changed                                  | 3.0 s, 341 MB | 2.5 s, 386 MB |
-| … one post edited                                              | 3.2 s, 383 MB | 2.8 s, 398 MB |
-| … one author edited                                            | 3.8 s, 514 MB | 3.2 s, 545 MB |
-| … post template edited                                         | 5.3 s, 500 MB | 4.6 s, 540 MB |
+On a 4-core VM (noisy: compare within a table), Node 22.23, the logfile store.
 
 With the SQLite store (`--datastore sqlite`, two runs each), raw records against decoded nodes
 (`GOATLY_ENGINE_RAW=0`): the cold build 9.7 s and 1,162 MB against 9.6 s and 1,493 MB, warm builds
 5–8% faster (2.8 s against 3.0 s with nothing changed, 4.6 s against 5.0 s after a template edit).
 
-A review measured the API benchmark site with 8,652 pages (3 workers on 4 cores, 16 GB, cold
-builds, the runs alternating; the step "run page queries and build static HTML"):
-
-|                                                          | before                   | engine                  |
-| -------------------------------------------------------- | ------------------------ | ----------------------- |
-| 8,237 nodes                                              | 7.3–8.4 s, 1.0 GB        | 6.6–8.0 s, 0.9–1.0 GB   |
-| 408,237 nodes (400,000 more, sorted by every post query) | 16.7–17.1 s, 1.9 GB      | 16.8–17.7 s, 3.1–3.2 GB |
-| … with 3 GB of memory to plan with                       | 16.0–20.3 s, 1–2 workers | 18.3–22.6 s, 1 worker   |
-
-(Build memory is the peak PSS of the process tree, in the review's rows its peak RSS.) Results and
-recorded dependencies are the same (the query benchmark compares a digest of them; the CI job
-"Engine vs. the JS engine" builds a site with the goatly before the engine and compares the files
-and the query state). These builds used more memory than before: each query worker held an engine
-with the nodes it read, where the WASM data side shared one store between all threads – with
-408,237 nodes 642 MB per worker next to a heap of 140 MB (instead of 300–340 MB).
-
-Since then the engine keeps nodes as the datastore's records (decoded when a query reads them),
-and the query workers share one memory and its node store. The same site with 408,237 nodes (8,439
-pages, 3 workers, one run each on the noisy 4-core VM, the step "run page queries"; the last two
-rows ran one after the other):
+The API benchmark site with 408,237 nodes (400,000 of one type, sorted by every post query; 8,439
+pages, 3 query workers, one run each, the step "run page queries"; the last two rows ran one after
+the other):
 
 |                                        | engine memory, 3 workers               | peak RSS | page queries |
 | -------------------------------------- | -------------------------------------- | -------: | -----------: |

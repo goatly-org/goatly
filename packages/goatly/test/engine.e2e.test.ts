@@ -13,15 +13,13 @@ import { removeSite } from "./e2e-helpers"
  * (an engine per worker, on the persisted nodes) and in the main thread (on the live nodes):
  * the output and the recorded query state must be the same, and an incremental build after an
  * edit must give what a clean build of the edited site gives (the recorded dependencies found
- * every page the edit changes). With GOATLY_REFERENCE_BIN (another goatly's bin/goatly.js) the
- * site is also compared with what that goatly builds.
+ * every page the edit changes).
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
 const example = path.resolve(pkgDir, "../../examples/benchmark-api")
 const wasmFile = path.resolve(pkgDir, "../goatly-wasm/dist/goatly-engine.wasm")
-const referenceBin = process.env.GOATLY_REFERENCE_BIN
 const bunInstalled = spawnSync("bun", ["--version"]).status === 0
 const POSTS = 300
 
@@ -131,8 +129,7 @@ function build(
     clean = false,
     workers = true,
     bun = false,
-    goatly = bin,
-  }: { clean?: boolean; workers?: boolean; bun?: boolean; goatly?: string } = {},
+  }: { clean?: boolean; workers?: boolean; bun?: boolean } = {},
 ) {
   if (!workers) env = { GOATLY_PARALLEL_QUERIES: "false", ...env }
   if (clean) {
@@ -140,8 +137,8 @@ function build(
     fs.rmSync(path.join(dir, "public"), { recursive: true, force: true })
   }
   const [command, ...args] = bun
-    ? ["bun", "--bun", goatly, "build", "--verbose"]
-    : [process.execPath, goatly, "build", "--verbose"]
+    ? ["bun", "--bun", bin, "build", "--verbose"]
+    : [process.execPath, bin, "build", "--verbose"]
   const r = spawnSync(command!, args, {
     cwd: dir,
     encoding: "utf8",
@@ -171,9 +168,7 @@ function publicFiles(dir: string): Map<string, string> {
       if (entry.isDirectory()) {
         if (rel !== "assets") walk(file)
       } else {
-        // (the reference build is another goatly version: its generator tag says so)
-        const text = fs.readFileSync(file, "utf8")
-        files.set(rel, text.replace(/content="goatly [^"]*"/g, 'content="goatly"'))
+        files.set(rel, fs.readFileSync(file, "utf8"))
       }
     }
   }
@@ -234,23 +229,6 @@ describe("the engine in builds", () => {
     expectSameOutput(workers, all)
     expect(queryState(workers)).toEqual(queryState(all))
   }, 900_000)
-
-  it.runIf(referenceBin)(
-    "builds what the reference goatly builds",
-    () => {
-      const site = createSite()
-      const reference = createSite()
-      build(reference, {}, { clean: true, goatly: referenceBin })
-      build(site, {}, { clean: true })
-      expectSameOutput(site, reference)
-      expect(queryState(site)).toEqual(queryState(reference))
-      build(reference, { EDIT_POST: "7" }, { goatly: referenceBin })
-      build(site, { EDIT_POST: "7" })
-      expectSameOutput(site, reference)
-      expect(queryState(site)).toEqual(queryState(reference))
-    },
-    900_000,
-  )
 
   it.runIf(bunInstalled)(
     "builds the same pages with Bun, in query workers and in the main thread",

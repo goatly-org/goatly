@@ -1,6 +1,6 @@
 //! The node query engine (`allX(filter, sort)`, `x(...)`, `nodeModel.findAll/findOne`): every
-//! Gatsby filter operator, Gatsby 4 and 5 sorts, `eq` indexes and a result cache, with the
-//! semantics of goatly's former JS engine (`compileFilter`, `compareAscending`, …).
+//! Gatsby filter operator, Gatsby 4 and 5 sorts, `eq` indexes and a result cache, with JS'
+//! semantics where results depend on them (`===`, `ToNumber`, the relational operators).
 //!
 //! Filtering or sorting by a field with a resolver needs that resolver's values ("views"), which
 //! only JS can compute: the query is then `Blocked` on a request; JS materializes the views of the

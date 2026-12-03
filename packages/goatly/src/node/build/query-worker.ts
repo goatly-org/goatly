@@ -195,11 +195,10 @@ const QUERY_CONCURRENCY = 8
  * A query worker with this much heap in use (MB) renders its pages in a thread of its own
  * (render-thread.ts), which holds the SSR bundle and one batch of pages. Rendering is mostly
  * garbage – parsed results, elements, HTML – and what collecting it costs depends on the heap it
- * is collected in: next to the node data of page queries that ran in the former JS query engine
- * (slim nodes, views, indexes), in a heap of 750 MB, rendering took 2.5 ms a page instead of 2.0 ms
- * in a thread of its own. That thread costs about 55 MB, and handing it the results a little time:
- * with a heap of 220 MB it was the slower way (2.4 instead of 2.1 ms a page). The engine keeps its
- * nodes outside the heap: a worker's heap is mostly what JS resolvers and plugins keep.
+ * is collected in: in a heap of 750 MB, rendering took 2.5 ms a page instead of 2.0 ms in a thread
+ * of its own. That thread costs about 55 MB, and handing it the results a little time: with a heap
+ * of 220 MB it was the slower way (2.4 instead of 2.1 ms a page). The engine keeps its nodes
+ * outside the heap: a worker's heap is mostly what JS resolvers and plugins keep.
  * (GOATLY_RENDER_THREAD=on|off|later: internal, for tests – "later": after the first batch)
  */
 const RENDER_THREAD_HEAP_MB = 512
