@@ -45,12 +45,27 @@ export function getDefines(stage: ViteStage): Record<string, string> {
   return defines
 }
 
+/** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
+let webpackCompatQueue: Promise<unknown> = Promise.resolve()
+
 /**
  * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
  * DefinePlugin definitions) are translated. Everything else is ignored.
+ *
+ * One stage at a time: plugins write to the store's single webpack config, which a run resets and
+ * reads back – two stages at once (the build creates the client and SSR configs together) could
+ * reset or read each other's aliases and definitions.
  */
-async function runWebpackCompat(
+export function runWebpackCompat(
+  stage: ViteStage,
+): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+  const run = webpackCompatQueue.then(() => runWebpackCompatNow(stage))
+  webpackCompatQueue = run.catch(() => {})
+  return run
+}
+
+async function runWebpackCompatNow(
   stage: ViteStage,
 ): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
   const plugins = store
