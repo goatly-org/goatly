@@ -191,9 +191,12 @@ function updateScroll(location: HistoryLocation) {
  */
 function setUpScrollRestoration(): boolean {
   if (!("scrollRestoration" in window.history)) return false
-  const restoredByBrowser = window.history.scrollRestoration === "auto"
+  const native = !runner.hasApi("shouldUpdateScroll")
+  // ("auto" is also the default of a new history entry: with a shouldUpdateScroll plugin, the
+  // browser may have scrolled to a hash target, but the plugin is asked all the same)
+  const restoredByBrowser = native && window.history.scrollRestoration === "auto"
   window.history.scrollRestoration = "manual"
-  if (!runner.hasApi("shouldUpdateScroll")) {
+  if (native) {
     window.addEventListener("pagehide", () => {
       window.history.scrollRestoration = "auto"
     })
