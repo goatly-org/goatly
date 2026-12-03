@@ -136,15 +136,16 @@
 }
 
 /*
- * The pinned hero centres the goat and the headline between two spacers. The one below shrinks to
- * nothing while the goat climbs, so the headline ends at the bottom of the pinned area and the text
- * after it follows with the usual gap.
+ * The pinned hero centres the goat and the headline between two spacers. In the first half of the
+ * climb the one below shrinks to half, so the headline drifts down a little and then stays. The
+ * rest of that space is overlapped by the text after the hero (see index.tsx), which so slides in
+ * below the pinned headline and ends up right below it when the pin ends.
  */
 .hero-spacer-top {
   flex-grow: 1;
 }
 .hero-spacer-bottom {
-  flex-grow: calc(1 - var(--climb));
+  flex-grow: calc(1 - 0.5 * min(var(--climb) * 2, 1));
 }
 
 /* the hero text below the goat slides in and fades in as it scrolls into view */
@@ -166,35 +167,41 @@
 }
 
 /*
- * The hero goat: the hat drop of assets/brand/motion/goatly-hat-drop.svg once on load, then the
- * idle loops of assets/brand/motion/goatly-idle.svg (breathing, blinking, ear and tail flicks and
- * a look up, each at its own pace).
+ * Goat motion from assets/brand/motion: the hat drop of goatly-hat-drop.svg once on load
+ * (.goat-hat-drop, the hero goat) and the idle loops of goatly-idle.svg (.goat-idle): breathing,
+ * blinking, ear and tail flicks and a look up, each at its own pace.
  */
-.goat-idle .head {
+.goat-scene .head {
   transform-origin: 146px 64px;
 }
-.goat-idle .hat {
+.goat-scene .hat {
   transform-origin: 159px 39px;
 }
-.goat-idle .ear {
+.goat-scene .ear {
   transform-origin: 149px 48px;
 }
-.goat-idle .eye {
+.goat-scene .eye {
   transform-origin: 162px 45px;
 }
-.goat-idle .tail {
+.goat-scene .tail {
   transform-origin: 101px 59px;
 }
-.goat-idle .body {
+.goat-scene .body {
   transform-origin: 122px 80px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .goat-idle .hat {
+  .goat-hat-drop .hat {
     animation: goatly-hd-hat 2.7s ease-in-out both;
   }
-  /* the look up starts once the hat has landed */
+  .goat-hat-drop .head {
+    animation: goatly-hd-head 2.7s ease-in-out both;
+  }
   .goat-idle .head {
+    animation: goatly-look 11s ease-in-out infinite;
+  }
+  /* after a hat drop, the look up starts once the hat has landed */
+  .goat-idle.goat-hat-drop .head {
     animation:
       goatly-hd-head 2.7s ease-in-out both,
       goatly-look 11s ease-in-out 2.7s infinite;
