@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { performance } from "node:perf_hooks"
 import { isMainThread, parentPort, threadId, workerData } from "node:worker_threads"
 import type { RendererDescriptor } from "../renderer"
 import { reporter } from "../reporter"
@@ -49,6 +50,35 @@ export interface RenderBatchResult {
   staticQueryHashes: Record<string, string[]>
   /** pages without `resultJson` whose page-data.json had no result to read: not rendered */
   missing: string[]
+  /** writing the pages' page-data.json files (part of the rendering's time) */
+  pageData: PageDataStats
+}
+
+/**
+ * Writing page-data.json files – they are written by the thread that renders the page, between
+ * pages: their time is part of the rendering's. `ms` and `cpuMs` are the time and CPU time of the
+ * thread for them (building the file's content and writing it); the files written in the
+ * background (`background`, a slow disk, see createPageWriter) count only for starting the write.
+ */
+export interface PageDataStats {
+  /** files written (a file that already held the same content is not) */
+  files: number
+  /** of them: written in the background, while the thread rendered on */
+  background: number
+  ms: number
+  /** unset where the CPU time is not measured per thread */
+  cpuMs?: number
+}
+
+export const emptyPageDataStats = (): PageDataStats => ({ files: 0, background: 0, ms: 0 })
+
+/** adds `stats` to `sum` */
+export function addPageDataStats(sum: PageDataStats, stats: PageDataStats | undefined) {
+  if (!stats) return
+  sum.files += stats.files
+  sum.background += stats.background
+  sum.ms += stats.ms
+  if (stats.cpuMs !== undefined) sum.cpuMs = (sum.cpuMs ?? 0) + stats.cpuMs
 }
 
 /** what a render worker thread says about itself with each batch (totals since it started) */
@@ -118,6 +148,7 @@ export async function createRenderer(options: RendererOptions) {
    */
   async function renderTask(
     task: RenderTask,
+    pageDataStats: PageDataStats,
   ): Promise<{ staticQueryHashes: string[]; written?: Promise<unknown> } | false> {
     let { resultJson, pageDataStaticQueryHashes } = task
     if (resultJson === undefined) {
@@ -160,15 +191,25 @@ export async function createRenderer(options: RendererOptions) {
     const sq = JSON.stringify(staticQueryHashes)
     // (the same hashes: the file already holds what this would write – it keeps its mtime, and
     // rendering again after a template edit writes only the HTML)
-    const pageData =
-      sq !== pageDataStaticQueryHashes
-        ? writer.write(
-            task.pageDataFile,
-            pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
-              `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
-            !!task.filesExist,
-          )
-        : undefined
+    let pageData: Promise<void> | undefined
+    if (sq !== pageDataStaticQueryHashes) {
+      const from = performance.now()
+      const cpu = threadCpuMs()
+      pageData = writer.write(
+        task.pageDataFile,
+        pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
+          `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
+        !!task.filesExist,
+      )
+      const cpuTo = threadCpuMs()
+      const ms = performance.now() - from
+      pageDataStats.ms += ms
+      // (at most the time: the thread's CPU time is coarser than a write of a file takes)
+      if (cpu !== undefined && cpuTo !== undefined)
+        pageDataStats.cpuMs = (pageDataStats.cpuMs ?? 0) + Math.min(ms, cpuTo - cpu)
+      pageDataStats.files++
+      if (pageData) pageDataStats.background++
+    }
     const page = writer.write(task.htmlFile, html, !!task.filesExist)
     const written = pageData && page ? Promise.all([pageData, page]) : (pageData ?? page)
     return { staticQueryHashes, written }
@@ -180,6 +221,7 @@ export async function createRenderer(options: RendererOptions) {
       errors: [],
       staticQueryHashes: {},
       missing: [],
+      pageData: emptyPageDataStats(),
     }
     const done = (task: RenderTask, staticQueryHashes: string[]) => {
       result.staticQueryHashes[task.pagePath] = staticQueryHashes
@@ -202,7 +244,7 @@ export async function createRenderer(options: RendererOptions) {
     // render: the batch is done when all of them are)
     for (const task of tasks) {
       try {
-        const page = await renderTask(task)
+        const page = await renderTask(task, result.pageData)
         if (!page) result.missing.push(task.pagePath)
         else if (!page.written) done(task, page.staticQueryHashes)
         else {

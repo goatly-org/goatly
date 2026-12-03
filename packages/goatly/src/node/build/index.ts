@@ -32,7 +32,12 @@ import {
   fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
-import type { RendererOptions, RenderTask } from "./render-worker"
+import {
+  addPageDataStats,
+  emptyPageDataStats,
+  type RendererOptions,
+  type RenderTask,
+} from "./render-worker"
 import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
 import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
@@ -80,6 +85,7 @@ import {
 import {
   guardText,
   pipelinedRenderStart,
+  pageDataText,
   pipelineParts,
   SegmentClock,
   type BuildSegment,
@@ -901,6 +907,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }
     }
     let status = ""
+    const pageDataStats = emptyPageDataStats()
     if (outdated.length) {
       markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
@@ -931,6 +938,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
             await dirs.ensure(outputDirs(tasks))
             const res = await pool.render(tasks)
             rendered += res.rendered
+            addPageDataStats(pageDataStats, res.pageData)
             renderProgress.tick(res.rendered)
             renderErrors = renderErrors.concat(res.errors)
             // (once: these tasks have their results)
@@ -948,7 +956,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       status = `${pool.size} ${pool.size === 1 ? "thread" : "workers"}`
     }
     renderProgress.setStatus(
-      `${status}${skippedHere ? `${status ? ", " : ""}${skippedHere} unchanged` : ""}`,
+      [status, skippedHere && `${skippedHere} unchanged`, pageDataText(pageDataStats)]
+        .filter(Boolean)
+        .join(", "),
     )
     renderProgress.end()
     timings.render = (parallel ? timings.render! : 0) + performance.now() - tRender

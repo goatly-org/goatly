@@ -3,6 +3,7 @@ import type { ActivityPart } from "../reporter"
 import { formatRate, type TimingSegment } from "../reporter-transports"
 import type { QueryWorkersTimings } from "./query-workers"
 import type { GuardStats, WorkSpan } from "./query-worker"
+import type { PageDataStats } from "./render-worker"
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
 const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 ? word : words}`
@@ -90,24 +91,21 @@ export class SegmentClock {
 
 /** garbage collection shows in a part's status from this share of the workers' busy time (and 1 s) */
 const NOTABLE_GC_SHARE = 0.1
-/** the CPU time shows when the workers were on a CPU for less than this share of their busy time */
-const LOW_CPU_SHARE = 0.6
 const NOTABLE_MS = 1000
 
 /**
- * "workers busy 481.633s in total", and where that time went when it was not the work itself:
- * V8's garbage collections (a large heap makes each one slow), or waiting – the threads' CPU time
- * is much less than their busy time when they wait: for a CPU (more workers than CPUs, a CPU
- * quota), for the disk, or for work done elsewhere (jobs in the main thread, a plugin's native
- * code or requests).
+ * "workers busy 481.633s in total, 190.214s of it on a CPU", and where else that time went when
+ * it was not the work itself: V8's garbage collections (a large heap makes each one slow). The CPU
+ * time (where it is measured per thread) is much less than the busy time when the threads wait:
+ * for a CPU (more workers than CPUs, a CPU quota), for the disk, or for work done elsewhere (jobs
+ * in the main thread, a plugin's native code or requests).
  */
 export function busyText(span: WorkSpan): string {
   const parts = [`workers busy ${seconds(span.ms)} in total`]
   const { gcMs = 0, cpuMs } = span
   if (gcMs >= NOTABLE_MS && gcMs >= NOTABLE_GC_SHARE * span.ms)
     parts.push(`${seconds(gcMs)} of it collecting garbage`)
-  if (cpuMs !== undefined && span.ms - cpuMs >= NOTABLE_MS && cpuMs < LOW_CPU_SHARE * span.ms)
-    parts.push(`${seconds(cpuMs)} of it on a CPU`)
+  if (cpuMs !== undefined && span.ms > 0) parts.push(`${seconds(cpuMs)} of it on a CPU`)
   return parts.join(", ")
 }
 
@@ -143,7 +141,10 @@ export function pipelinedRenderStart(t: QueryWorkersTimings): number | undefined
  * queries, waiting for the bundles (when the queries were done first) and building the HTML.
  * The first parts follow one another; HTML rendering starts as soon as the bundles exist, often
  * while queries still run, so its part (with its `offset`) overlaps the queries: its time is the
- * whole time it ran, and its status says how much of it was alongside the queries.
+ * whole time it ran, and its status says how much of it was alongside the queries. The page-data.json
+ * files are written between the pages, by the threads that render them: their part covers the same
+ * time as the HTML's, and the HTML's busy and CPU time are without them. Every part with work says
+ * the workers' busy time and their CPU time for it.
  */
 export function pipelineParts(o: {
   /** start of the step (ms since the epoch) */
@@ -206,10 +207,47 @@ export function pipelineParts(o: {
       rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
       alongside > 0 && `${seconds(alongside)} alongside the queries, ${seconds(after)} after them`,
-      rendering && busyText(render),
+      rendering && busyText(htmlSpan(render, o.timings.pageData)),
     ]
       .filter(Boolean)
       .join(", "),
   })
+  const pageData = o.timings.pageData
+  if (pageData?.files) {
+    // (written between the pages, by the threads that render them: in the same time)
+    parts.push({
+      text: "write page-data.json files",
+      elapsed: (o.end - renderStart) / 1000,
+      offset: (renderStart - o.start) / 1000,
+      status: [
+        plural(pageData.files, "file"),
+        pageData.background > 0 && `${pageData.background} in the background`,
+        busyText({ ms: pageData.ms, start: render.start, end: render.end, cpuMs: pageData.cpuMs }),
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })
+  }
   return parts
+}
+
+/** the HTML rendering's own time: the render span without writing the page-data.json files */
+function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
+  if (!pageData) return render
+  return {
+    ...render,
+    ms: Math.max(0, render.ms - pageData.ms),
+    cpuMs:
+      render.cpuMs === undefined ? undefined : Math.max(0, render.cpuMs - (pageData.cpuMs ?? 0)),
+  }
+}
+
+/**
+ * "page-data.json 3.210s (1.020s on a CPU)" for the status of the main thread's render step, empty
+ * when no file was written
+ */
+export function pageDataText(stats: PageDataStats): string {
+  if (!stats.files) return ""
+  const cpu = stats.cpuMs === undefined ? "" : ` (${seconds(stats.cpuMs)} on a CPU)`
+  return `page-data.json ${seconds(stats.ms)}${cpu}`
 }
