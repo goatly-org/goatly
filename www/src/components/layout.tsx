@@ -48,15 +48,16 @@ function useClimbProgress(enabled: boolean) {
   }, [enabled])
 }
 
-/** the head nod of assets/brand/motion/goatly-nod.svg */
+/** the head nod of assets/brand/motion/goatly-nod.svg, without its pause at the start */
 const NOD: Keyframe[] = [
-  { transform: "rotate(0deg)", offset: 0 },
-  { transform: "rotate(0deg)", offset: 0.2 },
-  { transform: "rotate(9deg)", offset: 0.4 },
-  { transform: "rotate(-2deg)", offset: 0.6 },
-  { transform: "rotate(7deg)", offset: 0.8 },
+  // the first swing starts fast, so the nod answers the click at once
+  { transform: "rotate(0deg)", offset: 0, easing: "ease-out" },
+  { transform: "rotate(9deg)", offset: 0.25, easing: "ease-in-out" },
+  { transform: "rotate(-2deg)", offset: 0.5, easing: "ease-in-out" },
+  { transform: "rotate(7deg)", offset: 0.75, easing: "ease-in-out" },
   { transform: "rotate(0deg)", offset: 1 },
 ]
+const NOD_MS = 960
 
 /** how long a tap on a touch screen keeps the hat up */
 const TAP_TIP_MS = 1600
@@ -69,13 +70,23 @@ function useGoatReactions() {
   useEffect(() => {
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     const timers = new Map<Element, number>()
-    const onClick = () => {
+    let lastPressNod = 0
+    const nod = () => {
       if (reduceMotion.matches) return
       for (const head of document.querySelectorAll(".goat-scene .head-nod")) {
-        head.animate(NOD, { duration: 1200, easing: "ease-in-out" })
+        head.animate(NOD, NOD_MS)
       }
     }
+    // mouse and pen: nod on press, not on release. Touch: on the tap (click), so that starting to
+    // scroll doesn't nod. Keyboard activation also fires click.
+    const onClick = () => {
+      if (performance.now() - lastPressNod > 500) nod()
+    }
     const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") {
+        lastPressNod = performance.now()
+        nod()
+      }
       if (event.pointerType === "mouse") return
       const goat = (event.target as Element | null)?.closest?.(".goat-tip")
       if (!goat) return

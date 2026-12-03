@@ -298,8 +298,8 @@
 }
 
 /*
- * Hat tip (assets/brand/motion/goatly-hat-tip.svg) on .goat-tip: the hat goes up while the pointer
- * is over the goat (or the header link has keyboard focus), stays up, and comes down with a little
+ * Hat tip (assets/brand/motion/goatly-hat-tip.svg) on .goat-tip: the hat goes up right away (without
+ * the file's short pause, so it reacts instantly) while the pointer is over the goat (or the header link has keyboard focus), stays up, and comes down with a little
  * overshoot when the pointer leaves. Transitions instead of keyframes, so leaving halfway lowers it
  * from where it is. On touch screens layout.tsx sets data-tipped for a moment after a tap.
  *
@@ -326,30 +326,30 @@
   .goat-tip[data-tipped] .hat-tip,
   a:focus-visible .goat-tip .hat-tip {
     transform: translate(-2px, -12px) rotate(-22deg);
-    transition: transform 0.45s ease-in-out 0.3s;
+    transition: transform 0.4s ease-out;
   }
   .goat-tip[data-tipped] .head-tip,
   a:focus-visible .goat-tip .head-tip {
     transform: rotate(-5deg);
-    transition: transform 0.45s ease-in-out 0.3s;
+    transition: transform 0.4s ease-out;
   }
   .goat-tip[data-tipped] .eye-wink,
   a:focus-visible .goat-tip .eye-wink {
-    animation: goatly-wink 0.48s ease-in-out 0.82s both;
+    animation: goatly-wink 0.48s ease-in-out 0.4s both;
   }
 
   /* only where hovering is real (a mouse or trackpad); a tap would leave :hover stuck */
   @media (hover: hover) {
     .goat-tip:hover .hat-tip {
       transform: translate(-2px, -12px) rotate(-22deg);
-      transition: transform 0.45s ease-in-out 0.3s;
+      transition: transform 0.4s ease-out;
     }
     .goat-tip:hover .head-tip {
       transform: rotate(-5deg);
-      transition: transform 0.45s ease-in-out 0.3s;
+      transition: transform 0.4s ease-out;
     }
     .goat-tip:hover .eye-wink {
-      animation: goatly-wink 0.48s ease-in-out 0.82s both;
+      animation: goatly-wink 0.48s ease-in-out 0.4s both;
     }
   }
 }
