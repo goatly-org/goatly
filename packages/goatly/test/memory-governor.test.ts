@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
   createMemoryGovernor,
+  mainRoomMb,
+  memoryReserveMb,
   MIN_BUDGET,
   type Decision,
   type GovernorInput,
@@ -153,13 +155,14 @@ describe("memory governor rules", () => {
     const h = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     const decide = (more: Partial<GovernorInput>, workers = ws) => {
       let any = false
-      for (let t = 0; t <= 10_000; t += 250) any ||= h.step(input(t, 9000, workers, more)).spawn
+      for (let t = 0; t <= 10_000; t += 250) any ||= h.step(input(t, 9000, workers, more)).spawn > 0
       return any
     }
     expect(decide({}, [worker(0), worker(1, { starting: true })])).toBe(false)
     const k = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     let few = false
-    for (let t = 0; t <= 10_000; t += 250) few ||= k.step(input(t, 9000, ws, { pending: 50 })).spawn
+    for (let t = 0; t <= 10_000; t += 250)
+      few ||= k.step(input(t, 9000, ws, { pending: 50 })).spawn > 0
     expect(few).toBe(false)
   })
 
@@ -270,7 +273,7 @@ describe("memory governor: taking more, and giving it back", () => {
         const at = input(t, 9000, ws)
         const level = "pressureLevel" in sample ? { pressureLevel: sample.pressureLevel } : {}
         const d = g.step({ ...at, sample: { ...at.sample, psiSomeUs: psi, ...level } })
-        expect(d.spawn).toBe(false)
+        expect(d.spawn).toBe(0)
         for (const id of d.retire) {
           ws.find((w) => w.id === id)!.retiring = true
           stops.set(id, t + 1000)
@@ -380,6 +383,8 @@ function simulate(options: {
   seconds: number
   maxWorkers?: number
   runtime?: "node" | "bun"
+  /** the need is measured from this second on (as once a worker ran a page of every query) */
+  sampledFrom?: number
   pages?: number
   reclaimable?: number
   reclaimBelow?: number
@@ -473,6 +478,7 @@ function simulate(options: {
       bundlesReady: t > 10,
       pending,
       queriedPerSec: 300 * ws.length,
+      sampled: options.sampledFrom !== undefined && t >= options.sampledFrom,
       workers: views,
     })
     decisions.push(d)
@@ -488,7 +494,7 @@ function simulate(options: {
       retires++
       events++
     }
-    if (d.spawn) {
+    for (let k = 0; k < d.spawn; k++) {
       ws.push({
         id: nextId++,
         heap: 150,
@@ -585,12 +591,12 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
   })
 
   it("takes the memory the OS frees only once the build asks for it", () => {
-    // (2.6 GB free of 16 GB: room for one worker; the OS frees up to 4 GB of the others' once
+    // (2.7 GB free of 16 GB: room for one worker; the OS frees up to 4 GB of the others' once
     // less than 1.3 GB is free – what is left free without asking is 2 × the reserve, 1 GB, plus
     // the main thread's room)
     const r = simulate({
       limit: 16384,
-      others: () => 13000,
+      others: () => 12850,
       reclaimable: 4000,
       reclaimBelow: 1300,
       seconds: 120,
@@ -617,6 +623,46 @@ describe("memory governor on a model of a shared 30 GB machine", () => {
     expect(Math.max(...r.counts)).toBeLessThanOrEqual(2)
     // (it doesn't keep trying: a few seconds of it, not minutes)
     expect(r.stalled / 4).toBeLessThan(30)
+  })
+
+  it("doesn't keep trying workers the system slows down for, also when a worker needs little", () => {
+    // (as above, with the need measured: 313 MB instead of the 512 MB estimated – more workers
+    // fit by the free memory, and the system thrashes with them)
+    const at = (seconds: number) =>
+      simulate({
+        limit: 16384,
+        others: () => 13000,
+        reclaimBelow: 1300,
+        thrash: true,
+        sampledFrom: 3,
+        seconds,
+      })
+    const r = at(900)
+    expect(r.oom).toBe(0)
+    expect(r.sheds).toBe(0)
+    // (the first workers, then one more try after 2, 4, 8 minutes: not one every minute or two)
+    expect(r.spawns).toBeLessThanOrEqual(7)
+    expect(r.spawns - at(300).spawns).toBeLessThanOrEqual(2)
+    expect(r.stalled / 4).toBeLessThan(45)
+  })
+
+  it("follows memory that comes and goes, noise and a quiet machine the same with a measured need", () => {
+    const quiet = simulate({ limit: 30000, others: () => 20000, seconds: 300, sampledFrom: 3 })
+    expect(quiet.sheds + quiet.retires).toBe(0)
+    expect(quiet.counts.at(-1)).toBe(5)
+    const walk = randomWalk(42, 400)
+    const noise = simulate({
+      limit: 30000,
+      others: (t) => 20000 + walk(t),
+      seconds: 300,
+      sampledFrom: 3,
+    })
+    expect(noise.oom).toBe(0)
+    expect(noise.sheds + noise.retires + noise.spawns).toBe(0)
+    const others = (t: number) => (Math.floor(t / 15) % 2 ? 23500 : 20500)
+    const waves = simulate({ limit: 30000, others, seconds: 600, sampledFrom: 3 })
+    expect(waves.oom).toBe(0)
+    expect(waves.spawns).toBeLessThanOrEqual(8)
   })
 
   it("gives way to a system that slows down for memory, and comes back after", () => {
@@ -653,5 +699,430 @@ describe("memory governor: what a worker needs", () => {
     }
     expect(run(0, 10, 60)).toBe(512)
     expect(run(10_000, 10, 600)).toBeGreaterThan(700)
+  })
+})
+
+// ---- engines: memory no budget frees, set aside before a worker starts ----------------------------
+
+describe("memory governor: what is left free on a small machine", () => {
+  it("leaves an eighth of the memory below 4 GB, 512–1536 MB above", () => {
+    expect([1000, 2000, 4096, 8192, 16384, 30000, 64000].map(memoryReserveMb)).toEqual([
+      125, 250, 512, 512, 512, 900, 1536,
+    ])
+    // the main thread's room: while Vite bundles, and afterwards
+    expect([1000, 2000, 4096, 16384].map((mb) => mainRoomMb(mb, false))).toEqual([
+      128, 250, 512, 512,
+    ])
+    expect([1000, 2000, 4096, 16384].map((mb) => mainRoomMb(mb, true))).toEqual([64, 125, 256, 256])
+  })
+
+  it("starts as many workers as fit by the estimate of what one takes", () => {
+    // (a small site: 173 MB for heap and engine, 301 MB in all)
+    const g = createMemoryGovernor({
+      runtime: "node",
+      maxWorkers: 3,
+      needMb: 173,
+      engineMb: 74,
+      workerMb: 301,
+    })
+    const count = (availMb: number, limitMb: number) =>
+      g.initialCount({ availMb, ownMb: 255, limitMb, ageMs: 0 })
+    // 2 GB: (1700 − 2 × 250 − 250) / 301
+    expect(count(1700, 2000)).toBe(3)
+    expect(count(1200, 1500)).toBe(2)
+    expect(count(922, 1200)).toBe(1)
+    expect(count(728, 1000)).toBe(1)
+    expect(count(400, 1000)).toBe(0)
+  })
+})
+
+describe("memory governor: engines", () => {
+  /** a site whose workers' engines hold 640 MB – estimated at 1300 MB before one ran */
+  const options = {
+    runtime: "node",
+    maxWorkers: 4,
+    needMb: 1500,
+    engineMb: 1300,
+    workerMb: 1628,
+  } as const
+  const loaded = (id: number, more: Partial<WorkerView> = {}) =>
+    worker(id, { heapMb: 100, liveMb: 100, engineMb: 640, answered: true, ...more })
+
+  it("needs the estimate until a worker ran a page of every template, then what was measured", () => {
+    const g = createMemoryGovernor(options)
+    g.step(input(0, 4000, [loaded(0)]))
+    expect(g.state?.needMb).toBe(1500)
+    // the largest engine and 1.25 × the live heaps
+    g.step(input(250, 4000, [loaded(0)], { sampled: true }))
+    expect(g.state?.needMb).toBe(640 + 125)
+    // (measured more than estimated: the estimate was too low)
+    const low = createMemoryGovernor({ ...options, needMb: 300, engineMb: 200 })
+    low.step(input(0, 4000, [loaded(0)]))
+    expect(low.state?.needMb).toBe(765)
+  })
+
+  it("starts the workers the start left out at once, as many as fit by what was measured", () => {
+    // by the estimate (1500 MB each) no second worker fits, however long memory stays free
+    const e = createMemoryGovernor(options)
+    let spawned = 0
+    for (let t = 0; t <= 20_000; t += 250) spawned += e.step(input(t, 3000, [loaded(0)])).spawn
+    expect(spawned).toBe(0)
+    // measured: 765 MB each, and 128 MB for each that starts. Pool: 4000 + 740 − 2 × 900 − 256 =
+    // 2684 – (2684 − 2 × 128) / 3 ≥ 765, a fourth would leave 575 MB each
+    const g = createMemoryGovernor(options)
+    const d = g.step(input(0, 4000, [loaded(0)], { sampled: true }))
+    expect(d.spawn).toBe(2)
+    expect(d.note).toBe("starting 2 workers")
+    // (they start: their memory is spoken for, no more start meanwhile)
+    const starting = [1, 2].map((id) => worker(id, { starting: true, heapMb: 0, liveMb: 0 }))
+    const next = g.step(input(250, 4000, [loaded(0), ...starting], { sampled: true }))
+    expect(next.spawn).toBe(0)
+  })
+
+  it("takes nothing for measured while the workers still start: they hold nothing yet", () => {
+    const g = createMemoryGovernor(options)
+    const starting = worker(0, { starting: true, heapMb: 0, liveMb: 0 })
+    const d = g.step(input(0, 9000, [starting], { sampled: true }))
+    expect(g.state?.needMb).toBe(1500)
+    expect(g.state?.measured).toBe(false)
+    expect(d.spawn).toBe(0)
+    // (a later run starts by the estimate, too)
+    expect(g.initialCount({ availMb: 9000, ownMb: 2000, limitMb: 30000, ageMs: 0 })).toBe(
+      Math.floor((9000 - 1800 - 512) / 1628),
+    )
+  })
+
+  it("stops a worker when the types the engines load right now won't fit, before the memory is gone", () => {
+    // 2 GB free and a reserve of 900 MB: fine as long as the engines stay as they are
+    const g = createMemoryGovernor(options)
+    const ws = [0, 1, 2].map((id) =>
+      worker(id, { heapMb: 100, liveMb: 100, engineMb: 200, answered: false, unit: "query" }),
+    )
+    expect(g.step(input(0, 2000, ws)).zone).toBe("green")
+    // two of them load a type that will take 600 MB more each: 800 MB would be left
+    const loading = ws.map((w, i) => (i ? { ...w, aheadMb: 600 } : w))
+    const d = g.step(input(250, 2000, loading))
+    expect(d.zone).toBe("red")
+    // (one of those that load – stopping it saves the most –, and that is no try of its pages)
+    expect([1, 2]).toContain(d.shed?.id)
+    expect(d.shed?.own).toBe(false)
+    // (the reason, for the warning: memory is still free – the loads will take 1200 MB of it)
+    expect(d.shed?.loadingMb).toBe(1200)
+    // with one load left 1400 MB stay free: no further stop
+    const rest = loading.filter((w) => w.id !== d.shed!.id)
+    const next = g.step(input(500, 2000, rest))
+    expect(next.zone).toBe("green")
+    expect(next.shed).toBeUndefined()
+    // memory that is gone without any load: no such reason
+    const g2 = createMemoryGovernor(options)
+    g2.step(input(0, 2000, ws))
+    const low = g2.step(input(250, 300, loading))
+    expect(low.zone).toBe("red")
+    expect(low.shed).toBeDefined()
+    expect(low.shed?.loadingMb).toBeUndefined()
+  })
+
+  it("runs no more workers than were left when one had to stop soon after a start – for a while", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    const ws = (n: number) =>
+      Array.from({ length: n }, (_, id) => worker(id, { answered: true, unit: "query" }))
+    const run = (from: number, to: number, n: number, availMb = 9000, more = {}) => {
+      let first: number | undefined
+      for (let t = from; t <= to && first === undefined; t += 250)
+        if (g.step(input(t, availMb, ws(n), { sampled: true, ...more })).spawn) first = t
+      return first
+    }
+    // a third worker starts; 10 s later the system slows down for memory: one retires
+    expect(run(0, 10_000, 2)).toBeDefined()
+    const psi = (t: number) => ({
+      availMb: 9000,
+      ownMb: 2000,
+      limitMb: 30000,
+      ageMs: 0,
+      psiSomeUs: t,
+    })
+    let retired = 0
+    for (let t = 10_000; t <= 20_000 && !retired; t += 250)
+      retired = g.step(input(t, 9000, ws(3), { sample: psi((t - 10_000) * 500) })).retire.length
+    expect(retired).toBe(1)
+    // memory is free again, as it was before that start: no third worker for two minutes
+    const again = run(20_250, 400_000, 2)
+    expect(again).toBeGreaterThanOrEqual(20_000 + 120_000 - 10_000)
+    // … unless other processes free what a worker takes: then at once (after the cooldown)
+    const g2 = createMemoryGovernor({ runtime: "node", maxWorkers: 4, needMb: 512 })
+    const step2 = (t: number, n: number, availMb: number, sample?: GovernorSample) =>
+      g2.step(input(t, availMb, ws(n), { sampled: true, ...(sample ? { sample } : {}) }))
+    let t = 0
+    for (; t <= 10_000 && !step2(t, 2, 9000).spawn; t += 250);
+    for (let k = 0, r = 0; k < 40 && !r; k++, t += 250)
+      r = step2(t, 3, 9000, psi(k * 125_000)).retire.length
+    let freed: number | undefined
+    for (const end = t + 100_000; t <= end && freed === undefined; t += 250)
+      if (step2(t, 2, 12_000).spawn) freed = t
+    expect(freed).toBeLessThan(20_000 + 60_000)
+  })
+
+  it("starts one at a time again, after a wait, once a worker had to stop for memory", () => {
+    const g = createMemoryGovernor(options)
+    const ws = [loaded(0, { unit: "query" }), loaded(1, { unit: "query" })]
+    // red: one is stopped
+    expect(g.step(input(0, 600, ws, { sampled: true })).shed).toBeDefined()
+    let first: number | undefined
+    for (let t = 250; t <= 120_000 && first === undefined; t += 250) {
+      const d = g.step(input(t, 9000, [loaded(0)], { sampled: true }))
+      if (d.spawn) {
+        expect(d.spawn).toBe(1)
+        first = t
+      }
+    }
+    // (the cooldown after a stop: 60 s)
+    expect(first).toBeGreaterThanOrEqual(60_000)
+  })
+
+  it("keeps the largest engine it saw as what a worker needs, also when that worker is gone", () => {
+    const g = createMemoryGovernor(options)
+    g.step(input(0, 4000, [loaded(0), loaded(1, { engineMb: 0 })], { sampled: true }))
+    expect(g.state?.needMb).toBe(765)
+    g.step(
+      input(250, 4000, [loaded(1, { engineMb: 0, heapMb: 60, liveMb: 60 })], { sampled: true }),
+    )
+    // (640 MB of engine, 1.25 × its smoothed live heap of 90 MB)
+    expect(g.state?.needMb).toBeCloseTo(640 + 1.25 * 90, 5)
+    expect(g.state?.engineMb).toBe(640)
+  })
+
+  it("sizes heap budgets by the pool less the engines – loaded, or still to load", () => {
+    const g = createMemoryGovernor(options)
+    const ws = [loaded(0), loaded(1)]
+    // pool: 3000 + 2 × 740 − 2 × 900 − 256 = 2424, engines 2 × 640 → 572 each → 512
+    const d = g.step(input(0, 3000, ws, { sampled: true }))
+    expect(g.state?.enginesMb).toBe(1280)
+    expect([...d.budgets.values()]).toEqual([512, 512])
+    // a worker that has not loaded its nodes yet will: the same budgets
+    const h = createMemoryGovernor(options)
+    const fresh = worker(1, { heapMb: 60, liveMb: 60, engineMb: 0, answered: false })
+    // (the pool is 680 MB smaller, the engines are the same: (1744 − 1280) / 2 → 256, the least)
+    const e = h.step(input(0, 3000, [loaded(0), fresh], { sampled: true }))
+    expect(h.state?.enginesMb).toBe(1280)
+    expect([...e.budgets.values()]).toEqual([MIN_BUDGET, MIN_BUDGET])
+    // before anything was measured the estimate is set aside
+    const k = createMemoryGovernor(options)
+    k.step(input(0, 9000, [fresh]))
+    expect(k.state?.enginesMb).toBe(1300)
+  })
+
+  it("stops a worker that answered no query batch yet first: it holds no page", () => {
+    const g = createMemoryGovernor(options)
+    const ws = [
+      loaded(0, { unit: "query", bufferedMb: 40 }),
+      worker(1, { heapMb: 60, liveMb: 60, engineMb: 200, answered: false, unit: "query" }),
+    ]
+    const d = g.step(input(0, 600, ws, { sampled: true }))
+    expect(d.zone).toBe("red")
+    expect(d.shed).toEqual({ id: 1, own: false })
+    // none left that holds nothing: the largest – its engine counts
+    const h = createMemoryGovernor(options)
+    const both = [loaded(0, { unit: "query", heapMb: 400 }), loaded(1, { unit: "query" })]
+    expect(h.step(input(0, 600, both, { sampled: true })).shed?.id).toBe(0)
+  })
+
+  it("doesn't count an engine's growth as a try of the pages", () => {
+    const g = createMemoryGovernor(options)
+    // (its engine loaded 2.6 GB since the batch was sent, its heap grew by 100 MB)
+    const ws = [
+      worker(0, {
+        heapMb: 500,
+        engineMb: 2600,
+        budgetMb: 512,
+        unit: "query",
+        unitHeapMb: 400,
+        unitBudgetMb: 1024,
+        answered: true,
+      }),
+      loaded(1),
+    ]
+    expect(g.step(input(0, 600, ws, { sampled: true })).shed).toEqual({ id: 0, own: false })
+  })
+
+  it("starts a later run by what the workers of the first one needed", () => {
+    const g = createMemoryGovernor(options)
+    const sample = { availMb: 6000, ownMb: 600, limitMb: 30000, ageMs: 0 }
+    // by the estimate: (6000 − 2 × 900 − 256) / 1628
+    expect(g.initialCount(sample, true)).toBe(2)
+    g.step(input(0, 4000, [loaded(0)], { sampled: true }))
+    // measured: 765 MB and 128 MB beside
+    expect(g.initialCount(sample, true)).toBe(4)
+    // (their heap budgets: a share of the room – 6000 − 2 × 900 − 256 – less the engine)
+    expect(g.initialBudget(sample, 4, 3600, true)).toBe(320)
+    expect(g.initialBudget(sample, 2, 3600, true)).toBe(1280)
+  })
+})
+
+// ---- a model of a container whose workers load their nodes ----------------------------------------
+
+/**
+ * Simulates a build in a container of `limit` MB: the main thread takes `main` MB (130 MB more
+ * while it bundles, from the first second to the sixth); a worker is ready 0.5 s after it started and takes 110 MB then,
+ * `heap` MB once it works, and loads `engine` MB of nodes in `loadS` seconds with its first batch –
+ * published as it loads. The first worker runs the pilot batch. A retiring worker drops its engine
+ * and stops a second later. Returns what happened.
+ */
+function simulateEngines(o: {
+  limit: number
+  plan: { needMb: number; engineMb: number; workerMb: number }
+  engine: number
+  heap: number
+  main?: number
+  loadS?: number
+  seconds?: number
+}) {
+  const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, ...o.plan })
+  const loadS = o.loadS ?? 2
+  interface W {
+    id: number
+    startsAt: number
+    loaded: number
+    retiring: boolean
+    stopsAt?: number
+  }
+  let ws: W[] = []
+  let nextId = 0
+  const mainAt = (t: number) => (o.main ?? 255) + (t >= 1 && t < 6 ? 130 : 0)
+  const ready = (w: W, t: number) => t >= w.startsAt + 0.5
+  const heapOf = (w: W, t: number) => (ready(w, t) ? o.heap : 0)
+  const own = (t: number) =>
+    mainAt(t) + ws.reduce((n, w) => n + (ready(w, t) ? 110 + heapOf(w, t) + w.loaded : 40), 0)
+  const sample = (t: number) => ({
+    availMb: Math.max(0, o.limit - own(t)),
+    ownMb: own(t),
+    limitMb: o.limit,
+    ageMs: 0,
+  })
+  const n0 = Math.max(1, g.initialCount(sample(0)))
+  for (let i = 0; i < n0; i++) ws.push({ id: nextId++, startsAt: 0, loaded: 0, retiring: false })
+  const pilot = ws[0]!
+  let minAvail = Infinity
+  let sheds = 0
+  let retires = 0
+  let spawns = 0
+  const counts: number[] = []
+  for (let ms = 0; ms <= (o.seconds ?? 40) * 1000; ms += 250) {
+    const t = ms / 1000
+    for (const w of ws) {
+      if (w.retiring) {
+        w.loaded = 0
+        w.stopsAt ??= t + 1
+      } else if (ready(w, t)) w.loaded = Math.min(o.engine, w.loaded + (o.engine / loadS) * 0.25)
+    }
+    ws = ws.filter((w) => w.stopsAt === undefined || t < w.stopsAt)
+    minAvail = Math.min(minAvail, o.limit - own(t))
+    const d = g.step({
+      t: ms,
+      sample: sample(t),
+      bundlesReady: t >= 6,
+      pending: 1e6,
+      queriedPerSec: 300 * ws.length,
+      sampled: pilot.loaded >= o.engine,
+      workers: ws.map((w) => ({
+        id: w.id,
+        starting: !ready(w, t),
+        retiring: w.retiring,
+        heapMb: heapOf(w, t),
+        engineMb: w.loaded,
+        // (told every 2000 nodes: known as soon as the load is under way)
+        aheadMb: w.loaded > 0 ? o.engine - w.loaded : 0,
+        liveMb: heapOf(w, t),
+        answered: w.loaded >= o.engine,
+        bufferedMb: 0,
+        budgetMb: 256,
+        capMb: 3600,
+        unit: "query" as const,
+        finalAttempt: false,
+      })),
+    })
+    if (d.shed) {
+      ws = ws.filter((w) => w.id !== d.shed!.id)
+      sheds++
+    }
+    for (const id of d.retire) {
+      const w = ws.find((x) => x.id === id)
+      if (w) w.retiring = true
+      retires++
+    }
+    for (let k = 0; k < d.spawn; k++) {
+      ws.push({ id: nextId++, startsAt: t, loaded: 0, retiring: false })
+      spawns++
+    }
+    counts.push(ws.filter((w) => !w.retiring).length)
+  }
+  return { n0, counts, final: counts.at(-1)!, minAvail, sheds, retires, spawns }
+}
+
+describe("memory governor on a model of a container whose workers load their nodes", () => {
+  // (what planQueryWorkers estimates for these sites, see utils.test.ts)
+  const small = { plan: { needMb: 173, engineMb: 74, workerMb: 301 }, engine: 70, heap: 50 }
+  const large = {
+    plan: { needMb: 1149, engineMb: 953, workerMb: 1277 },
+    engine: 642,
+    heap: 100,
+    main: 700,
+  }
+
+  it("runs a small site with several workers in a small container", () => {
+    const at = (limit: number) => simulateEngines({ ...small, limit, loadS: 0.5 })
+    expect(at(2000)).toMatchObject({ n0: 3, final: 3, sheds: 0, retires: 0 })
+    expect(at(1500)).toMatchObject({ n0: 2, final: 3, sheds: 0, retires: 0 })
+    expect(at(1200)).toMatchObject({ n0: 1, sheds: 0, retires: 0 })
+    expect(at(1200).final).toBeGreaterThanOrEqual(2)
+    expect(at(1000)).toMatchObject({ n0: 1, final: 2, sheds: 0, retires: 0 })
+    for (const limit of [2000, 1500, 1200, 1000])
+      expect(at(limit).minAvail).toBeGreaterThan(memoryReserveMb(limit))
+  })
+
+  it("starts only as many workers as the nodes they load fit, and stops none", () => {
+    const at = (limit: number) => simulateEngines({ ...large, limit })
+    expect(at(16000)).toMatchObject({ n0: 3, final: 3, spawns: 0 })
+    expect(at(6500)).toMatchObject({ n0: 3, final: 3, spawns: 0 })
+    // one first, the others once it is known what one needs
+    expect(at(4500)).toMatchObject({ n0: 1, final: 3 })
+    expect(at(3500)).toMatchObject({ n0: 1, final: 2 })
+    expect(at(2500)).toMatchObject({ n0: 1, final: 1, spawns: 0 })
+    for (const limit of [16000, 6500, 4500, 3500, 2500]) {
+      const r = at(limit)
+      expect([r.sheds, r.retires]).toEqual([0, 0])
+      expect(r.minAvail).toBeGreaterThan(memoryReserveMb(limit))
+    }
+  })
+
+  it("holds when the estimate was far too low: the nodes are larger than any node measured", () => {
+    // (estimated 301 MB a worker, each loads 900 MB. Three start in 5.2 GB, and stay; in 4.5 GB
+    // they fit, but leave too little free: one retires, none is stopped)
+    const low = { plan: small.plan, engine: 900, heap: 100 }
+    expect(simulateEngines({ ...low, limit: 5200 })).toMatchObject({
+      n0: 3,
+      final: 3,
+      sheds: 0,
+      retires: 0,
+    })
+    expect(simulateEngines({ ...low, limit: 4500 })).toMatchObject({
+      n0: 3,
+      final: 2,
+      sheds: 0,
+      retires: 1,
+    })
+    // in 3 GB and in 2 GB they don't fit: workers are stopped as soon as their engines tell what
+    // their loads will take – before the memory is gone, also when they load at 900 MB/s each
+    // (measured: about 300 MB/s; three that take all there is within one tick can't be stopped)
+    for (const limit of [3000, 2000])
+      for (const loadS of [4, 2, 1]) {
+        const tight = simulateEngines({ ...low, limit, loadS })
+        expect(tight.n0, `${limit} MB, ${loadS} s`).toBe(3)
+        expect(tight.sheds, `${limit} MB, ${loadS} s`).toBeGreaterThan(0)
+        expect(tight.final, `${limit} MB, ${loadS} s`).toBeGreaterThanOrEqual(1)
+        // (the reserve stays free, less what one tick of loading takes)
+        expect(tight.minAvail, `${limit} MB, ${loadS} s`).toBeGreaterThan(
+          memoryReserveMb(limit) / 2,
+        )
+      }
   })
 })

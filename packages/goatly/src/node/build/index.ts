@@ -60,7 +60,7 @@ import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { releaseEngine } from "../engine"
+import { engineMemory, releaseEngine } from "../engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
@@ -419,6 +419,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     )
     wantParallel = false
   }
+  // (what this thread's engine held for createPages: a measurement of what a worker's will)
+  const mainEngine = engineMemory()
   // (query workers build their own: not kept here meanwhile, nor counted against them – nor what
   // sourcing and createPages left here: decoded nodes and plugin cache values, read again if needed)
   if (wantParallel) {
@@ -430,12 +432,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     // the free memory)
     if (engineBytes >= 64 << 20) collectGarbage()
   }
-  // every query worker rebuilds the data layer: only start as many as fit into memory
+  // every query worker loads the nodes its queries read (or rebuilds the data layer): only start
+  // as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
+    nodes: ds.countNodes(),
+    engine: { memoryMb: mainEngine.memory / 1048576, nodes: mainEngine.nodes },
   })
+  /** the fewest workers worth starting: one, when it needs less than the main thread would */
+  const fewestWorkers = ds.sharedAcrossThreads ? 1 : 2
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
   const adaptive =
@@ -448,16 +455,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   if (adaptive) reporter.verbose(adaptive.startText)
   if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
-      `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
-        workerPlan.count >= 2 ? workerPlan.count : "the main thread"
+      // (a fixed pool stays with the estimate: nothing measures what its workers take)
+      `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each, estimated from the site's nodes) – using ${
+        workerPlan.count >= fewestWorkers ? workerPlan.count : "the main thread"
       }.${
         ds.sharedAcrossThreads
-          ? ""
+          ? " Without GOATLY_WORKERS their number follows what they take."
           : " A datastore shared between threads (the default logfile store or SQLite) needs less memory."
       }`,
     )
   }
-  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : 2)
+  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : fewestWorkers)
   if (wantParallel && !parallel) adaptive?.close()
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }

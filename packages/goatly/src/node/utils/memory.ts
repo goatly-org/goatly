@@ -2,6 +2,7 @@ import os from "node:os"
 import { constants, performance, PerformanceObserver, type PerformanceEntry } from "node:perf_hooks"
 import v8 from "node:v8"
 import vm from "node:vm"
+import { mainRoomMb, memoryReserveMb, WORKER_BASE_MB } from "../build/memory-governor"
 import { sampleMemoryOnce } from "./memory-signals"
 
 export { parseVmStatAvailableMb } from "./memory-signals"
@@ -289,42 +290,141 @@ export function outOfMemoryHint(heap: WorkerHeap, triedMb = heap.limitMb ?? 0): 
 }
 
 export interface QueryWorkerPlan {
-  /** query workers that fit into memory (0 or 1: run queries in the main thread) */
+  /**
+   * query workers that fit into memory by the estimate (0: run queries in the main thread – with a
+   * datastore shared between threads at least 1)
+   */
   count: number
-  /** estimated memory of one query worker (MB) whose page queries run in JS */
+  /** estimated memory of one query worker (MB), all of it */
   perWorkerMb: number
+  /** of that: what its heap and its engine need (MB) */
+  needMb: number
+  /** of that: its engine (MB) */
+  engineMb: number
   /** heap limits of the workers */
   heap: WorkerHeap
 }
 
+/** what a node takes in a worker's engine (KB) when nothing was measured: about 20 short fields */
+const ENGINE_NODE_KB = 1.5
+/** a worker's heap (MB) with a datastore shared between threads, and its index per 4096 nodes */
+const SHARED_HEAP_MB = 96
+
 /**
- * How many query workers fit into the available memory. Every worker rebuilds the data layer –
- * about as large as the main thread's heap after bootstrap – unless the datastore is shared
- * between threads (`lazy` stores read nodes on demand).
+ * How many query workers fit into the available memory, by an estimate of what one takes:
+ *
+ * - **Its engine** holds every node of the types its queries filter or sort (decoded: not their
+ *   size on disk). The main thread's engine did that for createPages: `engine` is what it held
+ *   then, a measurement of this site's nodes. A worker's queries may read the other nodes too:
+ *   1.5 KB each. Half as much again for the indexes and views of its queries.
+ * - **Its heap**: with a datastore shared between threads (`lazy` stores read nodes on demand) the
+ *   store's index and what plugins keep – without `nodes` 512 MB for both. Else every worker
+ *   rebuilds the data layer, about as large as the main thread's heap after bootstrap.
+ * - WORKER_BASE_MB beside (its isolate, its code, its render bundle).
+ *
+ * The estimate decides how many workers start. The adaptive pool measures what a worker needs
+ * once one ran (see memory-governor.ts) and starts the others by that; a fixed pool stays with
+ * the plan.
  */
 export function planQueryWorkers(
   options: HeapInputs & {
     wanted: number
     heapUsedMb: number
     sharedDatastore: boolean
+    /** nodes in the datastore */
+    nodes?: number
+    /** the main thread's engine before it was dropped: its memory (MB) and the nodes it held */
+    engine?: { memoryMb: number; nodes: number }
+    /** the machine's memory (MB), or its container's (default: as sampleMemoryOnce() reads it) */
+    limitMb?: number
   },
 ): QueryWorkerPlan {
-  const perWorkerMb = options.sharedDatastore
-    ? 512
-    : Math.max(512, Math.ceil(options.heapUsedMb * 1.25 + 256))
-  const availableMb = options.availableMb ?? availableMemoryMb()
-  const fit = Math.max(0, Math.floor((availableMb - MAIN_RESERVE_MB) / perWorkerMb))
-  const count = Math.min(options.wanted, fit)
+  const { nodes } = options
+  const held = options.engine ?? { memoryMb: 0, nodes: 0 }
+  const engineMb =
+    nodes === undefined
+      ? 0
+      : Math.ceil(1.5 * (held.memoryMb + (Math.max(0, nodes - held.nodes) * ENGINE_NODE_KB) / 1024))
+  const heapMb = !options.sharedDatastore
+    ? Math.max(512, Math.ceil(options.heapUsedMb * 1.25 + 256))
+    : nodes === undefined
+      ? 512
+      : SHARED_HEAP_MB + Math.ceil(nodes / 4096)
+  const needMb = heapMb + engineMb
+  const perWorkerMb = needMb + WORKER_BASE_MB
+  const sample =
+    options.availableMb === undefined || options.limitMb === undefined
+      ? sampleMemoryOnce()
+      : undefined
+  const availableMb = options.availableMb ?? Math.max(0, Math.floor(sample!.availMb))
+  // (left free: the reserve twice and the main thread's room, as the adaptive pool starts with –
+  // at most what a fixed pool always left)
+  const limitMb = options.limitMb ?? sample!.limitMb
+  const leave = Math.min(MAIN_RESERVE_MB, 2 * memoryReserveMb(limitMb) + mainRoomMb(limitMb, false))
+  const fit = Math.max(0, Math.floor((availableMb - leave) / perWorkerMb))
+  // (a worker renders as it goes: with little memory it needs less than the main thread, which
+  // holds every result until it renders)
+  const count = Math.max(options.sharedDatastore ? 1 : 0, Math.min(options.wanted, fit))
   return {
     count,
     perWorkerMb,
+    needMb,
+    engineMb,
     heap: planWorkerHeap({
       ...options,
-      availableMb,
+      // (the heaps share what the engines leave: no heap limit or budget gives an engine's memory
+      // back, see memory-governor.ts)
+      availableMb: Math.max(0, availableMb - count * engineMb),
       workers: count,
-      // workers that copy the data layer: room for 1.5× their estimate
-      minMb: options.sharedDatastore ? 0 : Math.ceil(perWorkerMb * 1.5),
+      // workers that copy the data layer: room for 1.5× the estimate of their heap
+      minMb: options.sharedDatastore ? 0 : Math.ceil(heapMb * 1.5),
     }),
+  }
+}
+
+/** an engine's memory grows by a sixteenth of its size at a time, at least by this (its allocator) */
+const ENGINE_GROWTH_MIN = MB
+/** where an engine's memory ends (wasm32) */
+const ENGINE_MEMORY_END = 4096 * MB
+
+/**
+ * What an engine's load of a type will still take (bytes): by what the `read` of its `total` nodes
+ * took so far – the engine's memory was `before` bytes when the load began and is `now`. A lower
+ * bound: the memory grows in steps (ENGINE_GROWTH_MIN), and the last one may be all free. Counted,
+ * the first step of an engine that holds 600 MB already – 40 MB after 2000 of 300,000 nodes – would
+ * be 6 GB to come.
+ */
+export function engineLoadAheadBytes(load: {
+  before: number
+  now: number
+  read: number
+  total: number
+}): number {
+  const { before, now, read, total } = load
+  if (read <= 0 || total <= read) return 0
+  // (the last step: a sixteenth of the size before it – a seventeenth of the size now)
+  const took = now - before - Math.max(ENGINE_GROWTH_MIN, now / 17)
+  return took > 0 ? (took / read) * (total - read) : 0
+}
+
+/**
+ * When a query worker drops its engine for its size (see ENGINE_MAX_MB in query-worker.ts): from
+ * `maxBytes` on, checked after every batch. Right after a drop the engine holds what one batch
+ * reads. When that alone is as much, dropping it again would only load it again: then from half
+ * of what is left to the end of its memory on.
+ *
+ * Returns the check: `size` is the engine's memory now, `drop` drops it (false: it could not).
+ */
+export function createEngineSizeGuard(
+  maxBytes: number,
+  endBytes = ENGINE_MEMORY_END,
+): (size: number, drop: () => boolean) => boolean {
+  let mark = maxBytes
+  let dropped = false
+  return (size, drop) => {
+    if (dropped) mark = Math.max(maxBytes, (size + endBytes) / 2)
+    dropped = size >= mark && drop()
+    return dropped
   }
 }
 
@@ -370,16 +470,18 @@ export function configureBuildHeap() {
  * live objects after `Bun.gc(true)`, see collectGarbage), like V8's used heap. (Not
  * `v8.getHeapStatistics()`: on Bun it walks the whole heap, tens of milliseconds per million
  * objects, and its limit is 10× the process's peak memory.)
+ * `wasmBytes`: the size of a WebAssembly memory of this thread that is no part of its heap (the
+ * engine's, which the pool counts beside): Bun counts it in `heapUsed`, see bunHeapBytes.
  */
 export function heapRatio(
   budgetMb?: number,
   runtime: Runtime = RUNTIME,
   usage: () => { heapUsed: number; heapTotal: number } = () => process.memoryUsage(),
+  wasmBytes = 0,
 ): number {
   if (runtime === "bun") {
     if (!budgetMb) return 0
-    const { heapUsed, heapTotal } = usage()
-    return Math.max(heapUsed, heapTotal) / (budgetMb * MB)
+    return bunHeapBytes(usage(), wasmBytes) / (budgetMb * MB)
   }
   const heap = v8.getHeapStatistics()
   // (a budget below the limit: the worker's share of the free memory, see WorkerHeap)
@@ -389,14 +491,25 @@ export function heapRatio(
 }
 
 /**
- * The heap (MB) this thread uses: V8's used heap; Bun: the larger of `heapUsed` and `heapTotal`
- * (see heapRatio)
+ * Bun's heap in use (bytes), see heapRatio. JavaScriptCore counts a WebAssembly memory in
+ * `heapUsed` – twice once its buffer was read, as of its last collection (measured, Bun 1.4: a
+ * memory of 500 MB reads as 1,018 MB of heap; V8 counts none of it). `wasmBytes` of such memory
+ * are taken out – never below `heapTotal`, the heap's own blocks, which hold none of it (a memory
+ * that grew since the last collection is not all in `heapUsed` yet).
  */
-export function heapUsedMb(runtime: Runtime = RUNTIME): number {
-  if (runtime === "bun") {
-    const { heapUsed, heapTotal } = process.memoryUsage()
-    return Math.max(heapUsed, heapTotal) / MB
-  }
+export function bunHeapBytes(
+  usage: { heapUsed: number; heapTotal: number },
+  wasmBytes = 0,
+): number {
+  return Math.max(usage.heapTotal, usage.heapUsed - 2 * wasmBytes)
+}
+
+/**
+ * The heap (MB) this thread uses: V8's used heap; Bun: the larger of `heapUsed` and `heapTotal`
+ * (see heapRatio; `wasmBytes`: see there)
+ */
+export function heapUsedMb(runtime: Runtime = RUNTIME, wasmBytes = 0): number {
+  if (runtime === "bun") return bunHeapBytes(process.memoryUsage(), wasmBytes) / MB
   return v8.getHeapStatistics().used_heap_size / MB
 }
 
@@ -499,11 +612,36 @@ function createLimitGuard(o: { ratio(): number; release(): void; gc(full: boolea
   }
 }
 
+/** which of createHeapGuard's rules a release is for */
+export type ReleaseRule = "limit" | "budget" | "always"
+
 /**
- * Drops what a query worker only keeps for reuse (`release`: query engine caches, plugin cache
- * entries, decoded nodes) when live data fills its heap, then collects garbage. Called between
- * batches (nothing in flight). Those caches are bounded by entries, not bytes: large nodes or many
- * views of a large type could otherwise run a worker out of memory.
+ * JS values held for the engine (see Engine.handleCount) from which dropping the engine frees
+ * heap worth the nodes it has to load again – where the heap itself is about to run out
+ */
+const ENGINE_HANDLES = 1000
+
+/**
+ * Whether a query worker drops its engine with a release of its heap guard: only where the heap
+ * itself runs out ("limit" – on Node: Bun's is a budget, which fails nothing) and a good part of
+ * the heap is the engine's, the JS values it holds for nodes it can't keep as plain data
+ * (`handles`); its instance goes with them. Never for a budget: the engine's nodes are not in the
+ * heap, and the next query would load them again.
+ */
+export function releaseDropsEngine(
+  rule: ReleaseRule,
+  handles: number,
+  runtime: Runtime = RUNTIME,
+): boolean {
+  return rule === "always" || (rule === "limit" && runtime !== "bun" && handles >= ENGINE_HANDLES)
+}
+
+/**
+ * Drops what a query worker only keeps for reuse (`release`: plugin cache entries, decoded
+ * nodes) when live data fills its heap, then collects garbage. Called between
+ * batches (nothing in flight). Those caches are bounded by entries, not bytes: large nodes could
+ * otherwise run a worker out of memory. (The engine's memory is not the heap's: the pool counts
+ * it, see memory-governor.ts.)
  *
  * `ratio` measures the heap against the worker's budget (heapRatio), `ceiling` tells its heap limit
  * as a multiple of that. Two rules apply:
@@ -533,7 +671,11 @@ function createLimitGuard(o: { ratio(): number; release(): void; gc(full: boolea
  * (GOATLY_HEAP_GUARD=off|always: internal, for tests)
  */
 export function createHeapGuard(options: {
-  release(): void
+  /**
+   * `rule`: what the release is for – "limit": the heap itself is about to run out (also a budget
+   * that is the limit, and Bun's), "budget": a budget below the limit, "always": the test mode
+   */
+  release(rule: ReleaseRule): void
   ratio?: () => number
   /** `full`: a memory-reducing GC (after a release), else a plain major GC */
   gc?: (full: boolean) => void
@@ -582,8 +724,8 @@ export function createHeapGuard(options: {
     forcedMs += now() - start
     checks++
   }
-  const release = () => {
-    options.release()
+  const release = (rule: ReleaseRule) => {
+    options.release(rule)
     releases++
   }
   /**
@@ -591,7 +733,11 @@ export function createHeapGuard(options: {
    * the budget), or against a budget that is the limit (1)
    */
   let limitScale = 1
-  const limit = createLimitGuard({ ratio: () => ratio() / limitScale, release, gc: collect })
+  const limit = createLimitGuard({
+    ratio: () => ratio() / limitScale,
+    release: () => release("limit"),
+    gc: collect,
+  })
   /** how far a budget that is the limit was lowered since the limit's rule last looked */
   let lowered = 1
   /** the release lasted: the heap stayed below what it was */
@@ -653,7 +799,7 @@ export function createHeapGuard(options: {
       if (mode === "off") return
       since++
       if (mode === "always") {
-        release()
+        release("always")
         collect(true)
         return
       }
@@ -699,7 +845,7 @@ export function createHeapGuard(options: {
       learn(used, true)
       // garbage, or live data the worker showed it needs: the caches stay
       if (used < releaseAt() || since < spacing) return
-      release()
+      release("budget")
       collect(true)
       const after = ratio()
       if (used - after < FUTILE_RELEASE) {

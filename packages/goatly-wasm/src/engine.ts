@@ -1039,8 +1039,21 @@ export class Engine {
     return { allocated: this.x.goatly_memory(), memory: this.x.memory.buffer.byteLength }
   }
 
+  /** the size (bytes) of its memory – may be read while a call is in progress, unlike memory() */
+  get memorySize(): number {
+    return this.broken ? 0 : this.x.memory.buffer.byteLength
+  }
+
   nodeCount(): number {
     return this.broken ? 0 : this.x.goatly_node_count()
+  }
+
+  /**
+   * JS values it holds for the engine (nodes and resolver results it can't keep as plain data: a
+   * Map, a RegExp, a cycle): what of the engine is in the JS heap
+   */
+  get handleCount(): number {
+    return this.handles.size
   }
 
   /** whether an execution or call is in progress (the host must not call the engine then) */

@@ -115,12 +115,14 @@ export type QueryError = { pagePath: string; message: string }
  * messages main → worker. The main thread sends one at a time and waits for its reply (same `id`):
  * it always knows which pages a worker holds – e.g. to build them again when the worker died.
  * - query: run the queries of these pages; render them when the renderer is set up, else buffer them
+ *   (`release`: the worker gets no more queries – it drops its engine, whose memory is back at once
+ *   instead of when the worker stops)
  * - render: set up the renderer (the bundles exist)
  * - flush: render these buffered pages
  * - finish: save the caches
  */
 export type ToWorker =
-  | { type: "query"; id: number; items: WorkItem[] }
+  | { type: "query"; id: number; items: WorkItem[]; release?: boolean }
   | { type: "render"; id: number; job: WorkerRenderJob }
   | { type: "flush"; id: number; paths: string[] }
   | { type: "finish"; id: number }
@@ -200,6 +202,13 @@ const QUERY_CONCURRENCY = 8
 const RENDER_THREAD_HEAP_MB = 512
 /** the least heap limit (MB) of that thread, when the worker's heap leaves less of its own limit */
 const RENDER_THREAD_MIN_MB = 256
+/**
+ * A worker's engine holds every node of the types its queries filtered or sorted, and nothing
+ * evicts them. Its memory ends at 4 GiB (wasm32), where its queries would fail: at this size (MB)
+ * the worker drops the engine between two batches and the next queries load what they read (when
+ * one batch reads as much: later, see createEngineSizeGuard).
+ */
+const ENGINE_MAX_MB = 3072
 
 async function main(data: QueryWorkerData) {
   const port = parentPort!
@@ -250,11 +259,21 @@ async function main(data: QueryWorkerData) {
       if (msg.reported) waiting.promise.catch(() => {})
       waiting.reject(Object.assign(new Error(msg.message), { stack: msg.stack }))
     })
-    const { clearEngineCaches, engineMemory, releaseEngine } = await import("../engine")
     const {
+      clearEngineCaches,
+      engineHandles,
+      engineMemory,
+      engineMemorySize,
+      onEngineLoad,
+      releaseEngine,
+    } = await import("../engine")
+    const {
+      collectGarbage,
+      createEngineSizeGuard,
       createHeapGuard,
       heapRatio,
       heapUsedMb,
+      releaseDropsEngine,
       RUNTIME,
       threadCpuMs,
       watchGarbageCollections,
@@ -278,6 +297,10 @@ async function main(data: QueryWorkerData) {
       cacheRun: data.cacheRun,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
+    // this thread's heap in use (MB) – without the engine's memory, which Bun counts in its heap
+    // (see bunHeapBytes): the pool counts that beside
+    const engineInHeap = () => (RUNTIME === "bun" ? engineMemorySize() : 0)
+    const usedMb = () => heapUsedMb(RUNTIME, engineInHeap())
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
     const budget = () =>
       (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
@@ -285,12 +308,34 @@ async function main(data: QueryWorkerData) {
     const v8 = await import("node:v8")
     let limitMb: number | undefined
     const heapLimitMb = () => (limitMb ??= v8.getHeapStatistics().heap_size_limit / 1048576)
-    /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
-    const publish = () => {
+    /**
+     * publishes the heap in use and the engine's memory (the adaptive pool sizes budgets, counts
+     * what the workers hold and picks workers by them)
+     */
+    const publish = (aheadBytes = 0) => {
       if (!control) return
-      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
-      Atomics.store(control, WorkerControl.ENGINE, Math.round(engineMemory().memory / 1048576))
+      Atomics.store(control, WorkerControl.HEAP, Math.round(usedMb()))
+      Atomics.store(control, WorkerControl.ENGINE, Math.round(engineMemorySize() / 1048576))
+      Atomics.store(control, WorkerControl.AHEAD, Math.round(aheadBytes / 1048576))
       Atomics.add(control, WorkerControl.BEAT, 1)
+    }
+    // (also while the engine loads the nodes of a type: one call that takes most of what a worker
+    // holds – the pool would see the free memory go and no worker's grow – with what the load
+    // will still take: the pool stops a worker while that helps)
+    if (control) onEngineLoad(publish)
+    /** how often this worker dropped its engine (see dropEngine) */
+    let engineDrops = 0
+    /**
+     * Drops the engine instance and returns its memory (a WebAssembly memory never shrinks: it
+     * goes with the instance, at a full collection) – the next query loads its nodes again. Not
+     * while a query runs.
+     */
+    const dropEngine = () => {
+      if (!releaseEngine()) return false
+      collectGarbage()
+      engineDrops++
+      publish()
+      return true
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
     // createResolvers): left to the main thread, which builds them once it created the nodes
@@ -316,10 +361,10 @@ async function main(data: QueryWorkerData) {
       (renderThreadMode === "on" ||
         (renderThreadMode === "later" && !setup) ||
         (renderThreadMode !== "later" &&
-          heapUsedMb() - bufferedBytes / 1048576 >= RENDER_THREAD_HEAP_MB))
+          usedMb() - bufferedBytes / 1048576 >= RENDER_THREAD_HEAP_MB))
     /** undefined: the thread could not be started – this worker renders, as without one */
     const startRenderThreadFor = async (options: RendererOptions) => {
-      const heapMb = Math.round(heapUsedMb())
+      const heapMb = Math.round(usedMb())
       const limitMb = resourceLimits?.maxOldGenerationSizeMb
       try {
         renderThread = await startRenderThread(options, {
@@ -362,16 +407,10 @@ async function main(data: QueryWorkerData) {
     const itemBytes = (item: Item) => resultBytes(item.resultJson?.length ?? 0)
     /** characters of cached results render() read (they count towards a batch's bytes) */
     let readChars = 0
-    /**
-     * the engine's memory as a share of `againstMb`: it counts against a budget below the heap
-     * limit (the worker's share of the free memory), not against the limit, which is V8's heap's
-     */
-    const engineShare = (againstMb: number | undefined) =>
-      againstMb && (RUNTIME === "bun" || againstMb < heapLimitMb())
-        ? engineMemory().memory / 1048576 / againstMb
-        : 0
-    // used heap (and engine memory) / heap limit (/ budget when it has one)
-    const ratio = () => heapRatio(budget()) + engineShare(measuredAgainst())
+    // used heap / heap limit (/ budget when it has one). The engine's memory is not in it: it holds
+    // the nodes the queries read – nothing to drop for a budget, the next query would load them
+    // again. The pool sets that memory aside (see memory-governor.ts; a fixed pool: in its plan).
+    const ratio = () => heapRatio(budget(), RUNTIME, undefined, engineInHeap())
     // (milliseconds since the epoch: the main thread merges the spans of all workers)
     const clock = () => performance.timeOrigin + performance.now()
     /** where this worker's time goes (see WorkerTimings) */
@@ -382,7 +421,11 @@ async function main(data: QueryWorkerData) {
     let collectedMb: number | undefined
     const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
       work.collected(start, ms)
-      if (major) collectedMb = heapUsedMb()
+      if (!major) return
+      collectedMb = usedMb()
+      // (the adaptive pool sizes what a worker needs by its live heap: a heap far below its
+      // budget is never checked by the guard, V8's own collections tell)
+      if (control) Atomics.store(control, WorkerControl.LIVE, Math.round(collectedMb))
     })
     /**
      * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
@@ -399,22 +442,24 @@ async function main(data: QueryWorkerData) {
         const seen = collectedMb
         collectedMb = undefined
         const against = measuredAgainst()
-        return seen === undefined || !against ? undefined : seen / against + engineShare(against)
+        return seen === undefined || !against ? undefined : seen / against
       },
       // (Bun: a thread has no limit but its budget)
       ceiling: () => (RUNTIME === "bun" ? 1 : heapLimitMb() / (measuredAgainst() ?? 1)),
       // (a fixed pool: nothing reacts to a worker that stays above its budget – the adaptive pool
       // gives it a larger one, or retires a worker)
       hold: control ? undefined : () => 1.25,
-      release() {
-        // (the engine's memory goes with its instance – a WebAssembly memory never shrinks – and
-        // the guard's collection returns it; while a query runs, only its caches)
-        if (!releaseEngine()) clearEngineCaches()
+      release(rule) {
+        // (the engine: only where the heap itself runs out, see releaseDropsEngine)
+        if (releaseDropsEngine(rule, engineHandles()) && releaseEngine()) engineDrops++
+        else if (rule === "always") clearEngineCaches()
         releaseCaches()
         getDataStore().trimCache?.()
       },
     })
 
+    /** drops the engine between two batches once it is too large */
+    const checkEngineSize = createEngineSizeGuard(ENGINE_MAX_MB * 1048576)
     /** what the guard measured against at its last check */
     let guardBudget = measuredAgainst()
     /**
@@ -431,7 +476,9 @@ async function main(data: QueryWorkerData) {
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
       // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
       if (control && guard.checks !== checks)
-        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+        Atomics.store(control, WorkerControl.LIVE, Math.round(usedMb()))
+      // (nothing else evicts the nodes of the types a worker's queries read)
+      checkEngineSize(engineMemorySize(), dropEngine)
       publish()
     }
 
@@ -618,6 +665,7 @@ async function main(data: QueryWorkerData) {
 
     async function handle(msg: ToWorker) {
       if (msg.type === "query") {
+        if (msg.release) dropEngine()
         const out = queryOutput()
         const querying = work.begin(timings.query)
         // (QUERY_CONCURRENCY at a time: each running query holds its result and the nodes it read)
@@ -709,7 +757,7 @@ async function main(data: QueryWorkerData) {
           const m = engineMemory()
           const h = (await import("node:v8")).getHeapStatistics()
           reporter.verbose(
-            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
+            `query worker ${data.workerId}: engine ${(m.memory / 1048576).toFixed(0)} MB (${(m.allocated / 1048576).toFixed(0)} MB in use, ${m.nodes} nodes${engineDrops ? `, dropped ${engineDrops} time(s)` : ""}), heap ${(h.total_heap_size / 1048576).toFixed(0)} MB, used ${(h.used_heap_size / 1048576).toFixed(0)} MB (peak malloced ${(h.peak_malloced_memory / 1048576).toFixed(0)} MB, external ${(h.external_memory / 1048576).toFixed(0)} MB)`,
           )
         }
         await renderThread?.close()

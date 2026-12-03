@@ -148,7 +148,14 @@ export class Engine {
   reset(): void
   /** bytes the engine allocated, and its memory's size */
   memory(): { allocated: number; memory: number }
+  /** the size (bytes) of its memory – may be read while a call is in progress, unlike memory() */
+  get memorySize(): number
   nodeCount(): number
+  /**
+   * JS values it holds for the engine (nodes and resolver results it can't keep as plain data: a
+   * Map, a RegExp, a cycle): what of the engine is in the JS heap
+   */
+  get handleCount(): number
   /** whether a call into JS is in progress (the host must not call the engine then) */
   get busy(): boolean
 }

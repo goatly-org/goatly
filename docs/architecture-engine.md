@@ -184,9 +184,14 @@ once instead of per worker, but a sealed store built before the workers start, w
 the fields of queries known up front – and a resolver's query can read any field.
 
 **Consequences.** Query workers each hold the nodes their queries read (slim) and their caches; the
-memory governor counts a worker's engine memory with its heap (`WorkerControl.ENGINE`), and
+memory governor sets a worker's engine memory aside before the worker starts and counts it beside
+its heap (`WorkerControl.ENGINE`, see
+[Architecture: memory and the worker pool](architecture-memory.md#node)), and
 `--verbose` logs it when a worker finishes. A WebAssembly memory never shrinks: the main thread
-drops its engine (and with it its memory) before the query workers start. The allocator is talc,
+drops its engine (and with it its memory) before the query workers start, and a worker does not
+drop its engine for a heap budget – that made it load the same nodes again (the cases in which it
+does drop it: [Architecture: memory and the worker pool](architecture-memory.md#node)). The
+allocator is talc,
 growing the memory by a sixteenth (at least 1 MiB) at a time: growing it page by page, as dlmalloc
 did, made every large allocation a `memory.grow`, which cost a fifth of the engine's time.
 

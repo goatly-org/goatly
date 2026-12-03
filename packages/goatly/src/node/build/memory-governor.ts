@@ -11,12 +11,15 @@
  * 3. retiring workers (they finish what they hold, then stop) and shedding one (it is stopped at
  *    once, its pages are built again) when memory runs out faster than caches can be dropped, or
  *    when the system slows down for memory (PSI, macOS's memory pressure);
- * 4. starting one more worker when memory stayed free for a moment and work is left.
+ * 4. starting workers: the ones the start left out as soon as a measurement says they fit, one
+ *    more later when memory stayed free for a moment and work is left.
  *
  * It controls on capacity, C = A + U: the memory available (A) plus the build's own (U). The
  * build's own growth lowers A as much as it raises U, so only other processes move C – the build
- * can't oscillate against itself. Its pool for the workers' heaps is P = A + ΣH − F − G (H: the
- * workers' heaps, F: the memory it leaves free, G: room for the main thread).
+ * can't oscillate against itself. Its pool for the workers is P = A + ΣH − F − G (H: a worker's
+ * heap and the memory of its GraphQL engine, F: the memory it leaves free, G: room for the main
+ * thread). Heaps are budgeted: an equal share of P less the engines, which hold the nodes the
+ * queries read – no budget gives that memory back, so a worker is never asked to drop it.
  *
  * F starts at 2S (S: a reserve that grows with how fast other processes took memory) and is
  * lowered step by step towards 1.25 S while the build uses what it has and nothing pushes back: an
@@ -27,10 +30,13 @@
  * while the system keeps slowing down F rises beyond 2 S, up to 3 S. S itself is never given up:
  * below it the build stops workers.
  *
- * What a worker needs, N, sets how many fit (one more starts when P / (n + 1) ≥ N, workers retire
- * when P / n < N). Until the workers report, it is a prior: 512 MB (a worker's heap and engine hold
- * the nodes and caches its queries read). The reports only raise it (1.25 × a worker's live heap
- * and engine memory).
+ * What a worker needs, N, sets how many fit (more start when P / (n + 1) ≥ N, workers retire when
+ * memory is low and P / n < N). An engine loads every node of a type with the first query that
+ * filters or sorts it, in one call nothing can interrupt – so memory for it is set aside before a
+ * worker starts, not taken back afterwards: the build starts with as many workers as fit by an
+ * estimate (`workerMb`), one of them runs a page of every template first (`sampled`), and what it
+ * holds then is N: the largest engine of the run and 1.25 × the workers' live heaps. The workers
+ * the start left out start as soon as they fit by that.
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -38,13 +44,15 @@
 /**
  * The Int32 slots of a query worker's control word (a SharedArrayBuffer of CONTROL_SLOTS × 4
  * bytes): BUDGET (MB) is written by the main thread (0: the worker's `heapBudgetMb`), HEAP (MB,
- * after every query and render chunk), LIVE (MB after its last heap check) and BEAT (a counter) by
+ * after every query and render chunk, and while its engine loads the nodes of a type), LIVE (MB
+ * after its old generation was last collected: by its heap check or by V8) and BEAT (a counter) by
  * the worker. A lower budget takes effect at the worker's next heap check, without a message.
  * ENGINE (MB) is the memory of the worker's GraphQL engine (@goatly/wasm: the nodes its queries
- * read and the engine's caches), counted with its heap.
+ * read and the engine's caches), counted beside its heap – no heap budget frees it. AHEAD (MB) is
+ * what the engine will still take for the type it loads right now (0: it loads none).
  */
-export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4 } as const
-export const CONTROL_SLOTS = 5
+export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, ENGINE: 4, AHEAD: 5 } as const
+export const CONTROL_SLOTS = 6
 
 export type Zone = "green" | "yellow" | "red"
 export type Runtime = "node" | "bun"
@@ -76,11 +84,20 @@ export interface WorkerView {
   retiring: boolean
   /** heap (MB) it published last (0 while starting) */
   heapMb: number
+  /** the memory (MB) of its GraphQL engine: the nodes its queries read (it never shrinks) */
+  engineMb?: number
   /**
-   * its heap and engine memory (MB) after its last heap check (garbage collected, maybe caches
-   * dropped)
+   * what its engine will still take (MB) for the type it loads right now, by the nodes loaded so
+   * far and those the type has – no budget stops that
+   */
+  aheadMb?: number
+  /**
+   * its heap (MB) after its old generation was last collected (by its heap check, maybe with
+   * caches dropped, or by V8) – its heap now when that is less
    */
   liveMb: number
+  /** it answered a query batch: its engine holds the nodes of the queries it ran */
+  answered?: boolean
   /** results (MB) it holds for rendering */
   bufferedMb: number
   /** its budget (MB) now */
@@ -89,7 +106,7 @@ export interface WorkerView {
   capMb: number
   /** the kind of its message in flight */
   unit?: "query" | "render" | "flush" | "finish"
-  /** its heap and budget (MB) when its message in flight was sent */
+  /** its heap (without its engine's memory) and its budget (MB) when its message in flight was sent */
   unitHeapMb?: number
   unitBudgetMb?: number
   /** its message in flight is one page on its last try (never stopped for memory) */
@@ -108,6 +125,12 @@ export interface GovernorInput {
   pending: number
   /** pages queried per second (recently) */
   queriedPerSec: number
+  /**
+   * one worker answered a page of every page query: its heap and engine hold what a worker needs
+   * (until then – for the whole run when that worker stopped before – the need is the caller's
+   * estimate, at least)
+   */
+  sampled?: boolean
   workers: WorkerView[]
 }
 
@@ -117,12 +140,16 @@ export interface Decision {
   budgets: Map<number, number>
   /** idle workers to apply their (lower) budget now: an empty query batch */
   ping: number[]
-  /** a worker to stop at once (`own`: its own heap was over its budget – its pages had a try) */
-  shed?: { id: number; own: boolean }
+  /**
+   * a worker to stop at once (`own`: its own heap was over its budget – its pages had a try;
+   * `loadingMb`: memory is still free, but the engines will take that much (MB) for the types they
+   * load right now)
+   */
+  shed?: { id: number; own: boolean; loadingMb?: number }
   /** workers to retire */
   retire: number[]
-  /** start one more worker */
-  spawn: boolean
+  /** how many more workers to start */
+  spawn: number
   /** what changed and why (for logs), empty when nothing did */
   note: string
 }
@@ -131,12 +158,16 @@ export interface GovernorOptions {
   runtime: Runtime
   /** the most query workers */
   maxWorkers: number
-  /**
-   * what a worker needs (MB) until the workers report what they use – the prior (512 with a shared
-   * datastore and the page queries in JS)
-   */
+  /** what a worker's heap and engine need (MB), estimated: the need until it is measured */
   needMb: number
-  /** memory (MB) always left free (default: 3% of the limit, 512–1536 MB) */
+  /** of needMb: its engine's memory (MB) – no heap budget frees it (default: 0) */
+  engineMb?: number
+  /**
+   * what a worker takes in all (MB), estimated: the build starts with as many as fit by it
+   * (default: 1.25 × needMb)
+   */
+  workerMb?: number
+  /** memory (MB) always left free (default: see reserveFor) */
   reserveMb?: number
   /** scales every duration (tests: 0.1 runs ten times as fast); rates are per scaled second */
   timeScale?: number
@@ -153,9 +184,16 @@ const BUDGET_STEP = 64
 export const MIN_BUDGET = 256
 /** budgets rise by at most this factor per tick (cuts are at once) */
 const RAISE = 1.05
-/** main thread's room (MB) while Vite bundles / after */
+/** main thread's room (MB) while Vite bundles / after – on a small machine a share of its memory */
 const MAIN_ROOM_BUNDLING = 512
 const MAIN_ROOM = 256
+/** the least a worker's heap and engine need (MB), whatever was measured */
+const NEED_MIN = 96
+/**
+ * what a worker takes beside its heap and engine (MB): its isolate, the code it loaded, its render
+ * bundle – counted for each worker that starts
+ */
+export const WORKER_BASE_MB = 128
 /** a worker is squeezed / pinged at most every (s) */
 const SQUEEZE_EVERY = 2
 /** retire: low on memory for (s), at most every (s) */
@@ -175,6 +213,12 @@ const COOLDOWN_MAX = 320
 /** a retire or shed within this (s) after a spawn doubles the cooldown; calm this long halves it */
 const FLAP_WINDOW = 60
 const CALM = 120
+/**
+ * after such a stop the build runs no more workers than were left, for this long (s) – twice as
+ * long after every further one (at most) – unless other processes free the memory of a worker
+ */
+const CEILING_HOLD = 120
+const CEILING_HOLD_MAX = 1920
 /** PSI "some" share (last 10 s) above which memory is under pressure (no raise, no spawn) */
 const PSI_PRESSURE = 0.05
 /** PSI "some" share (last 2 s) at which the system slows down for memory: a worker retires */
@@ -195,11 +239,31 @@ const PROBE_EVERY = 1
 const PROBE_HOLD = 20
 const PROBE_RECOVER = 30
 
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+/**
+ * The memory (MB) a build always leaves free on a machine with `limitMb` of memory: 3% of it, at
+ * least 512 MB and at most 1536 MB – on a machine below 4 GB an eighth of its memory (512 MB of
+ * 1 GB would leave no room for a second worker, which a small site's build has).
+ */
+export function memoryReserveMb(limitMb: number): number {
+  return clamp(Math.round(0.03 * limitMb), Math.min(512, Math.round(limitMb / 8)), 1536)
+}
+
+/**
+ * The room (MB) set aside for the main thread's own growth – while Vite bundles, and afterwards:
+ * 512 and 256 MB, on a machine below 4 GB an eighth and a sixteenth of its memory.
+ */
+export function mainRoomMb(limitMb: number, bundlesReady: boolean): number {
+  return bundlesReady
+    ? clamp(Math.round(limitMb / 16), 64, MAIN_ROOM)
+    : clamp(Math.round(limitMb / 8), 128, MAIN_ROOM_BUNDLING)
+}
+
 const ceil64 = (mb: number) => Math.ceil(mb / BUDGET_STEP) * BUDGET_STEP
 /** a budget of at least MIN_BUDGET – unless the worker's cap is lower (e.g. a limit the user set) */
 const withinCap = (mb: number, capMb: number) => Math.min(capMb, Math.max(MIN_BUDGET, mb))
 const floor64 = (mb: number) => Math.floor(mb / BUDGET_STEP) * BUDGET_STEP
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 /** derived quantities of a tick (exported for logs and tests) */
 export interface Assessment {
@@ -217,13 +281,24 @@ export interface Assessment {
    * more while the system slows down (at most 3 S)
    */
   freeTargetMb: number
-  /** pool P for the workers' heaps (MB), and P − 1 s of the fall rate */
+  /** pool P for the workers' heaps and engines (MB), and P − 1 s of the fall rate */
   poolMb: number
   effectivePoolMb: number
-  /** heaps (MB) of retiring workers: back once they stopped */
+  /** heaps and engines (MB) of retiring workers: back once they stopped */
   retiringMb: number
-  /** what a worker needs (MB) */
+  /** what a worker needs (MB): its heap and its engine */
   needMb: number
+  /** that is measured (see GovernorInput.sampled), not the estimate */
+  measured: boolean
+  /** of that, the engine's memory (MB) set aside for every worker: no heap budget frees it */
+  engineMb: number
+  /** what the engines of the active workers hold, or will (MB): not part of the heaps' budgets */
+  enginesMb: number
+  /**
+   * what the engines will still take (MB) for the types they load right now, when that alone is
+   * why the zone is red (else 0)
+   */
+  loadingMb: number
   /** memory is under pressure (PSI, the OS's level): no raise, no spawn, no probe */
   pressure: boolean
   /** the system slows down for memory: workers retire */
@@ -261,8 +336,27 @@ export function createMemoryGovernor(options: GovernorOptions) {
   let lastRecover = -Infinity
   let heavySince: number | undefined
   let lastPressureRetire = -Infinity
-  /** the need's prior (MB) */
+  /** the need's prior (MB), its engine's part, and what a worker takes in all by the estimate */
   const prior = options.needMb
+  const enginePrior = Math.min(prior, Math.max(0, options.engineMb ?? 0))
+  const workerMb = options.workerMb ?? 1.25 * prior
+  /**
+   * the largest engine (MB) a worker of this build held: every worker's gets there (the same nodes
+   * for the same queries), so it is not forgotten when that worker stops
+   */
+  let engineSeen = 0
+  /** the need (MB) as measured, once it was (a later run starts by it) */
+  let measuredNeed: number | undefined
+  /**
+   * the most workers the build runs: as many as were left when a worker had to stop soon after a
+   * start (one too many for this machine, whatever its free memory says – e.g. it slows down
+   * before the memory is gone); the capacity (MB) then, when that was, and how long it holds
+   */
+  let ceiling = Infinity
+  let ceilingCapacity = 0
+  let ceilingAt = -Infinity
+  let ceilingHold = CEILING_HOLD
+  /** the workers' live heaps (MB, without their engines), smoothed */
   const live = new Map<number, number>()
   const lastSqueeze = new Map<number, number>()
   const lastPing = new Map<number, number>()
@@ -273,8 +367,13 @@ export function createMemoryGovernor(options: GovernorOptions) {
   const secs = (ms: number) => ms / 1000 / scale
 
   function reserveFor(limitMb: number): number {
-    return options.reserveMb ?? clamp(Math.round(0.03 * limitMb), 512, 1536)
+    return options.reserveMb ?? memoryReserveMb(limitMb)
   }
+  /** what an engine takes (MB), set aside for every worker: the estimate until it is measured */
+  const engineEach = (sampled: boolean | undefined) =>
+    sampled ? engineSeen : Math.max(engineSeen, enginePrior)
+  /** a worker's heap and its engine's memory (MB) */
+  const sizeOf = (w: WorkerView) => w.heapMb + (w.engineMb ?? 0)
   /** the reserve now: more after fast drops (at most a quarter of the memory – not the user's) */
   function reserveNow(limitMb: number, peakRate: number, reactS: number): number {
     const grown = Math.min(0.25 * limitMb, Math.max(reserveFor(limitMb), peakRate * reactS))
@@ -307,26 +406,40 @@ export function createMemoryGovernor(options: GovernorOptions) {
     const { availMb: a, ownMb: u, limitMb: l } = input.sample
     const reactS = clamp(TICK + lagPeak + secs(input.sample.ageMs) + killLatency, 0.5, 3)
     const reserve = reserveNow(l, peakRate, reactS)
-    const mainRoom = input.bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING
-    let heaps = 0
+    const mainRoom = mainRoomMb(l, input.bundlesReady)
+    const active = input.workers.filter((w) => !w.finished && !w.retiring)
+    // (measured: a worker ran a page of every page query, and a worker that is ready tells what it
+    // holds – before, the reports only raise the estimate)
+    const sampled = !!input.sampled && active.some((w) => live.has(w.id))
+    const engine = engineEach(sampled)
+    let held = 0
+    let engines = 0
     let retiring = 0
-    let need = prior
+    let heapLive = 0
+    let ahead = 0
     for (const w of input.workers) {
       if (w.finished) continue
       if (w.retiring) {
-        retiring += w.heapMb
+        retiring += sizeOf(w)
         continue
       }
-      heaps += w.heapMb
-      const x = live.get(w.id)
-      // (the reports raise the need)
-      if (x !== undefined) need = Math.max(need, 1.25 * x)
+      held += sizeOf(w)
+      // (an engine that has not loaded its nodes yet will: that memory is spoken for)
+      const loading = Math.max(0, w.aheadMb ?? 0)
+      engines += Math.max((w.engineMb ?? 0) + loading, engine)
+      heapLive = Math.max(heapLive, live.get(w.id) ?? 0)
+      ahead += loading
     }
+    const measured = engineSeen + 1.25 * heapLive
+    const need = sampled ? Math.max(NEED_MIN, measured) : Math.max(prior, measured)
     // (the heaps filling their budgets leave F free: the build stays green on its own)
     const free = freeTarget(reserve)
-    const pool = a + heaps - free - mainRoom
-    const zone: Zone =
-      a - rate * reactS < reserve ? "red" : a - rate * 1 < free ? "yellow" : "green"
+    const pool = a + held - free - mainRoom
+    // (red: what other processes take within the time to react, and what the engines take for
+    // the types they load right now – a load is one call no budget stops, only stopping its
+    // worker does, and that helps while the memory is still there)
+    const left = a - rate * reactS
+    const zone: Zone = left - ahead < reserve ? "red" : a - rate * 1 < free ? "yellow" : "green"
     const level = input.sample.pressureLevel
     return {
       zone,
@@ -340,6 +453,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
       effectivePoolMb: pool - rate * 1,
       retiringMb: retiring,
       needMb: need,
+      measured: sampled,
+      engineMb: engine,
+      enginesMb: engines,
+      loadingMb: zone === "red" && left >= reserve ? ahead : 0,
       pressure:
         (level !== undefined && level !== "normal") ||
         psiShare(t, input.sample.psiSomeUs, 10) > PSI_PRESSURE,
@@ -361,25 +478,26 @@ export function createMemoryGovernor(options: GovernorOptions) {
     },
 
     /**
-     * how many workers to start with (0: none fits – the main thread builds): those that fit into
-     * the free memory now (with room for what a worker takes beside its heap); more start during
-     * the run as memory turns out to be there
+     * how many workers to start with (0: none fits – the caller decides): those that fit into the
+     * free memory now by the estimate of what one takes – by what the workers of an earlier run of
+     * this build needed, when they told. The others start during the run, once they fit by what
+     * was measured
      */
     initialCount(sample: GovernorSample, bundlesReady = false): number {
       const room =
-        sample.availMb -
-        2 * reserveFor(sample.limitMb) -
-        (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
-      return clamp(Math.floor(room / (1.25 * prior)), 0, options.maxWorkers)
+        sample.availMb - 2 * reserveFor(sample.limitMb) - mainRoomMb(sample.limitMb, bundlesReady)
+      const each = measuredNeed === undefined ? workerMb : measuredNeed + WORKER_BASE_MB
+      return clamp(Math.floor(room / each), 0, options.maxWorkers)
     },
 
-    /** the budget (MB) of a worker that starts now, next to `others` */
+    /** the heap budget (MB) of a worker that starts now as one of `workers` */
     initialBudget(sample: GovernorSample, workers: number, capMb: number, bundlesReady = false) {
       const room =
         sample.availMb -
         (state?.freeTargetMb ?? 2 * reserveFor(sample.limitMb)) -
-        (bundlesReady ? MAIN_ROOM : MAIN_ROOM_BUNDLING)
-      return withinCap(floor64(room / Math.max(1, workers)), capMb)
+        mainRoomMb(sample.limitMb, bundlesReady)
+      const engine = engineEach(measuredNeed !== undefined)
+      return withinCap(floor64(room / Math.max(1, workers) - engine), capMb)
     },
 
     /** whether a worker that ran out of memory may be replaced now */
@@ -389,8 +507,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
       if (s.zone === "red") return false
       const n = input.workers.filter((w) => !w.retiring && !w.finished).length
       return (
-        s.effectivePoolMb / (n + 1) >= s.needMb ||
-        (n === 0 && input.sample.availMb >= s.reserveMb + s.needMb)
+        (s.effectivePoolMb - WORKER_BASE_MB) / (n + 1) >= s.needMb ||
+        (n === 0 && input.sample.availMb >= s.reserveMb + s.needMb + WORKER_BASE_MB)
       )
     },
 
@@ -402,7 +520,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
       const c = input.sample.availMb + input.sample.ownMb
       const rate = fallRate(t, c)
       peak = Math.max(rate, peak * Math.pow(0.5, dt / PEAK_HALF_LIFE))
-      // live sizes (without buffered results: elastic) of ready workers, smoothed
+      // live heaps (without buffered results: elastic) of ready workers, smoothed – engines as
+      // they are: an engine's memory is its nodes, it only grows
       for (const w of input.workers) {
         if (w.starting) {
           starting.add(w.id)
@@ -412,6 +531,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
         const x = Math.max(0, w.liveMb - w.bufferedMb)
         const prev = live.get(w.id)
         live.set(w.id, prev === undefined ? x : 0.75 * prev + 0.25 * x)
+        engineSeen = Math.max(engineSeen, w.engineMb ?? 0)
       }
       const ids = new Set(input.workers.map((w) => w.id))
       for (const map of [live, lastSqueeze, lastPing])
@@ -420,6 +540,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
 
       const s = assess(input, t, rate, peak)
       state = s
+      if (s.measured) measuredNeed = s.needMb
       history.push({ t, c, p: s.poolMb, psi: input.sample.psiSomeUs })
       while (history.length && history[0]!.t < t - 10) history.shift()
       if (s.zone === "green") greenSince ??= t
@@ -432,13 +553,21 @@ export function createMemoryGovernor(options: GovernorOptions) {
         budgets: new Map(),
         ping: [],
         retire: [],
-        spawn: false,
+        spawn: 0,
         note: "",
       }
       const notes: string[] = []
-      const down = () => {
-        // (a stop soon after a start: the start was a mistake – wait longer for the next)
-        if (t - lastSpawn < FLAP_WINDOW) cooldown = Math.min(COOLDOWN_MAX, cooldown * 2)
+      /** a worker stops for memory: `left` keep working */
+      const down = (left: number) => {
+        // (a stop soon after a start: the start was a mistake – wait longer for the next, and
+        // run no more workers than are left until that held for a while)
+        if (t - lastSpawn < FLAP_WINDOW) {
+          cooldown = Math.min(COOLDOWN_MAX, cooldown * 2)
+          if (ceiling < Infinity) ceilingHold = Math.min(CEILING_HOLD_MAX, ceilingHold * 2)
+          ceiling = Math.max(1, left)
+          ceilingCapacity = s.capacityMb
+          ceilingAt = t
+        }
         lastDown = t
       }
 
@@ -452,34 +581,44 @@ export function createMemoryGovernor(options: GovernorOptions) {
         // (never the last one that still builds pages, unless memory is nearly gone)
         const building = workers.filter((w) => w.unit !== "finish" && !w.finished).length
         if (candidates.length && (building > 1 || a < s.reserveMb / 2)) {
-          const victim = candidates.reduce((best, w) =>
-            w.heapMb > best.heapMb ||
-            (w.heapMb === best.heapMb &&
+          // one that answered no query batch yet, if any: it holds no page, and what its engine is
+          // about to load is not loaded – else the largest (with what its engine still loads)
+          const fresh = candidates.filter((w) => w.answered === false)
+          const takes = (w: WorkerView) => sizeOf(w) + Math.max(0, w.aheadMb ?? 0)
+          const victim = (fresh.length ? fresh : candidates).reduce((best, w) =>
+            takes(w) > takes(best) ||
+            (takes(w) === takes(best) &&
               (Number(w.retiring) > Number(best.retiring) ||
                 (w.retiring === best.retiring && w.bufferedMb < best.bufferedMb)))
               ? w
               : best,
           )
           // (its pages had a try only when its heap grew far beyond the budget it had when they
-          // were sent – a budget the governor cut since is no measure of them)
+          // were sent – a budget the governor cut since is no measure of them; its engine is none
+          // either: the nodes a query loads are the next worker's to load just the same)
           const atPost = victim.unitHeapMb ?? victim.heapMb
           const budgetAtPost = victim.unitBudgetMb ?? victim.budgetMb
           const own =
             victim.heapMb - atPost > Math.max(512, 0.5 * budgetAtPost) &&
-            victim.heapMb > 1.25 * Math.max(budgetAtPost, options.needMb)
-          decision.shed = { id: victim.id, own }
-          notes.push(`stopped a worker (${Math.round(victim.heapMb)} MB)`)
+            victim.heapMb > 1.25 * Math.max(budgetAtPost, 512, prior - enginePrior)
+          decision.shed = {
+            id: victim.id,
+            own,
+            ...(s.loadingMb > 0 ? { loadingMb: Math.round(s.loadingMb) } : {}),
+          }
+          notes.push(`stopped a worker (${Math.round(sizeOf(victim))} MB)`)
           workers = workers.filter((w) => w !== victim)
           lastShed = t
-          down()
+          down(workers.filter((w) => !w.retiring && !w.finished).length)
           cooldown = Math.max(cooldown, COOLDOWN_SHED)
         }
       }
 
-      // 2. budgets: an equal share of the pool, cut at once, raised slowly while memory is free
+      // 2. heap budgets: an equal share of the pool less the engines (no budget frees an engine's
+      // nodes), cut at once, raised slowly while memory is free
       const active = workers.filter((w) => !w.retiring && !w.finished)
       const n = Math.max(1, active.length)
-      const share = floor64(s.effectivePoolMb / n)
+      const share = floor64((s.effectivePoolMb - s.enginesMb) / n)
       const raise = s.zone === "green" && !s.pressure
       let squeezed = 0
       for (const w of workers) {
@@ -526,7 +665,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
           (x, y) =>
             Number(y.starting) - Number(x.starting) ||
             Number(x.bufferedMb > 0) - Number(y.bufferedMb > 0) ||
-            y.heapMb - x.heapMb,
+            sizeOf(y) - sizeOf(x),
         )
       if (s.heavyPressure) heavySince ??= t
       else heavySince = undefined
@@ -558,38 +697,63 @@ export function createMemoryGovernor(options: GovernorOptions) {
           `retiring ${decision.retire.length} worker(s)${byPressure ? " (memory pressure)" : ""}`,
         )
         lastRetire = t
-        down()
+        down(active.length - decision.retire.length)
       }
 
-      // 4. spawn: memory stayed free for a moment, nothing pushes back and work is left – a
+      // 4. spawn: work is left, nothing pushes back and more workers fit. The workers the start
+      // left out start at once, as many as fit, as soon as what a worker needs is measured; once
+      // a worker had to stop for memory, one at a time, after memory stayed free for a moment – a
       // start that turns out to be too much is undone (and the next one waits longer)
       const recentPool = Math.min(...history.filter((h) => h.t >= t - SPAWN_GREEN).map((h) => h.p))
       const count = active.length
-      const wantsWorker =
-        count < options.maxWorkers &&
-        input.pending >= Math.max(50 * (count + 1), SPAWN_WORK * scale * input.queriedPerSec)
-      // (one more fits when each gets what a worker needs – by the pool, not by the memory free
-      // now: heaps grow and drop their caches, the pool counts them whatever they hold)
-      const fits = recentPool / (count + 1) >= s.needMb
+      const startingNow = active.filter((w) => w.starting).length
+      // (the count a start was one too many for: one more after it held, or once other processes
+      // freed what a worker takes)
+      if (ceiling < options.maxWorkers) {
+        const takes = s.needMb + WORKER_BASE_MB
+        const freed = s.capacityMb - ceilingCapacity >= takes
+        if (freed || t - Math.max(ceilingAt, lastDown) >= ceilingHold - 1e-9) {
+          ceiling++
+          ceilingCapacity = freed ? ceilingCapacity + takes : s.capacityMb
+          ceilingAt = t
+        }
+      }
+      const worth = (k: number) =>
+        count + k <= Math.min(options.maxWorkers, ceiling) &&
+        input.pending >= Math.max(50 * (count + k), SPAWN_WORK * scale * input.queriedPerSec)
+      // (`k` more fit when each worker gets what one needs, and each that starts what it takes
+      // beside – by the pool, not by the memory free now: the pool counts the workers' heaps and
+      // engines whatever they hold, so the memory of those that still load their nodes is spoken
+      // for)
+      const fitsMore = (k: number) =>
+        (recentPool - (k + startingNow) * WORKER_BASE_MB) / (count + k) >= s.needMb
+      const wantsWorker = worth(1)
+      const fits = fitsMore(1)
+      const measured = s.measured && lastDown === -Infinity
       if (
         !decision.shed &&
         !decision.retire.length &&
-        !workers.some((w) => w.starting) &&
         spawns < 4 * options.maxWorkers + 4 &&
-        t - lastReady >= SPAWN_AFTER_READY - 1e-9 &&
-        t - lastDown >= cooldown - 1e-9 &&
         greenSince !== undefined &&
-        t - greenSince >= SPAWN_GREEN - 1e-9 &&
+        (measured ||
+          (!startingNow &&
+            t - lastReady >= SPAWN_AFTER_READY - 1e-9 &&
+            t - lastDown >= cooldown - 1e-9 &&
+            t - greenSince >= SPAWN_GREEN - 1e-9)) &&
         wantsWorker &&
         fits &&
-        // (a starting worker can't take the memory below the reserve before the others made room)
-        a - s.fallRate * 1 - STARTING_MB >= s.reserveMb &&
         !s.pressure
       ) {
-        decision.spawn = true
-        spawns++
-        lastSpawn = t
-        notes.push("starting a worker")
+        let k = 1
+        if (measured) while (worth(k + 1) && fitsMore(k + 1)) k++
+        // (starting workers can't take the memory below the reserve)
+        while (k > 0 && a - s.fallRate * 1 - k * STARTING_MB < s.reserveMb) k--
+        if (k > 0) {
+          decision.spawn = k
+          spawns += k
+          lastSpawn = t
+          notes.push(k === 1 ? "starting a worker" : `starting ${k} workers`)
+        }
       }
 
       // 5. probe: while the build could use more memory (one more worker doesn't fit, or the

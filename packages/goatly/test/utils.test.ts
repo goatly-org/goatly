@@ -19,8 +19,11 @@ import {
 } from "../src/node/utils/paths"
 import { camelCase } from "../src/node/schema/naming"
 import {
+  bunHeapBytes,
   collectGarbage,
+  createEngineSizeGuard,
   createHeapGuard,
+  engineLoadAheadBytes,
   heapCollectAt,
   heapRatio,
   heapReleaseAt,
@@ -32,6 +35,7 @@ import {
   planQueryWorkers,
   planRenderWorkers,
   planWorkerHeap,
+  releaseDropsEngine,
   threadCpuMs,
   totalMemoryMb,
   userHeapLimit,
@@ -427,9 +431,12 @@ describe("planQueryWorkers", () => {
       heapUsedMb: 3000,
       sharedDatastore: false,
       availableMb: 10000,
+      limitMb: 16384,
     })
     expect(copy.count).toBe(2)
-    expect(copy.heap.limitMb).toBeGreaterThanOrEqual(Math.ceil(copy.perWorkerMb * 1.5))
+    expect(copy.needMb).toBe(4006)
+    expect(copy.perWorkerMb).toBe(4006 + 128)
+    expect(copy.heap.limitMb).toBeGreaterThanOrEqual(Math.ceil(4006 * 1.5))
     // shared store: small workers – which still get at least Node's default heap limit
     const shared = planQueryWorkers({
       ...machine,
@@ -437,10 +444,94 @@ describe("planQueryWorkers", () => {
       heapUsedMb: 3000,
       sharedDatastore: true,
       availableMb: 9000,
+      limitMb: 16384,
     })
     expect(shared.count).toBe(3)
-    expect(shared.perWorkerMb).toBe(512)
+    // (nothing known of the nodes: 512 MB for heap and engine, and what a worker takes beside)
+    expect(shared).toMatchObject({ needMb: 512, engineMb: 0, perWorkerMb: 640 })
     expect(shared.heap.limitMb).toBeGreaterThanOrEqual(2096)
+  })
+
+  it("estimates a worker's engine by what the main thread's engine held, 1.5 KB for other nodes", () => {
+    const plan = (availableMb: number, limitMb: number, more: object = {}) =>
+      planQueryWorkers({
+        ...machine,
+        wanted: 3,
+        heapUsedMb: 300,
+        sharedDatastore: true,
+        availableMb,
+        limitMb,
+        nodes: 8700,
+        engine: { memoryMb: 48, nodes: 8200 },
+        ...more,
+      })
+    // a small site: 1.5 × (48 MB + 500 nodes × 1.5 KB) for the engine, 96 MB + the index for the
+    // heap, 128 MB beside
+    expect(plan(12000, 16384)).toMatchObject({
+      count: 3,
+      engineMb: 74,
+      needMb: 173,
+      perWorkerMb: 301,
+    })
+    // 400,000 nodes more, which createPages didn't query
+    const large = { nodes: 408700 }
+    expect(plan(12000, 16384, large)).toMatchObject({
+      count: 3,
+      engineMb: 953,
+      needMb: 953 + 96 + 100,
+      perWorkerMb: 953 + 96 + 100 + 128,
+    })
+    // (1024 MB are left free, as a fixed pool always did)
+    expect(plan(3500, 16384, large).count).toBe(1)
+    expect(plan(3600, 16384, large).count).toBe(2)
+  })
+
+  it("shares among the heaps what the engines leave: no budget gives an engine's memory back", () => {
+    const plan = (availableMb: number, nodes: number) =>
+      planQueryWorkers({
+        ...machine,
+        wanted: 3,
+        heapUsedMb: 300,
+        sharedDatastore: true,
+        availableMb,
+        limitMb: 16384,
+        nodes,
+        engine: { memoryMb: 48, nodes: 8200 },
+      })
+    // 3 workers with engines of 953 MB in 5000 MB: (5000 − 3 × 953 − 1024) / 4 for a heap –
+    // not (5000 − 1024) / 4 = 994 MB, which with the engines is more than there is
+    const large = plan(5000, 408700)
+    expect(large).toMatchObject({ count: 3, engineMb: 953 })
+    expect(large.heap.budgetMb).toBe(Math.floor((5000 - 3 * 953 - 1024) / 4))
+    expect(3 * (large.heap.budgetMb! + 953 + 128)).toBeLessThan(5000)
+    // small engines take little of it
+    const small = plan(5000, 8700)
+    expect(small).toMatchObject({ count: 3, engineMb: 74 })
+    expect(small.heap.budgetMb).toBe(Math.floor((5000 - 3 * 74 - 1024) / 4))
+  })
+
+  it("leaves a share of a small machine's memory free, not 1 GB – and starts one worker at least", () => {
+    const plan = (availableMb: number, limitMb: number, sharedDatastore = true) =>
+      planQueryWorkers({
+        ...machine,
+        wanted: 3,
+        heapUsedMb: 300,
+        sharedDatastore,
+        availableMb,
+        limitMb,
+        nodes: 8700,
+        engine: { memoryMb: 48, nodes: 8200 },
+      })
+    // 2 GB: 2 × 250 MB of reserve and 250 MB for the main thread are left, 301 MB a worker
+    expect(plan(1700, 2000).count).toBe(3)
+    expect(plan(1300, 2000).count).toBe(1)
+    // 1 GB: 2 × 125 + 128 MB
+    expect(plan(990, 1000).count).toBe(2)
+    expect(plan(728, 1000).count).toBe(1)
+    // a worker renders as it goes: with a shared store one starts even when none fits – a store
+    // that is copied is built again in every worker
+    expect(plan(200, 1000).count).toBe(1)
+    expect(plan(200, 1000, false).count).toBe(0)
   })
 
   it("takes the worker heap limit from GOATLY_WORKER_HEAP_MB", () => {
@@ -669,6 +760,14 @@ describe("worker heap budgets on Bun", () => {
     expect(heapRatio(1000, "bun", usage(700, 500))).toBe(0.7)
     // without a budget: nothing to measure against
     expect(heapRatio(undefined, "bun", usage(700, 500))).toBe(0)
+    // the engine's memory is no part of the heap, but Bun counts it there, twice: a worker with
+    // an engine of 600 MB reads 1,400 MB of heap for 200 MB of its own
+    const engine = 600 * MB
+    expect(heapRatio(1000, "bun", usage(1400, 150), engine)).toBe(0.2)
+    expect(bunHeapBytes(usage(1400, 150)(), engine)).toBe(200 * MB)
+    // (a memory that grew since the last collection is not all counted yet: the heap's blocks
+    // are the least it holds)
+    expect(heapRatio(1000, "bun", usage(700, 150), engine)).toBe(0.15)
     // (Node: V8's heap and limit of this thread – or a budget below the limit)
     const node = heapRatio(undefined, "node", usage(1e6, 1e6))
     expect(node).toBeGreaterThan(0)
@@ -1048,6 +1147,123 @@ describe("query workers' heap guard", () => {
     }
     expect(modes("off")).toBe(0)
     expect(modes("always")).toBe(3)
+  })
+
+  it("tells what a release is for: the heap limit, a budget below it, or the test mode", () => {
+    /** the rules of the releases of a heap that stays at `used` × its budget, all live data */
+    const rules = (used: number, ceiling?: number, env: Record<string, string> = {}) => {
+      const seen = new Set<string>()
+      const guard = createHeapGuard({
+        env,
+        ratio: () => used,
+        release: (rule) => seen.add(rule),
+        gc: () => {},
+        ...(ceiling === undefined ? {} : { ceiling: () => ceiling }),
+      })
+      for (let i = 0; i < 200; i++) guard.afterBatch()
+      return [...seen]
+    }
+    // the budget is the heap limit (no ceiling given, Bun's 1, or close to it)
+    expect(rules(0.9)).toEqual(["limit"])
+    expect(rules(0.9, 1)).toEqual(["limit"])
+    expect(rules(0.9, 1.2)).toEqual(["limit"])
+    // a budget at half the limit: a release for the budget – the worker keeps its engine (see
+    // releaseDropsEngine) – until the heap fills the limit itself
+    expect(rules(0.9, 2)).toEqual(["budget"])
+    expect(rules(1.8, 2)).toContain("limit")
+    expect(rules(0.9, 2, { GOATLY_HEAP_GUARD: "always" })).toEqual(["always"])
+  })
+})
+
+describe("a query worker's engine", () => {
+  const MB = 1024 * 1024
+
+  it("projects what a load will still take from below: the memory grows in steps", () => {
+    /** an engine's memory that grows like its allocator's: by a sixteenth, at least 1 MiB */
+    const load = (startMb: number, freeMb: number, nodeKb: number, total: number) => {
+      const before = startMb * MB
+      let size = before
+      let used = before - freeMb * MB
+      const reports: { read: number; aheadMb: number; trueMb: number; stepMb: number }[] = []
+      for (let read = 1; read <= total; read++) {
+        used += nodeKb * 1024
+        while (used > size) size += Math.max(MB, size / 16)
+        if (read % 2000) continue
+        reports.push({
+          read,
+          aheadMb: engineLoadAheadBytes({ before, now: size, read, total }) / MB,
+          // (what the memory will still grow by, and its last step: part of that may be free)
+          trueMb: Math.max(0, used + (total - read) * nodeKb * 1024 - size) / MB,
+          stepMb: Math.max(MB, size / 17) / MB,
+        })
+      }
+      return { reports, grewMb: (size - before) / MB }
+    }
+    // a type of 298,000 nodes into an engine that holds 600 MB already: its first step of 40 MB
+    // after 2,000 nodes is no 6 GB to come
+    const second = load(600, 0.5, 1.5, 298_000)
+    expect(second.grewMb).toBeGreaterThan(400)
+    expect(Math.max(...second.reports.map((r) => r.aheadMb))).toBeLessThan(second.grewMb)
+    // never more than the nodes still to come take – what the memory will grow by, and at most
+    // the step it just took…
+    for (const r of second.reports) expect(r.aheadMb).toBeLessThanOrEqual(r.trueMb + r.stepMb)
+    // …and most of it once a tenth is loaded
+    const tenth = second.reports.find((r) => r.read >= 30_000)!
+    expect(tenth.aheadMb).toBeGreaterThan(0.6 * tenth.trueMb)
+    // a fresh engine: close from the start
+    const first = load(12, 0, 1.5, 400_000)
+    const early = first.reports.find((r) => r.read >= 10_000)!
+    expect(early.aheadMb).toBeGreaterThan(0.8 * early.trueMb)
+    expect(early.aheadMb).toBeLessThanOrEqual(early.trueMb + early.stepMb)
+    // nothing to come once every node is read, or before anything was
+    expect(first.reports.at(-1)!.aheadMb).toBe(0)
+    expect(engineLoadAheadBytes({ before: 0, now: 64 * MB, read: 0, total: 10 })).toBe(0)
+  })
+
+  it("is dropped for its size at 3 GiB – not again after every batch when one batch fills it", () => {
+    const GB = 1024 * MB
+    const run = (sizes: number[]) => {
+      const check = createEngineSizeGuard(3 * GB)
+      return sizes.map((size) => check(size * GB, () => true))
+    }
+    // types pile up over the batches: dropped at 3 GiB, and at 3 GiB again
+    expect(run([1, 2, 3.1, 0.5, 1.5, 3, 0.4])).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+    ])
+    // what one batch reads takes 3.2 GiB: dropped once – then only at 3.6 GiB, half of what is
+    // left to 4 GiB (before: every batch dropped and loaded the same nodes)
+    expect(run([3.2, 3.2, 3.2, 3.2, 3.4, 3.6, 3.2, 3.2])).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+    ])
+    // a batch that needs less afterwards: 3 GiB again
+    expect(run([3.2, 3.2, 3.7, 1, 3.1])).toEqual([true, false, true, false, true])
+    // an engine that could not be dropped (a query runs) is tried again
+    const check = createEngineSizeGuard(3 * GB)
+    expect(check(3.1 * GB, () => false)).toBe(false)
+    expect(check(3.1 * GB, () => true)).toBe(true)
+  })
+
+  it("is dropped with a release only where the heap itself runs out, never for a budget", () => {
+    expect(releaseDropsEngine("budget", 5000, "node")).toBe(false)
+    expect(releaseDropsEngine("limit", 999, "node")).toBe(false)
+    expect(releaseDropsEngine("limit", 1000, "node")).toBe(true)
+    // (Bun's "limit" is its budget: a thread has no heap limit there)
+    expect(releaseDropsEngine("limit", 5000, "bun")).toBe(false)
+    expect(releaseDropsEngine("always", 0, "node")).toBe(true)
+    expect(releaseDropsEngine("always", 0, "bun")).toBe(true)
   })
 })
 

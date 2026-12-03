@@ -44,6 +44,7 @@ import { computeViews, getNodeTypeNames, normalizeSort, viewKey } from "./materi
 import { buildSchemaIR, type SchemaIR } from "./schema-ir"
 import { inspect } from "./inspect"
 import { compileFormatTokens, dateFormatLocale } from "../schema/date"
+import { engineLoadAheadBytes } from "../utils/memory"
 
 interface Group {
   parent: GraphQLObjectType
@@ -207,7 +208,8 @@ const host: EngineHost = {
   loadType(type) {
     // (reads of SitePage nodes are reported per query: `reading`)
     const stamp = getTypesTick([type])
-    return { stamp, nodes: getDataStore().iterateNodesByType(type) }
+    const ds = getDataStore()
+    return { stamp, nodes: reporting(ds.iterateNodesByType(type), () => ds.countNodes(type)) }
   },
   loadNode(id) {
     const node = getDataStore().getNode(id)
@@ -217,7 +219,7 @@ const host: EngineHost = {
     const ds = getDataStore()
     if (!rawRecords || !ds.iterateRawNodesByType || !ds.getNodeStructures) return undefined
     const stamp = getTypesTick([type])
-    return { stamp, records: ds.iterateRawNodesByType(type) }
+    return { stamp, records: reporting(ds.iterateRawNodesByType(type), () => ds.countNodes(type)) }
   },
   loadRawNode(id) {
     const ds = getDataStore()
@@ -501,10 +503,55 @@ export async function queryNodeIds(
 
 export { getNodeTypeNames }
 
-/** the engine's memory (the memory governor, stats) */
+/** the engine's memory (stats; not while a query runs: see engineMemorySize) */
 export function engineMemory(): { allocated: number; memory: number; nodes: number } {
   if (!engine) return { allocated: 0, memory: 0, nodes: 0 }
   return { ...engine.memory(), nodes: engine.nodeCount() }
+}
+
+/** the size (bytes) of the engine's memory, also while it loads nodes (the memory governor) */
+export function engineMemorySize(): number {
+  return engine?.memorySize ?? 0
+}
+
+/** the JS values the engine holds (see Engine.handleCount): its part of this thread's heap */
+export function engineHandles(): number {
+  return engine?.handleCount ?? 0
+}
+
+/** nodes between two reports while the engine loads a type (the chunk it reads them in) */
+const LOAD_REPORT_EVERY = 2000
+let loadListener: ((aheadBytes: number) => void) | undefined
+/**
+ * `listener` is called every 2000 nodes while the engine loads a type – one call into the engine,
+ * which may take seconds and hundreds of MB: a query worker publishes its memory meanwhile
+ * (engineMemorySize; the engine itself must not be called). `aheadBytes` is what the engine will
+ * still take for this type, by what the nodes loaded so far took and how many the type has – a
+ * lower bound, see engineLoadAheadBytes (0 once it is loaded).
+ */
+export function onEngineLoad(listener: ((aheadBytes: number) => void) | undefined) {
+  loadListener = listener
+}
+function reporting<T>(items: Iterable<T>, count: () => number): Iterable<T> {
+  const listener = loadListener
+  if (!listener) return items
+  return (function* () {
+    const before = engineMemorySize()
+    let total: number | undefined
+    let n = 0
+    let reported = false
+    try {
+      for (const item of items) {
+        yield item
+        if (++n % LOAD_REPORT_EVERY) continue
+        total ??= count()
+        listener(engineLoadAheadBytes({ before, now: engineMemorySize(), read: n, total }))
+        reported = true
+      }
+    } finally {
+      if (reported) listener(0)
+    }
+  })()
 }
 
 /**
