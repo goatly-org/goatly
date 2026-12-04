@@ -7,6 +7,7 @@ import { patches as documentMetadata } from "./redact-patches/document-metadata"
 import { patches as effectsOrder } from "./redact-patches/effects-order"
 import { patches as hydration } from "./redact-patches/hydration"
 import { patches as portalEvents } from "./redact-patches/portal-events"
+import { patches as useId } from "./redact-patches/use-id"
 
 /**
  * Fixes for gaps of TanStack Redact (0.3) compared to React, applied to Redact's published files
@@ -259,6 +260,7 @@ export const REDACT_PATCHES: RedactPatch[] = [
   ...portalEvents,
   ...effectsOrder,
   ...documentMetadata,
+  ...useId,
 ]
 
 /** a file of the @tanstack/redact package: its directory and the file in it (`dist/…`) */
