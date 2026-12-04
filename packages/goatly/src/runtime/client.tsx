@@ -143,8 +143,13 @@ function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation 
  * The first render (e.g. after a reload): scrolls to the hash target or restores the saved position,
  * if `shouldUpdateScroll` agrees. Like Gatsby's ScrollHandler on mount, plugins are only asked when
  * there is something to scroll to, without `prevRouterProps`.
+ *
+ * When the browser restored the position of this load itself (see `setUpScrollRestoration`) and
+ * the page is no longer at the top, it is left where it is: scrolling to the saved position again
+ * would undo any scrolling during the load.
  */
-function initialScroll(location: HistoryLocation) {
+function initialScroll(location: HistoryLocation, restoredByBrowser: boolean) {
+  if (restoredByBrowser && (window.scrollX !== 0 || window.scrollY !== 0)) return
   const target = findHashTarget(location.hash)
   const saved = location.hash
     ? undefined
@@ -169,6 +174,38 @@ function updateScroll(location: HistoryLocation) {
     }
   }
   if (!scrollToHash(location.hash)) window.scrollTo(0, 0)
+}
+
+/**
+ * Client-side navigation scrolls itself, so `history.scrollRestoration` is "manual" while the page is
+ * open (like Gatsby). The browser keeps that setting with the history entry, though: after a reload
+ * or a back/forward navigation to another document it would not restore the position, the page
+ * would be painted at the top and only jump to the saved position after hydration. So when the page
+ * is left, the setting goes back to "auto" and the browser restores the position natively while the
+ * document loads, before the first paint.
+ *
+ * Not with a `shouldUpdateScroll` plugin: it decides about the initial scroll position after
+ * hydration (and may keep the page at the top), so the runtime restores it as before.
+ *
+ * Returns whether the browser restored the position of this load (the setting was still "auto").
+ */
+function setUpScrollRestoration(): boolean {
+  if (!("scrollRestoration" in window.history)) return false
+  const native = !runner.hasApi("shouldUpdateScroll")
+  // ("auto" is also the default of a new history entry: with a shouldUpdateScroll plugin, the
+  // browser may have scrolled to a hash target, but the plugin is asked all the same)
+  const restoredByBrowser = native && window.history.scrollRestoration === "auto"
+  window.history.scrollRestoration = "manual"
+  if (native) {
+    window.addEventListener("pagehide", () => {
+      window.history.scrollRestoration = "auto"
+    })
+    // back from the back/forward cache: the page runs on, its navigation scrolls itself again
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.history.scrollRestoration = "manual"
+    })
+  }
+  return restoredByBrowser
 }
 
 async function resolveResources(location: HistoryLocation): Promise<PageResources | null> {
@@ -294,7 +331,7 @@ export async function startClient() {
   window.___replace = (to) => void navigateImpl(to, { replace: true })
   setNavigateImplementation((to, options) => navigateImpl(to, options))
   loader.setBuildHash(window.___buildHash ?? runtimeConfig.buildHash)
-  if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"
+  const restoredByBrowser = setUpScrollRestoration()
 
   runner.apiRunner("onClientEntry")
 
@@ -429,7 +466,7 @@ export async function startClient() {
         // a previous location, before onInitialClientRender
         runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
-        initialScroll(loc)
+        initialScroll(loc, restoredByBrowser)
         return
       }
       runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })

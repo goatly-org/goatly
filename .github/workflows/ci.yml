@@ -2,16 +2,33 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
-  # the Publish workflow (publish.yml) runs it on the commit it releases
-  workflow_call:
+  # run by hand (Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch> -f windows=true
+  # -f macos=true) to add the Windows and macOS legs, which push and pull_request runs skip
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Also run the build and tests (Node and Bun) on Windows
+        type: boolean
+        default: true
+      macos:
+        description: Also run the build and tests on macOS
+        type: boolean
+        default: true
+
+# a new push to a pull request cancels that pull request's run still in progress. Pushes to develop
+# and manual runs get a group of their own (the run id), so each commit there is tested in full
+# and none waits for or cancels another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
   lint:
     name: Lint and format
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -25,13 +42,17 @@ jobs:
 
   test:
     name: Node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
+    env:
+      PLAYWRIGHT_VERSION: 1.63.0
     strategy:
       fail-fast: false
       matrix:
-        # the lowest versions in engines (22.22.3, 24.11.1), the newest 22.x and 24.x, and the
-        # newest 26.x (the current LTS, covered by engines' >=25.1.0)
-        node: ["22.22.3", 22, "24.11.1", 24, 26]
+        # pushes to develop and manual runs: the lowest versions in engines (22.22.3, 24.11.1),
+        # the newest 22.x and 24.x, and the newest 26.x (the current LTS, covered by engines'
+        # >=25.1.0). Pull requests: only the oldest and the newest of those, to save runner time;
+        # the others still run once the change lands on develop.
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '["22.22.3", 26]' || '["22.22.3", 22, "24.11.1", 24, 26]') }}
         # the browser tests run on one leg, named by this flag rather than by a Node version, so
         # removing a version from the list cannot drop them unnoticed (they are skipped, not
         # failed, without Playwright). Keep it on the newest LTS.
@@ -48,28 +69,40 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # browser tests (scripts, client navigation) are skipped when Playwright is not installed
+      # browser tests (scripts, client navigation) are skipped when Playwright is not installed.
+      # The browser download is cached per Playwright version (it can take minutes when the
+      # download host is slow); the system packages it needs still come from apt every time.
+      - name: Cache the Playwright browser
+        if: matrix.browser
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
       - name: Install Playwright
         if: matrix.browser
         run: |
-          npm install --global playwright@1.63.0
-          npx playwright install --with-deps chromium
+          npm install --global playwright@$PLAYWRIGHT_VERSION
           echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+      - name: Install the Playwright browser and its system packages
+        if: matrix.browser
+        # skips the download when the cached browser is already there
+        run: npx playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
-  # deletion of open datastore files, positional reads from worker threads, paths
+  # deletion of open datastore files, positional reads from worker threads, paths. Each only
+  # runs when the workflow is started by hand with its input (inputs.windows and inputs.macos
+  # are empty on push and pull_request, so the job is skipped there).
   os:
-    name: ${{ matrix.name }}
+    name: Windows / macOS
+    if: inputs.windows || inputs.macos
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
+        os: ${{ fromJSON(inputs.windows && inputs.macos && '["windows-latest", "macos-latest"]' || inputs.windows && '["windows-latest"]' || '["macos-latest"]') }}
     steps:
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.
@@ -90,10 +123,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: ubuntu-latest }
-          # Bun on Windows: its own fs layer (a libuv fork), worker_threads
-          - { name: Windows, os: windows-latest }
+        # Linux always; Windows (Bun's own fs layer, a libuv fork, and worker_threads) only when
+        # the workflow is started by hand with the windows input
+        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"windows-latest"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
       run:
@@ -104,6 +136,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+          # the newest 22.x, not the runner's cached one (which can be older than engines' ^22.22.3)
+          check-latest: true
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile

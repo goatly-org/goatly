@@ -3,7 +3,6 @@ import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
 import { performance } from "node:perf_hooks"
-import { build as viteBuild } from "vite"
 import {
   BOOTSTRAP_PHASES,
   bootstrap,
@@ -17,7 +16,14 @@ import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { getNodeChangeCount, store, takeNodeChanges } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
-import { createViteConfig } from "../vite/config"
+import { runViteStageHooks, type ViteStageHooks } from "../vite/config"
+import {
+  BUILD_STAGES,
+  bundleInput,
+  pluginOptionsData,
+  startBundleProcess,
+  type BuildStage,
+} from "./bundle-process"
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
@@ -28,7 +34,7 @@ import { logicalCpus } from "../utils/cpus"
 import {
   createInProcessPool,
   createWorkerPool,
-  defaultWorkerCount,
+  defaultWorkers,
   fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
@@ -41,11 +47,20 @@ import {
 } from "./render-worker"
 import { hasPendingJobs, waitUntilAllJobsComplete } from "../actions/jobs"
 import { getDataStore, nodeTypeOf } from "../datastore"
-import { commitCacheRun, finishCaches, getCacheRun, openPluginCache, releaseCaches } from "../cache"
+import {
+  commitCacheRun,
+  finishCaches,
+  getCacheRun,
+  openPluginCache,
+  persistCaches,
+  releaseCaches,
+} from "../cache"
 import {
   createAdaptivePool,
   createQueryWorkers,
+  formatMb,
   mergeRunResults,
+  readWorkerNeed,
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
@@ -71,6 +86,9 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  followHeapGrowing,
+  setHeapGrowing,
+  type HeapGrowingFollower,
   heapText,
   planQueryWorkers,
   planRenderWorkers,
@@ -118,7 +136,7 @@ export interface BuildResult {
 
 type RenderError = { pagePath: string; message: string; stack?: string }
 
-const GENERATOR = "goatly 0.1.2"
+const GENERATOR = "goatly 0.2.0"
 const IN_PROCESS_THRESHOLD = 150
 const BATCH_SIZE = 32
 
@@ -171,6 +189,24 @@ async function writeJson(file: string, value: unknown) {
  * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
+  // (the heaps' growth follows the free memory while the build runs: see followHeapGrowing)
+  const heapGrowing = followHeapGrowing({
+    onChange: (percent, sample) =>
+      reporter.verbose(
+        `heap growth ${percent}% (${formatMb(sample.availMb)} free, the build uses ${formatMb(sample.ownMb)})`,
+      ),
+  })
+  try {
+    return await runBuild(options, heapGrowing)
+  } finally {
+    heapGrowing.stop()
+  }
+}
+
+async function runBuild(
+  options: BuildOptions,
+  heapGrowing: HeapGrowingFollower,
+): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
@@ -249,27 +285,38 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
 
   // ---- bundling (concurrently with page queries) ------------------------------------------
   // the bundles must be deterministic (incremental HTML builds) – the build hash is derived from the manifest later
-  const pluginCtx = {
-    command: "build" as const,
-    buildHash: "",
-    devSSR: false,
-    getStaticQueryResult: (hash: string) => staticResults.get(hash),
-  }
   fs.rmSync(path.join(publicDir, "assets"), { recursive: true, force: true })
   const tBundle = performance.now()
   const bundleActivity = reporter.activityTimer(
     "build JavaScript and HTML renderer (Vite + Rolldown)",
   )
   bundleActivity.start()
+  // in a child process (see bundle-process.ts): Vite's and Rolldown's memory goes with it. It
+  // loads the site while this process runs the config hooks; its plugins read what bootstrap wrote
+  // to the plugin cache (written now, not in up to 2 s)
+  persistCaches()
+  const bundleProcess = startBundleProcess({
+    directory: program.directory,
+    prefixPaths: program.prefixPaths,
+    verbose: reporter.isVerbose,
+    renderer: getRendererDescriptor() ?? null,
+    cacheRun: getCacheRun(),
+    pluginOptions: pluginOptionsData(),
+  })
   const bundlePromise = (async () => {
-    const [clientConfig, ssrConfig] = await Promise.all([
-      createViteConfig({ stage: "build-javascript", ctx: pluginCtx }),
-      createViteConfig({ stage: "build-html", ctx: pluginCtx }),
-    ])
-    await Promise.all([viteBuild(clientConfig), viteBuild(ssrConfig)])
+    const hooks = {} as Record<BuildStage, ViteStageHooks>
+    let input
+    try {
+      for (const stage of BUILD_STAGES) hooks[stage] = await runViteStageHooks(stage)
+      input = bundleInput(hooks, staticResults)
+    } catch (e) {
+      // (a hook failed: the child would wait for its input)
+      bundleProcess.kill()
+      throw e
+    }
+    const { ssrOutDir } = await bundleProcess.bundle(input)
     // (built next to page-ssr: a failed build leaves it as it was, and its unchanged files stay as
     // they are. Unless a site's Vite config builds to page-ssr itself)
-    const ssrOutDir = ssrConfig.build?.outDir
     const pageSsrDir = path.join(program.cacheDir, "page-ssr")
     if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
@@ -321,6 +368,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
+          generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
         }) +
@@ -335,7 +383,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlinePageData: !!config.inlinePageData,
       inlineCss: !!config.inlineCss,
       publicDir,
-      generator: GENERATOR,
+      generator: config.generatorMeta !== false && GENERATOR,
       renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
@@ -409,7 +457,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // GOATLY_WORKERS=<n>: exactly n workers (as many as fit), fixed at the start; else the
   // adaptive pool starts up to `renderWorkers` / GOATLY_RENDER_WORKERS / the cores − 1
   const fixedWorkers = fixedWorkerCount()
-  const workerCount = fixedWorkers ?? defaultWorkerCount(config.renderWorkers)
+  const workersFor = defaultWorkers(config.renderWorkers)
+  const workerCount = fixedWorkers ?? workersFor(dirty.length)
+  // (2 CPUs, a large build: a worker on each – both, or the main thread as for a smaller build)
+  const allOrNone = fixedWorkers === undefined && workerCount > workersFor(0)
   let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
@@ -433,17 +484,22 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ds.trimCache?.()
     releaseCaches()
   }
+  // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
+  setHeapGrowing()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
+    // (what the site's workers needed in the last build, see createAdaptivePool)
+    learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
+    pages: dirty.length,
   })
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
   const adaptive =
     wantParallel && workerCount > 1 && fixedWorkers === undefined
-      ? createAdaptivePool(workerCount, workerPlan)
+      ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
   if (wantParallel)
@@ -460,7 +516,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }`,
     )
   }
-  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : 2)
+  if (wantParallel && adaptive && allOrNone && workerPlan.count < workerCount)
+    reporter.verbose(
+      `not enough memory for ${workerCount} query workers – running the page queries in the main thread`,
+    )
+  const parallel = wantParallel && workerPlan.count >= (adaptive && !allOrNone ? 1 : 2)
   if (wantParallel && !parallel) adaptive?.close()
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
@@ -765,6 +825,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await mapLimit(queryPages, 64, async (page) => {
       results.set(page.path, await runPageQuery(page))
       progress.tick()
+      // (queries resolve without a turn of the event loop: no timer fires while they run, and
+      // their results are held until the pages are rendered)
+      heapGrowing.check()
     })
     progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
@@ -837,12 +900,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
       // left – none could start any more – are rendered here, in the main thread)
+      const renderWorkers = fixedWorkers ?? workersFor(outdated.length)
       const renderPlan =
-        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1 || parallel
+        outdated.length < IN_PROCESS_THRESHOLD || renderWorkers === 1 || parallel
           ? undefined
           : planRenderWorkers({
-              wanted: workerCount,
+              wanted: renderWorkers,
               batches: Math.ceil(outdated.length / BATCH_SIZE),
+              pages: outdated.length,
             })
       if (renderPlan)
         reporter.verbose(`render workers: ${renderPlan.count}, ${heapText(renderPlan.heap)}`)

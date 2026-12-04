@@ -28,8 +28,10 @@
  * below it the build stops workers.
  *
  * What a worker needs, N, sets how many fit (one more starts when P / (n + 1) ≥ N, workers retire
- * when P / n < N). Until the workers report, it is a prior: 512 MB (a worker's heap holds the
- * nodes and caches its queries read); the reports only raise it (1.25 × a worker's live heap).
+ * when P / n < N). Until the workers report, it is a prior: what the site's workers needed in the
+ * previous build (learnedNeedMb, kept in the cache), else 512 MB (a worker's heap holds the nodes
+ * and caches its queries read – so the need depends on the site); the reports only raise it
+ * (1.25 × a worker's live heap).
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -126,8 +128,8 @@ export interface GovernorOptions {
   /** the most query workers */
   maxWorkers: number
   /**
-   * what a worker needs (MB) until the workers report what they use – the prior (512 with a shared
-   * datastore)
+   * what a worker needs (MB) until the workers report what they use – the prior (with a shared
+   * datastore: what the site's workers needed in the previous build, else 512)
    */
   needMb: number
   /** memory (MB) always left free (default: 3% of the limit, 512–1536 MB) */
@@ -158,8 +160,11 @@ const RETIRE_EVERY = 2
 /** spawn: green for (s), since the last worker became ready (s) */
 const SPAWN_GREEN = 2
 const SPAWN_AFTER_READY = 3
-/** spawn: at least this much work (s at the current rate) is left – a start takes a few seconds */
-const SPAWN_WORK = 10
+/**
+ * spawn: at least this much work (s at the current rate) is left – a start takes about a second
+ * (loading the SSR bundle)
+ */
+const SPAWN_WORK = 3
 /** what a worker takes while it starts (MB), before the others dropped their caches for it */
 const STARTING_MB = MIN_BUDGET
 /** spawn cooldown after a retire or shed (s): from, after a shed, at most */
@@ -256,6 +261,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
   let heavySince: number | undefined
   let lastPressureRetire = -Infinity
   const live = new Map<number, number>()
+  /** the highest smoothed live size (MB) of a ready worker in this run */
+  let peakLive = 0
   const lastSqueeze = new Map<number, number>()
   const lastPing = new Map<number, number>()
   const starting = new Set<number>()
@@ -352,6 +359,15 @@ export function createMemoryGovernor(options: GovernorOptions) {
     },
 
     /**
+     * what a worker of this site needed in this run (MB): 1.25 × the highest smoothed live size of
+     * a ready worker, at least MIN_BUDGET – the prior of the next build (undefined: no worker
+     * reported)
+     */
+    get learnedNeedMb(): number | undefined {
+      return peakLive > 0 ? Math.max(MIN_BUDGET, Math.ceil(1.25 * peakLive)) : undefined
+    },
+
+    /**
      * how many workers to start with (0: none fits – the main thread builds): those that fit into
      * the free memory now (with room for what a worker takes beside its heap); more start during
      * the run as memory turns out to be there
@@ -402,7 +418,9 @@ export function createMemoryGovernor(options: GovernorOptions) {
         if (starting.delete(w.id)) lastReady = t
         const x = Math.max(0, w.liveMb - w.bufferedMb)
         const prev = live.get(w.id)
-        live.set(w.id, prev === undefined ? x : 0.75 * prev + 0.25 * x)
+        const smoothed = prev === undefined ? x : 0.75 * prev + 0.25 * x
+        live.set(w.id, smoothed)
+        if (!w.finished) peakLive = Math.max(peakLive, smoothed)
       }
       const ids = new Set(input.workers.map((w) => w.id))
       for (const map of [live, lastSqueeze, lastPing])

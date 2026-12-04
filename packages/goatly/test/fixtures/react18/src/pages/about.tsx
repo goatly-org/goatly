@@ -8,6 +8,8 @@ export default function About() {
       <Link id="to-home" to="/">
         Home
       </Link>
+      {/* tall enough to scroll (scroll restoration tests) */}
+      <div style={{ height: "3000px" }} />
     </main>
   )
 }

@@ -8,7 +8,7 @@ name: Version
 # this workflow's write permissions), commits on a branch release/<version> and opens a pull request
 # from it. It needs "Allow GitHub Actions to create and approve pull requests" (the repository's
 # Settings, Actions, General). GitHub starts no workflows for a pull request the workflow token
-# opened: CI runs again in the Publish workflow, on the commit it releases.
+# opened, and the Publish workflow doesn't run CI either: the version bump goes untested.
 
 on:
   workflow_dispatch:
@@ -42,7 +42,7 @@ jobs:
     name: Open the version pull request
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
+    runs-on: starsling-ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
@@ -87,7 +87,7 @@ jobs:
 
           After merging it, run the [Publish workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/publish.yml) on \`$BASE\` (\"Releases\" in CONTRIBUTING.md).
 
-          Opened by the [Version workflow]($RUN_URL). GitHub starts no workflows for this pull request; the Publish workflow runs CI on the commit it releases."
+          Opened by the [Version workflow]($RUN_URL). GitHub starts no workflows for this pull request, and the Publish workflow doesn't run CI."
           # (without the pull request, the branch would only block the next run)
           if ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url); then
             git push --delete origin "$BRANCH"
