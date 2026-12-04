@@ -39,7 +39,8 @@ export interface RendererOptions {
   inlinePageData: boolean
   inlineCss: boolean
   publicDir: string
-  generator: string
+  /** content of `<meta name="generator">`, `false` for none (gatsby-config `generatorMeta: false`) */
+  generator: string | false
   /** gatsby-config `renderer` (resolved) and the site directory, for the Node hooks render workers need */
   renderer?: { descriptor: RendererDescriptor; root: string }
 }

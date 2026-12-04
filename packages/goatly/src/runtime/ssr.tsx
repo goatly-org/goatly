@@ -28,7 +28,8 @@ export interface RenderPageInput {
   pageDataUrl?: string
   inlinePageData?: boolean
   buildHash?: string
-  generator?: string
+  /** content of `<meta name="generator">` (default: "goatly"); `false` leaves the tag out */
+  generator?: string | false
 }
 
 export interface RenderPageOutput {
@@ -126,13 +127,16 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     ...(input.notFound ? { notFound: true } : {}),
   }
 
-  let headComponents: ReactNode[] = [
-    createElement("meta", {
-      name: "generator",
-      content: input.generator ?? "goatly",
-      key: "generator",
-    }),
-  ]
+  let headComponents: ReactNode[] =
+    input.generator === false
+      ? []
+      : [
+          createElement("meta", {
+            name: "generator",
+            content: input.generator ?? "goatly",
+            key: "generator",
+          }),
+        ]
   let htmlAttributes: Record<string, any> = {}
   let bodyAttributes: Record<string, any> = {}
   let preBodyComponents: ReactNode[] = []
