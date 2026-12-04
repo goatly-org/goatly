@@ -10,6 +10,7 @@ runs out of memory, and what is different on Bun. The measurements these numbers
 - [The adaptive worker pool](#the-adaptive-worker-pool)
 - [When a worker runs out of memory](#when-a-worker-runs-out-of-memory)
 - [Node](#node)
+- [The cost of garbage collection](#the-cost-of-garbage-collection)
 - [Garbage collection in query workers](#garbage-collection-in-query-workers)
 - [Bun](#bun)
 - [Settings](#settings)
@@ -73,8 +74,20 @@ flowchart LR
   22.23). `GOATLY_CPU_COUNT=<n>` sets the CPUs, like Gatsby's `GATSBY_CPU_COUNT`, which is read
   as well: a number, `logical_cores` or `physical_cores` (Gatsby's default; here the default
   counts SMT siblings, as rendering gains from them and the pool follows the memory anyway).
-  Gatsby's worker pool has one process less than its CPU count, too – with 2 CPUs that is one
-  worker process there, and the main thread alone here (as on any machine with 2 CPUs).
+  Gatsby's worker pool has one process less than its CPU count, too: the CPU left over is for the
+  main thread and V8's collector threads (with 4 CPUs, a fourth worker built the 30,000 pages of
+  the [GraphQL benchmark site](benchmarks.md#data-from-a-graphql-api) no faster than three, with a
+  third more memory).
+
+  With 2 CPUs that is one worker, which is the main thread alone, with little for the second CPU
+  to do. A build of 8,000 pages and more gets two workers there (unless a number is configured):
+  they built the 30,000 pages 18% faster than the main thread, with a third less memory (the
+  whole build, on 2 CPUs by affinity and by a CPU quota; 31% faster for the 21,252 pages of the
+  REST site), and rendered them 38% faster when only a template had changed. Smaller builds
+  stay in the main thread – two workers cost more to start than they gain (4,954 pages: 5%
+  slower, 9,905 pages: 10% faster) – and so does a build whose two workers don't both fit into
+  memory at its start: one worker next to the main thread was 22% slower than the main thread
+  alone.
 
   The build starts as many workers as fit, at least one. What a worker needs depends on the site
   (its heap holds the nodes and caches its page queries read): the build keeps 1.25 × the highest
@@ -122,9 +135,15 @@ flowchart LR
   caps them, too). With a fixed pool a worker's budget is its share of the free memory at the start.
   In a 5 GiB cgroup, 5 workers with a 6 GB limit each built the 50k-post large profile with
   3.2 GB of peak memory; without budgets the build ran out of memory at 4.8 GB.
-- Builds limit V8's heap growth (`GOATLY_HEAP_GROWING_PERCENT`, default 50, `0` for V8's
-  default, and then workers get Node's default limit). Without that, V8 lets a heap with a limit of
-  2 GB or more grow to about 4× its live size before collecting.
+- Builds limit V8's heap growth by the memory that is free: a heap may grow to twice its live
+  size before V8 collects its old generation while memory is plentiful, and to 1.5 times
+  otherwise (see [The cost of garbage collection](#the-cost-of-garbage-collection);
+  `GOATLY_HEAP_GROWING_PERCENT=<percent>` fixes it, `0` is V8's default, and then workers get
+  Node's default limit). Without that, V8 lets a heap with a limit of 2 GB or more grow to about
+  4× its live size before collecting.
+- Worker threads with memory to themselves and 2,000 pages or more to build get a larger young
+  generation than V8's 48 MB: 192 MB with a share of the free memory of 2 GB or more, 96 MB with
+  1 GB (`GOATLY_WORKER_YOUNG_MB`).
 - Production builds bundle in a child process (Node and Bun). Vite and Rolldown allocate their native
   memory with mimalloc, which keeps it after the build. Measured on macOS, that was about 750–850 MB
   of a site with 2,200 pages, about 40% of the build's peak. On Linux, the benchmark with 2,200 posts
@@ -187,6 +206,83 @@ flowchart LR
   (`GOATLY_HEAP_LIMIT` for the main thread, `GOATLY_WORKER_HEAP_MB` for workers), or
   build all pages in the main thread with `renderWorkers: 1` in gatsby-config (or
   `GOATLY_RENDER_WORKERS=1` when gatsby-config doesn't set `renderWorkers`).
+
+## The cost of garbage collection
+
+A build allocates far more than it keeps: the nodes its queries decode, their results, the HTML –
+a few hundred KB per page. What costs time is not the allocation but what is alive when V8
+collects. A scavenge copies what survives in the young generation; what survives two of them moves
+to the old generation, and there only a collection of the whole heap frees it. In a cold build of
+the 98,862 pages of the [GraphQL benchmark site](benchmarks.md#data-from-a-graphql-api) V8's
+helper threads – the collector's, mostly – used 55 s of CPU time beside the 102 s of the three
+query workers; now 20 s beside 69 s, and the step takes 27 s instead of 47 s. Five changes, by
+what they save:
+
+- **Inline objects are tracked when a lookup can concern them.**
+  `nodeModel.findRootNodeAncestor(object)` finds the node an object belongs to (a `frontmatter`,
+  a block of a list) in a map of the objects of every node that was handed to a resolver: Gatsby
+  walks each node when it hands it out. goatly did so whenever a resolver of the schema could look
+  up a root – every resolver of a plugin or the site can, so every site with `createResolvers` or
+  a source plugin built with gatsby-graphql-source-toolkit paid for it: a map entry per object of
+  every node a query read, each to be found dead and cleared by the collector. On the benchmark
+  site that was the largest single cost of the queries: a fifth of their time and 40% of what they
+  allocated – and none of its resolvers ever looks up a root. Now a node is walked only when a
+  lookup can concern it:
+  - _goatly's own resolvers_ (`@fileByRelativePath`, and `@link`, `@dateformat` and `@proxy`
+    with `fromNode`) ask about their source. The node types that hold such a field in an inline
+    object – `MarkdownRemark` for `frontmatter.image: File @fileByRelativePath` – are walked when
+    they are handed out; by the query executor only in queries that select such a field.
+  - _Resolvers of plugins and the site_ may ask about any object, but few ever do. A node handed
+    out is remembered by the node model of its query instead (up to 256 of them, the oldest are
+    walked beyond that). The first `findRootNodeAncestor` the map can't answer walks them – so a
+    lookup finds the objects of every node its query was given – and from then on the process
+    walks every node when it hands it out, as before.
+  - `nodeModel.trackInlineObjectsInRootNode(node)` walks the node at once, as in Gatsby.
+
+  A lookup finds what it found before, with one exception: an object that a resolver took from a
+  node in an _earlier_ query and kept without the node, when it asks for its root before any
+  other lookup of the process went unanswered. Gatsby and earlier versions find the root; now that
+  one lookup returns `null` (and the next ones find it for nodes handed out from then on). A
+  plugin that keeps objects of nodes across queries calls
+  `nodeModel.trackInlineObjectsInRootNode(node)` for them, or keeps the nodes.
+
+- **The young generation of worker threads follows the memory.** V8's default is 48 MB (three
+  semi-spaces of 16 MB): with a few hundred KB allocated per page, a scavenge every 30 pages or
+  so, and what a page holds while it renders survives two of them. A worker whose share of the
+  free memory is 2 GB or more gets 192 MB, one with 1 GB 96 MB, others V8's default – under
+  memory pressure nothing changes, and neither for a worker with fewer than 2,000 pages to build
+  (a small site, a build after an edit), which is done before it pays. With 192 MB the page query and HTML step of the 21,252-page
+  REST site and the 30,000-page GraphQL site took 7–10% less time and CPU time for 65–100 MB more
+  memory per worker; with 96 MB 4–6% less for 15–45 MB. `GOATLY_WORKER_YOUNG_MB=<MB>` sets it
+  (`0`: V8's default); a `--max-semi-space-size` you pass to Node applies to every thread
+  instead.
+- **Heap growth follows the memory.** `--heap-growing-percent=50` keeps a heap within 1.5 times
+  its live size, and V8 collects the old generation of a query worker (50–100 MB live) every
+  25–50 MB it promotes. While the free memory is plentiful – 4 times what the build uses itself,
+  and at least 2 GB – builds set 100% instead: 4% less time and 5–7% less CPU time for 50–180 MB
+  more memory on the same two sites. It goes back to 50% when the free memory falls below 3 times
+  what the build uses (or 1.5 GB), and at once when the memory governor of the query workers
+  leaves its green zone. V8 reads the setting whenever it computes a heap's next limit, so a
+  change reaches every running thread with its next collection of the old generation.
+  `GOATLY_HEAP_GROWING_PERCENT=<percent>` fixes it.
+- **Nodes read once are not kept.** The logfile store's cache of decoded nodes kept every node a
+  thread read until thousands of others pushed it out: long enough to be moved to the old
+  generation, where a node read once – the node of the page a query runs for – is garbage that
+  only a full collection frees. Now a node is kept when it is decoded a second time (the author,
+  the category, the site's settings); a node read for the first time stays for the next 32 reads,
+  so the reads of one query get the same object.
+- **Page files are written from parts.** The document is rendered around a placeholder for the
+  page's markup (unless the site has an `html.js` of its own, which gets the markup), and the
+  parts of the HTML and of page-data.json are encoded one after the other into a buffer the
+  thread keeps, instead of being joined into a string of the whole file first: about 5% of what
+  the threads allocated, and a copy of every page that was large enough to skip the young
+  generation.
+
+What a build gains depends on its queries and on the memory it finds: the GraphQL site with
+98,862 pages builds 30% faster as a whole with 26% less peak memory, the REST site – whose
+`@link` fields never tracked inline objects – 12% faster with more memory (1.5 instead of 1.2 GB
+of 13 GB free). Bun takes part in what is not a setting of V8: the tracking, the cache and the
+files (the step of the two GraphQL sites: 15–17% faster).
 
 ## Garbage collection in query workers
 
@@ -285,19 +381,21 @@ worker threads):
 - JavaScriptCore's heap growth is kept (heaps grow to about twice their live size before a full
   collection, about 3× on machines with 16 GiB of memory or more). Limiting it costs more time than
   it saves memory: with `BUN_JSC_smallHeapGrowthFactor=1.5` (read when Bun starts) the benchmark
-  built 11% slower with 3–8% less peak memory. `GOATLY_HEAP_GROWING_PERCENT` is for Node.
+  built 11% slower with 3–8% less peak memory. `GOATLY_HEAP_GROWING_PERCENT` and
+  `GOATLY_WORKER_YOUNG_MB` are for Node.
 
 ## Settings
 
-| Setting                                         | What it changes                                                                 |
-| ----------------------------------------------- | ------------------------------------------------------------------------------- |
-| `GOATLY_HEAP_LIMIT=<MB>` (`off`)                | the main thread's heap limit (and the workers', as in plain Node)               |
-| `GOATLY_WORKER_HEAP_MB=<MB>`                    | the workers' heap limit (Node) or budget (Bun) alone                            |
-| `GOATLY_MEMORY_RESERVE_MB=<MB>`                 | the memory the adaptive pool keeps free                                         |
-| `GOATLY_WORKERS=<n>`                            | a fixed number of workers instead of the adaptive pool                          |
-| `renderWorkers`, `GOATLY_RENDER_WORKERS`        | the most workers the adaptive pool starts (default: CPUs − 1); `1`: main thread |
-| `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`          | the CPUs that default counts: a number, `logical_cores` or `physical_cores`     |
-| `GOATLY_HEAP_GROWING_PERCENT` (default 50, `0`) | V8's heap growth (Node only)                                                    |
-| `GOATLY_SLIM_NODES_MB`                          | the memory a query worker may use for slim nodes                                |
-| `cacheBytes` (logfile and SQLite stores)        | the encoded size of the decoded nodes each thread keeps                         |
-| `--verbose`                                     | logs every change the adaptive pool makes                                       |
+| Setting                                       | What it changes                                                                                                |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `GOATLY_HEAP_LIMIT=<MB>` (`off`)              | the main thread's heap limit (and the workers', as in plain Node)                                              |
+| `GOATLY_WORKER_HEAP_MB=<MB>`                  | the workers' heap limit (Node) or budget (Bun) alone                                                           |
+| `GOATLY_MEMORY_RESERVE_MB=<MB>`               | the memory the adaptive pool keeps free                                                                        |
+| `GOATLY_WORKERS=<n>`                          | a fixed number of workers instead of the adaptive pool                                                         |
+| `renderWorkers`, `GOATLY_RENDER_WORKERS`      | the most workers the adaptive pool starts (default: CPUs − 1; 2 CPUs: 2 from 8,000 pages on); `1`: main thread |
+| `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`        | the CPUs that default counts: a number, `logical_cores` or `physical_cores`                                    |
+| `GOATLY_HEAP_GROWING_PERCENT=<percent>` (`0`) | V8's heap growth, fixed (default: 100 while memory is plentiful, else 50; Node)                                |
+| `GOATLY_WORKER_YOUNG_MB=<MB>` (`0`)           | the young generation of worker threads (default: by their memory; Node)                                        |
+| `GOATLY_SLIM_NODES_MB`                        | the memory a query worker may use for slim nodes                                                               |
+| `cacheBytes` (logfile and SQLite stores)      | the encoded size of the decoded nodes each thread keeps                                                        |
+| `--verbose`                                   | logs every change the adaptive pool makes                                                                      |
