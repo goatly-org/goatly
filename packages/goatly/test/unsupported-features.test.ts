@@ -173,6 +173,18 @@ describe("unsupported Gatsby features", () => {
     ).rejects.toThrow(/"gatsby-plugin-offline" is not supported/)
   })
 
+  it("points gatsby-theme-i18n-react-i18next to its compat package", async () => {
+    freshState()
+    const dir = tmp()
+    await expect(
+      loadSitePlugins(dir, [
+        { resolve: "gatsby-theme-i18n-react-i18next", options: { locales: "./i18n" } },
+      ]),
+    ).rejects.toThrow(
+      /"gatsby-theme-i18n-react-i18next" is not supported.*require context[\s\S]*"@goatly\/compat-gatsby-theme-i18n-react-i18next"/,
+    )
+  })
+
   function siteDir() {
     const dir = tmp()
     const write = (file: string, content = "") => {

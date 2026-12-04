@@ -1,0 +1,6 @@
+{
+  "Welcome": "Welcome",
+  "About": "About us",
+  "Greeting": "Hello, {{name}}!",
+  "NotFound": "Page not found"
+}
