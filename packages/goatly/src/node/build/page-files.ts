@@ -19,23 +19,89 @@ import { performance } from "node:perf_hooks"
  *   all is created.
  * - New pages: written first – the build creates the directories of new pages before rendering
  *   them (output-dirs.ts) – and their directory is created when the write finds none.
+ * - The content comes in parts (`PageFileData`) – the document around the page's markup, the query
+ *   result between the start and the end of page-data.json – and is encoded part by part into a
+ *   buffer the thread keeps for it. Joined into one string first, the parts are copied once more
+ *   (a string of parts is only flattened when it is written), twice the bytes for content with any
+ *   character beyond Latin-1; that garbage – the size of every page, again – was 5% of what the
+ *   threads of a build allocated.
  *
  * Neither way is atomic: a build that stops while writing leaves the files it was writing, as
  * before. Its HTML state is still marked pending then, so the next build writes them again.
  */
-export function writePageFile(file: string, data: string, exists: boolean): void {
-  if (exists && overwrite(file, data)) return
+export function writePageFile(file: string, data: PageFileData, exists: boolean): void {
+  const length = encode(data)
+  const bytes = encoded!
+  if (exists && overwrite(file, bytes, length)) return
+  let fd: number
   try {
-    fs.writeFileSync(file, data)
+    fd = fs.openSync(file, "w")
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, data)
+    fd = fs.openSync(file, "w")
+  }
+  try {
+    writeAll(fd, bytes, length)
+  } finally {
+    fs.closeSync(fd)
   }
 }
 
+/**
+ * What a page's file holds: its text, or the text in parts that follow each other. A part is
+ * encoded on its own: a surrogate pair is not split between two parts.
+ */
+export type PageFileData = string | readonly string[]
+
+/** the buffer a thread encodes its files into: grows to the largest file, up to ENCODED_KEPT */
+let scratch = Buffer.allocUnsafeSlow(64 * 1024)
+/** a file larger than this (bytes) gets a buffer of its own, released with it */
+const ENCODED_KEPT = 8 * 1024 * 1024
+/** where encode() put the bytes: valid until its next call in this thread */
+let encoded: Buffer | undefined
+
+/** encodes `data` as UTF-8 into `encoded`, from its start: the number of bytes */
+function encode(data: PageFileData): number {
+  let units = 0
+  if (typeof data === "string") units = data.length
+  else for (const part of data) units += part.length
+  // (a UTF-16 code unit takes at most 3 bytes: mostly far more than needed, measured only for
+  // content that would not fit)
+  let size = 3 * units
+  if (size > scratch.length) {
+    size = 0
+    if (typeof data === "string") size = Buffer.byteLength(data)
+    else for (const part of data) size += Buffer.byteLength(part)
+    if (size > scratch.length && size <= ENCODED_KEPT)
+      scratch = Buffer.allocUnsafeSlow(Math.min(ENCODED_KEPT, 2 ** Math.ceil(Math.log2(size))))
+  }
+  const target = size > scratch.length ? Buffer.allocUnsafeSlow(size) : scratch
+  let length = 0
+  if (typeof data === "string") length = target.write(data, 0)
+  else for (const part of data) if (part.length) length += target.write(part, length)
+  encoded = target
+  return length
+}
+
+/** a buffer of its own with `data` as UTF-8 (for writes that go on after the call) */
+function toBytes(data: PageFileData): Buffer {
+  if (typeof data === "string") return Buffer.from(data)
+  let size = 0
+  for (const part of data) size += Buffer.byteLength(part)
+  const bytes = Buffer.allocUnsafe(size)
+  let length = 0
+  for (const part of data) if (part.length) length += bytes.write(part, length)
+  return bytes
+}
+
+function writeAll(fd: number, bytes: Buffer, length: number) {
+  let written = 0
+  while (written < length) written += fs.writeSync(fd, bytes, written, length - written, written)
+}
+
 /** overwrites `file` in place; false when it doesn't exist */
-function overwrite(file: string, data: string): boolean {
+function overwrite(file: string, bytes: Buffer, length: number): boolean {
   let fd: number
   try {
     // (write-only like the "w" of writeFileSync, without its O_TRUNC and O_CREAT)
@@ -45,11 +111,8 @@ function overwrite(file: string, data: string): boolean {
     throw e
   }
   try {
-    const bytes = Buffer.from(data)
-    let written = 0
-    while (written < bytes.length)
-      written += fs.writeSync(fd, bytes, written, bytes.length - written, written)
-    if (fs.fstatSync(fd).size > bytes.length) fs.ftruncateSync(fd, bytes.length)
+    writeAll(fd, bytes, length)
+    if (fs.fstatSync(fd).size > length) fs.ftruncateSync(fd, length)
   } finally {
     fs.closeSync(fd)
   }
@@ -57,18 +120,20 @@ function overwrite(file: string, data: string): boolean {
 }
 
 /** like writePageFile, through libuv's thread pool: other work goes on while the file is written */
-export async function writePageFileAsync(file: string, data: string, exists: boolean) {
-  if (exists && (await overwriteAsync(file, data))) return
+export async function writePageFileAsync(file: string, data: PageFileData, exists: boolean) {
+  // (bytes of its own: the thread encodes other files while this one is written)
+  const bytes = toBytes(data)
+  if (exists && (await overwriteAsync(file, bytes))) return
   try {
-    await fs.promises.writeFile(file, data)
+    await fs.promises.writeFile(file, bytes)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
     await fs.promises.mkdir(path.dirname(file), { recursive: true })
-    await fs.promises.writeFile(file, data)
+    await fs.promises.writeFile(file, bytes)
   }
 }
 
-async function overwriteAsync(file: string, data: string): Promise<boolean> {
+async function overwriteAsync(file: string, bytes: Buffer): Promise<boolean> {
   let handle: fs.promises.FileHandle
   try {
     handle = await fs.promises.open(file, fs.constants.O_WRONLY)
@@ -77,7 +142,6 @@ async function overwriteAsync(file: string, data: string): Promise<boolean> {
     throw e
   }
   try {
-    const bytes = Buffer.from(data)
     let written = 0
     while (written < bytes.length)
       written += (await handle.write(bytes, written, bytes.length - written, written)).bytesWritten
@@ -196,7 +260,7 @@ export function createPageWriter(
     /** pages whose files may be in flight at a time: half the thread pool's size, 2 to 32 */
     window: Math.min(32, Math.max(2, Math.floor((options.poolSize ?? ioPoolSize()) / 2))),
     /** undefined: the file is written; else a promise that settles when it is (or failed) */
-    write(file: string, data: string, exists: boolean): Promise<void> | undefined {
+    write(file: string, data: PageFileData, exists: boolean): Promise<void> | undefined {
       if (overlapping && !probing) {
         if (mode || ++sinceProbe < probeEvery) return writeAsync(file, data, exists)
         // (the disk is tried again, with this file)
